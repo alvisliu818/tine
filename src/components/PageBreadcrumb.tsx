@@ -23,29 +23,32 @@ import type { PageRow } from "../editor/queryIr";
 import "../styles/breadcrumb.css";
 
 const MENU_LIMIT = 20;
-const MENU_WIDTH = 240;
+const MENU_WIDTH = 280;
 const MENU_GRACE_MS = 300;
-const SUBMENU_GRACE_MS = 320;
 const HOVER_DELAY_MS = 160;
-const SUBMENU_DELAY_MS = 200;
+const SUBMENU_DELAY_MS = 180;
 const LABEL_MAX = 50;
 
-/** One level of the reference plugin's popup stack: a single flat list of
- *  blocks, children of what its anchor represents. Deeper levels hang off a
- *  row of the level above, never inside the same panel. */
-/** One row of a popup: a block (text jumps, ▸ drills) or, on the page crumb,
- *  another page that shares this page's tags (text opens it). */
+/** One node of the vertical breadcrumb tree. A popup may hang under a row of
+ *  the level above; it is rendered inside the same panel, indented under that
+ *  row, never in a separate side-by-side panel. */
 type PopupItem =
   | { kind: "block"; id: string }
   | { kind: "page"; name: string; pageKind: PageKind; label: string; tags: string[] };
-type Popup = { key: number; level: number; items: PopupItem[]; active: string | null };
-type PopupMeta = { anchor: HTMLElement; anchorItem: HTMLElement | null; left: number; top: number };
+type Popup = {
+  key: number;
+  level: number;
+  items: PopupItem[];
+  active: string | null;
+  /** The row that opened this level, or null for the menu root. */
+  trigger: string | null;
+};
+
 
 /** The page's block path: page → root → … → the focused/selected block.
- *  Hovering a crumb opens a popup with that block's siblings; every row that
- *  owns children carries a ▸ that drills into it (the trail then ends there and
- *  its next level opens). Hovering such a row for a moment expands its children
- *  to the right, like the Logseq breadcrumb-nav plugin. Clicking a crumb
+ *  Hovering a crumb opens one vertical tree with that block's siblings. Every
+ *  row that owns children carries a ▸ that expands them in place, indented
+ *  below the row; hover also opens a branch after a beat. Clicking a crumb
  *  scrolls to the block and makes it the trail's last level; clicking a row's
  *  text scrolls to it and returns the trail to the caret. Nothing here selects
  *  or edits. */
@@ -66,16 +69,14 @@ export function PageBreadcrumb(props: {
   const router = pane?.router ?? focusedRouter();
   const owner = useOwnerWindow();
   const [popups, setPopups] = createSignal<Popup[]>([]);
-  /** Drill state: the row whose ▸ was pressed. The trail ends at that block
-   *  until the caret moves elsewhere or a row's text is clicked. */
+  /** The block a crumb click made the trail's end. It lasts until the caret
+   *  moves elsewhere or a menu row's text is clicked. */
   const [focal, setFocal] = createSignal<string | null>(null);
-  const popupEls = new Map<number, HTMLElement>();
-  const popupMeta = new Map<number, PopupMeta>();
-  let nextButton: HTMLButtonElement | undefined;
+  let menuEl: HTMLElement | undefined;
+  let menuAnchor: HTMLElement | undefined;
   let popupKey = 0;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
-  let subCloseTimer: ReturnType<typeof setTimeout> | undefined;
   let expandToken = 0;
   let scrollRaf: number | null = null;
   let relatedCache: { key: string; time: number; items: PopupItem[] } | null = null;
@@ -96,8 +97,8 @@ export function PageBreadcrumb(props: {
     return null;
   });
 
-  /** The block the trail ends at: the drilled row while a drill is open,
-   *  otherwise whatever the caret or selection points at. */
+  /** The block the trail ends at: the crumb the person clicked, otherwise
+   *  whatever the caret or selection points at. */
   const anchorId = createMemo(() => {
     const drilled = focal();
     if (drilled && docNode(drilled)?.page === props.pageName) return drilled;
@@ -205,18 +206,16 @@ export function PageBreadcrumb(props: {
   const clearTimers = () => {
     if (showTimer !== undefined) clearTimeout(showTimer);
     if (closeTimer !== undefined) clearTimeout(closeTimer);
-    if (subCloseTimer !== undefined) clearTimeout(subCloseTimer);
     showTimer = undefined;
     closeTimer = undefined;
-    subCloseTimer = undefined;
   };
 
   const closeAll = () => {
     clearTimers();
     if (scrollRaf !== null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; }
     expandToken++;
-    popupEls.clear();
-    popupMeta.clear();
+    menuEl = undefined;
+    menuAnchor = undefined;
     setPopups([]);
   };
 
@@ -237,95 +236,51 @@ export function PageBreadcrumb(props: {
   const trimPopups = (keep: number) => {
     const current = popups();
     if (current.length <= keep) return;
-    for (const popup of current.slice(keep)) {
-      popupEls.delete(popup.key);
-      popupMeta.delete(popup.key);
-    }
     setPopups(current.slice(0, keep));
+    requestAnimationFrame(positionMenu);
   };
 
-  /** Positioning reads live rects instead of trusting the open-time values, so
-   *  scrolling the page moves the popups with their anchors (the reference
-   *  plugin repositions; it does not close). Levels are laid out left to right;
-   *  if the deepest one would leave the window, the whole stack shifts left
-   *  together. A child must never flip over the first level and hide it. */
-  const positionPopups = () => {
-    const current = popups();
-    if (current.length === 0) return;
-    const lefts: number[] = [];
-    for (let index = 0; index < current.length; index++) {
-      const popup = current[index]!;
-      const meta = popupMeta.get(popup.key);
-      const element = popupEls.get(popup.key);
-      if (!meta || !element) continue;
-      if (!meta.anchor.isConnected) { closeAll(); return; }
-      const rect = (popup.level === 0 ? meta.anchor : meta.anchorItem ?? meta.anchor).getBoundingClientRect();
-      if (popup.level === 0) {
-        const maxLeft = Math.max(8, owner.innerWidth - MENU_WIDTH - 8);
-        lefts.push(Math.max(8, Math.min(rect.left, maxLeft)));
-        meta.top = rect.bottom + 4;
-      } else {
-        lefts.push((lefts[lefts.length - 1] ?? 8) + MENU_WIDTH + 4);
-        meta.top = Math.max(8, rect.top - 4);
-      }
-    }
-    if (lefts.length > 0) {
-      const maxRight = Math.max(8 + MENU_WIDTH, owner.innerWidth - 8);
-      const overflow = Math.max(0, lefts[lefts.length - 1]! + MENU_WIDTH - maxRight);
-      const shift = Math.min(overflow, Math.max(0, Math.min(...lefts) - 8));
-      if (shift > 0) for (let index = 0; index < lefts.length; index++) lefts[index] = lefts[index]! - shift;
-    }
-    let leftIndex = 0;
-    for (const popup of current) {
-      const meta = popupMeta.get(popup.key);
-      const element = popupEls.get(popup.key);
-      if (!meta || !element) continue;
-      const left = lefts[leftIndex++] ?? meta.left;
-      meta.left = left;
-      element.style.left = `${left}px`;
-      element.style.top = `${meta.top}px`;
-      const height = element.offsetHeight;
-      if (height && meta.top + height + 8 > owner.innerHeight) {
-        meta.top = Math.max(8, owner.innerHeight - height - 8);
-        element.style.top = `${meta.top}px`;
-      }
+  /** The tree is one panel pinned under the crumb that opened it. It grows
+   *  downward; there is no side-by-side placement to calculate. */
+  const positionMenu = () => {
+    const element = menuEl;
+    const anchor = menuAnchor;
+    if (!element || !anchor) return;
+    if (!anchor.isConnected) { closeAll(); return; }
+    const rect = anchor.getBoundingClientRect();
+    const maxLeft = Math.max(8, owner.innerWidth - MENU_WIDTH - 8);
+    const left = Math.max(8, Math.min(rect.left, maxLeft));
+    let top = rect.bottom + 4;
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    const height = element.offsetHeight;
+    if (height && top + height + 8 > owner.innerHeight) {
+      top = Math.max(8, owner.innerHeight - height - 8);
+      element.style.top = `${top}px`;
     }
   };
 
   const pushPopup = (
-    spec: { anchor: HTMLElement; anchorItem?: HTMLElement | null; items: PopupItem[]; active?: string | null },
+    spec: { anchor?: HTMLElement; trigger?: string; items: PopupItem[]; active?: string | null },
     asChild: boolean,
   ) => {
     if (spec.items.length === 0) return;
     const previous = popups();
-    if (!asChild) {
-      for (const popup of previous) {
-        popupEls.delete(popup.key);
-        popupMeta.delete(popup.key);
-      }
-    }
     const base = asChild ? previous : [];
     const level = base.length;
-    const parentMeta = level > 0 ? popupMeta.get(base[level - 1]!.key) : null;
-    const rect = spec.anchor.getBoundingClientRect();
-    let left: number;
-    let top: number;
-    if (level === 0 || !parentMeta) {
-      left = Math.max(8, Math.min(rect.left, Math.max(8, owner.innerWidth - MENU_WIDTH - 8)));
-      top = rect.bottom + 4;
-    } else {
-      // The child starts to the right of its parent; positionPopups shifts the
-      // whole stack left if the deepest level would leave the window.
-      left = parentMeta.left + MENU_WIDTH + 4;
-      top = Math.max(8, rect.top - 4);
-    }
+    if (!asChild) menuAnchor = spec.anchor;
     const key = ++popupKey;
-    popupMeta.set(key, { anchor: spec.anchor, anchorItem: spec.anchorItem ?? null, left, top });
     setPopups([
       ...base,
-      { key, level, items: spec.items.slice(0, MENU_LIMIT), active: spec.active ?? null },
+      {
+        key,
+        level,
+        items: spec.items.slice(0, MENU_LIMIT),
+        active: spec.active ?? null,
+        trigger: asChild ? spec.trigger ?? null : null,
+      },
     ]);
-    requestAnimationFrame(positionPopups);
+    requestAnimationFrame(positionMenu);
   };
 
   const hoverOpen = (
@@ -344,11 +299,13 @@ export function PageBreadcrumb(props: {
     }, HOVER_DELAY_MS);
   };
 
-  /** Hovering a row with children expands the next level after a beat; moving
-   *  to another row first trims the deeper levels and invalidates this token. */
-  const hoverRow = (level: number, id: string, row: HTMLElement) => {
+  /** Hovering a row with children opens them in place, indented under the row.
+   *  The tree is one vertical panel; deeper levels never become side panels. */
+  const hoverRow = (level: number, id: string) => {
     cancelClose();
-    if (subCloseTimer !== undefined) { clearTimeout(subCloseTimer); subCloseTimer = undefined; }
+    const key = `block:${id}`;
+    const open = popups().some((popup) => popup.level === level + 1 && popup.trigger === key);
+    if (open) return;
     trimPopups(level + 1);
     if (childrenOf(id).length === 0) return;
     if (showTimer !== undefined) clearTimeout(showTimer);
@@ -357,34 +314,24 @@ export function PageBreadcrumb(props: {
       showTimer = undefined;
       if (token !== expandToken) return;
       if (popups().length <= level) return;
-      const children = childrenOf(id);
+      const children = blockItems(childrenOf(id));
       if (children.length === 0) return;
-      pushPopup({ anchor: row, anchorItem: row, items: blockItems(children) }, true);
+      pushPopup({ trigger: key, items: children, active: currentId() }, true);
     }, SUBMENU_DELAY_MS);
   };
 
-  const leaveRow = (level: number, id: string) => {
+  /** The disclosure arrow expands or collapses that branch without changing
+   *  the breadcrumb trail. */
+  const toggleRow = (level: number, id: string) => {
+    cancelClose();
+    const key = `block:${id}`;
+    const open = popups().some((popup) => popup.level === level + 1 && popup.trigger === key);
+    if (open) { trimPopups(level + 1); return; }
     if (childrenOf(id).length === 0) return;
-    if (subCloseTimer !== undefined) clearTimeout(subCloseTimer);
-    subCloseTimer = setTimeout(() => {
-      subCloseTimer = undefined;
-      trimPopups(level + 1);
-    }, SUBMENU_GRACE_MS);
-  };
-
-  /** Reference-plugin "▸ on a row": make that row the trail's last level and
-   *  immediately reopen its next level under the trailing ▸, so a chain can be
-   *  walked without going back to the bar. */
-  const drill = (id: string) => {
-    setFocal(id);
-    closeAll();
-    setTimeout(() => {
-      const element = nextButton;
-      if (!element || !docNode(id)) return;
-      const children = childrenOf(id);
-      if (children.length === 0) return;
-      pushPopup({ anchor: element, items: blockItems(children), active: currentId() }, false);
-    }, 0);
+    if (showTimer !== undefined) clearTimeout(showTimer);
+    expandToken++;
+    trimPopups(level + 1);
+    pushPopup({ trigger: key, items: blockItems(childrenOf(id)), active: currentId() }, true);
   };
 
   /** Reference-plugin behaviour: reveal collapsed ancestors, scroll the
@@ -435,6 +382,77 @@ export function PageBreadcrumb(props: {
 
   const openPage = (event: MouseEvent) => openPageTargetAt(props.pageTarget, event);
 
+  const itemKey = (item: PopupItem) =>
+    item.kind === "block" ? `block:${item.id}` : `page:${pageIdentityKey(item.name)}`;
+
+  const childPopup = (level: number, key: string) =>
+    popups().find((popup) => popup.level === level + 1 && popup.trigger === key);
+
+  /** One vertical tree, rooted in the only visible panel. Each expanded branch
+   *  is a group nested directly below its row. */
+  function renderPopup(popup: Popup, nested: boolean): JSX.Element {
+    return (
+      <div class={nested ? "page-breadcrumb-tree-group" : "page-breadcrumb-tree-root"}
+        data-level={popup.level}>
+        <For each={popup.items}>
+          {(item) => {
+            const key = itemKey(item);
+            const branch = () => childPopup(popup.level, key);
+            return (
+              <>
+                {item.kind === "page" ? (
+                  <div class="page-breadcrumb-menu-row" data-depth={popup.level}>
+                    <span class="page-breadcrumb-menu-caret-spacer" aria-hidden="true" />
+                    <button type="button" role="treeitem" class="page-breadcrumb-menu-item page-breadcrumb-menu-page"
+                      title={item.label}
+                      onClick={(event) => openPageTargetAt({ name: item.name, pageKind: item.pageKind }, event)}>
+                      <span class="page-breadcrumb-menu-label"><EmojiText text={item.label} /></span>
+                      <Show when={item.tags.length > 0}>
+                        <span class="page-breadcrumb-menu-tags">
+                          {item.tags.map((tag) => `#${tag}`).join(" ")}
+                        </span>
+                      </Show>
+                    </button>
+                  </div>
+                ) : (
+                  <div class="page-breadcrumb-menu-row" data-depth={popup.level}
+                    onPointerEnter={() => hoverRow(popup.level, item.id)}>
+                    <Show when={childrenOf(item.id).length > 0}
+                      fallback={<span class="page-breadcrumb-menu-caret-spacer" aria-hidden="true" />}>
+                      <button type="button" class="page-breadcrumb-menu-next"
+                        title={t("page-breadcrumb-next-level")}
+                        aria-label={t("page-breadcrumb-next-level")}
+                        aria-expanded={branch() !== undefined}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleRow(popup.level, item.id);
+                        }}>
+                        <span aria-hidden="true">▸</span>
+                      </button>
+                    </Show>
+                    <button type="button" role="treeitem" class="page-breadcrumb-menu-item"
+                      classList={{ current: item.id === popup.active }}
+                      title={label(item.id)}
+                      onClick={() => jump(item.id)}>
+                      <InlineText text={menuLabel(item.id)} format={formatForBlock(item.id)} />
+                    </button>
+                  </div>
+                )}
+                <Show when={branch()}>
+                  {(open) => (
+                    <div class="page-breadcrumb-tree-children">
+                      {renderPopup(open(), true)}
+                    </div>
+                  )}
+                </Show>
+              </>
+            );
+          }}
+        </For>
+      </div>
+    );
+  }
+
   createEffect(on(currentId, () => { setFocal(null); closeAll(); }));
   onMount(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -446,7 +464,7 @@ export function PageBreadcrumb(props: {
       if (scrollRaf !== null) return;
       scrollRaf = requestAnimationFrame(() => {
         scrollRaf = null;
-        positionPopups();
+        positionMenu();
       });
     };
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closeAll(); };
@@ -501,10 +519,9 @@ export function PageBreadcrumb(props: {
         <Show when={childrenOf(anchorId()).length > 0}>
           <span class="crumb-sep" aria-hidden="true">›</span>
           <button type="button" class="page-breadcrumb-next"
-            ref={(element) => { nextButton = element; }}
             title={t("page-breadcrumb-next-level")}
             aria-label={t("page-breadcrumb-next-level")}
-            aria-haspopup="menu"
+            aria-haspopup="tree"
             aria-expanded={popups().length > 0}
             onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, blockItems(childrenOf(anchorId())), currentId())}
             onPointerLeave={scheduleClose}
@@ -523,58 +540,15 @@ export function PageBreadcrumb(props: {
       </div>
       <Show when={popups().length > 0}>
         <FloatingPortal>
-          <For each={popups()}>
-            {(popup) => (
-              <div class="page-breadcrumb-menu" role="menu" data-level={popup.level}
-                ref={(element) => {
-                  popupEls.set(popup.key, element);
-                  const meta = popupMeta.get(popup.key);
-                  if (meta) {
-                    element.style.left = `${meta.left}px`;
-                    element.style.top = `${meta.top}px`;
-                  }
-                  requestAnimationFrame(positionPopups);
-                }}
-                onPointerEnter={cancelClose}
-                onPointerLeave={scheduleClose}>
-                <For each={popup.items}>
-                  {(item) => item.kind === "page" ? (
-                    <div class="page-breadcrumb-menu-row">
-                      <button type="button" role="menuitem" class="page-breadcrumb-menu-item page-breadcrumb-menu-page"
-                        title={item.label}
-                        onClick={(event) => openPageTargetAt({ name: item.name, pageKind: item.pageKind }, event)}>
-                        <span class="page-breadcrumb-menu-label"><EmojiText text={item.label} /></span>
-                        <Show when={item.tags.length > 0}>
-                          <span class="page-breadcrumb-menu-tags">
-                            {item.tags.map((tag) => `#${tag}`).join(" ")}
-                          </span>
-                        </Show>
-                      </button>
-                    </div>
-                  ) : (
-                    <div class="page-breadcrumb-menu-row"
-                      onPointerEnter={(event) => hoverRow(popup.level, item.id, event.currentTarget as HTMLElement)}
-                      onPointerLeave={() => leaveRow(popup.level, item.id)}>
-                      <button type="button" role="menuitem" class="page-breadcrumb-menu-item"
-                        classList={{ current: item.id === popup.active }}
-                        title={label(item.id)}
-                        onClick={() => jump(item.id)}>
-                        <InlineText text={menuLabel(item.id)} format={formatForBlock(item.id)} />
-                      </button>
-                      <Show when={childrenOf(item.id).length > 0}>
-                        <button type="button" class="page-breadcrumb-menu-next"
-                          title={t("page-breadcrumb-next-level")}
-                          aria-label={t("page-breadcrumb-next-level")}
-                          onClick={(event) => { event.stopPropagation(); drill(item.id); }}>
-                          ▸
-                        </button>
-                      </Show>
-                    </div>
-                  )}
-                </For>
-              </div>
-            )}
-          </For>
+          <div class="page-breadcrumb-menu" role="tree" data-level="0"
+            ref={(element) => {
+              menuEl = element;
+              requestAnimationFrame(positionMenu);
+            }}
+            onPointerEnter={cancelClose}
+            onPointerLeave={scheduleClose}>
+            {renderPopup(popups()[0]!, false)}
+          </div>
         </FloatingPortal>
       </Show>
     </>
