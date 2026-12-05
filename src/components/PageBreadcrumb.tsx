@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { t } from "../i18n";
 import { PaneContext, focusedRouter, openRouteInOtherPane } from "../panes";
 import {
-  blockRef, expandAncestors, formatForBlock, node as docNode, selectedIds,
+  blockRef, expandAncestors, formatForBlock, node as docNode, selectedIds, singleSelectedId,
 } from "../document";
 import { activeSurface, editingId, editingSurface } from "../editorController";
 import { openPageTargetInNewTab, pageTargetFromBlockRef, type PageTarget } from "../router";
@@ -70,9 +70,12 @@ export function PageBreadcrumb(props: {
       const surface = editingSurface() ?? activeSurface();
       if (surface === null || surface === undefined || surface === props.surface) return edited;
     }
-    const selected = selectedIds();
-    for (let i = selected.length - 1; i >= 0; i--) {
-      if (docNode(selected[i])?.page === props.pageName) return selected[i];
+    // A selection is a subtree closure on this line: its single root is the
+    // block the person pointed at, while the closure also holds descendants.
+    const single = singleSelectedId();
+    if (single && docNode(single)?.page === props.pageName) return single;
+    for (const id of selectedIds()) {
+      if (docNode(id)?.page === props.pageName) return id;
     }
     return null;
   });
