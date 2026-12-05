@@ -1,0 +1,145 @@
+/* Page breadcrumb: page → root → … → focused block. It is deliberately quiet
+ * until a block is focused; the page crumb is always present so the row does
+ * not change height when a block gains focus. */
+.page-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-height: 22px;
+  padding: 0 0 4px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  position: relative;
+  z-index: 8;
+}
+
+.page-breadcrumb .crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 220px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-breadcrumb .crumb:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+
+.page-breadcrumb .crumb.current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.page-breadcrumb-page {
+  font-weight: 500;
+}
+
+.page-breadcrumb-page-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-breadcrumb-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.page-breadcrumb .crumb-sep {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  opacity: 0.55;
+  padding: 0 1px;
+  user-select: none;
+}
+
+.page-breadcrumb-block {
+  cursor: pointer;
+}
+
+.page-breadcrumb-block:active {
+  background: var(--bg-active, var(--bg-hover, color-mix(in srgb, var(--text-primary) 12%, transparent)));
+}
+
+.page-breadcrumb-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.page-breadcrumb-next:hover,
+.page-breadcrumb-next[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+
+.page-breadcrumb-menu {
+  position: fixed;
+  z-index: 40;
+  width: 240px;
+  max-height: 300px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.page-breadcrumb-menu-title {
+  padding: 4px 6px 5px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.page-breadcrumb-menu-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page-breadcrumb-menu-item:hover,
+.page-breadcrumb-menu-item.current {
+  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+
+.page-breadcrumb-menu-item.current {
+  font-weight: 600;
+}
+
+.page-breadcrumb-menu-bullet {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}

@@ -106,6 +106,22 @@ sidebar-favorites-expand = 展开
 
 sidebar-favorites-collapse = 折叠
 
+sidebar-favorites-collapse-tagged-pages = 折叠标签子页面
+
+sidebar-favorites-expand-tagged-pages = 展开标签子页面
+
+sidebar-favorites-tagged-pages = 标签子页面
+
+page-breadcrumb-block-path = 块路径
+
+page-breadcrumb-siblings = 同级块
+
+page-breadcrumb-next-level = 下一级
+
+page-breadcrumb-no-siblings = 没有同级块
+
+page-breadcrumb-no-children = 没有子块
+
 sidebar-favorites-rename-group = 重命名分组 { $groupName }
 
 sidebar-favorites-delete-this-group-what-it-holds-moves-up = 删除此分组（其中内容上移一级）

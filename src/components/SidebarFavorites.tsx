@@ -22,11 +22,109 @@ import { type FavRow, isWithin, itemKind, resolveDrop, visibleRows } from "../fa
 import { SidebarTitle } from "./SidebarTitle";
 import { pageIcon } from "../pageIconBatch";
 import type { PageKind } from "../types";
+import { backend } from "../backend";
+import { graphOwner, latestOwner, readOwned } from "../owned";
+import { pageIdentityKey } from "../pageIdentity";
+import { referenceKey } from "../referenceKeys";
+import type { PageRow } from "../editor/queryIr";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
 import "../styles/favorites.css";
 
 /** Nesting step in px; also one pointer "step" right when choosing a depth. */
 const INDENT_PX = 16;
+/** The tag tree is a view over `tags::`, not a second arrangement. Keep it
+ *  bounded: a malformed or enormous graph must not turn the sidebar into an
+ *  unbounded recursive query. */
+const MAX_TAG_DEPTH = 8;
+const TAGGED_LIMIT = 30;
+
+/** Favorite Tree ordering: `fixed::` first (lower values first), then name. */
+function fixedOrder(page: PageRow): number {
+  const value = page.properties.find(([key]) => key.toLowerCase() === "fixed")?.[1];
+  const parsed = value === undefined ? Number.NaN : Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
+function sortTaggedPages(pages: readonly PageRow[]): PageRow[] {
+  return [...pages].sort((left, right) =>
+    fixedOrder(left) - fixedOrder(right) || left.name.localeCompare(right.name));
+}
+
+/** One page's tagged children, owned like every other graph read. A failed or
+ *  stale read is an empty list, never a sidebar crash. */
+async function readTaggedChildren(name: string, owners: object, key: string): Promise<PageRow[]> {
+  try {
+    const owner = latestOwner(owners, key, graphOwner());
+    const read = await readOwned(owner, backend().taggedPages(name));
+    if (read.kind !== "current" || read.value.anchor !== "page") return [];
+    return sortTaggedPages(read.value.pages);
+  } catch {
+    return [];
+  }
+}
+
+/** A page nested under a favorite through its `tags::` property. Every row
+ *  loads only its own direct children; expanding one level never walks the
+ *  whole graph. Cycles and repeated pages are cut by the ancestor list. */
+function SidebarTagPage(props: {
+  page: PageRow;
+  depth: number;
+  ancestors: string[];
+  isActive: (name: string) => boolean;
+  targetName: (name: string, kind: PageKind) => string;
+  open: (name: string, kind: PageKind, gesture: "normal" | "sidebar" | "new-tab" | "pane" | "context", point?: { x: number; y: number }) => void;
+}): JSX.Element {
+  const [expanded, setExpanded] = createSignal(false);
+  const owners = {};
+  const name = props.page.name;
+  const kind = props.page.kind;
+  const [answer] = createResource(
+    () => props.depth >= MAX_TAG_DEPTH ? null : `${name}\0${changed(referenceKey("tags", name))}`,
+    () => readTaggedChildren(name, owners, "favorite-tagged"),
+  );
+  const children = () => (answer() ?? [])
+    .filter((page) => pageIdentityKey(page.name) !== pageIdentityKey(name)
+      && !props.ancestors.includes(pageIdentityKey(page.name)))
+    .slice(0, TAGGED_LIMIT);
+  const style = () => ({ "padding-left": `${6 + props.depth * INDENT_PX}px` });
+  const open = (gesture: "normal" | "sidebar" | "new-tab" | "pane", point?: { x: number; y: number }) =>
+    props.open(name, kind, gesture, point);
+  return (
+    <>
+      <div class="nav-page nav-tag-page" classList={{ active: props.isActive(props.targetName(name, kind)) }}
+        style={style()}
+        onMouseDown={internalLinkMouseDown}
+        onClick={(event) => {
+          const dest = internalLinkDest(event);
+          open(dest === "sidebar" ? "sidebar" : dest === "background" ? "new-tab" : dest === "pane" ? "pane" : "normal");
+        }}
+        onAuxClick={(event) => internalLinkAuxClick(event, () => open("new-tab"))}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.open(name, kind, "context", { x: event.clientX, y: event.clientY });
+        }}
+      >
+        <Show when={children().length > 0} fallback={<span class="nav-fav-spacer" />}>
+          <button type="button" class="nav-fav-group-toggle" aria-expanded={expanded()}
+            aria-label={expanded() ? t("sidebar-favorites-collapse-tagged-pages") : t("sidebar-favorites-expand-tagged-pages")}
+            onClick={(event) => { event.stopPropagation(); setExpanded(!expanded()); }}>
+            <ReferenceDisclosure class="nav-toggle-caret" collapsed={!expanded()} />
+          </button>
+        </Show>
+        <span class="nav-tag-mark" aria-hidden="true">#</span>
+        <SidebarTitle icon={pageIcon(name) || "⭐"} pageName={name} text={name} fullTitle={name} />
+      </div>
+      <Show when={expanded() && children().length > 0}>
+        <For each={children()}>
+          {(child) => <SidebarTagPage page={child} depth={props.depth + 1}
+            ancestors={[...props.ancestors, pageIdentityKey(name)]}
+            isActive={props.isActive} targetName={props.targetName} open={props.open} />}
+        </For>
+      </Show>
+    </>
+  );
+}
+
 const [dropTarget, setDropTarget] = createSignal<RowDropTarget | null>(null);
 const [dropDepth, setDropDepth] = createSignal(0);
 
@@ -60,7 +158,8 @@ function startDrag(from: number, event: PointerEvent) {
 
 /** The favorites tree. `targetName` is used only for the active highlight;
  *  `open` receives the favorite's stored name. Click opens, shift-click opens
- *  in the right sidebar, middle-click opens a new tab. */
+ *  in the right sidebar, middle-click opens a new tab. Page favorites may
+ *  also expose a recursive `tags::` subtree through the # expander. */
 export function SidebarFavorites(props: {
   isActive: (name: string) => boolean;
   targetName: (name: string, kind: PageKind) => string;
@@ -92,6 +191,20 @@ export function SidebarFavorites(props: {
             </Show>
           );
           const name = row.node.target;
+          const [tagExpanded, setTagExpanded] = createSignal(false);
+          const tagOwners = {};
+          // Peek one level on mount: the expander is offered only when the
+          // favorite actually has a tagged subtree. The children themselves
+          // are already in hand, so opening the row is instant.
+          const [tagAnswer] = createResource(
+            () => (name !== null && !row.node.blockId
+              ? `${name}\0${changed(referenceKey("tags", name))}`
+              : null),
+            () => readTaggedChildren(name!, tagOwners, "favorite-root"),
+          );
+          const tagChildren = () => (tagAnswer() ?? [])
+            .filter((page) => name === null || pageIdentityKey(page.name) !== pageIdentityKey(name))
+            .slice(0, TAGGED_LIMIT);
           if (name === null && !row.node.blockId) return (
             <div class="nav-page nav-fav-group" data-row-index={i()} classList={rowClass()} style={style()}
               onPointerDown={(e) => startDrag(i(), e)}>
@@ -119,26 +232,44 @@ export function SidebarFavorites(props: {
             else { openPageTarget(route); replaceActiveRoute(route); props.onActiveNavigationComplete?.(); }
           };
           return (
-            <div class="nav-page" data-row-index={i()} classList={{ active: name !== null && props.isActive(props.targetName(name, kind)), ...rowClass() }}
-              style={style()}
-              onPointerDown={(e) => startDrag(i(), e)}
-              onMouseDown={internalLinkMouseDown}
-              onClick={(e) => {
-                if (rowReorderClickSuppressed()) return;
-                const dest = internalLinkDest(e);
-                open(dest === "sidebar" ? "sidebar" : dest === "background" ? "new-tab" : dest === "pane" ? "pane" : "normal");
-              }}
-              onAuxClick={(e) => internalLinkAuxClick(e, () => open("new-tab"))}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                open("context", { x: e.clientX, y: e.clientY });
-              }}
-            >
-              {toggle}
-              {/* ⭐ via EmojiText: WebKitGTK's Skia COLRv1 path crashes painting a
-                  raw color-emoji glyph on hardened libstdc++ (#29). */}
-              <SidebarTitle icon={name ? pageIcon(name) || "⭐" : "⭐"} pageName={name ?? undefined} text={title()} fullTitle={title()} />
-            </div>
+            <>
+              <div class="nav-page" data-row-index={i()} classList={{ active: name !== null && props.isActive(props.targetName(name, kind)), ...rowClass() }}
+                style={style()}
+                onPointerDown={(e) => startDrag(i(), e)}
+                onMouseDown={internalLinkMouseDown}
+                onClick={(e) => {
+                  if (rowReorderClickSuppressed()) return;
+                  const dest = internalLinkDest(e);
+                  open(dest === "sidebar" ? "sidebar" : dest === "background" ? "new-tab" : dest === "pane" ? "pane" : "normal");
+                }}
+                onAuxClick={(e) => internalLinkAuxClick(e, () => open("new-tab"))}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  open("context", { x: e.clientX, y: e.clientY });
+                }}
+              >
+                {toggle}
+                {/* ⭐ via EmojiText: WebKitGTK's Skia COLRv1 path crashes painting a
+                    raw color-emoji glyph on hardened libstdc++ (#29). */}
+                <SidebarTitle icon={name ? pageIcon(name) || "⭐" : "⭐"} pageName={name ?? undefined} text={title()} fullTitle={title()} />
+                <Show when={name !== null && !row.node.blockId && tagChildren().length > 0}>
+                  <button type="button" class="nav-fav-tag-toggle" aria-expanded={tagExpanded()}
+                    aria-label={tagExpanded() ? t("sidebar-favorites-collapse-tagged-pages") : t("sidebar-favorites-expand-tagged-pages")}
+                    title={t("sidebar-favorites-tagged-pages")}
+                    onClick={(event) => { event.stopPropagation(); setTagExpanded(!tagExpanded()); }}>
+                    <span class="nav-tag-mark" aria-hidden="true">#</span>
+                    <ReferenceDisclosure class="nav-toggle-caret" collapsed={!tagExpanded()} />
+                  </button>
+                </Show>
+              </div>
+              <Show when={tagExpanded() && tagChildren().length > 0}>
+                <For each={tagChildren()}>
+                  {(child) => <SidebarTagPage page={child} depth={row.depth + 1}
+                    ancestors={[pageIdentityKey(name!)]}
+                    isActive={props.isActive} targetName={props.targetName} open={props.open} />}
+                </For>
+              </Show>
+            </>
           );
         }}
       </For>

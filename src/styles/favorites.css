@@ -92,6 +92,37 @@ html.drag-selection-suppressed * {
   -webkit-user-select: none !important;
 }
 
+/* A tags:: subtree is a view over page tags, not a second favorites
+   arrangement: a quiet # marks it apart from the favorite's star. */
+.nav-fav-tag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  opacity: 0.55;
+  padding: 0 3px;
+}
+.nav-fav-tag-toggle:hover,
+.nav-fav-tag-toggle[aria-expanded="true"] {
+  opacity: 1;
+}
+.nav-tag-mark {
+  color: var(--link-color);
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+.nav-tag-page {
+  opacity: 0.92;
+}
+.nav-tag-page .nav-tag-mark {
+  opacity: 0.55;
+}
 /* The label shrinks inside the full clickable row, including emoji runs. */
 .nav-page-label {
   display: block;
