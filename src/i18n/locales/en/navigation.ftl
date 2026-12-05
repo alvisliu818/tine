@@ -110,6 +110,22 @@ sidebar-favorites-expand = Expand
 
 sidebar-favorites-collapse = Collapse
 
+sidebar-favorites-collapse-tagged-pages = Collapse tagged pages
+
+sidebar-favorites-expand-tagged-pages = Expand tagged pages
+
+sidebar-favorites-tagged-pages = Tagged pages
+
+page-breadcrumb-block-path = Block path
+
+page-breadcrumb-siblings = Siblings
+
+page-breadcrumb-next-level = Next level
+
+page-breadcrumb-no-siblings = No sibling blocks
+
+page-breadcrumb-no-children = No child blocks
+
 sidebar-favorites-rename-group = Rename group { $groupName }
 
 sidebar-favorites-delete-this-group-what-it-holds-moves-up = Delete this group (what it holds moves up a level)

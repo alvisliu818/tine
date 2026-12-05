@@ -79,6 +79,36 @@ function drag(from: HTMLElement, to: HTMLElement, start: [number, number], end: 
 }
 
 describe("favorites arrangement in the sidebar", () => {
+  it("expands tagged pages recursively, ordered by fixed:: and without cycles", async () => {
+    const page = (name: string, fixed?: string) => ({
+      path: `pages/${name}.md`, name, kind: "page" as const,
+      properties: fixed === undefined ? [] : [["fixed", fixed]] as [string, string][],
+    });
+    vi.spyOn(backend(), "taggedPages").mockImplementation(async (name: string) => ({
+      anchor: "page",
+      pages: name === "Alpha"
+        ? [page("Alpha"), page("Child", "20"), page("Sibling", "10")]
+        : name === "Child" ? [page("Grandchild")] : [],
+      total: 1,
+      exceeded: false,
+      report: { supported: true, ran: [], ignored: [] },
+    }) as never);
+    const { root, dispose, rows } = mount(["Alpha", "Beta"]);
+    try {
+      await vi.waitFor(() => expect(rows()[0].querySelector(".nav-fav-tag-toggle")).not.toBeNull());
+      rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tag-toggle")!.click();
+      await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(2));
+      const tagged = [...root.querySelectorAll<HTMLElement>(".nav-tag-page")];
+      const label = (row: HTMLElement) => row.querySelector(".nav-page-label")?.textContent?.trim();
+      expect(tagged.map(label)).toEqual(["Sibling", "Child"]);
+      const child = tagged.find((row) => label(row) === "Child")!;
+      await vi.waitFor(() => expect(child.querySelector(".nav-fav-group-toggle")).not.toBeNull());
+      child.querySelector<HTMLButtonElement>(".nav-fav-group-toggle")!.click();
+      await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(3));
+      expect(label(root.querySelectorAll<HTMLElement>(".nav-tag-page")[2])).toBe("Grandchild");
+    } finally { dispose(); }
+  });
+
   it("GH #570: a Favorites page block row displays content and opens its source block", async () => {
     const uuid = "57000000-0000-4000-8000-000000000001";
     vi.spyOn(backend(), "getPage").mockResolvedValue({

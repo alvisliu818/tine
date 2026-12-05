@@ -1370,6 +1370,11 @@ export interface MessageArgs {
   "owner-protection-retry-failed": {};
   "owner-protection-status-failed": {};
   "owner-protection-title": {};
+  "page-breadcrumb-block-path": {};
+  "page-breadcrumb-next-level": {};
+  "page-breadcrumb-no-children": {};
+  "page-breadcrumb-no-siblings": {};
+  "page-breadcrumb-siblings": {};
   "page-guide-read-only": {};
   "page-icon-hint": {};
   "page-icon-label": {};
@@ -2957,11 +2962,14 @@ export interface MessageArgs {
   "sidebar-couldn-t-remove-graph": { "error": string | number };
   "sidebar-favorites": {};
   "sidebar-favorites-collapse": {};
+  "sidebar-favorites-collapse-tagged-pages": {};
   "sidebar-favorites-delete-group": { "groupName": string | number };
   "sidebar-favorites-delete-this-group-what-it-holds-moves-up": {};
   "sidebar-favorites-expand": {};
+  "sidebar-favorites-expand-tagged-pages": {};
   "sidebar-favorites-new-group": {};
   "sidebar-favorites-rename-group": { "groupName": string | number };
+  "sidebar-favorites-tagged-pages": {};
   "sidebar-journals": {};
   "sidebar-namespaces": {};
   "sidebar-new-graph": {};

@@ -41,6 +41,7 @@ import { SheetTable } from "./SheetTable";
 import { TodayTaskSummary } from "./TodayTaskSummary";
 import { selectedThemePresentation } from "../themeGallery";
 import { NamespaceCrumb, NamespaceHierarchy } from "./Namespace";
+import { PageBreadcrumb } from "./PageBreadcrumb";
 import { aliasNamesOf, visibleBody, isRenderHiddenPageProp } from "../render/block";
 import { InlineText, PageRef } from "../render/inline";
 import { EmojiText } from "../render/emoji";
@@ -1264,6 +1265,16 @@ function PageSection(props: { page: FeedPage; seen?: boolean; children?: JSX.Ele
         </Show>
         </div>
       </div>
+      <Show when={!isPublishedExport() && !props.page.guide}>
+        <PageBreadcrumb
+          pageName={props.page.name}
+          pageLabel={props.page.title}
+          pageTarget={pageTarget()}
+          roots={props.page.roots}
+          surface={editSurface()}
+          within={() => outline ?? null}
+        />
+      </Show>
       <AliasGroupHeader
         name={props.page.name}
         declared={aliasNamesOf(headerProperties(), props.page.format)}
