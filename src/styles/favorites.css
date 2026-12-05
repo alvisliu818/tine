@@ -44,6 +44,22 @@
 #sidebar-favorites-list .nav-page.active > .nav-fav-group-toggle {
   background: var(--bg-tertiary);
 }
+/* The page-tree caret sits in the same left slot as a group caret (and the
+   leaf spacer), so labels at one depth start on one column. Unlike the
+   right-edge caret it must not stick to the panned edge. */
+#sidebar-favorites-list .nav-page > .nav-fav-tree-toggle-inline {
+  position: static;
+  inset-inline-end: auto;
+  flex: 0 0 22px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+#sidebar-favorites-list .nav-page:hover > .nav-fav-tree-toggle-inline,
+#sidebar-favorites-list .nav-page.active > .nav-fav-tree-toggle-inline {
+  background: transparent;
+}
 .nav-fav-group {
   gap: 2px;
   cursor: grab;

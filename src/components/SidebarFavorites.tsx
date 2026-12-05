@@ -319,21 +319,12 @@ export function SidebarFavorites(props: {
             "padding-inline-start": `${6 + row.depth * INDENT_PX}px`,
             ...(dropping() ? { "--fav-drop-indent": `${6 + dropDepth() * INDENT_PX}px` } : {}),
           });
-          const toggle = (
-            <Show when={row.node.children.length > 0} fallback={<span class="nav-fav-spacer" />}>
-              <button type="button" class="nav-fav-group-toggle" aria-expanded={!row.node.collapsed}
-                aria-label={row.node.collapsed ? t("sidebar-favorites-expand") : t("sidebar-favorites-collapse")}
-                onClick={() => setFavoriteRowCollapsed(row.path, !row.node.collapsed)}>
-                <ReferenceDisclosure class="nav-toggle-caret" collapsed={!!row.node.collapsed} />
-              </button>
-            </Show>
-          );
           const name = row.node.target;
           const kind = row.node.kind ?? itemKind(name ?? "");
           const [allExpansion, setAllExpansion] = createSignal<AllExpansion>();
           const treeOwners = {};
           // Peek one level on mount: the caret is offered only when the
-          // favorite actually has a page tree (namespace, tag or filter rows).
+          // favorite actually has a page tree (namespace or tag rows).
           const [treeAnswer] = createResource(
             () => (name !== null && !row.node.blockId
               ? `${name}\0${changed(referenceKey("tags", name))}\0${changed(pageChangeKey(name))}\0${graphEpoch()}\0${pageInventoryRev()}\0${pageNameListVersion()}`
@@ -344,6 +335,36 @@ export function SidebarFavorites(props: {
             .filter((child) => name === null || pageIdentityKey(child.name) !== pageIdentityKey(name))
             .slice(0, TAGGED_LIMIT);
           const treeOpen = () => name !== null && (treeExpanded()[name] ?? false);
+          const treeAvailable = () => name !== null && !row.node.blockId && treeChildren().length > 0;
+          const treeToggle = (inline: boolean) => (
+            <button type="button" classList={{ "nav-fav-tree-toggle": true, "nav-fav-tree-toggle-inline": inline }}
+              aria-expanded={treeOpen()}
+              aria-label={treeOpen() ? t("sidebar-favorites-collapse-child-pages") : t("sidebar-favorites-expand-child-pages")}
+              title={t("sidebar-favorites-child-pages")}
+              onClick={(event) => {
+                event.stopPropagation();
+                const next = !treeOpen();
+                setTreeExpansion(name!, next);
+                // Alt+Click: open or close every level below too.
+                if (event.altKey) setAllExpansion((prev) => ({ value: next, epoch: (prev?.epoch ?? 0) + 1 }));
+              }}>
+              <ReferenceDisclosure class="nav-toggle-caret" collapsed={!treeOpen()} />
+            </button>
+          );
+          const toggle = (
+            <Show when={row.node.children.length > 0}
+              fallback={
+                <Show when={treeAvailable()} fallback={<span class="nav-fav-spacer" />}>
+                  {treeToggle(true)}
+                </Show>
+              }>
+              <button type="button" class="nav-fav-group-toggle" aria-expanded={!row.node.collapsed}
+                aria-label={row.node.collapsed ? t("sidebar-favorites-expand") : t("sidebar-favorites-collapse")}
+                onClick={() => setFavoriteRowCollapsed(row.path, !row.node.collapsed)}>
+                <ReferenceDisclosure class="nav-toggle-caret" collapsed={!!row.node.collapsed} />
+              </button>
+            </Show>
+          );
           if (name === null && !row.node.blockId) return (
             <div class="nav-page nav-fav-group" data-row-index={i()} classList={rowClass()} style={style()}
               onPointerDown={(e) => startDrag(i(), e)}>
@@ -390,19 +411,8 @@ export function SidebarFavorites(props: {
                 {/* ⭐ via EmojiText: WebKitGTK's Skia COLRv1 path crashes painting a
                     raw color-emoji glyph on hardened libstdc++ (#29). */}
                 <SidebarTitle icon={name ? pageIcon(name) || "⭐" : "⭐"} pageName={name ?? undefined} text={title()} fullTitle={title()} />
-                <Show when={name !== null && !row.node.blockId && treeChildren().length > 0}>
-                  <button type="button" class="nav-fav-tree-toggle" aria-expanded={treeOpen()}
-                    aria-label={treeOpen() ? t("sidebar-favorites-collapse-child-pages") : t("sidebar-favorites-expand-child-pages")}
-                    title={t("sidebar-favorites-child-pages")}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      const next = !treeOpen();
-                      setTreeExpansion(name!, next);
-                      // Alt+Click: open or close every level below too.
-                      if (event.altKey) setAllExpansion((prev) => ({ value: next, epoch: (prev?.epoch ?? 0) + 1 }));
-                    }}>
-                    <ReferenceDisclosure class="nav-toggle-caret" collapsed={!treeOpen()} />
-                  </button>
+                <Show when={row.node.children.length > 0 && treeAvailable()}>
+                  {treeToggle(false)}
                 </Show>
               </div>
               <Show when={treeOpen() && treeChildren().length > 0}>

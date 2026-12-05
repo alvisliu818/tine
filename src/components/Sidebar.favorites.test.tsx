@@ -98,7 +98,11 @@ describe("favorites arrangement in the sidebar", () => {
     const { root, dispose, rows } = mount(["Alpha", "Beta"]);
     try {
       await vi.waitFor(() => expect(rows()[0].querySelector(".nav-fav-tree-toggle")).not.toBeNull());
-      rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tree-toggle")!.click();
+      const treeToggle = rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tree-toggle")!;
+      // The caret lives in the left slot, before the star and label.
+      expect(rows()[0].firstElementChild).toBe(treeToggle);
+      expect(treeToggle.nextElementSibling).toBe(rows()[0].querySelector(".nav-page-label"));
+      treeToggle.click();
       await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(2));
       const tagged = [...root.querySelectorAll<HTMLElement>(".nav-tag-page")];
       const label = (row: HTMLElement) => row.querySelector(".nav-page-label")?.textContent?.trim();
