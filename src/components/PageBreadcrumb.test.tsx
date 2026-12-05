@@ -207,6 +207,32 @@ it("nests deeper levels under their row without opening another panel", async ()
   } finally { dispose(); }
 });
 
+it("keeps a branch open when a sibling is hovered and when the pointer leaves", async () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const row = (depth: number, title: string) =>
+      [...menu.querySelectorAll<HTMLElement>(`.page-breadcrumb-menu-row[data-depth='${depth}']`)]
+        .find((candidate) => candidate.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === title)!;
+    row(0, "Root").dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    await vi.waitFor(() => expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1), { timeout: 1500 });
+    row(0, "Other root").dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1);
+    menu.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(document.querySelector(".page-breadcrumb-menu")).not.toBeNull();
+    expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1);
+  } finally { dispose(); }
+});
+
 it("expands and collapses a branch without changing the breadcrumb trail", async () => {
   fixture();
   const { root, dispose } = renderBreadcrumb();
