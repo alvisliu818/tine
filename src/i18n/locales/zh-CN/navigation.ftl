@@ -112,6 +112,12 @@ sidebar-favorites-expand-tagged-pages = 展开标签子页面
 
 sidebar-favorites-tagged-pages = 标签子页面
 
+sidebar-favorites-child-pages = 子页面
+
+sidebar-favorites-collapse-child-pages = 折叠子页面
+
+sidebar-favorites-expand-child-pages = 展开子页面
+
 page-breadcrumb-block-path = 块路径
 
 page-breadcrumb-siblings = 同级块

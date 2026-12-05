@@ -114,6 +114,12 @@ sidebar-favorites-expand-tagged-pages = Expand tagged pages
 
 sidebar-favorites-tagged-pages = Tagged pages
 
+sidebar-favorites-child-pages = Child pages
+
+sidebar-favorites-collapse-child-pages = Collapse child pages
+
+sidebar-favorites-expand-child-pages = Expand child pages
+
 page-breadcrumb-block-path = Block path
 
 page-breadcrumb-siblings = Siblings

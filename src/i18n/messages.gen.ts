@@ -3133,11 +3133,14 @@ export interface MessageArgs {
   "sidebar-couldn-t-create-the-graph": { "error": string | number };
   "sidebar-couldn-t-open-the-graph-picker": { "error": string | number };
   "sidebar-favorites": {};
+  "sidebar-favorites-child-pages": {};
   "sidebar-favorites-collapse": {};
+  "sidebar-favorites-collapse-child-pages": {};
   "sidebar-favorites-collapse-tagged-pages": {};
   "sidebar-favorites-delete-group": { "groupName": string | number };
   "sidebar-favorites-delete-this-group-what-it-holds-moves-up": {};
   "sidebar-favorites-expand": {};
+  "sidebar-favorites-expand-child-pages": {};
   "sidebar-favorites-expand-tagged-pages": {};
   "sidebar-favorites-new-group": {};
   "sidebar-favorites-rename-group": { "groupName": string | number };
