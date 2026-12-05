@@ -95,9 +95,11 @@
   border-color: var(--link-color);
   opacity: 1;
 }
-/* Aligns a leaf's star with the caret column of a row that has children. */
+/* Aligns a leaf's star with the caret column of a row that has children. The
+   toggle is 14px of icon plus its 4px side padding, so the spacer must use the
+   same 22px width or sibling labels drift by the padding. */
 .nav-fav-spacer {
-  flex: 0 0 14px;
+  flex: 0 0 22px;
 }
 .nav-fav-add-group {
   font-size: 0.78rem;
