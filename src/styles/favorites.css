@@ -27,7 +27,7 @@
   overflow: visible;
   padding-top: 3px;
   padding-bottom: 3px;
-  gap: 4px;
+  gap: 2px;
 }
 #sidebar-favorites-list .nav-page > .nav-fav-tree-toggle,
 #sidebar-favorites-list .nav-page > .nav-fav-group-toggle {
@@ -50,7 +50,7 @@
 #sidebar-favorites-list .nav-page > .nav-fav-tree-toggle-inline {
   position: static;
   inset-inline-end: auto;
-  flex: 0 0 22px;
+  flex: 0 0 14px;
   justify-content: center;
   padding: 0;
   border-radius: 4px;
@@ -112,10 +112,10 @@
   opacity: 1;
 }
 /* Aligns a leaf's star with the caret column of a row that has children. The
-   toggle is 14px of icon plus its 4px side padding, so the spacer must use the
-   same 22px width or sibling labels drift by the padding. */
+   caret is a 14px icon in a 14px slot; leaves use the same width so sibling
+   labels stay on one column while the caret sits close to the name. */
 .nav-fav-spacer {
-  flex: 0 0 22px;
+  flex: 0 0 14px;
 }
 .nav-fav-add-group {
   font-size: 0.78rem;
