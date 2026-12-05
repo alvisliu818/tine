@@ -9,12 +9,11 @@ import { backend } from "../backend";
 import type { EditKinds } from "../editKind";
 import type { PageDto } from "../types";
 import { bindTestHost } from "../document/host/wiring.test.support";
-import { readPageProperty } from "../document";
 import { contextMenu, favorites, seedFavorites, setContextMenu, setRecentPages } from "../ui";
 import { openJournals, route } from "../router";
 import { Sidebar } from "./Sidebar";
 import { ContextMenu } from "./ContextMenu";
-import { mergeChildRows, parseQuickFilters } from "./SidebarFavorites";
+import { mergeChildRows } from "./SidebarFavorites";
 
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
 function setRect(el: Element, top: number) {
@@ -127,49 +126,6 @@ describe("favorites arrangement in the sidebar", () => {
       ["beta", "Root/beta"],
       ["Loose", "Loose"],
     ]);
-  });
-
-  it("parses quick-filters groups into fixed-numbered chains", () => {
-    // Like the plugin's regex, a run of links is one chain: separate chains
-    // with a non-space separator (a comma here), not just a line break.
-    const filters = parseQuickFilters("10 [[Area]] [[Project]], [[Solo]] [[Later]], 5 [[Solo]] [[Deeper]]");
-    expect(filters.map((filter) => ({
-      tags: filter.tags,
-      fixed: filter.fixed === Number.POSITIVE_INFINITY ? "last" : filter.fixed,
-      children: filter.children.map((child) => child.tags),
-    }))).toEqual([
-      { tags: ["Area"], fixed: 10, children: [["Area", "Project"]] },
-      { tags: ["Solo"], fixed: "last", children: [["Solo", "Later"], ["Solo", "Deeper"]] },
-    ]);
-    expect(parseQuickFilters('"10 [[Area]]"').map((filter) => filter.tags)).toEqual([["Area"]]);
-  });
-
-  it("shows a page's quick filters as filter rows and applies the chain on click", async () => {
-    const alpha = {
-      name: "Alpha", kind: "page" as const, title: "Alpha", id: "pages/Alpha.md", rev: "1", format: "md",
-      pre_block: "quick-filters:: 10 [[Project]] [[Work]]", blocks: [],
-    };
-    vi.spyOn(backend(), "getPage").mockImplementation(async (name: string) => name === "Alpha" ? alpha as never : null);
-    vi.spyOn(backend(), "taggedPages").mockResolvedValue({
-      anchor: "page", pages: [], total: 0, exceeded: false,
-      report: { supported: true, ran: [], ignored: [] },
-    } as never);
-    const { root, dispose, rows } = mount(["Alpha"]);
-    try {
-      await vi.waitFor(() => expect(rows()[0].querySelector(".nav-fav-tree-toggle")).not.toBeNull());
-      rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tree-toggle")!.click();
-      await vi.waitFor(() => expect(root.querySelector(".nav-quick-filter")).not.toBeNull());
-      const label = (row: Element | null) => row?.querySelector(".nav-page-label")?.textContent?.trim();
-      const project = root.querySelector<HTMLElement>(".nav-quick-filter")!;
-      expect(label(project)).toBe("Project");
-      project.querySelector<HTMLButtonElement>(".nav-fav-group-toggle")!.click();
-      await vi.waitFor(() => expect(root.querySelectorAll(".nav-quick-filter")).toHaveLength(2));
-      const work = [...root.querySelectorAll<HTMLElement>(".nav-quick-filter")].find((row) => label(row) === "Work")!;
-      work.click();
-      await vi.waitFor(() => expect(readPageProperty("Alpha", "filters")).toBe('{"project" true, "work" true}'));
-      // The row is a tag page shortcut: clicking it opens "Work", not "Alpha".
-      await vi.waitFor(() => expect(route()).toMatchObject({ kind: "page", name: "Work" }));
-    } finally { dispose(); }
   });
 
   it("Alt+Click on a favorite's caret opens every level below it", async () => {

@@ -9,9 +9,7 @@ import { resolveBlockBatched, blockRefTarget } from "../resolveBatch";
 import { changed, pageChangeKey } from "../changeKeys";
 import { readOr } from "../resourceRead";
 import { visibleBody } from "../render/block";
-import { admitRead, ensurePageLoaded, formatForPage, pageByName, setPageProperty } from "../document";
-import { pagePropertyEntries } from "../editor/properties";
-import { writeReferenceFilters, type ReferenceFilters } from "../referenceFilters";
+import { formatForPage } from "../document";
 import { openPageTarget, replaceActiveRoute, openInNewTab } from "../router";
 import { openRouteInOtherPane } from "../panes";
 import { openBlockInSidebar, openBlockRefContextMenu } from "../ui";
@@ -26,7 +24,7 @@ import { pageIcon } from "../pageIconBatch";
 import type { PageKind } from "../types";
 import { backend } from "../backend";
 import { graphEpoch, graphMeta, pageInventoryRev } from "../graphSession";
-import { bindingOwner, graphOwner, latestOwner, readOwned } from "../owned";
+import { graphOwner, latestOwner, readOwned } from "../owned";
 import { allPageNames } from "../pages";
 import { pageIdentityKey } from "../pageIdentity";
 import { referenceKey } from "../referenceKeys";
@@ -63,109 +61,18 @@ async function readTaggedChildren(name: string, owners: object, key: string): Pr
   }
 }
 
-/** One chain of a page's `quick-filters::` property: `a` (and, when nested,
- *  `a > b > c`), the plugin's chain node. `tags` is the whole path. */
-export type QuickFilter = { tags: string[]; fixed: number; children: QuickFilter[] };
-
-/** Parse `quick-filters::` like the plugin's `Xs`: each group is an optional
- *  leading number plus one or more `[[page]]` links; the number is the group's
- *  `fixed`, and `10 [[a]] [[b]] [[c]]` nests b under a and c under b. Groups
- *  with the same first link merge. The plugin JSON-parses the property, so a
- *  JSON string or array is accepted here too; plain text works as written. */
-export function parseQuickFilters(value: string): QuickFilter[] {
-  let text = value.trim();
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed === "string") text = parsed;
-    else if (Array.isArray(parsed)) text = parsed.filter((part): part is string => typeof part === "string").join(" ");
-  } catch {
-    // A plain `10 [[a]] [[b]]` value is the common spelling.
-  }
-  const groups = text.match(/(?:\d+\s+)?(?:\[\[[^\]]+\]\]\s*)+/g) ?? [];
-  const roots = new Map<string, QuickFilter>();
-  for (const group of groups) {
-    const parts = [...group.matchAll(/\[\[([^\]]+)\]\]\s*|(\d+)/g)];
-    const fixed = parts[0]?.[2] ? Number.parseInt(parts[0][2], 10) : Number.POSITIVE_INFINITY;
-    const names = (parts[0]?.[2] ? parts.slice(1) : parts)
-      .map((match) => match[1]?.trim())
-      .filter((name): name is string => !!name);
-    if (!names.length) continue;
-    let chain = roots.get(names[0]);
-    if (!chain) {
-      chain = { tags: [names[0]], fixed, children: [] };
-      roots.set(names[0], chain);
-    }
-    for (const tag of names.slice(1)) {
-      let next: QuickFilter | undefined = chain.children.find((child) => child.tags[child.tags.length - 1] === tag);
-      if (!next) {
-        next = { tags: [...chain.tags, tag], fixed: Number.POSITIVE_INFINITY, children: [] };
-        chain.children.push(next);
-      }
-      chain = next;
-    }
-  }
-  return [...roots.values()];
-}
-
-/** The rows a page's `quick-filters::` value shows: the plugin's filter rows,
- *  with the label below the page (`name/a` shows `a`) and the whole chain as
- *  the filter to apply on click. */
-function quickFilterRows(page: string, pageKind: PageKind, filters: readonly QuickFilter[]): TreeRow[] {
-  const relative = (tag: string) => {
-    const prefix = `${page.toLowerCase()}/`;
-    return tag.toLowerCase().startsWith(prefix) ? tag.slice(prefix.length) : tag;
-  };
-  const row = (node: QuickFilter): TreeRow => ({
-    name: page,
-    kind: pageKind,
-    label: relative(node.tags[node.tags.length - 1]),
-    fixed: node.fixed,
-    filter: { page, pageKind, tags: [...node.tags] },
-    subitems: node.children.map(row),
-  });
-  return filters.map(row);
-}
-
-/** Write a quick filter's chain to the page's `filters::` property, loading the
- *  page first when it is not in the working set. The plugin writes the block
- *  and scrolls; Tine's guarded page property is the same store operation.
- *  A loaded page keeps its unsaved edits: the write goes through the document
- *  edit, never a fresh read of the file. */
-async function applyQuickFilters(page: string, kind: PageKind, tags: readonly string[]): Promise<void> {
-  try {
-    if (!pageByName(page)) {
-      const read = await admitRead(bindingOwner(), () => backend().getPage(page, kind),
-        (dto) => [page, ...(dto ? [dto.name] : [])],
-        (dto) => dto ? ensurePageLoaded(dto) : "missing");
-      if (read.kind !== "current" || read.value === "missing") return;
-    }
-    const filters = Object.create(null) as ReferenceFilters;
-    for (const tag of tags) filters[tag.toLowerCase()] = "in";
-    setPageProperty(page, "filters", writeReferenceFilters(filters));
-  } catch {
-    // The page still opens; only the filter is lost.
-  }
-}
-
 /** One row of a favorite's expanded page tree (the Logseq Favorite Tree
- *  plugin's row): a namespace child, a page tagged with the parent, or a
- *  `quick-filters::` chain. */
+ *  plugin's row): a namespace child or a page tagged with the parent. */
 export type TreeRow = {
   name: string;
   kind: PageKind;
   /** What the row shows: the segment below the parent for a namespace child
-   *  (the plugin's `displayName`), the full name for a tagged page, the
-   *  trailing tag for a filter row. */
+   *  (the plugin's `displayName`), the full name for a tagged page. */
   label: string;
   /** The plugin's `:block/properties :fixed`; absent sorts last. */
   fixed: number;
-  /** A quick-filter row: the page that owns the property and the chain to
-   *  apply. Clicking navigates to that page with `filters::` set. */
-  filter?: { page: string; pageKind: PageKind; tags: string[] };
-  /** A filter row's deeper chain (`a > b`), shown by its own arrow. */
-  subitems?: TreeRow[];
 };
-/** Merge one page's two child sources into the Favorite Tree's rows, in the
+/** Merge one page's child sources into the Favorite Tree's rows, in the
  *  plugin's order: `fixed::` ascending first, then label. Namespace children
  *  carry the label below their parent (`displayName`); tagged pages show their
  *  full name. A tagged page named below the parent (`name/...`) is already a
@@ -174,13 +81,11 @@ export function mergeChildRows(
   name: string,
   namespaceChildren: readonly { full: string; seg: string; kind?: PageKind }[],
   tagged: readonly PageRow[],
-  quickFilters: readonly TreeRow[] = [],
 ): TreeRow[] {
   const rows: TreeRow[] = [];
   const seen = new Set<string>([pageIdentityKey(name)]);
   const add = (row: TreeRow) => {
-    // Filter rows share their page's `name`; their identity is the chain.
-    const identity = row.filter ? `filter:${row.filter.tags.join("\0")}` : pageIdentityKey(row.name);
+    const identity = pageIdentityKey(row.name);
     if (seen.has(identity)) return;
     seen.add(identity);
     rows.push(row);
@@ -193,31 +98,14 @@ export function mergeChildRows(
     if (pageIdentityKey(page.name).startsWith(below)) continue;
     add({ name: page.name, kind: page.kind, label: page.name, fixed: fixedOrder(page) });
   }
-  for (const row of quickFilters) add(row);
   return rows
     .sort((left, right) => left.fixed - right.fixed || left.label.localeCompare(right.label))
     .slice(0, TAGGED_LIMIT);
 }
 
-/** A page's `quick-filters::` rows, read from its opening pre-block. A failed
- *  read or no property is an empty list, never a sidebar crash. */
-async function readQuickFilterRows(page: string, kind: PageKind, owners: object, key: string): Promise<TreeRow[]> {
-  try {
-    const owner = latestOwner(owners, `${key}:quick`, graphOwner());
-    const read = await readOwned(owner, backend().getPage(page, kind));
-    if (read.kind !== "current" || !read.value) return [];
-    const entry = pagePropertyEntries(read.value.pre_block, read.value.format === "org" ? "org" : "md")
-      .find((property) => property.key === "quick-filters");
-    return entry ? quickFilterRows(page, kind, parseQuickFilters(entry.value)) : [];
-  } catch {
-    return [];
-  }
-}
-
 /** The Favorite Tree's children of `name`: its namespace descendants (the
- *  plugin's `:block/namespace` children, from the shared page inventory),
- *  pages tagged with it (`tags::` / the `hierarchyProperty`), and its
- *  `quick-filters::` chains. */
+ *  plugin's `:block/namespace` children, from the shared page inventory) and
+ *  pages tagged with it (`tags::` / the `hierarchyProperty`). */
 async function readChildRows(name: string, kind: PageKind, owners: object, key: string): Promise<TreeRow[]> {
   let namespaceChildren: { full: string; seg: string; kind?: PageKind }[] = [];
   try {
@@ -225,11 +113,8 @@ async function readChildRows(name: string, kind: PageKind, owners: object, key: 
   } catch {
     // The other child sources still load.
   }
-  const [tagged, quickFilters] = await Promise.all([
-    readTaggedChildren(name, owners, key),
-    readQuickFilterRows(name, kind, owners, key),
-  ]);
-  return mergeChildRows(name, namespaceChildren, tagged, quickFilters);
+  const tagged = await readTaggedChildren(name, owners, key);
+  return mergeChildRows(name, namespaceChildren, tagged);
 }
 
 /** Alt+Click on an arrow opens or closes a row's WHOLE subtree, like the
@@ -295,12 +180,6 @@ function SidebarTreePage(props: {
   expansion: ExpansionState;
   forced?: AllExpansion;
 }): JSX.Element {
-  // A quick-filter chain row is local data, not a page subtree: it never loads
-  // the page inventory and never waits on a child resource.
-  if (props.row.filter) {
-    return <SidebarFilterRow row={props.row} depth={props.depth} open={props.open}
-      expansion={props.expansion} forced={props.forced} />;
-  }
   const [ownAll, setOwnAll] = createSignal<AllExpansion>();
   const owners = {};
   const name = props.row.name;
@@ -321,7 +200,7 @@ function SidebarTreePage(props: {
     () => readChildRows(name, kind, owners, "favorite-child"),
   );
   const children = () => (answer() ?? [])
-    .filter((row) => row.filter || !props.ancestors.includes(pageIdentityKey(row.name)))
+    .filter((row) => !props.ancestors.includes(pageIdentityKey(row.name)))
     .slice(0, TAGGED_LIMIT);
   const style = () => ({ "padding-left": `${6 + props.depth * INDENT_PX}px` });
   const open = (gesture: "normal" | "sidebar" | "new-tab" | "pane", point?: { x: number; y: number }) =>
@@ -361,81 +240,6 @@ function SidebarTreePage(props: {
           {(child) => <SidebarTreePage row={child} depth={props.depth + 1}
             ancestors={[...props.ancestors, pageIdentityKey(name)]}
             isActive={props.isActive} targetName={props.targetName} open={props.open}
-            expansion={props.expansion} forced={forced()} />}
-        </For>
-      </Show>
-    </>
-  );
-}
-
-/** A `quick-filters::` chain row. The row names a tag page, so a normal click
- *  opens that page (Ctrl/Cmd: new tab, middle: new tab) after applying the
- *  whole chain to the page that owns the property. Shift+Click keeps the
- *  plugin's filter-view gesture: it opens the owning page in the right sidebar
- *  so its filtered references can be inspected without leaving the tag page.
- *  Its arrow opens the deeper chain (`10 [[a]] [[b]]`: b lives under a);
- *  Alt+Click opens the whole chain. */
-function SidebarFilterRow(props: {
-  row: TreeRow;
-  depth: number;
-  open: (name: string, kind: PageKind, gesture: "normal" | "sidebar" | "new-tab" | "pane" | "context", point?: { x: number; y: number }) => void;
-  expansion: ExpansionState;
-  forced?: AllExpansion;
-}): JSX.Element {
-  const filter = () => props.row.filter!;
-  // One chain row's identity: its page plus the tags it applies. Two chains
-  // with the same first tag but different depth stay independent.
-  const key = () => `${filter().page}\0filter:${filter().tags.join("/")}`;
-  const [ownAll, setOwnAll] = createSignal<AllExpansion>();
-  const expanded = () => props.expansion.isExpanded(key());
-  createEffect(on(() => props.forced?.epoch, () => {
-    const forced = props.forced;
-    if (!forced) return;
-    setOwnAll(undefined);
-    props.expansion.setExpanded(key(), forced.value);
-  }));
-  const children = () => props.row.subitems ?? [];
-  const forced = () => ownAll() ?? props.forced;
-  const style = () => ({ "padding-left": `${6 + props.depth * INDENT_PX}px` });
-  const open = (gesture: "sidebar" | "new-tab" | "pane" | "normal") => {
-    const { page, pageKind, tags } = filter();
-    // The row is labelled with the deepest tag in the chain; that is the page
-    // the user expects to open. Applying the chain still targets its owner.
-    const target = tags[tags.length - 1] ?? page;
-    void applyQuickFilters(page, pageKind, tags).then(() =>
-      gesture === "sidebar"
-        ? props.open(page, pageKind, "sidebar")
-        : props.open(target, "page", gesture));
-  };
-  return (
-    <>
-      <div class="nav-page nav-tag-page nav-quick-filter" style={style()}
-        onMouseDown={internalLinkMouseDown}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          const dest = internalLinkDest(event);
-          open(dest === "sidebar" ? "sidebar" : dest === "background" ? "new-tab" : dest === "pane" ? "pane" : "normal");
-        }}
-        onAuxClick={(event) => internalLinkAuxClick(event, () => open("new-tab"))}
-      >
-        <Show when={children().length > 0} fallback={<span class="nav-fav-spacer" />}>
-          <button type="button" class="nav-fav-group-toggle" aria-expanded={expanded()}
-            aria-label={expanded() ? t("sidebar-favorites-collapse-child-pages") : t("sidebar-favorites-expand-child-pages")}
-            onClick={(event) => {
-              event.stopPropagation();
-              const next = !expanded();
-              props.expansion.setExpanded(key(), next);
-              if (event.altKey) setOwnAll({ value: next, epoch: (ownAll()?.epoch ?? 0) + 1 });
-            }}>
-            <ReferenceDisclosure class="nav-toggle-caret" collapsed={!expanded()} />
-          </button>
-        </Show>
-        <SidebarTitle icon="🔍" text={props.row.label} fullTitle={filter().tags.join(" › ")} />
-      </div>
-      <Show when={expanded() && children().length > 0}>
-        <For each={children()}>
-          {(child) => <SidebarFilterRow row={child} depth={props.depth + 1} open={props.open}
             expansion={props.expansion} forced={forced()} />}
         </For>
       </Show>
@@ -537,7 +341,7 @@ export function SidebarFavorites(props: {
             () => readChildRows(name!, kind, treeOwners, "favorite-root"),
           );
           const treeChildren = () => (treeAnswer() ?? [])
-            .filter((child) => child.filter || name === null || pageIdentityKey(child.name) !== pageIdentityKey(name))
+            .filter((child) => name === null || pageIdentityKey(child.name) !== pageIdentityKey(name))
             .slice(0, TAGGED_LIMIT);
           const treeOpen = () => name !== null && (treeExpanded()[name] ?? false);
           if (name === null && !row.node.blockId) return (
