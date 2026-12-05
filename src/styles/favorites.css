@@ -1,10 +1,48 @@
 /* Favorites arrangement (family 22). A label is text the user types, so it is
    an input; otherwise it is an ordinary `.nav-page` row with the same drag and
    indent, because a label and a favorite are one node type. */
+
+/* A label is page data, not chrome: long names and deep tree rows scroll
+   horizontally inside the tree instead of ending at the pane edge in an
+   ellipsis. The tree owns the scrollbar, so the sidebar header, other
+   sections and the footer stay put. `max-content` lets the widest row define
+   the range; `min-width: 100%` keeps ordinary rows as wide as the list. */
+#sidebar-favorites-list {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+@media (pointer: fine) {
+  #sidebar-favorites-list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
 #sidebar-favorites-list .nav-page {
+  width: max-content;
+  min-width: 100%;
+  /* The caret must be able to stick to the visible edge when a long row is
+     panned; a clipping row would make it the sticky containing block. */
+  overflow: visible;
   padding-top: 3px;
   padding-bottom: 3px;
   gap: 4px;
+}
+#sidebar-favorites-list .nav-page > .nav-fav-tree-toggle,
+#sidebar-favorites-list .nav-page > .nav-fav-group-toggle {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
+  background: var(--bg-secondary);
+}
+#sidebar-favorites-list .nav-page:hover > .nav-fav-tree-toggle,
+#sidebar-favorites-list .nav-page:hover > .nav-fav-group-toggle,
+#sidebar-favorites-list .nav-page.active > .nav-fav-tree-toggle,
+#sidebar-favorites-list .nav-page.active > .nav-fav-group-toggle {
+  background: var(--bg-tertiary);
 }
 .nav-fav-group {
   gap: 2px;
