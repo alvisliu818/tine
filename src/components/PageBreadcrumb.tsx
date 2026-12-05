@@ -26,6 +26,9 @@ const MENU_LIMIT = 20;
 const MENU_WIDTH = 280;
 const HOVER_DELAY_MS = 400;
 const SUBMENU_DELAY_MS = 400;
+/** Grace period after the pointer leaves the panel or the crumb bar, so the
+ *  4px gap between a crumb and the panel it opens does not close it mid-move. */
+const LEAVE_DELAY_MS = 200;
 const LABEL_MAX = 50;
 
 /** One node of the vertical breadcrumb tree. A popup may hang under a row of
@@ -75,6 +78,7 @@ export function PageBreadcrumb(props: {
   let menuEl: HTMLElement | undefined;
   let menuAnchor: HTMLElement | undefined;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   let expandToken = 0;
   let scrollRaf: number | null = null;
   let relatedCache: { key: string; time: number; items: PopupItem[] } | null = null;
@@ -206,8 +210,28 @@ export function PageBreadcrumb(props: {
     showTimer = undefined;
   };
 
+  const cancelClose = () => {
+    if (leaveTimer !== undefined) clearTimeout(leaveTimer);
+    leaveTimer = undefined;
+  };
+
+  /** The pointer left the panel (or the bar, heading nowhere near it): close
+   *  after a beat. Entering either surface again cancels the pending close,
+   *  so sliding off a crumb and into the panel it opened keeps it alive. */
+  const closeSoon = () => {
+    cancelClose();
+    if (!menu()) return;
+    leaveTimer = setTimeout(() => {
+      leaveTimer = undefined;
+      // A missed enter/leave pair must not shut a panel the pointer sits on.
+      if (menuEl?.matches(":hover")) return;
+      closeAll();
+    }, LEAVE_DELAY_MS);
+  };
+
   const closeAll = () => {
     clearTimers();
+    cancelClose();
     if (scrollRaf !== null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; }
     expandToken++;
     menuEl = undefined;
@@ -254,6 +278,7 @@ export function PageBreadcrumb(props: {
     items: PopupItem[] | (() => Promise<PopupItem[]>),
     active: string | null,
   ) => {
+    cancelClose();
     if (menu() && menuAnchor === anchor) {
       if (showTimer !== undefined) clearTimeout(showTimer);
       showTimer = undefined;
@@ -448,16 +473,19 @@ export function PageBreadcrumb(props: {
     owner.document.addEventListener("keydown", onKeyDown, true);
     onCleanup(() => {
       clearTimers();
+      cancelClose();
       owner.document.removeEventListener("pointerdown", onPointerDown, true);
       owner.removeEventListener("scroll", onScroll, true);
       owner.document.removeEventListener("keydown", onKeyDown, true);
     });
   });
-  onCleanup(clearTimers);
+  onCleanup(() => { clearTimers(); cancelClose(); });
 
   return (
     <>
-      <div class="page-breadcrumb" aria-label={t("page-breadcrumb-block-path")}>
+      <div class="page-breadcrumb" aria-label={t("page-breadcrumb-block-path")}
+        onPointerEnter={cancelClose}
+        onPointerLeave={() => { if (menu()) closeSoon(); else clearTimers(); }}>
         <a class="crumb crumb-page page-breadcrumb-page"
           data-ref={props.pageName}
           title={props.pageLabel}
@@ -514,6 +542,8 @@ export function PageBreadcrumb(props: {
         {(open) => (
           <FloatingPortal>
             <div class="page-breadcrumb-menu" role="tree" data-level="0"
+              onPointerEnter={cancelClose}
+              onPointerLeave={closeSoon}
               ref={(element) => {
                 menuEl = element;
                 requestAnimationFrame(positionMenu);
