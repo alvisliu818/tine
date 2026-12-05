@@ -366,6 +366,7 @@ const ORDERED_WRITES: &[&str] = &[
     "set_logical_outdenting",
     "set_guide_announced",
     "set_default_journal_template",
+    "set_default_page_template",
     "set_start_of_week",
     "set_preferred_format",
     "set_journal_title_format",

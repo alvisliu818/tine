@@ -342,6 +342,9 @@ export interface Backend {
   /** Set (or clear, with null) the new-journal default template in config.edn
    *  `:default-templates {:journals "Name"}`. */
   setDefaultJournalTemplate(name: string | null): Promise<void>;
+  /** Set (or clear, with null) the new-page default template in config.edn
+   *  `:default-templates {:pages "Name"}`. */
+  setDefaultPageTemplate(name: string | null): Promise<void>;
   /** Persist the first day of week to config.edn `:start-of-week` (Logseq
    *  convention: 0=Monday … 6=Sunday). */
   setStartOfWeek(n: number): Promise<void>;

@@ -65,6 +65,11 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-05: `menu.block.full` 21→22 and `mobile.menu.block.full` 21→22 for
+  **Use for new pages**, the per-template toggle that makes newly created
+  ordinary pages start from that template. The action belongs beside **Use for
+  new journals** on the template block; hiding it in config only would leave no
+  discoverable way to choose the page template. No other surface grows.
 - 2026-11-15, D-20261115-ALF / GH #892 (Martin: "put it under fine tuning"): `settings.appearance.advanced`
   18→19 for the one **Author marks** Fine-tuning row (Tint or Thread). It stays behind Advanced; the
   alternative, a custom.css-only look, was declined because `custom.css` cannot add the window class.

@@ -57,6 +57,35 @@ export function setJournalTemplate(name: string | null) {
       }
     });
 }
+
+// The same ordered, revisioned write path for the new-page template.
+const pageTemplateWrites = {};
+let confirmedPageTemplate: { root: string; value: string | null } | null = null;
+
+/** Set (or clear, with null) the template inserted into newly created pages,
+ *  persisting it to config.edn `:default-templates {:pages "Name"}`. */
+export function setPageTemplate(name: string | null) {
+  const binding = captureBinding();
+  const m = graphMeta();
+  if (m && confirmedPageTemplate?.root !== m.root) {
+    confirmedPageTemplate = { root: m.root, value: m.default_page_template ?? null };
+  }
+  const root = m?.root;
+  const revision = advanceRevision(pageTemplateWrites);
+  if (m) setGraphMeta({ ...m, default_page_template: name });
+  void serializeDurable(pageTemplateWrites, bindingOwner(), () => backend().setDefaultPageTemplate(name))
+    .then((result) => {
+      if (result.kind === "current" && root !== undefined && confirmedPageTemplate?.root === root) confirmedPageTemplate = { root, value: name };
+    })
+    .catch((e) => {
+      pushToast(msg("graph-session-couldn-t-save-the-page-template-setting", { error: String(e) }), "error");
+      if (!bindingCurrent(binding) || currentRevision(pageTemplateWrites) !== revision) return;
+      const cur = graphMeta();
+      if (cur && cur.root === root && confirmedPageTemplate?.root === root) {
+        setGraphMeta({ ...cur, default_page_template: confirmedPageTemplate.value });
+      }
+    });
+}
 // Bumped when the open graph changes, so views reload against the new graph.
 export const [graphEpoch, setGraphEpoch] = createSignal(0);
 export function bumpGraphEpoch() {

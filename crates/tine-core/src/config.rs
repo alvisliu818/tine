@@ -96,6 +96,9 @@ pub struct Config {
     /// empty journal page: trimmed, and a blank name is `None` (OG
     /// `state/get-default-journal-template`).
     pub default_journal_template: Option<String>,
+    /// `:default-templates {:pages "Name"}` — template applied when a new
+    /// ordinary page is created: trimmed, and a blank name is `None`.
+    pub default_page_template: Option<String>,
     /// `:default-home {:page "Name"}` — the graph's home page (OG
     /// `state/get-default-home`). Only a string `:page` directly inside a
     /// top-level `:default-home` map counts; blank is `None`.
@@ -274,6 +277,7 @@ impl Default for Config {
             property_pages_enabled: true,
             property_pages_excludelist: Vec::new(),
             default_journal_template: None,
+            default_page_template: None,
             default_home: None,
             favorites: Vec::new(),
             favorites_page: None,
@@ -347,6 +351,7 @@ impl Config {
             linked_references_collapsed_threshold: _,
             ref_default_open_blocks_level: _,
             default_journal_template: _,
+            default_page_template: _,
             favorites: _,
             mobile_gestures_disabled_in_block_with_tags: _,
             quick_capture_template_text: _,
@@ -513,6 +518,10 @@ impl Config {
         cfg.property_pages_excludelist = settings.keyword_set(":property-pages/excludelist");
         cfg.default_journal_template = settings
             .nested_string(":default-templates", ":journals")
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        cfg.default_page_template = settings
+            .nested_string(":default-templates", ":pages")
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
         cfg.default_home = settings
@@ -1717,6 +1726,23 @@ mod tests {
         );
         assert_eq!(
             Config::parse(r#"{:preferred-format "Markdown"}"#).default_journal_template,
+            None
+        );
+    }
+
+    #[test]
+    fn default_page_template() {
+        let edn = r#"{:default-templates {:pages "  Pages  "}}"#;
+        assert_eq!(
+            Config::parse(edn).default_page_template.as_deref(),
+            Some("Pages")
+        );
+        assert_eq!(
+            Config::parse(r#"{:default-templates {:pages "   "}}"#).default_page_template,
+            None
+        );
+        assert_eq!(
+            Config::parse(r#"{:default-templates {:journals "Daily"}}"#).default_page_template,
             None
         );
     }

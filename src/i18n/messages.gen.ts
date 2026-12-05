@@ -577,7 +577,9 @@ export interface MessageArgs {
   "context-menu-ui-this-page-target-changed-reopen-the-page-actions-menu": {};
   "context-menu-ui-tip-in-the-template-expand-when-it-s-inserted": {};
   "context-menu-ui-use-for-new-journals": {};
+  "context-menu-ui-use-for-new-pages": {};
   "context-menu-ui-used-for-new-journals": {};
+  "context-menu-ui-used-for-new-pages": {};
   "context-menu-ui-zoom-into-block": {};
   "context-menu-ui-zoom-into-cell": {};
   "crossing-notice-changed-block": { "text": string | number };
@@ -1166,6 +1168,7 @@ export interface MessageArgs {
   "graph-row-menu-remove-from-this-list": {};
   "graph-row-menu-show-in-folder": {};
   "graph-session-couldn-t-save-the-journal-template-setting": { "error": string | number };
+  "graph-session-couldn-t-save-the-page-template-setting": { "error": string | number };
   "graph-some-pages-couldn-t-be-saved-resolve": {};
   "graph-switch-refused-pages": { "more": number; "pages": string | number };
   "graph-this-graph-s-assets-folder-points-outside-the": { "assetsDirectory": string | number };
@@ -2343,6 +2346,7 @@ export interface MessageArgs {
   "quick-switcher-alias": { "alias": string | number };
   "quick-switcher-cmd": {};
   "quick-switcher-commands": {};
+  "quick-switcher-could-not-apply-page-template": { "error": string | number; "name": string | number };
   "quick-switcher-could-not-create": { "error": string | number; "name": string | number };
   "quick-switcher-could-not-create-it-will-be-saved-on": { "error": string | number; "name": string | number };
   "quick-switcher-create-named-page": { "name": string | number };

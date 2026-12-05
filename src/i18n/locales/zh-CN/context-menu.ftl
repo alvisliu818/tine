@@ -196,6 +196,10 @@ context-menu-ui-used-for-new-journals = ✓ 用于新日记
 
 context-menu-ui-use-for-new-journals = 用于新日记
 
+context-menu-ui-used-for-new-pages = ✓ 用于新页面
+
+context-menu-ui-use-for-new-pages = 用于新页面
+
 context-menu-ui-delete = { $count ->
     [one] 删除块
    *[other] 删除块

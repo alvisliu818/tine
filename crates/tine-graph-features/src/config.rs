@@ -521,6 +521,16 @@ pub fn store_journal_page_title_format(store: &Store, fmt: &str) -> io::Result<V
 /// preserved. A non-map `:default-templates` value (`nil`) is replaced by a
 /// map on `Some` and left alone on `None`.
 pub fn set_default_journal_template(store: &Store, name: Option<&str>) -> io::Result<()> {
+    set_default_template(store, "journals", name)
+}
+
+/// Persist the new-page default template as `:default-templates {:pages "Name"}`.
+/// Same replacement and preservation rules as [`set_default_journal_template`].
+pub fn set_default_page_template(store: &Store, name: Option<&str>) -> io::Result<()> {
+    set_default_template(store, "pages", name)
+}
+
+fn set_default_template(store: &Store, key: &str, name: Option<&str>) -> io::Result<()> {
     update(store, |source| {
         let mut content = source.to_owned();
         let root = edit_map(source)?;
@@ -529,12 +539,10 @@ pub fn set_default_journal_template(store: &Store, name: Option<&str>) -> io::Re
             .and_then(|root| edit_entry(root, "default-templates"));
         let map = existing.and_then(|(_, form)| form.filter(|form| form.kind == Kind::Map));
         match (map, name) {
-            (Some(map), Some(name)) => {
-                set_nested(&mut content, map, "journals", &edn_string(name))?
-            }
-            (Some(map), None) => remove_entry(&mut content, map, "journals")?,
+            (Some(map), Some(name)) => set_nested(&mut content, map, key, &edn_string(name))?,
+            (Some(map), None) => remove_entry(&mut content, map, key)?,
             (None, Some(name)) => {
-                let value = format!("{{:journals {}}}", edn_string(name));
+                let value = format!("{{:{} {}}}", key, edn_string(name));
                 match (root.as_ref(), existing) {
                     (_, Some((key, old))) => {
                         replace_entry_value(&mut content, key, old, &value, true)?

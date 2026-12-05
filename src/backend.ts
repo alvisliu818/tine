@@ -583,6 +583,9 @@ class TauriBackend implements Backend {
   setDefaultJournalTemplate(name: string | null) {
     return this.call<void>("set_default_journal_template", { name });
   }
+  setDefaultPageTemplate(name: string | null) {
+    return this.call<void>("set_default_page_template", { name });
+  }
   setStartOfWeek(n: number) {
     return this.call<void>("set_start_of_week", { n });
   }

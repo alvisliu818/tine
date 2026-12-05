@@ -63,8 +63,8 @@ export function demoJournalPage(title: string): PageDto {
   return { name: title, kind: "journal", title, pre_block: null, blocks: [{ id: "", raw: "👋 This is **today's journal** — your daily notes land here. Try your quick-capture hotkey, or open [[Welcome to Tine]] for the tour.", collapsed: false, children: [] }] };
 }
 
-export function switcherPage(name: string): PageDto {
-  return { name, kind: "page", title: name, pre_block: null, blocks: [{ id: "", raw: "", collapsed: false, children: [] }] };
+export function switcherPage(name: string, blocks?: BlockDto[]): PageDto {
+  return { name, kind: "page", title: name, pre_block: null, blocks: blocks?.length ? blocks : [{ id: "", raw: "", collapsed: false, children: [] }] };
 }
 
 /** A saved query workspace: one query block whose properties are written where

@@ -210,6 +210,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
       return [];
     },
     async setDefaultJournalTemplate(): Promise<void> {},
+    async setDefaultPageTemplate(): Promise<void> {},
     async setStartOfWeek(): Promise<void> {},
     async openExternal(url: string, confirmedScheme?: string): Promise<void> {
       checkBrowserHandoff(url, confirmedScheme, window.document?.baseURI ?? window.location.href);

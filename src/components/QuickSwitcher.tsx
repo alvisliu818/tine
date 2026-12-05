@@ -19,7 +19,7 @@ import { fuzzyScore } from "../editor/autocomplete";
 import { SEARCH_SYNTAX } from "../editor/searchQuery";
 import { EmojiText } from "../render/emoji";
 import { SearchResultRow } from "./SearchResultRow";
-import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
+import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution, BlockDto } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
 import { createPage as saveCreatedPage, CreatePageRefusal, switcherPage } from "../document";
@@ -30,6 +30,7 @@ import { readOr } from "../resourceRead";
 import { ResourceFailure } from "./ResourceFailure";
 import { queryAllWindows } from "../windowRealm";
 import { createGraphResource } from "../graphResource";
+import { applyTemplateVars, prepareTemplateVars } from "../editor/templateVars";
 
 // One selectable result row.
 type Item =
@@ -472,7 +473,30 @@ export function QuickSwitcher(): JSX.Element {
         if (!target) throw new Error("resolved page disappeared");
         return { kind: "current", value: { name: target.name, pageKind: target.kind, path: target.id } };
       }
-      const saved = await writeOwned(owner, saveCreatedPage(name, switcherPage(name), { bindingGeneration: binding.backendGeneration }));
+      let page = switcherPage(name);
+      const templateName = graphMeta()?.default_page_template;
+      if (templateName) {
+        try {
+          const templates = await readOwned(owner, backend().listTemplates(templateName));
+          if (templates.kind === "stale") return stale();
+          const template = templates.value.find((candidate) => candidate.name === templateName);
+          if (template) {
+            await prepareTemplateVars();
+            const resolve = (block: BlockDto): BlockDto => ({
+              id: "",
+              raw: applyTemplateVars(block.raw, name),
+              collapsed: block.collapsed,
+              children: block.children.map(resolve),
+            });
+            page = switcherPage(name, template.blocks.map(resolve));
+          }
+        } catch (error) {
+          // A missing or unreadable template must not stop the page from being
+          // created; say why it is empty instead of failing the create.
+          pushToast(msg("quick-switcher-could-not-apply-page-template", { name, error: String(error) }), "warn");
+        }
+      }
+      const saved = await writeOwned(owner, saveCreatedPage(name, page, { bindingGeneration: binding.backendGeneration }));
       return saved.kind === "stale" ? stale() : { kind: "current", value: null };
     } catch (error) {
       if (error instanceof CreatePageRefusal && error.reason === "graph-changed") return stale();

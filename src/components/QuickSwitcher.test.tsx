@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { QuickSwitcher } from "./QuickSwitcher";
 import { closeSwitcher, installPaneTracker, openCommandPalette, openSwitcher, rightSidebar, setRecentPages, setRightSidebar, setRightSidebarOpen } from "../ui";
-import { pageInventoryRev } from "../graphSession";
+import { pageInventoryRev, graphMeta, setGraphMeta } from "../graphSession";
 import { toasts } from "../toasts";
 import { activeId, closeTab, route, tabRoute, tabs } from "../router";
 import { backend } from "../backend";
@@ -891,6 +891,47 @@ describe("QuickSwitcher search syntax help", () => {
       await vi.waitFor(() => expect(pageInventoryRev()).toBeGreaterThan(before));
     } finally {
       save.mockRestore();
+      dispose();
+    }
+  });
+
+  it("applies the configured page template when Create makes a new page", async () => {
+    await bindTestHost();
+    const previous = graphMeta();
+    setGraphMeta({ ...(previous ?? {}), root: "test-graph", default_page_template: "Pages" } as typeof previous);
+    const templates = vi.spyOn(backend(), "listTemplates").mockResolvedValue([{
+      name: "Pages",
+      page: "Tine 页面查询模板",
+      kind: "page",
+      blocks: [{
+        id: "template-child", raw: "Child of <% current page %>", collapsed: true,
+        children: [{ id: "template-leaf", raw: "Leaf", collapsed: false, children: [] }],
+      }],
+    }]);
+    const save = vi.spyOn(backend(), "pageSubmit");
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <QuickSwitcher />, root);
+    try {
+      openSwitcher();
+      const input = root.querySelector<HTMLInputElement>(".switcher-input")!;
+      input.value = "Fresh templated page";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await vi.waitFor(() => expect([...root.querySelectorAll<HTMLElement>('.switcher-row[role="option"]')]
+        .some((row) => row.textContent?.includes("Create page: Fresh templated page"))).toBe(true));
+      const create = [...root.querySelectorAll<HTMLElement>('.switcher-row[role="option"]')]
+        .find((row) => row.textContent?.includes("Create page: Fresh templated page"))!;
+      create.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      const page = submittedPages(save)[0];
+      expect(page.blocks).toEqual([{
+        id: "", raw: "Child of [[Fresh templated page]]", collapsed: true,
+        children: [{ id: "", raw: "Leaf", collapsed: false, children: [] }],
+      }]);
+    } finally {
+      setGraphMeta(previous);
+      save.mockRestore();
+      templates.mockRestore();
       dispose();
     }
   });

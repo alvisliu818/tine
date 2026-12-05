@@ -350,6 +350,7 @@ pub(crate) fn config_key(config: &tine_core::config::Config) -> [u8; 32] {
         logical_outdenting: _,
         logbook: _,
         guide_announced: _,
+        default_page_template: _,
     } = config;
     let fields: [(&str, String); 15] = [
         ("journals_dir", format!("{journals_dir:?}")),

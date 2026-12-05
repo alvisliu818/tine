@@ -131,6 +131,9 @@ quick-switcher-could-not-create-it-will-be-saved-on = 无法创建“{ $name }�
 
 quick-switcher-could-not-create = 无法创建“{ $name }”：{ $error }
 
+# $error is an untranslated diagnostic from the operating system or backend.
+quick-switcher-could-not-apply-page-template = 已创建“{ $name }”，但未能套用页面模板：{ $error }
+
 quick-switcher-that-pane-is-no-longer-available-close-this = 该窗格已不可用。请关闭此搜索后重试。
 
 
@@ -251,6 +254,7 @@ graph-open-failure-couldn-t-open-the-graph = 无法打开图谱。（{ $detail }
 
 
 graph-session-couldn-t-save-the-journal-template-setting = 无法保存日记模板设置。（{ $error }）
+graph-session-couldn-t-save-the-page-template-setting = 无法保存页面模板设置。（{ $error }）
 
 guide-couldn-t-open-the-guide = 无法打开指南。（{ $error }）
 

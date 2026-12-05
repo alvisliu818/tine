@@ -16,7 +16,7 @@ import { touchPrimary } from "../inputCapability";
 import { pushToast } from "../toasts";
 import { bindingOwner, graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
 import { isConflicted, pageInstanceGeneration, pageReadOnly } from "../document";
-import { graphMeta, setJournalTemplate } from "../graphSession";
+import { graphMeta, setJournalTemplate, setPageTemplate } from "../graphSession";
 import { isGuidePageName } from "../guide";
 import { openPage, openPageTarget, openPageTargetInNewTab, openPageAtBlock, pageTargetMatchesLoaded, type PageTarget } from "../router";
 import { focusedRouter, removePageTargetAcrossPanes } from "../panes";
@@ -1184,6 +1184,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
   // new-journal default (or clear it if it already is) — right where templates live.
   const tmplName = blockProperty(id, "template");
   const isJournalTmpl = !!tmplName && graphMeta()?.default_journal_template === tmplName;
+  const isPageTmpl = !!tmplName && graphMeta()?.default_page_template === tmplName;
   if (!writable) {
     return [
       ...authorActions,
@@ -1257,6 +1258,10 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
           {
             label: isJournalTmpl ? msg("context-menu-ui-used-for-new-journals") : msg("context-menu-ui-use-for-new-journals"),
             run: () => setJournalTemplate(isJournalTmpl ? null : tmplName),
+          },
+          {
+            label: isPageTmpl ? msg("context-menu-ui-used-for-new-pages") : msg("context-menu-ui-use-for-new-pages"),
+            run: () => setPageTemplate(isPageTmpl ? null : tmplName),
           },
         ]
       : []),

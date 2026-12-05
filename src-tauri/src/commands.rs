@@ -808,6 +808,18 @@ pub(crate) async fn set_default_journal_template(
 }
 
 #[tauri::command]
+pub(crate) async fn set_default_page_template(
+    name: Option<String>,
+    state: GraphContext<'_>,
+) -> Result<(), String> {
+    with_config_store(&state, move |store| {
+        tine_graph_features::config::set_default_page_template(store, name.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn set_start_of_week(n: u32, state: GraphContext<'_>) -> Result<(), String> {
     with_config_store(&state, move |store| {
         tine_graph_features::config::set_start_of_week(store, n).map_err(|e| e.to_string())

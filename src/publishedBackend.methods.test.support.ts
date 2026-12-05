@@ -215,6 +215,7 @@ export const PUBLISHED_REFUSED_METHODS = [
   "setPreferredFormat",
   "setJournalTitleFormat",
   "setDefaultJournalTemplate",
+  "setDefaultPageTemplate",
   "setStartOfWeek",
   "openPageFile",
   "openGraphFile",

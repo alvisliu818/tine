@@ -142,6 +142,9 @@ quick-switcher-could-not-create-it-will-be-saved-on = Could not create “{ $nam
 # $error is an untranslated diagnostic from the operating system or backend.
 quick-switcher-could-not-create = Could not create “{ $name }”: { $error }
 
+# $error is an untranslated diagnostic from the operating system or backend.
+quick-switcher-could-not-apply-page-template = Created “{ $name }” without its page template: { $error }
+
 quick-switcher-that-pane-is-no-longer-available-close-this = That pane is no longer available. Close this search and try again.
 
 # $error is an untranslated diagnostic from the operating system or backend.
@@ -275,6 +278,7 @@ graph-open-failure-couldn-t-open-the-graph = Couldn't open the graph. ({ $detail
 
 # $error is an untranslated diagnostic from the operating system or backend.
 graph-session-couldn-t-save-the-journal-template-setting = Couldn't save the journal template setting. ({ $error })
+graph-session-couldn-t-save-the-page-template-setting = Couldn't save the page template setting. ({ $error })
 
 # $error is an untranslated diagnostic from the operating system or backend.
 guide-couldn-t-open-the-guide = Couldn't open the Guide. ({ $error })

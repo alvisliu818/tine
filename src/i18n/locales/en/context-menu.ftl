@@ -127,6 +127,8 @@ context-menu-ui-collapse-all = Collapse all
 context-menu-ui-expand-all = Expand all
 context-menu-ui-used-for-new-journals = ✓ Used for new journals
 context-menu-ui-use-for-new-journals = Use for new journals
+context-menu-ui-used-for-new-pages = ✓ Used for new pages
+context-menu-ui-use-for-new-pages = Use for new pages
 context-menu-ui-delete =
     { $count ->
         [one] Delete block

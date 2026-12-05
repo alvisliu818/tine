@@ -264,6 +264,30 @@ fn a_keyword_value_in_a_nested_map_is_not_its_key_either() {
     );
 }
 
+#[test]
+fn default_page_template_preserves_the_journal_entry() {
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch(
+        "default-page-template",
+        Some("{:default-templates {:journals \"J\"}}\n"),
+    );
+    let store = open(&dir);
+    config::set_default_page_template(&store, Some("Pages")).unwrap();
+    let written = content(&dir);
+    assert!(
+        written.contains(":journals \"J\""),
+        "page write removed journals:\n{written}"
+    );
+    let parsed = Config::parse(&written);
+    assert_eq!(parsed.default_page_template.as_deref(), Some("Pages"));
+    assert_eq!(parsed.default_journal_template.as_deref(), Some("J"));
+
+    config::set_default_page_template(&store, None).unwrap();
+    let cleared = Config::parse(&content(&dir));
+    assert_eq!(cleared.default_page_template, None);
+    assert_eq!(cleared.default_journal_template.as_deref(), Some("J"));
+}
+
 /// Master's DUP-3 case in meaning: an existing top-level key after a nested
 /// shadow is replaced in place, the shadow untouched.
 #[test]

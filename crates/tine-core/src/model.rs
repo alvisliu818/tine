@@ -935,6 +935,10 @@ pub struct GraphMeta {
     /// configured); match it exactly against `TemplateDto.name`. The store
     /// does not insert its body on save.
     pub default_journal_template: Option<String>,
+    /// Template name for the caller to apply to a newly created ordinary page
+    /// (if configured); match it exactly against `TemplateDto.name`.
+    #[serde(default)]
+    pub default_page_template: Option<String>,
     /// Graph home page name from config.edn `:default-home {:page "..."}`,
     /// untrimmed (blank is `None`); the frontend opens it for `g h` and on
     /// graph open when it resolves. A snapshot of config at open.
@@ -1092,6 +1096,7 @@ impl GraphMeta {
             linked_references_collapsed_threshold: config.linked_references_collapsed_threshold,
             ref_default_open_blocks_level: config.ref_default_open_blocks_level,
             default_journal_template: config.default_journal_template.clone(),
+            default_page_template: config.default_page_template.clone(),
             default_home: config.default_home.clone(),
             favorites: config.favorites.clone(),
             favorites_page: config.favorites_page.clone(),
