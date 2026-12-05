@@ -108,8 +108,8 @@ describe("favorites arrangement in the sidebar", () => {
       const label = (row: HTMLElement) => row.querySelector(".nav-page-label")?.textContent?.trim();
       expect(tagged.map(label)).toEqual(["Sibling", "Child"]);
       const child = tagged.find((row) => label(row) === "Child")!;
-      await vi.waitFor(() => expect(child.querySelector(".nav-fav-group-toggle")).not.toBeNull());
-      child.querySelector<HTMLButtonElement>(".nav-fav-group-toggle")!.click();
+      await vi.waitFor(() => expect(child.querySelector(".nav-fav-tree-toggle-inline")).not.toBeNull());
+      child.querySelector<HTMLButtonElement>(".nav-fav-tree-toggle-inline")!.click();
       await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(3));
       expect(label(root.querySelectorAll<HTMLElement>(".nav-tag-page")[2])).toBe("Grandchild");
     } finally { dispose(); }

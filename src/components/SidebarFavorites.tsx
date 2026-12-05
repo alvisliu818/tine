@@ -222,7 +222,7 @@ function SidebarTreePage(props: {
         }}
       >
         <Show when={children().length > 0} fallback={<span class="nav-fav-spacer" />}>
-          <button type="button" class="nav-fav-group-toggle" aria-expanded={expanded()}
+          <button type="button" class="nav-fav-tree-toggle nav-fav-tree-toggle-inline" aria-expanded={expanded()}
             aria-label={expanded() ? t("sidebar-favorites-collapse-child-pages") : t("sidebar-favorites-expand-child-pages")}
             onClick={(event) => {
               event.stopPropagation();
