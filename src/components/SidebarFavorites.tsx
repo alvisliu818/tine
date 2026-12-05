@@ -368,10 +368,13 @@ function SidebarTreePage(props: {
   );
 }
 
-/** A `quick-filters::` chain row. Clicking applies the whole chain to the page
- *  that owns the property and opens it (Shift: right sidebar, Ctrl/Cmd: new
- *  tab), like the plugin's filter row. Its arrow opens the deeper chain
- *  (`10 [[a]] [[b]]`: b lives under a); Alt+Click opens the whole chain. */
+/** A `quick-filters::` chain row. The row names a tag page, so a normal click
+ *  opens that page (Ctrl/Cmd: new tab, middle: new tab) after applying the
+ *  whole chain to the page that owns the property. Shift+Click keeps the
+ *  plugin's filter-view gesture: it opens the owning page in the right sidebar
+ *  so its filtered references can be inspected without leaving the tag page.
+ *  Its arrow opens the deeper chain (`10 [[a]] [[b]]`: b lives under a);
+ *  Alt+Click opens the whole chain. */
 function SidebarFilterRow(props: {
   row: TreeRow;
   depth: number;
@@ -396,7 +399,13 @@ function SidebarFilterRow(props: {
   const style = () => ({ "padding-left": `${6 + props.depth * INDENT_PX}px` });
   const open = (gesture: "sidebar" | "new-tab" | "pane" | "normal") => {
     const { page, pageKind, tags } = filter();
-    void applyQuickFilters(page, pageKind, tags).then(() => props.open(page, pageKind, gesture));
+    // The row is labelled with the deepest tag in the chain; that is the page
+    // the user expects to open. Applying the chain still targets its owner.
+    const target = tags[tags.length - 1] ?? page;
+    void applyQuickFilters(page, pageKind, tags).then(() =>
+      gesture === "sidebar"
+        ? props.open(page, pageKind, "sidebar")
+        : props.open(target, "page", gesture));
   };
   return (
     <>

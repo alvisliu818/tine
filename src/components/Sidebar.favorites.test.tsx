@@ -167,6 +167,8 @@ describe("favorites arrangement in the sidebar", () => {
       const work = [...root.querySelectorAll<HTMLElement>(".nav-quick-filter")].find((row) => label(row) === "Work")!;
       work.click();
       await vi.waitFor(() => expect(readPageProperty("Alpha", "filters")).toBe('{"project" true, "work" true}'));
+      // The row is a tag page shortcut: clicking it opens "Work", not "Alpha".
+      await vi.waitFor(() => expect(route()).toMatchObject({ kind: "page", name: "Work" }));
     } finally { dispose(); }
   });
 
