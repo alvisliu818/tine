@@ -64,7 +64,7 @@ it("starts from page roots when no block is focused", async () => {
   } finally { dispose(); }
 });
 
-it("opens siblings and the next level together from a crumb", async () => {
+it("opens one level of siblings from a crumb, with a drill icon only on rows that have children", async () => {
   fixture();
   const { root, dispose, openPageAtBlock } = renderBreadcrumb();
   try {
@@ -76,12 +76,13 @@ it("opens siblings and the next level together from a crumb", async () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    expect([...menu.querySelectorAll(".page-breadcrumb-menu-title")]
-      .map((title) => title.textContent)).toEqual(["Siblings", "Next level"]);
-    expect(menu.querySelector(".page-breadcrumb-menu-sep")).not.toBeNull();
+    expect(menu.querySelector(".page-breadcrumb-menu-title")).toBeNull();
     expect([...menu.querySelectorAll(".page-breadcrumb-menu-item")]
-      .map((item) => item.textContent?.replace("•", "").trim()))
-      .toEqual(["Child", "Sibling", "Leaf"]);
+      .map((item) => item.getAttribute("title"))).toEqual(["Child", "Sibling"]);
+    const rows = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row")];
+    const rowTitle = (row: HTMLElement) => row.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title");
+    expect(rows.filter((row) => row.querySelector(".page-breadcrumb-menu-next")).map(rowTitle))
+      .toEqual(["Child"]);
     menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Sibling']")!.click();
     expect(openPageAtBlock).toHaveBeenCalledWith({ name: "Bread", pageKind: "page", block: "sibling" });
   } finally { dispose(); }
@@ -99,9 +100,9 @@ it("lists the page's root blocks when the page crumb is hovered", async () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    expect(menu.querySelector(".page-breadcrumb-menu-title")?.textContent).toBe("Next level");
+    expect(menu.querySelector(".page-breadcrumb-menu-title")).toBeNull();
     expect([...menu.querySelectorAll(".page-breadcrumb-menu-item")]
-      .map((item) => item.textContent?.replace("•", "").trim())).toEqual(["Root", "Other root"]);
+      .map((item) => item.getAttribute("title"))).toEqual(["Root", "Other root"]);
     menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Root']")!.click();
     expect(openPageAtBlock).toHaveBeenCalledWith({ name: "Bread", pageKind: "page", block: "root" });
   } finally { dispose(); }
@@ -132,6 +133,69 @@ it("scrolls to a sibling within the current outline instead of navigating", asyn
   } finally { dispose(); }
 });
 
+it("offers a next-level icon per menu row and drills into it", async () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const rows = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row")];
+    const rowTitle = (row: HTMLElement) => row.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title");
+    expect(rows.map(rowTitle)).toEqual(["Root", "Other root"]);
+    // Only rows that own children carry the ▸ affordance.
+    expect(rows.filter((row) => row.querySelector(".page-breadcrumb-menu-next")).map(rowTitle))
+      .toEqual(["Root"]);
+
+    rows[0].querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!.click();
+
+    // The trail now ends at the drilled row and its next level is open.
+    await vi.waitFor(() => {
+      const crumbs = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")];
+      expect(crumbs.map((crumb) => crumb.textContent?.trim())).toEqual(["Root"]);
+      expect(crumbs[0].classList.contains("current")).toBe(true);
+    });
+    const drilled = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect([...drilled.querySelectorAll(".page-breadcrumb-menu-item")]
+      .map((item) => item.getAttribute("title"))).toEqual(["Child", "Sibling"]);
+  } finally { dispose(); }
+});
+
+it("expands a row's children on hover into a popup beside its parent", async () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const child = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Child")!;
+    child.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const row = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row")]
+      .find((candidate) => candidate.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === "Child")!;
+    row.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const second = await vi.waitFor(() => {
+      const menus = [...document.querySelectorAll<HTMLElement>(".page-breadcrumb-menu")];
+      expect(menus.length).toBe(2);
+      return menus[1];
+    }, { timeout: 1500 });
+    expect([...second.querySelectorAll(".page-breadcrumb-menu-item")]
+      .map((item) => item.getAttribute("title"))).toEqual(["Leaf"]);
+    expect(parseFloat(second.style.left)).toBeGreaterThan(parseFloat(menu.style.left));
+  } finally { dispose(); }
+});
+
 it("opens the next level from the current block", async () => {
   fixture("child");
   const { root, dispose, openPageAtBlock } = renderBreadcrumb();
@@ -142,7 +206,6 @@ it("opens the next level from the current block", async () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    expect(menu.querySelector(".page-breadcrumb-menu-title")?.textContent).toBe("Next level");
     menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Leaf']")?.click();
     expect(openPageAtBlock).toHaveBeenCalledWith({ name: "Bread", pageKind: "page", block: "leaf" });
   } finally { dispose(); }
