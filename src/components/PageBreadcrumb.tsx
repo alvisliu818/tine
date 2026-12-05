@@ -16,6 +16,10 @@ import { visibleBody } from "../render/block";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
 import { useOwnerWindow } from "../windowRealm";
+import { backend } from "../backend";
+import { pageIdentityKey } from "../pageIdentity";
+import type { PageKind } from "../types";
+import type { PageRow } from "../editor/queryIr";
 import "../styles/breadcrumb.css";
 
 const MENU_LIMIT = 20;
@@ -29,7 +33,12 @@ const LABEL_MAX = 50;
 /** One level of the reference plugin's popup stack: a single flat list of
  *  blocks, children of what its anchor represents. Deeper levels hang off a
  *  row of the level above, never inside the same panel. */
-type Popup = { key: number; level: number; items: string[]; active: string | null };
+/** One row of a popup: a block (text jumps, ▸ drills) or, on the page crumb,
+ *  another page that shares this page's tags (text opens it). */
+type PopupItem =
+  | { kind: "block"; id: string }
+  | { kind: "page"; name: string; pageKind: PageKind; label: string; tags: string[] };
+type Popup = { key: number; level: number; items: PopupItem[]; active: string | null };
 type PopupMeta = { anchor: HTMLElement; anchorItem: HTMLElement | null; left: number; top: number };
 
 /** The page's block path: page → root → … → the focused/selected block.
@@ -49,6 +58,9 @@ export function PageBreadcrumb(props: {
   /** The page's outline element. Supplied by PageSection so a crumb scrolls
    *  within this page instead of navigating to a zoomed route. */
   within?: () => Element | null;
+  /** Page-level properties from the opening pre-block; the page crumb lists
+   *  pages whose `tags::` shares a value with this page. */
+  pageProperties?: readonly { key: string; value: string }[];
 }): JSX.Element {
   const pane = useContext(PaneContext);
   const router = pane?.router ?? focusedRouter();
@@ -66,6 +78,7 @@ export function PageBreadcrumb(props: {
   let subCloseTimer: ReturnType<typeof setTimeout> | undefined;
   let expandToken = 0;
   let scrollRaf: number | null = null;
+  let relatedCache: { key: string; time: number; items: PopupItem[] } | null = null;
 
   const currentId = createMemo(() => {
     const edited = editingId();
@@ -134,6 +147,59 @@ export function PageBreadcrumb(props: {
     if (id === null) return [...props.roots].slice(0, MENU_LIMIT);
     const node = docNode(id);
     return node ? [...node.children].slice(0, MENU_LIMIT) : [];
+  };
+
+  const blockItems = (ids: string[]): PopupItem[] => ids.map((id) => ({ kind: "block", id }));
+
+  /** The page's own `tags::` value, from the opening pre-block properties. */
+  const pageTags = (): string[] => {
+    for (const entry of props.pageProperties ?? []) {
+      if (entry.key.toLowerCase() === "tags") return extractTags(entry.value);
+    }
+    return [];
+  };
+
+  /** The reference plugin's page-crumb menu: pages whose `tags::` shares a
+   *  value with this page, each labelled with the shared tags. There is no
+   *  cheaper index for the intersection, so each tag is queried once and the
+   *  result is cached per page/tag set while its crumb is in use. */
+  const relatedPages = async (): Promise<PopupItem[]> => {
+    const tags = pageTags();
+    const cacheKey = `${props.pageName}\0${tags.join("\0")}`;
+    if (relatedCache?.key === cacheKey && Date.now() - relatedCache.time < 10_000) return relatedCache.items;
+    if (tags.length === 0) {
+      relatedCache = { key: cacheKey, time: Date.now(), items: [] };
+      return [];
+    }
+    const pages = new Map<string, Extract<PopupItem, { kind: "page" }>>();
+    for (const tag of tags.slice(0, 8)) {
+      try {
+        const result = await backend().taggedPages(tag);
+        if (result.anchor !== "page") continue;
+        for (const row of result.pages as PageRow[]) {
+          if (pageIdentityKey(row.name) === pageIdentityKey(props.pageName)) continue;
+          const value = row.properties.find(([name]) => name.toLowerCase() === "tags")?.[1] ?? "";
+          const shared = extractTags(value).filter((candidate) =>
+            tags.some((name) => name.toLowerCase() === candidate.toLowerCase()));
+          const id = pageIdentityKey(row.name);
+          const existing = pages.get(id);
+          if (existing) {
+            for (const name of shared) {
+              if (!existing.tags.some((tagName) => tagName.toLowerCase() === name.toLowerCase())) {
+                existing.tags.push(name);
+              }
+            }
+          } else {
+            pages.set(id, { kind: "page", name: row.name, pageKind: row.kind, label: row.name, tags: shared });
+          }
+        }
+      } catch {
+        // A failed tag read hides some related pages; it never breaks the bar.
+      }
+    }
+    const items: PopupItem[] = [...pages.values()].slice(0, MENU_LIMIT);
+    relatedCache = { key: cacheKey, time: Date.now(), items };
+    return items;
   };
 
   const clearTimers = () => {
@@ -213,7 +279,7 @@ export function PageBreadcrumb(props: {
   };
 
   const pushPopup = (
-    spec: { anchor: HTMLElement; anchorItem?: HTMLElement | null; items: string[]; active?: string | null },
+    spec: { anchor: HTMLElement; anchorItem?: HTMLElement | null; items: PopupItem[]; active?: string | null },
     asChild: boolean,
   ) => {
     if (spec.items.length === 0) return;
@@ -248,12 +314,19 @@ export function PageBreadcrumb(props: {
     requestAnimationFrame(positionPopups);
   };
 
-  const hoverOpen = (anchor: HTMLElement, items: string[], active: string | null) => {
+  const hoverOpen = (
+    anchor: HTMLElement,
+    items: PopupItem[] | (() => Promise<PopupItem[]>),
+    active: string | null,
+  ) => {
     cancelClose();
     if (showTimer !== undefined) clearTimeout(showTimer);
-    showTimer = setTimeout(() => {
+    const token = ++expandToken;
+    showTimer = setTimeout(async () => {
       showTimer = undefined;
-      pushPopup({ anchor, items, active }, false);
+      const resolved = typeof items === "function" ? await items() : items;
+      if (token !== expandToken) return;
+      if (resolved.length > 0) pushPopup({ anchor, items: resolved, active }, false);
     }, HOVER_DELAY_MS);
   };
 
@@ -272,7 +345,7 @@ export function PageBreadcrumb(props: {
       if (popups().length <= level) return;
       const children = childrenOf(id);
       if (children.length === 0) return;
-      pushPopup({ anchor: row, anchorItem: row, items: children }, true);
+      pushPopup({ anchor: row, anchorItem: row, items: blockItems(children) }, true);
     }, SUBMENU_DELAY_MS);
   };
 
@@ -296,7 +369,7 @@ export function PageBreadcrumb(props: {
       if (!element || !docNode(id)) return;
       const children = childrenOf(id);
       if (children.length === 0) return;
-      pushPopup({ anchor: element, items: children, active: currentId() }, false);
+      pushPopup({ anchor: element, items: blockItems(children), active: currentId() }, false);
     }, 0);
   };
 
@@ -336,13 +409,17 @@ export function PageBreadcrumb(props: {
     setFocal(id);
   };
 
-  const openPage = (event: MouseEvent) => {
+  const openPageTargetAt = (target: PageTarget, event: MouseEvent) => {
+    closeAll();
+    setFocal(null);
     const dest = internalLinkDest(event);
-    if (dest === "sidebar") openPageInSidebar(props.pageTarget);
-    else if (dest === "background") openPageTargetInNewTab(props.pageTarget);
-    else if (dest === "pane") openRouteInOtherPane({ kind: "page", ...props.pageTarget });
-    else router.openPageTarget(props.pageTarget);
+    if (dest === "sidebar") openPageInSidebar(target);
+    else if (dest === "background") openPageTargetInNewTab(target);
+    else if (dest === "pane") openRouteInOtherPane({ kind: "page", ...target });
+    else router.openPageTarget(target);
   };
+
+  const openPage = (event: MouseEvent) => openPageTargetAt(props.pageTarget, event);
 
   createEffect(on(currentId, () => { setFocal(null); closeAll(); }));
   onMount(() => {
@@ -378,7 +455,7 @@ export function PageBreadcrumb(props: {
           data-ref={props.pageName}
           title={props.pageLabel}
           onMouseDown={internalLinkMouseDown}
-          onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, childrenOf(null), null)}
+          onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, relatedPages, null)}
           onPointerLeave={scheduleClose}
           onClick={openPage}
           onAuxClick={(event) => internalLinkAuxClick(event, () => openPageTargetInNewTab(props.pageTarget))}>
@@ -398,7 +475,7 @@ export function PageBreadcrumb(props: {
                   title={label(id)}
                   aria-current={last() ? "location" : undefined}
                   onMouseDown={(event) => event.preventDefault()}
-                  onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, siblings(id), id)}
+                  onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, blockItems(siblings(id)), id)}
                   onPointerLeave={scheduleClose}
                   onClick={() => focusCrumb(id)}>
                   <InlineText text={label(id)} format={formatForBlock(id)} />
@@ -415,14 +492,14 @@ export function PageBreadcrumb(props: {
             aria-label={t("page-breadcrumb-next-level")}
             aria-haspopup="menu"
             aria-expanded={popups().length > 0}
-            onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, childrenOf(anchorId()), currentId())}
+            onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, blockItems(childrenOf(anchorId())), currentId())}
             onPointerLeave={scheduleClose}
             onClick={(event) => {
               event.stopPropagation();
               if (popups().length > 0) { closeAll(); return; }
               pushPopup({
                 anchor: event.currentTarget as HTMLElement,
-                items: childrenOf(anchorId()),
+                items: blockItems(childrenOf(anchorId())),
                 active: currentId(),
               }, false);
             }}>
@@ -447,21 +524,34 @@ export function PageBreadcrumb(props: {
                 onPointerEnter={cancelClose}
                 onPointerLeave={scheduleClose}>
                 <For each={popup.items}>
-                  {(id) => (
-                    <div class="page-breadcrumb-menu-row"
-                      onPointerEnter={(event) => hoverRow(popup.level, id, event.currentTarget as HTMLElement)}
-                      onPointerLeave={() => leaveRow(popup.level, id)}>
-                      <button type="button" role="menuitem" class="page-breadcrumb-menu-item"
-                        classList={{ current: id === popup.active }}
-                        title={label(id)}
-                        onClick={() => jump(id)}>
-                        <InlineText text={menuLabel(id)} format={formatForBlock(id)} />
+                  {(item) => item.kind === "page" ? (
+                    <div class="page-breadcrumb-menu-row">
+                      <button type="button" role="menuitem" class="page-breadcrumb-menu-item page-breadcrumb-menu-page"
+                        title={item.label}
+                        onClick={(event) => openPageTargetAt({ name: item.name, pageKind: item.pageKind }, event)}>
+                        <span class="page-breadcrumb-menu-label"><EmojiText text={item.label} /></span>
+                        <Show when={item.tags.length > 0}>
+                          <span class="page-breadcrumb-menu-tags">
+                            {item.tags.map((tag) => `#${tag}`).join(" ")}
+                          </span>
+                        </Show>
                       </button>
-                      <Show when={childrenOf(id).length > 0}>
+                    </div>
+                  ) : (
+                    <div class="page-breadcrumb-menu-row"
+                      onPointerEnter={(event) => hoverRow(popup.level, item.id, event.currentTarget as HTMLElement)}
+                      onPointerLeave={() => leaveRow(popup.level, item.id)}>
+                      <button type="button" role="menuitem" class="page-breadcrumb-menu-item"
+                        classList={{ current: item.id === popup.active }}
+                        title={label(item.id)}
+                        onClick={() => jump(item.id)}>
+                        <InlineText text={menuLabel(item.id)} format={formatForBlock(item.id)} />
+                      </button>
+                      <Show when={childrenOf(item.id).length > 0}>
                         <button type="button" class="page-breadcrumb-menu-next"
                           title={t("page-breadcrumb-next-level")}
                           aria-label={t("page-breadcrumb-next-level")}
-                          onClick={(event) => { event.stopPropagation(); drill(id); }}>
+                          onClick={(event) => { event.stopPropagation(); drill(item.id); }}>
                           ▸
                         </button>
                       </Show>
@@ -484,4 +574,23 @@ function windowAround(items: readonly string[], current: string, limit: number):
   const at = items.indexOf(current);
   const start = at < 0 ? 0 : Math.max(0, Math.min(at - Math.floor(limit / 2), items.length - limit));
   return items.slice(start, start + limit);
+}
+
+/** A `tags::` value → page names. `[[a]] [[b]]` wins; plain comma lists are the
+ *  fallback, as in the reference plugin's extractTags. */
+function extractTags(value: string): string[] {
+  const out: string[] = [];
+  const pattern = /\[\[([^\]]+)\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(value)) !== null) {
+    const tag = match[1].trim();
+    if (tag) out.push(tag);
+  }
+  if (out.length === 0) {
+    for (const part of value.split(/[,，]/)) {
+      const tag = part.trim();
+      if (tag) out.push(tag);
+    }
+  }
+  return out;
 }

@@ -53,7 +53,7 @@ import { editingId, endEditForSurface, startEditing } from "../editorController"
 import type { PageRead, PageReadSource } from "../types";
 import { tagRef } from "../tags";
 import { copyGuideIntoGraph, ensureGuidePagesLoaded, isGuidePageName } from "../guide";
-import { rendersAsPageHeader } from "../editor/properties";
+import { pagePropertyEntries, rendersAsPageHeader } from "../editor/properties";
 import { shouldOpenTextContextMenu } from "../contextMenuPolicy";
 import { PagePropertyValue } from "./PagePropertyValue";
 import { PropertyKey } from "../render/PropertyKey";
@@ -1294,6 +1294,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
           roots={props.page.roots}
           surface={editSurface()}
           within={() => outline ?? null}
+          pageProperties={pagePropertyEntries(props.page.preBlock, props.page.format)}
         />
       </Show>
       <AliasGroupHeader

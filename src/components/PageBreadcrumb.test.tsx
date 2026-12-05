@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { PaneContext } from "../panes";
 import { clearSelection, selectBlock } from "../document";
 import { loadSingle } from "../document/workingSet";
+import { backend } from "../backend";
 import { blk, installBlockEditorLifecycle, mount, page } from "../tests/blockEditorTestkit";
 import type { PaneRouter } from "../router";
 import { PageBreadcrumb } from "./PageBreadcrumb";
@@ -17,21 +18,28 @@ function fixture(selected = "leaf") {
   selectBlock(selected);
 }
 
-function renderBreadcrumb(openPageAtBlock = vi.fn(), within?: () => Element | null) {
-  const router = { openPageAtBlock } as unknown as PaneRouter;
+function renderBreadcrumb(
+  openPageAtBlock = vi.fn(),
+  within?: () => Element | null,
+  roots: string[] = ["root", "other"],
+  pageProperties: { key: string; value: string }[] = [],
+) {
+  const openPageTarget = vi.fn();
+  const router = { openPageAtBlock, openPageTarget } as unknown as PaneRouter;
   const mounted = mount(() => (
     <PaneContext.Provider value={{ paneId: "main", router } as never}>
       <PageBreadcrumb
         pageName="Bread"
         pageLabel="Bread"
         pageTarget={{ name: "Bread", pageKind: "page" }}
-        roots={["root", "other"]}
+        roots={roots}
         surface="main"
         within={within}
+        pageProperties={pageProperties}
       />
     </PaneContext.Provider>
   ));
-  return { ...mounted, openPageAtBlock };
+  return { ...mounted, openPageAtBlock, openPageTarget };
 }
 
 it("shows page → root → … → selected block", () => {
@@ -88,23 +96,38 @@ it("opens one level of siblings from a crumb, with a drill icon only on rows tha
   } finally { dispose(); }
 });
 
-it("lists the page's root blocks when the page crumb is hovered", async () => {
-  fixture();
+it("lists pages sharing this page's tags when the page crumb is hovered", async () => {
+  const root = { ...blk("root", "Root"), children: [blk("child", "Child")] };
+  loadSingle(page("Bread", [root]));
   clearSelection();
-  const { root, dispose, openPageAtBlock } = renderBreadcrumb();
+  vi.spyOn(backend(), "taggedPages").mockResolvedValue({
+    anchor: "page",
+    total: 2,
+    pages: [
+      { path: "pages/Bread.md", name: "Bread", kind: "page", properties: [["tags", "[[测试]]"]] },
+      { path: "pages/Sibling page.md", name: "Sibling page", kind: "page", properties: [["tags", "[[测试]]"]] },
+    ],
+    exceeded: false,
+    diagnostics: [],
+    report: { supported: true, ran: [], ignored: [] },
+  } as never);
+  const { root: host, dispose, openPageTarget } = renderBreadcrumb(vi.fn(), undefined, ["root"],
+    [{ key: "tags", value: "[[测试]]" }]);
   try {
-    root.querySelector<HTMLElement>(".page-breadcrumb-page")!
+    host.querySelector<HTMLElement>(".page-breadcrumb-page")!
       .dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
     const menu = await vi.waitFor(() => {
       const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
       expect(found).not.toBeNull();
       return found!;
     });
-    expect(menu.querySelector(".page-breadcrumb-menu-title")).toBeNull();
     expect([...menu.querySelectorAll(".page-breadcrumb-menu-item")]
-      .map((item) => item.getAttribute("title"))).toEqual(["Root", "Other root"]);
-    menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Root']")!.click();
-    expect(openPageAtBlock).toHaveBeenCalledWith({ name: "Bread", pageKind: "page", block: "root" });
+      .map((item) => item.getAttribute("title"))).toEqual(["Sibling page"]);
+    expect(menu.querySelector(".page-breadcrumb-menu-tags")?.textContent).toBe("#测试");
+    // Related-page rows are pages, not blocks: no drill affordance.
+    expect(menu.querySelector(".page-breadcrumb-menu-next")).toBeNull();
+    menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Sibling page']")!.click();
+    expect(openPageTarget).toHaveBeenCalledWith({ name: "Sibling page", pageKind: "page" });
   } finally { dispose(); }
 });
 
