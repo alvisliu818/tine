@@ -246,29 +246,43 @@ export function PageBreadcrumb(props: {
 
   /** Positioning reads live rects instead of trusting the open-time values, so
    *  scrolling the page moves the popups with their anchors (the reference
-   *  plugin repositions; it does not close). Child popups sit to the right of
-   *  their parent and flip to the left when the window runs out. */
+   *  plugin repositions; it does not close). Levels are laid out left to right;
+   *  if the deepest one would leave the window, the whole stack shifts left
+   *  together. A child must never flip over the first level and hide it. */
   const positionPopups = () => {
     const current = popups();
-    for (const popup of current) {
+    if (current.length === 0) return;
+    const lefts: number[] = [];
+    for (let index = 0; index < current.length; index++) {
+      const popup = current[index]!;
       const meta = popupMeta.get(popup.key);
       const element = popupEls.get(popup.key);
       if (!meta || !element) continue;
       if (!meta.anchor.isConnected) { closeAll(); return; }
       const rect = (popup.level === 0 ? meta.anchor : meta.anchorItem ?? meta.anchor).getBoundingClientRect();
       if (popup.level === 0) {
-        meta.left = Math.max(8, Math.min(rect.left, owner.innerWidth - MENU_WIDTH - 8));
+        const maxLeft = Math.max(8, owner.innerWidth - MENU_WIDTH - 8);
+        lefts.push(Math.max(8, Math.min(rect.left, maxLeft)));
         meta.top = rect.bottom + 4;
       } else {
-        const parent = current[popup.level - 1];
-        const parentMeta = parent ? popupMeta.get(parent.key) : null;
-        if (!parentMeta) continue;
-        let left = parentMeta.left + MENU_WIDTH + 4;
-        if (left + MENU_WIDTH + 8 > owner.innerWidth) left = parentMeta.left - MENU_WIDTH - 4;
-        meta.left = Math.max(8, left);
+        lefts.push((lefts[lefts.length - 1] ?? 8) + MENU_WIDTH + 4);
         meta.top = Math.max(8, rect.top - 4);
       }
-      element.style.left = `${meta.left}px`;
+    }
+    if (lefts.length > 0) {
+      const maxRight = Math.max(8 + MENU_WIDTH, owner.innerWidth - 8);
+      const overflow = Math.max(0, lefts[lefts.length - 1]! + MENU_WIDTH - maxRight);
+      const shift = Math.min(overflow, Math.max(0, Math.min(...lefts) - 8));
+      if (shift > 0) for (let index = 0; index < lefts.length; index++) lefts[index] = lefts[index]! - shift;
+    }
+    let leftIndex = 0;
+    for (const popup of current) {
+      const meta = popupMeta.get(popup.key);
+      const element = popupEls.get(popup.key);
+      if (!meta || !element) continue;
+      const left = lefts[leftIndex++] ?? meta.left;
+      meta.left = left;
+      element.style.left = `${left}px`;
       element.style.top = `${meta.top}px`;
       const height = element.offsetHeight;
       if (height && meta.top + height + 8 > owner.innerHeight) {
@@ -297,12 +311,12 @@ export function PageBreadcrumb(props: {
     let left: number;
     let top: number;
     if (level === 0 || !parentMeta) {
-      left = Math.max(8, Math.min(rect.left, owner.innerWidth - MENU_WIDTH - 8));
+      left = Math.max(8, Math.min(rect.left, Math.max(8, owner.innerWidth - MENU_WIDTH - 8)));
       top = rect.bottom + 4;
     } else {
+      // The child starts to the right of its parent; positionPopups shifts the
+      // whole stack left if the deepest level would leave the window.
       left = parentMeta.left + MENU_WIDTH + 4;
-      if (left + MENU_WIDTH + 8 > owner.innerWidth) left = parentMeta.left - MENU_WIDTH - 4;
-      left = Math.max(8, left);
       top = Math.max(8, rect.top - 4);
     }
     const key = ++popupKey;

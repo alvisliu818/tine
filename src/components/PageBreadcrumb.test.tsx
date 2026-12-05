@@ -219,6 +219,53 @@ it("expands a row's children on hover into a popup beside its parent", async () 
   } finally { dispose(); }
 });
 
+it("shifts the whole popup stack instead of flipping a deeper level onto the first", async () => {
+  fixture();
+  clearSelection();
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+  const { root, dispose } = renderBreadcrumb(vi.fn(), undefined, ["root"]);
+  try {
+    const next = root.querySelector<HTMLButtonElement>(".page-breadcrumb-next")!;
+    next.getBoundingClientRect = () => ({
+      x: 300, y: 0, left: 300, top: 0, width: 18, height: 18,
+      right: 318, bottom: 18, toJSON: () => ({}),
+    } as DOMRect);
+    next.click();
+    const first = await vi.waitFor(() => {
+      const menus = [...document.querySelectorAll<HTMLElement>(".page-breadcrumb-menu")];
+      expect(menus.length).toBe(1);
+      return menus[0];
+    });
+    // Root → Child → Leaf: three levels, all to the right of one another.
+    first.querySelector<HTMLElement>(".page-breadcrumb-menu-row")!
+      .dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const second = await vi.waitFor(() => {
+      const menus = [...document.querySelectorAll<HTMLElement>(".page-breadcrumb-menu")];
+      expect(menus.length).toBe(2);
+      return menus[1];
+    }, { timeout: 1500 });
+    second.querySelector<HTMLElement>(".page-breadcrumb-menu-row")!
+      .dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const third = await vi.waitFor(() => {
+      const menus = [...document.querySelectorAll<HTMLElement>(".page-breadcrumb-menu")];
+      expect(menus.length).toBe(3);
+      expect(parseFloat(menus[2].style.left)).toBe(752);
+      return menus[2];
+    }, { timeout: 1500 });
+    const left = (menu: HTMLElement) => parseFloat(menu.style.left);
+    expect(left(first)).toBe(264);
+    expect(left(second)).toBe(508);
+    expect(left(third)).toBe(752);
+    expect(left(first) + 240).toBeLessThanOrEqual(left(second));
+    expect(left(second) + 240).toBeLessThanOrEqual(left(third));
+    expect(left(third) + 240).toBe(992);
+  } finally {
+    dispose();
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  }
+});
+
 it("opens the next level from the current block", async () => {
   fixture("child");
   const { root, dispose, openPageAtBlock } = renderBreadcrumb();
