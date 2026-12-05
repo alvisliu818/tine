@@ -22,9 +22,12 @@ const MENU_LIMIT = 20;
 const MENU_GRACE_MS = 300;
 const HOVER_DELAY_MS = 160;
 
+type MenuSection = { title: string; items: string[]; current: string | null };
+
 /** The page's block path: page → root → … → the focused/selected block.
- *  A block crumb opens the sibling picker on hover; the trailing ▸ opens the
- *  next level. Clicking a crumb scrolls to the block and flashes it, without
+ *  Hovering a crumb opens one menu with that block's siblings and, below them,
+ *  its children (the next level); hovering the page crumb lists the page's
+ *  root blocks. Clicking a crumb scrolls to the block and flashes it, without
  *  selecting or editing it. */
 export function PageBreadcrumb(props: {
   pageName: string;
@@ -40,7 +43,7 @@ export function PageBreadcrumb(props: {
   const router = pane?.router ?? focusedRouter();
   const owner = useOwnerWindow();
   const [menu, setMenu] = createSignal<{
-    left: number; top: number; title: string; items: string[]; current: string | null;
+    left: number; top: number; sections: MenuSection[];
   } | null>(null);
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -93,7 +96,11 @@ export function PageBreadcrumb(props: {
   const label = (id: string) => {
     const node = docNode(id);
     if (!node) return "…";
-    return visibleBody(node.raw, formatForBlock(id))[0]?.trim() || "…";
+    const body = visibleBody(node.raw, formatForBlock(id))[0]?.trim();
+    if (body) return body;
+    const first = (node.raw.split("\n")[0] ?? "").trim();
+    const property = /^([\w-]+)::/.exec(first)?.[1];
+    return property ?? (first || "…");
   };
 
   const siblings = (id: string): string[] => {
@@ -110,16 +117,22 @@ export function PageBreadcrumb(props: {
     return node ? [...node.children].slice(0, MENU_LIMIT) : [];
   };
 
-  const menuAnchor = (element: HTMLElement, title: string, items: string[], current: string | null) => {
-    if (items.length === 0) { closeMenu(); return; }
+  const menuAnchor = (element: HTMLElement, sections: MenuSection[]) => {
+    const visible = sections.filter((section) => section.items.length > 0);
+    if (visible.length === 0) { closeMenu(); return; }
     clearTimers();
     showTimer = setTimeout(() => {
       const rect = element.getBoundingClientRect();
       const width = 240;
       const left = Math.max(8, Math.min(rect.left, owner.innerWidth - width - 8));
-      setMenu({ left, top: rect.bottom + 4, title, items, current });
+      setMenu({ left, top: rect.bottom + 4, sections: visible });
     }, HOVER_DELAY_MS);
   };
+
+  const crumbSections = (id: string): MenuSection[] => [
+    { title: t("page-breadcrumb-siblings"), items: siblings(id), current: id },
+    { title: t("page-breadcrumb-next-level"), items: childrenOf(id), current: null },
+  ];
 
   /** Reference-plugin behaviour: reveal collapsed ancestors, scroll the
    *  existing page to the block, flash it, and leave selection/edit state
@@ -185,6 +198,10 @@ export function PageBreadcrumb(props: {
           data-ref={props.pageName}
           title={props.pageLabel}
           onMouseDown={internalLinkMouseDown}
+          onPointerEnter={(event) => menuAnchor(event.currentTarget as HTMLElement, [
+            { title: t("page-breadcrumb-next-level"), items: childrenOf(null), current: null },
+          ])}
+          onPointerLeave={closeSoon}
           onClick={openPage}
           onAuxClick={(event) => internalLinkAuxClick(event, () => openPageTargetInNewTab(props.pageTarget))}>
           <Show when={pageIcon(props.pageName)}>
@@ -203,7 +220,7 @@ export function PageBreadcrumb(props: {
                   title={label(id)}
                   aria-current={last() ? "location" : undefined}
                   onMouseDown={(event) => event.preventDefault()}
-                  onPointerEnter={(event) => menuAnchor(event.currentTarget as HTMLElement, t("page-breadcrumb-siblings"), siblings(id), id)}
+                  onPointerEnter={(event) => menuAnchor(event.currentTarget as HTMLElement, crumbSections(id))}
                   onPointerLeave={closeSoon}
                   onClick={() => jump(id)}>
                   <InlineText text={label(id)} format={formatForBlock(id)} />
@@ -219,12 +236,16 @@ export function PageBreadcrumb(props: {
             aria-label={t("page-breadcrumb-next-level")}
             aria-haspopup="menu"
             aria-expanded={menu() !== null}
-            onPointerEnter={(event) => menuAnchor(event.currentTarget as HTMLElement, t("page-breadcrumb-next-level"), childrenOf(currentId()), null)}
+            onPointerEnter={(event) => menuAnchor(event.currentTarget as HTMLElement, [
+              { title: t("page-breadcrumb-next-level"), items: childrenOf(currentId()), current: null },
+            ])}
             onPointerLeave={closeSoon}
             onClick={(event) => {
               event.stopPropagation();
               if (menu()) closeMenu();
-              else menuAnchor(event.currentTarget as HTMLElement, t("page-breadcrumb-next-level"), childrenOf(currentId()), null);
+              else menuAnchor(event.currentTarget as HTMLElement, [
+                { title: t("page-breadcrumb-next-level"), items: childrenOf(currentId()), current: null },
+              ]);
             }}>
             ▸
           </button>
@@ -237,16 +258,25 @@ export function PageBreadcrumb(props: {
               style={{ left: `${open().left}px`, top: `${open().top}px` }}
               onPointerEnter={keepMenu}
               onPointerLeave={closeSoon}>
-              <div class="page-breadcrumb-menu-title">{open().title}</div>
-              <For each={open().items}>
-                {(id) => (
-                  <button type="button" role="menuitem" class="page-breadcrumb-menu-item"
-                    classList={{ current: id === open().current }}
-                    title={label(id)}
-                    onClick={() => jump(id)}>
-                    <span class="page-breadcrumb-menu-bullet" aria-hidden="true">•</span>
-                    <InlineText text={label(id)} format={formatForBlock(id)} />
-                  </button>
+              <For each={open().sections}>
+                {(section, sectionIndex) => (
+                  <>
+                    <Show when={sectionIndex() > 0}>
+                      <div class="page-breadcrumb-menu-sep" role="separator" />
+                    </Show>
+                    <div class="page-breadcrumb-menu-title">{section.title}</div>
+                    <For each={section.items}>
+                      {(id) => (
+                        <button type="button" role="menuitem" class="page-breadcrumb-menu-item"
+                          classList={{ current: id === section.current }}
+                          title={label(id)}
+                          onClick={() => jump(id)}>
+                          <span class="page-breadcrumb-menu-bullet" aria-hidden="true">•</span>
+                          <InlineText text={label(id)} format={formatForBlock(id)} />
+                        </button>
+                      )}
+                    </For>
+                  </>
                 )}
               </For>
             </div>

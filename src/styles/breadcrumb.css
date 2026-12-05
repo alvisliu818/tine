@@ -111,6 +111,13 @@
   letter-spacing: 0.03em;
 }
 
+.page-breadcrumb-menu-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border-color);
+  opacity: 0.6;
+}
+
 .page-breadcrumb-menu-item {
   display: flex;
   align-items: baseline;
