@@ -42,6 +42,8 @@ export type CmpOp =
   | "eq" | "not_eq" | "lt" | "le" | "gt" | "ge"
   | "between" | "in" | "not_in"
   | "like" | "starts_with"
+  /** The row's `name` occurs inside the literal — Tine's `contains('…', name)`. */
+  | "contained_in"
   /** Full-text match on `content` — what today's `(search "…")` head means. */
   | "match"
   /** A Rust regex over `content` — Tine's `(content-regex "…")`. Never OG-expressible. */

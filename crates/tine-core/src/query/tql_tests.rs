@@ -1514,3 +1514,52 @@ fn a_double_quoted_operand_is_no_page_name_literal() {
         assert!(page_name_literals(source).is_empty(), "{source}");
     }
 }
+
+#[test]
+fn contains_reads_a_page_name_against_text_in_both_directions() {
+    // `contains(name, 'x')`: the page's name contains x — a `like '%x%'`.
+    assert_eq!(
+        ok("@page and contains(name, 'leaf')"),
+        Filter::attr(Attr::Name, CmpOp::Like, Value::text("%leaf%"))
+    );
+    // `contains('haystack', name)`: the page's name occurs inside the text —
+    // the direction a `like` pattern cannot spell, since the pattern would
+    // have to come from the column.
+    assert_eq!(
+        ok("@page and contains('root/leaf', name)"),
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf"))
+    );
+    // `[[page]]` lowers to `ref('page')`, so a template can pass
+    // `<% current page %>` on either side.
+    assert_eq!(
+        ok("@page and contains(name, [[leaf]])"),
+        Filter::attr(Attr::Name, CmpOp::Like, Value::text("%leaf%"))
+    );
+    assert_eq!(
+        ok("@page and contains([[root/leaf]], name)"),
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf"))
+    );
+    // A pattern is a pattern: `%` and `_` in the needle stay literal text.
+    assert_eq!(
+        ok("@page and contains(name, '50%_x')"),
+        Filter::attr(Attr::Name, CmpOp::Like, Value::text(r"%50\%\_x%"))
+    );
+}
+
+#[test]
+fn contains_needs_a_page_name_on_one_side() {
+    let diagnostics = rejected("@page and contains('a', 'b')");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Syntax && d.message.contains("contains")),
+        "{diagnostics:?}"
+    );
+    let diagnostics = rejected("@block and contains(name, 'a')");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Syntax && d.message.contains("page condition")),
+        "{diagnostics:?}"
+    );
+}

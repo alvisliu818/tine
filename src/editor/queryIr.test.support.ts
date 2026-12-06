@@ -18,7 +18,7 @@ export const QUANTS: readonly Quant[] = ["any", "none", "every"];
 export const CMP_OPS: readonly CmpOp[] = [
   "eq", "not_eq", "lt", "le", "gt", "ge",
   "between", "in", "not_in",
-  "like", "starts_with", "match", "regex",
+  "like", "starts_with", "contained_in", "match", "regex",
   "is_set", "is_not_set", "is_blank",
 ];
 export const DIAGNOSTIC_KINDS: readonly DiagnosticKind[] = [

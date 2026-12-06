@@ -409,6 +409,18 @@
     {
       "kind": "leaf",
       "leaf": {
+        "kind": "attr",
+        "attr": "name",
+        "op": "contained_in",
+        "value": {
+          "kind": "text",
+          "text": "root/leaf"
+        }
+      }
+    },
+    {
+      "kind": "leaf",
+      "leaf": {
         "kind": "near",
         "seeds": {
           "kind": "leaf",

@@ -1178,6 +1178,10 @@ fn eval_page_name(op: CmpOp, value: &Value, page_name: &str, ctx: &EvalCtx) -> b
             ctx.cache
                 .like(&key, &text.to_lowercase().nfc().collect::<String>())
         }),
+        // `contains('haystack', name)`: the page's name occurs inside the
+        // literal. Both sides fold through the page key, so case and Unicode
+        // composing cannot split a name from the text that spells it.
+        CmpOp::ContainedIn => text.is_some_and(|haystack| refs::page_key(haystack).contains(&key)),
         CmpOp::In => listed().unwrap_or(false),
         CmpOp::NotIn => listed().is_some_and(|hit| !hit),
         _ => false,

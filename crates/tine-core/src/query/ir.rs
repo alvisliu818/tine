@@ -171,6 +171,11 @@ pub enum CmpOp {
     NotIn,
     Like,
     StartsWith,
+    /// The row's `name` occurs inside the literal value — the inverse of the
+    /// `like '%…%'` containment, spelled `contains('haystack', name)`. Tine's
+    /// own head, never OG-expressible: a `like` pattern cannot be built from a
+    /// column, so "this page's name is part of that text" needs its own leaf.
+    ContainedIn,
     /// Full-text match on `content`. The lowering (P1) is FTS5; the walk
     /// implements it with Tine's own friendly-search matcher, which is what
     /// today's `(search "…")` head already means.

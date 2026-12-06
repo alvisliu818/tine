@@ -142,6 +142,8 @@ fn every_filter_variant() -> Filter {
             Filter::attr(Attr::Name, CmpOp::Eq, Value::text("alpha")),
         ),
         Filter::rel(Rel::LinkedBy, Quant::None, Filter::True),
+        // `contains('haystack', name)`: the name occurs inside the literal.
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf")),
         Filter::near(
             Filter::attr(Attr::Name, CmpOp::Eq, Value::text("seed")),
             2,
@@ -202,6 +204,7 @@ fn the_corpus_spells_every_comparison_operator() {
                 CmpOp::NotIn => "not_in",
                 CmpOp::Like => "like",
                 CmpOp::StartsWith => "starts_with",
+                CmpOp::ContainedIn => "contained_in",
                 CmpOp::Match => "match",
                 CmpOp::Regex => "regex",
                 CmpOp::IsSet => "is_set",
@@ -222,6 +225,7 @@ fn the_corpus_spells_every_comparison_operator() {
         "not_in",
         "like",
         "starts_with",
+        "contained_in",
         "match",
         "regex",
         "is_set",
