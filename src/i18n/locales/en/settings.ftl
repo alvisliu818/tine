@@ -536,8 +536,8 @@ settings-show-workspaces = Show Workspaces
 settings-show-workspaces-hint = Show saved-workspace controls and commands on this device. Turning this off keeps your existing workspaces.
 settings-show-help-button = Show the help button
 settings-show-help-button-hint = Show the “?” button in the corner on this device. When it is off, open help with “Toggle help” in the command palette or from Settings → Help & diagnostics.
-settings-breadcrumb-auto-expand = Auto-expand breadcrumb menu rows
-settings-breadcrumb-auto-expand-hint = Open a row's next level when the pointer rests on it. Turn this off to expand only with the ▸ button.
+settings-breadcrumb-auto-expand = Auto-expand the next level when hovering a menu row
+settings-breadcrumb-auto-expand-hint = Open a row's next level when the pointer rests on it. Turn this off to expand only with the ▸ button; the breadcrumb panel itself still opens.
 settings-breadcrumb-headings-only = Show only headings in the breadcrumb menu
 settings-breadcrumb-headings-only-hint = List only heading blocks (`heading::` or an ATX prefix) in the breadcrumb menu; plain body blocks stay hidden.
 

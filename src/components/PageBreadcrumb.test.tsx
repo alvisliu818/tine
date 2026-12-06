@@ -182,7 +182,7 @@ it("expands a row's children inside the same vertical tree", async () => {
   } finally { dispose(); }
 });
 
-it("leaves hover expansion to the arrow when the preference is off", async () => {
+it("keeps the panel on crumb hover but leaves row expansion to the arrow when the preference is off", async () => {
   fixture();
   resetBreadcrumbSettingsForTests(false);
   const { root, dispose } = renderBreadcrumb();

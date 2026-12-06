@@ -801,8 +801,8 @@ settings-show-workspaces = 显示工作区
 settings-show-workspaces-hint = 在此设备上显示已保存工作区的控件和命令。关闭后仍保留现有工作区。
 settings-show-help-button = 显示帮助按钮
 settings-show-help-button-hint = 在此设备上显示角落里的“?”按钮。关闭后，可在命令面板中用“切换帮助”或在 设置 → 帮助与诊断 中打开帮助。
-settings-breadcrumb-auto-expand = 悬停时自动展开面包屑菜单
-settings-breadcrumb-auto-expand-hint = 指针停在菜单项上时展开它的下一级。关闭后，只有点击 ▸ 才展开。
+settings-breadcrumb-auto-expand = 悬停菜单项时自动展开下一级
+settings-breadcrumb-auto-expand-hint = 指针停在菜单项上时展开它的下一级。关闭后需点击 ▸ 手动展开；面包屑面板仍会照常显示。
 settings-breadcrumb-headings-only = 只显示标题
 settings-breadcrumb-headings-only-hint = 面包屑菜单只列出标题块（`heading::` 或 # 开头），普通正文块不显示。
 
