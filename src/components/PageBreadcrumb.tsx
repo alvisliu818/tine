@@ -14,7 +14,7 @@ import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { visibleBody } from "../render/block";
 import { facetsOf } from "../render/facets";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth } from "../breadcrumbSettings";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
 import { useOwnerWindow } from "../windowRealm";
@@ -25,9 +25,9 @@ import type { PageRow } from "../editor/queryIr";
 import "../styles/breadcrumb.css";
 
 const MENU_LIMIT = 20;
-/** CSS gives the panel this width (capped to the viewport); the constant only
- *  backs the first measurement before layout. */
-const MENU_WIDTH = 420;
+/** Fallback width for the first measurement before layout; the setting supplies
+ *  the real width and the CSS `min()` caps it to the viewport. */
+const MENU_WIDTH = 560;
 const HOVER_DELAY_MS = 400;
 const SUBMENU_DELAY_MS = 400;
 /** Grace period after the pointer leaves the panel or the crumb bar, so the
@@ -480,6 +480,13 @@ export function PageBreadcrumb(props: {
   }
 
   createEffect(on(currentId, () => { setFocal(null); closeAll(); }));
+  // The panel size is a preference, so an open panel must re-anchor when the
+  // person changes it instead of keeping the old edge clamp.
+  createEffect(() => {
+    breadcrumbPanelWidth();
+    breadcrumbPanelHeight();
+    if (menu()) requestAnimationFrame(positionMenu);
+  });
   onMount(() => {
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target as Element | null)?.closest?.(".page-breadcrumb-menu")) closeAll();
@@ -568,6 +575,12 @@ export function PageBreadcrumb(props: {
         {(open) => (
           <FloatingPortal>
             <div class="page-breadcrumb-menu" role="tree" data-level="0"
+              data-panel-width={breadcrumbPanelWidth()}
+              data-panel-height={breadcrumbPanelHeight()}
+              style={{
+                width: `min(${breadcrumbPanelWidth()}px, calc(100vw - 16px))`,
+                "max-height": `min(${breadcrumbPanelHeight()}px, calc(100vh - 16px))`,
+              }}
               onPointerEnter={cancelClose}
               onPointerLeave={closeSoon}
               ref={(element) => {

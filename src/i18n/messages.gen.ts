@@ -2639,6 +2639,10 @@ export interface MessageArgs {
   "settings-breadcrumb-auto-expand-hint": {};
   "settings-breadcrumb-headings-only": {};
   "settings-breadcrumb-headings-only-hint": {};
+  "settings-breadcrumb-panel-height": {};
+  "settings-breadcrumb-panel-height-hint": {};
+  "settings-breadcrumb-panel-width": {};
+  "settings-breadcrumb-panel-width-hint": {};
   "settings-close": {};
   "settings-cm6-description": {};
   "settings-cm6-label": {};
@@ -3261,6 +3265,8 @@ export interface MessageArgs {
   "toast-save-brackets-failed": {};
   "toast-save-breadcrumb-auto-expand-failed": {};
   "toast-save-breadcrumb-headings-only-failed": {};
+  "toast-save-breadcrumb-panel-height-failed": {};
+  "toast-save-breadcrumb-panel-width-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};
   "toast-save-comment-author-failed": {};

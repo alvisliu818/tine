@@ -22,6 +22,8 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-show-help-button` | `settings-show-help-button` | Show the help button | Advanced |
 | `settings-breadcrumb-auto-expand` | `settings-breadcrumb-auto-expand` | Auto-expand the next level when hovering a menu row | Advanced |
 | `settings-breadcrumb-headings-only` | `settings-breadcrumb-headings-only` | Show only headings in the breadcrumb menu | Advanced |
+| `settings-breadcrumb-panel-width` | `settings-breadcrumb-panel-width` | Breadcrumb panel width | Advanced |
+| `settings-breadcrumb-panel-height` | `settings-breadcrumb-panel-height` | Breadcrumb panel height | Advanced |
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |
 | `settings-mobile-navigation-label` | `settings-mobile-navigation-label` | Navigation buttons at the bottom | Basic |
 | `settings-ui-wide-mode` | `settings-ui-wide-mode` | Wide mode | Basic |

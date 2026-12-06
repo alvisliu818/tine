@@ -3,14 +3,28 @@ import { backend } from "./backend";
 import { msg, renderEnglish } from "./i18n";
 import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
 
-// Device-local breadcrumb-popup preferences (tine-settings.json via app_bool,
-// like navSettings; localStorage does not survive a restart on WebKitGTK).
+// Device-local breadcrumb-popup preferences (tine-settings.json via app_bool /
+// app_string, like navSettings; localStorage does not survive a restart on
+// WebKitGTK).
 
 const KEY_AUTO_EXPAND = "breadcrumb_auto_expand";
 const KEY_HEADINGS_ONLY = "breadcrumb_headings_only";
+const KEY_PANEL_WIDTH = "breadcrumb_panel_width";
+const KEY_PANEL_HEIGHT = "breadcrumb_panel_height";
+
+/** Pixel bounds for the panel size preferences. The renderer still caps the
+ *  panel to the viewport, so a large stored value never spills off-screen. */
+const PANEL_WIDTH_MIN = 360;
+const PANEL_WIDTH_MAX = 1400;
+const PANEL_HEIGHT_MIN = 240;
+const PANEL_HEIGHT_MAX = 1400;
+const PANEL_WIDTH_DEFAULT = 560;
+const PANEL_HEIGHT_DEFAULT = 480;
 
 const [autoExpandSig, setAutoExpandSig] = createSignal(true);
 const [headingsOnlySig, setHeadingsOnlySig] = createSignal(false);
+const [panelWidthSig, setPanelWidthSig] = createSignal(PANEL_WIDTH_DEFAULT);
+const [panelHeightSig, setPanelHeightSig] = createSignal(PANEL_HEIGHT_DEFAULT);
 
 /** Hovering a menu row opens its next level after a beat. Off leaves the ▸
  *  button as the only way to expand a branch. */
@@ -19,6 +33,15 @@ export const breadcrumbAutoExpand = autoExpandSig;
 /** The popup lists only heading blocks (`heading::` or an ATX prefix); plain
  *  body blocks are navigation noise in this mode. */
 export const breadcrumbHeadingsOnly = headingsOnlySig;
+
+/** Preferred panel width in CSS pixels; the CSS `min()` caps it to the window. */
+export const breadcrumbPanelWidth = panelWidthSig;
+
+/** Preferred panel max-height in CSS pixels; content and the window can shrink it. */
+export const breadcrumbPanelHeight = panelHeightSig;
+
+const clampWidth = (value: number) => Math.min(PANEL_WIDTH_MAX, Math.max(PANEL_WIDTH_MIN, Math.round(value)));
+const clampHeight = (value: number) => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(value)));
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbAutoExpand(on: boolean): void {
@@ -30,16 +53,45 @@ export function setBreadcrumbHeadingsOnly(on: boolean): void {
   writePreference(headingsOnlySig, setHeadingsOnlySig, on, next => backend().setAppBool(KEY_HEADINGS_ONLY, next), msg("toast-save-breadcrumb-headings-only-failed"));
 }
 
-/** Load both device preferences at startup; a read failure toasts and resolves. */
+/** Apply a clamped width now and queue persistence; failed writes roll back. */
+export function setBreadcrumbPanelWidth(value: number): void {
+  if (!Number.isFinite(value)) return;
+  writePreference(panelWidthSig, setPanelWidthSig, clampWidth(value), next => backend().setAppString(KEY_PANEL_WIDTH, String(next)), msg("toast-save-breadcrumb-panel-width-failed"));
+}
+
+/** Apply a clamped height now and queue persistence; failed writes roll back. */
+export function setBreadcrumbPanelHeight(value: number): void {
+  if (!Number.isFinite(value)) return;
+  writePreference(panelHeightSig, setPanelHeightSig, clampHeight(value), next => backend().setAppString(KEY_PANEL_HEIGHT, String(next)), msg("toast-save-breadcrumb-panel-height-failed"));
+}
+
+/** Load all device preferences at startup; a read failure toasts and resolves. */
 export async function initBreadcrumbSettings(): Promise<void> {
   loadPreference(autoExpandSig, setAutoExpandSig, () => backend().getAppBool(KEY_AUTO_EXPAND, true), v => v, renderEnglish(msg("settings-breadcrumb-auto-expand")));
   loadPreference(headingsOnlySig, setHeadingsOnlySig, () => backend().getAppBool(KEY_HEADINGS_ONLY, false), v => v, renderEnglish(msg("settings-breadcrumb-headings-only")));
+  loadPreference(panelWidthSig, setPanelWidthSig, () => backend().getAppString(KEY_PANEL_WIDTH, String(PANEL_WIDTH_DEFAULT)), v => {
+    const parsed = v.trim() === "" ? NaN : Number(v);
+    return Number.isFinite(parsed) ? clampWidth(parsed) : PANEL_WIDTH_DEFAULT;
+  }, renderEnglish(msg("settings-breadcrumb-panel-width")));
+  loadPreference(panelHeightSig, setPanelHeightSig, () => backend().getAppString(KEY_PANEL_HEIGHT, String(PANEL_HEIGHT_DEFAULT)), v => {
+    const parsed = v.trim() === "" ? NaN : Number(v);
+    return Number.isFinite(parsed) ? clampHeight(parsed) : PANEL_HEIGHT_DEFAULT;
+  }, renderEnglish(msg("settings-breadcrumb-panel-height")));
 }
 
-/** Test seam: set both values without persisting. */
-export function resetBreadcrumbSettingsForTests(autoExpand = true, headingsOnly = false): void {
+/** Test seam: set values without persisting. */
+export function resetBreadcrumbSettingsForTests(
+  autoExpand = true,
+  headingsOnly = false,
+  panelWidth = PANEL_WIDTH_DEFAULT,
+  panelHeight = PANEL_HEIGHT_DEFAULT,
+): void {
   setAutoExpandSig(autoExpand);
   seedPreference(autoExpandSig);
   setHeadingsOnlySig(headingsOnly);
   seedPreference(headingsOnlySig);
+  setPanelWidthSig(clampWidth(panelWidth));
+  seedPreference(panelWidthSig);
+  setPanelHeightSig(clampHeight(panelHeight));
+  seedPreference(panelHeightSig);
 }

@@ -33,7 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -670,6 +670,32 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-breadcrumb-headings-only"]}>
         <Toggle on={breadcrumbHeadingsOnly()} onClick={() => setBreadcrumbHeadingsOnly(!breadcrumbHeadingsOnly())} />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-panel-width"]}>
+        <input
+          type="number" min="360" max="1400" step="10"
+          aria-label={t("settings-breadcrumb-panel-width")}
+          value={breadcrumbPanelWidth()}
+          onChange={event => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setBreadcrumbPanelWidth(Number(input.value));
+            input.value = String(breadcrumbPanelWidth());
+          }}
+        />
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>px</span>
+      </Field>
+      <Field setting={settings["settings-breadcrumb-panel-height"]}>
+        <input
+          type="number" min="240" max="1400" step="10"
+          aria-label={t("settings-breadcrumb-panel-height")}
+          value={breadcrumbPanelHeight()}
+          onChange={event => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setBreadcrumbPanelHeight(Number(input.value));
+            input.value = String(breadcrumbPanelHeight());
+          }}
+        />
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>px</span>
       </Field>
       <Field
         setting={settings["settings-ui-right-to-left-note-layout"]}

@@ -233,6 +233,40 @@ it("lists only heading blocks when the titles-only preference is on", async () =
   } finally { dispose(); }
 });
 
+it("applies the configured panel width and height", async () => {
+  fixture();
+  resetBreadcrumbSettingsForTests(true, false, 720, 640);
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(menu.dataset.panelWidth).toBe("720");
+    expect(menu.dataset.panelHeight).toBe("640");
+  } finally { dispose(); }
+});
+
+it("updates an open panel when the size preference changes", async () => {
+  fixture("child");
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    root.querySelector<HTMLButtonElement>(".page-breadcrumb-next")!.click();
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    resetBreadcrumbSettingsForTests(true, false, 680, 520);
+    await vi.waitFor(() => expect(menu.dataset.panelWidth).toBe("680"));
+    expect(menu.dataset.panelHeight).toBe("520");
+  } finally { dispose(); }
+});
+
 it("nests deeper levels under their row without opening another panel", async () => {  fixture();
   const { root, dispose } = renderBreadcrumb();
   try {
