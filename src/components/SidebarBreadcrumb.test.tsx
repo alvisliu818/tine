@@ -37,11 +37,14 @@ it("lists every heading on the page as a nested outline", () => {
     expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(4);
     expect(host.querySelector(".nav-section-count")?.textContent).toBe("5");
     const current = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row.current")];
-    expect(current.map((row) => row.textContent?.trim())).toEqual(["Leaf heading"]);
+    expect(current.map((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent))
+      .toEqual(["Leaf heading"]);
+    expect([...host.querySelectorAll(".sidebar-breadcrumb-level")].map((row) => row.textContent))
+      .toEqual(["H1", "H2", "H3", "H1"]);
   } finally { dispose(); }
 });
 
-it("keeps document nesting when nested headings share a level", () => {
+it("indents by heading level, not by document nesting", () => {
   const child = { ...blk("child", "Child heading"), heading_level: 2 };
   loadSingle(page("Bread", [{
     ...blk("root", "Root heading"),
@@ -53,7 +56,57 @@ it("keeps document nesting when nested headings share a level", () => {
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
     expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
-    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(3);
+    // The two H2 rows are siblings, so there is one heading list, not two.
+    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(2);
+    expect([...host.querySelectorAll(".sidebar-breadcrumb-level")].map((row) => row.textContent))
+      .toEqual(["H2", "H2"]);
+  } finally { dispose(); }
+});
+
+it("collapses and expands a heading branch", () => {
+  const child = { ...blk("child", "Child heading"), heading_level: 2 };
+  const root = {
+    ...blk("root", "Root heading"),
+    heading_level: 1,
+    children: [child],
+  };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+    const rootRow = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent === "Root heading")!;
+    const caret = rootRow.querySelector<HTMLButtonElement>(".sidebar-breadcrumb-caret")!;
+    expect(caret.getAttribute("aria-expanded")).toBe("true");
+    caret.click();
+    expect(labels(host)).toEqual(["Bread", "Root heading"]);
+    expect(caret.getAttribute("aria-expanded")).toBe("false");
+    caret.click();
+    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+  } finally { dispose(); }
+});
+
+it("reopens the branch that owns a newly selected heading", async () => {
+  const child = { ...blk("child", "Child heading"), heading_level: 2 };
+  const root = {
+    ...blk("root", "Root heading"),
+    heading_level: 1,
+    children: [child],
+  };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    const rootRow = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent === "Root heading")!;
+    rootRow.querySelector<HTMLButtonElement>(".sidebar-breadcrumb-caret")!.click();
+    expect(labels(host)).toEqual(["Bread", "Root heading"]);
+    selectBlock("child");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
   } finally { dispose(); }
 });
 
@@ -103,14 +156,14 @@ it("selects a clicked heading and keeps it current after an edit ends", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
-    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-row")]
-      .find((row) => row.textContent?.trim() === "Root")!;
+    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
     rootRow.click();
     expect(singleSelectedId()).toBe("root");
     // A real click blurs an editor and can drop the selection a tick later; the
     // outline must still mark the level the person clicked.
     clearSelection();
     expect([...host.querySelectorAll(".sidebar-breadcrumb-row.current")]
-      .map((row) => row.textContent?.trim())).toEqual(["Root"]);
+      .map((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim())).toEqual(["Root"]);
   } finally { dispose(); }
 });
