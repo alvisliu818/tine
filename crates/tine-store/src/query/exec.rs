@@ -846,6 +846,7 @@ fn execute_cancellable(
         let config = candidates.config();
         let atoms = EvalCache::default();
         atoms.spell_ref_classes(graph, &plan.filter);
+        atoms.spell_aliases(graph, &plan.filter);
         let Some(links) = plan.link_answers(graph, &candidates, config, &atoms, cancelled) else {
             stopped = true;
             return Ok(());
@@ -1105,6 +1106,7 @@ fn count(graph: &ReadSnapshot, plan: &Plan, cancelled: &dyn Fn() -> bool) -> Opt
         let config = candidates.config();
         let atoms = EvalCache::default();
         atoms.spell_ref_classes(graph, &plan.filter);
+        atoms.spell_aliases(graph, &plan.filter);
         let links = plan.link_answers(graph, &candidates, config, &atoms, cancelled)?;
         let mut count = 0usize;
         let mut hits = Vec::new();
@@ -1257,9 +1259,42 @@ fn query_ir_on_day_cancellable(
         Answer::Result(result) => result.map(|result| {
             let mut result = result.as_ref().clone();
             result.as_of_day = as_of_day;
+            omit_query_scaffold(&mut result, context);
             Some(crate::IrAnswer::Result(Box::new(result)))
         }),
         _ => unreachable!("R keys hold IR results"),
+    }
+}
+
+/// Drop the rows an answer must never show about itself: the caller names the
+/// block group the query is written inside (`ExecutionContext::omit_blocks`),
+/// so a dashboard of queries does not list its own scaffolding as page
+/// content. Rows are filtered after the memo, which keeps one answer per
+/// query text and view; the context changes what is reported, never what was
+/// matched.
+fn omit_query_scaffold(result: &mut QueryResult, context: &ExecutionContext) {
+    if context.omit_blocks.is_empty() {
+        return;
+    }
+    let QueryRows::Block { groups } = &mut result.rows else {
+        return;
+    };
+    let omitted: HashSet<&str> = context.omit_blocks.iter().map(String::as_str).collect();
+    let mut removed = 0usize;
+    for group in groups.iter_mut() {
+        let before = group.blocks.len();
+        group
+            .blocks
+            .retain(|block| !omitted.contains(block.id.as_str()));
+        removed += before - group.blocks.len();
+    }
+    if removed == 0 {
+        return;
+    }
+    groups.retain(|group| !group.blocks.is_empty());
+    result.total = groups.iter().map(|group| group.blocks.len()).sum();
+    if let Some(matched) = result.matched_total.as_mut() {
+        *matched = matched.saturating_sub(removed);
     }
 }
 
@@ -1440,4 +1475,77 @@ pub(crate) fn run_advanced_query_at(
         supported: true,
     };
     ((result, bounded.exceeded, bounded.total), Some(plan))
+}
+
+#[cfg(test)]
+mod omit_scaffold_tests {
+    use super::*;
+    use tine_core::query::ir::QueryReport;
+
+    fn group(page: &str, ids: &[&str]) -> RefGroup {
+        RefGroup {
+            page: page.to_string(),
+            kind: PageKind::Page,
+            format: None,
+            blocks: ids
+                .iter()
+                .map(|id| BlockDto {
+                    id: (*id).to_string(),
+                    raw: format!("block {id}"),
+                    ..BlockDto::default()
+                })
+                .collect(),
+            evidence: Vec::new(),
+        }
+    }
+
+    fn result(groups: Vec<RefGroup>) -> QueryResult {
+        let total: usize = groups.iter().map(|group| group.blocks.len()).sum();
+        QueryResult {
+            rows: QueryRows::Block { groups },
+            diagnostics: Vec::new(),
+            report: QueryReport {
+                ran: Vec::new(),
+                ignored: Vec::new(),
+                supported: true,
+            },
+            total,
+            matched_total: Some(total),
+            statistics: None,
+            exceeded: false,
+            as_of_day: None,
+        }
+    }
+
+    #[test]
+    fn drops_the_scaffold_rows_and_drops_the_emptied_group() {
+        let mut answer = result(vec![
+            group("Alpha", &["query-1", "probe"]),
+            group("Beta", &["other"]),
+        ]);
+        let context = ExecutionContext {
+            omit_blocks: vec!["query-1".to_string(), "probe".to_string()],
+            ..ExecutionContext::none()
+        };
+        omit_query_scaffold(&mut answer, &context);
+        let QueryRows::Block { groups } = &answer.rows else {
+            panic!("a block answer keeps block rows")
+        };
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].page, "Beta");
+        assert_eq!(answer.total, 1);
+        assert_eq!(answer.matched_total, Some(1));
+    }
+
+    #[test]
+    fn keeps_every_row_when_nothing_is_omitted() {
+        let mut answer = result(vec![group("Alpha", &["a", "b"])]);
+        omit_query_scaffold(&mut answer, &ExecutionContext::none());
+        let QueryRows::Block { groups } = &answer.rows else {
+            panic!("a block answer keeps block rows")
+        };
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].blocks.len(), 2);
+        assert_eq!(answer.total, 2);
+    }
 }

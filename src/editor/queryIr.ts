@@ -42,6 +42,8 @@ export type CmpOp =
   | "eq" | "not_eq" | "lt" | "le" | "gt" | "ge"
   | "between" | "in" | "not_in"
   | "like" | "starts_with"
+  /** A name of the row (alias included) contains the literal — `contains(name, '…')`. */
+  | "name_contains"
   /** The row's `name` occurs inside the literal — Tine's `contains('…', name)`. */
   | "contained_in"
   /** Full-text match on `content` — what today's `(search "…")` head means. */
@@ -255,6 +257,9 @@ export type QueryResult = {
 /** The runtime inputs an execution binds against (§4.4, §7.1, R5). */
 export interface ExecutionContext {
   current_page?: string;
+  /** Block ids this answer must not report (the scaffold the query is written
+   *  inside). See `document/queryScaffold.ts`. */
+  omit_blocks?: string[];
 }
 
 /** One row of `query_explain_empty` (Q14, N19): a top-level conjunct, the anchor

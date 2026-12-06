@@ -1517,10 +1517,10 @@ fn a_double_quoted_operand_is_no_page_name_literal() {
 
 #[test]
 fn contains_reads_a_page_name_against_text_in_both_directions() {
-    // `contains(name, 'x')`: the page's name contains x — a `like '%x%'`.
+    // `contains(name, 'x')`: a name of the page (alias included) contains x.
     assert_eq!(
         ok("@page and contains(name, 'leaf')"),
-        Filter::attr(Attr::Name, CmpOp::Like, Value::text("%leaf%"))
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf"))
     );
     // `contains('haystack', name)`: the page's name occurs inside the text —
     // the direction a `like` pattern cannot spell, since the pattern would
@@ -1533,16 +1533,16 @@ fn contains_reads_a_page_name_against_text_in_both_directions() {
     // `<% current page %>` on either side.
     assert_eq!(
         ok("@page and contains(name, [[leaf]])"),
-        Filter::attr(Attr::Name, CmpOp::Like, Value::text("%leaf%"))
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf"))
     );
     assert_eq!(
         ok("@page and contains([[root/leaf]], name)"),
         Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf"))
     );
-    // A pattern is a pattern: `%` and `_` in the needle stay literal text.
+    // The needle is plain text, not a `like` pattern: `%` and `_` stay literal.
     assert_eq!(
         ok("@page and contains(name, '50%_x')"),
-        Filter::attr(Attr::Name, CmpOp::Like, Value::text(r"%50\%\_x%"))
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("50%_x"))
     );
 }
 

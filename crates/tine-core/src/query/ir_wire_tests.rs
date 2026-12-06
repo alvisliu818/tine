@@ -142,6 +142,8 @@ fn every_filter_variant() -> Filter {
             Filter::attr(Attr::Name, CmpOp::Eq, Value::text("alpha")),
         ),
         Filter::rel(Rel::LinkedBy, Quant::None, Filter::True),
+        // `contains(name, 'x')`: a name of the page (alias included) contains x.
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf")),
         // `contains('haystack', name)`: the name occurs inside the literal.
         Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf")),
         Filter::near(
@@ -204,6 +206,7 @@ fn the_corpus_spells_every_comparison_operator() {
                 CmpOp::NotIn => "not_in",
                 CmpOp::Like => "like",
                 CmpOp::StartsWith => "starts_with",
+                CmpOp::NameContains => "name_contains",
                 CmpOp::ContainedIn => "contained_in",
                 CmpOp::Match => "match",
                 CmpOp::Regex => "regex",
@@ -225,6 +228,7 @@ fn the_corpus_spells_every_comparison_operator() {
         "not_in",
         "like",
         "starts_with",
+        "name_contains",
         "contained_in",
         "match",
         "regex",

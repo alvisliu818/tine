@@ -694,10 +694,10 @@ impl Lower<'_> {
                         Quant::Any,
                         Filter::and(vec![key_test, Filter::attr(Attr::Value, op, value)]),
                     ),
-                    // Unreachable: `op_applies` refuses it on a property
+                    // Unreachable: `op_applies` refuses them on a property
                     // (`contains(…)` needs the page row's `name`), so `build`
-                    // has already diagnosed it above.
-                    CmpOp::ContainedIn => Filter::False,
+                    // has already diagnosed them above.
+                    CmpOp::NameContains | CmpOp::ContainedIn => Filter::False,
                 };
                 self.hop(through_page, leaf)
             }
@@ -1063,12 +1063,14 @@ impl Lower<'_> {
     }
 
     /// `contains(<haystack>, <needle>)` — page-name containment, one side being
-    /// the row's `name`:
+    /// the row's `name`. Both sides read a page's whole alias group, the way
+    /// Logseq's `page-name` rules do:
     ///
-    /// - `contains(name, 'x')`: the page's name contains `x` (a `like '%x%'`).
-    /// - `contains('haystack', name)`: the page's name occurs inside `haystack`
-    ///   — the direction a `like` pattern cannot say, since the pattern would
-    ///   have to come from the column (`CmpOp::ContainedIn`).
+    /// - `contains(name, 'x')`: a name of the page contains a name of `x`
+    ///   (`CmpOp::NameContains`).
+    /// - `contains('haystack', name)`: a name of `haystack` contains a name of
+    ///   the page — the direction a `like` pattern cannot say, since the
+    ///   pattern would have to come from the column (`CmpOp::ContainedIn`).
     ///
     /// `<% current page %>` and `[[page]]` both lower to `ref('page')` here, so
     /// a page template can write `contains(name, <% current page %>)`.
@@ -1083,14 +1085,7 @@ impl Lower<'_> {
             (is_page_name_column(haystack), is_page_name_column(needle));
         match (haystack_is_name, needle_is_name) {
             (true, false) => match self.page_name_arg(needle) {
-                Some(needle) => Filter::attr(
-                    Attr::Name,
-                    CmpOp::Like,
-                    Value::text(format!(
-                        "%{}%",
-                        crate::query::text::escape_like_literal(&needle)
-                    )),
-                ),
+                Some(needle) => Filter::attr(Attr::Name, CmpOp::NameContains, Value::text(needle)),
                 None => Filter::False,
             },
             (false, true) => match self.page_name_arg(haystack) {

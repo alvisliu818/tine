@@ -40,16 +40,31 @@ function clock(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** A block whose first line is one whole query macro. Its `<% current page %>`
+ *  is execution-time input (GH #301), not insertion-time text: expanding it
+ *  here would freeze one page name into every page created later. Block
+ *  properties (`collapsed:: true`) follow the macro on later lines. */
+const QUERY_MACRO_BLOCK = /^\{\{\s*(?:tine-query|query)\b[\s\S]*\}\}$/;
+
+function firstLine(raw: string): string {
+  const end = raw.indexOf("\n");
+  return (end === -1 ? raw : raw.slice(0, end)).trim();
+}
+
 /** Replace dynamic template vars in a block's raw text. Unknown or unresolvable
  *  `<% … %>` are left verbatim (never dropped). `currentPage` is the page the
- *  template is being inserted into — used for `<% current page %>`. */
+ *  template is being inserted into — used for `<% current page %>`, except in a
+ *  query macro, where the token survives so the query follows a page rename. */
 export function applyTemplateVars(raw: string, currentPage?: string): string {
+  const keepCurrentPage = QUERY_MACRO_BLOCK.test(firstLine(raw));
   return raw.replace(/<%\s*([^%]*?)\s*%>/g, (whole, body) => {
     const kw = String(body).trim();
     const k = kw.toLowerCase();
     const d = appNow();
     if (k === "time" || k === "current time") return clock(d);
-    if (k === "current page") return currentPage ? `[[${currentPage}]]` : whole;
+    if (k === "current page") {
+      return currentPage && !keepCurrentPage ? `[[${currentPage}]]` : whole;
+    }
     if (k === "today") return `[[${journalTitle(d)}]]`;
     if (k === "yesterday") {
       d.setDate(d.getDate() - 1);

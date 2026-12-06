@@ -1858,7 +1858,7 @@ pub fn random_graph(seed: u64) -> GraphSpec {
             (
                 format!(
                     "pages/{}.md",
-                    encode_page_name(rng.pick(NAMES), FileNameFormat::Legacy)
+                    encode_page_name(*rng.pick(NAMES), FileNameFormat::Legacy)
                 ),
                 false,
             )

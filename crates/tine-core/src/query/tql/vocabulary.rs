@@ -75,6 +75,7 @@ pub(super) fn op_label(op: CmpOp) -> &'static str {
         CmpOp::NotIn => "not in",
         CmpOp::Like => "like",
         CmpOp::StartsWith => "like",
+        CmpOp::NameContains => "contains",
         CmpOp::ContainedIn => "contained in",
         CmpOp::Match => "match",
         CmpOp::Regex => "regexp",
@@ -132,8 +133,8 @@ pub(super) fn op_applies(target: &Target, op: CmpOp, ty: ValueType) -> bool {
         }
         CmpOp::In | CmpOp::NotIn => !matches!(ty, ValueType::Date | ValueType::Checkbox),
         CmpOp::Like | CmpOp::StartsWith => matches!(ty, ValueType::Text | ValueType::Ref),
-        // `contains('haystack', name)`: only a page name can be the needle.
-        CmpOp::ContainedIn => {
+        // `contains(…)`: only a page name can take part, on either side.
+        CmpOp::NameContains | CmpOp::ContainedIn => {
             ty == ValueType::Text
                 && matches!(
                     target,

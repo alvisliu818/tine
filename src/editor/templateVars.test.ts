@@ -35,6 +35,23 @@ describe("applyTemplateVars", () => {
     expect(applyTemplateVars("on <% current page %>")).toBe("on <% current page %>");
   });
 
+  it("keeps current page verbatim inside a whole-block query macro", () => {
+    // The macro resolves the token at execution, so a renamed page follows it.
+    const incoming = '{{tine-query @block and [[<% current page %>]] {:title "🔗 入链"}}}';
+    expect(applyTemplateVars(incoming, "Foo")).toBe(incoming);
+    const outgoing = "{{query @block and page.name = <% current page %>}}";
+    expect(applyTemplateVars(outgoing, "Foo")).toBe(outgoing);
+    // Other variables in the same macro still expand.
+    expect(applyTemplateVars("{{tine-query @page and date = <% today %> and name = <% current page %>}}", "Foo"))
+      .toBe(`{{tine-query @page and date = [[${journalTitle(new Date(NOW))}]] and name = <% current page %>}}`);
+    // Block properties follow the macro on their own lines and must not defeat
+    // the whole-block test.
+    const withProperty = '{{tine-query @block and [[<% current page %>]] {:title "🔗 入链"}}}\ncollapsed:: true';
+    expect(applyTemplateVars(withProperty, "Foo")).toBe(withProperty);
+    // A macro that is only part of the block is ordinary text.
+    expect(applyTemplateVars("see {{query <% current page %>}}", "Foo")).toBe("see {{query [[Foo]]}}");
+  });
+
   it("expands a date: token via the shared date resolver", () => {
     const t = new Date(NOW);
     t.setDate(t.getDate() + 3);

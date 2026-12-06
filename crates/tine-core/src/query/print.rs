@@ -609,6 +609,7 @@ fn tql_comparison(subject: &str, op: CmpOp, value: &Value) -> String {
             other => format!("{subject} like {}", tql_value(other)),
         },
         CmpOp::Like => format!("{subject} like {}", tql_value(value)),
+        CmpOp::NameContains => format!("contains(name, {})", tql_value(value)),
         CmpOp::ContainedIn => format!("contains({}, name)", tql_value(value)),
         CmpOp::Match => format!("{subject} match {}", tql_value(value)),
         // `content regexp '…'` (§4.2.3): the TQL spelling of the legacy

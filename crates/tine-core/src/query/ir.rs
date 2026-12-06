@@ -171,10 +171,17 @@ pub enum CmpOp {
     NotIn,
     Like,
     StartsWith,
-    /// The row's `name` occurs inside the literal value — the inverse of the
-    /// `like '%…%'` containment, spelled `contains('haystack', name)`. Tine's
-    /// own head, never OG-expressible: a `like` pattern cannot be built from a
-    /// column, so "this page's name is part of that text" needs its own leaf.
+    /// The row's `name` (or one of its aliases) contains the literal value (or
+    /// one of its aliases) — the forward direction of [`Self::ContainedIn`],
+    /// spelled `contains(name, 'needle')`. A plain `like '%needle%'` compares
+    /// the page's own name only; this leaf reads the page's alias group too,
+    /// which is what Logseq's `page-name` rules give a template.
+    NameContains,
+    /// The row's `name` (or one of its aliases) occurs inside the literal value
+    /// — spelled `contains('haystack', name)`. The inverse of
+    /// [`Self::NameContains`]. Tine's own head, never OG-expressible: a `like`
+    /// pattern cannot be built from a column, so "this page's name is part of
+    /// that text" needs its own leaf.
     ContainedIn,
     /// Full-text match on `content`. The lowering (P1) is FTS5; the walk
     /// implements it with Tine's own friendly-search matcher, which is what
@@ -1363,6 +1370,13 @@ pub struct ExecutionContext {
     /// The page the query is being rendered on, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_page: Option<String>,
+    /// Blocks this answer must not report as rows, chosen by the caller that
+    /// renders the query: the block group the query is written inside (its
+    /// parent block and that block's subtree, or the query block's own subtree
+    /// when it sits at page top level). A dashboard of queries is content its
+    /// own answers should never list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omit_blocks: Vec<String>,
 }
 
 impl ExecutionContext {
@@ -1377,6 +1391,7 @@ impl ExecutionContext {
     pub fn on_page(page: impl Into<String>) -> ExecutionContext {
         ExecutionContext {
             current_page: Some(page.into()),
+            ..ExecutionContext::default()
         }
     }
 }

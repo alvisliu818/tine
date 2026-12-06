@@ -206,6 +206,63 @@ pub(crate) struct EvalCache {
     /// reference compares by key, not by a date parse. Unset outside an
     /// execution (a memo carry or touch test reads the plan's own classes).
     ref_classes: OnceCell<RefClasses>,
+    /// This execution's declared aliases, set only when a plan reads
+    /// `contains(…)`: every other name leaf compares the page's own name
+    /// (D-20261019-Q8), and building the graph-wide list for those would be
+    /// work no rule reads.
+    aliases: OnceCell<AliasNames>,
+}
+
+/// The graph's declared aliases, one execution's answer: which names a page
+/// owns (`alias::` in its preamble) and which page declares a name.
+pub(crate) struct AliasNames {
+    /// Owner page key -> the alias keys it declares.
+    alias_of: HashMap<String, Vec<String>>,
+    /// Alias key -> the page key that declares it.
+    owner_of: HashMap<String, String>,
+}
+
+impl AliasNames {
+    fn build(graph: &crate::model::ReadSnapshot) -> AliasNames {
+        let mut alias_of: HashMap<String, Vec<String>> = HashMap::new();
+        let mut owner_of: HashMap<String, String> = HashMap::new();
+        for (alias, owner, _) in graph.page_aliases_with_owners() {
+            let owner = refs::page_key(&owner);
+            let alias = refs::page_key(&alias);
+            owner_of
+                .entry(alias.clone())
+                .or_insert_with(|| owner.clone());
+            alias_of.entry(owner).or_default().push(alias);
+        }
+        AliasNames { alias_of, owner_of }
+    }
+
+    /// Every name `key` answers to: its own, the page that declares it as an
+    /// alias, and that page's other aliases. `key` comes first; duplicates are
+    /// not repeated.
+    pub(crate) fn names_of<'a>(&'a self, key: &'a str) -> Vec<&'a str> {
+        let owner = self.owner_of.get(key).map(String::as_str).unwrap_or(key);
+        let mut names = vec![key];
+        if owner != key {
+            names.push(owner);
+        }
+        if let Some(aliases) = self.alias_of.get(owner) {
+            for alias in aliases {
+                if alias != key && alias != owner {
+                    names.push(alias);
+                }
+            }
+        }
+        names
+    }
+
+    /// Whether some name of the page `mine` contains some name of `theirs`.
+    fn any_contains(&self, mine: &str, theirs: &str) -> bool {
+        let theirs = self.names_of(theirs);
+        self.names_of(mine)
+            .iter()
+            .any(|name| theirs.iter().any(|other| name.contains(*other)))
+    }
 }
 
 /// Indexed by `format == Org`, then source key, then value; looked up by
@@ -225,6 +282,28 @@ impl EvalCache {
     /// fixed them.
     pub(crate) fn ref_classes(&self) -> Option<&RefClasses> {
         self.ref_classes.get()
+    }
+
+    /// Fix this execution's alias groups over `graph`, when the plan reads
+    /// `contains(…)`. Called once, before any page is evaluated.
+    pub(crate) fn spell_aliases(&self, graph: &crate::model::ReadSnapshot, filter: &Filter) {
+        let reads = filter.any_leaf(&mut |leaf| {
+            matches!(
+                leaf,
+                Leaf::Attr {
+                    op: CmpOp::NameContains | CmpOp::ContainedIn,
+                    ..
+                }
+            )
+        });
+        if reads {
+            let _ = self.aliases.set(AliasNames::build(graph));
+        }
+    }
+
+    /// This execution's alias groups, when a `contains(…)` leaf asked for them.
+    pub(crate) fn alias_names(&self) -> Option<&AliasNames> {
+        self.aliases.get()
     }
 
     fn get(&self, key: &str, value: &str, format: AtomFormat, config: &ParseConfig) -> Rc<[Atom]> {
@@ -1178,10 +1257,24 @@ fn eval_page_name(op: CmpOp, value: &Value, page_name: &str, ctx: &EvalCtx) -> b
             ctx.cache
                 .like(&key, &text.to_lowercase().nfc().collect::<String>())
         }),
-        // `contains('haystack', name)`: the page's name occurs inside the
-        // literal. Both sides fold through the page key, so case and Unicode
-        // composing cannot split a name from the text that spells it.
-        CmpOp::ContainedIn => text.is_some_and(|haystack| refs::page_key(haystack).contains(&key)),
+        // `contains(name, 'x')`: a name of this page — its own or an alias —
+        // contains a name of `x`, aliases included. Logseq's `page-name` rules.
+        CmpOp::NameContains => text.is_some_and(|needle| {
+            let needle = refs::page_key(needle);
+            match ctx.cache.alias_names() {
+                Some(aliases) => aliases.any_contains(&key, &needle),
+                None => key.contains(&needle),
+            }
+        }),
+        // `contains('haystack', name)`: a name of the haystack (aliases
+        // included) contains a name of this page.
+        CmpOp::ContainedIn => text.is_some_and(|haystack| {
+            let haystack = refs::page_key(haystack);
+            match ctx.cache.alias_names() {
+                Some(aliases) => aliases.any_contains(&haystack, &key),
+                None => haystack.contains(&key),
+            }
+        }),
         CmpOp::In => listed().unwrap_or(false),
         CmpOp::NotIn => listed().is_some_and(|hit| !hit),
         _ => false,

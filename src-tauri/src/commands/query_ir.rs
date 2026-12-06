@@ -559,6 +559,7 @@ mod tests {
             let parsed = parse(&graph, source, QueryTextDialect::MacroQuery, &[]).unwrap();
             let context = ExecutionContext {
                 current_page: page.map(str::to_string),
+                ..ExecutionContext::default()
             };
             match run(
                 &graph,

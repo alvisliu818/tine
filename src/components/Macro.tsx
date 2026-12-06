@@ -62,6 +62,7 @@ import { sharedQueryResult } from "../queryResultCache";
 import { bothFamilies } from "../queryTwin";
 import { queryCurrentPage } from "../queryCurrentPage";
 import { QueryLocationContext, queryBlockLocation } from "../render/queryLocation";
+import { queryScaffoldIds } from "../document/queryScaffold";
 import { PublishedQueryLimitError } from "../publishedGraphRpc";
 import { savedDslToFriendlySearch } from "../editor/searchQuery";
 import { displayPropertyPatch, isLegacyBareColumnList, mergeQueryAggregateValue } from "../editor/queryViewProperties";
@@ -339,6 +340,9 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     const landed = executionParsed.latest;
     return landed && landed.request.argument === executionArg() ? landed.reading : undefined;
   };
+  /** The query dashboard this macro is written inside — its parent block's
+   *  subtree — which its own answer must not list (see `queryScaffoldIds`). */
+  const queryScaffold = createMemo(() => queryScaffoldIds(props.blockId, docNode));
   // A typed advanced `:current-page` input binds OG's current page (#301).
   // Master: a typed `:current-page` input binds the focused pane's page; every
   // other query runs bound to the page the query block is on.
@@ -347,7 +351,12 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     const page = reading()?.current_page_input
       ? queryCurrentPage()
       : source;
-    return page ? { current_page: page } : undefined;
+    const omitBlocks = queryScaffold();
+    if (!page && omitBlocks.length === 0) return undefined;
+    const context: ExecutionContext = {};
+    if (page) context.current_page = page;
+    if (omitBlocks.length > 0) context.omit_blocks = omitBlocks;
+    return context;
   };
   // What exporting or sharing this block starts from: its query text, host properties and page.
   const exportRequest = (): QueryPublicationRequest => {
