@@ -60,7 +60,7 @@ export interface CompletionAdapter {
   element(): HTMLElement;
   resultTarget(): ReturnType<typeof liveWriteTarget> | undefined;
   openJournal(): void;
-  assets: Pick<ReturnType<typeof editorAssets>, "uploadAsset" | "desktopVoiceMemoToggle" | "createDrawioDiagram">;
+  assets: Pick<ReturnType<typeof editorAssets>, "uploadAsset" | "linkExternalFile" | "desktopVoiceMemoToggle" | "createDrawioDiagram">;
   quickSwitch?: (query: string, limit: number) => Promise<PageEntry[]>;
   refOwner?(): () => boolean;
 }
@@ -440,6 +440,7 @@ export function editorCompletions(props: CompletionAdapter) {
       case "tomorrow": case "yesterday": case "today": case "thatday":
         runJournalSlash(item.action, node(props.id).page, replaceTrigger); return;
       case "upload-asset": replaceTrigger(""); void props.assets.uploadAsset(); return;
+      case "link-external-file": replaceTrigger(""); void props.assets.linkExternalFile(); return;
       case "record": replaceTrigger(""); void props.assets.desktopVoiceMemoToggle(); return;
       case "drawio": replaceTrigger(""); void props.assets.createDrawioDiagram(); return;
       case "priority-a": case "priority-b": case "priority-c": {

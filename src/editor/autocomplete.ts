@@ -64,6 +64,7 @@ const UI_MESSAGES = {
   "editor-completion-page-reference": msg("editor-completion-page-reference"),
   "editor-completion-link": msg("editor-completion-link"),
   "editor-completion-upload-an-asset": msg("editor-completion-upload-an-asset"),
+  "editor-completion-external-file": msg("editor-completion-external-file"),
   "editor-completion-voice-recording": msg("editor-completion-voice-recording"),
   "editor-completion-draw-io-diagram": msg("editor-completion-draw-io-diagram"),
   "editor-completion-code-block": msg("editor-completion-code-block"),
@@ -497,6 +498,7 @@ export type CommandAction =
   | "scheduled"
   | "deadline"
   | "upload-asset"
+  | "link-external-file"
   | "record"
   | "drawio"
   | "now-time"
@@ -616,10 +618,14 @@ const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     return { matchLabel: `Template var: ${v.label}`, labelMessage: label, insert: v.insert };
   }),
   { matchLabel: "Template var: date…", labelMessage: UI_MESSAGES["editor-completion-template-var-date"], insert: "<% date:  %>", caret: 9 },
+  // Appended, never inserted above: matchTieOrder is the definition index, and
+  // the typed-query tiebreaks of every existing command depend on it. The empty
+  // slash menu places it through BARE_ORDER instead.
+  { matchLabel: "Link external file", labelMessage: UI_MESSAGES["editor-completion-external-file"], action: "link-external-file" },
 ];
 
 const BARE_ORDER = new Map<string, number>([
-  "Page reference", "Link", "Upload an asset", "Voice recording", "Draw.io diagram",
+  "Page reference", "Link", "Link external file", "Upload an asset", "Voice recording", "Draw.io diagram",
   "Heading (Auto)", "Heading 1", "Heading 2", "Heading 3", "Heading 4",
   "Today", "Tomorrow", "Yesterday", "Date picker", "That day", "Current time",
   "TODO", "DOING", "LATER", "NOW", "DONE", "WAITING", "WAIT", "IN-PROGRESS", "CANCELED", "Scheduled", "Deadline",

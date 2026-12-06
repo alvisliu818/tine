@@ -715,6 +715,7 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
     }),
     assets: {
       uploadAsset: () => assets.uploadAsset(),
+      linkExternalFile: () => assets.linkExternalFile(),
       desktopVoiceMemoToggle: () => assets.desktopVoiceMemoToggle(),
       createDrawioDiagram: () => assets.createDrawioDiagram(),
     },

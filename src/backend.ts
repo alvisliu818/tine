@@ -843,6 +843,19 @@ class TauriBackend implements Backend {
     const res = await open({ multiple: false, title: t("backend-backend-choose-a-file") });
     return typeof res === "string" ? res : null;
   }
+  /** One native file chooser, any number of files, reopening at `defaultPath`.
+   *  Cancelling answers an empty list; a single pick still answers a list. */
+  async pickFiles(defaultPath?: string): Promise<string[]> {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const res = await open({
+      multiple: true,
+      directory: false,
+      title: t("backend-backend-choose-a-file"),
+      defaultPath: defaultPath || undefined,
+    });
+    if (typeof res === "string") return [res];
+    return Array.isArray(res) ? res.filter((path): path is string => typeof path === "string") : [];
+  }
   async writeText(text: string): Promise<void> {
     try {
       const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");

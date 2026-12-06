@@ -732,8 +732,11 @@ export interface MessageArgs {
   "editor-block-couldn-t-import-the-recording": { "detail": string | number };
   "editor-block-couldn-t-load-templates": { "detail": string | number };
   "editor-block-couldn-t-open-draw-io": {};
+  "editor-block-couldn-t-open-the-file-picker": { "detail": string | number };
   "editor-block-couldn-t-read-copied-files-use-upload-or-drag-and-drop-instead": {};
   "editor-block-couldn-t-read-the-clipboard": {};
+  "editor-block-couldn-t-read-the-last-file-folder": { "detail": string | number };
+  "editor-block-couldn-t-remember-the-file-folder": { "detail": string | number };
   "editor-block-couldn-t-save-pasted-file": { "detail": string | number };
   "editor-block-couldn-t-save-the-recording": { "detail": string | number };
   "editor-block-couldn-t-save-to-assets": { "detail": string | number };
@@ -785,6 +788,7 @@ export interface MessageArgs {
   "editor-completion-embed-youtube-timestamp": {};
   "editor-completion-example": {};
   "editor-completion-export": {};
+  "editor-completion-external-file": {};
   "editor-completion-go": {};
   "editor-completion-graphql": {};
   "editor-completion-grid": {};

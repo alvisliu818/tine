@@ -14,11 +14,16 @@ import { clipboardSizeAllowed } from "../clipboardImage";
 import { msg } from "../i18n";
 import { pushToast, dismissToast } from "../toasts";
 import { isRecordingAudio, setRecordingAudio, cancelDesktopVoiceRecording, desktopVoiceRecordingActive, startDesktopVoiceRecording, stopDesktopVoiceRecording } from "../mediaCapture";
+import { externalFileLink } from "./externalFileLink";
 
 // One recorder app-wide: Stop anywhere stores into the initiating graph.
 let mobileRecordingEditorToken: AssetEditorToken | null = null;
 const MAX_BYTE_CLIPBOARD_FILE = 64 * 1024 * 1024;
 const MAX_CLIPBOARD_FILES = 32;
+/** `/external-file`'s last folder. A convenience, device-local, never a graph write. */
+const LAST_EXTERNAL_FILE_DIR = "last_external_file_dir";
+let externalFileDir = "";
+let externalFileDirLoaded = false;
 
 /** Shared native acquisition, durable import and owned reference landing.
  * Editor adapters supply only identity and insertion into the live selection. */
@@ -311,6 +316,36 @@ export function editorAssets(ctx: {
     }
   });
 
+  // `/external-file` (user, 2026-12-06): pick one or more files anywhere on this
+  // device and author links to them in place. The files are not copied into
+  // `assets/`: a link is the whole feature, so note and file stay where the user
+  // put them, and opening still goes through the native `file:` gate. The picker
+  // reopens in the folder that last supplied a file.
+  const linkExternalFile = () => withNativeAssetPicker(async (editorToken) => {
+    if (!externalFileDirLoaded) {
+      try { externalFileDir = await backend().getAppString(LAST_EXTERNAL_FILE_DIR, ""); }
+      catch (error) { pushToast(msg("editor-block-couldn-t-read-the-last-file-folder", { detail: String(error) }), "error"); }
+      externalFileDirLoaded = true;
+    }
+    let picked: string[];
+    try { picked = await backend().pickFiles(externalFileDir || undefined); }
+    catch (error) {
+      pushToast(msg("editor-block-couldn-t-open-the-file-picker", { detail: String(error) }), "error");
+      return;
+    }
+    if (!picked.length) return;
+    const folder = picked[0].replace(/\\/g, "/").replace(/\/[^/]*$/, "");
+    if (folder && folder !== externalFileDir) {
+      externalFileDir = folder;
+      void backend().setAppString(LAST_EXTERNAL_FILE_DIR, folder)
+        .catch(error => pushToast(msg("editor-block-couldn-t-remember-the-file-folder", { detail: String(error) }), "error"));
+    }
+    const format = formatForBlock(ctx.id);
+    const markup = picked.map(path => externalFileLink(path, format)).join("\n");
+    if (!assetEditorCurrent(editorToken)) { reportStaleAsset(); return; }
+    ctx.insert(markup, () => assetEditorCurrent(editorToken));
+  });
+
   // `/drawio` creates an editable asset, inserts its reference, then opens the
   // editor. assetRefresh updates the image when Tine regains focus.
   const createDrawioDiagram = async () => {
@@ -359,6 +394,6 @@ export function editorAssets(ctx: {
       await insertAssetBytes(editorToken, bytes);
     })();
   };
-  return { uploadAsset, capturePhotoCmd, voiceMemoToggle, desktopVoiceMemoToggle, createDrawioDiagram,
+  return { uploadAsset, linkExternalFile, capturePhotoCmd, voiceMemoToggle, desktopVoiceMemoToggle, createDrawioDiagram,
     pasteClipboardFiles, pasteImage, holdsBlur: () => nativeAssetPickers > 0 };
 }

@@ -1042,7 +1042,11 @@ describe("filterCommands", () => {
     // §7.3 unified the two query commands into one (master 2617ff194): the
     // retired label is dropped from the expectation, never regenerated.
     for (const row of fixtureRows) {
-      expect(mergedRanking(row.query)).toEqual(row.labels.filter((label) => label !== "Query (visual builder)"));
+      // `/external-file` (user, 2026-12-06) is newer than the snapshot: it is
+      // removed before comparing so the check still says the ranking of every
+      // pre-fix label is unchanged, never that a new command may be blest.
+      expect(mergedRanking(row.query).filter((label) => label !== "Link external file"))
+        .toEqual(row.labels.filter((label) => label !== "Query (visual builder)"));
     }
   });
 
@@ -1091,7 +1095,7 @@ describe("filterCommands", () => {
   it("uses the approved bare-slash group order independently from typed rankings", () => {
     const all = filterCommands("");
     expect(all.map((command) => command.label)).toEqual([
-      "Page reference", "Link", "Upload an asset", "Voice recording", "Draw.io diagram",
+      "Page reference", "Link", "Link external file", "Upload an asset", "Voice recording", "Draw.io diagram",
       "Heading (Auto)", "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Today", "Tomorrow", "Yesterday", "Date picker", "That day", "Current time",
       "TODO", "DOING", "LATER", "NOW", "DONE", "WAITING", "WAIT", "IN-PROGRESS", "CANCELED", "Scheduled", "Deadline",
       "Priority A", "Priority B", "Priority C", "Grid", "Table", "Board", "Code block", "Calculator", "Quote",

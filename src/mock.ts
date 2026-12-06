@@ -326,6 +326,9 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async pickFile(): Promise<string | null> {
       return null;
     },
+    async pickFiles(): Promise<string[]> {
+      return [];
+    },
     async capturePhoto() {
       return { status: "cancelled" as const };
     },

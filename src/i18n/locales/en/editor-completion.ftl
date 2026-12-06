@@ -57,6 +57,7 @@ editor-completion-heading-4 = Heading 4
 editor-completion-page-reference = Page reference
 editor-completion-link = Link
 editor-completion-upload-an-asset = Upload an asset
+editor-completion-external-file = Link external file
 editor-completion-voice-recording = Voice recording
 editor-completion-draw-io-diagram = Draw.io diagram
 editor-completion-code-block = Code block

@@ -587,6 +587,9 @@ export interface Backend {
   prepareGraphFolder(path: string): Promise<PreparedGraphFolder>;
   /** Native file picker (asset upload). Null if cancelled / unsupported. */
   pickFile(): Promise<string | null>;
+  /** Native multi-file picker (`/external-file`): every absolute path chosen,
+   *  starting in `defaultPath` when given. Empty when cancelled. */
+  pickFiles(defaultPath?: string): Promise<string[]>;
   /** Android: take a photo with the camera (or pick an existing image) → base64
    *  bytes + ext. `status: "cancelled"` if dismissed. */
   capturePhoto(): Promise<MediaCaptureResult>;
