@@ -233,7 +233,8 @@ function SidebarTreePage(props: {
             <ReferenceDisclosure class="nav-toggle-caret" collapsed={!expanded()} />
           </button>
         </Show>
-        <SidebarTitle icon={pageIcon(name)} pageName={name} text={props.row.label} fullTitle={name} />
+        <SidebarTitle icon={pageIcon(name)} pageName={name} text={props.row.label} fullTitle={name}
+          clipWithin="#sidebar-favorites-list" />
       </div>
       <Show when={expanded() && children().length > 0}>
         <For each={children()}>
@@ -410,7 +411,8 @@ export function SidebarFavorites(props: {
                 {toggle}
                 {/* ⭐ via EmojiText: WebKitGTK's Skia COLRv1 path crashes painting a
                     raw color-emoji glyph on hardened libstdc++ (#29). */}
-                <SidebarTitle icon={name ? pageIcon(name) || "⭐" : "⭐"} pageName={name ?? undefined} text={title()} fullTitle={title()} />
+                <SidebarTitle icon={name ? pageIcon(name) || "⭐" : "⭐"} pageName={name ?? undefined} text={title()} fullTitle={title()}
+                  clipWithin="#sidebar-favorites-list" />
                 <Show when={row.node.children.length > 0 && treeAvailable()}>
                   {treeToggle(false)}
                 </Show>
