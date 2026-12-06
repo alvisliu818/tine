@@ -30,6 +30,12 @@
   box-shadow: 0 1px 0 var(--border-color);
 }
 
+/* Sticky ancestors start one breadcrumb row lower, so the bar and the first
+ * pinned heading are both readable instead of sharing the same slot. */
+.main-content:has(.page-breadcrumb-sticky) {
+  --breadcrumb-sticky-height: 30px;
+}
+
 .page-breadcrumb .crumb {
   display: inline-flex;
   align-items: center;

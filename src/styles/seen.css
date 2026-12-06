@@ -41,7 +41,7 @@
   font-size: 13px;
 }
 .main-content, .right-sidebar {
-  scroll-padding-top: var(--seen-header-height, 0px);
+  scroll-padding-top: calc(var(--seen-header-height, 0px) + var(--breadcrumb-sticky-height, 0px));
 }
 .seen-header-text {
   color: var(--text-secondary);

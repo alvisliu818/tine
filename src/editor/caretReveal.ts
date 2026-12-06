@@ -40,10 +40,12 @@ function pinnedBottom(editor: HTMLElement, scroller: HTMLElement): number {
   }
   const z = zoom();
   const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop * z;
-  const reserved = parseFloat(windowOf(scroller).getComputedStyle(scroller).getPropertyValue("--seen-header-height")) || 0;
+  const style = windowOf(scroller).getComputedStyle(scroller);
+  const reserved = parseFloat(style.getPropertyValue("--seen-header-height")) || 0;
+  const breadcrumb = parseFloat(style.getPropertyValue("--breadcrumb-sticky-height")) || 0;
   let bottom = 0;
   parents.forEach((ancestor, i) => {
-    const slotBottom = viewTop + (reserved + (parents.length - i) * PIN) * z; // outermost pins below the notice
+    const slotBottom = viewTop + (reserved + breadcrumb + (parents.length - i) * PIN) * z; // outermost pins below the notice and breadcrumb
     const row = stickyRow(ancestor);
     if (row && row.getBoundingClientRect().bottom <= slotBottom) bottom = Math.max(bottom, slotBottom);
   });

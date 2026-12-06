@@ -34,11 +34,13 @@ export function StickyAncestor(props: { id: string; raw: string }): JSX.Element 
       if (el.hasAttribute("data-sticky-parent")) count++;
     }
     setDepth(count);
-    block.querySelector<HTMLElement>(":scope > .block-main")!.style.scrollMarginTop = `${count * 30}px`;
+    block.querySelector<HTMLElement>(":scope > .block-main")!.style.scrollMarginTop = `calc(var(--breadcrumb-sticky-height, 0px) + ${count * 30}px)`;
     let observer: IntersectionObserver | null = null;
     const observe = () => {
       observer?.disconnect();
-      const reserved = parseFloat(windowOf(root).getComputedStyle(root).getPropertyValue("--seen-header-height")) || 0;
+      const styles = windowOf(root).getComputedStyle(root);
+      const reserved = parseFloat(styles.getPropertyValue("--seen-header-height")) || 0;
+      const breadcrumb = parseFloat(styles.getPropertyValue("--breadcrumb-sticky-height")) || 0;
       observer = newIntersectionObserver(host, entries => {
         for (const entry of entries) {
           // Out below the viewport is not an offscreen ancestor. Replace the
@@ -47,7 +49,7 @@ export function StickyAncestor(props: { id: string; raw: string }): JSX.Element 
           // suddenly covers it when this pin appears (GH #717/#718).
           setAbove(!entry.isIntersecting && entry.boundingClientRect.bottom <= (entry.rootBounds?.top ?? 0));
         }
-      }, { root, rootMargin: `-${reserved + (count + 1) * 30}px 0px 0px 0px` });
+      }, { root, rootMargin: `-${reserved + breadcrumb + (count + 1) * 30}px 0px 0px 0px` });
       observer?.observe(row);
     };
     observe();
@@ -55,7 +57,7 @@ export function StickyAncestor(props: { id: string; raw: string }): JSX.Element 
     onCleanup(() => { observer?.disconnect(); root.removeEventListener("seen-notice-resize", observe); });
   });
   return <div ref={host} class="sticky-ancestor" data-sticky-block={props.id}
-    style={{ top: `calc(var(--seen-header-height, 0px) + ${depth() * 30}px)`, "z-index": String(stickyZ(depth())) }}>
+    style={{ top: `calc(var(--seen-header-height, 0px) + var(--breadcrumb-sticky-height, 0px) + ${depth() * 30}px)`, "z-index": String(stickyZ(depth())) }}>
     <button type="button" hidden={!above()} onClick={() => {
       const block = host.parentElement!;
       revealOutlineBlock(props.id, block);
