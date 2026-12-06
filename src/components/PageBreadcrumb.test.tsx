@@ -60,7 +60,9 @@ it("starts from page roots when no block is focused", async () => {
   clearSelection();
   const { root, dispose, openPageAtBlock } = renderBreadcrumb();
   try {
-    root.querySelector<HTMLButtonElement>(".page-breadcrumb-next")!.click();
+    const next = root.querySelector<HTMLButtonElement>(".page-breadcrumb-next")!;
+    expect(next.previousElementSibling?.classList.contains("crumb-sep")).toBe(false);
+    next.click();
     const menu = await vi.waitFor(() => {
       const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
       expect(found).not.toBeNull();

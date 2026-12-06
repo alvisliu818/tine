@@ -531,7 +531,6 @@ export function PageBreadcrumb(props: {
           }}
         </For>
         <Show when={childrenOf(anchorId()).length > 0}>
-          <span class="crumb-sep" aria-hidden="true">›</span>
           <button type="button" class="page-breadcrumb-next"
             title={t("page-breadcrumb-next-level")}
             aria-label={t("page-breadcrumb-next-level")}
