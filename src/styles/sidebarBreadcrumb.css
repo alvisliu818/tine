@@ -1,0 +1,93 @@
+/* Sidebar breadcrumb tree: page → focused block, one row per level. Nested
+ * lists provide the guide rails; each row stays a single quiet line. */
+.sidebar-breadcrumb-tree {
+  padding: 2px 0 4px;
+}
+
+.sidebar-breadcrumb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sidebar-breadcrumb-branch {
+  position: relative;
+  min-width: 0;
+}
+
+.sidebar-breadcrumb-list .sidebar-breadcrumb-list {
+  margin-inline-start: 7px;
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--border-color);
+}
+
+.sidebar-breadcrumb-list .sidebar-breadcrumb-list > .sidebar-breadcrumb-branch::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -8px;
+  top: 12px;
+  width: 7px;
+  height: 1px;
+  background: var(--border-color);
+  pointer-events: none;
+}
+
+.sidebar-breadcrumb-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sidebar-breadcrumb-row:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary, var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent)));
+}
+
+.sidebar-breadcrumb-row.current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sidebar-breadcrumb-page-icon,
+.sidebar-breadcrumb-dot {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+}
+
+.sidebar-breadcrumb-dot::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.7;
+}
+
+.sidebar-breadcrumb-row.current .sidebar-breadcrumb-dot::before {
+  background: var(--text-primary);
+  opacity: 1;
+}
+
+.sidebar-breadcrumb-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

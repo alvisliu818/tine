@@ -89,6 +89,8 @@ sidebar-tine = Tine
 
 sidebar-journals = Journals
 
+sidebar-breadcrumb = Breadcrumb
+
 sidebar-favorites = Favorites
 
 sidebar-recent = Recent

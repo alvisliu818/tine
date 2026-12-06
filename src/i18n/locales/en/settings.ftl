@@ -544,6 +544,8 @@ settings-breadcrumb-panel-width = Breadcrumb panel width
 settings-breadcrumb-panel-width-hint = Width in pixels. The panel still shrinks to fit narrower windows.
 settings-breadcrumb-panel-height = Breadcrumb panel height
 settings-breadcrumb-panel-height-hint = Maximum height in pixels; the panel still shrinks to its content and to shorter windows.
+settings-breadcrumb-sticky = Pin the breadcrumb to the top while scrolling
+settings-breadcrumb-sticky-hint = Keep the breadcrumb bar at the top of the content area while the page scrolls; every level stays clickable.
 
 toast-save-time-tracking-failed = Could not save time tracking preference.
 toast-save-brackets-failed = Could not save bracket display preference.
@@ -585,6 +587,7 @@ toast-save-breadcrumb-auto-expand-failed = Could not save { settings-breadcrumb-
 toast-save-breadcrumb-headings-only-failed = Could not save { settings-breadcrumb-headings-only }.
 toast-save-breadcrumb-panel-width-failed = Could not save { settings-breadcrumb-panel-width }.
 toast-save-breadcrumb-panel-height-failed = Could not save { settings-breadcrumb-panel-height }.
+toast-save-breadcrumb-sticky-failed = Could not save { settings-breadcrumb-sticky }.
 toast-save-auto-embed-failed = Could not save { settings-auto-embed-video-links }.
 toast-save-tray-show-failed = Could not save { settings-prose-show-tine-in-the-system-tray }.
 toast-save-tray-minimize-failed = Could not save { settings-prose-minimize-to-tray }.

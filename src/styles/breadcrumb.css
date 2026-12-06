@@ -15,6 +15,19 @@
   z-index: 8;
 }
 
+/* Reading past the title keeps the trail reachable without scrolling back. The
+ * negative top margin plus equal top padding preserve the original row height;
+ * the background covers blocks scrolling underneath the bar. */
+.page-breadcrumb-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  margin-top: -6px;
+  padding-top: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 1px 0 var(--border-color);
+}
+
 .page-breadcrumb .crumb {
   display: inline-flex;
   align-items: center;

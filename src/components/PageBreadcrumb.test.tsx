@@ -251,6 +251,17 @@ it("applies the configured panel width and height", async () => {
   } finally { dispose(); }
 });
 
+it("pins the bar to the top while scrolling unless the preference is off", () => {
+  resetBreadcrumbSettingsForTests(true, false, 560, 480, false);
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const bar = root.querySelector<HTMLElement>(".page-breadcrumb")!;
+    expect(bar.classList.contains("page-breadcrumb-sticky")).toBe(false);
+    resetBreadcrumbSettingsForTests(true, false, 560, 480, true);
+    expect(bar.classList.contains("page-breadcrumb-sticky")).toBe(true);
+  } finally { dispose(); }
+});
+
 it("updates an open panel when the size preference changes", async () => {
   fixture("child");
   const { root, dispose } = renderBreadcrumb();

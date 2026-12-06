@@ -87,6 +87,8 @@ sidebar-tine = Tine
 
 sidebar-journals = 日记
 
+sidebar-breadcrumb = 面包屑
+
 sidebar-favorites = 收藏
 
 sidebar-recent = 最近

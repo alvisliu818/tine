@@ -20,6 +20,7 @@ import { allPageNames, linkTarget, navigationTarget } from "../pageIndex";
 import { SidebarTitle } from "./SidebarTitle";
 import { NamespaceTree } from "./Namespace";
 import { SidebarFavorites } from "./SidebarFavorites";
+import { SidebarBreadcrumb } from "./SidebarBreadcrumb";
 import { SidebarTabs } from "./SidebarTabs";
 import { favoriteCount } from "../favorites";
 import type { PageKind } from "../types";
@@ -159,6 +160,8 @@ export function Sidebar(props: {
         </Show>
 
         <SidebarTabs onActiveNavigationComplete={props.onActiveNavigationComplete} />
+
+        <SidebarBreadcrumb />
 
         <Show when={favoriteCount() > 0}>
           <div class="nav-section">

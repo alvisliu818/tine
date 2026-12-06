@@ -809,6 +809,8 @@ settings-breadcrumb-panel-width = 面包屑面板宽度
 settings-breadcrumb-panel-width-hint = 宽度，单位像素；窗口更窄时自动收窄到窗口内。
 settings-breadcrumb-panel-height = 面包屑面板高度
 settings-breadcrumb-panel-height-hint = 最大高度，单位像素；内容较少时按内容收缩，窗口更矮时自动收窄。
+settings-breadcrumb-sticky = 滚动时固定面包屑
+settings-breadcrumb-sticky-hint = 页面内容向下滚动时，面包屑条固定在内容区顶部，各层级仍可点击跳转。
 
 toast-save-time-tracking-failed = 无法保存{ settings-ui-time-tracking }。
 toast-save-brackets-failed = 无法保存{ settings-ui-show-brackets }。
@@ -850,6 +852,7 @@ toast-save-breadcrumb-auto-expand-failed = 无法保存{ settings-breadcrumb-aut
 toast-save-breadcrumb-headings-only-failed = 无法保存{ settings-breadcrumb-headings-only }。
 toast-save-breadcrumb-panel-width-failed = 无法保存{ settings-breadcrumb-panel-width }。
 toast-save-breadcrumb-panel-height-failed = 无法保存{ settings-breadcrumb-panel-height }。
+toast-save-breadcrumb-sticky-failed = 无法保存{ settings-breadcrumb-sticky }。
 toast-save-auto-embed-failed = 无法保存{ settings-auto-embed-video-links }。
 toast-save-tray-show-failed = 无法保存{ settings-prose-show-tine-in-the-system-tray }。
 toast-save-tray-minimize-failed = 无法保存{ settings-prose-minimize-to-tray }。

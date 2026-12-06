@@ -2643,6 +2643,8 @@ export interface MessageArgs {
   "settings-breadcrumb-panel-height-hint": {};
   "settings-breadcrumb-panel-width": {};
   "settings-breadcrumb-panel-width-hint": {};
+  "settings-breadcrumb-sticky": {};
+  "settings-breadcrumb-sticky-hint": {};
   "settings-close": {};
   "settings-cm6-description": {};
   "settings-cm6-label": {};
@@ -3145,6 +3147,7 @@ export interface MessageArgs {
   "shell-tray-capture": {};
   "shell-tray-open": {};
   "shell-tray-quit": {};
+  "sidebar-breadcrumb": {};
   "sidebar-conflict-count": { "count": number };
   "sidebar-couldn-t-create-the-graph": { "error": string | number };
   "sidebar-couldn-t-open-the-graph-picker": { "error": string | number };
@@ -3267,6 +3270,7 @@ export interface MessageArgs {
   "toast-save-breadcrumb-headings-only-failed": {};
   "toast-save-breadcrumb-panel-height-failed": {};
   "toast-save-breadcrumb-panel-width-failed": {};
+  "toast-save-breadcrumb-sticky-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};
   "toast-save-comment-author-failed": {};

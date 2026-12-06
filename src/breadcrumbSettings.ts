@@ -11,6 +11,7 @@ const KEY_AUTO_EXPAND = "breadcrumb_auto_expand";
 const KEY_HEADINGS_ONLY = "breadcrumb_headings_only";
 const KEY_PANEL_WIDTH = "breadcrumb_panel_width";
 const KEY_PANEL_HEIGHT = "breadcrumb_panel_height";
+const KEY_STICKY = "breadcrumb_sticky";
 
 /** Pixel bounds for the panel size preferences. The renderer still caps the
  *  panel to the viewport, so a large stored value never spills off-screen. */
@@ -25,6 +26,7 @@ const [autoExpandSig, setAutoExpandSig] = createSignal(true);
 const [headingsOnlySig, setHeadingsOnlySig] = createSignal(false);
 const [panelWidthSig, setPanelWidthSig] = createSignal(PANEL_WIDTH_DEFAULT);
 const [panelHeightSig, setPanelHeightSig] = createSignal(PANEL_HEIGHT_DEFAULT);
+const [stickySig, setStickySig] = createSignal(true);
 
 /** Hovering a menu row opens its next level after a beat. Off leaves the ▸
  *  button as the only way to expand a branch. */
@@ -40,6 +42,9 @@ export const breadcrumbPanelWidth = panelWidthSig;
 /** Preferred panel max-height in CSS pixels; content and the window can shrink it. */
 export const breadcrumbPanelHeight = panelHeightSig;
 
+/** Keep the bar pinned to the top of the page scroller while reading below it. */
+export const breadcrumbSticky = stickySig;
+
 const clampWidth = (value: number) => Math.min(PANEL_WIDTH_MAX, Math.max(PANEL_WIDTH_MIN, Math.round(value)));
 const clampHeight = (value: number) => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(value)));
 
@@ -51,6 +56,11 @@ export function setBreadcrumbAutoExpand(on: boolean): void {
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbHeadingsOnly(on: boolean): void {
   writePreference(headingsOnlySig, setHeadingsOnlySig, on, next => backend().setAppBool(KEY_HEADINGS_ONLY, next), msg("toast-save-breadcrumb-headings-only-failed"));
+}
+
+/** Apply now and queue a device-local write; failure rolls back and toasts. */
+export function setBreadcrumbSticky(on: boolean): void {
+  writePreference(stickySig, setStickySig, on, next => backend().setAppBool(KEY_STICKY, next), msg("toast-save-breadcrumb-sticky-failed"));
 }
 
 /** Apply a clamped width now and queue persistence; failed writes roll back. */
@@ -69,6 +79,7 @@ export function setBreadcrumbPanelHeight(value: number): void {
 export async function initBreadcrumbSettings(): Promise<void> {
   loadPreference(autoExpandSig, setAutoExpandSig, () => backend().getAppBool(KEY_AUTO_EXPAND, true), v => v, renderEnglish(msg("settings-breadcrumb-auto-expand")));
   loadPreference(headingsOnlySig, setHeadingsOnlySig, () => backend().getAppBool(KEY_HEADINGS_ONLY, false), v => v, renderEnglish(msg("settings-breadcrumb-headings-only")));
+  loadPreference(stickySig, setStickySig, () => backend().getAppBool(KEY_STICKY, true), v => v, renderEnglish(msg("settings-breadcrumb-sticky")));
   loadPreference(panelWidthSig, setPanelWidthSig, () => backend().getAppString(KEY_PANEL_WIDTH, String(PANEL_WIDTH_DEFAULT)), v => {
     const parsed = v.trim() === "" ? NaN : Number(v);
     return Number.isFinite(parsed) ? clampWidth(parsed) : PANEL_WIDTH_DEFAULT;
@@ -85,6 +96,7 @@ export function resetBreadcrumbSettingsForTests(
   headingsOnly = false,
   panelWidth = PANEL_WIDTH_DEFAULT,
   panelHeight = PANEL_HEIGHT_DEFAULT,
+  sticky = true,
 ): void {
   setAutoExpandSig(autoExpand);
   seedPreference(autoExpandSig);
@@ -94,4 +106,6 @@ export function resetBreadcrumbSettingsForTests(
   seedPreference(panelWidthSig);
   setPanelHeightSig(clampHeight(panelHeight));
   seedPreference(panelHeightSig);
+  setStickySig(sticky);
+  seedPreference(stickySig);
 }

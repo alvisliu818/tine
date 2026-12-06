@@ -12,9 +12,9 @@ import { PageIcon } from "./PageIcon";
 import { pageIcon } from "../pageIconBatch";
 import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
-import { visibleBody } from "../render/block";
 import { facetsOf } from "../render/facets";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbSticky } from "../breadcrumbSettings";
+import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
 import { useOwnerWindow } from "../windowRealm";
@@ -112,29 +112,9 @@ export function PageBreadcrumb(props: {
 
   /** Root first, current block last. A block from another page (a stale
    *  selection after navigation) contributes nothing. */
-  const path = createMemo(() => {
-    const id = anchorId();
-    if (!id) return [];
-    const ids: string[] = [];
-    let cursor: string | null = id;
-    while (cursor !== null) {
-      const node = docNode(cursor);
-      if (!node || node.page !== props.pageName) break;
-      ids.unshift(cursor);
-      cursor = node.parent;
-    }
-    return ids;
-  });
+  const path = createMemo(() => breadcrumbPath(props.pageName, anchorId()));
 
-  const label = (id: string) => {
-    const node = docNode(id);
-    if (!node) return "…";
-    const body = visibleBody(node.raw, formatForBlock(id))[0]?.trim();
-    if (body) return body;
-    const first = (node.raw.split("\n")[0] ?? "").trim();
-    const property = /^([\w-]+)::/.exec(first)?.[1];
-    return property ?? (first || "…");
-  };
+  const label = breadcrumbLabel;
 
   /** The one parser-owned heading fact. An ATX prefix or `heading:: N` lands in
    *  `heading_level`; `heading:: true` is `headingAuto` and takes its level from
@@ -516,7 +496,7 @@ export function PageBreadcrumb(props: {
 
   return (
     <>
-      <div class="page-breadcrumb" aria-label={t("page-breadcrumb-block-path")}
+      <div class="page-breadcrumb" classList={{ "page-breadcrumb-sticky": breadcrumbSticky() }} aria-label={t("page-breadcrumb-block-path")}
         onPointerEnter={cancelClose}
         onPointerLeave={() => { if (menu()) closeSoon(); else clearTimers(); }}>
         <a class="crumb crumb-page page-breadcrumb-page"
