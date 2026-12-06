@@ -2817,6 +2817,8 @@ export interface MessageArgs {
   "settings-show-help-button-hint": {};
   "settings-show-workspaces": {};
   "settings-show-workspaces-hint": {};
+  "settings-sidebar-breadcrumb-headings-only": {};
+  "settings-sidebar-breadcrumb-headings-only-hint": {};
   "settings-small-visual-details-saved-on-this-device": {};
   "settings-solid-underline": {};
   "settings-soonest-deadline-first-blocks-without-a-deadline": {};
@@ -3296,6 +3298,7 @@ export interface MessageArgs {
   "toast-save-reference-completion-failed": {};
   "toast-save-reuse-tabs-failed": {};
   "toast-save-search-results-failed": {};
+  "toast-save-sidebar-breadcrumb-headings-only-failed": {};
   "toast-save-smooth-scroll-failed": {};
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};

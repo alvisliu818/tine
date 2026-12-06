@@ -17,11 +17,13 @@
 
 /* Reading past the title keeps the trail reachable without scrolling back. The
  * negative top margin plus equal top padding preserve the original row height;
- * the background covers blocks scrolling underneath the bar. */
+ * the background covers blocks scrolling underneath the bar. Sticky ancestor
+ * pins climb to z-index 19, so the bar sits above them while staying below
+ * menus and popups (40+). */
 .page-breadcrumb-sticky {
   position: sticky;
   top: 0;
-  z-index: 12;
+  z-index: 20;
   margin-top: -6px;
   padding-top: 6px;
   background: var(--bg-primary);

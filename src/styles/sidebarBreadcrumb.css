@@ -58,6 +58,24 @@
 .sidebar-breadcrumb-row.current {
   color: var(--text-primary);
   font-weight: 600;
+  background: var(--bg-tertiary, var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent)));
+}
+
+/* Heading levels keep the outline scannable without turning the sidebar into a
+ * second document: the top levels carry weight, deeper levels stay quiet. */
+.sidebar-breadcrumb-row[data-heading="1"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sidebar-breadcrumb-row[data-heading="2"] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.sidebar-breadcrumb-row[data-heading="3"] {
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .sidebar-breadcrumb-page-icon,

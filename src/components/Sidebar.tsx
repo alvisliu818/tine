@@ -161,8 +161,6 @@ export function Sidebar(props: {
 
         <SidebarTabs onActiveNavigationComplete={props.onActiveNavigationComplete} />
 
-        <SidebarBreadcrumb />
-
         <Show when={favoriteCount() > 0}>
           <div class="nav-section">
             <button
@@ -186,6 +184,8 @@ export function Sidebar(props: {
             </Show>
           </div>
         </Show>
+
+        <SidebarBreadcrumb />
 
         <Show when={recentPages().length > 0}>
           <div class="nav-section">

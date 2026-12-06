@@ -33,7 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbSticky } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -699,6 +699,12 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-breadcrumb-sticky"]}>
         <Toggle on={breadcrumbSticky()} onClick={() => setBreadcrumbSticky(!breadcrumbSticky())} />
+      </Field>
+      <Field setting={settings["settings-sidebar-breadcrumb-headings-only"]}>
+        <Toggle
+          on={sidebarBreadcrumbHeadingsOnly()}
+          onClick={() => setSidebarBreadcrumbHeadingsOnly(!sidebarBreadcrumbHeadingsOnly())}
+        />
       </Field>
       <Field
         setting={settings["settings-ui-right-to-left-note-layout"]}
