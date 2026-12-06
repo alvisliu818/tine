@@ -94,8 +94,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  /* The triangle is the separator now, so let its hit area start where the
+   * last crumb's text ends instead of leaving a chevron-sized gap. */
+  width: 16px;
   height: 18px;
+  margin-inline-start: -6px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -176,6 +179,14 @@
   gap: 6px;
 }
 
+/* Tree labels all start from the same column, whether the row has a caret or
+ * only a spacer. Keep that column, but pull the caret to its right edge so the
+ * triangle sits next to the label instead of floating in the middle. */
+.page-breadcrumb-menu-next + .page-breadcrumb-menu-item,
+.page-breadcrumb-menu-caret-spacer + .page-breadcrumb-menu-item {
+  padding-inline-start: 2px;
+}
+
 .page-breadcrumb-menu-label {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -200,7 +211,7 @@
 .page-breadcrumb-menu-next {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   padding: 0;
   border: 0;
   border-radius: 3px;
