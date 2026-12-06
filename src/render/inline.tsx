@@ -78,7 +78,7 @@ import { createLongPress, isLongPressContextMenu } from "./longPress";
 import { hiccupToHtml } from "./hiccup";
 import { LinkDepthContext, MAX_DEPTH_OF_LINKS } from "../components/linkDepth";
 import { readOr } from "../resourceRead";
-import { fileLinkTarget, fileUrlTitle } from "./relativeFileLink";
+import { fileLinkDisplayName, fileLinkTarget, fileUrlTitle } from "./relativeFileLink";
 import { externalPdfPath, relativePdfFileUrl } from "./externalPdfPath";
 import { ExternalPdfLink } from "./ExternalPdfLink";
 import { PdfAssetLink, pdfFilenameFromDest } from "./PdfAssetLink";
@@ -442,6 +442,10 @@ function renderLink(
   format?: Format,
 ): JSX.Element {
   const url = s.url;
+  // `<file:///…>` autolinks carry the raw URL as their label. That is not an
+  // authored name, so let the file branches fall back to the decoded basename.
+  const autolink = /^[a-z][a-z0-9+.-]*:[^\s<>]+$/i.test(s.full.trim());
+  const authoredLabel = autolink ? undefined : s.label;
   const spanAttrs = spanMode ? coarseSpanAttrs(s.span) : undefined;
   if (url.type === "block_ref") {
     const label = s.label && s.label.length ? astText(s.label) : undefined;
@@ -477,7 +481,7 @@ function renderLink(
   if (readerGate && (fileTarget !== null || decision === "file")) {
     const outsidePath = externalPdfPath(readerDest);
     if (outsidePath.kind === "pdf") {
-      const label = s.label?.length ? astText(s.label) : outsidePath.path.split("/").pop()!;
+      const label = authoredLabel?.length ? astText(authoredLabel) : outsidePath.path.split("/").pop()!;
       return <ExternalPdfLink dest={readerDest} path={outsidePath.path} label={label} spanAttrs={spanAttrs} />;
     }
   }
@@ -485,7 +489,7 @@ function renderLink(
   const assetPdf = relative && pdf && fileTarget?.kind !== "outside";
   if (s.image && (relative || web)) {
     const { width, height } = parseImageMetaBrace(s.metadata);
-    const alt = s.label && s.label.length ? astText(s.label) : "";
+    const alt = authoredLabel && authoredLabel.length ? astText(authoredLabel) : "";
     if (assetPdf) return <PdfAssetLink dest={dest} label={alt} spanAttrs={spanAttrs} />;
     const k = mediaKind(dest);
     if (k === "video" || k === "audio")
@@ -499,14 +503,14 @@ function renderLink(
     return (
       <span class="link-copy-wrap">
         <RelativeFileLink dest={dest} decision={decision} target={fileTarget} spanAttrs={spanAttrs}>
-          <Show when={s.label && s.label.length} fallback={dest}>{renderInlines(s.label!, blockId, spanMode, macroExpansion, format)}</Show>
+          <Show when={authoredLabel && authoredLabel.length} fallback={fileLinkDisplayName(dest) ?? dest}>{renderInlines(authoredLabel!, blockId, spanMode, macroExpansion, format)}</Show>
         </RelativeFileLink>
         <CopyButton text={dest} title={t("links-copy-title")} class="copy-inline" />
       </span>
     );
   }
   if (assetPdf) {
-    const labelStr = s.label && s.label.length ? astText(s.label) : pdfFilenameFromDest(dest);
+    const labelStr = authoredLabel && authoredLabel.length ? astText(authoredLabel) : pdfFilenameFromDest(dest);
     return <PdfAssetLink dest={dest} label={labelStr} spanAttrs={spanAttrs} />;
   }
   // OG parity (og-1.0.0 block.cljs:989-1011 show-link? -> :1213 media-link;
@@ -532,7 +536,7 @@ function renderLink(
         {...(spanAttrs ?? {})}
         {...outboundAnchorAttrs(dest, decision, activate)}
       >
-        <Show when={s.label && s.label.length} fallback={dest}>{renderInlines(s.label!, blockId, spanMode, macroExpansion, format)}</Show>
+        <Show when={authoredLabel && authoredLabel.length} fallback={fileLinkDisplayName(dest) ?? dest}>{renderInlines(authoredLabel!, blockId, spanMode, macroExpansion, format)}</Show>
       </a>
       <CopyButton text={dest} title={t("links-copy-title")} class="copy-inline" />
     </span>

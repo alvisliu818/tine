@@ -77,3 +77,13 @@ export function fileUrlTitle(dest: string): string | undefined {
     return url.hostname ? `//${url.hostname}${path}` : path.replace(/^\/([a-z]:\/)/i, "$1");
   } catch { return dest; }
 }
+
+/** The file name a label-less file link should show: decoded, never the
+ *  percent-encoded URL. Web and page destinations keep their own display. */
+export function fileLinkDisplayName(dest: string): string | undefined {
+  const target = fileLinkTarget(dest);
+  if (target) return target.path.split("/").pop() || target.path;
+  if (!/^file:/i.test(dest.trim())) return undefined;
+  const path = fileUrlTitle(dest);
+  return path?.split("/").pop() || path;
+}

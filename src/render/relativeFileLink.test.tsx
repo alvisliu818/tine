@@ -161,4 +161,22 @@ describe("file path classification and encoding", () => {
     expect(link.hasAttribute("data-broken-file-link")).toBe(false);
     expect(external).toHaveBeenCalledExactlyOnceWith(dest, undefined, fileCall());
   });
+
+  it("labels a label-less file URL with its decoded file name", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <InlineText text="[](file:///home/me/Agentic%20AI%E6%BC%AB.pdf)" />, host);
+    try {
+      const link = host.querySelector<HTMLAnchorElement>("a")!;
+      expect(link.textContent).toBe("Agentic AI漫.pdf");
+      expect(link.title).toBe("/home/me/Agentic AI漫.pdf");
+    } finally { dispose(); }
+  });
+
+  it("labels a bare file URL autolink with its decoded file name", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <InlineText text="<file:///home/me/Agentic%20AI%E6%BC%AB.pdf>" />, host);
+    try {
+      expect(host.querySelector<HTMLAnchorElement>("a")!.textContent).toBe("Agentic AI漫.pdf");
+    } finally { dispose(); }
+  });
 });

@@ -29,6 +29,12 @@ describe("externalFileLink", () => {
     );
   });
 
+  it("decodes a file URL's name without re-encoding its destination", () => {
+    expect(externalFileLink("file:///E:/HOME/x/Agentic%20AI%E6%BC%AB.pdf")).toBe(
+      "[Agentic AI漫.pdf](file:///E:/HOME/x/Agentic%20AI%E6%BC%AB.pdf)",
+    );
+  });
+
   it("cannot close the label early", () => {
     expect(externalFileLink("/tmp/a]b.pdf")).toBe("[a\\]b.pdf](file:///tmp/a%5Db.pdf)");
   });
