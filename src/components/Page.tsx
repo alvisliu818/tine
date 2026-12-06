@@ -6,7 +6,7 @@ import { BlockList } from "./BlockList";
 import { t, msg } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
-import { admitRead, mainPages, pageByName, loadFeed, appendFeed, emptyPage, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting } from "../document";
+import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, defaultPageTemplateBlocks, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting } from "../document";
 import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, openInNewTab, type PageTarget, type PaneRouter } from "../router";
 import { PaneContext, focusedRouter, openRouteInOtherPane, rewritePageTargetAcrossPanes } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
@@ -50,7 +50,7 @@ import { InlineText, PageRef } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { journalTitle, currentDayKey, localDateFromDayKey, localDayKey, appNow, parseJournalTitle } from "../journal";
 import { editingId, endEditForSurface, startEditing } from "../editorController";
-import type { PageRead, PageReadSource } from "../types";
+import type { BlockDto, PageRead, PageReadSource } from "../types";
 import { tagRef } from "../tags";
 import { copyGuideIntoGraph, ensureGuidePagesLoaded, isGuidePageName } from "../guide";
 import { pagePropertyEntries, rendersAsPageHeader } from "../editor/properties";
@@ -549,9 +549,21 @@ export function PageView(): JSX.Element {
           // loadRoutedPage publishes loadedPage below and must not restart us.
           const loadedPath = r.path ? undefined : untrack(() => loadedPage(r.name)?.id);
           let readSource: PageReadSource | null = null;
-          const result = await admitRead(routeOwner, () => r.path
-            ? backend().getPageByPath(r.path, source => { readSource = source; }).catch((error: unknown) => { pathRefusal = "unreadable"; throw error; })
-            : loadedPath ? backend().getPageByPath(loadedPath) : backend().getPage(r.name, r.pageKind), dto => [r.name, ...(dto ? [dto.name] : [])], dto => {
+          // The page's configured default template, read only when the name has no
+          // file: creating a page by following a `[[link]]` (or any other route that
+          // lands on an absent name) then starts with the same body the Create row
+          // and the New page button insert, instead of a blank page.
+          let newPageTemplate: BlockDto[] | null = null;
+          const readPage = async (): Promise<PageRead | null> => {
+            const dto: PageRead | null = r.path
+              ? await backend().getPageByPath(r.path, source => { readSource = source; }).catch((error: unknown) => { pathRefusal = "unreadable"; throw error; })
+              : loadedPath ? await backend().getPageByPath(loadedPath) : await backend().getPage(r.name, r.pageKind);
+            if (!dto && !r.path && r.pageKind === "page") {
+              newPageTemplate = await defaultPageTemplateBlocks(r.name).catch(() => null);
+            }
+            return dto;
+          };
+          const result = await admitRead(routeOwner, readPage, dto => [r.name, ...(dto ? [dto.name] : [])], dto => {
             // A saved path can use another case spelling on a case-insensitive
             // volume, and a route can guess the wrong kind (GH #863: whether a file
             // is a journal day is the store's answer for its path). Adopt the file's
@@ -595,7 +607,7 @@ export function PageView(): JSX.Element {
             // null = page doesn't exist yet → start a fresh empty page. A failed
             // read throws and is caught below, so we never overwrite a page whose
             // load errored with empty content.
-            const refusal = loadRoutedPage(dto ? toLoadablePage(dto, r.name) : emptyPage(r.name, r.pageKind));
+            const refusal = loadRoutedPage(dto ? toLoadablePage(dto, r.name) : newPageWith(r.name, r.pageKind, newPageTemplate));
             if (refusal) {
               // Ending the feed edit can leave its host close in flight: retry through the same gate (GH #863).
               cancelRetry = whenPageReplaceable(refusal.page, retryKey, () => { if (owned()) setLoadRetry(v => v + 1); });

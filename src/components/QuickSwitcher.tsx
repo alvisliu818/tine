@@ -19,10 +19,10 @@ import { fuzzyScore } from "../editor/autocomplete";
 import { SEARCH_SYNTAX } from "../editor/searchQuery";
 import { EmojiText } from "../render/emoji";
 import { SearchResultRow } from "./SearchResultRow";
-import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution, BlockDto } from "../types";
+import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
-import { createPage as saveCreatedPage, CreatePageRefusal, switcherPage } from "../document";
+import { createPage as saveCreatedPage, CreatePageRefusal, expandTemplateBlocks, switcherPage } from "../document";
 import type { QueryPageScope } from "../types";
 import { ownerPath } from "../pageIndex";
 import { blockDtoExternalId } from "../blockIdentity";
@@ -30,7 +30,7 @@ import { readOr } from "../resourceRead";
 import { ResourceFailure } from "./ResourceFailure";
 import { queryAllWindows } from "../windowRealm";
 import { createGraphResource } from "../graphResource";
-import { applyTemplateVars, prepareTemplateVars } from "../editor/templateVars";
+import { prepareTemplateVars } from "../editor/templateVars";
 
 // One selectable result row.
 type Item =
@@ -482,13 +482,7 @@ export function QuickSwitcher(): JSX.Element {
           const template = templates.value.find((candidate) => candidate.name === templateName);
           if (template) {
             await prepareTemplateVars();
-            const resolve = (block: BlockDto): BlockDto => ({
-              id: "",
-              raw: applyTemplateVars(block.raw, name),
-              collapsed: block.collapsed,
-              children: block.children.map(resolve),
-            });
-            page = switcherPage(name, template.blocks.map(resolve));
+            page = switcherPage(name, expandTemplateBlocks(template, name));
           }
         } catch (error) {
           // A missing or unreadable template must not stop the page from being
