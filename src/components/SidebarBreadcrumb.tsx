@@ -6,14 +6,12 @@ import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 
 import { route } from "../router";
 import { editingId } from "../editorController";
 import {
-  clearSelection, depthOf, expandAncestors, formatForBlock, node as docNode,
+  depthOf, expandAncestors, formatForBlock, node as docNode,
   pageRoots, selectBlock, selectedIds, singleSelectedId,
 } from "../document";
 import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { effectiveHeadingLevel, facetsOf } from "../render/facets";
-import { pageIcon } from "../pageIconBatch";
-import { PageIcon } from "./PageIcon";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
 import { revealOutlineBlock } from "../outlineViewport";
 import { focusedPaneId } from "../panes";
@@ -24,17 +22,16 @@ import "../styles/sidebarBreadcrumb.css";
 type CrumbNode = {
   key: string;
   label: string;
-  /** A page row scrolls to the top; a block row scrolls to its outline block. */
-  blockId?: string;
-  /** The routed page name, for the page row's icon lookup. */
-  pageName?: string;
-  /** 1–6 for heading-outline rows; absent on the page row and non-headings. */
+  /** The outline block this row scrolls to. */
+  blockId: string;
+  /** 1–6 for heading-outline rows. */
   headingLevel?: number;
-  /** The heading (or page) this row hangs under in the visible outline. */
-  parentKey: string | null;
   current: boolean;
   children: CrumbNode[];
 };
+
+/** The page is the section header, not another tree row. */
+type PageOutline = { key: string; label: string; children: CrumbNode[] };
 
 const [expanded, setExpanded] = createSignal(true);
 
@@ -113,7 +110,6 @@ export function SidebarBreadcrumb(): JSX.Element {
           label: breadcrumbLabel(id),
           blockId: id,
           headingLevel: level,
-          parentKey: parent?.key ?? root,
           current: id === currentHeadingId(),
           children: [],
         };
@@ -126,7 +122,7 @@ export function SidebarBreadcrumb(): JSX.Element {
     return roots;
   });
 
-  const tree = createMemo<CrumbNode | null>(() => {
+  const tree = createMemo<PageOutline | null>(() => {
     const name = pageName();
     const root = pageKey();
     if (!name || !root) return null;
@@ -136,7 +132,13 @@ export function SidebarBreadcrumb(): JSX.Element {
     if (sidebarBreadcrumbHeadingsOnly()) {
       children = outline();
     } else {
-      const ids = breadcrumbPath(name, anchor);
+      const path = breadcrumbPath(name, anchor);
+      // A page block repeats the section header; top-level content blocks do
+      // not, even though both can be parentless in the document.
+      const ids = path.length > 0
+        && !docNode(path[0])?.parent
+        && breadcrumbLabel(path[0]) === pageLabel
+        ? path.slice(1) : path;
       children = [];
       for (let index = ids.length - 1; index >= 0; index--) {
         const id = ids[index];
@@ -144,20 +146,12 @@ export function SidebarBreadcrumb(): JSX.Element {
           key: id,
           label: breadcrumbLabel(id),
           blockId: id,
-          parentKey: index === 0 ? root : ids[index - 1],
           current: index === ids.length - 1,
           children,
         }];
       }
     }
-    return {
-      key: root,
-      label: pageLabel,
-      pageName: name,
-      parentKey: null,
-      current: anchor === null,
-      children,
-    };
+    return { key: root, label: pageLabel, children };
   });
 
   /** Keep the current heading's ancestors open when the caret moves. Only
@@ -174,7 +168,7 @@ export function SidebarBreadcrumb(): JSX.Element {
       parents.set(node.key, parent);
       for (const child of node.children) walk(child, node.key);
     };
-    walk(root, null);
+    for (const child of root.children) walk(child, root.key);
     if (!parents.has(current)) return;
     setCollapsedIds(prev => {
       const next = new Set(prev);
@@ -204,32 +198,23 @@ export function SidebarBreadcrumb(): JSX.Element {
     if (!root) return 0;
     const walk = (row: CrumbNode): number =>
       1 + row.children.reduce((sum, child) => sum + walk(child), 0);
-    return walk(root);
+    return root.children.reduce((sum, child) => sum + walk(child), 0);
   });
 
   const jump = (node: CrumbNode) => {
-    if (node.blockId) {
-      setPinnedId(node.blockId);
-      // Selecting the clicked level keeps the trail on that path: the sidebar
-      // click blurs an active editor, and without a selection the trail would
-      // collapse to the page after the edit ends.
-      selectBlock(node.blockId);
-      expandAncestors(node.blockId);
-    } else {
-      setPinnedId(null);
-      clearSelection();
-    }
+    setPinnedId(node.blockId);
+    // Selecting the clicked level keeps the trail on that path: the sidebar
+    // click blurs an active editor, and without a selection the trail would
+    // collapse to the page after the edit ends.
+    selectBlock(node.blockId);
+    expandAncestors(node.blockId);
     const scope = owner.document.querySelector<HTMLElement>(
       `[data-pane-id="${focusedPaneId()}"] .main-content`,
     ) ?? owner.document.querySelector<HTMLElement>(".main-content");
     if (!scope) return;
-    if (!node.blockId) {
-      scope.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
     let tries = 0;
     const reveal = () => {
-      revealOutlineBlock(node.blockId!, scope);
+      revealOutlineBlock(node.blockId, scope);
       const element = scope.querySelector<HTMLElement>(`.ls-block[data-block-id="${node.blockId}"]`);
       if (!element) {
         if (tries++ < 20) setTimeout(reveal, 50);
@@ -254,14 +239,14 @@ export function SidebarBreadcrumb(): JSX.Element {
           onClick={() => setExpanded((open) => !open)}
         >
           <ReferenceDisclosure class="nav-toggle-caret" collapsed={!expanded()} />
-          {t("sidebar-breadcrumb")}
+          <span class="sidebar-breadcrumb-title" title={tree()?.label}>{tree()?.label}</span>
           <span class="nav-section-count">{count()}</span>
         </button>
         <Show when={expanded()}>
           <div id="sidebar-breadcrumb-list" class="sidebar-breadcrumb-tree" role="tree"
-            aria-label={t("page-breadcrumb-block-path")}>
+            aria-label={tree()?.label}>
             <OutlineBranch
-              nodes={tree() ? [tree()!] : []}
+              nodes={tree()?.children ?? []}
               collapsed={collapsedIds()}
               collapsible={sidebarBreadcrumbHeadingsOnly()}
               onToggle={toggle}
@@ -308,18 +293,6 @@ function OutlineBranch(props: {
                 </Show>
                 <button type="button" class="sidebar-breadcrumb-main" title={node.label}
                   onClick={() => props.onJump(node)}>
-                  <Show
-                    when={node.blockId}
-                    fallback={
-                      <span class="sidebar-breadcrumb-page-icon" aria-hidden="true">
-                        <Show when={pageIcon(node.pageName ?? node.label)}>
-                          {(icon) => <PageIcon value={icon()} name={node.pageName ?? node.label} />}
-                        </Show>
-                      </span>
-                    }
-                  >
-                    <span class="sidebar-breadcrumb-dot" aria-hidden="true" />
-                  </Show>
                   <span class="sidebar-breadcrumb-label">{node.label}</span>
                   <Show when={node.headingLevel}>
                     {(level) => <span class="sidebar-breadcrumb-level">H{level()}</span>}

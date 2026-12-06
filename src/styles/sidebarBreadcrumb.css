@@ -1,7 +1,23 @@
-/* Sidebar breadcrumb tree: page → focused block, one row per level. Nested
- * lists provide the guide rails; each row stays a single quiet line. */
+/* Sidebar heading outline: the file name is the section header, headings form
+ * the tree below it. Nested lists supply the level rails; each row is a quiet
+ * line. */
 .sidebar-breadcrumb-tree {
-  padding: 2px 0 4px;
+  /* H1 sits under the file name; deeper levels add their own rails. */
+  padding: 2px 0 4px 13px;
+}
+
+/* The generic nav section indents its content; the file name is the root, so
+ * the outline starts at the section's own edge. */
+.nav-section.sidebar-breadcrumb > .sidebar-breadcrumb-tree {
+  margin-inline-start: 0;
+}
+
+.sidebar-breadcrumb-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-breadcrumb-list {
@@ -59,10 +75,10 @@
 .sidebar-breadcrumb-main {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 3px 6px 3px 2px;
+  padding: 3px 6px 3px 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -82,8 +98,8 @@
 
 .sidebar-breadcrumb-caret,
 .sidebar-breadcrumb-caret-spacer {
-  flex: 0 0 18px;
-  width: 18px;
+  flex: 0 0 14px;
+  width: 14px;
   height: 24px;
 }
 
@@ -144,31 +160,6 @@
 .sidebar-breadcrumb-row[data-heading="3"]:not(.current) {
   color: var(--text-secondary);
   font-weight: 500;
-}
-
-.sidebar-breadcrumb-page-icon,
-.sidebar-breadcrumb-dot {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  overflow: hidden;
-}
-
-.sidebar-breadcrumb-dot::before {
-  content: "";
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  opacity: 0.7;
-}
-
-.sidebar-breadcrumb-row.current .sidebar-breadcrumb-dot::before {
-  background: var(--text-primary);
-  opacity: 1;
 }
 
 .sidebar-breadcrumb-label {

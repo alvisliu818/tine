@@ -31,11 +31,13 @@ it("lists every heading on the page as a nested outline", () => {
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
     expect(labels(host)).toEqual([
-      "Bread", "Root heading", "Child heading", "Leaf heading", "Second root heading",
+      "Root heading", "Child heading", "Leaf heading", "Second root heading",
     ]);
-    // Page → H1 → H2 → H3: one list per level gives the rails their structure.
-    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(4);
-    expect(host.querySelector(".nav-section-count")?.textContent).toBe("5");
+    expect(host.querySelector(".sidebar-breadcrumb-title")?.textContent).toBe("Bread");
+    expect(host.querySelector(".sidebar-breadcrumb-dot")).toBeNull();
+    // H1 → H2 → H3: one list per level gives the rails their structure.
+    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(3);
+    expect(host.querySelector(".nav-section-count")?.textContent).toBe("4");
     const current = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row.current")];
     expect(current.map((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent))
       .toEqual(["Leaf heading"]);
@@ -55,9 +57,9 @@ it("indents by heading level, not by document nesting", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
-    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+    expect(labels(host)).toEqual(["Root heading", "Child heading"]);
     // The two H2 rows are siblings, so there is one heading list, not two.
-    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(2);
+    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(1);
     expect([...host.querySelectorAll(".sidebar-breadcrumb-level")].map((row) => row.textContent))
       .toEqual(["H2", "H2"]);
   } finally { dispose(); }
@@ -75,16 +77,16 @@ it("collapses and expands a heading branch", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
-    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+    expect(labels(host)).toEqual(["Root heading", "Child heading"]);
     const rootRow = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row")]
       .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent === "Root heading")!;
     const caret = rootRow.querySelector<HTMLButtonElement>(".sidebar-breadcrumb-caret")!;
     expect(caret.getAttribute("aria-expanded")).toBe("true");
     caret.click();
-    expect(labels(host)).toEqual(["Bread", "Root heading"]);
+    expect(labels(host)).toEqual(["Root heading"]);
     expect(caret.getAttribute("aria-expanded")).toBe("false");
     caret.click();
-    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+    expect(labels(host)).toEqual(["Root heading", "Child heading"]);
   } finally { dispose(); }
 });
 
@@ -103,10 +105,10 @@ it("reopens the branch that owns a newly selected heading", async () => {
     const rootRow = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row")]
       .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent === "Root heading")!;
     rootRow.querySelector<HTMLButtonElement>(".sidebar-breadcrumb-caret")!.click();
-    expect(labels(host)).toEqual(["Bread", "Root heading"]);
+    expect(labels(host)).toEqual(["Root heading"]);
     selectBlock("child");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(labels(host)).toEqual(["Bread", "Root heading", "Child heading"]);
+    expect(labels(host)).toEqual(["Root heading", "Child heading"]);
   } finally { dispose(); }
 });
 
@@ -120,8 +122,8 @@ it("keeps showing all headings when nothing is selected", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
-    expect(labels(host)).toEqual(["Bread", "Root heading", "Second heading"]);
-    expect(host.querySelector(".sidebar-breadcrumb-row")?.classList.contains("current")).toBe(true);
+    expect(labels(host)).toEqual(["Root heading", "Second heading"]);
+    expect(host.querySelector(".sidebar-breadcrumb-row.current")).toBeNull();
   } finally { dispose(); }
 });
 
@@ -136,8 +138,9 @@ it("falls back to the selected path when sidebar headings are off", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <SidebarBreadcrumb />, host);
   try {
-    expect(labels(host)).toEqual(["Bread", "Root", "Child", "Leaf"]);
-    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(4);
+    expect(labels(host)).toEqual(["Root", "Child", "Leaf"]);
+    expect(host.querySelector(".sidebar-breadcrumb-title")?.textContent).toBe("Bread");
+    expect(host.querySelectorAll(".sidebar-breadcrumb-list").length).toBe(3);
     const rows = [...host.querySelectorAll<HTMLElement>(".sidebar-breadcrumb-row")];
     expect(rows.at(-1)?.classList.contains("current")).toBe(true);
     expect(rows[0].classList.contains("current")).toBe(false);
