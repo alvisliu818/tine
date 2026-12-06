@@ -13,7 +13,7 @@ import { pageIcon } from "../pageIconBatch";
 import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { facetsOf } from "../render/facets";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbSticky } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbSticky } from "../breadcrumbSettings";
 import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
@@ -309,6 +309,7 @@ export function PageBreadcrumb(props: {
   /** Align a row's start with the panel's left edge after its branch opens, so
    *  the new children are reachable without hunting for the horizontal scroll. */
   const scrollRowToLeft = (id: string) => {
+    if (!breadcrumbScrollExpandedToLeft()) return;
     const menu = menuEl;
     const row = [...(menu?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [])].find((candidate) => candidate.dataset.rowId === id);
     if (!menu || !row) return;

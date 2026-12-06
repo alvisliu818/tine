@@ -2643,6 +2643,8 @@ export interface MessageArgs {
   "settings-breadcrumb-panel-height-hint": {};
   "settings-breadcrumb-panel-width": {};
   "settings-breadcrumb-panel-width-hint": {};
+  "settings-breadcrumb-scroll-expanded-to-left": {};
+  "settings-breadcrumb-scroll-expanded-to-left-hint": {};
   "settings-breadcrumb-sticky": {};
   "settings-breadcrumb-sticky-hint": {};
   "settings-close": {};
@@ -3272,6 +3274,7 @@ export interface MessageArgs {
   "toast-save-breadcrumb-headings-only-failed": {};
   "toast-save-breadcrumb-panel-height-failed": {};
   "toast-save-breadcrumb-panel-width-failed": {};
+  "toast-save-breadcrumb-scroll-expanded-to-left-failed": {};
   "toast-save-breadcrumb-sticky-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};

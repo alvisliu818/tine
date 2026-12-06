@@ -425,6 +425,51 @@ it("expands and collapses a branch without changing the breadcrumb trail", async
   } finally { dispose(); }
 });
 
+it("slides a freshly expanded branch to the panel's left edge by default", async () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const scrollTo = vi.fn();
+    Object.defineProperty(menu, "scrollTo", { configurable: true, value: scrollTo });
+    const rootRow = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row[data-depth='0']")]
+      .find((row) => row.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === "Root")!;
+    rootRow.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!.click();
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ left: 0, behavior: "smooth" }));
+  } finally { dispose(); }
+});
+
+it("keeps the panel's horizontal position when the expansion-scroll preference is off", async () => {
+  resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, false);
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const scrollTo = vi.fn();
+    Object.defineProperty(menu, "scrollTo", { configurable: true, value: scrollTo });
+    const rootRow = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row[data-depth='0']")]
+      .find((row) => row.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === "Root")!;
+    rootRow.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!.click();
+    await vi.waitFor(() => expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollTo).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
 it("opens the next level from the current block", async () => {
   fixture("child");
   const { root, dispose, openPageAtBlock } = renderBreadcrumb();

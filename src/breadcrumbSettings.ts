@@ -8,6 +8,7 @@ import { loadPreference, seedPreference, writePreference } from "./preferenceWri
 // WebKitGTK).
 
 const KEY_AUTO_EXPAND = "breadcrumb_auto_expand";
+const KEY_SCROLL_EXPANDED_TO_LEFT = "breadcrumb_scroll_expanded_to_left";
 const KEY_HEADINGS_ONLY = "breadcrumb_headings_only";
 const KEY_PANEL_WIDTH = "breadcrumb_panel_width";
 const KEY_PANEL_HEIGHT = "breadcrumb_panel_height";
@@ -24,6 +25,7 @@ const PANEL_WIDTH_DEFAULT = 560;
 const PANEL_HEIGHT_DEFAULT = 480;
 
 const [autoExpandSig, setAutoExpandSig] = createSignal(true);
+const [scrollExpandedToLeftSig, setScrollExpandedToLeftSig] = createSignal(true);
 const [headingsOnlySig, setHeadingsOnlySig] = createSignal(false);
 const [panelWidthSig, setPanelWidthSig] = createSignal(PANEL_WIDTH_DEFAULT);
 const [panelHeightSig, setPanelHeightSig] = createSignal(PANEL_HEIGHT_DEFAULT);
@@ -33,6 +35,11 @@ const [sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig] = createSignal(true);
 /** Hovering a menu row opens its next level after a beat. Off leaves the ▸
  *  button as the only way to expand a branch. */
 export const breadcrumbAutoExpand = autoExpandSig;
+
+/** Clicking ▸ slides the expanded row to the panel's left edge so its new
+ *  children are reachable without horizontal scrolling. Off keeps the current
+ *  horizontal position. */
+export const breadcrumbScrollExpandedToLeft = scrollExpandedToLeftSig;
 
 /** The popup lists only heading blocks (`heading::` or an ATX prefix); plain
  *  body blocks are navigation noise in this mode. */
@@ -57,6 +64,11 @@ const clampHeight = (value: number) => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbAutoExpand(on: boolean): void {
   writePreference(autoExpandSig, setAutoExpandSig, on, next => backend().setAppBool(KEY_AUTO_EXPAND, next), msg("toast-save-breadcrumb-auto-expand-failed"));
+}
+
+/** Apply now and queue a device-local write; failure rolls back and toasts. */
+export function setBreadcrumbScrollExpandedToLeft(on: boolean): void {
+  writePreference(scrollExpandedToLeftSig, setScrollExpandedToLeftSig, on, next => backend().setAppBool(KEY_SCROLL_EXPANDED_TO_LEFT, next), msg("toast-save-breadcrumb-scroll-expanded-to-left-failed"));
 }
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
@@ -89,6 +101,7 @@ export function setBreadcrumbPanelHeight(value: number): void {
 /** Load all device preferences at startup; a read failure toasts and resolves. */
 export async function initBreadcrumbSettings(): Promise<void> {
   loadPreference(autoExpandSig, setAutoExpandSig, () => backend().getAppBool(KEY_AUTO_EXPAND, true), v => v, renderEnglish(msg("settings-breadcrumb-auto-expand")));
+  loadPreference(scrollExpandedToLeftSig, setScrollExpandedToLeftSig, () => backend().getAppBool(KEY_SCROLL_EXPANDED_TO_LEFT, true), v => v, renderEnglish(msg("settings-breadcrumb-scroll-expanded-to-left")));
   loadPreference(headingsOnlySig, setHeadingsOnlySig, () => backend().getAppBool(KEY_HEADINGS_ONLY, false), v => v, renderEnglish(msg("settings-breadcrumb-headings-only")));
   loadPreference(stickySig, setStickySig, () => backend().getAppBool(KEY_STICKY, true), v => v, renderEnglish(msg("settings-breadcrumb-sticky")));
   loadPreference(sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig, () => backend().getAppBool(KEY_SIDEBAR_HEADINGS_ONLY, true), v => v, renderEnglish(msg("settings-sidebar-breadcrumb-headings-only")));
@@ -110,9 +123,12 @@ export function resetBreadcrumbSettingsForTests(
   panelHeight = PANEL_HEIGHT_DEFAULT,
   sticky = true,
   sidebarHeadingsOnly = true,
+  scrollExpandedToLeft = true,
 ): void {
   setAutoExpandSig(autoExpand);
   seedPreference(autoExpandSig);
+  setScrollExpandedToLeftSig(scrollExpandedToLeft);
+  seedPreference(scrollExpandedToLeftSig);
   setHeadingsOnlySig(headingsOnly);
   seedPreference(headingsOnlySig);
   setPanelWidthSig(clampWidth(panelWidth));

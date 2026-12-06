@@ -33,7 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -667,6 +667,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-breadcrumb-auto-expand"]}>
         <Toggle on={breadcrumbAutoExpand()} onClick={() => setBreadcrumbAutoExpand(!breadcrumbAutoExpand())} />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-scroll-expanded-to-left"]}>
+        <Toggle on={breadcrumbScrollExpandedToLeft()} onClick={() => setBreadcrumbScrollExpandedToLeft(!breadcrumbScrollExpandedToLeft())} />
       </Field>
       <Field setting={settings["settings-breadcrumb-headings-only"]}>
         <Toggle on={breadcrumbHeadingsOnly()} onClick={() => setBreadcrumbHeadingsOnly(!breadcrumbHeadingsOnly())} />
