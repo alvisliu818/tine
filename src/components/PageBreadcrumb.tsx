@@ -13,6 +13,8 @@ import { pageIcon } from "../pageIconBatch";
 import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { visibleBody } from "../render/block";
+import { facetsOf } from "../render/facets";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
 import { useOwnerWindow } from "../windowRealm";
@@ -23,13 +25,14 @@ import type { PageRow } from "../editor/queryIr";
 import "../styles/breadcrumb.css";
 
 const MENU_LIMIT = 20;
-const MENU_WIDTH = 280;
+/** CSS gives the panel this width (capped to the viewport); the constant only
+ *  backs the first measurement before layout. */
+const MENU_WIDTH = 420;
 const HOVER_DELAY_MS = 400;
 const SUBMENU_DELAY_MS = 400;
 /** Grace period after the pointer leaves the panel or the crumb bar, so the
  *  4px gap between a crumb and the panel it opens does not close it mid-move. */
 const LEAVE_DELAY_MS = 200;
-const LABEL_MAX = 50;
 
 /** One node of the vertical breadcrumb tree. A popup may hang under a row of
  *  the level above; it is rendered inside the same panel, indented under that
@@ -133,9 +136,15 @@ export function PageBreadcrumb(props: {
     return property ?? (first || "…");
   };
 
-  const menuLabel = (id: string) => {
-    const text = label(id);
-    return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX)}…` : text;
+  /** The one parser-owned heading fact. An ATX prefix or `heading:: N` lands in
+   *  `heading_level`; `heading:: true` is `headingAuto` and takes its level from
+   *  the block's depth. Either makes the block a heading, and the popup never
+   *  re-recognizes the syntax itself. */
+  const isHeading = (id: string) => {
+    const node = docNode(id);
+    if (!node) return false;
+    const facets = facetsOf(node.raw, formatForBlock(id));
+    return facets.headingLevel !== null || facets.headingAuto;
   };
 
   const siblings = (id: string): string[] => {
@@ -143,13 +152,14 @@ export function PageBreadcrumb(props: {
     if (!node) return [];
     const parent = node.parent;
     const list = parent ? docNode(parent)?.children ?? [] : props.roots;
-    return windowAround(list, id, MENU_LIMIT);
+    const visible = breadcrumbHeadingsOnly() ? list.filter(isHeading) : list;
+    return windowAround(visible, id, MENU_LIMIT);
   };
 
   const childrenOf = (id: string | null): string[] => {
-    if (id === null) return [...props.roots].slice(0, MENU_LIMIT);
-    const node = docNode(id);
-    return node ? [...node.children].slice(0, MENU_LIMIT) : [];
+    const list = id === null ? [...props.roots] : [...(docNode(id)?.children ?? [])];
+    const visible = breadcrumbHeadingsOnly() ? list.filter(isHeading) : list;
+    return visible.slice(0, MENU_LIMIT);
   };
 
   const blockItems = (ids: string[]): PopupItem[] => ids.map((id) => ({ kind: "block", id }));
@@ -248,7 +258,8 @@ export function PageBreadcrumb(props: {
     if (!element || !anchor || !menu()) return;
     if (!anchor.isConnected) { closeAll(); return; }
     const rect = anchor.getBoundingClientRect();
-    const maxLeft = Math.max(8, owner.innerWidth - MENU_WIDTH - 8);
+    const width = element.offsetWidth || MENU_WIDTH;
+    const maxLeft = Math.max(8, owner.innerWidth - width - 8);
     const left = Math.max(8, Math.min(rect.left, maxLeft));
     let top = rect.bottom + 4;
     element.style.left = `${left}px`;
@@ -297,6 +308,7 @@ export function PageBreadcrumb(props: {
   /** Hovering a row with children opens that branch in place. Other branches
    *  stay open; only the row's own ▸ or closing the menu collapses it. */
   const hoverRow = (_level: number, id: string) => {
+    if (!breadcrumbAutoExpand()) return;
     const key = `block:${id}`;
     if (showTimer !== undefined) clearTimeout(showTimer);
     showTimer = undefined;
@@ -306,12 +318,23 @@ export function PageBreadcrumb(props: {
     const token = ++expandToken;
     showTimer = setTimeout(() => {
       showTimer = undefined;
-      if (token !== expandToken || !menu()) return;
+      if (token !== expandToken || !menu() || !breadcrumbAutoExpand()) return;
       const children = blockItems(childrenOf(id));
       if (children.length === 0) return;
       setExpanded((current) => ({ ...current, [key]: children }));
       requestAnimationFrame(positionMenu);
     }, SUBMENU_DELAY_MS);
+  };
+
+  /** Align a row's start with the panel's left edge after its branch opens, so
+   *  the new children are reachable without hunting for the horizontal scroll. */
+  const scrollRowToLeft = (id: string) => {
+    const menu = menuEl;
+    const row = [...(menu?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [])].find((candidate) => candidate.dataset.rowId === id);
+    if (!menu || !row) return;
+    const left = Math.max(0, row.offsetLeft - 2);
+    if (typeof menu.scrollTo === "function") menu.scrollTo({ left, behavior: "smooth" });
+    else menu.scrollLeft = left;
   };
 
   /** The disclosure arrow expands or collapses that branch without changing
@@ -332,7 +355,10 @@ export function PageBreadcrumb(props: {
     const children = blockItems(childrenOf(id));
     if (children.length === 0) return;
     setExpanded((current) => ({ ...current, [key]: children }));
-    requestAnimationFrame(positionMenu);
+    requestAnimationFrame(() => {
+      positionMenu();
+      scrollRowToLeft(id);
+    });
   };
 
   /** Reference-plugin behaviour: reveal collapsed ancestors, scroll the
@@ -420,7 +446,7 @@ export function PageBreadcrumb(props: {
     const open = () => branchFor(item.id);
     return (
       <>
-        <div class="page-breadcrumb-menu-row" data-depth={level}
+        <div class="page-breadcrumb-menu-row" data-depth={level} data-row-id={item.id}
           onPointerEnter={() => hoverRow(level, item.id)}>
           <Show when={childrenOf(item.id).length > 0}
             fallback={<span class="page-breadcrumb-menu-caret-spacer" aria-hidden="true" />}>
@@ -439,7 +465,7 @@ export function PageBreadcrumb(props: {
             classList={{ current: item.id === activeId() }}
             title={label(item.id)}
             onClick={() => jump(item.id)}>
-            <InlineText text={menuLabel(item.id)} format={formatForBlock(item.id)} />
+            <InlineText text={label(item.id)} format={formatForBlock(item.id)} />
           </button>
         </div>
         <Show when={open()}>

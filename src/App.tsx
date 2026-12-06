@@ -90,6 +90,7 @@ import { initRefCompletionSettings } from "./refCompletionSettings";
 import { initPasteSettings } from "./pasteSettings";
 import { initHoverPreviewSettings } from "./hoverPreviewSettings";
 import { initNavSettings, mobileNavigationAtBottom, showWorkspaces } from "./navSettings";
+import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
@@ -867,6 +868,7 @@ export function App(): JSX.Element {
   onMount(() => void initPasteSettings());
   onMount(initHoverPreviewSettings);
   onMount(() => void initNavSettings());
+  onMount(() => void initBreadcrumbSettings());
   onMount(() => void initToolbarChoice());
   onMount(() => { initCommentIdentity(); initCommentNamePrompt(); });
   // tine#841: learn once per opened graph whether it sits in git, so the first

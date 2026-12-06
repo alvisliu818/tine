@@ -1,13 +1,15 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { PaneContext } from "../panes";
 import { clearSelection, selectBlock } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { backend } from "../backend";
 import { blk, installBlockEditorLifecycle, mount, page } from "../tests/blockEditorTestkit";
+import { resetBreadcrumbSettingsForTests } from "../breadcrumbSettings";
 import type { PaneRouter } from "../router";
 import { PageBreadcrumb } from "./PageBreadcrumb";
 
 installBlockEditorLifecycle();
+afterEach(() => resetBreadcrumbSettingsForTests());
 
 function fixture(selected = "leaf") {
   const leaf = blk("leaf", "Leaf");
@@ -180,8 +182,58 @@ it("expands a row's children inside the same vertical tree", async () => {
   } finally { dispose(); }
 });
 
-it("nests deeper levels under their row without opening another panel", async () => {
+it("leaves hover expansion to the arrow when the preference is off", async () => {
   fixture();
+  resetBreadcrumbSettingsForTests(false);
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const row = [...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-menu-row[data-depth='0']")]
+      .find((candidate) => candidate.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === "Root")!;
+    row.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(0);
+    row.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!.click();
+    await vi.waitFor(() => expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1));
+  } finally { dispose(); }
+});
+
+it("lists only heading blocks when the titles-only preference is on", async () => {
+  const section = { ...blk("section", "Section\nheading:: true"), properties: [["heading", "true"]] as [string, string][], children: [
+    { ...blk("sub", "Subsection\nheading:: 2"), properties: [["heading", "2"]] as [string, string][] }, blk("plain-child", "Plain child"),
+  ] };
+  const root = { ...blk("root", "Root\nheading:: true"), properties: [["heading", "true"]] as [string, string][], children: [section, blk("plain", "Plain body")] };
+  loadSingle(page("Bread", [root]));
+  selectBlock("section");
+  resetBreadcrumbSettingsForTests(true, true);
+  const { root: host, dispose } = renderBreadcrumb(vi.fn(), undefined, ["root"]);
+  try {
+    const sectionCrumb = [...host.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Section")!;
+    sectionCrumb.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect([...menu.querySelectorAll(".page-breadcrumb-menu-item")].map((item) => item.getAttribute("title")))
+      .toEqual(["Section"]);
+    const row = menu.querySelector<HTMLElement>(".page-breadcrumb-menu-row[data-depth='0']")!;
+    row.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!.click();
+    await vi.waitFor(() => expect(menu.querySelectorAll(".page-breadcrumb-tree-group").length).toBe(1));
+    expect([...menu.querySelectorAll<HTMLElement>(".page-breadcrumb-tree-group .page-breadcrumb-menu-item")]
+      .map((item) => item.getAttribute("title"))).toEqual(["Subsection"]);
+  } finally { dispose(); }
+});
+
+it("nests deeper levels under their row without opening another panel", async () => {  fixture();
   const { root, dispose } = renderBreadcrumb();
   try {
     const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]

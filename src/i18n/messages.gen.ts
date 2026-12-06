@@ -2635,6 +2635,10 @@ export interface MessageArgs {
   "settings-available-snapshots": {};
   "settings-back-to-list": {};
   "settings-backup-load-failed": { "error": string | number };
+  "settings-breadcrumb-auto-expand": {};
+  "settings-breadcrumb-auto-expand-hint": {};
+  "settings-breadcrumb-headings-only": {};
+  "settings-breadcrumb-headings-only-hint": {};
   "settings-close": {};
   "settings-cm6-description": {};
   "settings-cm6-label": {};
@@ -3255,6 +3259,8 @@ export interface MessageArgs {
   "toast-save-auto-embed-failed": {};
   "toast-save-automatic-updates-failed": {};
   "toast-save-brackets-failed": {};
+  "toast-save-breadcrumb-auto-expand-failed": {};
+  "toast-save-breadcrumb-headings-only-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};
   "toast-save-comment-author-failed": {};

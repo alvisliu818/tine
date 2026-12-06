@@ -33,6 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -663,6 +664,12 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-show-help-button"]}>
         <Toggle on={showHelpButton()} onClick={() => setShowHelpButton(!showHelpButton())} />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-auto-expand"]}>
+        <Toggle on={breadcrumbAutoExpand()} onClick={() => setBreadcrumbAutoExpand(!breadcrumbAutoExpand())} />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-headings-only"]}>
+        <Toggle on={breadcrumbHeadingsOnly()} onClick={() => setBreadcrumbHeadingsOnly(!breadcrumbHeadingsOnly())} />
       </Field>
       <Field
         setting={settings["settings-ui-right-to-left-note-layout"]}

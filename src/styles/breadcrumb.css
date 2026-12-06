@@ -93,9 +93,10 @@
 .page-breadcrumb-menu {
   position: fixed;
   z-index: 40;
-  width: 280px;
-  max-height: 380px;
-  overflow-y: auto;
+  width: min(420px, calc(100vw - 16px));
+  max-height: min(380px, calc(100vh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 4px 6px 4px 4px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -117,6 +118,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  width: max-content;
+  min-width: 100%;
   padding-inline-start: 2px;
   border-radius: 4px;
 }
@@ -131,7 +134,6 @@
   align-items: baseline;
   gap: 5px;
   flex: 1 1 auto;
-  min-width: 0;
   padding: 4px 6px;
   border: 0;
   border-radius: 4px;
@@ -141,9 +143,7 @@
   font-size: 0.8rem;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .page-breadcrumb-menu-item.current {
@@ -156,11 +156,8 @@
 }
 
 .page-breadcrumb-menu-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
+  flex: 0 0 auto;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .page-breadcrumb-menu-tags {
