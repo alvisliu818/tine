@@ -350,8 +350,27 @@ pub(super) fn path_uses_managed_alias(root: &Path, target: &Path) -> bool {
         return true;
     };
     canonical_existing_path(existing)
-        .map(|actual| actual != canonical_root.join(relative))
+        .map(|actual| !same_canonical_path(&actual, &canonical_root.join(relative)))
         .unwrap_or(true)
+}
+
+/// Windows paths are case-insensitive, but `canonicalize` preserves the spelling
+/// on disk. A configured `logseq` that exists as `Logseq` is the same directory,
+/// not a managed alias. Compare the canonical results with the volume's case
+/// semantics; other platforms keep the exact-byte comparison.
+fn same_canonical_path(actual: &Path, expected: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let actual = actual.as_os_str().to_string_lossy();
+        let expected = expected.as_os_str().to_string_lossy();
+        actual
+            .trim_end_matches(['\\', '/'])
+            .eq_ignore_ascii_case(expected.trim_end_matches(['\\', '/']))
+    }
+    #[cfg(not(windows))]
+    {
+        actual == expected
+    }
 }
 
 #[cfg(test)]
@@ -567,5 +586,18 @@ mod write_target_probe_tests {
         );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    /// Windows volumes fold case: `Logseq` is the configured `logseq`
+    /// directory, not an alias that redirects writes elsewhere.
+    #[cfg(windows)]
+    #[test]
+    fn a_case_variant_of_a_managed_directory_is_not_an_alias() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Logseq")).unwrap();
+        assert!(!path_uses_managed_alias(
+            root.path(),
+            &root.path().join("logseq")
+        ));
     }
 }
