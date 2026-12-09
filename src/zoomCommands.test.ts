@@ -21,10 +21,10 @@ function load(name = "Zoomy") {
 }
 const zoomedKey = (r = route()) => resolveRouteBlock(r);
 
-it("lists Zoom in on block and Zoom out one level as unbound commands in the palette (GH #799)", () => {
+it("lists Zoom in on block and Zoom out one level in the palette with one-level chords (GH #799)", () => {
   const rows = Object.fromEntries(commandDefaults().map((c) => [c.id, c]));
-  expect(rows["editor/zoom-in"]).toMatchObject({ english: "Zoom in on block", binding: "", scope: "global" });
-  expect(rows["editor/zoom-out"]).toMatchObject({ english: "Zoom out one level", binding: "", scope: "global" });
+  expect(rows["editor/zoom-in"]).toMatchObject({ english: "Zoom in on block", binding: "alt+down", scope: "global" });
+  expect(rows["editor/zoom-out"]).toMatchObject({ english: "Zoom out one level", binding: "alt+up", scope: "global" });
   const palette = paletteCommands().map((c) => c.id);
   expect(palette).toContain("editor/zoom-in");
   expect(palette).toContain("editor/zoom-out");
