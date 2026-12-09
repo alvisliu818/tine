@@ -48,6 +48,14 @@ it("keeps editable built-ins and literal fenced metadata visible", () => {
   expect(splitProps(raw, BUILTIN_HIDE).visible).toBe(raw);
 });
 
+it("hides the remembered scroll property with or without graph config", () => {
+  const raw = "Body\ntine.scroll:: 640";
+  expect(splitProps(raw, BUILTIN_HIDE, "md").visible).toBe("Body");
+  expect(splitProps(raw, SHEET_CELL_HIDE, "md").visible).toBe("Body");
+  setGraphMeta({ block_hidden_properties: ["secret"] } as GraphMeta);
+  expect(splitProps(raw, BUILTIN_HIDE, "md").visible).toBe("Body");
+});
+
 it("keeps handwritten hidden properties in an active buffer until reentry and follows new config", () => {
   const session = propertyEditorSession();
   const typed = "Body\nheading:: true";
