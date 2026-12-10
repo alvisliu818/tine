@@ -3,14 +3,19 @@
 //! `query_explain_empty`. Every graph read runs on the blocking pool; og's
 //! command errors are strings.
 
-use std::sync::Arc;
-
 use tine_core::query::ir::{
     ExecutionContext, ExplainEmptyResult, Query, QueryResult, RegistrySnapshot, ViewSettings,
 };
 use tine_core::query::print::PrintDialect;
-use tine_core::query::registry::Registry;
-pub(crate) use tine_core::query::wire_parse::{parse_query_pair, ParsedQuery, QueryTextDialect};
+use tine_core::query::wire_parse::{ParsedQuery, QueryTextDialect};
+#[cfg(test)]
+use tine_core::{query::registry::Registry, query::wire_parse::parse_query_pair};
+#[cfg(test)]
+use tine_graph_features::query_wire::run;
+use tine_graph_features::query_wire::{
+    explain_empty, parse, registry, run_wire, tagged_pages as tagged_pages_answer,
+    validate_query_source, QueryRunAnswer, QUERY_CANCELLED,
+};
 use tine_store::{Cancel, IrAnswer, IrRequest, WholeGraph};
 
 use crate::state::{slot_for_context, GraphContext};
@@ -28,20 +33,6 @@ pub(crate) async fn register_query_subscription(
             .map_err(|error| format!("query subscription failed: {error:?}"))
     })
     .await
-}
-
-fn validate_query_source(query: &str) -> Result<(), String> {
-    if !tine_core::query::query_source_within_limit(query) {
-        return Err(format!(
-            "query-too-large: query source is {} bytes (limit: {} bytes)",
-            query.len(),
-            tine_core::query::QUERY_SOURCE_MAX_BYTES
-        ));
-    }
-    if !tine_core::query::query_nesting_within_limit(query) {
-        return Err("query-nesting-too-deep: query nesting exceeds the parser limit".into());
-    }
-    Ok(())
 }
 
 fn print_query_text(
@@ -63,81 +54,6 @@ fn print_query_text(
             )
         },
     )
-}
-
-/// A run stopped by its flag (the binding was revoked: graph switch or
-/// close) answers this, never a partial result.
-pub(crate) const QUERY_CANCELLED: &str = "query-cancelled: the graph was closed or switched";
-
-fn registry(graph: &WholeGraph) -> Result<Arc<Registry>, String> {
-    // The registry request never checks its flag: it is built once per
-    // generation and shared.
-    match graph.query_ir(IrRequest::Registry, &Cancel::default()) {
-        Ok(Some(IrAnswer::Registry(registry))) => Ok(registry),
-        Ok(_) => Err("query-registry: unexpected answer".into()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-pub(crate) fn parse(
-    graph: &WholeGraph,
-    text: &str,
-    dialect: QueryTextDialect,
-    block_properties: &[(String, String)],
-) -> Result<ParsedQuery, String> {
-    validate_query_source(text)?;
-    Ok(parse_query_pair(
-        text,
-        dialect,
-        block_properties,
-        &*registry(graph)?,
-    ))
-}
-
-/// `query_run`'s answer on the wire: the result plus, for a day-relative
-/// query, the day it was resolved for (`QueryResult::as_of_day`, card hB3Lv8),
-/// which the result's own serde form never writes.
-#[derive(serde::Serialize)]
-pub(crate) struct QueryRunAnswer {
-    #[serde(flatten)]
-    result: QueryResult,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    as_of_day: Option<i64>,
-}
-
-pub(crate) fn run(
-    graph: &WholeGraph,
-    query: &Query,
-    view: &ViewSettings,
-    context: &ExecutionContext,
-    cancel: &Cancel,
-) -> Result<QueryResult, String> {
-    match graph.query_ir(
-        IrRequest::Run {
-            query,
-            view,
-            context,
-        },
-        cancel,
-    ) {
-        Ok(Some(answer)) => QueryResult::try_from(answer),
-        Ok(None) => Err(QUERY_CANCELLED.into()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn explain_empty(
-    graph: &WholeGraph,
-    query: &Query,
-    context: &ExecutionContext,
-    cancel: &Cancel,
-) -> Result<ExplainEmptyResult, String> {
-    match graph.query_ir(IrRequest::ExplainEmpty { query, context }, cancel) {
-        Ok(Some(IrAnswer::ExplainEmpty(explained))) => Ok(explained),
-        Ok(None) => Err(QUERY_CANCELLED.into()),
-        Ok(_) => Err("query-explain-empty: unexpected answer".into()),
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 /// Run a graph read on the blocking pool. The closure gets this request's own
@@ -233,8 +149,9 @@ pub(crate) async fn query_registry(state: GraphContext<'_>) -> Result<RegistrySn
 /// (20,000 rows / 32 MiB, checked after `sample` for both anchors) is refused
 /// with `Err("result-too-large: …")`, never truncated. An invalid query is `Ok`
 /// with no rows and its `diagnostics`. `context` binds only an advanced
-/// source's typed `:current-page` input; without it that clause is dropped and
-/// listed in `report.ignored`, so the answer is broader. A statistics fold over
+/// source's typed `:current-page` input; without it a query needing that input
+/// is refused whole (`report.supported = false`, `report.ignored` names the
+/// clause, no rows), never broadened. A statistics fold over
 /// budget is an `Err`.
 #[tauri::command]
 pub(crate) async fn query_run(
@@ -245,10 +162,7 @@ pub(crate) async fn query_run(
 ) -> Result<QueryRunAnswer, String> {
     let context = context.unwrap_or_default();
     on_graph(&state, move |graph, cancel| {
-        run(graph, &query, &view, &context, cancel).map(|result| QueryRunAnswer {
-            as_of_day: result.as_of_day,
-            result,
-        })
+        run_wire(graph, &query, &view, &context, cancel)
     })
     .await
 }
@@ -263,9 +177,23 @@ pub(crate) async fn tagged_pages(
     state: GraphContext<'_>,
 ) -> Result<QueryResult, String> {
     on_graph(&state, move |graph, cancel| {
-        match graph.query_ir(IrRequest::TaggedPages { name: &name }, cancel) {
-            Ok(Some(answer)) => QueryResult::try_from(answer),
+        tagged_pages_answer(graph, &name, cancel)
+    })
+    .await
+}
+
+/// Exact tag-table existence: one boolean, no parsing or block-row projection.
+/// Uses the same snapshot binding and cancellation boundary as query_run.
+#[tauri::command]
+pub(crate) async fn tag_table_available(
+    name: String,
+    state: GraphContext<'_>,
+) -> Result<bool, String> {
+    on_graph(&state, move |graph, cancel| {
+        match graph.query_ir(IrRequest::TagTableAvailable { name: &name }, cancel) {
+            Ok(Some(IrAnswer::Available(available))) => Ok(available),
             Ok(None) => Err(QUERY_CANCELLED.into()),
+            Ok(_) => Err("tag-table-available: unexpected answer".into()),
             Err(error) => Err(error.to_string()),
         }
     })
@@ -347,10 +275,16 @@ mod tests {
             .unwrap();
             let bare = serde_json::to_value(&result).unwrap();
             assert!(bare.get("as_of_day").is_none(), "{bare}");
-            serde_json::to_value(QueryRunAnswer {
-                as_of_day: result.as_of_day,
-                result,
-            })
+            serde_json::to_value(
+                run_wire(
+                    &graph,
+                    &parsed.query,
+                    &parsed.view,
+                    &ExecutionContext::none(),
+                    &Cancel::default(),
+                )
+                .unwrap(),
+            )
             .unwrap()
         };
         let today = tine_core::date::JournalDate::today().ordinal_key();
@@ -625,6 +559,7 @@ mod tests {
             let parsed = parse(&graph, source, QueryTextDialect::MacroQuery, &[]).unwrap();
             let context = ExecutionContext {
                 current_page: page.map(str::to_string),
+                ..ExecutionContext::default()
             };
             match run(
                 &graph,

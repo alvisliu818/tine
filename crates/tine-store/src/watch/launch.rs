@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::Instant;
+use tine_core::clock::Instant;
 
 use super::{collect_with_errors, Core, Stamp};
 use crate::launch_diag::DiffTrigger;
@@ -82,6 +82,7 @@ impl Core {
             None,
             DiffTrigger::Launch,
             Some(&mut deferred),
+            None,
         )?;
         // §5.4: a path it left racy is settled by one follow-up full diff
         // about 2 s later (`super::RACY_FOLLOW_UP`), run by the watcher.

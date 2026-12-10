@@ -101,6 +101,7 @@ pub(super) fn discover_restore_recovery(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn custody_rejects_undeclared_retained_bytes() {
+    let _guard = crate::integration_lock();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let hidden = root.join("assets/.not-declared-recovery");
@@ -136,6 +137,7 @@ fn custody_rejects_undeclared_retained_bytes() {
 
 #[test]
 fn restore_custody_rejects_undeclared_roots_and_checks_all_displaced_inputs() {
+    let _guard = crate::integration_lock();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     let id = "2026-10-23_12-34-56-pre-restore-extras-123-0";
@@ -277,9 +279,9 @@ fn referrer(
         } else {
             "unrelated [[Elsewhere/Kid]]".into()
         },
-        // Tine's existing RenameMap contract scans bracketed query arguments
-        // in an already selected file. OG selects individual ref-bearing
-        // blocks; this fixture certifies Tine's current file-level policy.
+        // A query's page-name arguments follow the rename like links, on
+        // every page (D-20261031-CMQ); OG rewrites them only in a block that
+        // also links the page.
         format!("{{{{query [[{name}]]}}}}"),
     ];
     order
@@ -288,11 +290,13 @@ fn referrer(
         .collect()
 }
 
-fn definition(name: &str, original: &str, org: bool) -> String {
+/// An export definition and an ordinary query naming `name`: since
+/// D-20261031-CMQ a rename rewrites both.
+fn definition(name: &str, org: bool) -> String {
     if org {
-        format!("* {{{{tine-query @page name = '{name}'}}}}\n:PROPERTIES:\n:tine.export: site\n:END:\n* {{{{tine-query @page name = '{original}'}}}}\n")
+        format!("* {{{{tine-query @page name = '{name}'}}}}\n:PROPERTIES:\n:tine.export: site\n:END:\n* {{{{tine-query @page name = '{name}'}}}}\n")
     } else {
-        format!("- {{{{tine-query @page name = '{name}'}}}}\n  tine.export:: site\n- {{{{tine-query @page name = '{original}'}}}}\n")
+        format!("- {{{{tine-query @page name = '{name}'}}}}\n  tine.export:: site\n- {{{{tine-query @page name = '{name}'}}}}\n")
     }
 }
 
@@ -368,11 +372,14 @@ fn generated_semantic_rename_merge_matches_independent_bytes_and_fresh_indexes()
                         dest.clone(),
                         format!("{}{bullet} kept-{seed}\n", aliases("Shared, Kept")).into_bytes(),
                     );
+                    // Model r6 O6: the duplicate `Shared` and the combined
+                    // declaration's syntax are dropped, and a blank header
+                    // line is no leftover line, so no leftover block.
                     expected.insert(
                         dest.clone(),
                         format!(
                             "{}{bullet} kept-{seed}\n{bullet} source-{seed} [[{after}]]\n",
-                            aliases(&format!("Shared, Kept, {alias}"))
+                            aliases(&format!("Shared, Kept, {alias}")),
                         )
                         .into_bytes(),
                     );
@@ -416,8 +423,8 @@ fn generated_semantic_rename_merge_matches_independent_bytes_and_fresh_indexes()
                     format!("{bullet} journal [[{after}]]\n").into_bytes(),
                 );
                 let def = format!("pages/Definition.{ext}");
-                before.insert(def.clone(), definition(&old, &old, org).into_bytes());
-                expected.insert(def, definition(after, &old, org).into_bytes());
+                before.insert(def.clone(), definition(&old, org).into_bytes());
+                expected.insert(def, definition(after, org).into_bytes());
                 // Persisted id and its references must survive every rename/merge.
                 let id_body = if org {
                     format!("* identity\n:PROPERTIES:\n:ID: {UUID}\n:END:\n")
@@ -432,9 +439,10 @@ fn generated_semantic_rename_merge_matches_independent_bytes_and_fresh_indexes()
                 fresh(&graph.store, &graph.root, &probes, &at);
                 assert_ref_query(&graph.store, &old, "Ref0", true, &at);
                 // Merge fixtures share the alias Shared, so the link table
-                // already connects both physical owners via alias references.
-                // A literal Simple query still has no new-name block yet.
-                assert_query_controls(&graph.store, &new, "Ref0", false, mode >= 2, &at);
+                // already connects both physical owners via alias references,
+                // and so does the Simple query: `[[New]]` matches New's alias
+                // group (D-20261019-Q8, transitive AL1), which reaches Old.
+                assert_query_controls(&graph.store, &new, "Ref0", mode >= 2, mode >= 2, &at);
                 assert_alias_query(&graph.store, &alias, &at);
                 assert_incoming_query(&graph.store, &old, &at);
                 let host =
@@ -451,7 +459,8 @@ fn generated_semantic_rename_merge_matches_independent_bytes_and_fresh_indexes()
                     .unwrap()
                     .to_owned();
                 assert_eq!(
-                    host.wait_published(sid, &[(key.clone(), 0, None)], Duration::from_secs(10)),
+                    host.wait_published(sid, &[(key.clone(), 0, None)], Duration::from_secs(10))
+                        .0,
                     tine_store::PageOperation::Applied,
                     "Open applied and its clean held buffer is indexed: {at}"
                 );
@@ -475,11 +484,14 @@ fn generated_semantic_rename_merge_matches_independent_bytes_and_fresh_indexes()
                 }
                 fresh(&graph.store, &graph.root, &probes, &at);
                 assert_ref_query(&graph.store, after, "Ref0", true, &at);
+                // After the legacy merge (mode 3) New holds Former and Shared,
+                // which Ref0 still links: the Simple query's alias group
+                // (D-20261019-Q8) finds it as the link table does.
                 assert_query_controls(
                     &graph.store,
                     if mode == 3 { &new } else { &old },
                     "Ref0",
-                    false,
+                    mode == 3,
                     mode == 3,
                     &at,
                 );

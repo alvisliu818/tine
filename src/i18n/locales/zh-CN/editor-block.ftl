@@ -55,6 +55,12 @@ editor-block-couldn-t-access-the-microphone = 无法访问麦克风（{ $detail 
 
 editor-block-couldn-t-import-asset = 无法导入附件：{ $detail }
 
+editor-block-couldn-t-read-the-last-file-folder = 无法读取上次选择的外部文件路径：{ $detail }
+
+editor-block-couldn-t-open-the-file-picker = 无法打开文件选择器：{ $detail }
+
+editor-block-couldn-t-remember-the-file-folder = 无法记住外部文件路径：{ $detail }
+
 editor-block-couldn-t-open-draw-io = 无法打开 draw.io
 
 editor-block-couldn-t-create-the-diagram = 无法创建图表：{ $detail }

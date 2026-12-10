@@ -171,6 +171,18 @@ pub enum CmpOp {
     NotIn,
     Like,
     StartsWith,
+    /// The row's `name` (or one of its aliases) contains the literal value (or
+    /// one of its aliases) — the forward direction of [`Self::ContainedIn`],
+    /// spelled `contains(name, 'needle')`. A plain `like '%needle%'` compares
+    /// the page's own name only; this leaf reads the page's alias group too,
+    /// which is what Logseq's `page-name` rules give a template.
+    NameContains,
+    /// The row's `name` (or one of its aliases) occurs inside the literal value
+    /// — spelled `contains('haystack', name)`. The inverse of
+    /// [`Self::NameContains`]. Tine's own head, never OG-expressible: a `like`
+    /// pattern cannot be built from a column, so "this page's name is part of
+    /// that text" needs its own leaf.
+    ContainedIn,
     /// Full-text match on `content`. The lowering (P1) is FTS5; the walk
     /// implements it with Tine's own friendly-search matcher, which is what
     /// today's `(search "…")` head already means.
@@ -1156,6 +1168,17 @@ impl Query {
         }
     }
 
+    /// Whether the page-properties header block is one of the query's block
+    /// rows: true for every query written block-anchored. Logseq stores the
+    /// header as the page's first block (`:block/pre-block? true`), and its query
+    /// path never filters it out, so a block query matches and shows it
+    /// (D-20261004 D3, GH #617). A `@page` query that the legacy bridge lists
+    /// block by block does not show it. The one answer: the engine's plan and
+    /// the conceptual-model bridge's `showHeaders` both read it.
+    pub fn shows_header_rows(&self) -> bool {
+        self.anchor == Anchor::Block
+    }
+
     /// Whether block rows keep only the top-level matches (a match whose
     /// immediate parent also matched is absorbed), OG's rule for every block
     /// result. Only an advanced query can turn it off, with
@@ -1347,6 +1370,13 @@ pub struct ExecutionContext {
     /// The page the query is being rendered on, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_page: Option<String>,
+    /// Blocks this answer must not report as rows, chosen by the caller that
+    /// renders the query: the block group the query is written inside (its
+    /// parent block and that block's subtree, or the query block's own subtree
+    /// when it sits at page top level). A dashboard of queries is content its
+    /// own answers should never list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omit_blocks: Vec<String>,
 }
 
 impl ExecutionContext {
@@ -1361,6 +1391,7 @@ impl ExecutionContext {
     pub fn on_page(page: impl Into<String>) -> ExecutionContext {
         ExecutionContext {
             current_page: Some(page.into()),
+            ..ExecutionContext::default()
         }
     }
 }

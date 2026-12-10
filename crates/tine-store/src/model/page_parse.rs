@@ -2,8 +2,7 @@
 //! their block vectors release growth capacity before publication.
 
 use super::*;
-/// A block's runtime id (0.9 keeps it as a string; develop has `tine_core::BlockId`).
-type BlockId = String;
+use tine_core::BlockId;
 
 impl Graph {
     /// Publication eligibility shared by prepared saves and external parses.
@@ -22,16 +21,6 @@ impl Graph {
         if path_is_sync_conflict(path) {
             return None;
         }
-        if entry.kind == PageKind::Journal {
-            if let Some(date) = entry
-                .date_key
-                .map(tine_core::date::JournalDate::from_ordinal)
-            {
-                if self.is_shadow_journal(path, date) {
-                    return None;
-                }
-            }
-        }
         Some(entry)
     }
 }
@@ -41,7 +30,7 @@ impl Graph {
     /// cache. The page is named and parsed from its file: a build leaves a
     /// held page out, and its row is its owner's (`install_built`, (G)).
     pub(super) fn parse_page_entry_isolated(&self, mut e: PageEntry) -> PageParseResult {
-        let content = match read_parse_input(&e.path) {
+        let content = match self.read_parse_input(&e.path) {
             Ok(content) => content,
             Err(error) => {
                 return PageParseFailure::unreadable(
@@ -51,36 +40,75 @@ impl Graph {
                 )
             }
         };
-        if let Ok(name) = self.name_from(&e, &content) {
-            e.name = name;
-        }
+        let _ = self.name_from(&mut e, &content);
         isolate_page_parse(e, |entry| Some(parse_page_content(entry, &content)))
     }
 }
 
 pub(super) fn parse_page_content(e: &PageEntry, content: &str) -> (Document, DiskObs) {
-    let rev = DiskObs::of(content);
-    let mut doc = parse_doc(&e.path, content);
-    #[cfg(test)]
-    if content.contains(TEST_PAGE_PARSE_PANIC_SENTINEL) {
-        panic!("deterministic test sentinel for a page projection panic");
-    }
-    assign_doc_runtime_ids(&mut doc.roots, e.rel_path_str());
-    // A 408-byte DocBlock makes unused doubling capacity costly at 10k pages.
-    shrink_blocks(&mut doc.roots);
-    prime_projections(&doc);
+    let (mut doc, rev) = parse_page_unkeyed(e, content);
+    key_page(&mut doc, e);
     (doc, rev)
 }
 
-/// Run every lsdoc parse the page's later stages read, inside the one-page
-/// isolation (`isolate_page_parse`): each block's projection (cached on the
-/// block, so the initial capture's projection pass then finds it built) and
-/// the page-property block's. A parser panic then names this one file as
-/// unreadable instead of escaping from a graph-wide index build, where it
-/// would stop the whole load (one bad file must never stop the graph load).
-/// Cost: the block projections move here from the capture's parallel pass
-/// (no new work); the page-property block is one extra parse of the
-/// pre-block's property lines, O(pre-block bytes), for pages that have one.
+/// The parse of a page's `content`, its blocks still without runtime ids:
+/// the caller decides which ids they keep, then [`key_page`]s it.
+pub(super) fn parse_page_unkeyed(e: &PageEntry, content: &str) -> (Document, DiskObs) {
+    let rev = DiskObs::of(content);
+    let mut doc = parse_doc(&e.path, content);
+    #[cfg(test)]
+    if content.contains(TEST_PAGE_PARSE_PANIC_SENTINEL)
+        || content.contains(TEST_EXTERNAL_SYNC_PARSE_PANIC_SENTINEL)
+    {
+        panic!("deterministic test sentinel for a page projection panic");
+    }
+    // A 408-byte DocBlock makes unused doubling capacity costly at 10k pages.
+    shrink_blocks(&mut doc.roots);
+    (doc, rev)
+}
+
+/// Give each block of `doc`, the page file `e`'s, that has no runtime id
+/// one ([`assign_doc_runtime_ids`], which leaves a fully keyed page alone),
+/// and validate its projections.
+pub(super) fn key_page(doc: &mut Document, e: &PageEntry) {
+    assign_doc_runtime_ids(&mut doc.roots, e.rel_path_str());
+    prime_projections(doc);
+}
+
+/// The one answer to whether a raw or external write of a page keeps the
+/// page's runtime ids, which the desktop's reconciliation of a disk write,
+/// an owner's adoption of bytes it did not save, and a memory graph's raw
+/// write all ask: it does when `parsed`, the written bytes' parse, holds the
+/// outline of `row`, the page's row document. That is the document equality
+/// (ids aside) a publication's page delta compares, so the write publishes
+/// no change of the page, and none of its block ids may move to another
+/// block: the row's document stays the page's (`Some`). Otherwise the
+/// written blocks take their positional ids and the page is published as
+/// changed. Bytes that differ only in line terminators, a final terminator
+/// or anything else the parse normalizes keep the ids. O(page blocks), with
+/// no parse.
+pub(super) fn kept_outline(
+    row: Option<&Arc<Document>>,
+    parsed: &Document,
+) -> Option<Arc<Document>> {
+    row.filter(|row| ***row == *parsed).cloned()
+}
+
+impl Graph {
+    /// [`kept_outline`] against the cached row of the page file at `path`
+    /// (taking the cache's read lock): `None` when no cache is built.
+    pub(crate) fn kept_row(&self, path: &Path, parsed: &Document) -> Option<Option<Arc<Document>>> {
+        self.with_cached(path, |row| {
+            kept_outline(row.map(|(_, document)| document), parsed)
+        })
+    }
+}
+
+/// Validate every projection a page's readers need: block bodies and the
+/// pre-blocks' page properties and prose. Publication, DTO reads and save-base
+/// validation share this answer inside their page-level panic boundaries.
+/// Block projections are cached on the document; pre-block projections are
+/// temporary. Cost O(page bytes + blocks), with no filesystem access.
 pub(super) fn prime_projections(doc: &Document) {
     fn walk(blocks: &[DocBlock]) {
         for block in blocks {
@@ -88,7 +116,7 @@ pub(super) fn prime_projections(doc: &Document) {
             walk(&block.children);
         }
     }
-    if let Some(block) = tine_core::page_properties::document_page_property_block(doc) {
+    for block in tine_core::page_properties::document_pre_blocks(doc) {
         block.projection();
     }
     walk(&doc.roots);
@@ -118,7 +146,7 @@ pub(super) fn isolate_page_parse(
                 "Tine search index skipped a page after parse/projection panic producer=page-parse",
             );
             Err(PageParseFailure::Panic(
-                e.rel_path_str().to_owned(),
+                e,
                 format!("page parse/projection panicked: {detail}"),
             ))
         }
@@ -126,17 +154,18 @@ pub(super) fn isolate_page_parse(
 }
 
 /// A committed DTO save publishes parsed content with the live identities of
-/// blocks that survived serialization. Header promotion has already changed
-/// the saved tree, so corresponding nodes have the same structural position.
-/// When a parser changes the tree shape, leave that subtree's parsed ids alone.
+/// blocks that survived serialization: each parsed block takes its saved
+/// counterpart's id, or none where the saved block has none. Header promotion
+/// has already changed the saved tree, so corresponding nodes have the same
+/// structural position. When a parser changes the tree shape, leave that
+/// subtree's parsed ids alone. The publication then gives every block without
+/// an id one ([`assign_doc_runtime_ids`]).
 pub(super) fn carry_saved_runtime_ids(parsed: &mut [DocBlock], saved: &[DocBlock]) {
     if parsed.len() != saved.len() {
         return;
     }
     for (parsed, saved) in parsed.iter_mut().zip(saved) {
-        if !saved.uuid.is_empty() {
-            parsed.uuid.clone_from(&saved.uuid);
-        }
+        parsed.uuid.clone_from(&saved.uuid);
         carry_saved_runtime_ids(&mut parsed.children, &saved.children);
     }
 }
@@ -214,7 +243,7 @@ pub(super) fn identify_old_blocks(
 /// Build a page DTO from a cached document. `read_only` is left false here (the
 /// on-disk bytes aren't known at this point); `load_page` sets it from the file
 /// it reads.
-pub(super) fn page_dto(entry: &PageEntry, doc: &Document) -> PageDto {
+pub(crate) fn page_dto(entry: &PageEntry, doc: &Document) -> PageDto {
     PageDto {
         name: entry.name.clone(),
         kind: entry.kind,

@@ -4,14 +4,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   canIndentBlock, deleteBlock, extendSelectionTo, indentBlock, indentSelection, insertOutlineAfter, insertOutlineBefore,
   insertOutlineChildren, mergeWithNext, mergeWithPrev, moveBlock, moveBlocksRelative, moveItem,
-  node, nextVisible, prevVisible, outdentBlock, outdentSelection, pageByName, pasteClipboardPayload, replaceEmptyBlockWithOutline,
+  node, nextVisible, prevVisible, outdentBlock, outdentSelection, pageByName, pasteClipboardPayload,
   resetStore, selectBlock, selectedIds, moveSelection, setRaw, splitBlock, undo,
 } from ".";
 import { loadSingle } from "./workingSet";
 import { persistCommentMarginHidden } from "../commentMarginPref";
 import type { BlockDto, Format } from "../types";
 import { blockRegions } from "../render/parse";
+import { pasteOutlineInto } from "../tests/pasteOutline";
 import { trailingVisibleEmptyLeaf } from "./tree";
+import { expectOrderedIn } from "../testOrder.test.support";
 
 const block = (id: string, raw: string, children: BlockDto[] = []): BlockDto => ({
   id, raw, children, collapsed: false,
@@ -95,7 +97,7 @@ describe.each(["md", "org"] as const)("body structure around %s threads", fmt =>
     const children = node("parent").children;
     const inserted = children.find(id => id !== "comment" && id !== "child")!;
     expect(node(inserted).raw).toBe("");
-    expect(children.indexOf(inserted)).toBeLessThan(children.indexOf("child"));
+    expectOrderedIn(children, inserted, "child");
     expect(node("comment").parent).toBe("parent");
   });
 
@@ -125,12 +127,12 @@ describe.each(["md", "org"] as const)("body structure around %s threads", fmt =>
     expect(node("child").parent).toBe("parent");
   });
 
-  it("body selection arrows and ranges skip inline annotation threads", () => {
+  it("body arrows skip annotation threads; selecting their parent carries the whole subtree (GH #941)", () => {
     load([block("comment", ""), block("child", "Child")]);
     selectBlock("parent"); moveSelection(1, false);
     expect(selectedIds()).toEqual(["child"]);
     selectBlock("parent"); extendSelectionTo("child");
-    expect(selectedIds()).toEqual(["parent", "child"]);
+    expect(selectedIds()).toEqual(["parent", "comment", "reply", "deep", "child"]);
   });
 
   it("the shared navigation API skips threads from body blocks and retains in-thread steps", () => {
@@ -202,7 +204,7 @@ describe.each(["md", "org"] as const)("body structure around %s threads", fmt =>
     expect(insertOutlineAfter(id, pasted)).toBeNull();
     expect(insertOutlineBefore(id, pasted)).toBeNull();
     expect(insertOutlineChildren(id, pasted)).toBeNull();
-    expect(replaceEmptyBlockWithOutline(id, pasted)).toBeNull();
+    expect(pasteOutlineInto(id, pasted)).toBeNull();
     expect(originalThread()).toEqual(before);
   });
 

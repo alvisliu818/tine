@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
+doctest = false
 name = "tine_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
@@ -54,6 +55,7 @@ dirs = "6"
 # (ADR 0068 on master; the hand-rolled parser split those across three places).
 clap = { version = "4.5", features = ["derive", "env"] }
 tine-core = { path = "../crates/tine-core" }
+tine-guide = { path = "../crates/tine-guide" }
 # The logbook's local timestamp for a command-line marker transition (as the window's Date).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tine-store = { path = "../crates/tine-store" }
@@ -77,9 +79,13 @@ libgit2-sys = "0.18"
 
 [dev-dependencies]
 clap_mangen = "0.2"
+# lib.rs: a mock-runtime window to prove Quick Capture survives a close request (GH #967).
+tauri = { version = "2", features = ["test"] }
 # backup/tests.rs: NFC/NFD page names in a zip round trip.
 unicode-normalization = "0.1"
 tine-store = { path = "../crates/tine-store", features = ["test-faults"] }
+# host_retirement.rs and the quick-share tests call GF test-support helpers.
+tine-graph-features = { path = "../crates/tine-graph-features", features = ["test-faults"] }
 
 # Mobile + Windows: open http/mailto URLs via the OS — an ACTION_VIEW Intent on
 # Android (GH #49), ShellExecute on Windows (GH #215; `explorer <url>` opens a

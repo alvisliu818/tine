@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-const guide = (page: string) => readFileSync(`crates/tine-core/src/templates/${page}.md`, "utf8");
+const guide = (page: string) => readFileSync(`crates/tine-guide/src/templates/${page}.md`, "utf8");
+
+it("the PDF Guide explains desktop outside-file opens and their read-only boundary (GH #732)", () => {
+  for (const detail of ["![label](file:///absolute/path/paper.pdf)", "[[file:///absolute/path/paper.pdf][label]]",
+    "**read-only**", "without copying", "select/copy text", "iOS and Android", "open the original link again", "256 MiB",
+    "![label](../papers/paper.pdf)", "[[file:../papers/paper.pdf][label]]", "from your graph folder"]) {
+    expect(guide("pdf")).toContain(detail);
+  }
+});
 
 it("the PDF Guide explains citing an area image (GH #869)", () => {
   for (const detail of ["clipped image", "`((block reference))`", "**Copy ref**", "Click the image to open the PDF at that highlight", "asset placeholder"]) expect(guide("pdf")).toContain(detail);
@@ -27,7 +35,7 @@ it("the Guide teaches Chinese IME reference and command input with ASCII storage
 });
 
 it("the Guide keeps census controls and workspace creation discoverable", () => {
-  expect(guide("where-things-are")).toContain("**Themes** is the first section");
+  expect(guide("where-things-are")).toContain("**Themes** is its own Settings category");
   expect(guide("where-things-are")).toContain("Namespaces appears only when");
   expect(guide("customize-look")).toContain("**Appearance** → **Advanced** → **Custom CSS**");
   expect(guide("keep-context-visible")).toContain("**New workspace…** from the command palette");
@@ -35,7 +43,14 @@ it("the Guide keeps census controls and workspace creation discoverable", () => 
 
 it("the Guide explains Settings search results, navigation and clearing", () => {
   const settings = guide("where-things-are");
+  for (const detail of ["**theme names and descriptions**", "**plugin settings**", "Choosing a plugin setting opens that plugin's form", "English terms of two or more characters"]) expect(settings).toContain(detail);
   for (const detail of ["only matching settings", "matching words highlighted", "Choose a result", "including Advanced settings", "Clear the search", "filters commands and keys within that tab", "matching description, keyword, alias or English name"]) expect(settings).toContain(detail);
+});
+
+it("the Guide teaches phone Settings categories, Back, close and Themes (#926)", () => {
+  const text = guide("where-things-are");
+  for (const detail of ["**category list**", "iOS edge swipe", "close icon", "Desktop and tablets", "Search results open the category"]) expect(text).toContain(detail);
+  expect(guide("customize-look")).toContain("→ **Themes** and look at **Color scheme**");
 });
 
 it("the Guide explains slash glosses, accessible carry controls and current Diagnostics tools", () => {
@@ -77,4 +92,9 @@ it("the Guide says Quick Capture takes pasted images as graph assets (GH #835)",
   expect(capture).toContain("Paste an image (a screenshot) or a copied file into the box");
   expect(capture).toContain("`assets` folder");
   expect(capture).toContain("Dragging files onto the capture box is not supported yet");
+});
+
+it("the Guide teaches the Quick Capture config.edn keys (GH #832, #833)", () => {
+  const capture = guide("quick-capture");
+  for (const detail of [":quick-capture-options {:default-page \"Inbox\"}", ":insert-today? true", ":redirect-page? true", ":quick-capture-templates {:text \"**{time}** {text}\"}", "`{time}` is the capture time", "with no timestamp", "named `quick capture`"]) expect(capture).toContain(detail);
 });

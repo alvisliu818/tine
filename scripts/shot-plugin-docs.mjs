@@ -1,6 +1,7 @@
 // Capture real mock-app screenshots while exercising all launch plugins.
-// Usage: npm run build, build the plugin WASMs, then run this script.
+// Usage: build the plugin WASMs, then run this script (it builds the mock app itself).
 import { chromium } from "playwright";
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -8,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { editorSelector, editorState, editorText } from "./lib/e2e-block-editor.mjs";
 import {
   resolveLaunchPluginRoots,
   resolveRepositoryRoot,
@@ -33,44 +35,13 @@ const BULLET_SHOTS = screenshotDir(BULLET_ROOT, "bullet-threading");
 const QUERY_SHOTS = screenshotDir(QUERY_ROOT, "query-filter");
 const HEADING_SHOTS = screenshotDir(HEADING_ROOT, "heading-level-shortcuts");
 
-// The preview has no query engine. Supply fixed rows at its mock boundary,
-// while the real view toggle, sheet filter and plugin WASM still run unchanged.
-// Keep the fixture in this harness's temporary build, never in the shipped app.
+// The browser core answers the tasks query from the `?plugintasks` fixture page
+// (src/mock/flags/plugintasks/), while the real view toggle, sheet filter and
+// plugin WASM run unchanged. Build the mock app into this harness's temporary
+// directory, never into the shipped app.
 const previewDir = mkdtempSync(join(tmpdir(), "tine-plugin-preview-"));
-let fixtureInstalled = false;
 try {
-  await build({
-    root: ROOT,
-    build: { outDir: previewDir, emptyOutDir: true },
-    plugins: [{
-      name: "launch-plugin-query-fixture",
-      transform(code, id) {
-        if (id !== join(ROOT, "src/mockQuery.ts")) return;
-        fixtureInstalled = true;
-        return `${code}
-const previewParse = mockQueryCommands.parseQuery;
-const previewRun = mockQueryCommands.queryRun;
-mockQueryCommands.parseQuery = async (...args) => {
-  const parsed = await previewParse(...args);
-  if (args[0] === "(todo TODO DOING DONE)") parsed.query.diagnostics = [];
-  return parsed;
-};
-mockQueryCommands.queryRun = async (query) => sourceOriginal(query.source) === "(todo TODO DOING DONE)"
-  ? {
-    anchor: "block",
-    groups: [{ page: "Plugin tasks", kind: "page", blocks: [
-      { id: "plugin-todo", raw: "TODO Open task", collapsed: false, children: [], marker: "TODO" },
-      { id: "plugin-done", raw: "DONE Closed task", collapsed: false, children: [], marker: "DONE" },
-    ] }],
-    diagnostics: [], report: { ran: ["task"], ignored: [], supported: true },
-    total: 2, matched_total: 2, exceeded: false,
-  }
-  : previewRun(query);
-`;
-      },
-    }],
-  });
-  if (!fixtureInstalled) throw new Error("I-12: launch plugin fixture must use src/mockQuery.ts, the preview query boundary");
+  await build({ root: ROOT, mode: "mock", build: { outDir: previewDir, emptyOutDir: true } });
 } catch (error) {
   rmSync(previewDir, { recursive: true, force: true });
   throw error;
@@ -99,7 +70,8 @@ async function waitForServer(url) {
 
 async function openPlugins(page) {
   await page.getByTitle("Settings (t s)").click();
-  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  // Phone Settings lists categories with a CSS chevron in the accessible name.
+  await page.locator('.settings-nav-item[data-settings-tab="plugins"]').click();
 }
 
 async function dismissInitialMobileDrawer(page) {
@@ -157,7 +129,7 @@ async function navigate(page, name) {
 
 try {
   if (!["desktop", "android", "ios"].includes(PLATFORM)) throw new Error(`unsupported test platform ${PLATFORM}`);
-  const url = `http://127.0.0.1:${PORT}/${PLATFORM === "desktop" ? "" : `?platform=${PLATFORM}`}`;
+  const url = `http://127.0.0.1:${PORT}/?plugintasks${PLATFORM === "desktop" ? "" : `&platform=${PLATFORM}`}`;
   await waitForServer(url);
   browser = await chromium.launch({ args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"] });
   const page = await browser.newPage({
@@ -170,6 +142,10 @@ try {
     }),
   });
   page.setDefaultTimeout(8_000);
+  // Adapt the shared editor inspection helper's variadic WebDriver call to Playwright.
+  const editorBrowser = {
+    execute: (fn, ...args) => page.evaluate(`(${fn.toString()})(...${JSON.stringify(args)})`),
+  };
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("console", (message) => message.type() === "error" && errors.push(`console: ${message.text()}`));
@@ -180,7 +156,7 @@ try {
   for (const root of [BULLET_SHOTS, QUERY_SHOTS, HEADING_SHOTS]) mkdirSync(root, { recursive: true });
   await openPlugins(page);
   await installLocal(page, BULLET_ROOT, "tine_plugin_bullet_threading.wasm");
-  await page.locator(".settings-pane-head .icon-btn:not(.settings-maximize)").click();
+  await page.locator(".settings-pane-head .settings-close").click();
   await navigate(page, "Jun 14th, 2026");
   const threaded = page.locator(".ls-block.plugin-thread-lines:has(> .block-children-container)").first();
   await threaded.waitFor();
@@ -188,7 +164,7 @@ try {
 
   await openPlugins(page);
   await installLocal(page, QUERY_ROOT, "tine_plugin_query_filter.wasm");
-  await page.locator(".settings-pane-head .icon-btn:not(.settings-maximize)").click();
+  await page.locator(".settings-pane-head .settings-close").click();
   await navigate(page, "Jun 14th, 2026");
 
   const queryBlock = page.locator(".ls-block", { hasText: "All todos + Prio A" }).first();
@@ -197,13 +173,18 @@ try {
   if (!queryId) throw new Error("inline query block has no stable id");
   const tasksBlock = page.locator(`.ls-block[data-block-id="${queryId}"]`);
   await queryBlock.locator(".block-content").first().click({ position: { x: 24, y: 10 } });
-  const editor = page.locator("textarea.block-editor");
+  const editor = page.locator(editorSelector());
   await editor.waitFor();
-  await editor.fill(
-    PLATFORM === "desktop"
-      ? "Tasks\n{{query (todo TODO DOING DONE)}}"
-      : "Tasks\n{{query (todo TODO DOING DONE)}}\ntine.view:: table",
-  );
+  assert.equal((await editorState(editorBrowser)).kind, "cm6", "launch plugins exercise the default editor");
+  // Replace the block's text as a person does: select all, then type. Playwright's fill sets a page selection and
+  // inserts in the same instant. Where the keyboard writes through an EditContext (Android), the editor has not read
+  // that selection yet, so the new text would land after the old text.
+  await editor.press("Control+a");
+  const tasksText = PLATFORM === "desktop"
+    ? "Tasks\n{{query (todo TODO DOING DONE)}}"
+    : "Tasks\n{{query (todo TODO DOING DONE)}}\ntine.view:: table";
+  await page.keyboard.insertText(tasksText);
+  assert.equal(await editorText(editorBrowser), tasksText, "the typed text replaces the block's text");
   await page.keyboard.press("Escape");
   await editor.waitFor({ state: "detached" });
   if (PLATFORM === "desktop") {
@@ -215,39 +196,49 @@ try {
     await tasksBlock.locator(".qc-panel").waitFor({ state: "detached" });
   }
   await page.locator(".sheet-table").waitFor();
-  await tasksBlock.locator(".sheet-table .sheet-cell").filter({ hasText: /^DONE$/ }).waitFor();
+  // The query now runs over the whole mock graph, so several rows are closed. A row on screen also carries its cell
+  // menu button, so closed rows are read from the State column, not from a cell's whole text.
+  const closedCells = tasksBlock
+    .locator('.sheet-table .sheet-cell[data-sheet-column-id="state"]')
+    .filter({ hasText: /(?:DONE|CANCELED|CANCELLED)$/ });
+  await closedCells.first().waitFor();
+  await tasksBlock.getByText("Closed task", { exact: true }).waitFor();
   await tasksBlock.getByText("Open task", { exact: true }).waitFor();
   await tasksBlock.locator(".block-content").first().click({ position: { x: 24, y: 10 } });
-  const tableEditor = page.locator("textarea.block-editor");
+  const tableEditor = page.locator(editorSelector());
   await tableEditor.waitFor();
-  const tableRaw = await tableEditor.inputValue();
+  const tableRaw = await editorText(editorBrowser);
   if (!tableRaw.includes("tine.view:: table")) {
     throw new Error(`query editor did not retain the selected table view: ${JSON.stringify(tableRaw)}`);
   }
   await page.locator(".toast-close").evaluateAll((buttons) => buttons.forEach((button) => button.click()));
   await page.keyboard.press("Control+k");
-  await page.locator(".switcher-input").fill("hide completed");
+  const switcher = page.locator(".switcher-input");
+  await switcher.waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("switcher-input"));
+  await switcher.fill("hide completed");
+  await page.waitForFunction(() => document.querySelector(".switcher-input")?.value === "hide completed");
   await page.getByText("Query view: hide completed rows", { exact: true }).waitFor();
   await page.screenshot({ path: `${QUERY_SHOTS}/query-filter-command.png` });
   await page.getByText("Query view: hide completed rows", { exact: true }).click();
-  await tasksBlock.locator(".sheet-table .sheet-cell").filter({ hasText: /^DONE$/ }).waitFor({ state: "detached" });
+  await closedCells.first().waitFor({ state: "detached" });
+  await tasksBlock.getByText("Closed task", { exact: true }).waitFor({ state: "detached" });
   await tasksBlock.getByText("Open task", { exact: true }).waitFor();
   if (await page.locator(".toast-error").count()) {
     throw new Error(`query-filter command failed: ${await page.locator(".toast-error").innerText()}`);
   }
-  const closedCells = tasksBlock.locator(".sheet-table .sheet-cell").filter({ hasText: /^(?:DONE|CANCELED|CANCELLED)$/ });
   if (await closedCells.count()) throw new Error("query-filter result still contains a closed task row");
   await tasksBlock.screenshot({ path: `${QUERY_SHOTS}/query-filter-result.png` });
 
   await openPlugins(page);
   await installLocal(page, HEADING_ROOT, "tine_plugin_heading_level_shortcuts.wasm");
-  await page.locator(".settings-pane-head .icon-btn:not(.settings-maximize)").click();
+  await page.locator(".settings-pane-head .settings-close").click();
   await navigate(page, "Jun 14th, 2026");
   const headingBlock = page.locator(".ls-block", { hasText: "Started the" }).first();
   await headingBlock.locator(".block-content").first().click({ position: { x: 80, y: 12 } });
-  const headingEditor = page.locator("textarea.block-editor");
+  const headingEditor = page.locator(editorSelector());
   await headingEditor.waitFor();
-  const originalHeading = await headingEditor.inputValue();
+  const originalHeading = await editorText(editorBrowser);
   await page.keyboard.press("Control+k");
   await page.locator(".switcher-input").fill("heading level 1");
   await page.getByText("Heading: level 1", { exact: true }).waitFor();
@@ -255,10 +246,8 @@ try {
   await page.getByText("Heading: level 1", { exact: true }).click();
   await headingBlock.locator(".heading-text.h1").waitFor();
   await headingBlock.locator(".block-content").first().click({ position: { x: 80, y: 12 } });
-  await page.waitForFunction(
-    (before) => document.querySelector("textarea.block-editor")?.value === `# ${before}`,
-    originalHeading,
-  );
+  await headingEditor.waitFor();
+  assert.equal(await editorText(editorBrowser), `# ${originalHeading}`);
   await page.keyboard.press("Escape");
   await headingBlock.locator(".heading-text.h1").waitFor();
   await headingBlock.screenshot({ path: `${HEADING_SHOTS}/heading-level-result.png` });

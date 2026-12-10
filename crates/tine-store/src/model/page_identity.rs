@@ -1,11 +1,26 @@
 //! Graph text discovery and effective page names. The path remains the stable
 //! file identity; the preamble title is the logical page name.
 
+use super::file_source::{DirItem, EntryKind};
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 use tine_core::model::PreambleRead;
 
 impl Graph {
+    pub(crate) fn physical_page_identities(&self) -> io::Result<Vec<(String, String, PageKind)>> {
+        let (entries, failures) = list_graph_pages(self);
+        if !failures.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "could not read page identities",
+            ));
+        }
+        Ok(entries
+            .into_iter()
+            .map(|entry| (self.rel_path(&entry.path), entry.name, entry.kind))
+            .collect())
+    }
+
     /// Whether the unreadable graph-text entry `failed` (a row of
     /// [`Graph::unreadable_pages`]) could be the ordinary page whose
     /// `page_key` is `key`. Refusal `R-CREATE-UNREADABLE-OWNER`
@@ -26,12 +41,12 @@ impl Graph {
     /// any page. Cost: one `lstat` plus at most one bounded read of that file.
     pub(crate) fn unreadable_page_could_own(&self, failed: &crate::FileId, key: &str) -> bool {
         let path = self.root.join(failed.as_str());
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
+        let kind = match self.source.lstat(&path) {
+            Ok(kind) => kind,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
             Err(_) => return true,
         };
-        if metadata.is_dir() {
+        if matches!(kind, EntryKind::Dir) {
             return true;
         }
         let stem = path.file_stem().and_then(|stem| stem.to_str());
@@ -42,19 +57,21 @@ impl Graph {
         if stem.is_some_and(|stem| tine_core::refs::page_key(&decode_page_name(stem, fmt)) == key) {
             return true;
         }
-        if !metadata.is_file() {
+        if !matches!(kind, EntryKind::File) {
             // A symlink is not followed and a FIFO, socket or device is never
             // graph text: only its file name could name a page.
             return false;
         }
-        match effective_page_name(&path, stem.unwrap_or(""), fmt) {
+        match effective_page_name(&self.source, &path, stem.unwrap_or(""), fmt) {
             Ok(name) => tine_core::refs::page_key(&name) == key,
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let mut bytes = Vec::new();
-                match fs::File::open(&path)
-                    .and_then(|file| file.take(PARSE_INPUT_MAX_BYTES).read_to_end(&mut bytes))
-                {
+                match (self.source.open(&path)).and_then(|file| {
+                    file.reader
+                        .take(PARSE_INPUT_MAX_BYTES)
+                        .read_to_end(&mut bytes)
+                }) {
                     Ok(_) => {
                         tine_core::refs::page_key(&String::from_utf8_lossy(&bytes)).contains(key)
                     }
@@ -64,33 +81,96 @@ impl Graph {
             Err(_) => true,
         }
     }
+}
 
-    /// [`Self::find_entry`] that answers a name some file is named for from
-    /// that file (GH #623 BR3). While the claimant index cannot answer, an
-    /// ordinary page tries [`filename_claimants`] (a listing of file names
-    /// plus the matching files) before the O(P) preamble walk, which a
-    /// title-only or absent name still needs. Same answer either way.
-    pub(crate) fn find_entry_named_file_first(
-        &self,
-        name: &str,
-        kind: PageKind,
-    ) -> Option<PageEntry> {
-        let key = (kind, tine_core::refs::page_key(name));
-        let gen = self.cache_gen.load(std::sync::atomic::Ordering::Acquire);
-        if kind == PageKind::Page && self.cached_claimants(&key, gen).is_none() {
-            if let Some(winner) = filename_claimants(self, name).into_iter().next() {
-                return Some(winner);
-            }
-        }
-        self.find_entry(name, kind)
+/// The claim a graph text file outside the journals directory makes, from
+/// its effective name `name` (its `title::`, else its decoded file name):
+/// an accepted date is that day (CM SPEC §2.1; D-20261110-CM CM-DATE "one
+/// key per day, no ordinary page named by a date"; D-20261111-CMR14
+/// CM-DAYFILE: `pages/2026-11-02.md` is that day's journal and stays where it
+/// is), named by the day's configured title; any other name is an ordinary
+/// page of that name. A journals-directory file is named by its file name
+/// instead ([`super::journal_stem_name`]). The one rule every listing, path
+/// read and build names such a file by. O(name).
+pub(crate) fn page_file_claim(
+    format: &JournalFormat,
+    name: String,
+) -> (String, PageKind, Option<i64>) {
+    match format.parse(&name) {
+        Some(day) => (
+            format.title(day),
+            PageKind::Journal,
+            Some(day.ordinal_key()),
+        ),
+        None => (name, PageKind::Page, None),
     }
 }
 
-/// The same claimant ordering for cold direct reads, journal open and snapshots.
-pub(super) fn page_claimants(
-    graph: &Graph,
-    entries: &[PageEntry],
-) -> HashMap<(PageKind, String), Vec<PageEntry>> {
+/// `entry`, a file outside the journals directory, claiming what its
+/// effective name `name` claims ([`page_file_claim`]).
+pub(crate) fn set_page_file_claim(format: &JournalFormat, entry: &mut PageEntry, name: String) {
+    (entry.name, entry.kind, entry.date_key) = page_file_claim(format, name);
+}
+
+/// Which name claims answer a lookup of `name`: a date, in any accepted
+/// spelling, is claimed by the files of its day, keyed by the day's title
+/// (CM SPEC §2.1: no ordinary-date claim ahead of date interpretation); any
+/// other name by the files of that name. The one rule behind
+/// `WholeGraph::resolve` and the file-listing answer
+/// `Store::page_named_from_files` (I-12).
+pub(crate) struct ClaimLookup<'a> {
+    /// The name the claimants are looked up by.
+    pub(crate) name: std::borrow::Cow<'a, str>,
+    /// The kind of those claimants: a journal for a date.
+    pub(crate) kind: PageKind,
+    /// The day `name` parses to (`JournalDate::ordinal_key`).
+    pub(crate) day: Option<i64>,
+}
+
+impl ClaimLookup<'_> {
+    /// Whether `entry`, a claimant of [`Self::name`], holds the name looked
+    /// up. A spelling that parses to a day is held only by that day's files
+    /// (model r6 O3: "a journal holds every accepted spelling of its day"):
+    /// a title format without a year (`MM-dd`) gives two days one title, and
+    /// they remain distinct days (cm-cut6k SPEC §2.1), so the title's other
+    /// files do not hold it. A name that is no day (the shared label `10-26`
+    /// itself) asked as a page is the ordinary page of that name: "typing the
+    /// ambiguous, non-identifying label cannot select" a day (SPEC §2.1), so
+    /// no day's file holds it. Asked as a journal (the app's title handle) it
+    /// keeps every claimant of the name. O(1) per claimant.
+    pub(crate) fn holds(&self, entry: &PageEntry) -> bool {
+        match self.day {
+            Some(day) => entry.date_key == Some(day),
+            None => self.kind == PageKind::Journal || entry.date_key.is_none(),
+        }
+    }
+}
+
+/// `kind` is the caller's kind for a name that is no date: a journals-
+/// directory file whose name is no date is looked up as a journal.
+pub(crate) fn claim_lookup<'a>(
+    format: &tine_core::date::JournalFormat,
+    name: &'a str,
+    kind: PageKind,
+) -> ClaimLookup<'a> {
+    match format.parse(name) {
+        Some(day) => ClaimLookup {
+            name: format.title(day).into(),
+            kind: PageKind::Journal,
+            day: Some(day.ordinal_key()),
+        },
+        None => ClaimLookup {
+            name: name.into(),
+            kind,
+            day: None,
+        },
+    }
+}
+
+/// The same claimant ordering for cold direct reads, journal open and
+/// snapshots. `journals_dir`: the configured journals directory, which ranks
+/// first ([`compare_page_claimants`]).
+pub(super) fn page_claimants(journals_dir: &str, entries: &[PageEntry]) -> ClaimantMap {
     let mut claimants: HashMap<(PageKind, String), Vec<PageEntry>> = HashMap::new();
     for entry in entries {
         claimants
@@ -98,12 +178,12 @@ pub(super) fn page_claimants(
             .or_default()
             .push(entry.clone());
     }
-    let format = graph.current_journal_format();
-    let name_format = graph.current_config().file_name_format;
     for entries in claimants.values_mut() {
-        entries.sort_by(|a, b| compare_page_claimants(a, b, &format, name_format));
+        entries.sort_by(|a, b| compare_page_claimants(journals_dir, a, b));
     }
-    claimants
+    (claimants.into_iter())
+        .map(|(key, entries)| (claimant_key(&key), entries))
+        .collect()
 }
 
 #[cfg(test)]
@@ -113,8 +193,7 @@ mod cold_index_tests {
     /// R-CREATE-UNREADABLE-OWNER: which names an unreadable entry could own.
     #[test]
     fn unreadable_page_could_own_answers_per_entry_shape() {
-        let dir = std::env::temp_dir().join(format!("tine-could-own-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-could-own-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -175,9 +254,7 @@ mod cold_index_tests {
         .unwrap();
         // Before Ready: the file-name listing and the live preamble index.
         let graph = Graph::open(dir.path());
-        assert!(graph
-            .find_entry_named_file_first("Links", PageKind::Page)
-            .is_some());
+        assert!(graph.find_entry("Links", PageKind::Page).is_some());
         assert!(graph.find_entry("Links", PageKind::Page).is_some());
         // The store's load, inventory and page-by-name door.
         let store = crate::Store::open(dir.path(), Default::default())
@@ -211,8 +288,7 @@ mod cold_index_tests {
 
     #[test]
     fn a_late_title_claimant_seen_by_path_replaces_the_cached_winner() {
-        let dir = std::env::temp_dir().join(format!("tine-late-title-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-late-title-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/Other.md"), "title:: Claimed\n- old owner\n").unwrap();
         let graph = Graph::open(&dir);
@@ -228,8 +304,7 @@ mod cold_index_tests {
 
     #[test]
     fn journal_first_read_opens_no_ordinary_preambles_and_late_titles_resolve() {
-        let dir = std::env::temp_dir().join(format!("tine-journal-first-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-journal-first-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(dir.join(".tine-test-pause-load"), "").unwrap();
@@ -248,14 +323,17 @@ mod cold_index_tests {
         GRAPH_PREAMBLE_READS.with(|reads| reads.set(0));
         let (store, _, _) = crate::Store::open(&dir, Default::default()).unwrap();
         let open_reads = GRAPH_PREAMBLE_READS.with(|reads| reads.replace(0));
-        let journal = store.journal_id(crate::Day(
-            tine_core::date::JournalDate {
-                year: 2026,
-                month: 9,
-                day: 29,
-            }
-            .ordinal_key(),
-        ));
+        let journal = store.journal_id(
+            crate::Day(
+                tine_core::date::JournalDate {
+                    year: 2026,
+                    month: 9,
+                    day: 29,
+                }
+                .ordinal_key(),
+            ),
+            false,
+        );
         assert_eq!(store.page(&journal).unwrap().doc.blocks[0].raw, "journal");
         let feed_reads = GRAPH_PREAMBLE_READS.with(|reads| reads.get());
         fs::remove_file(dir.join(".tine-test-pause-load")).unwrap();
@@ -264,7 +342,7 @@ mod cold_index_tests {
             panic!("late title claimant missing")
         };
         assert_eq!(others.len(), 1);
-        assert_eq!(id.as_str(), "pages/Other.md");
+        assert_eq!(id.as_str(), "pages/Org.org");
         assert_eq!(store.page(&id).unwrap().doc.name, "Claimed");
         assert!(
             matches!(graph.resolve("Elsewhere", false), crate::Resolved::Existing { id, .. } if id.as_str() == "pages/Claimed.md")
@@ -278,9 +356,7 @@ mod cold_index_tests {
 
     #[test]
     fn cold_name_snapshot_reads_each_page_preamble_once() {
-        let dir =
-            std::env::temp_dir().join(format!("tine-cold-name-snapshot-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-cold-name-snapshot-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         for i in 0..8 {
@@ -479,19 +555,21 @@ fn preamble_title(preamble: &str, format: Format) -> Option<String> {
 }
 
 pub(super) fn effective_page_name(
+    source: &FileSource,
     path: &Path,
     stem: &str,
     name_fmt: FileNameFormat,
 ) -> io::Result<String> {
-    contain_title_panic(|| read_effective_page_name(path, stem, name_fmt))
+    contain_title_panic(|| read_effective_page_name(source, path, stem, name_fmt))
 }
 
 fn read_effective_page_name(
+    source: &FileSource,
     path: &Path,
     stem: &str,
     name_fmt: FileNameFormat,
 ) -> io::Result<String> {
-    let file = match fs::File::open(path) {
+    let file = match source.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(decode_page_name(stem, name_fmt))
@@ -502,14 +580,14 @@ fn read_effective_page_name(
     super::GRAPH_PREAMBLE_READS.with(|reads| reads.set(reads.get() + 1));
     #[cfg(feature = "test-faults")]
     crate::cost_counters::preamble_read();
-    let len = file.metadata()?.len();
+    let len = file.len;
     if len > PARSE_INPUT_MAX_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             ParseInputTooLarge { len },
         ));
     }
-    let mut reader = BufReader::new(file.take(PARSE_INPUT_MAX_BYTES + 1));
+    let mut reader = BufReader::new(file.reader.take(PARSE_INPUT_MAX_BYTES + 1));
     let mut preamble = String::new();
     let mut line = String::new();
     let format = Format::from_path(path);
@@ -558,37 +636,40 @@ impl Graph {
         let journals = self.journals_path();
         let mut possible = false;
         let mut failure = None;
-        let errors = walk_graph_page_files(&self.root, &self.root, &config, |path| {
+        let errors = walk_graph_page_files(&self.source, &self.root, &self.root, &config, |path| {
             if possible || failure.is_some() {
                 return;
             }
             let probe = if let Some(id) = block {
-                file_contains_link_id(&path, id)
+                file_contains_link_id(&self.source, &path, id)
             } else if let Some(name) = page {
+                let lookup = claim_lookup(&format, name, PageKind::Page);
                 let entry = listed_entry(
                     self,
                     (&format, &journals, config.file_name_format),
                     path.clone(),
                 );
-                match entry {
-                    Some(entry) if entry.kind == PageKind::Journal => {
-                        let lookup = format
-                            .parse(name)
-                            .map(|date| format.title(date))
-                            .unwrap_or_else(|| name.to_owned());
-                        Ok(tine_core::refs::page_key(&entry.name)
-                            == tine_core::refs::page_key(&lookup))
-                    }
-                    Some(_) => effective_page_name(
+                let claimed = match entry {
+                    Some(entry) if path.starts_with(&journals) => Ok(Some(entry)),
+                    Some(mut entry) => effective_page_name(
+                        &self.source,
                         &path,
                         path.file_stem().unwrap().to_str().unwrap(),
                         config.file_name_format,
                     )
                     .map(|found| {
-                        tine_core::refs::page_key(&found) == tine_core::refs::page_key(name)
+                        set_page_file_claim(&format, &mut entry, found);
+                        Some(entry)
                     }),
-                    None => Ok(false),
-                }
+                    None => Ok(None),
+                };
+                claimed.map(|entry| {
+                    entry.is_some_and(|entry| {
+                        tine_core::refs::page_key(&entry.name)
+                            == tine_core::refs::page_key(&lookup.name)
+                            && lookup.holds(&entry)
+                    })
+                })
             } else {
                 Ok(true)
             };
@@ -612,7 +693,7 @@ impl Graph {
     ) -> Option<String> {
         let name = match text {
             Some(text) => effective_page_name_from_text(path, &decode_page_name(stem, fmt), text),
-            None => effective_page_name(path, stem, fmt),
+            None => effective_page_name(&self.source, path, stem, fmt),
         };
         match name {
             Ok(name) => {
@@ -670,15 +751,16 @@ mod link_prefilter_tests {
 // drawers and exact authored spelling remain the full Store lookup's job.
 // Keep one chunk plus the UUID overlap; never allocate a whole page or parse
 // its blocks. Oversize files and read failures make the probe uncertain.
-fn file_contains_link_id(path: &Path, id: &str) -> io::Result<bool> {
+fn file_contains_link_id(source: &FileSource, path: &Path, id: &str) -> io::Result<bool> {
     use std::io::Read;
     if id.len() != 36 {
         return Ok(true);
     }
-    let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() > PARSE_INPUT_MAX_BYTES {
+    let opened = source.open(path)?;
+    if opened.len > PARSE_INPUT_MAX_BYTES {
         return Err(io::Error::other("link prefilter input exceeds parse limit"));
     }
+    let mut file = opened.reader;
     let mut buffer = vec![0; 64 * 1024 + id.len() - 1];
     let mut carried = 0;
     let mut total = 0;
@@ -703,112 +785,115 @@ fn file_contains_link_id(path: &Path, id: &str) -> io::Result<bool> {
     }
 }
 
-pub(super) fn list_graph_pages(graph: &Graph) -> Vec<PageEntry> {
+pub(super) fn list_graph_pages(graph: &Graph) -> (Vec<PageEntry>, super::derived::DiscoveryErrors) {
     list_graph_pages_kind(graph, None)
 }
 
-/// Kind selection precedes preamble reads. Journal identity depends on its
-/// date filename, so a cold journal lookup never needs ordinary page titles.
-pub(crate) fn list_graph_pages_kind(graph: &Graph, kind: Option<PageKind>) -> Vec<PageEntry> {
+/// Kind selection precedes preamble reads. A journal-kind listing walks the
+/// journals directory, whose files are named by their file names, and of
+/// every other file reads only those whose decoded file name is a date
+/// (`pages/2026-11-02.md`, SPEC §2.1), to see whether a `title::` names
+/// another page; a cold journal lookup reads no other page title. A file
+/// that is a day only through its `title::` is found by a listing that reads
+/// every title (an ordinary-kind or whole listing, e.g. the launch pass);
+/// `Graph::find_claimants` keeps such rows when it merges a journal-kind
+/// listing.
+pub(super) fn list_graph_pages_kind(
+    graph: &Graph,
+    kind: Option<PageKind>,
+) -> (Vec<PageEntry>, super::derived::DiscoveryErrors) {
     #[cfg(test)]
     super::GRAPH_LIST_CALLS.with(|calls| calls.set(calls.get() + 1));
-    list_pages(graph, kind, None)
+    list_pages(graph, kind)
 }
 
-/// The ordinary pages whose file stem decodes to `name`, each named by its
-/// preamble like any listing, ranked by the one claimant order; only those
-/// still named `name` are kept (GH #623 BR3). They are exactly the
-/// filename-rank claimants of `name`, which outrank every claimant that
-/// takes the name by `title::` alone (`compare_page_claimants`), so a
-/// nonempty answer starts with the claimant a full listing would rank first.
-/// Lists file names only and opens just the matching files, instead of the
-/// O(P) preamble reads of a full listing. Records no discovery errors: only
-/// a full listing knows the whole set.
-pub(crate) fn filename_claimants(graph: &Graph, name: &str) -> Vec<PageEntry> {
-    let key = tine_core::refs::page_key(name);
-    let mut entries: Vec<_> = list_pages(graph, Some(PageKind::Page), Some(&key))
-        .into_iter()
-        .filter(|entry| tine_core::refs::page_key(&entry.name) == key)
-        .collect();
-    let format = graph.current_journal_format();
-    let name_format = graph.current_config().file_name_format;
-    entries.sort_by(|a, b| compare_page_claimants(a, b, &format, name_format));
-    entries
+/// Whether a journal-kind listing covers `path`: a journals-directory file,
+/// or another file whose decoded file name is a date. The rows it does not
+/// cover are the files that are days only through their `title::`.
+pub(crate) fn journal_listing_covers(
+    (format, journals, name_format): (&JournalFormat, &Path, FileNameFormat),
+    path: &Path,
+) -> bool {
+    path.starts_with(journals)
+        || path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| format.parse(&decode_page_name(stem, name_format)).is_some())
 }
 
-/// `stem_key`: list only ordinary pages whose decoded stem has this
-/// `page_key`, and leave the discovery errors alone.
-fn list_pages(graph: &Graph, kind: Option<PageKind>, stem_key: Option<&str>) -> Vec<PageEntry> {
+fn list_pages(
+    graph: &Graph,
+    kind: Option<PageKind>,
+) -> (Vec<PageEntry>, super::derived::DiscoveryErrors) {
     let mut entries = Vec::new();
     let root = &graph.root;
     let format = graph.current_journal_format();
     let name_format = graph.current_config().file_name_format;
     let journals = graph.journals_path();
     let config = graph.current_config();
-    let start = if kind == Some(PageKind::Journal) {
-        &journals
-    } else {
-        root
-    };
-    if !graph_text_directory_scannable(root, start, &config) {
-        return entries;
+    if !graph_text_directory_scannable(root, root, &config) {
+        return (entries, Vec::new());
     }
     let mut failures = Vec::new();
-    let walk_errors = walk_graph_page_files(root, start, &config, |path| {
-        if kind.is_some_and(|kind| (kind == PageKind::Journal) != path.starts_with(&journals)) {
-            return;
+    let walk_errors = walk_graph_page_files(&graph.source, root, root, &config, |path| {
+        let in_journals = path.starts_with(&journals);
+        match kind {
+            Some(PageKind::Page) if in_journals => return,
+            Some(PageKind::Journal)
+                if !journal_listing_covers((&format, &journals, name_format), &path) =>
+            {
+                return
+            }
+            _ => {}
         }
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
             return;
         };
-        if stem_key.is_some_and(|key| {
-            path.starts_with(&journals)
-                || tine_core::refs::page_key(&decode_page_name(stem, name_format)) != key
-        }) {
+        let (name, claimed, date_key) = if in_journals {
+            let (name, date_key) = super::journal_stem_name(&format, stem);
+            (name, PageKind::Journal, date_key)
+        } else {
+            let name = match effective_page_name(&graph.source, &path, stem, name_format) {
+                Ok(name) => name,
+                Err(error) => {
+                    // A journal-kind listing replaces only the journals
+                    // directory's failures; the
+                    // other files' failures are an ordinary listing's.
+                    if kind != Some(PageKind::Journal) {
+                        failures.push((crate::FileId::from(graph.rel_path(&path)), error.into()));
+                    }
+                    // Keep the physical claim; the file is reported as
+                    // unreadable and the readable names stay available.
+                    decode_page_name(stem, name_format)
+                }
+            };
+            page_file_claim(&format, name)
+        };
+        // An ordinary-kind listing reads every title, so it also keeps a file
+        // that is a day only through its `title::` (doc of
+        // `list_graph_pages_kind`).
+        let title_day = kind == Some(PageKind::Page)
+            && claimed == PageKind::Journal
+            && !journal_listing_covers((&format, &journals, name_format), &path);
+        if kind.is_some_and(|kind| kind != claimed) && !title_day {
             return;
         }
-        let (name, kind, date_key) = if path.starts_with(&journals) {
-            match format.parse(stem) {
-                Some(date) => (
-                    format.title(date),
-                    PageKind::Journal,
-                    Some(date.ordinal_key()),
-                ),
-                None => (stem.to_owned(), PageKind::Journal, None),
-            }
-        } else {
-            (
-                match effective_page_name(&path, stem, name_format) {
-                    Ok(name) => name,
-                    Err(error) => {
-                        failures.push((crate::FileId::from(graph.rel_path(&path)), error.into()));
-                        // Keep the physical claim; the file is reported as
-                        // unreadable and the readable names stay available.
-                        decode_page_name(stem, name_format)
-                    }
-                },
-                PageKind::Page,
-                None,
-            )
-        };
         entries.push(PageEntry {
             name,
-            kind,
+            kind: claimed,
             date_key,
             rel_path: Some(graph.rel_path(&path).into()),
             path,
         });
     });
-    if stem_key.is_some() {
-        return entries;
-    }
     failures.extend(
         walk_errors
             .into_iter()
             .map(|(path, error)| (crate::FileId::from(graph.rel_path(&path)), error.into())),
     );
-    graph.replace_discovery_errors(kind, failures);
-    entries
+    #[cfg(test)]
+    crate::store::pause_at_hook(&graph.discovery_walk_pause);
+    (entries, failures)
 }
 
 /// The launch load pass's listing (GH #623, storage spec §5.1 step 1): the
@@ -823,6 +908,16 @@ fn list_pages(graph: &Graph, kind: Option<PageKind>, stem_key: Option<&str>) -> 
 /// (`DirEntry::metadata`: no file open on Windows) with the time it was taken,
 /// for the racy judgement. The listing precedes every read, so these stamps
 /// keep §5's stamp-before-read order.
+///
+/// Deliberately a different question from the page-name answer (census Q2):
+/// a PROVISIONAL name, the file stem before any byte is read, so the launch
+/// pass can list before it reads. The pass replaces it with the answer
+/// (`name_from` over the bytes it read) for every file it reads, before it
+/// publishes its named listing. A file it cannot read keeps the file-name
+/// name, as the answer itself does for unreadable bytes
+/// (`discover_page_name`), and is recorded as a discovery failure; a held
+/// page's row is its owner's. The conformance harness pins that it differs
+/// from the answer only for titled pages (`file_name_answerers`).
 pub(crate) fn launch_listing_walk(graph: &Graph) -> LaunchListing {
     #[cfg(test)]
     super::GRAPH_LIST_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -837,17 +932,14 @@ pub(crate) fn launch_listing_walk(graph: &Graph) -> LaunchListing {
     if !graph_text_directory_scannable(root, root, &config) {
         return (entries, tracked_only, Vec::new(), stamps);
     }
-    let errors = walk_graph_text_files(root, root, &config, |path, eligible, entry| {
+    let source = &graph.source;
+    let errors = walk_graph_text_files(source, root, root, &config, |path, eligible, entry| {
         // A file whose entry cannot be statted (disk error, or a file removed
         // mid-listing by a sync delivery) gets no stamp: the baseline then
         // lacks it, so the watcher's next diff re-reads it. Unknown is never
         // recorded as unchanged.
-        let stamp = match entry.metadata() {
-            Ok(metadata) => crate::watch::stamp_from_metadata(&metadata),
-            Err(_) => None,
-        };
-        if let Some(stamp) = stamp {
-            stamps.insert(path.clone(), (stamp, std::time::SystemTime::now()));
+        if let Some(stamp) = source.stamp(entry) {
+            stamps.insert(path.clone(), (stamp, tine_core::clock::system_now()));
         }
         if !eligible {
             tracked_only.push(path);
@@ -859,9 +951,11 @@ pub(crate) fn launch_listing_walk(graph: &Graph) -> LaunchListing {
 }
 
 /// The listing's entry for the graph text file `path`, named from its file
-/// name alone (no file opened): a journal by its date, an ordinary page by
-/// its decoded stem. `formats`: the journal format, the journals
-/// directory and the file name format, read once per listing.
+/// name alone (no file opened): a journal by its date, any other file by
+/// its decoded stem, a day when that is a date ([`page_file_claim`]; its
+/// `title::`, read later, may name it otherwise). `formats`: the journal
+/// format, the journals directory and the file name format, read once per
+/// listing.
 pub(super) fn listed_entry(
     graph: &Graph,
     (format, journals, name_format): (&JournalFormat, &Path, FileNameFormat),
@@ -869,16 +963,10 @@ pub(super) fn listed_entry(
 ) -> Option<PageEntry> {
     let stem = path.file_stem().and_then(|stem| stem.to_str())?;
     let (name, kind, date_key) = if path.starts_with(journals) {
-        match format.parse(stem) {
-            Some(date) => (
-                format.title(date),
-                PageKind::Journal,
-                Some(date.ordinal_key()),
-            ),
-            None => (stem.to_owned(), PageKind::Journal, None),
-        }
+        let (name, date_key) = super::journal_stem_name(format, stem);
+        (name, PageKind::Journal, date_key)
     } else {
-        (decode_page_name(stem, name_format), PageKind::Page, None)
+        page_file_claim(format, decode_page_name(stem, name_format))
     };
     Some(PageEntry {
         name,
@@ -918,17 +1006,18 @@ pub(crate) fn effective_page_name_from_text(
 /// [`walk_graph_page_files`] over every watch-relevant file, saying whether
 /// each is graph text (`graph_text_eligible`) or tracked only (a conflict copy).
 fn walk_graph_text_files(
+    source: &FileSource,
     root: &Path,
     start: &Path,
     config: &Config,
-    mut visit: impl FnMut(PathBuf, bool, &fs::DirEntry),
+    mut visit: impl FnMut(PathBuf, bool, &DirItem),
 ) -> Vec<(PathBuf, io::Error)> {
     let mut errors = Vec::new();
     let mut pending = vec![start.to_path_buf()];
     while let Some(dir) = pending.pop() {
         #[cfg(feature = "test-faults")]
         crate::cost_counters::readdir();
-        let entries = match fs::read_dir(&dir) {
+        let entries = match source.read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
@@ -939,24 +1028,21 @@ fn walk_graph_text_files(
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
-                Err(error) => {
-                    errors.push((dir.clone(), error));
+                Err(failure) => {
+                    errors.push(failure);
                     continue;
                 }
             };
-            let path = entry.path();
-            let kind = match entry.file_type() {
-                Ok(kind) => kind,
-                Err(error) => {
-                    errors.push((path, error));
-                    continue;
+            let path = entry.path.clone();
+            match entry.kind {
+                EntryKind::File if graph_text_watch_relevant(root, &path, config) => {
+                    let eligible = graph_text_eligible(root, &path, config);
+                    visit(path, eligible, &entry);
                 }
-            };
-            if kind.is_file() && graph_text_watch_relevant(root, &path, config) {
-                let eligible = graph_text_eligible(root, &path, config);
-                visit(path, eligible, &entry);
-            } else if kind.is_dir() && graph_text_directory_scannable(root, &path, config) {
-                pending.push(path);
+                EntryKind::Dir if graph_text_directory_scannable(root, &path, config) => {
+                    pending.push(path);
+                }
+                _ => {}
             }
         }
     }
@@ -964,12 +1050,13 @@ fn walk_graph_text_files(
 }
 
 fn walk_graph_page_files(
+    source: &FileSource,
     root: &Path,
     start: &Path,
     config: &Config,
     mut visit: impl FnMut(PathBuf),
 ) -> Vec<(PathBuf, io::Error)> {
-    walk_graph_text_files(root, start, config, |path, eligible, _| {
+    walk_graph_text_files(source, root, start, config, |path, eligible, _| {
         if eligible {
             visit(path);
         }

@@ -72,8 +72,6 @@ right-sidebar-close-others = Close others
 
 right-sidebar-collapse = Collapse
 
-right-sidebar-expand = Expand
-
 right-sidebar-collapse-others = Collapse others
 
 right-sidebar-expand-sidebar-item = Expand sidebar item
@@ -85,20 +83,22 @@ right-sidebar-on = On { $page }
 right-sidebar-this-block-is-no-longer-available = This block is no longer available.
 
 search-result-row-block = block
+search-result-row-comment = comment
 
 sidebar-tine = Tine
 
 sidebar-journals = Journals
 
-sidebar-favorites = FAVORITES
+sidebar-breadcrumb = Breadcrumb
 
-sidebar-recent = RECENT
+sidebar-favorites = Favorites
 
-sidebar-namespaces = NAMESPACES
+sidebar-recent = Recent
+
+sidebar-namespaces = Namespaces
 
 sidebar-new-page = + New page
 
-sidebar-remove-from-this-list = Remove { $name } from this list
 
 sidebar-open-graph = Open graph…
 
@@ -109,6 +109,28 @@ sidebar-review-the-pages-that-need-a-decision = Review the pages that need a dec
 sidebar-favorites-expand = Expand
 
 sidebar-favorites-collapse = Collapse
+
+sidebar-favorites-collapse-tagged-pages = Collapse tagged pages
+
+sidebar-favorites-expand-tagged-pages = Expand tagged pages
+
+sidebar-favorites-tagged-pages = Tagged pages
+
+sidebar-favorites-child-pages = Child pages
+
+sidebar-favorites-collapse-child-pages = Collapse child pages
+
+sidebar-favorites-expand-child-pages = Expand child pages
+
+page-breadcrumb-block-path = Block path
+
+page-breadcrumb-siblings = Siblings
+
+page-breadcrumb-next-level = Next level
+
+page-breadcrumb-no-siblings = No sibling blocks
+
+page-breadcrumb-no-children = No child blocks
 
 sidebar-favorites-rename-group = Rename group { $groupName }
 

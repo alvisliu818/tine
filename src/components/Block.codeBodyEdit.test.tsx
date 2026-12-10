@@ -11,9 +11,9 @@ import { doc } from "../document/model";
 import type { BlockDto, PageDto } from "../types";
 import { Block } from "./Block";
 
-// GH #412/#413 body-only code editor contract: while the whole visible block
-// is entered INSIDE one complete code wrapper (markdown fence or org #+BEGIN_SRC/EXAMPLE,
-// ```calc excluded, mixed/incomplete excluded), the block editor shows ONLY
+// GH #412/#413 body-only code editor contract: a code click enters a complete
+// parser-owned wrapper (Markdown fence or Org #+BEGIN_SRC/EXAMPLE;
+// incomplete wrappers stay raw and calc has its own mode). The editor shows ONLY
 // the payload between the wrapper lines, and commits re-attach the exact raw
 // wrapper bytes. Consequences pinned here:
 //   - fences stay out of the editing surface (GH #413's second complaint);
@@ -62,11 +62,8 @@ function mountPage(raw: string, format: "md" | "org" = "md") {
 function typeText(ta: EditorDriver, insert: string) {
   const caret = ta.selection()[0];
   const nv = ta.value().slice(0, caret) + insert + ta.value().slice(ta.selection()[1]);
-  ta.replaceText(nv);
-  ta.select(caret + insert.length, caret + insert.length);
   const last = insert.at(-1) ?? "";
-  ta.reportInput({
-    bubbles: true,
+  ta.input(nv, caret + insert.length, {
     inputType: "insertText",
     data: last || null,
   });
@@ -103,7 +100,8 @@ describe("body-only code editor (GH #412/#413)", () => {
       expect(textarea.value()).not.toContain("```");
       // The code-card presentation itself is unchanged (GH #357 contract).
       expect(textarea.element.classList.contains("code-edit")).toBe(true);
-      expect(textarea.element.getAttribute("wrap")).toBe("off");
+      if (textarea.kind === "textarea") expect(textarea.element.getAttribute("wrap")).toBe("off");
+      else expect(textarea.element.classList.contains("cm-lineWrapping")).toBe(false);
     } finally {
       dispose();
     }
@@ -141,7 +139,7 @@ describe("body-only code editor (GH #412/#413)", () => {
     }
   });
 
-  it("keeps raw editing for mixed and incomplete wrappers and the calc mode", () => {
+  it("keeps source entry and incomplete wrappers separate from the calc mode", () => {
     const mixed = mountPage("intro\n```js\nx\n```");
     try {
       expect(mixed.textarea.value()).toContain("```js");
@@ -151,9 +149,9 @@ describe("body-only code editor (GH #412/#413)", () => {
     }
     const typing = mountPage("```python\nx = 1");
     try {
-      // An unclosed fence is still being authored: raw editing, code-card metrics.
+      // An unclosed fence is still being authored as ordinary raw source.
       expect(typing.textarea.value()).toContain("```python");
-      expect(typing.textarea.element.classList.contains("code-edit")).toBe(true);
+      expect(typing.textarea.element.classList.contains("code-edit")).toBe(false);
     } finally {
       typing.dispose();
     }
@@ -217,4 +215,18 @@ describe("body-only code editor (GH #412/#413)", () => {
       dispose();
     }
   });
+
+  it.each(["js", "calc"])("a URL pasted over selected %s payload replaces literal text without a link wrapper", lang => {
+    const { textarea, blockId, dispose } = mountPage("```" + lang + "\nselected\n```");
+    try {
+      textarea.select(0, textarea.value().length);
+      const url = "https://example.org/code";
+      const event = textarea.paste({ text: url });
+      // jsdom has no native textarea paste; CM applies its own paste default.
+      if (textarea.kind === "textarea" && !event.defaultPrevented) textarea.type(url);
+      expect(textarea.value()).toBe(url);
+      expect(doc.byId[blockId].raw).toBe("```" + lang + "\n" + url + "\n```");
+    } finally { dispose(); }
+  });
+
 });

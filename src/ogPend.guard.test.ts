@@ -14,20 +14,21 @@ it(rule + " for asset paths and MIME", () => {
   const native = source("src-tauri/src/media_protocol.rs");
   expect(native, rule).not.toContain("fn mime(");
   expect(native, rule).toContain("media_mime::from_path");
-  expect(source("crates/lsdoc-wasm/src/lib.rs"), rule).toContain('../../tine-core/src/media_mime.rs');
+  expect(source("crates/lsdoc-wasm/src/lib.rs"), rule).toContain('tine_core::media_mime::from_path(path)');
 });
 
 it(rule + " for permalink identity", () => {
   const code = source("src/publishedPermalink.ts");
-  expect(code, rule).toContain("pageIdentityKey");
-  expect(code, rule).toContain("blockRegions");
-  expect(code, rule).not.toMatch(/identityFold|raw\.includes/);
+  expect(code, rule).toContain("pageLink(target.page)");
+  expect(code, rule).toContain("reads.resolveBlock(target.block)");
+  expect(code, rule).not.toMatch(/blockRegions|identityFold|raw\.includes|toLowerCase\(\)/);
 });
 
 it("I-4/I-12: export uses the parser-owned visible body; exemplar: render/parse.ts::editBlock", () => {
-  for (const path of ["src/editor/exportMarkup.ts", "src/editor/exportText.ts"]) {
+  for (const path of ["src/editor/exportMarkup.ts", "src/editor/exportProjection.ts"]) {
     const code = source(path);
     expect(code).toContain("editBlock");
     expect(code).not.toMatch(/isPropertyLine|orgBlockDrawerRange/);
   }
+  expect(source("src/editor/exportText.ts")).toContain("exportSourceRaw(n, opts.removeProperties)");
 });

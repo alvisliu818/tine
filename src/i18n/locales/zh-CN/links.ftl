@@ -1,8 +1,18 @@
 links-open-custom-scheme-confirm = 用系统关联的应用打开此 { $scheme }: 链接吗？{ "\u000A\u000A" }{ $url }
 
 links-open-custom-scheme-title = 打开 { $scheme }: 链接
-
-links-outside-graph-title = 此链接指向图谱文件夹外，Tine 不会打开它
+links-always-open-scheme = 始终打开 { $scheme } 链接
+links-consent-device-hint = 此设置仅保存在本设备上，适用于所有图谱。在设置 → 编辑器中忘记某个协议，即可在打开其链接前重新询问。
+links-open-outside-file-title = 打开此图谱之外的文件
+links-open-outside-file-confirm = 此链接将打开此图谱文件夹之外的文件：{ "\u000A\u000A" }{ $path }
+links-outside-file-unreadable-name = 此名称中的部分字符无法按原样显示，以 � 或 <U+202E> 这样的代码代替。
+links-always-open-outside-files = 打开此图谱之外的文件时不再询问
+links-outside-file-graph-hint = 直到你在此窗口中关闭此图谱。
+links-remembered-schemes = 已记住的应用链接
+links-forget = 忘记
+links-forget-scheme = 忘记 { $scheme } 链接
+links-no-remembered-schemes = 尚未记住任何协议
+links-consent-save-failed = 无法保存应用链接授权。已恢复之前的设置。
 
 links-copy-title = 复制链接
 
@@ -35,6 +45,7 @@ references-copy-unlinked = 复制 / 导出未链接引用
 references-copy-linked-title = 复制 / 导出所选链接引用
 
 references-copy-unlinked-title = 复制 / 导出所选未链接引用
+references-export-source-changed = 无法打开所选引用以供导出。请关闭选择窗口后重试。
 
 references-filter-linked = 筛选链接引用
 

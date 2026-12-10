@@ -17,11 +17,16 @@ const OWNERS: &[(&str, &str, usize, &str, &str)] = &[
     (
         "crates/tine-store/src/model.rs",
         ".spawn(move ||",
-        // parse_pages_parallel, and SnapshotExplicitIndex::build (GJ5: the
-        // initial capture's explicit index, bounded by the loaded pages).
-        2,
-        "parse_pages_parallel scope (on-demand build and background warm); SnapshotExplicitIndex::build has no stop of its own and runs inside ReadSnapshot::capture like the index threads beside it",
-        "std::thread::scope joins every child before return (both sites); at most page_cache_worker_count() children",
+        1,
+        "parse_pages_parallel scope (on-demand build and background warm)",
+        "std::thread::scope joins every child before return; at most page_cache_worker_count() children",
+    ),
+    (
+        "crates/tine-store/src/model/explicit_index.rs",
+        ".spawn(move ||",
+        1,
+        "SnapshotExplicitIndex::build has no stop of its own and runs inside ReadSnapshot::capture like the index threads beside it",
+        "std::thread::scope joins every child before return; at most page_cache_worker_count() children",
     ),
     (
         "crates/tine-store/src/page_host/driver.rs",
@@ -142,7 +147,13 @@ const OWNERS: &[(&str, &str, usize, &str, &str)] = &[
         // -1 UI-CENSUS-18: the unused graph_source_files command was removed.
         // +1 D-20261019-AL2: page_alias_group waits for the initial load like
         // resolve_page, awaited by its command future.
-        38,
+        // -1 dead-code wave: the deleted `publish_html` command (graph export
+        // goes through publish_live).
+        // -1 CM step 2 batch 12: rename_page moved to commands/rename.rs.
+        // -1 D-20261122-WEX: query_facets reuses off_ui_graph_read.
+        // -1 tine#985: open_graph_file uses state::off_ui (the same awaited
+        // blocking job, behind the shared helper).
+        33,
         "command future",
         "caller awaits blocking result",
     ),
@@ -151,6 +162,22 @@ const OWNERS: &[(&str, &str, usize, &str, &str)] = &[
         "spawn_blocking(",
         1,
         "journal feed command future",
+        "caller awaits blocking result",
+    ),
+    (
+        "src-tauri/src/commands/rename.rs",
+        "spawn_blocking(",
+        // rename_page (moved from commands.rs) and rename_offer, the rename
+        // dialog's question (M-Q5): each awaited by its command future.
+        2,
+        "rename_offer / rename_page command future",
+        "caller awaits blocking result",
+    ),
+    (
+        "src-tauri/src/commands/file_merge.rs",
+        "spawn_blocking(",
+        1,
+        "merge_pages command future (moved from commands.rs)",
         "caller awaits blocking result",
     ),
     (
@@ -200,7 +227,9 @@ const OWNERS: &[(&str, &str, usize, &str, &str)] = &[
         // each awaited by its own command future like the six before them.
         // +1 step 3b R6: merge_live_conflict, likewise.
         // -1 step 3b P2b: the deleted `resolve_live_conflict` command.
-        8,
+        // -1 dead-code wave: the deleted `list_sync_conflicts` command
+        // (`conflict_inventory` carries the sync copies).
+        7,
         "command future",
         "caller awaits blocking result",
     ),
@@ -300,6 +329,8 @@ fn production_acquisitions_have_owners() {
         "src-tauri/src/commands.rs",
         "src-tauri/src/commands/concord.rs",
         "src-tauri/src/commands/journals_feed.rs",
+        "src-tauri/src/commands/rename.rs",
+        "src-tauri/src/commands/file_merge.rs",
         "src-tauri/src/commands/templates.rs",
         "src-tauri/src/graph.rs",
         "src-tauri/src/host_retirement.rs",

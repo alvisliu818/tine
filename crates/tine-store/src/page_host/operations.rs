@@ -105,6 +105,7 @@ impl<F: HostIo> Host<F> {
 
     // The model deliberately abstracts the pure rewrite. Tests substitute
     // opaque labels here; all locks, guards, allocation and I/O remain shared.
+    #[cfg(test)]
     pub(super) fn rename_with(
         &mut self,
         source: &str,
@@ -256,7 +257,7 @@ impl<F: HostIo> Host<F> {
         {
             return Disposition::Refused;
         }
-        // D4 with no chaining: a running order's or reservation's pages wait
+        // D4 with no chaining: a running order's pages wait
         // for its end.
         if self.order.touches(&keys) {
             return Disposition::Waiting;
@@ -299,7 +300,7 @@ impl<F: HostIo> Host<F> {
 }
 
 /// The model scheduler's rename policy: rewrite references, rebind the
-/// moved page's title. Production supplies its own (`PageHost::rename`).
+/// moved page's title. Production supplies planned HostOp effects.
 #[cfg(test)]
 impl<F: HostIo> Host<F> {
     fn rewrite(
@@ -314,7 +315,8 @@ impl<F: HostIo> Host<F> {
         Ok(Some(Arc::from(
             tine_core::refs::rename_rewrite(
                 text,
-                key.ends_with(".org"),
+                tine_core::model::Format::from_path(std::path::Path::new(key))
+                    == tine_core::model::Format::Org,
                 &[(from.into(), to.into())],
                 format,
             )
@@ -340,9 +342,17 @@ impl<F: HostIo> Host<F> {
             let Some(raw) = bytes else { return Ok(None) };
             let text = std::str::from_utf8(raw).map_err(|_| ())?;
             let syntax = Format::from_path(std::path::Path::new(source));
-            Ok(tine_core::model::rebind_page_title(text, syntax, from, to)
-                .map(|text| Some(Arc::from(text.into_bytes())))
-                .unwrap_or_else(|| bytes.clone()))
+            if tine_core::model::own_title_span(text, syntax, from).is_none() {
+                return Ok(bytes.clone());
+            }
+            // The title's one producer, with no reference edits: the title
+            // only, as a move rebinds it.
+            let org = syntax == Format::Org;
+            let none = std::collections::HashMap::new();
+            let mut proposal =
+                tine_core::refs::rename_proposal(text, org, &none, format).map_err(drop)?;
+            proposal.rebind_title(org, to).map_err(drop)?;
+            Ok(Some(Arc::from(proposal.text.into_bytes())))
         })
     }
 }

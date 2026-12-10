@@ -103,6 +103,8 @@ editor-completion-link = 链接
 
 editor-completion-upload-an-asset = 上传附件
 
+editor-completion-external-file = 链接外部文件
+
 editor-completion-voice-recording = 录音
 
 editor-completion-draw-io-diagram = Draw.io 图表

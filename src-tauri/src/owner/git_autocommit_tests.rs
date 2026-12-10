@@ -6,6 +6,193 @@ use git2::{Repository, Signature};
 use std::fs;
 
 #[test]
+fn continuous_saves_commit_within_61_minutes() {
+    let f = fixture(&[("pages/a.md", "- initial\n")]);
+    let start = Instant::now();
+    let mut cadence = CommitCadence::default();
+    let mut last_commit = Some(start);
+    let mut commits = 0;
+    for seconds in (30..=61 * 60).step_by(15) {
+        let now = start + Duration::from_secs(seconds);
+        if seconds % 30 == 0 {
+            write(&f.work, "pages/a.md", &format!("- saved at {seconds}\n"));
+            cadence.changed(now);
+        }
+        if cadence.due(now, last_commit, minutes(10)) {
+            assert!(matches!(
+                commit_now(&f.work, MESSAGE),
+                Ok(Outcome::Committed(_))
+            ));
+            cadence.succeeded(true);
+            last_commit = Some(now);
+            commits += 1;
+        }
+    }
+    assert_eq!(
+        commits, 1,
+        "continuous saves must receive one recovery commit"
+    );
+    assert_eq!(
+        at_head(&f.repo, "pages/a.md").as_deref(),
+        Some("- saved at 3630\n")
+    );
+}
+
+#[test]
+fn a_deadline_commit_still_refuses_a_held_git_lock_and_retries_after_another_save() {
+    let f = fixture(&[("pages/a.md", "- initial\n")]);
+    let start = Instant::now();
+    let deadline = start + minutes(60);
+    let mut cadence = CommitCadence::default();
+    cadence.changed(start);
+    cadence.changed(deadline);
+    assert!(cadence.due(deadline, None, minutes(10)));
+    write(&f.work, "pages/a.md", "- pending\n");
+    let before = head(&f.repo).id();
+    let lock = f.repo.path().join("index.lock");
+    fs::write(&lock, "another git command").unwrap();
+    assert_eq!(commit_now(&f.work, MESSAGE), Err(Unusable::Busy));
+    assert_eq!(head(&f.repo).id(), before);
+    fs::remove_file(lock).unwrap();
+    cadence.changed(deadline + TICK);
+    assert!(cadence.due(deadline + TICK, None, minutes(10)));
+    assert!(matches!(
+        commit_now(&f.work, MESSAGE),
+        Ok(Outcome::Committed(_))
+    ));
+    cadence.succeeded(true);
+    assert_eq!(
+        at_head(&f.repo, "pages/a.md").as_deref(),
+        Some("- pending\n")
+    );
+    assert!(!cadence.due(deadline + TICK, Some(deadline + TICK), minutes(10)));
+}
+
+/// Each substitution happens after open_checked and all earlier boundaries,
+/// so an opening refusal cannot stand in for a later mutation guard.
+#[cfg(unix)]
+fn check_repack_metadata_boundary(boundary: &'static str) {
+    let f = fixture(&[("pages/a.md", "- old\n")]);
+    let checked = open_checked(&f.work).unwrap();
+    if boundary == "pack-write" {
+        // Keep the ODB readable: packbuilder reads it lazily at write.
+        // Redirect only the output directory after insertion completes.
+        let pack = f.repo.path().join("objects/pack");
+        let detached = f._dir.path().join("detached-pack");
+        let outside = f._dir.path().join("outside-pack");
+        fs::create_dir(&outside).unwrap();
+        let destination = outside.clone();
+        let reached = std::rc::Rc::new(std::cell::Cell::new(false));
+        let witnessed = reached.clone();
+        repack_test_hook::install(boundary, move || {
+            fs::rename(&pack, detached).unwrap();
+            std::os::unix::fs::symlink(destination, pack).unwrap();
+            witnessed.set(true);
+        });
+        let result = repack_guarded(&checked);
+        eprintln!("SB1 {boundary}: {result:?}");
+        assert!(result.is_err(), "{boundary}");
+        assert!(reached.get());
+        assert_eq!(
+            fs::read_dir(outside).unwrap().count(),
+            0,
+            "pack write escaped its metadata scope"
+        );
+        return;
+    }
+    let gitdir = f.repo.path().to_path_buf();
+    let detached = f._dir.path().join("detached-metadata");
+    let objects = loose_objects(&gitdir.join("objects"));
+    assert!(!objects.is_empty());
+    let files: Vec<_> = objects
+        .iter()
+        .map(|oid| {
+            let hex = oid.to_string();
+            PathBuf::from("objects").join(&hex[..2]).join(&hex[2..])
+        })
+        .collect();
+    let replacement = gitdir.clone();
+    let planted = files.clone();
+    let reached = std::rc::Rc::new(std::cell::Cell::new(false));
+    let witnessed = reached.clone();
+    repack_test_hook::install(boundary, move || {
+        fs::rename(&replacement, detached).unwrap();
+        fs::create_dir_all(replacement.join("objects")).unwrap();
+        if boundary != "pack-create" {
+            fs::create_dir(replacement.join("objects/pack")).unwrap();
+        }
+        for byte in 0..=255u8 {
+            fs::create_dir_all(replacement.join(format!("objects/{byte:02x}"))).unwrap();
+        }
+        for file in planted {
+            fs::write(replacement.join(file), b"replacement-owned").unwrap();
+        }
+        tine_store::directory_durability::take_synced_directories();
+        witnessed.set(true);
+    });
+    let result = repack_guarded(&checked);
+    eprintln!("SB1 {boundary}: {result:?}");
+    assert!(result.is_err(), "{boundary}");
+    assert!(reached.get(), "{boundary} must reach its own substitution");
+    assert!(
+        tine_store::directory_durability::take_synced_directories()
+            .iter()
+            .all(|dir| !dir.starts_with(&gitdir)),
+        "{boundary}: synced replacement metadata"
+    );
+    assert_eq!(
+        gitdir.join("objects/pack").exists(),
+        boundary != "pack-create"
+    );
+    if boundary != "pack-create" {
+        assert_eq!(
+            fs::read_dir(gitdir.join("objects/pack")).unwrap().count(),
+            0,
+            "{boundary}"
+        );
+    }
+    for file in files {
+        assert_eq!(
+            fs::read(gitdir.join(file)).unwrap(),
+            b"replacement-owned",
+            "{boundary}"
+        );
+    }
+    for byte in 0..=255u8 {
+        assert!(
+            gitdir.join(format!("objects/{byte:02x}")).is_dir(),
+            "{boundary}: removed replacement fanout"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sb1_repack_checks_pack_create() {
+    check_repack_metadata_boundary("pack-create");
+}
+#[cfg(unix)]
+#[test]
+fn sb1_repack_checks_pack_write() {
+    check_repack_metadata_boundary("pack-write");
+}
+#[cfg(unix)]
+#[test]
+fn sb1_repack_checks_pack_sync() {
+    check_repack_metadata_boundary("pack-sync");
+}
+#[cfg(unix)]
+#[test]
+fn sb1_repack_checks_object_unlink() {
+    check_repack_metadata_boundary("object-unlink");
+}
+#[cfg(unix)]
+#[test]
+fn sb1_repack_checks_fanout_remove() {
+    check_repack_metadata_boundary("fanout-remove");
+}
+
+#[test]
 fn precompose_refusal_applies_to_macos_and_ios() {
     assert_eq!(Unusable::Precompose.code(), "precompose");
     assert_eq!(
@@ -814,7 +1001,12 @@ fn ignored_files_temps_and_nested_repositories_are_left_out() {
     let f = fixture(&[(".gitignore", "logseq/bak/\n"), ("pages/a.md", "- a\n")]);
     write(&f.work, "logseq/bak/pages/a.md", "backup");
     write(&f.work, "pages/.a.md.4242.17.tmp", "half a save");
-    write(&f.work, "pages/.a.md.4242.18new.tmp", "half a save");
+    write(&f.work, "pages/.a.md.4242.18.new.tmp", "half a save");
+    write(
+        &f.work,
+        "pages/.tine-tx-1759000000000-1.tmp",
+        "a staged transaction",
+    );
     let nested = f.work.join("vendor/other");
     fs::create_dir_all(&nested).unwrap();
     Repository::init(&nested).unwrap();
@@ -826,7 +1018,10 @@ fn ignored_files_temps_and_nested_repositories_are_left_out() {
     assert!(tree.get_path(Path::new("logseq/bak")).is_err());
     assert!(tree.get_path(Path::new("pages/.a.md.4242.17.tmp")).is_err());
     assert!(tree
-        .get_path(Path::new("pages/.a.md.4242.18new.tmp"))
+        .get_path(Path::new("pages/.a.md.4242.18.new.tmp"))
+        .is_err());
+    assert!(tree
+        .get_path(Path::new("pages/.tine-tx-1759000000000-1.tmp"))
         .is_err());
     assert!(
         tree.get_path(Path::new("vendor")).is_err(),
@@ -1307,11 +1502,220 @@ fn settings_round_trip_through_the_device_settings_json() {
 #[test]
 fn tine_temp_matches_only_the_atomic_save_shape() {
     assert!(tine_temp("pages/.a.md.123.4.tmp"));
-    assert!(tine_temp(".config.edn.9.10new.tmp"));
+    assert!(tine_temp(".config.edn.9.10.new.tmp"));
+    assert!(tine_temp("pages/.a.md.123.4.capture.tmp"));
+    assert!(tine_temp("pages/.tine-tx-1759000000000-1.tmp"));
+    // A shape no Tine writer ever made (the tag always starts with a dot).
+    assert!(!tine_temp(".config.edn.9.10new.tmp"));
     assert!(!tine_temp("pages/a.md"));
     assert!(!tine_temp("pages/notes.tmp"));
     assert!(!tine_temp("pages/.hidden.tmp"));
     assert!(!tine_temp("pages/a.x.y.tmp"));
+    for name in crate::device_io::atomic_file::tine_temp_names("a.md") {
+        assert!(tine_temp(&format!("assets/{name}")), "{name}");
+    }
+    for name in crate::device_io::atomic_file::TEMP_LOOK_ALIKES {
+        assert!(!tine_temp(&format!("assets/{name}")), "{name}");
+    }
+}
+
+/// Review of 6fb074e9f: a user's file whose name only looks like a temp is
+/// the user's. Added, edited or deleted, it reaches the commit; the temps Tine
+/// writes beside it stay out. The names are spelled out (not the shared
+/// table) so this test runs unchanged on the commit that skipped them.
+#[test]
+fn a_users_file_that_looks_like_a_temp_is_committed() {
+    const USER: &[&str] = &[
+        "assets/.report.2026.11.backup.tmp",
+        "assets/.tine-report.tmp",
+        "assets/.report.2026.11..tmp",
+        "assets/.tine-.tmp",
+        "pages/.a.md.1.2new.tmp",
+        "assets/.tine-tx-1.tmp",
+        // Numbers no writer formats (review of 5582895519, B2).
+        "assets/.report.01.2.new.tmp",
+        "assets/.report.4294967296.2.private.tmp",
+        "assets/.report.1.18446744073709551616.restore.tmp",
+        "assets/.tine-restore-01-2.tmp",
+        "assets/.tine-tx-1-18446744073709551616.tmp",
+        // A stamp past `Duration::MAX.as_millis()` (model check of c897398d8).
+        "assets/.tine-tx-18446744073709551616000-1.tmp",
+    ];
+    const TINE: &[&str] = &[
+        "pages/.a.md.4242.17.tmp",
+        "pages/.a.md.4242.18.new.tmp",
+        "assets/.a.png.4242.19.private.tmp",
+        "assets/.a.png.4242.20.restore.tmp",
+        "assets/.a.png.4242.21.capture.tmp",
+        "assets/.tine-tx-1759000000000-1.tmp",
+        "assets/.tine-restore-4242-3.tmp",
+        "assets/..tine-tx-1759000000000-1.tmp.4242.22.capture.tmp",
+        // Shapes shipped releases wrote (review of 5582895519, B1).
+        "assets/.scan.pdf.123.7.import.tmp",
+        "logseq/.config.edn.123.7.stage.tmp",
+        "logseq/.config.edn.123.7.publish.tmp",
+        "pages/.Page.md.123.7.projection.tmp",
+    ];
+    let f = fixture(&[
+        ("pages/a.md", "- a\n"),
+        ("assets/.edited.2026.11.backup.tmp", "old"),
+        ("assets/.tine-deleted.tmp", "old"),
+    ]);
+    for path in USER {
+        write(&f.work, path, "the user's");
+    }
+    write(&f.work, "assets/.edited.2026.11.backup.tmp", "new");
+    fs::remove_file(f.work.join("assets/.tine-deleted.tmp")).unwrap();
+    for path in TINE {
+        write(&f.work, path, "half a save");
+    }
+
+    commit_now(&f.work, MESSAGE).unwrap();
+    for path in USER {
+        assert_eq!(
+            at_head(&f.repo, path).as_deref(),
+            Some("the user's"),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        at_head(&f.repo, "assets/.edited.2026.11.backup.tmp").as_deref(),
+        Some("new")
+    );
+    assert_eq!(at_head(&f.repo, "assets/.tine-deleted.tmp"), None);
+    for path in TINE {
+        assert_eq!(at_head(&f.repo, path), None, "{path}");
+    }
+}
+
+/// Temps a released build committed (tagged, fixed, a temp of a fixed one,
+/// legacy), as the candidate-tree tests below share them.
+const COMMITTED_TEMPS: &[&str] = &[
+    "pages/.a.md.4242.17.tmp",
+    "pages/.a.md.4242.18.new.tmp",
+    "assets/.a.png.4242.21.capture.tmp",
+    "assets/.tine-tx-1759000000000-1.tmp",
+    "assets/.tine-restore-4242-3.tmp",
+    "assets/..tine-tx-1759000000000-1.tmp.4242.22.capture.tmp",
+    "assets/.scan.pdf.123.7.import.tmp",
+    "pages/.Page.md.123.7.projection.tmp",
+];
+
+/// Review of 5582895519, RN3, as the state model amends it: a temp a released
+/// build committed leaves the tip once it is gone from disk, beside a real
+/// edit or alone, committed like any deletion; one still on disk keeps
+/// `HEAD`'s entry (review of c897398d8, B1).
+#[test]
+fn a_committed_tine_temp_leaves_the_tip_once_deleted_from_disk() {
+    for edit in [true, false] {
+        let mut files: Vec<(&str, &str)> = vec![("pages/a.md", "- a\n")];
+        files.extend(COMMITTED_TEMPS.iter().map(|path| (*path, "half a save")));
+        let f = fixture(&files);
+        for path in COMMITTED_TEMPS {
+            assert!(at_head(&f.repo, path).is_some(), "fixture: {path}");
+        }
+        // The user deletes half of the leftovers; the rest stay on disk.
+        for path in COMMITTED_TEMPS.iter().step_by(2) {
+            fs::remove_file(f.work.join(path)).unwrap();
+        }
+        if edit {
+            write(&f.work, "pages/a.md", "- edited\n");
+        }
+        assert!(matches!(
+            commit_now(&f.work, MESSAGE).unwrap(),
+            Outcome::Committed(_)
+        ));
+        for (i, path) in COMMITTED_TEMPS.iter().enumerate() {
+            let expected = (i % 2 == 1).then(|| "half a save".to_string());
+            assert_eq!(at_head(&f.repo, path), expected, "edit {edit}: {path}");
+        }
+        let page = if edit { "- edited\n" } else { "- a\n" };
+        assert_eq!(at_head(&f.repo, "pages/a.md").as_deref(), Some(page));
+        assert!(dirty(&f.repo).is_empty(), "{:?}", dirty(&f.repo));
+        // A second autocommit finds nothing left to do.
+        let tip = f.repo.head().unwrap().target();
+        assert_eq!(commit_now(&f.work, MESSAGE).unwrap(), Outcome::Clean);
+        assert_eq!(f.repo.head().unwrap().target(), tip, "edit {edit}");
+    }
+}
+
+/// Review of c897398d8, B1: a temp a released build committed and still on
+/// disk never changes the tree. A clean checkout stays clean (no
+/// scratch-only commit, which turned a fast-forward pull into Diverged), and
+/// beside a real edit the temp keeps `HEAD`'s blob even when its bytes on
+/// disk changed.
+#[test]
+fn a_committed_tine_temp_still_on_disk_never_changes_the_tree() {
+    let mut files: Vec<(&str, &str)> = vec![("pages/a.md", "- a\n")];
+    files.extend(COMMITTED_TEMPS.iter().map(|path| (*path, "half a save")));
+    let f = fixture(&files);
+    let tip = f.repo.head().unwrap().target();
+    assert_eq!(commit_now(&f.work, MESSAGE).unwrap(), Outcome::Clean);
+    assert_eq!(f.repo.head().unwrap().target(), tip);
+
+    for path in COMMITTED_TEMPS {
+        write(&f.work, path, "another half save");
+    }
+    assert_eq!(commit_now(&f.work, MESSAGE).unwrap(), Outcome::Clean);
+    assert_eq!(f.repo.head().unwrap().target(), tip);
+
+    write(&f.work, "pages/a.md", "- edited\n");
+    commit_now(&f.work, MESSAGE).unwrap();
+    assert_eq!(
+        at_head(&f.repo, "pages/a.md").as_deref(),
+        Some("- edited\n")
+    );
+    for path in COMMITTED_TEMPS {
+        assert_eq!(
+            at_head(&f.repo, path).as_deref(),
+            Some("half a save"),
+            "{path}"
+        );
+    }
+}
+
+/// Model check of c897398d8: what another git program staged for a temp is
+/// dropped from the candidate tree while the file is on disk. `git add -f`
+/// of an untracked temp, and a staged modification or removal of a tracked
+/// one, then a page edit: the commit holds `HEAD`'s entry, or its absence.
+#[test]
+fn a_staged_tine_temp_keeps_heads_entry_in_the_commit() {
+    let f = fixture(&[
+        ("pages/a.md", "- a\n"),
+        ("assets/.a.png.4242.21.capture.tmp", "committed"),
+        ("pages/.a.md.4242.17.tmp", "committed"),
+    ]);
+    write(&f.work, "assets/.b.png.4242.30.capture.tmp", "half a save");
+    write(&f.work, "assets/.a.png.4242.21.capture.tmp", "staged edit");
+    let mut index = f.repo.index().unwrap();
+    // `git add -f`: the temp is staged as a new file.
+    index
+        .add_path(Path::new("assets/.b.png.4242.30.capture.tmp"))
+        .unwrap();
+    index
+        .add_path(Path::new("assets/.a.png.4242.21.capture.tmp"))
+        .unwrap();
+    // `git rm --cached`: the tracked temp stays on disk.
+    index
+        .remove_path(Path::new("pages/.a.md.4242.17.tmp"))
+        .unwrap();
+    index.write().unwrap();
+    write(&f.work, "pages/a.md", "- edited\n");
+
+    commit_now(&f.work, MESSAGE).unwrap();
+    assert_eq!(
+        at_head(&f.repo, "pages/a.md").as_deref(),
+        Some("- edited\n")
+    );
+    assert_eq!(at_head(&f.repo, "assets/.b.png.4242.30.capture.tmp"), None);
+    assert_eq!(
+        at_head(&f.repo, "assets/.a.png.4242.21.capture.tmp").as_deref(),
+        Some("committed")
+    );
+    assert_eq!(
+        at_head(&f.repo, "pages/.a.md.4242.17.tmp").as_deref(),
+        Some("committed")
+    );
 }
 
 #[test]
@@ -1435,4 +1839,91 @@ fn index_lock_identity_failure_leaves_no_lock_behind() {
     assert!(IndexLock::acquire(&f.repo, open_checked(&f.work).unwrap().guard).is_err());
     assert!(!gitdir.join("index.lock").exists());
     drop(IndexLock::acquire(&f.repo, open_checked(&f.work).unwrap().guard).unwrap());
+}
+
+/// Review of a7de52a73, B2: a folder whose only tracked child is a temp (or a
+/// page) is replaced by a file of the same name. The old child reads as gone
+/// (`ENOTDIR`), the new file is committed, and the commit is not aborted.
+#[test]
+fn a_folder_replaced_by_a_file_commits_the_file() {
+    for child in ["assets/name/.a.md.4242.17.tmp", "assets/name/photo.png"] {
+        let f = fixture(&[("pages/a.md", "- a\n"), (child, "old")]);
+        std::fs::remove_dir_all(f.work.join("assets/name")).unwrap();
+        write(&f.work, "assets/name", "now a file");
+        commit_now(&f.work, MESSAGE).unwrap();
+        assert_eq!(
+            at_head(&f.repo, "assets/name").as_deref(),
+            Some("now a file"),
+            "{child}"
+        );
+        assert_eq!(at_head(&f.repo, child), None, "{child}");
+    }
+}
+
+/// A temp still on disk whose `HEAD` entry cannot be read (the folder's tree
+/// object is missing) is not taken for one `HEAD` lacks: the candidate tree
+/// would drop an entry `HEAD` has, a change git never saw. The round fails
+/// and the index keeps what it held.
+#[test]
+fn an_unreadable_tip_entry_for_a_temp_fails_the_round() {
+    const TEMP: &str = "pages/sub/.a.md.4242.17.tmp";
+    let f = fixture(&[("pages/a.md", "- a\n"), (TEMP, "half a save")]);
+    let tree = head(&f.repo).tree().unwrap();
+    let sub = tree.get_path(Path::new("pages/sub")).unwrap().id();
+    let sub = sub.to_string();
+    fs::remove_file(f.work.join(".git/objects").join(&sub[..2]).join(&sub[2..])).unwrap();
+    // A fresh handle: the fixture's caches the object.
+    let repo = Repository::open(&f.work).unwrap();
+    let tip = head(&repo).tree().unwrap();
+    // git tells a missing object from a path the tree lacks.
+    let missing = tip.get_path(Path::new(TEMP)).err().unwrap();
+    assert_ne!(missing.code(), git2::ErrorCode::NotFound);
+    let absent = tip.get_path(Path::new("pages/b.md")).err().unwrap();
+    assert_eq!(absent.code(), git2::ErrorCode::NotFound);
+
+    let mut index = repo.index().unwrap();
+    let result = keep_tip_for_scratch(&f.work, Some(&tip), &mut index, TEMP);
+    assert!(
+        matches!(&result, Err(Unusable::Failed(m)) if m.contains(TEMP)),
+        "{result:?}"
+    );
+    assert!(index.get_path(Path::new(TEMP), 0).is_some());
+    // The whole round commits nothing.
+    let before = head(&repo).id();
+    write(&f.work, "pages/a.md", "- edited\n");
+    assert!(matches!(
+        commit_now(&f.work, MESSAGE),
+        Err(Unusable::Failed(_))
+    ));
+    assert_eq!(head(&Repository::open(&f.work).unwrap()).id(), before);
+}
+
+/// The graph is a folder deep in the repository and the index's tree cache
+/// names a folder object that is no longer readable. Read as "no graph
+/// subtree", the round would commit the whole graph folder as deleted.
+#[test]
+fn an_unreadable_graph_subtree_fails_the_round() {
+    let f = fixture(&[("notes/graph/pages/a.md", "- a\n"), ("notes/readme", "r\n")]);
+    // Another git program stages a change beside the graph and writes the
+    // index's tree cache, so the round reuses `notes`' object unread.
+    write(&f.work, "notes/readme", "r2\n");
+    let mut index = f.repo.index().unwrap();
+    index.add_path(Path::new("notes/readme")).unwrap();
+    let staged = f.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    index.write().unwrap();
+    let notes = staged.get_path(Path::new("notes")).unwrap().id();
+    let notes = notes.to_string();
+    let objects = f.work.join(".git/objects");
+    fs::remove_file(objects.join(&notes[..2]).join(&notes[2..])).unwrap();
+    let before = head(&f.repo).id();
+
+    let result = commit_now(&f.work.join("notes/graph"), MESSAGE);
+    assert!(
+        matches!(&result, Err(Unusable::Failed(m)) if m.contains("notes/graph")),
+        "{result:?}"
+    );
+    let repo = Repository::open(&f.work).unwrap();
+    assert_eq!(head(&repo).id(), before);
+    let page = at_head(&repo, "notes/graph/pages/a.md");
+    assert_eq!(page.as_deref(), Some("- a\n"));
 }

@@ -1,7 +1,19 @@
 ## Links in graph content: destinations and schemes are never translated.
 links-open-custom-scheme-confirm = Open this { $scheme }: link in the app your system uses for it?{ "\u000A\u000A" }{ $url }
 links-open-custom-scheme-title = Open { $scheme }: link
-links-outside-graph-title = This link points outside the graph folder, so Tine does not open it
+links-always-open-scheme = Always open { $scheme } links
+links-consent-device-hint = Remembered on this device for all graphs. Forget a scheme in Settings → Editor to ask again before opening its links.
+## tine#985: a file: link whose target is outside the graph folder. The path is never translated.
+links-open-outside-file-title = Open a file outside this graph
+links-open-outside-file-confirm = This link opens a file outside this graph's folder:{ "\u000A\u000A" }{ $path }
+links-outside-file-unreadable-name = Some characters in this name can't be shown as they are and appear as � or as a code such as <U+202E>.
+links-always-open-outside-files = Open files outside this graph without asking
+links-outside-file-graph-hint = Until you close this graph in this window.
+links-remembered-schemes = Remembered app links
+links-forget = Forget
+links-forget-scheme = Forget { $scheme } links
+links-no-remembered-schemes = No remembered schemes
+links-consent-save-failed = Could not save app link consent. The previous setting has been restored.
 links-copy-title = Copy link
 references-filter-unlinked = Filter unlinked references
 references-search-unlinked = Search unlinked reference text
@@ -27,6 +39,7 @@ references-copy-linked = Copy / export linked references
 references-copy-unlinked = Copy / export unlinked references
 references-copy-linked-title = Copy / export selected linked references
 references-copy-unlinked-title = Copy / export selected unlinked references
+references-export-source-changed = Couldn’t open the selected references for export. Close the chooser and try again.
 references-filter-linked = Filter linked references
 references-search-linked = Search linked reference text
 references-search-placeholder = Search reference text

@@ -58,12 +58,19 @@ fn reaches_load_wait(body: &str) -> bool {
 
 #[test]
 fn load_waiting_tauri_commands_are_async_and_leave_the_ui_thread() {
-    let source = include_str!("commands.rs");
+    let source = concat!(
+        include_str!("commands.rs"),
+        include_str!("commands/file_merge.rs")
+    );
     let listed = commands(source);
     let other_sources = [
         include_str!("graph.rs"),
         include_str!("page_commands.rs"),
+        include_str!("identity_follow.rs"),
+        include_str!("rename_would_change.rs"),
         include_str!("commands/concord.rs"),
+        include_str!("commands/rename.rs"),
+        include_str!("commands/templates.rs"),
         include_str!("backup.rs"),
         include_str!("backup/restore.rs"),
         include_str!("settings.rs"),
@@ -71,11 +78,12 @@ fn load_waiting_tauri_commands_are_async_and_leave_the_ui_thread() {
         include_str!("plugins.rs"),
         include_str!("lib.rs"),
     ];
-    let all = listed
+    let all: Vec<_> = listed
         .iter()
         .cloned()
-        .chain(other_sources.iter().flat_map(|source| commands(source)));
-    for (name, asynchronous, body) in all {
+        .chain(other_sources.iter().flat_map(|source| commands(source)))
+        .collect();
+    for (name, asynchronous, body) in all.iter().cloned() {
         if reaches_load_wait(&body) {
             assert!(asynchronous, "I-13 / OG-RULES Rule 4: {name} reaches the initial graph-load wait; a synchronous Tauri command blocks the UI thread. Make it async and use the blocking pool; exemplar resolve_blocks");
             assert!(body.contains("spawn_blocking(") || body.contains("off_ui_graph_read(") || body.contains("off_ui("),
@@ -107,6 +115,7 @@ fn load_waiting_tauri_commands_are_async_and_leave_the_ui_thread() {
     }
     for name in [
         "list_templates",
+        "list_template_names",
         "journal_content_days",
         "resolve_block",
         "resolve_blocks",
@@ -122,8 +131,7 @@ fn load_waiting_tauri_commands_are_async_and_leave_the_ui_thread() {
         "get_page_by_path",
     ] {
         assert!(
-            listed
-                .iter()
+            all.iter()
                 .any(|(found, asynchronous, _)| found == name && *asynchronous),
             "I-13 / OG-RULES Rule 4: {name} must stay an asynchronous load-waiting Tauri command"
         );
@@ -353,10 +361,12 @@ const ORDERED_WRITES: &[&str] = &[
     "set_preferred_workflow",
     "set_timetracking_enabled",
     "set_show_brackets",
+    "set_enable_tooltip",
     "set_doc_mode_enter_for_new_block",
     "set_logical_outdenting",
     "set_guide_announced",
     "set_default_journal_template",
+    "set_default_page_template",
     "set_start_of_week",
     "set_preferred_format",
     "set_journal_title_format",

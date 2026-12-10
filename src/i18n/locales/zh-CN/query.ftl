@@ -221,7 +221,7 @@ crossing-notice-warning = { $has_feature ->
 
 crossing-notice-changed-block = 块内容现为：<code>{ $text }</code>
 
-query-export-dialog-summary = { $results } 项结果，来自 { $pages } 个完整页面
+query-export-dialog-summary = 查询在此图谱中找到 { $results } 项结果。导出将共享 { $pages } 个完整页面。
 
 query-export-dialog-existing = 名为 <code>{ $folder }</code> 的导出已存在。
 
@@ -265,31 +265,7 @@ query-query-sheet-parts-click-to-edit-this-query = 点击编辑此查询
 
 query-query-sheet-parts-edit-query-filter = 编辑查询筛选条件
 
-query-query-sheet-parts-page-tag-reference = 页面 / 标签引用
-
 query-query-sheet-parts-task-marker = 任务标记
-
-query-query-sheet-parts-priority = 优先级
-
-query-query-sheet-parts-property = 属性
-
-query-query-sheet-parts-scheduled = 计划日期
-
-query-query-sheet-parts-deadline = 截止日期
-
-query-query-sheet-parts-in-a-journal-page = 位于日记页面
-
-query-query-sheet-parts-between-dates = 日期范围
-
-query-query-sheet-parts-full-text-search = 全文搜索
-
-query-query-sheet-parts-on-page = 所在页面
-
-query-query-sheet-parts-in-namespace = 所在命名空间
-
-query-query-sheet-parts-page-property = 页面属性
-
-query-query-sheet-parts-page-tags = 页面标签
 
 query-query-sheet-parts-drag-to-reorder-or-into-another-group-or-use-the = 拖动调整顺序或移入其他分组，也可使用上下方向键
 
@@ -494,6 +470,7 @@ query-query-display-block-display = 块显示方式
 query-query-display-view = 视图
 
 query-query-display-query-view = 查询视图
+query-display-show-breadcrumbs = 显示面包屑
 
 query-query-display-group-by = 分组依据
 
@@ -920,3 +897,6 @@ query-export-dialog-left-out-private = 已标记 public:: false
 query-export-dialog-left-out-exports-page = 导出页面永远不会被导出
 query-export-dialog-selects-host-page = 其中包含查询所在的页面。
 query-export-dialog-include-query-text = 包含查询文本（读者能看到查询本身，而不仅是页面）
+query-export-dialog-live-query = 查询将在导出的首页实时运行。
+query-export-dialog-live-current-page = 查询将在导出的首页实时运行，其中「当前页面」指该首页。
+macro-query-published-limit = 此分享最多可在 256 个位置运行查询。此查询已达到上限。

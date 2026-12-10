@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { SETTING_SEARCH, settingMatches } from "./components/settingsSearch";
+import { settingMatches } from "./components/settingsSearch";
+import { settingEntries } from "./components/settingsRegistry";
 import { renderEnglish } from "./i18n";
 import {
   KNOBS,
@@ -9,9 +10,9 @@ import {
   knobIsSet,
   knobOutput,
   validKnobValue,
-  validateKnobTable,
   type StyleKnob,
 } from "./styleKnobs";
+import { validateKnobTable } from "./styleKnobs.test.support";
 
 // Style knobs (GH #610 item 3, KNOBS-DESIGN gates K1-K5). The pure half: the
 // table schema, what may reach CSS, and the guards. The DOM half is
@@ -35,14 +36,14 @@ describe("the knob table (K1)", () => {
   });
 
   it("every shipped variable default is what the stylesheet already does (K3: an untouched knob changes nothing)", () => {
-    const css = readFileSync("src/styles/app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+    const css = ["app.css", "guideLevels.css", "comments.css"].map((file) => readFileSync(`src/styles/${file}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
     for (const k of KNOBS) {
       if (k.type === "variable-select") {
-        expect(css, `app.css must read var(--tine-${k.id}, <default>) with the knob's default as the fallback`).toContain(`var(--tine-${k.id}, ${k.default})`);
+        expect(css, `the app stylesheets must read var(--tine-${k.id}, <default>) with the knob's default as the fallback`).toContain(`var(--tine-${k.id}, ${k.default})`);
       }
       if (k.type === "class-select") {
         for (const option of k.options.filter((o) => o.value !== k.default)) {
-          expect(css, `app.css has no rule for the class a non-default option adds: html.tine-${k.id}-${option.value}`).toContain(`.tine-${k.id}-${option.value}`);
+          expect(css, `the app stylesheets have no rule for the class a non-default option adds: html.tine-${k.id}-${option.value}`).toContain(`.tine-${k.id}-${option.value}`);
         }
       }
     }
@@ -156,11 +157,11 @@ describe("stored values (N4)", () => {
 describe("Settings search", () => {
   it("every knob with a control is searchable by its title; headings are not", () => {
     for (const k of KNOBS.filter((entry) => entry.type !== "heading")) {
-      const entry = SETTING_SEARCH.find((e) => e.label === k.title);
+      const entry = settingEntries().find((e) => e.label === k.title);
       expect(entry?.tab, `Settings search has no entry for the knob ${k.title}`).toBe("appearance");
       expect(settingMatches(entry!, typeof k.title === "string" ? k.title : renderEnglish(k.title))).toBe(true);
     }
-    expect(SETTING_SEARCH.some((e) => KNOBS.some((k) => k.type === "heading" && k.title === e.label))).toBe(false);
+    expect(settingEntries().some((e) => KNOBS.some((k) => k.type === "heading" && k.title === e.label))).toBe(false);
   });
 });
 
@@ -192,8 +193,8 @@ describe("guards", () => {
   });
 
   it("the Guide page names the Fine-tuning section and the device preference key (K5)", () => {
-    const guide = readFileSync("crates/tine-core/src/templates/customize-look.md", "utf8");
-    expect(existsSync("crates/tine-core/src/templates/customize-look.md")).toBe(true);
+    const guide = readFileSync("crates/tine-guide/src/templates/customize-look.md", "utf8");
+    expect(existsSync("crates/tine-guide/src/templates/customize-look.md")).toBe(true);
     expect(guide).toContain("**Fine-tuning**");
     expect(guide).toContain("style.knobs.v1");
     for (const k of KNOBS.filter((entry) => entry.type !== "heading")) {

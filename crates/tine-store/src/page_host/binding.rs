@@ -287,7 +287,7 @@ pub struct MailNotice {
     /// (§5). Search and references may lag the file meanwhile.
     pub index_error: bool,
     /// The page's file could not be read three times running after a
-    /// watcher change or a retained writer's release; the driver keeps
+    /// watcher change; the driver keeps
     /// retrying, and the notice clears once a read succeeds (§5, §7).
     pub observe_error: bool,
     /// Another page file claims this page's name or could own it unreadably
@@ -331,6 +331,17 @@ pub enum PageOperation {
     /// Applied, but the page was discarded or edited back before it
     /// published: a later edit decides it.
     Superseded,
+}
+
+/// The newest indexed own publication of a requested page, witnessed by the host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PublishedRevision {
+    /// Graph-relative page key.
+    pub(crate) key: String,
+    /// The host version actually published, possibly newer than the wait's need.
+    pub(crate) version: u64,
+    /// Revision of the published bytes; None for a published deletion.
+    pub(crate) rev: Option<FileRev>,
 }
 
 /// Derived data a request carries (R8): its serialized bytes, the Document
@@ -383,7 +394,9 @@ pub(super) struct Publication {
 
 /// What became of one publication.
 pub(super) enum Indexing {
-    Indexed,
+    /// Indexed, with the revision of the bytes it published (none for a
+    /// removal), computed once by indexing and carried here.
+    Indexed(Option<FileRev>),
     Failed,
 }
 
@@ -449,8 +462,8 @@ pub(super) struct Book {
     /// candidates. A blocked one stays until it is evicted or held again.
     orphans: BTreeSet<PageKey>,
     /// Each owned key's last indexed bytes and index watermark: the newest
-    /// own save version the index has applied (§4.4).
-    index: BTreeMap<PageKey, (Text, u64)>,
+    /// own save version the index has applied and that save's revision (§4.4).
+    index: BTreeMap<PageKey, (Text, u64, Option<FileRev>)>,
     retry: BTreeMap<PageKey, Retry>,
     /// Keys whose file read failed a third time, until a read succeeds.
     pub observe_errors: BTreeSet<PageKey>,
@@ -771,12 +784,15 @@ impl Book {
             let key = publication.key.clone();
             let failures = self.retry.get(&key).map_or(0, |retry| retry.failures);
             match indexing {
-                Indexing::Indexed => {
+                Indexing::Indexed(rev) => {
                     self.retry.remove(&key);
-                    let watermark = self.index.get(&key).map_or(0, |(_, v)| *v);
                     let own = publication.own.as_ref().map_or(0, |(v, _)| *v);
-                    self.index
-                        .insert(key, (publication.bytes, watermark.max(own)));
+                    let indexed = self.index.entry(key).or_default();
+                    if own > 0 && own >= indexed.1 {
+                        indexed.1 = own;
+                        indexed.2 = rev;
+                    }
+                    indexed.0 = publication.bytes;
                 }
                 Indexing::Failed => {
                     let failures = failures.saturating_add(1);
@@ -833,8 +849,23 @@ struct Launch {
     store: Arc<Store>,
     app_data: std::path::PathBuf,
     graph_id: String,
+    /// Whether this host owns its draft namespace (relaunches keep it).
+    drafts: DraftOwnership,
     mail: MailSink,
     kinds: KindsSink,
+}
+
+/// Whether a starting host owns its graph's device-local draft namespace.
+/// Its caller's owner claim answers it, once (the owner lock is the only
+/// serializer of the namespace): an `Unowned` host writes no draft and
+/// takes no paired destructive step, which fail typed (draft I/O stays
+/// down, and Retry cannot bring it up); its page saves are unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftOwnership {
+    /// The caller holds the graph's owner lock: drafts as usual.
+    Owned,
+    /// No lease (the lock call failed or is unsupported): no draft writes.
+    Unowned,
 }
 
 /// A host stopped for a restore (§7 step 4): the binding holds no host,
@@ -1253,13 +1284,14 @@ mod apply;
 mod spelling;
 #[cfg(test)]
 pub(super) use apply::creation_refusal;
-pub use apply::{ApplyRefusal, Effect, Expected, HostOp};
+pub use apply::{ApplyRefusal, Effect, Expected, HostInputs, HostOp, Saved};
 #[cfg(test)]
 pub(super) use retained::unsaved;
 pub(super) use retained::FlushRefusal;
-pub use retained::RenameRefusal;
 #[cfg(feature = "test-faults")]
 pub use retained::OPERATION_WAIT;
+#[cfg(test)]
+use tests::rename::RenameRefusal;
 #[cfg(test)]
 #[path = "binding_tests.rs"]
 mod tests;

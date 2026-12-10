@@ -1,19 +1,15 @@
+use crate::publication_sources::{parsed_query, run_query};
+use crate::quick_share::snapshot_graph;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tine_core::query::wire_parse::QueryTextDialect;
 use tine_graph_features::publish_query::{
-    plan_query, publish_live, publish_query, QueryExportRequest,
+    plan_query, publish_live, publish_query, query_request_by_uuid, QueryExportRequest,
 };
 use tine_store::Store;
 
 fn fixture() -> (PathBuf, PathBuf, Store) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let base = std::env::temp_dir().join(format!(
-        "tine-query-publish-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let base = crate::test_support::fresh_dir("tine-query-publish-");
     let graph = base.join("graph");
     let output = base.join("output");
     fs::create_dir_all(graph.join("pages")).unwrap();
@@ -35,6 +31,200 @@ fn bundle() -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+fn query_publish_inventory_work_tracks_only_selected_pages() {
+    let _integration_guard = crate::exclusive_integration_lock();
+    let mut inventory_work = Vec::new();
+    for unrelated in [8, 128] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pages")).unwrap();
+        fs::write(root.path().join("pages/Selected.md"), "- TODO selected\n").unwrap();
+        for index in 0..unrelated {
+            fs::write(
+                root.path().join(format!("pages/Other{index}.md")),
+                "- DONE unrelated\n",
+            )
+            .unwrap();
+        }
+        let store = Store::open(root.path(), Default::default()).unwrap().0;
+        store.stop_watcher_for_tests();
+        let _ = store.whole_graph().unwrap();
+        let request = QueryExportRequest {
+            argument: "(task TODO)".into(),
+            dialect: QueryTextDialect::MacroQuery,
+            properties: vec![],
+            current_page: None,
+            textual_current_page: None,
+            name: "Selection".into(),
+            host_block_id: None,
+            folder: None,
+            replace: false,
+            asset_budget_bytes: None,
+            include_query_text: false,
+            include_comments: None,
+        };
+        let plan = plan_query(&store, &request).unwrap();
+        assert_eq!(plan.pages.len(), 1);
+        tine_store::cost_counters::reset();
+        let receipt = publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
+        let work = tine_store::cost_counters::snapshot().name_inventory_entries;
+        inventory_work.push(work);
+        assert_eq!(receipt.pages, 1);
+        let snapshot: serde_json::Value = serde_json::from_slice(
+            &fs::read(PathBuf::from(&receipt.path).join("app/snapshot.json")).unwrap(),
+        )
+        .unwrap();
+        let corpus = snapshot_graph(&snapshot).corpus(None, true);
+        let names: Vec<_> = corpus.pages.iter().map(|page| page.name.as_str()).collect();
+        assert!(names.contains(&"Selected"));
+        assert!(names.contains(&"Selection"));
+        assert_eq!(names.len(), 2, "selected page and synthetic home only");
+        eprintln!(
+            "source_pages={} selected_pages=1 inventory_entries={work}",
+            unrelated + 1
+        );
+        store.close();
+    }
+    // Static output inventories the selected page and its reference-only TODO page.
+    assert_eq!(
+        inventory_work,
+        [2, 2],
+        "one two-row build inventory, independent of source graph size"
+    );
+}
+
+#[test]
+fn uuid_query_resolution_visits_only_candidate_blocks_at_graph_scale() {
+    let _integration_guard = crate::exclusive_integration_lock();
+    let uuid = "dde751ae-3413-4afe-a7fc-9e42ddaf3457";
+    let mut visits = Vec::new();
+    let mut io_work = Vec::new();
+    for unrelated in [200, 2000] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pages")).unwrap();
+        fs::write(
+            root.path().join("pages/Query.md"),
+            format!(
+                "- {{{{query (task TODO)}}}}\n  id:: {}\n",
+                uuid.to_ascii_uppercase()
+            ),
+        )
+        .unwrap();
+        for index in 0..unrelated {
+            fs::write(
+                root.path().join(format!("pages/Other{index}.md")),
+                format!("- DONE unrelated\n  id:: {index:08X}-ABCD-4ABC-8ABC-ABCDEF123456\n"),
+            )
+            .unwrap();
+        }
+        for entry in fs::read_dir(root.path().join("pages")).unwrap() {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(entry.unwrap().path())
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(
+                    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
+                ))
+                .unwrap();
+        }
+        let store = Store::open(root.path(), Default::default()).unwrap().0;
+        store.stop_watcher_for_tests();
+        store.whole_graph().unwrap();
+        tine_store::cost_counters::take_query_uuid_blocks(uuid);
+        tine_store::cost_counters::reset();
+        let started = std::time::Instant::now();
+        let request = query_request_by_uuid(&store, uuid, None, false).unwrap();
+        assert_eq!(request.current_page.as_deref(), Some("Query"));
+        let count = tine_store::cost_counters::take_query_uuid_blocks(uuid);
+        eprintln!(
+            "unrelated_pages={unrelated} (uuid_blocks,index_keys)={count:?} lookup_us={}",
+            started.elapsed().as_micros()
+        );
+        visits.push(count);
+        let io = tine_store::cost_counters::snapshot();
+        io_work.push((
+            io.readdir,
+            io.full_reads,
+            io.preamble_reads,
+            io.parses,
+            io.stamps_by_path,
+            io.listing_stamps,
+            io.corpus,
+        ));
+        store.close();
+    }
+    assert_eq!(visits, [(1, 1), (1, 1)]);
+    assert_eq!(io_work, [(0, 0, 0, 0, 0, 0, 0); 2]);
+}
+
+#[test]
+fn uuid_query_resolution_preserves_all_refusals() {
+    let _integration_guard = crate::integration_lock();
+    let uuid = "e92892cd-a09c-4eef-9e61-bd2267b061a3";
+    for (pages, expected) in [
+        (vec![], "unknown block UUID"),
+        (
+            vec![format!("- ordinary text\n  id:: {uuid}\n")],
+            "not a query",
+        ),
+        (
+            vec![format!(
+                "- {{{{query (task TODO)}}}}\n  id:: {uuid}\n- duplicate\n  id:: {}\n",
+                uuid.to_ascii_uppercase()
+            )],
+            "ambiguous block UUID",
+        ),
+        (
+            vec![
+                format!("- {{{{query (task TODO)}}}}\n  id:: {uuid}\n"),
+                format!("- duplicate\n  id:: {}\n", uuid.to_ascii_uppercase()),
+            ],
+            "ambiguous block UUID",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pages")).unwrap();
+        for (index, text) in pages.iter().enumerate() {
+            fs::write(root.path().join(format!("pages/{index}.md")), text).unwrap();
+        }
+        let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let error = query_request_by_uuid(&store, uuid, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(!root.path().join("published-queries").exists());
+        store.close();
+    }
+}
+
+#[test]
+fn uuid_query_selector_uses_the_document_parser_and_host_context() {
+    let _integration_guard = crate::integration_lock();
+    let (graph, _, initial) = fixture();
+    initial.close();
+    let uuid = "82400000-0000-4000-8000-000000000003";
+    for (raw, argument, dialect, title) in [
+        ("{{tine-query @block and content = 'a,b'}}", "@block and content = 'a,b'", QueryTextDialect::MacroTql, None),
+        ("{{query (task TODO) {:title \"Tasks\"}}}", "(task TODO) {:title \"Tasks\"}", QueryTextDialect::MacroQuery, None),
+        ("#+BEGIN_QUERY\n{:title \"Review\" :query (task TODO) :remove-block-children? false}\n#+END_QUERY", "(task TODO) {:remove-block-children? false}", QueryTextDialect::MacroQuery, Some("Review")),
+    ] {
+        // Multiline Markdown block continuation, with metadata after the query.
+        let raw = raw.replace('\n', "\n  ");
+        fs::write(graph.join("pages/Host.md"), format!("- {raw}\n  id:: {uuid}\n  query-table:: true\n  query-properties:: [:block]\n")).unwrap();
+        let store = Store::open(&graph, Default::default()).unwrap().0;
+        let request = query_request_by_uuid(&store, uuid, None, false).unwrap();
+        assert_eq!(request.argument, argument);
+        assert_eq!(request.dialect, dialect);
+        assert_eq!(request.current_page.as_deref(), Some("Host"));
+        assert!(request.host_block_id.is_some());
+        assert!(request.properties.contains(&("query-table".into(), "true".into())));
+        assert!(request.properties.contains(&("query-properties".into(), "[:block]".into())));
+        assert!(!request.include_query_text);
+        if let Some(title) = title { assert_eq!(request.name, title); }
+        store.close();
+    }
+}
+
+#[test]
 fn generated_query_home_preserves_legacy_table_columns_and_sort() {
     let _integration_guard = crate::integration_lock();
     let (graph, _output, store) = fixture();
@@ -48,12 +238,14 @@ fn generated_query_home_preserves_legacy_table_columns_and_sort() {
             ("query-sort-desc".into(), "false".into()),
         ],
         current_page: Some("Public".into()),
+        textual_current_page: None,
         name: "Legacy".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: true,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -61,18 +253,22 @@ fn generated_query_home_preserves_legacy_table_columns_and_sort() {
         &fs::read(graph.join("published-queries/legacy/app/snapshot.json")).unwrap(),
     )
     .unwrap();
-    let raw = snapshot["pages"][0]["blocks"][0]["raw"].as_str().unwrap();
+    let core = snapshot_graph(&snapshot);
+    let corpus = core.corpus(None, true);
+    let home = corpus
+        .pages
+        .iter()
+        .find(|page| page.name == "Legacy")
+        .unwrap();
+    let query = &home.document.roots[0];
+    let raw = query.raw();
     for (key, value) in &request.properties {
         assert!(
             raw.contains(&format!("{key}:: {value}")),
             "generated query must retain {key}: {raw}"
         );
     }
-    assert_eq!(
-        snapshot["queries"][0]["properties"],
-        serde_json::json!([["query-table", "true"]])
-    );
-    assert_eq!(snapshot["queries"][0]["parsed"]["legacy_table"], true);
+    assert!(parsed_query(&core, &request.argument, &query.properties()).legacy_table);
     store.close();
 }
 
@@ -85,12 +281,14 @@ fn folder_membership_review_is_read_only_and_ignores_unavailable_snapshots() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Review".into(),
         host_block_id: None,
         folder: Some("saved".into()),
         replace: true,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     assert!(plan_query(&store, &request)
         .unwrap()
@@ -104,6 +302,15 @@ fn folder_membership_review_is_read_only_and_ignores_unavailable_snapshots() {
         .previous_pages
         .is_none());
     fs::write(app.join("snapshot.json"), b"invalid").unwrap();
+    assert!(plan_query(&store, &request)
+        .unwrap()
+        .previous_pages
+        .is_none());
+    fs::write(
+        app.join("snapshot.json"),
+        br#"{"schema":2,"pages":[{"name":"Old","path":"pages/Old.md"}]}"#,
+    )
+    .unwrap();
     assert!(plan_query(&store, &request)
         .unwrap()
         .previous_pages
@@ -151,12 +358,14 @@ fn query_publication_reviews_owner_pages_and_rejects_a_stale_plan() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: Some("Public".into()),
+        textual_current_page: None,
         name: "My TODOs".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     assert_eq!(plan.anchor, "block");
@@ -194,16 +403,21 @@ fn query_publication_reviews_owner_pages_and_rejects_a_stale_plan() {
         &fs::read(graph.join("published-queries/my-todos/app/snapshot.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(snapshot["pages"].as_array().unwrap().len(), 2); // synthetic home + selected owner
-                                                                // PK3 / SHARE-DIALOG §1: without "Include the query text" nothing of the
-                                                                // query is published; the home only lists the exported pages.
-    assert_eq!(snapshot["queries"].as_array().unwrap().len(), 0);
+    let core = snapshot_graph(&snapshot);
+    let corpus = core.corpus(None, true);
+    assert_eq!(corpus.pages.len(), 2);
+    let home = corpus
+        .pages
+        .iter()
+        .find(|page| Some(&page.name) == core.config().default_home.as_ref())
+        .unwrap();
     let text = String::from_utf8(
         fs::read(graph.join("published-queries/my-todos/app/snapshot.json")).unwrap(),
     )
     .unwrap();
     assert!(!text.contains("(task TODO)"), "query text leaked: {text}");
-    assert_eq!(snapshot["pages"][0]["blocks"][0]["raw"], "[[Public]]");
+    assert_eq!(home.document.roots.len(), 1);
+    assert_eq!(home.document.roots[0].raw(), "[[Public]]");
     assert!(
         !fs::read_to_string(graph.join("published-queries/my-todos/pages.html"))
             .unwrap()
@@ -211,24 +425,44 @@ fn query_publication_reviews_owner_pages_and_rejects_a_stale_plan() {
     );
     assert!(!graph.join("publish").exists());
 
-    // Ticked, the home carries the query and its answer as before.
+    // Ticked, the home carries the query the browser core can run.
     let with_text = QueryExportRequest {
         include_query_text: true,
+        include_comments: None,
         replace: true,
         ..request.clone()
     };
     let plan = plan_query(&store, &with_text).unwrap();
-    assert_eq!(
+    assert_ne!(
         plan.fingerprint, fresh.fingerprint,
-        "the disclosure choice is not a re-review"
+        "changing the query-text choice requires a new review"
+    );
+    assert!(
+        publish_query(&store, &with_text, &fresh.fingerprint, &bundle())
+            .unwrap_err()
+            .to_string()
+            .contains("review it again")
     );
     publish_query(&store, &with_text, &plan.fingerprint, &bundle()).unwrap();
     let snapshot: serde_json::Value = serde_json::from_slice(
         &fs::read(graph.join("published-queries/my-todos/app/snapshot.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(snapshot["queries"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["queries"][0]["argument"], "(task TODO)");
+    let core = snapshot_graph(&snapshot);
+    let corpus = core.corpus(None, true);
+    let home = corpus
+        .pages
+        .iter()
+        .find(|page| Some(&page.name) == core.config().default_home.as_ref())
+        .unwrap();
+    assert_eq!(home.document.roots[0].raw(), "{{query (task TODO)}}");
+    assert_eq!(home.document.roots.len(), 1);
+    let result = run_query(
+        &core,
+        &parsed_query(&core, "(task TODO)", &[]),
+        Some(&home.name),
+    );
+    assert_eq!(result.total, 1);
     store.close();
 }
 
@@ -236,23 +470,23 @@ fn query_publication_reviews_owner_pages_and_rejects_a_stale_plan() {
 fn live_publication_is_selection_closed_and_only_uses_a_picked_external_folder() {
     let _integration_guard = crate::integration_lock();
     let (graph, output, store) = fixture();
-    let public = publish_live(&store, &output, "Public site", false, &bundle()).unwrap();
+    let public = publish_live(&store, &output, "Public site", false, true, &bundle()).unwrap();
     assert_eq!(public.pages, 1);
     let snapshot: serde_json::Value =
         serde_json::from_slice(&fs::read(output.join("public-site/app/snapshot.json")).unwrap())
             .unwrap();
-    assert_eq!(snapshot["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot_graph(&snapshot).corpus(None, true).pages.len(), 1);
     assert!(!snapshot.to_string().contains("DOING hidden"));
-    assert!(publish_live(&store, &output, "Public site", false, &bundle()).is_err());
-    assert!(publish_live(&store, &graph, "inside", true, &bundle()).is_err());
+    assert!(publish_live(&store, &output, "Public site", false, true, &bundle()).is_err());
+    assert!(publish_live(&store, &graph, "inside", true, true, &bundle()).is_err());
     assert!(!graph.join("inside").exists());
-    let all = publish_live(&store, &output, "All pages", true, &bundle()).unwrap();
+    let all = publish_live(&store, &output, "All pages", true, true, &bundle()).unwrap();
     assert_eq!(all.pages, 2);
     store.close();
 }
 
 #[test]
-fn live_snapshot_bakes_queries_on_selected_pages_and_closes_their_rows() {
+fn live_snapshot_runs_queries_on_selected_pages_and_closes_their_rows() {
     let _integration_guard = crate::integration_lock();
     let (graph, output, store) = fixture();
     fs::write(
@@ -261,13 +495,20 @@ fn live_snapshot_bakes_queries_on_selected_pages_and_closes_their_rows() {
     )
     .unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
-    publish_live(&store, &output, "Dashboard", false, &bundle()).unwrap();
+    publish_live(&store, &output, "Dashboard", false, true, &bundle()).unwrap();
     let snapshot: serde_json::Value =
         serde_json::from_slice(&fs::read(output.join("dashboard/app/snapshot.json")).unwrap())
             .unwrap();
-    assert_eq!(snapshot["queries"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["queries"][0]["argument"], "(task DOING)");
-    assert_eq!(snapshot["queries"][0]["result"]["total"], 0);
+    let core = snapshot_graph(&snapshot);
+    assert!(core.corpus(None, true).pages[0].document.roots[1]
+        .raw()
+        .contains("{{query (task DOING)}}"));
+    let result = run_query(
+        &core,
+        &parsed_query(&core, "(task DOING)", &[]),
+        Some("Public"),
+    );
+    assert_eq!(result.total, 0);
     assert!(!snapshot.to_string().contains("DOING hidden"));
     store.close();
 }
@@ -289,12 +530,14 @@ fn query_export_nested_queries_do_not_disclose_outside_match_counts() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Nested queries".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let receipt = publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -306,9 +549,21 @@ fn query_export_nested_queries_do_not_disclose_outside_match_counts() {
         "I-4/E1: query exports disclose only selected results; exemplar render_query_with_title"
     );
     assert!(!html.contains("DOING hidden"));
-    tine_graph_features::publish::publish_html(&store).unwrap();
-    let graph_html = fs::read_to_string(graph.join("publish/public.html")).unwrap();
-    assert!(graph_html.contains("1 result on non-public pages omitted."));
+    // The graph's own static site (`tine publish`) renders from the same
+    // build graph, so a page's queries answer from the published pages only:
+    // it reads the same with or without the page it leaves out, and names no
+    // result on it (REG-Q13-PUBLISHED-HTML-PRIVATE-COUNT). Before, its count of
+    // omitted results changed with the private pages.
+    let (site, _) = crate::published_site(&store).unwrap();
+    let with_private = fs::read_to_string(PathBuf::from(site).join("public.html")).unwrap();
+    assert!(!with_private.contains("DOING hidden"), "{with_private}");
+    fs::remove_file(graph.join("pages/Secret.md")).unwrap();
+    let (site, _) = crate::published_site(&store).unwrap();
+    let without_private = fs::read_to_string(PathBuf::from(site).join("public.html")).unwrap();
+    assert_eq!(
+        with_private, without_private,
+        "the published page depends on a page it leaves out"
+    );
     store.close();
 }
 
@@ -322,7 +577,7 @@ fn static_fallback_renders_tql_page_rows_from_the_ir_answerer() {
     )
     .unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
-    publish_live(&store, &output, "Page query", false, &bundle()).unwrap();
+    publish_live(&store, &output, "Page query", false, true, &bundle()).unwrap();
     let html = fs::read_to_string(output.join("page-query/public.html")).unwrap();
     assert!(html.contains("query-count\">1</span>"), "{html}");
     assert!(!html.contains("secret.html"));
@@ -344,12 +599,14 @@ fn selected_static_page_keeps_outside_references_inert() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Selected".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -381,18 +638,20 @@ fn live_export_artifact_cost_is_bounded_per_selected_block() {
         let source = format!("public:: true\n{}", "- TODO selected\n".repeat(count));
         fs::write(graph.join("pages/Public.md"), source).unwrap();
         store.refresh(tine_store::Depth::Stamps).unwrap();
-        publish_live(&store, &output, name, false, &bundle()).unwrap();
+        publish_live(&store, &output, name, false, true, &bundle()).unwrap();
         let request = QueryExportRequest {
             argument: "(task TODO)".into(),
             dialect: QueryTextDialect::MacroQuery,
             properties: vec![],
             current_page: None,
+            textual_current_page: None,
             name: format!("Query {name}"),
             host_block_id: None,
             folder: None,
             replace: false,
             asset_budget_bytes: None,
             include_query_text: false,
+            include_comments: None,
         };
         let plan = plan_query(&store, &request).unwrap();
         let receipt = publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -436,12 +695,14 @@ fn build_real_query_site_for_browser_smoke() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: graph_path.is_none().then(|| "Public".into()),
+        textual_current_page: None,
         name: "Selected tasks".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
-        include_query_text: false,
+        include_query_text: true,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist");
@@ -488,7 +749,7 @@ fn live_publication_survives_multibyte_text_at_every_probed_offset() {
     )
     .unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
-    publish_live(&store, &output, "Multibyte", false, &bundle()).unwrap();
+    publish_live(&store, &output, "Multibyte", false, true, &bundle()).unwrap();
     assert!(output.join("multibyte/app/snapshot.json").is_file());
     store.close();
 }
@@ -501,7 +762,7 @@ fn live_publication_of_a_graph_without_public_pages_exports_nothing() {
     let (graph, output, store) = fixture();
     fs::write(graph.join("pages/Public.md"), "- alpha body\n").unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
-    let receipt = publish_live(&store, &output, "Nothing public", false, &bundle()).unwrap();
+    let receipt = publish_live(&store, &output, "Nothing public", false, true, &bundle()).unwrap();
     assert_eq!(
         receipt.pages, 0,
         "publication is the public-page capability"
@@ -540,12 +801,14 @@ fn query_export_uses_the_graph_leaf_and_reports_missing_assets() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Portable".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let receipt = publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -585,12 +848,14 @@ fn query_export_default_budget_accepts_assets_above_the_old_ceiling() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Video".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let result = publish_query(&store, &request, &plan.fingerprint, &bundle());
@@ -624,12 +889,14 @@ fn query_leaf_assets_survive_a_move_and_budget_refusal_leaves_old_output() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Assets".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let first = publish_query(&store, &request, &plan.fingerprint, &bundle()).unwrap();
@@ -721,12 +988,14 @@ fn query_export_leaves_out_private_pages_and_the_exports_page() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: Some("Public".into()),
+        textual_current_page: None,
         name: "All TODOs".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let plan = plan_query(&store, &request).unwrap();
     let names: Vec<_> = plan.pages.iter().map(|p| p.name.as_str()).collect();
@@ -758,14 +1027,15 @@ fn query_export_leaves_out_private_pages_and_the_exports_page() {
         assert!(!text.contains(leaked), "{leaked} was published");
     }
 
-    // Ticked, the published answer is closed to the exported pages too.
+    // Ticked, the export still shares only the selected public source.
     let ticked = QueryExportRequest {
         include_query_text: true,
+        include_comments: None,
         replace: true,
         ..request.clone()
     };
     let plan = plan_query(&store, &ticked).unwrap();
-    assert_eq!(plan.row_count, 1, "left-out rows are not counted");
+    assert_eq!(plan.row_count, 4, "the review counts source graph results");
     publish_query(&store, &ticked, &plan.fingerprint, &bundle()).unwrap();
     let text =
         fs::read_to_string(graph.join("published-queries/all-todos/app/snapshot.json")).unwrap();
@@ -777,7 +1047,7 @@ fn query_export_leaves_out_private_pages_and_the_exports_page() {
         );
     }
 
-    let site = publish_live(&store, &output, "All public", true, &bundle()).unwrap();
+    let site = publish_live(&store, &output, "All public", true, true, &bundle()).unwrap();
     let snapshot =
         fs::read_to_string(std::path::Path::new(&site.path).join("app/snapshot.json")).unwrap();
     assert!(!snapshot.contains("exports md") && !snapshot.contains("exports org"));
@@ -800,12 +1070,14 @@ fn query_export_refuses_when_every_selected_page_is_left_out() {
         dialect: QueryTextDialect::MacroQuery,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Done".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let error = plan_query(&store, &request).unwrap_err();
     assert!(error.to_string().contains("private"), "{error}");

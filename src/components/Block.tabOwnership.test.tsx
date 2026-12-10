@@ -132,7 +132,7 @@ describe("outline Tab ownership (GH #157)", () => {
   it.each([
     ["hello world", "hello world", false],
     ["hello world", "hello world", true],
-    // An unmapped block click enters raw source (GH #879); direct code clicks
+    // A block-edge click enters raw source in both editors (GH #879); direct code clicks
     // are mapped into payload coordinates in Block.codeCardClick.test.tsx.
     ["```js\nhello world\n```", "```js\nhello world\n```", false],
     ["```js\nhello world\n```", "```js\nhello world\n```", true],
@@ -196,7 +196,11 @@ describe("outline Tab ownership (GH #157)", () => {
     startEditing("current", 0);
     try {
       const editor = activeEditor(root);
-      editor.replaceText("hello world");
+      // A textarea can hold an unreported browser draft; CM owns its text in
+      // state. Preserve the textarea ordering and exercise the same resulting
+      // text/selection through CM's public input transaction.
+      if (editor.kind === "textarea") editor.replaceText("hello world");
+      else editor.input("hello world");
       editor.select(2, 8, "backward");
       keydown(editor, "Tab");
       const next = activeEditor(root);

@@ -11,6 +11,16 @@ updates, and Beta never installs stable releases (both notifier and installer
 validate through `checkedBetaUpdate` in `src/update.ts`); Beta publication is a
 prerelease and never becomes GitHub's `latest` release.
 
+On Linux the `.deb` and `.rpm` name their command, icons, desktop entry
+(`Exec=`, `Icon=`) and man pages after the identity's `linuxBinaryName` (`tine`,
+`tine-beta`), so the two apps' packages share no file and install next to each
+other with no package relation. The AppImage is built in the same step, so its
+internal binary, icon and desktop entry carry the name too (it has no man
+pages); how it is started does not change. `scripts/build-release-bundles.mjs` passes the name to the bundler
+(which renames the built binary to it); every other build keeps
+`target/release/tine`. The release build compares its packages with the latest
+stable release's (`scripts/check-linux-package-paths.mjs`).
+
 The internal switch key remains `experiment`. Its Beta identity is new: the
 former experiment identity never shipped, so there is no migration from it.
 
@@ -34,11 +44,11 @@ remain accepted for the current campaign build and stable tooling.
 `src-tauri/app-identity.json` is the only place either identity is written:
 
 ```json
-{ "ship": "release",
+{ "ship": "experiment",
   "identities": {
     "release": {
       "identifier": "page.tine.Tine", "productName": "Tine",
-      "androidApplicationId": "page.tine.app", "deployName": "tine", "iconDirectory": "icons",
+      "androidApplicationId": "page.tine.app", "deployName": "tine", "linuxBinaryName": "tine", "iconDirectory": "icons",
       "ios": {
         "displayName": "TineOutline", "appStoreAppleId": "6804403687",
         "provisioningProfileSecret": "IOS_MOBILE_PROVISION",
@@ -47,7 +57,7 @@ remain accepted for the current campaign build and stable tooling.
     },
     "experiment": {
       "identifier": "page.tine.TineBeta", "productName": "Tine Beta",
-      "androidApplicationId": "page.tine.beta", "deployName": "tine-og", "iconDirectory": "icons-beta",
+      "androidApplicationId": "page.tine.beta", "deployName": "tine-og", "linuxBinaryName": "tine-beta", "iconDirectory": "icons-beta",
       "ios": {
         "displayName": "Tine Beta", "appStoreAppleId": "6832052325",
         "provisioningProfileSecret": "IOS_BETA_MOBILE_PROVISION",
@@ -74,6 +84,7 @@ To flip it, run `node scripts/set-app-identity.mjs release` (or
 | Release filenames (`scripts/release-layout.mjs`) | derive from `productName`; whitespace becomes `-` for GitHub assets, while `sourceAssets` names Tauri outputs verbatim |
 | Android `applicationId` (`src-tauri/gen/android/app/build.gradle.kts`) | rewritten by the script; the Kotlin `namespace` stays `page.tine.app` |
 | Deploy destination (`scripts/deploy.sh`) | `~/research/<deployName>` |
+| Command and icon names in the Linux `.deb`, `.rpm` and AppImage; man-page names in the `.deb` and `.rpm` | `linuxBinaryName` |
 | Native E2E journeys | `scripts/lib/app-identity.mjs` (`APP_ID`, `IDENTITY`) |
 | Flatpak (`.github/workflows/flatpak.yml`) | `flatpak/` carries the released identity; `scripts/derive-flatpak-identity.mjs` derives the app id, `Name=`, metainfo `<id>`/`<name>`/`<releases>` and every install path for the identity the tree ships (the Beta bundle is `page.tine.TineBeta`, so it installs beside a stable Tine Flatpak with its own `~/.var/app/<id>/` data). The workflow's `identity` input must equal `ship`; a mismatch is refused |
 
@@ -94,9 +105,8 @@ all consume the same layout. Beta updates remain restricted to the `beta` releas
 
 The Beta Flatpak bundle is published with the other Beta assets as
 `Tine-Beta_<version>_x86_64.flatpak` (`flatpak-x64` lane in
-`scripts/release-layout.mjs`; `release.yml` calls `flatpak.yml` with the
-shipped identity: `experiment` for a Beta, `release` once the stable flip is
-made on `release/X.Y`). It is a manual download: updates mean installing the
+`scripts/release-layout.mjs`; `release.yml` calls `flatpak.yml` with
+`identity: experiment`). It is a manual download: updates mean installing the
 next bundle, and `latest.json` never references it.
 
 A few identity-bearing places need no file of their own:
@@ -176,7 +186,7 @@ as follows:
 
 - `logseq/.tine-trash/` and `assets/.tine-restore-recovery/` are shared.
   og writes and reads the same layouts.
-- `.tine-sync/` (ex-Managed Storage, ADR 0066) is read by neither build and
+- `.tine-sync/` (left by Managed Storage, which no longer exists) is read by neither build and
   left alone.
 - The write-probe sentinels (`.tine-capability-*`, `.tine-write-probe-*`) are
   transient.
@@ -207,6 +217,9 @@ staging dir, fsyncs it, and renames it into place.
     recovery, not a refusal.
   - An experiment dir that only ever showed Welcome is renamed to
     `<id>.pre-seed.N`, not deleted.
+  - An experiment dir whose `tine-settings.json` exists but cannot be read or
+    decoded (an external edit, a link to an absent target) is left alone: the
+    seed does not run.
 - Config and external browser stores publish independently. If startup stops after
   config publication, the next launch retries any missing external browser store
   without replacing existing experiment browser state. Windows uses the native
@@ -216,11 +229,10 @@ staging dir, fsyncs it, and renames it into place.
 - In a release build it is a no-op (`APP_IDENTIFIER == RELEASE_IDENTIFIER`).
 - Only on desktop. Mobile app data is private to each application id.
 
-**Delete it when the switch ships `release`** (done in 0.7.0, 0.8.0 and
-0.9.0). Remove the file, its `_tests.rs`, the `mod` line and the one call in
+**Delete it when the switch ships `release`** (done in 0.7.0 and again in
+0.8.0). Remove the file, its `_tests.rs`, the `mod` line and the one call in
 `lib::run()`, and its rows in the portable host-path allowlist
-(`src-tauri/src/portable.rs`), the write-site ledger
-(`crates/tine-store/tests/write_sites.toml`) and the regression row's test list; point the
+(`src-tauri/src/portable.rs`) and the regression row's test list; point the
 updater endpoint at the stable address. `src/appIdentity.guard.test.ts` fails
 until you do.
 

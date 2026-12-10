@@ -15,20 +15,45 @@ fs.writeFileSync(path.join(TMP, "pages", "Visible.md"), [
   "- Safe block [unsafe](javascript:globalThis.__tinePwned=1)",
   "  id:: quote\" space#/%",
   "- {{video javascript:globalThis.__tinePwned=2}}",
+  // A published page that embeds the twin name must not carry either
+  // excluded file's text into the site through rendering.
+  "- {{embed [[Twin]]}}",
   "",
 ].join("\n"));
 fs.writeFileSync(path.join(TMP, "pages", "Twin.md"), "public:: true\n- public twin\n");
 fs.writeFileSync(path.join(TMP, "journals", "Twin.md"), "- PRIVATE TWIN SENTINEL\n");
 
-const built = spawnSync("cargo", ["run", "-q", "-p", "tine-store", "--example", "publish_security_fixture", "--", TMP], {
+// The site lands outside the graph, as `tine publish` writes it.
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "tine-publish-security-out-"));
+const built = spawnSync("cargo", ["run", "-q", "-p", "tine-store", "--example", "publish_security_fixture", "--", TMP, OUT], {
   cwd: ROOT,
   encoding: "utf8",
   env: process.env,
 });
 if (built.status !== 0) throw new Error(`fixture export failed:\n${built.stderr}`);
 const lines = built.stdout.trim().split(/\r?\n/);
-if (lines[0] !== "1") throw new Error(`ambiguous public/private twin crossed capability boundary: ${built.stdout}`);
+// Both files claim the name "Twin". The conceptual model opens the journals
+// file (CM-ORDER, D-20261110-CM: "a journal wins over an ordinary page"), and a
+// losing twin contributes nothing until merged (CM-TWINS, D-20261106-R13). So
+// "Twin" is the private journal: it is not published, and the public twin's
+// `public:: true` publishes nothing either. Only Visible is published, and no
+// generated file carries either twin's text (the private one above all).
+if (lines[0] !== "1") throw new Error(`unexpected published page count: ${built.stdout}`);
 const output = lines.at(-1);
+for (const file of fs.readdirSync(output)) {
+  const full = path.join(output, file);
+  if (!fs.statSync(full).isFile()) continue;
+  const text = fs.readFileSync(full, "utf8");
+  if (text.includes("PRIVATE TWIN SENTINEL")) {
+    throw new Error(`private twin content crossed the capability boundary in ${file}`);
+  }
+  if (text.includes("public twin")) {
+    throw new Error(`the losing twin contributed to the site in ${file}`);
+  }
+}
+if (fs.existsSync(path.join(output, "twin.html"))) {
+  throw new Error("the name the private journal opens was published");
+}
 const htmlPath = path.join(output, "visible.html");
 const html = fs.readFileSync(htmlPath, "utf8");
 const search = fs.readFileSync(path.join(output, "search-index.js"), "utf8");
@@ -63,4 +88,5 @@ try {
 } finally {
   await browser.close();
   fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(OUT, { recursive: true, force: true });
 }

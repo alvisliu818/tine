@@ -84,22 +84,9 @@ impl JournalDate {
         }
     }
 
-    /// Today's date in the device's local civil calendar.  Journal membership,
-    /// relative queries, and their date-keyed caches must all agree on this
-    /// boundary; UTC epoch days split those user-facing meanings near midnight.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn today() -> JournalDate {
-        use chrono::{Datelike, Local};
-        let now = Local::now();
-        JournalDate {
-            year: now.year(),
-            month: now.month(),
-            day: now.day(),
-        }
-    }
-
     /// The device's current UTC offset (minutes east of UTC) and the instant it
-    /// was sampled, read through the same time-zone source as [`Self::today`].
+    /// was sampled, read through the same time-zone source as `JournalDate::today`
+    /// (`crate::clock`).
     /// The frontend corrects its own wall clock by this (GH #607): a WebView's
     /// bundled ICU can carry older zone rules than the OS, and the two sides then
     /// disagree about the calendar day near midnight.
@@ -122,27 +109,6 @@ impl JournalDate {
     pub fn file_stem(&self) -> String {
         format!("{:04}_{:02}_{:02}", self.year, self.month, self.day)
     }
-}
-
-/// UTC backup directory stamp in `YYYY-MM-DD_HH-MM-SS` form.
-pub fn utc_backup_stamp() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let date = JournalDate::from_days(days);
-    format!(
-        "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
-        date.year,
-        date.month,
-        date.day,
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
 }
 
 fn is_leap(y: i32) -> bool {
@@ -349,6 +315,12 @@ impl Format {
         out
     }
 
+    pub fn parse(&self, s: &str) -> Option<JournalDate> {
+        let mut cs = Vec::with_capacity(s.len());
+        cs.extend(s.chars());
+        self.parse_chars(&cs)
+    }
+
     /// [`Self::format`] of `d` with each numeric field at every width
     /// [`Self::parse`] reads (a field of up to `max` digits, zero-padded
     /// from none to `max`): `2026-11-1` beside `2026-11-01`. Names, ordinal
@@ -404,9 +376,9 @@ impl Format {
         out
     }
 
-    pub fn parse(&self, s: &str) -> Option<JournalDate> {
-        let mut cs = Vec::with_capacity(s.len());
-        cs.extend(s.chars());
+    /// [`Self::parse`] over already-decoded characters, so a caller trying
+    /// several formats decodes the name once.
+    fn parse_chars(&self, cs: &[char]) -> Option<JournalDate> {
         let mut i = 0usize;
         let (mut year, mut month, mut day) = (None, None, None);
         for t in &self.toks {
@@ -419,23 +391,23 @@ impl Format {
                         i += 1;
                     }
                 }
-                Tok::Year(4) => year = Some(take_digits(&cs, &mut i, 4)? as i32),
-                Tok::Year(2) => year = Some(2000 + take_digits(&cs, &mut i, 2)? as i32),
-                Tok::Year(_) => year = Some(take_digits(&cs, &mut i, 4)? as i32),
-                Tok::MonthNum(_) => month = Some(take_digits(&cs, &mut i, 2)? as u32),
+                Tok::Year(4) => year = Some(take_digits(cs, &mut i, 4)? as i32),
+                Tok::Year(2) => year = Some(2000 + take_digits(cs, &mut i, 2)? as i32),
+                Tok::Year(_) => year = Some(take_digits(cs, &mut i, 4)? as i32),
+                Tok::MonthNum(_) => month = Some(take_digits(cs, &mut i, 2)? as u32),
                 Tok::MonthName(_) => {
-                    let (idx, len) = match_name(&cs, i, &[&MONTHS_FULL[..], &MONTHS[..]])?;
+                    let (idx, len) = match_name(cs, i, &[&MONTHS_FULL[..], &MONTHS[..]])?;
                     month = Some(idx as u32 + 1);
                     i += len;
                 }
-                Tok::DayNum(_) => day = Some(take_digits(&cs, &mut i, 2)? as u32),
+                Tok::DayNum(_) => day = Some(take_digits(cs, &mut i, 2)? as u32),
                 Tok::DayOrd => {
-                    day = Some(take_digits(&cs, &mut i, 2)? as u32);
-                    take_ordinal_suffix(&cs, &mut i)?;
+                    day = Some(take_digits(cs, &mut i, 2)? as u32);
+                    take_ordinal_suffix(cs, &mut i)?;
                 }
                 Tok::Weekday(_) => {
                     let (_, len) = match_name(
-                        &cs,
+                        cs,
                         i,
                         &[
                             &WEEKDAYS_FULL[..],
@@ -635,7 +607,12 @@ impl JournalFormat {
             .filter(|s| !s.is_empty())
             .unwrap_or(DEFAULT_TITLE_FORMAT)
             .to_string();
-        // OG-style "just works": try the user's formats first, then safe defaults.
+        // THE list of date forms a name may be spelled in (D-20261102-JDL:
+        // Martin chose the native list). Deliberate OG deviation: OG
+        // `page-name->map` tries title formats only; Tine also reads the
+        // configured FILE-NAME format, so `[[22-10-2026]]` under
+        // `dd-MM-yyyy` is that day's journal everywhere (link, Linked
+        // References, queries, Upcoming, the frontend via wasm).
         let mut pats: Vec<String> = Vec::new();
         for p in [
             file_pat.as_str(),
@@ -667,7 +644,11 @@ impl JournalFormat {
     /// and `yyyy_MM_dd` in that order. `None` means no format matched.
     pub fn parse(&self, s: &str) -> Option<JournalDate> {
         let s = s.trim();
-        self.parse_list.iter().find_map(|f| f.parse(s))
+        // One pre-sized buffer for every format tried (I-25,
+        // tests/og_p10_journal_date_cost.rs).
+        let mut cs = Vec::with_capacity(s.len());
+        cs.extend(s.chars());
+        self.parse_list.iter().find_map(|f| f.parse_chars(&cs))
     }
 
     /// Every rendering of `d` in the parse list, deduplicated: the spellings
@@ -682,6 +663,18 @@ impl JournalFormat {
             }
         }
         out
+    }
+
+    /// A spelling that names `d` itself: the first of [`Self::spellings`]
+    /// that [`Self::parse`] reads back as `d`. A title format without a year
+    /// (`MM-dd`) renders a label that names no day (CM SPEC §2.1, the
+    /// approved label limitation), so a lookup of a known day goes by this
+    /// spelling, never by its title. The title only when no spelling reads
+    /// back (a format that misreads every fallback). O(parse list).
+    pub fn identifying_spelling(&self, d: JournalDate) -> String {
+        (self.spellings(d).into_iter())
+            .find(|s| self.parse(s) == Some(d))
+            .unwrap_or_else(|| self.title(d))
     }
 
     /// The names [`Self::parse`] reads as `d` that differ from
@@ -711,6 +704,30 @@ impl JournalFormat {
         out
     }
 
+    /// A cheap necessary condition for `self.parse(name) == Some(day)`: every
+    /// accepted spelling reads the day of month and the year as contiguous
+    /// ASCII digit runs (`Format::parse`: `d`/`dd`/`do` and `yy`/`yyyy`), so
+    /// the name contains `day.day` and `day.year % 100` in decimal (a padded
+    /// run contains the unpadded digits). Lets a scan for one day's spellings
+    /// skip most names unparsed; never a replacement for [`Self::parse`].
+    pub fn may_spell_day(name: &str, day: JournalDate) -> bool {
+        Self::day_spelling_prefilter(day)(name)
+    }
+
+    /// [`Self::may_spell_day`] for one `day` over many names: the digit
+    /// needles are rendered once.
+    pub fn day_spelling_prefilter(day: JournalDate) -> impl Fn(&str) -> bool {
+        let (dom, year) = (day.day.to_string(), day.year.rem_euclid(100).to_string());
+        move |name| name.contains(dom.as_str()) && name.contains(year.as_str())
+    }
+
+    /// The kind of a link target no file, alias or reference claims: a
+    /// journal iff the name is a date in this format. The one rule; the
+    /// store's `link_target` and the frontend (through wasm) both call it.
+    pub fn absent_link_is_journal(&self, name: &str) -> bool {
+        self.parse(name).is_some()
+    }
+
     /// Display title for a date, in the user's `:journal/page-title-format`.
     pub fn title(&self, d: JournalDate) -> String {
         self.title.format(d)
@@ -731,7 +748,15 @@ impl JournalFormat {
             || self
                 .file
                 .parse(stem)
-                .is_some_and(|d| self.file.format(d) == stem)
+                .is_some_and(|d| self.writes_stem(d, stem))
+    }
+
+    /// Whether `stem` is exactly the file name this format writes for `day`:
+    /// the one answer to "is this the day's preferred file" (claimant ranking).
+    /// [`Self::is_canonical_stem`] builds on it and also admits the ISO and
+    /// underscore stems, which are never strays but not the written name.
+    pub fn writes_stem(&self, day: JournalDate, stem: &str) -> bool {
+        self.file.format(day) == stem
     }
 
     /// Configured page-title format string, including unsupported literals.
@@ -747,67 +772,6 @@ impl JournalFormat {
 #[cfg(test)]
 mod fmt_tests {
     use super::*;
-
-    /// GH #863 D3: the stems a day's file may carry include every numeric
-    /// width the parser accepts (default settings read `2026-11-1` as
-    /// November 1), each parses back to that day, and the list is bounded.
-    #[test]
-    fn accepted_stems_cover_the_parsers_numeric_widths() {
-        let fmt = JournalFormat::default();
-        let day = d(2026, 11, 1);
-        let stems = fmt.accepted_stems(day);
-        for expected in [
-            "2026_11_01",
-            "2026_11_1",
-            "2026-11-01",
-            "2026-11-1",
-            "Nov 1st, 2026",
-            "Nov 01st, 2026",
-        ] {
-            assert!(
-                stems.iter().any(|s| s == expected),
-                "{expected} in {stems:?}"
-            );
-        }
-        assert_eq!(stems[..3], fmt.spellings(day)[..], "spellings first");
-        let mut unique = stems.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), stems.len(), "deduplicated: {stems:?}");
-        for stem in &stems {
-            assert_eq!(fmt.parse(stem), Some(day), "{stem}");
-        }
-        assert_eq!(stems.len(), 6, "{stems:?}");
-        // Bounded: one-digit month and day double each numeric pattern.
-        assert_eq!(fmt.accepted_stems(d(2026, 1, 1)).len(), 10);
-        assert_eq!(fmt.accepted_stems(d(2026, 11, 22)).len(), 3);
-        // A two-digit year reads 2000 + digits: no other century is listed.
-        let short = JournalFormat::new(Some("d.M.yy"), Some("d.M.yy"));
-        let stems = short.accepted_stems(d(2005, 1, 5));
-        assert!(stems.iter().any(|s| s == "5.1.5"), "{stems:?}");
-        assert!(stems.iter().any(|s| s == "05.01.05"), "{stems:?}");
-        assert!(short
-            .accepted_stems(d(1999, 1, 5))
-            .iter()
-            .all(|s| !s.contains(".99")));
-    }
-
-    #[test]
-    fn accepted_stems_stay_bounded_when_a_format_repeats_numeric_fields() {
-        // Merge review r2 (GH #863): "yyyy-MM-dd" + " M" x 14 made 65,546 stems
-        // for January 1 and ~196k stats under the writer, growing exponentially.
-        let repeated = format!("yyyy-MM-dd{}", " M".repeat(14));
-        let fmt = JournalFormat::new(Some(&repeated), Some("MMM do, yyyy"));
-        let day = d(2026, 1, 1);
-        let stems = fmt.accepted_stems(day);
-        let bound = fmt.spellings(day).len() + 2 * 16; // two patterns, WIDTH_RENDERINGS_MAX each
-        assert!(stems.len() <= bound, "{} stems", stems.len());
-        // The pattern's ordinary spelling is still tried.
-        assert!(
-            stems.iter().any(|s| s.starts_with("2026-01-01 1 1")),
-            "{stems:?}"
-        );
-    }
 
     #[test]
     fn configured_file_stem_is_its_days_canonical_file() {
@@ -1100,5 +1064,115 @@ mod fmt_tests {
                 "{name}"
             );
         }
+    }
+
+    /// D-20261102-JDL: the one date list includes the configured file-name
+    /// format; every spelling it renders for a day parses back to that day,
+    /// and the unknown-name link rule is that same parse.
+    #[test]
+    fn spellings_parse_back_and_the_file_name_format_counts() {
+        let fmt = JournalFormat::new(Some("dd-MM-yyyy"), Some("EEEE, dd.MM.yyyy"));
+        let day = d(2026, 10, 22);
+        let spellings = fmt.spellings(day);
+        for expected in ["22-10-2026", "Oct 22nd, 2026", "2026-10-22", "2026_10_22"] {
+            assert!(
+                spellings.iter().any(|s| s == expected),
+                "{expected} in {spellings:?}"
+            );
+        }
+        let mut unique = spellings.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), spellings.len(), "deduplicated: {spellings:?}");
+        for spelling in &spellings {
+            assert_eq!(fmt.parse(spelling), Some(day), "{spelling}");
+            assert!(fmt.absent_link_is_journal(spelling), "{spelling}");
+        }
+        assert!(!fmt.absent_link_is_journal("Launch"));
+        // The prefilter never rejects a spelling the parser accepts, padded,
+        // lenient or two-digit-year alike.
+        let lenient = JournalFormat::new(Some("d.M.yy"), None);
+        for (format, spelling, day) in [
+            (&fmt, "October 22nd, 2026", d(2026, 10, 22)),
+            (&fmt, "2026-10-22", d(2026, 10, 22)),
+            (&lenient, "5.1.5", d(2005, 1, 5)),
+            (&lenient, "05.01.05", d(2005, 1, 5)),
+            (&fmt, "2010-10-10", d(2010, 10, 10)),
+            (&lenient, "1.1.0", d(2000, 1, 1)),
+        ] {
+            assert_eq!(format.parse(spelling), Some(day), "{spelling}");
+            assert!(JournalFormat::may_spell_day(spelling, day), "{spelling}");
+        }
+        assert!(!JournalFormat::may_spell_day("Oct 23rd, 2026", day));
+        assert!(!JournalFormat::may_spell_day("Project 22", day));
+        assert!(!fmt.absent_link_is_journal("22-10"));
+        // The writer's name is the configured one only; the ISO stem is
+        // canonical (never a stray) but not the written name.
+        assert!(fmt.writes_stem(day, "22-10-2026"));
+        assert!(!fmt.writes_stem(day, "2026_10_22"));
+        assert!(fmt.is_canonical_stem("2026_10_22"));
+        assert!(fmt.is_canonical_stem("22-10-2026"));
+        assert!(!fmt.is_canonical_stem("22-10-2026 copy"));
+    }
+
+    /// GH #863 D3: the stems a day's file may carry include every numeric
+    /// width the parser accepts (default settings read `2026-11-1` as
+    /// November 1), each parses back to that day, and the list is bounded.
+    #[test]
+    fn accepted_stems_cover_the_parsers_numeric_widths() {
+        let fmt = JournalFormat::default();
+        let day = d(2026, 11, 1);
+        let stems = fmt.accepted_stems(day);
+        for expected in [
+            "2026_11_01",
+            "2026_11_1",
+            "2026-11-01",
+            "2026-11-1",
+            "Nov 1st, 2026",
+            "Nov 01st, 2026",
+        ] {
+            assert!(
+                stems.iter().any(|s| s == expected),
+                "{expected} in {stems:?}"
+            );
+        }
+        assert_eq!(stems[..3], fmt.spellings(day)[..], "spellings first");
+        let mut unique = stems.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), stems.len(), "deduplicated: {stems:?}");
+        for stem in &stems {
+            assert_eq!(fmt.parse(stem), Some(day), "{stem}");
+        }
+        assert_eq!(stems.len(), 6, "{stems:?}");
+        // Bounded: one-digit month and day double each numeric pattern.
+        assert_eq!(fmt.accepted_stems(d(2026, 1, 1)).len(), 10);
+        assert_eq!(fmt.accepted_stems(d(2026, 11, 22)).len(), 3);
+        // A two-digit year reads 2000 + digits: no other century is listed.
+        let short = JournalFormat::new(Some("d.M.yy"), Some("d.M.yy"));
+        let stems = short.accepted_stems(d(2005, 1, 5));
+        assert!(stems.iter().any(|s| s == "5.1.5"), "{stems:?}");
+        assert!(stems.iter().any(|s| s == "05.01.05"), "{stems:?}");
+        assert!(short
+            .accepted_stems(d(1999, 1, 5))
+            .iter()
+            .all(|s| !s.contains(".99")));
+    }
+
+    #[test]
+    fn accepted_stems_stay_bounded_when_a_format_repeats_numeric_fields() {
+        // Merge review r2 (GH #863): "yyyy-MM-dd" + " M" x 14 made 65,546 stems
+        // for January 1 and ~196k stats under the writer, growing exponentially.
+        let repeated = format!("yyyy-MM-dd{}", " M".repeat(14));
+        let fmt = JournalFormat::new(Some(&repeated), Some("MMM do, yyyy"));
+        let day = d(2026, 1, 1);
+        let stems = fmt.accepted_stems(day);
+        let bound = fmt.spellings(day).len() + 2 * 16; // two patterns, WIDTH_RENDERINGS_MAX each
+        assert!(stems.len() <= bound, "{} stems", stems.len());
+        // The pattern's ordinary spelling is still tried.
+        assert!(
+            stems.iter().any(|s| s.starts_with("2026-01-01 1 1")),
+            "{stems:?}"
+        );
     }
 }

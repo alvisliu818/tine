@@ -19,12 +19,15 @@ import { createPage } from "../document";
 import { pushToast } from "../toasts";
 import { t } from "../i18n";
 import { QueryMacro } from "./Macro";
-import { BeginQuery, inspectBeginQuery } from "./BeginQuery";
+import { BeginQuery } from "./BeginQuery";
+import { inspectBeginQuery } from "../render/beginQuery";
 import { detectMacro } from "./Rendered";
 import { ResourceFailure } from "./ResourceFailure";
 import { DEFAULT_JOURNAL_SECTIONS_PAGE, locateSectionsPages, sectionItems, seedSectionsPage, type SectionItem } from "../journalSections";
 import type { Format } from "../types";
 import { soleBlockMacro } from "../render/parse";
+import { createGraphResource } from "../graphResource";
+import { QueryLocationContext, queryBlockLocation } from "../render/queryLocation";
 
 const classify = (raw: string, format: Format): SectionItem["kind"] | null => {
   const macro = soleBlockMacro(raw, format);
@@ -43,7 +46,7 @@ function reuseUnchanged(previous: Sections | undefined, next: Sections): Section
   if (!previous || !next) return next;
   const pool = [...previous.items];
   const items = next.items.map(item => {
-    const at = pool.findIndex(old => old.kind === item.kind && old.raw === item.raw && old.format === item.format);
+    const at = pool.findIndex(old => old.id === item.id && old.kind === item.kind && old.raw === item.raw && old.format === item.format);
     return at < 0 ? item : pool.splice(at, 1)[0];
   });
   const same = previous.page === next.page && items.length === previous.items.length
@@ -107,7 +110,7 @@ export async function customizeTodaySections(): Promise<void> {
 
 export function TodaySections(props: { today: string; upcoming?: JSX.Element }): JSX.Element {
   const [pages, { refetch: refetchPages }] = createResource(() => changedAny(markerChangeKeys(JOURNAL_SECTIONS_MARKER)), locateSectionsPages);
-  const [sections, { refetch }] = createResource(() => {
+  const [sections, { refetch }] = createGraphResource(() => {
     const names = readOr(pages, undefined, "sections pages");
     return names && { names, revision: names.map(name => changed(pageChangeKey(name))).join("\0") };
   }, async (source, info): Promise<Sections> => reuseUnchanged(info.value as Sections | undefined, await readSections(source.names)));
@@ -141,11 +144,11 @@ export function TodaySections(props: { today: string; upcoming?: JSX.Element }):
               </div>
             </Show>
             <For each={found().items}>
-              {(item) => <div class="default-journal-query">
+              {(item) => <div class="default-journal-query"><QueryLocationContext.Provider value={queryBlockLocation(item.id)}>
                 <Switch>
                   <Match when={item.kind === "upcoming"}>{props.upcoming}</Match>
                   <Match when={item.kind === "query" && detectMacro(item.raw, item.format)}>
-                    {(macro) => <QueryMacro body={macro().inner} currentPage={props.today} hideWhenEmpty
+                    {(macro) => <QueryMacro body={macro().inner} currentPage={props.today} hideWhenEmpty sourceOffset={macro().sourceExtent?.start}
                       // View edits happen on the sections page; result blocks remain live.
                       hostRaw={{ raw: item.raw, format: item.format }} />}
                   </Match>
@@ -153,7 +156,7 @@ export function TodaySections(props: { today: string; upcoming?: JSX.Element }):
                     {(match) => <BeginQuery match={match()} currentPage={props.today} hideWhenEmpty />}
                   </Match>
                 </Switch>
-              </div>}
+              </QueryLocationContext.Provider></div>}
             </For>
           </div>
         )}

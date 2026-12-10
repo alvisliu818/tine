@@ -5,21 +5,21 @@ import { Rich } from "../i18n/Rich";
 export { youtubePlayerForTarget } from "../youtubePlayer";
 export { ClozeMacro, TweetMacro, VideoMacro, YoutubeTimestamp, ZoteroMacro, youtubeTimestampMacroFor } from "./MediaMacros";
 import { TableWrap } from "./TableWrap";
-import { For, Show, Switch, Match, createComputed, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, useContext, type JSX } from "solid-js";
+import { For, Show, Switch, Match, createComputed, createEffect, createMemo, createSignal, createUniqueId, onCleanup, useContext, type JSX } from "solid-js";
 import { reservedGroupHeight } from "../reservedGroupHeight";
 import { preserveAboveViewport } from "../scrollContainer";
 import { SurfaceContext } from "./Block";
 import { backend } from "../backend";
-import { isPublishedExport } from "../publishedBackend";
-import { openPageTarget, openPageAtBlock, openPageTargetInNewTab, openInNewTab } from "../router";
-import { openPageInSidebar, openBlockInSidebar, openQueryExport, switcherOpen } from "../ui";
+import { isPublishedExport, isQuickShareViewer } from "../publishedBackend";
+import { openPageTarget, openPageTargetInNewTab, openInNewTab } from "../router";
+import { openPageInSidebar, openQueryExport, switcherOpen } from "../ui";
 import { openShareDialog } from "../shareState";
 import { graphEpoch, graphMeta } from "../graphSession";
 import { createQuerySubscription } from "../querySubscription";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
 import { createMembershipResource, groupsContainEdit } from "../resultMembership";
 import { bindingOwner, advanceRevision, graphOwner, latestOwner, readOwned, revisionOwner, writeOwned, type Owned } from "../owned";
-import { blockProperty, blockWritable, formatForBlock, formatForPage, graphRewriteFrozen, setBlockProperty, setRaw, undo, undoTopTag, withUndoUnit, node as docNode } from "../document";
+import { blockProperty, blockWritable, formatForBlock, graphRewriteFrozen, setBlockProperty, setRaw, sourceFormatForPage, undo, undoTopTag, withUndoUnit, node as docNode } from "../document";
 import { createQueryFold } from "./macroFold";
 export { EmbedMacro } from "./EmbedMacro";
 import { QueryGroups } from "./QueryGroup";
@@ -31,6 +31,7 @@ import { QueryBuilder, createQueryRegistryAccess, type BuilderSession } from "./
 import { CrossingNotice } from "./CrossingNotice";
 import { SearchResultRow } from "./SearchResultRow";
 import { editEdnTitle, readEdnOptions } from "../editor/edn";
+import { queryListOptions } from "../editor/queryListOptions";
 import { columnKey, compareCells, defaultHostColumns, hostColumns, hostSort, type TableSort } from "./legacyQueryTable";
 import { queryMacroExtent, queryMacroExtents, type MacroExtent } from "../editor/queryMacro";
 import { QUERY_MACRO_NAMES } from "../editor/queryMacroName";
@@ -59,7 +60,10 @@ import { QueryOgHint, QueryPageRows, QueryResultsRegion, QueryStatisticsSummary,
 import type { Format, QueryHit, QueryPublicationRequest, RefGroup } from "../types";
 import { sharedQueryResult } from "../queryResultCache";
 import { bothFamilies } from "../queryTwin";
-import { declaresCurrentPageInput, queryCurrentPage } from "../queryCurrentPage";
+import { queryCurrentPage } from "../queryCurrentPage";
+import { QueryLocationContext, queryBlockLocation } from "../render/queryLocation";
+import { queryScaffoldIds } from "../document/queryScaffold";
+import { PublishedQueryLimitError } from "../publishedGraphRpc";
 import { savedDslToFriendlySearch } from "../editor/searchQuery";
 import { displayPropertyPatch, isLegacyBareColumnList, mergeQueryAggregateValue } from "../editor/queryViewProperties";
 import { formulasOf } from "../sheet/formulaFields";
@@ -78,8 +82,9 @@ import {
 export { boundedFeature, withoutHostBlock, PAGES_AND_BLOCKS, RESULT_KINDS_PROPERTY };
 import { QueryLegacyTable } from "./QueryLegacyTable";
 import { QueryMacroActions } from "./QueryMacroActions";
-import { QueryResultTask } from "./QueryResultTask";
-import { resultTicket, resultsEpoch, resultsTicketCurrent } from "../queryResultsEpoch";
+import { QueryResultTask, openQueryResult } from "./QueryResultTask";
+import { resultTicket, resultsTicketCurrent } from "../queryResultsEpoch";
+import { createGraphResource } from "../graphResource";
 
 // Collapsed state for query results, keyed by graph + rendered query identity.
 // A raw query-string key made unrelated dashboards across pages/graphs collide.
@@ -106,8 +111,8 @@ function saveCollapsed(key: string, v: boolean) {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const sameJson = <T,>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
-const CURRENT_PAGE_RE = /<%\s*current page\s*%>/i;
 const BLOCK_CHANGED = msg("macro-block-changed");
+const TITLE_NEEDS_TEXT = msg("macro-query-title-edit-text");
 
 // Device-local dismissal keyed by graph (D-11): one read per graph binding,
 // shared by every crossing in this window (I-12/I-13).
@@ -150,7 +155,7 @@ interface ReadingRequest {
   argument: string;
   name: string;
   properties: [string, string][];
-  epoch: number;
+  location?: string;
 }
 interface Reading {
   request: ReadingRequest;
@@ -160,10 +165,12 @@ interface Reading {
  *  request (I-20). */
 function createQueryReading(request: () => ReadingRequest | undefined) {
   const owners = {};
-  const [resource] = createResource(request, async (req): Promise<Reading | undefined> => {
+  const [resource] = createGraphResource(request, async (req): Promise<Reading | undefined> => {
     const landed = await readOwned(
       latestOwner(owners, "parse", graphOwner()),
-      backend().parseQuery(req.argument, macroTextDialect(req.name), req.properties),
+      req.location === undefined
+        ? backend().parseQuery(req.argument, macroTextDialect(req.name), req.properties)
+        : backend().parseQuery(req.argument, macroTextDialect(req.name), req.properties, req.location),
     );
     return landed.kind === "current" ? { request: req, reading: landed.value } : undefined;
   });
@@ -184,9 +191,14 @@ export function QueryMacro(props: {
   /** The parsed node's exact raw extent. Every write must still target these bytes. */
   sourceExtent?: MacroExtent;
   sourceRaw?: string;
+  /** Parser offset when this query is rendered without a raw macro extent. */
+  sourceOffset?: number;
   title?: string;
   /** Owner page context for read-only surfaces such as BEGIN_QUERY. */
   currentPage?: string;
+  /** The outline block Find counts this query under when `blockId` is withheld
+   *  (BEGIN_QUERY offers no host editing controls); defaults to `blockId`. */
+  findHost?: string;
   /** For advanced sources, hide rows if the report has ignored clauses. (The
    *  engine now refuses a query with any unlowerable clause, so `ignored` is
    *  empty whenever `supported`; kept as a belt-and-braces display guard.) Pair
@@ -212,6 +224,15 @@ export function QueryMacro(props: {
 function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element {
   const linkDepth = useContext(LinkDepthContext);
   if (linkDepth > MAX_DEPTH_OF_LINKS) return <LinkDepthWarning />;
+  const sourceLocation = useContext(QueryLocationContext);
+  const location = () => {
+    if (!isQuickShareViewer()) return undefined;
+    const host = props.blockId ?? props.findHost;
+    const offset = props.sourceExtent?.start ?? props.sourceOffset ?? "begin";
+    if (sourceLocation !== undefined) return `${sourceLocation}/${offset}`;
+    return host ? `${queryBlockLocation(host)}/${offset}`
+      : JSON.stringify(["detached", props.currentPage, props.title, props.body]);
+  };
 
   // The macro name this query was AUTHORED under (§7.9): `query` or `tine-query`.
   const macroBody = createMemo(() => queryMacroExtent(`{{${props.body.trim()}}}`));
@@ -240,11 +261,12 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   const hostProperties = createMemo<[string, string][]>(
     () => hostAllProperties().filter(([key]) => {
       const lower = key.toLowerCase();
+      if (lower === "tine.breadcrumbs") return false; // Presentation-only: toggling needs no engine read.
       return lower.startsWith("tine.") || lower === "query-table";
     }),
     [], { equals: sameJson });
   const parseRequest = createMemo<ReadingRequest | undefined>(
-    () => sourceError() ? undefined : ({ argument: arg(), name: macroName(), properties: hostProperties(), epoch: graphEpoch() }),
+    () => sourceError() ? undefined : ({ argument: arg(), name: macroName(), properties: hostProperties(), location: location() }),
     undefined,
     { equals: sameJson },
   );
@@ -258,6 +280,17 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   const optionValues = createMemo(() => readEdnOptions(opts()));
   const titleOption = (): string | undefined => optionValues()?.title ?? undefined;
   const isAdvanced = () => source()?.kind === "advanced";
+  // Advanced queries keep OG's independent page headings; the approved simple
+  // query switch hides both kinds of context (GH #881).
+  const listOptions = createMemo(() => isAdvanced()
+    ? { ...queryListOptions(form()), ...queryListOptions(opts()) }
+    : { breadcrumb: hostProperty("tine.breadcrumbs") !== "false" });
+  const setBreadcrumbs = (shown: boolean) => {
+    const blockId = props.blockId;
+    const node = blockId ? docNode(blockId) : undefined;
+    if (!blockId || !node || !blockWritable(blockId) || isPublishedExport()) return;
+    withUndoUnit("query:breadcrumbs", [node.page], () => setBlockProperty(blockId, "tine.breadcrumbs", shown ? null : "false"));
+  };
   const bothKinds = (): boolean =>
     hostProperties().some(([key, value]) => key.toLowerCase() === RESULT_KINDS_PROPERTY && value.trim().toLowerCase() === PAGES_AND_BLOCKS);
   const setBothKinds = (on: boolean) => {
@@ -271,12 +304,27 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
 
   // GH #301: `<% current page %>` binds the FOCUSED pane's route page and re-runs
   // on navigation. Substitution is execution-only: the builder keeps the dyvar.
-  const executionArg = createMemo<string | null>(() => {
-    if (!CURRENT_PAGE_RE.test(arg())) return null;
+  const currentPageTokens = () => {
+    const current = reading();
+    return current && parsed.latest?.request.argument === arg() ? current.current_page_tokens : undefined;
+  };
+  const focusedTextPage = () => {
     const route = focusedRouter().route();
-    const pageName = route.kind === "page" ? route.name : undefined;
+    return route.kind === "page" ? route.name : undefined;
+  };
+  const executionArg = createMemo<string | null>(() => {
+    const tokens = currentPageTokens();
+    if (!tokens?.length) return null;
+    const pageName = focusedTextPage();
     if (!pageName) return null; // no focused page: leave verbatim, like templates
-    return arg().replace(new RegExp(CURRENT_PAGE_RE.source, "gi"), () => `[[${pageName}]]`);
+    const authored = arg();
+    let previous = 0;
+    const pieces = tokens.map(([start, end]) => {
+      const piece = authored.slice(previous, start) + `[[${pageName}]]`;
+      previous = end;
+      return piece;
+    });
+    return pieces.join("") + authored.slice(previous);
   });
   const executionRequest = createMemo<ReadingRequest | undefined>(() => {
     const argument = executionArg();
@@ -292,23 +340,36 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     const landed = executionParsed.latest;
     return landed && landed.request.argument === executionArg() ? landed.reading : undefined;
   };
+  /** The query dashboard this macro is written inside — its parent block's
+   *  subtree — which its own answer must not list (see `queryScaffoldIds`). */
+  const queryScaffold = createMemo(() => queryScaffoldIds(props.blockId, docNode));
   // A typed advanced `:current-page` input binds OG's current page (#301).
   // Master: a typed `:current-page` input binds the focused pane's page; every
   // other query runs bound to the page the query block is on.
   const executionContext = (): ExecutionContext | undefined => {
-    const page = isAdvanced() && declaresCurrentPageInput(form())
+    const source = props.currentPage ?? (props.blockId ? docNode(props.blockId)?.page : undefined);
+    const page = reading()?.current_page_input
       ? queryCurrentPage()
-      : props.currentPage ?? (props.blockId ? docNode(props.blockId)?.page : undefined);
-    return page ? { current_page: page } : undefined;
+      : source;
+    const omitBlocks = queryScaffold();
+    if (!page && omitBlocks.length === 0) return undefined;
+    const context: ExecutionContext = {};
+    if (page) context.current_page = page;
+    if (omitBlocks.length > 0) context.omit_blocks = omitBlocks;
+    return context;
   };
   // What exporting or sharing this block starts from: its query text, host properties and page.
   const exportRequest = (): QueryPublicationRequest => {
     // These renderer-only properties must also travel to the generated home.
     // They do not belong to parseQuery's key (query-table itself does).
     const legacyDisplay = hostAllProperties()
-      .filter(([key]) => key === "query-properties" || key === "query-sort-by" || key === "query-sort-desc");
-    return { argument: executionArg() ?? arg(), dialect: macroTextDialect(macroName()),
-      properties: [...hostProperties(), ...legacyDisplay], currentPage: executionContext()?.current_page, hostBlockId: props.blockId, name: titleText() };
+      .filter(([key]) => key === "query-properties" || key === "query-sort-by" || key === "query-sort-desc"
+        || key.toLowerCase() === "tine.breadcrumbs");
+    return { argument: arg(), dialect: macroTextDialect(macroName()),
+      properties: [...hostProperties(), ...legacyDisplay],
+      currentPage: executionContext()?.current_page,
+      textualCurrentPage: currentPageTokens()?.length ? focusedTextPage() : undefined,
+      hostBlockId: props.blockId, name: titleText() };
   };
   const friendlySearch = createMemo(() => {
     const s = runnable()?.query.source;
@@ -381,7 +442,11 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     // The answer day reruns a day-relative query, collapsed or not, once the
     // date has moved past the shown answer's (card hB3Lv8); like a save, it
     // keeps that answer on screen until the new one lands.
-    const key = `${JSON.stringify([displayKey, query.query, query.view])}\0${answerDay.day()}\0${collapsed() ? "collapsed" : `${subscription.revision()}\0${resultsEpoch()}`}`;
+    // The query's publication key (`subscription.revision`) owns reruns; the
+    // results epoch gates adoption only (`scopedRevision` below), so a page
+    // create, delete or rename elsewhere does not rerun an unrelated query
+    // (D-20261102-PERF row 3), as for the Query workspace (GH #907).
+    const key = `${JSON.stringify([displayKey, query.query, query.view])}\0${answerDay.day()}\0${collapsed() ? "collapsed" : subscription.revision()}`;
     return { query, context, search, displayKey, key, both };
   }, undefined, { equals: (a, b) => a?.key === b?.key });
   const runOwners = {};
@@ -453,7 +518,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
       asOfDay: result.as_of_day ?? null,
       both,
     };
-  }, (value, id) => !!value && groupsContainEdit(value.groups, id), () => !collapsed(), true, subscription.revision);
+  }, (value, id) => !!value && groupsContainEdit(value.groups, id), () => !collapsed(), true, subscription.revision, subscription);
   /** The last coherent answer; an errored run shows its error, not old rows. */
   const displayed = (): QueryOperation | undefined => {
     const current = runRequest();
@@ -482,14 +547,17 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     if (currentView() !== "search" && friendlySearch() === null) return [];
     const search = displayed()?.search;
     if (search) return search.hits;
-    return groups().flatMap((group) => group.blocks.map((block) => ({
-      entity: "block" as const,
-      page: group.page,
-      kind: group.kind,
-      block,
-      display_text: visibleBody(block.raw, formatForPage(group.page)).join(" "),
-      evidence: [],
-    })));
+    return groups().flatMap((group) => {
+      const format = sourceFormatForPage(group.page, group.kind, group.path, group.format);
+      return group.blocks.map((block) => ({
+        entity: "block" as const,
+        page: group.page,
+        kind: group.kind,
+        block,
+        display_text: format ? visibleBody(block.raw, format).join(" ") : block.raw,
+        evidence: [],
+      }));
+    });
   });
   const total = () => {
     const both = displayed()?.both;
@@ -512,7 +580,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     return explainOpen() && request && request.search === null && ranEmpty() ? request : undefined;
   }, undefined, { equals: (a, b) => a?.key === b?.key });
   const explainOwners = {};
-  const [explained] = createResource(explainRequest, async (request): Promise<ExplainEmptyResult | undefined> => {
+  const [explained] = createGraphResource(explainRequest, async (request): Promise<ExplainEmptyResult | undefined> => {
     const landed = await readOwned(
       latestOwner(explainOwners, "explain", graphOwner()),
       backend().queryExplainEmpty(request.query.query, request.query.view, request.context),
@@ -705,9 +773,17 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     const current = reading();
     if (!blockId || !current) return;
     const rawAtStart = docNode(blockId)?.raw;
+    const title = t.trim().replace(/[\r\n{}]/g, "");
+    let nextOptions: string;
     try {
-      const title = t.trim().replace(/[\r\n{}]/g, "");
-      const nextOptions = editEdnTitle(opts(), title);
+      nextOptions = editEdnTitle(opts(), title);
+    } catch (error) {
+      setPrintError(error instanceof QueryPrintRefusedError
+        ? TITLE_NEEDS_TEXT
+        : rawText(errorText(error)));
+      return;
+    }
+    try {
       if (nextOptions === opts()) return;
       const nextQuery: Query = { ...current.query, source: { ...current.query.source, og_options: nextOptions } as Source };
       const printed = await readOwned(
@@ -768,6 +844,20 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
       if (queryEl) preserveAboveViewport(queryEl, () => setAnswerShell(true), undefined, true);
       else setAnswerShell(true);
     });
+  });
+  // GH #944: a rerun that changes this answer's height while it sits above the reader (the Journals feed's agenda and
+  // default queries, after a task tick) moves everything below it. Engines without native scroll anchoring (WebKit)
+  // would jump; Chromium already compensated, which preserveAboveViewport detects. The snapshot is taken here, in a pure
+  // computation, before Solid commits the new rows; the restore runs in the microtask after that commit.
+  // A section hidden while empty snapshots its slot, which stays in the DOM when the answer hides or reveals it.
+  let slotEl: HTMLDivElement | undefined;
+  let adoptedAnswer: QueryOperation | undefined;
+  createComputed(() => {
+    const shown = displayed();
+    const previous = adoptedAnswer;
+    adoptedAnswer = shown;
+    const host = slotEl ?? queryEl;
+    if (previous && shown && previous !== shown && host?.isConnected && queryAlive) preserveAboveViewport(host, () => {}, undefined, true);
   });
   /** GH #850: the gear closes the builder's inline editor when it is already open. */
   const closeEdit = () => setEditRequest({ n: (editRequest()?.n ?? 0) + 1, tab: editRequest()?.tab ?? "filter", close: true });
@@ -831,9 +921,9 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   const [paneStale, setPaneStale] = createSignal(false);
   const legacyDefaultColumns = createMemo(() => !legacyTable() ? [] : defaultHostColumns(groups().flatMap(group =>
     group.blocks.flatMap(block => (block.properties ?? []).map(([key]) => key)))));
-  const effectiveDefaultColumns = createMemo(() => legacyTable() ? legacyDefaultColumns() : reading()?.query.anchor === "page"
+  const effectiveDefaultColumns = () => legacyTable() ? legacyDefaultColumns() : reading()?.query.anchor === "page"
     ? [...new Set((pageRows() ?? []).flatMap(row => row.properties.map(([key]) => key)))]
-    : queryBlockColumns(groups()));
+    : queryBlockColumns(groups());
   const displayView = (): ViewSettings => {
     const view = reading()?.view ?? {};
     if (legacyTable()) return { ...view, columns: hostColumns(hostProperty("query-properties")) ?? legacyDefaultColumns() };
@@ -848,6 +938,17 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
       : `${group.kind}\0${group.page}\0${group.path ?? ""}`;
   const groupedQueryByKey = createMemo(() => new Map(groups().map((group) => [queryGroupKey(group, false), group] as const)));
   const flatQueryByKey = createMemo(() => new Map(groups().map((group) => [queryGroupKey(group, true), group] as const)));
+  // Both the ordinary answer and the Blocks section of a two-family answer
+  // use the same presentation options (GH #881).
+  const listResults = () => (
+    <Show when={globalSort() || listOptions().groupByPage === false} fallback={
+      <QueryGroups groups={groupedQueryByKey} showBreadcrumb={listOptions().breadcrumb} showPage={isAdvanced() || listOptions().breadcrumb !== false} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
+    }>
+      {/* OG ungrouped lists have no page heading. Tine keeps its existing
+          sorted page crumbs when breadcrumbs are enabled (GH #881). */}
+      <QueryGroups groups={flatQueryByKey} flat showBreadcrumb={listOptions().breadcrumb} showPage={listOptions().groupByPage === false || listOptions().breadcrumb === false ? false : undefined} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
+    </Show>
+  );
   // The legacy table's columns and initial sort come from the HOST block's own
   // properties, like OG's query_table.cljs (audit #9); a header click then
   // overrides them for this view, as OG's click does (it also persists the
@@ -856,17 +957,18 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   const [sortOverride, setSortOverride] = createSignal<TableSort | null>(null);
   const sortState = (): TableSort | null => sortOverride() ?? hostSortState();
   const rows = createMemo<Row[]>(() =>
-    !legacyTable() || collapsed() ? [] : groups().flatMap((g) =>
-      g.blocks.map((b) => {
+    !legacyTable() || collapsed() ? [] : groups().flatMap((g) => {
+      const format = sourceFormatForPage(g.page, g.kind, g.path, g.format) ?? null;
+      return g.blocks.map((b) => {
         const props: Record<string, string> = {};
         const byKey: Record<string, string> = {};
         for (const [k, val] of b.properties ?? []) {
           props[k] = val;
           byKey[columnKey(k)] ??= val;
         }
-        return { page: g.page, kind: g.kind, path: g.path, text: visibleBody(b.raw, formatForPage(g.page)).join(" "), props, byKey };
-      })
-    )
+        return { page: g.page, kind: g.kind, path: g.path, format, text: format ? visibleBody(b.raw, format).join(" ") : b.raw, props, byKey };
+      });
+    })
   );
   const hostCols = createMemo(() => hostColumns(hostProperty("query-properties")));
   /** Column ids in display order: `block`, `page`, then property keys. */
@@ -951,9 +1053,12 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
     </Show>
   );
 
-  return (
+  const view = (
     <Show when={!hidden()}>
       <div ref={queryEl} class="query-block" classList={{ "query-sheet-block": sheetFace(), "query-stale": paneStale() }}
+        data-foreign-source="query"
+        data-find-host={props.findHost ?? props.blockId} data-find-answered={!!displayed()
+          && (!collapsed() || (groups().length === 0 && !pageRows()?.length && !displayed()?.both?.pages.length))}
         style={!answerShell() && reservedQuery() ? { "min-height": `${reservedQuery()}px` } : undefined}
         aria-busy={resultsBusy() ? "true" : undefined}>
         <Switch>
@@ -1084,6 +1189,8 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                 session={builderSession}
                 onChange={applyEdit}
                 display={{ view: displayView, apply: applyDisplay,
+                  // A legacy table (query-table, trailing `table`) renders as a table, so the switch would do nothing.
+                  get breadcrumbs() { return legacyTable() ? undefined : { shown: () => listOptions().breadcrumb !== false, set: setBreadcrumbs }; },
                   defaultColumns: effectiveDefaultColumns,
                   formulas: () => [...formulasOf(hostProperties()).keys()] }}
                 paneDialect="tql"
@@ -1117,13 +1224,19 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
               {(message) => (
                 <div class="query-unsupported query-print-refused" role="alert">
                   {t("macro-query-unchanged", { detail: renderMessage(message()) })}
+                  <Show when={message() === TITLE_NEEDS_TEXT}>
+                    <button type="button" onClick={() => { setPrintError(null); requestEdit("text"); }}>
+                      {t("query-query-sheet-edit-as-text")}
+                    </button>
+                  </Show>
                 </div>
               )}
             </Show>
             <Show when={loadError()}>
               {(error) => (
                 <div class="query-unsupported" role="alert">
-                  {t("macro-query-load-failed", { detail: errorText(error()) })}
+                  {error() instanceof PublishedQueryLimitError ? t("macro-query-published-limit")
+                    : t("macro-query-load-failed", { detail: errorText(error()) })}
                 </div>
               )}
             </Show>
@@ -1169,11 +1282,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                           // family has on its own; the sheet footer's statistics belong to the
                           // macro's OWN anchor, so a page-anchored macro's blocks get none.
                           body: (
-                            <Switch fallback={
-                              <Show when={globalSort()} fallback={<QueryGroups groups={groupedQueryByKey} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />}>
-                                <QueryGroups groups={flatQueryByKey} flat paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
-                              </Show>
-                            }>
+                            <Switch fallback={listResults()}>
                               <Match when={blockFace() === "table"}>
                                 <SheetContainer>
                                   <SheetTable ownerId={sheetOwnerId()} hostProperties={hostAllProperties()} rowSource="query" groups={groups()}
@@ -1254,6 +1363,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                               >
                                 <span class="switcher-kind">{hit.page.kind}</span>
                                 <span>{hit.display_text}</span>
+                                <Show when={hit.is_comment}><span class="switcher-kind">{t("search-result-row-comment")}</span></Show>
                               </button>
                             ) : null}
                           >
@@ -1264,17 +1374,11 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                                 onMouseDown={internalLinkMouseDown}
                                 onClick={(e) => {
                                   const bh = blockHit();
-                                  const uuid = blockDtoExternalId(bh.block);
-                                  const route = { kind: "page" as const, name: bh.page, pageKind: bh.kind, block: uuid, ...(bh.path ? { path: bh.path } : {}) };
-                                  const dest = internalLinkDest(e);
-                                  if (dest === "sidebar") openBlockInSidebar({ uuid, page: bh.page, pageKind: bh.kind, ...(bh.path ? { path: bh.path } : {}) });
-                                  else if (dest === "background") openInNewTab(route);
-                                  else if (dest === "pane") openRouteInOtherPane(route);
-                                  else openPageAtBlock({ name: bh.page, pageKind: bh.kind, block: uuid, ...(bh.path ? { path: bh.path } : {}) });
+                                  openQueryResult({ id: bh.block.id, page: bh.page, kind: bh.kind, path: bh.path, dto: bh.block }, e);
                                 }}
                                 onAuxClick={(e) => internalLinkAuxClick(e, () => {
                                   const bh = blockHit();
-                                  openInNewTab({ kind: "page", name: bh.page, pageKind: bh.kind, block: blockDtoExternalId(bh.block), ...(bh.path ? { path: bh.path } : {}) });
+                                  openInNewTab({ kind: "page", name: bh.page, pageKind: bh.kind, ...(bh.block.page_preamble ? {} : { block: blockDtoExternalId(bh.block) }), ...(bh.path ? { path: bh.path } : {}) });
                                 })}
                               >
                                 <QueryResultTask row={{ id: blockHit().block.id, page: blockHit().page, kind: blockHit().kind,
@@ -1283,6 +1387,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                                   page={blockHit().page}
                                   breadcrumb={blockHit().block.breadcrumb ?? []}
                                   text={blockHit().display_text}
+                                  isComment={blockHit().is_comment}
                                   spans={blockHit().evidence.flatMap((evidence) => evidence.spans)}
                                 />
                               </button>
@@ -1297,17 +1402,7 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                   <Show when={groups().length > 0} fallback={empty()}>
                     <Show
                       when={legacyTable()}
-                      fallback={
-                        <Show
-                          when={globalSort()}
-                          fallback={
-                            <QueryGroups groups={groupedQueryByKey} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
-                          }
-                        >
-                          {/* Sorted: the engine's flat global order, one group per run of rows. */}
-                          <QueryGroups groups={flatQueryByKey} flat paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
-                        </Show>
-                      }
+                      fallback={listResults()}
                     >
                       <QueryLegacyTable cols={cols()} rows={sorted()} sortBy={sortBy} arrow={arrow} />
                     </Show>
@@ -1321,6 +1416,8 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
       </div>
     </Show>
   );
+  // GH #944: a section hidden while empty keeps a stable slot, so a rerun that hides or reveals it can hold the reader.
+  return props.hideWhenEmpty ? <div ref={slotEl} class="query-slot">{view}</div> : view;
 }
 
 // A {{embed ((uuid))}} or {{embed [[Page]]}} block.

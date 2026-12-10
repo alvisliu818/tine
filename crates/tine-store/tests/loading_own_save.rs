@@ -49,7 +49,15 @@ fn todays_journal_created_on_the_host_while_loading_waits_for_no_graph_build() {
     let send = move |m| {
         let _ = sink.send(serde_json::to_value(m).unwrap());
     };
-    let host = PageHost::start(&store, &dir.path().join("app"), "load", |_, _| {}, send).unwrap();
+    let host = PageHost::start(
+        &store,
+        &dir.path().join("app"),
+        "load",
+        crate::DraftOwnership::Owned,
+        |_, _| {},
+        send,
+    )
+    .unwrap();
     let reloaded = serde_json::to_value(host.window_reloaded()).unwrap();
     let session = reloaded["session"].as_u64().unwrap();
     let id = reloaded["nextId"].as_u64().unwrap();
@@ -82,7 +90,9 @@ fn todays_journal_created_on_the_host_while_loading_waits_for_no_graph_build() {
     host.submit(session, id + 1, &key, &doc, version, None, &kinds)
         .unwrap();
     let version = answer(&mail, id + 1)["answer"]["version"].as_u64().unwrap();
-    let published = host.wait_published(session, &[(key, version, None)], Duration::from_secs(10));
+    let published = host
+        .wait_published(session, &[(key, version, None)], Duration::from_secs(10))
+        .0;
     assert_eq!(published, PageOperation::Applied, "published");
     assert!(fs::read_to_string(root.join(&rel))
         .unwrap()
@@ -96,7 +106,7 @@ fn todays_journal_created_on_the_host_while_loading_waits_for_no_graph_build() {
     );
     fs::remove_file(&hold).unwrap();
     let view = store.whole_graph().unwrap();
-    let corpus = view.corpus();
+    let corpus = view.corpus(None, false);
     let found: Vec<_> = (corpus.pages.iter()).filter(|p| p.id == rel).collect();
     assert_eq!(found.len(), 1, "today's journal is in the view once");
     assert!(found[0].document.roots[0]
@@ -137,7 +147,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// Every page of a view: id, name and root text, sorted.
 fn fingerprint(store: &Store) -> Vec<(String, String, String)> {
     let view = store.whole_graph().unwrap();
-    let mut pages: Vec<_> = (view.corpus().pages.iter())
+    let mut pages: Vec<_> = (view.corpus(None, false).pages.iter())
         .map(|page| {
             let text: Vec<String> = (page.document.roots.iter())
                 .map(|root| root.raw().to_string())
@@ -179,7 +189,7 @@ fn own_saves_while_loading_match_a_fresh_open_on_the_anonymized_graph() {
     );
     let hold = root.join(".tine-test-pause-load");
     fs::write(&hold, "").unwrap();
-    let store = Store::open(&root, Default::default()).unwrap().0;
+    let store = Arc::new(Store::open(&root, Default::default()).unwrap().0);
     let read = store.page(&PageId::from(edited.as_str())).unwrap();
     let mut doc = read.doc.clone();
     doc.blocks.push(BlockDto {
@@ -213,10 +223,9 @@ fn own_saves_while_loading_match_a_fresh_open_on_the_anonymized_graph() {
         crate::SaveBase::Existing(read.rev.clone()),
         &doc,
     );
-    assert!(matches!(
-        tx.commit_internal(),
-        crate::TxOutcome::Committed { change: None, .. }
-    ));
+    crate::test_host_writer::HostWriter::start(&store)
+        .apply(tx.plan().unwrap())
+        .unwrap();
     assert_eq!(builds(&store), 0, "the saves built the graph while loading");
     fs::remove_file(&hold).unwrap();
     let during = fingerprint(&store);

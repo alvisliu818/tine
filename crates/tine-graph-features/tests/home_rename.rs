@@ -1,12 +1,13 @@
 //! Family 16/11: renaming the home page moves `:default-home` with it, in the
-//! rename's own guarded transaction (OG `rename-page-aux`, page.cljs:491 at
-//! 6e7afa8eb). `merge-pages!` does not, so a merge keeps it. A malformed
-//! config.edn never blocks the rename.
+//! rename's config step: one guarded config.edn transaction after the page
+//! operation, which moves `:favorites` too (OG `rename-page-aux`,
+//! page.cljs:491 at 6e7afa8eb; CM step 2 batch 4). `merge-pages!` does not
+//! move the home, so a merge keeps it. A malformed config.edn never blocks the
+//! rename.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tine_graph_features::pages;
 use tine_store::{FaultPoint, Store};
@@ -23,13 +24,7 @@ fn hosted<T>(
 }
 
 fn scratch(label: &str, config: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "tine-home-rename-{label}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir(&format!("tine-home-rename-{label}-"));
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
     fs::write(dir.join("logseq/config.edn"), config).unwrap();
@@ -152,8 +147,182 @@ fn a_malformed_config_neither_blocks_the_rename_nor_is_rewritten() {
     })
     .unwrap();
     assert_eq!(report.home_page, None);
+    assert_eq!(report.favorites, None);
     assert_eq!(config(&dir), truncated);
     assert!(dir.join("pages/Begin.md").exists());
+}
+
+/// Verification of card HFmqtY (b), scenario: sync delivery of a config.edn
+/// that is not UTF-8. The rename does NOT proceed: the Store refuses every
+/// write while the config cannot be read (`PagePlan::config_write_failure`),
+/// because the graph's `:file/name-format` is then unknown and a page file
+/// would be written under the default name. The refusal comes before the
+/// config step and before any file moves, so nothing changes: no page file, no
+/// referrer, not config.edn's bytes. Pinned so a change to that guard is a
+/// decision (see RECEIPT-small-1109c.md), not an accident.
+#[test]
+fn a_non_utf8_config_refuses_the_rename_before_anything_changes() {
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch("non-utf8", "");
+    let bytes = b"{:default-home {:page \"Start\"}} ;; \xff\xfe\n".to_vec();
+    fs::write(dir.join("logseq/config.edn"), &bytes).unwrap();
+    fs::write(dir.join("pages/Start.md"), "- home body\n").unwrap();
+    fs::write(dir.join("pages/Ref.md"), "- see [[Start]]\n").unwrap();
+    let store = open(&dir);
+    let error = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Start", "Begin", None, None, &[])
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+    // Card HVgII: the refusal reaches the window as the wire family
+    // `config-unreadable` (which the window words from its catalog), with the
+    // read error after it for logs, never as the bare read error.
+    assert!(
+        error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<tine_graph_features::ConfigUnreadable>()),
+        "the refusal's type survives: {error}"
+    );
+    assert!(
+        error.to_string().starts_with("config-unreadable: "),
+        "{error}"
+    );
+    assert!(
+        pages::RenameReport::applied_before_error(&error).is_none(),
+        "refused before any page file was published"
+    );
+    assert!(dir.join("pages/Start.md").exists());
+    assert!(!dir.join("pages/Begin.md").exists());
+    assert_eq!(
+        fs::read_to_string(dir.join("pages/Ref.md")).unwrap(),
+        "- see [[Start]]\n"
+    );
+    assert_eq!(fs::read(dir.join("logseq/config.edn")).unwrap(), bytes);
+}
+
+/// Scenario (disk error): the page files are renamed and published, then the
+/// config.edn write fails. The CLI keeps the error (`applied_before_error`:
+/// uncertain, admitted); the app's rename turns it into the applied report with
+/// the cause in `config_skipped`, so the window refreshes and says that home and
+/// favorites did not follow instead of "Rename failed". Nothing is rolled back
+/// and config.edn keeps its old bytes.
+#[cfg(unix)]
+#[test]
+fn a_failed_config_write_after_the_page_files_moved_reports_the_rename() {
+    use std::os::unix::fs::PermissionsExt;
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch("config-write-fails", HOME);
+    fs::write(dir.join("pages/Start.md"), "- home body\n").unwrap();
+    fs::write(dir.join("pages/Ref.md"), "- see [[Start]]\n").unwrap();
+    // The page operation's trash chain exists and stays writable; only
+    // `logseq/` itself refuses the config transaction's new file.
+    fs::create_dir_all(dir.join("logseq/.tine-trash/pages")).unwrap();
+    let store = open(&dir);
+    let logseq = dir.join("logseq");
+    fs::set_permissions(&logseq, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(logseq.join("probe"), "x").is_ok();
+    let result = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Start", "Begin", None, None, &[])
+    });
+    fs::set_permissions(&logseq, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!writable, "the injected failure needs a non-root user");
+    let error = result.unwrap_err();
+    let applied =
+        pages::RenameReport::applied_before_error(&error).expect("the pages were published");
+    assert_eq!(applied.home_page, None);
+    assert!(applied.touched.iter().any(|page| page.moved));
+    let app = pages::RenameReport::with_config_failure(&error).expect("the app's report");
+    assert_eq!(app.touched, applied.touched);
+    assert_eq!(app.outcome, applied.outcome);
+    assert!(
+        app.config_skipped
+            .as_deref()
+            .is_some_and(|cause| !cause.is_empty()),
+        "{app:?}"
+    );
+    assert!(dir.join("pages/Begin.md").exists());
+    assert_eq!(
+        fs::read_to_string(dir.join("pages/Ref.md")).unwrap(),
+        "- see [[Begin]]\n"
+    );
+    assert_eq!(config(&dir), HOME);
+}
+
+/// The renamed page is the home page and a favorite: one config.edn edit
+/// moves both, keeping every other byte (comments, unknown keys, the other
+/// favorite), and the report carries both answers.
+#[test]
+fn home_and_favorites_move_together_in_the_config_step() {
+    let _integration_guard = crate::integration_lock();
+    let before = HOME.replace(
+        " :unknown/key",
+        " :favorites [\"Start\" \"Kit\"] ;; pinned\n :unknown/key",
+    );
+    let dir = scratch("together", &before);
+    fs::write(dir.join("pages/Start.md"), "- home body\n").unwrap();
+    fs::write(dir.join("pages/Kit.md"), "- kit\n").unwrap();
+    let store = open(&dir);
+    let report = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Start", "Begin", None, None, &[])
+    })
+    .unwrap();
+    assert_eq!(report.home_page.as_deref(), Some("Begin"));
+    let favorites = report.favorites.expect("favorites moved");
+    assert_eq!(favorites.names, ["Begin", "Kit"]);
+    assert_eq!(favorites.page, None);
+    assert_eq!(report.config_skipped, None);
+    assert_eq!(config(&dir), before.replace("\"Start\"", "\"Begin\""));
+}
+
+/// A favorite that only renames onto a name already among the favorites (a
+/// reference-only favorite) keeps both entries: model r6 O8 keeps only the
+/// first entry of each name "after a merge", and this is a plain rename
+/// (Lean `favorites_rename`: every entry maps, none is dropped). Slice 2
+/// changed this expectation; it was one entry, `["New", "Pinned"]`.
+#[test]
+fn a_favorite_renamed_onto_another_favorite_keeps_both_entries() {
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch("dedupe", "{:favorites [\"New\" \"Old\" \"Pinned\"]}\n");
+    fs::write(dir.join("pages/Old.md"), "- old\n").unwrap();
+    fs::write(dir.join("pages/Pinned.md"), "- see [[New]]\n").unwrap();
+    let store = open(&dir);
+    let report = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Old", "New", None, None, &[])
+    })
+    .unwrap();
+    assert_eq!(
+        report.favorites.expect("moved").names,
+        ["New", "New", "Pinned"]
+    );
+    assert_eq!(config(&dir), "{:favorites [\"New\" \"New\" \"Pinned\"]}\n");
+}
+
+/// Home and favorites are independent: a rename of a page that is only a
+/// favorite moves no home, and one that is only the home moves no favorite.
+#[test]
+fn home_and_favorites_follow_independently() {
+    let _integration_guard = crate::integration_lock();
+    let start = "{:default-home {:page \"Start\"} :favorites [\"Kit\"]}\n";
+    let dir = scratch("independent", start);
+    fs::write(dir.join("pages/Start.md"), "- home\n").unwrap();
+    fs::write(dir.join("pages/Kit.md"), "- kit\n").unwrap();
+    let store = open(&dir);
+    let report = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Kit", "Gear", None, None, &[])
+    })
+    .unwrap();
+    assert_eq!(report.home_page, None);
+    assert_eq!(report.favorites.expect("moved").names, ["Gear"]);
+    let report = hosted(&store, |host| {
+        pages::rename_or_merge_page(&store, host, "Start", "Begin", None, None, &[])
+    })
+    .unwrap();
+    assert_eq!(report.home_page.as_deref(), Some("Begin"));
+    assert_eq!(report.favorites, None);
+    assert_eq!(
+        config(&dir),
+        "{:default-home {:page \"Begin\"} :favorites [\"Gear\"]}\n"
+    );
 }
 
 #[test]
@@ -196,7 +365,7 @@ fn a_home_rename_killed_at_each_step_reopens_whole() {
         let app_data = tempfile::tempdir().unwrap();
         fs::write(dir.join("pages/Start.md"), "- home body\n").unwrap();
         fs::write(dir.join("pages/Ref.md"), "- see [[Start]]\n").unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
+        let output = Command::new(tine_store::test_binary::own_test_binary())
             .args([
                 "--exact",
                 "home_rename::crash_home_rename_worker",

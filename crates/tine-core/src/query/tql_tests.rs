@@ -1486,3 +1486,80 @@ fn advanced_next_query_prints_query_text_that_reads_back() {
         canonical
     );
 }
+
+/// Item 2 of qs-leftovers-1109: in TQL a double-quoted word is an identifier
+/// (SQLite's rule, the dialect this grammar uses), not a string. A comparison
+/// against `"Old"` is a diagnosed, invalid query that shares nothing, so there
+/// is no page name in it for a rename to follow; only the single-quoted
+/// spelling is a name. If the language ever reads `"…"` as text, this test
+/// is the place that says `page_name_literals` must report it too.
+#[test]
+fn a_double_quoted_operand_is_no_page_name_literal() {
+    for source in [
+        "@page and name = \"Old\"",
+        "@page and name in (\"Old\", \"Keep\")",
+    ] {
+        let query = parse(source);
+        assert!(query.is_invalid(), "{source}");
+        assert!(
+            query
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::Syntax
+                    && d.message
+                        .contains("is not a value the query language compares against")),
+            "{source}: {:?}",
+            query.diagnostics
+        );
+        assert!(page_name_literals(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn contains_reads_a_page_name_against_text_in_both_directions() {
+    // `contains(name, 'x')`: a name of the page (alias included) contains x.
+    assert_eq!(
+        ok("@page and contains(name, 'leaf')"),
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf"))
+    );
+    // `contains('haystack', name)`: the page's name occurs inside the text —
+    // the direction a `like` pattern cannot spell, since the pattern would
+    // have to come from the column.
+    assert_eq!(
+        ok("@page and contains('root/leaf', name)"),
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf"))
+    );
+    // `[[page]]` lowers to `ref('page')`, so a template can pass
+    // `<% current page %>` on either side.
+    assert_eq!(
+        ok("@page and contains(name, [[leaf]])"),
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf"))
+    );
+    assert_eq!(
+        ok("@page and contains([[root/leaf]], name)"),
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf"))
+    );
+    // The needle is plain text, not a `like` pattern: `%` and `_` stay literal.
+    assert_eq!(
+        ok("@page and contains(name, '50%_x')"),
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("50%_x"))
+    );
+}
+
+#[test]
+fn contains_needs_a_page_name_on_one_side() {
+    let diagnostics = rejected("@page and contains('a', 'b')");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Syntax && d.message.contains("contains")),
+        "{diagnostics:?}"
+    );
+    let diagnostics = rejected("@block and contains(name, 'a')");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Syntax && d.message.contains("page condition")),
+        "{diagnostics:?}"
+    );
+}

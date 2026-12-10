@@ -13,6 +13,7 @@ import { contextMenu, favorites, seedFavorites, setContextMenu, setRecentPages }
 import { openJournals, route } from "../router";
 import { Sidebar } from "./Sidebar";
 import { ContextMenu } from "./ContextMenu";
+import { mergeChildRows } from "./SidebarFavorites";
 
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
 function setRect(el: Element, top: number) {
@@ -34,6 +35,7 @@ let saved: { page: PageDto; kinds: EditKinds }[];
 let configWrites: [string[], string | null | undefined][];
 beforeEach(async () => {
   await bindTestHost();
+  localStorage.clear();
   saved = [];
   configWrites = [];
   // The store holds what the page host took (it publishes every take), at the
@@ -79,6 +81,75 @@ function drag(from: HTMLElement, to: HTMLElement, start: [number, number], end: 
 }
 
 describe("favorites arrangement in the sidebar", () => {
+  it("expands tagged pages recursively, ordered by fixed:: and without cycles", async () => {
+    const page = (name: string, fixed?: string) => ({
+      path: `pages/${name}.md`, name, kind: "page" as const,
+      properties: fixed === undefined ? [] : [["fixed", fixed]] as [string, string][],
+    });
+    vi.spyOn(backend(), "taggedPages").mockImplementation(async (name: string) => ({
+      anchor: "page",
+      pages: name === "Alpha"
+        ? [page("Alpha"), page("Child", "20"), page("Sibling", "10")]
+        : name === "Child" ? [page("Grandchild")] : [],
+      total: 1,
+      exceeded: false,
+      report: { supported: true, ran: [], ignored: [] },
+    }) as never);
+    const { root, dispose, rows } = mount(["Alpha", "Beta"]);
+    try {
+      await vi.waitFor(() => expect(rows()[0].querySelector(".nav-fav-tree-toggle")).not.toBeNull());
+      const treeToggle = rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tree-toggle")!;
+      // The caret lives in the left slot, before the star and label.
+      expect(rows()[0].firstElementChild).toBe(treeToggle);
+      expect(treeToggle.nextElementSibling).toBe(rows()[0].querySelector(".nav-page-label"));
+      treeToggle.click();
+      await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(2));
+      const tagged = [...root.querySelectorAll<HTMLElement>(".nav-tag-page")];
+      const label = (row: HTMLElement) => row.querySelector(".nav-page-label")?.textContent?.trim();
+      expect(tagged.map(label)).toEqual(["Sibling", "Child"]);
+      const child = tagged.find((row) => label(row) === "Child")!;
+      await vi.waitFor(() => expect(child.querySelector(".nav-fav-tree-toggle-inline")).not.toBeNull());
+      child.querySelector<HTMLButtonElement>(".nav-fav-tree-toggle-inline")!.click();
+      await vi.waitFor(() => expect(root.querySelectorAll(".nav-tag-page")).toHaveLength(3));
+      expect(label(root.querySelectorAll<HTMLElement>(".nav-tag-page")[2])).toBe("Grandchild");
+    } finally { dispose(); }
+  });
+
+  it("merges namespace children with tagged pages, fixed:: first, without repeats", () => {
+    const page = (name: string, fixed?: string) => ({
+      path: `pages/${name}.md`, name, kind: "page" as const,
+      properties: fixed === undefined ? [] : [["fixed", fixed]] as [string, string][],
+    });
+    // "Root/beta" is both a namespace child and tagged with Root: one row.
+    const rows = mergeChildRows("Root",
+      [{ full: "Root/beta", seg: "beta" }, { full: "Root/alpha", seg: "alpha" }],
+      [page("Root"), page("Root/beta"), page("FixedPage", "1"), page("Loose")]);
+    expect(rows.map((row) => [row.label, row.name])).toEqual([
+      ["FixedPage", "FixedPage"],
+      ["alpha", "Root/alpha"],
+      ["beta", "Root/beta"],
+      ["Loose", "Loose"],
+    ]);
+  });
+
+  it("Alt+Click on a favorite's caret opens every level below it", async () => {
+    const page = (name: string) => ({ path: `pages/${name}.md`, name, kind: "page" as const, properties: [] });
+    vi.spyOn(backend(), "taggedPages").mockImplementation(async (name: string) => ({
+      anchor: "page",
+      pages: name === "Alpha" ? [page("Child")] : name === "Child" ? [page("Grandchild")] : [],
+      total: 1, exceeded: false, report: { supported: true, ran: [], ignored: [] },
+    }) as never);
+    const { root, dispose, rows } = mount(["Alpha"]);
+    try {
+      await vi.waitFor(() => expect(rows()[0].querySelector(".nav-fav-tree-toggle")).not.toBeNull());
+      rows()[0].querySelector<HTMLButtonElement>(".nav-fav-tree-toggle")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }));
+      await vi.waitFor(() => expect([...root.querySelectorAll<HTMLElement>(".nav-tag-page")]
+        .map((row) => row.querySelector(".nav-page-label")?.textContent?.trim()))
+        .toEqual(["Child", "Grandchild"]));
+    } finally { dispose(); }
+  });
+
   it("GH #570: a Favorites page block row displays content and opens its source block", async () => {
     const uuid = "57000000-0000-4000-8000-000000000001";
     vi.spyOn(backend(), "getPage").mockResolvedValue({
@@ -109,18 +180,20 @@ describe("favorites arrangement in the sidebar", () => {
     dispose();
   });
 
-  it("nests a row under the one above when dragged right of the grab point", async () => {
+  it.each(["ltr", "rtl"])("%s: nests toward inline-end of the grab point", async dir => {
+    document.documentElement.dir = dir;
     const { dispose, rows, layoutRows } = mount();
     layoutRows();
     const [alpha, beta] = rows();
-    drag(beta, alpha, [10, 40], [30, 20]);
+    drag(beta, alpha, [30, 40], [dir === "rtl" ? 10 : 50, 20]);
     await settle();
-    expect(rows().map((row) => row.style.paddingLeft)).toEqual(["6px", "22px", "6px"]);
+    expect(rows().map((row) => row.style.paddingInlineStart)).toEqual(["6px", "22px", "6px"]);
     expect(favorites().map((f) => f.name)).toEqual(["Alpha", "Beta", "Gamma"]);
     expect(saved[0].page.blocks.map((b) => [b.raw, b.children.map((c) => c.raw)])).toEqual([["[[Alpha]]", ["[[Beta]]"]], ["[[Gamma]]", []]]);
     expect(saved[0].kinds).toEqual(["create-page"]);
     expect(configWrites.at(-1)).toEqual([["Alpha", "Beta", "Gamma"], "Favorites"]);
     dispose();
+    document.documentElement.removeAttribute("dir");
   });
 
   it("adds, renames, collapses and deletes a group without unfavoriting anything", async () => {
@@ -132,7 +205,7 @@ describe("favorites arrangement in the sidebar", () => {
     expect(group.querySelector<HTMLInputElement>(".nav-fav-group-name")!.value).toBe("New group");
     drag(rows()[0], group, [10, 10], [30, 80]); // Alpha into the group
     await settle();
-    expect(rows().map((r) => r.style.paddingLeft)).toEqual(["6px", "6px", "22px"]);
+    expect(rows().map((r) => r.style.paddingInlineStart)).toEqual(["6px", "6px", "22px"]);
     const input = root.querySelector<HTMLInputElement>(".nav-fav-group-name")!;
     input.value = "Work";
     input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -268,7 +341,7 @@ describe("favorites arrangement in the sidebar", () => {
       holdDrag(beta, alpha, [10, 40], [30, 20]);
       vi.useRealTimers();
       await settle();
-      expect(rows().map((row) => row.style.paddingLeft)).toEqual(["6px", "22px", "6px"]);
+      expect(rows().map((row) => row.style.paddingInlineStart)).toEqual(["6px", "22px", "6px"]);
       expect(saved[0].page.blocks.map((b) => [b.raw, b.children.map((c) => c.raw)])).toEqual([["[[Alpha]]", ["[[Beta]]"]], ["[[Gamma]]", []]]);
       expect(configWrites.at(-1)).toEqual([["Alpha", "Beta", "Gamma"], "Favorites"]);
       dispose();

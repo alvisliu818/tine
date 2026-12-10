@@ -7,7 +7,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tine_core::config::Config;
 use tine_core::model::Format;
@@ -15,13 +14,7 @@ use tine_graph_features::config;
 use tine_store::{Area, FaultPoint, Store};
 
 fn scratch(label: &str, input: Option<&str>) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "tine-config-writes-{label}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir(&format!("tine-config-writes-{label}-"));
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
     if let Some(input) = input {
@@ -75,6 +68,11 @@ fn setters() -> Vec<(&'static str, Setter, fn(&Config) -> bool)> {
             |c| !c.show_brackets,
         ),
         (
+            ":ui/enable-tooltip?",
+            |s| config::set_enable_tooltip(s, false),
+            |c| !c.enable_tooltip,
+        ),
+        (
             ":shortcut/doc-mode-enter-for-new-block?",
             |s| config::set_doc_mode_enter_for_new_block(s, true),
             |c| c.doc_mode_enter_for_new_block,
@@ -110,6 +108,40 @@ fn setters() -> Vec<(&'static str, Setter, fn(&Config) -> bool)> {
             |c| c.start_of_week == 3,
         ),
     ]
+}
+
+#[test]
+fn unreadable_settings_use_the_config_refusal_family_without_changing_bytes() {
+    let _integration_guard = crate::exclusive_integration_lock();
+    let dir = scratch("unreadable-family", None);
+    let bytes = b"{:a \"\xff\"}\n";
+    fs::write(dir.join("logseq/config.edn"), bytes).unwrap();
+    let store = open(&dir);
+    for (key, setter, _) in setters() {
+        let before = tine_store::cost_counters::snapshot();
+        let error = setter(&store).unwrap_err();
+        let after = tine_store::cost_counters::snapshot();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{key}");
+        assert!(
+            error.to_string().starts_with("config-unreadable: "),
+            "{key}: {error}"
+        );
+        assert_eq!(
+            after.store_reads, before.store_reads,
+            "{key}: reuse the known problem"
+        );
+        assert_eq!(after.fsyncs, before.fsyncs, "{key}: refused before writes");
+        assert_eq!(
+            after.bytes_written, before.bytes_written,
+            "{key}: no bytes written"
+        );
+        assert_eq!(
+            fs::read(dir.join("logseq/config.edn")).unwrap(),
+            bytes,
+            "{key}"
+        );
+    }
+    store.close();
 }
 
 /// DUP-3 (master 4ae2f6f4f): the depth-blind keyword search found a key
@@ -232,6 +264,30 @@ fn a_keyword_value_in_a_nested_map_is_not_its_key_either() {
     );
 }
 
+#[test]
+fn default_page_template_preserves_the_journal_entry() {
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch(
+        "default-page-template",
+        Some("{:default-templates {:journals \"J\"}}\n"),
+    );
+    let store = open(&dir);
+    config::set_default_page_template(&store, Some("Pages")).unwrap();
+    let written = content(&dir);
+    assert!(
+        written.contains(":journals \"J\""),
+        "page write removed journals:\n{written}"
+    );
+    let parsed = Config::parse(&written);
+    assert_eq!(parsed.default_page_template.as_deref(), Some("Pages"));
+    assert_eq!(parsed.default_journal_template.as_deref(), Some("J"));
+
+    config::set_default_page_template(&store, None).unwrap();
+    let cleared = Config::parse(&content(&dir));
+    assert_eq!(cleared.default_page_template, None);
+    assert_eq!(cleared.default_journal_template.as_deref(), Some("J"));
+}
+
 /// Master's DUP-3 case in meaning: an existing top-level key after a nested
 /// shadow is replaced in place, the shadow untouched.
 #[test]
@@ -280,6 +336,37 @@ fn every_setter_refuses_a_config_that_is_not_a_balanced_map() {
         }
         drop(store);
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn favorites_write_uses_the_effective_config_keys() {
+    let _integration_guard = crate::integration_lock();
+    for input in [
+        r#"{:x ^:tag [] :favorites ["Old"]}"#,
+        r#"#:graph{:_/favorites #_ [:private] ["Old"] :favorites ["Shadow"]}"#,
+        r#"^:cfg {:favorites ["Old"] :note #uuid "ABC"}"#,
+    ] {
+        let dir = scratch("effective-keys", Some(input));
+        let store = open(&dir);
+        config::set_favorites(&store, &["New".into()], None).unwrap();
+        let saved = content(&dir);
+        assert_eq!(saved, input.replace("\"Old\"", "\"New\""));
+        assert_eq!(Config::parse(&saved).favorites, ["New"]);
+    }
+    for input in [
+        r#"{:favorites ["Old"] :bad #unknown []}"#,
+        r#"{:favorites ^:tag ["Old"]}"#,
+    ] {
+        let dir = scratch("protected-keys", Some(input));
+        let store = open(&dir);
+        assert_eq!(
+            config::set_favorites(&store, &["New".into()], None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(content(&dir), input);
     }
 }
 
@@ -343,7 +430,7 @@ fn a_config_write_killed_after_its_step_reopens_whole() {
     let _integration_guard = crate::integration_lock();
     let before = ";; keep\n{:favorites [\"Before\"]\n :unknown {:a [1 2]}}\n";
     let dir = scratch("crash", Some(before));
-    let output = Command::new(std::env::current_exe().unwrap())
+    let output = Command::new(tine_store::test_binary::own_test_binary())
         .args([
             "--exact",
             "config_writes::crash_config_write_worker",
@@ -389,7 +476,7 @@ fn every_config_setter_goes_through_the_one_guarded_update() {
     let setters: Vec<&str> = SOURCE.split("\npub fn set_").skip(1).collect();
     assert_eq!(
         setters.len(),
-        12,
+        13,
         "a new config setter must be added to `setters()` above"
     );
     for body in setters {

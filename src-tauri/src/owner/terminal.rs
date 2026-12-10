@@ -80,12 +80,29 @@ pub(crate) fn read_verb(target: Target, verb: &str, args: Value) -> i32 {
     };
     let deadline = Instant::now() + RETRY_FOR;
     loop {
-        let result = client::connect(&root)
+        // A focused-page query has no reason to load a closed graph or start
+        // a headless owner. Ordinary graph reads retain automatic startup.
+        let connection = if verb == "page.current" {
+            match client::connect_existing(&root) {
+                Ok(None) => {
+                    let page = super::window::CurrentPage::NoCurrentPage {
+                        reason: super::window::NoCurrentPage::NoOwnerEndpoint,
+                    };
+                    print(&page.payload(), target.json);
+                    return 3;
+                }
+                Ok(Some(conn)) => Ok(conn),
+                Err(error) => Err(error),
+            }
+        } else {
+            client::connect(&root)
+        };
+        let result = connection
             .map_err(Failure::Reach)
             .and_then(|mut conn| conn.call(verb, args.clone()));
         let retry = match &result {
-            // A read is safe to ask again: busy is never admitted, and a
-            // lost read changed nothing.
+            // Reads can be asked again. page.current may already have created
+            // its stable graph identity; the guarded create reuses that winner.
             Err(Failure::Owner(body)) => body.code == "busy",
             Err(Failure::Lost(_)) => true,
             _ => false,
@@ -97,7 +114,11 @@ pub(crate) fn read_verb(target: Target, verb: &str, args: Value) -> i32 {
         return match result {
             Ok(ok) => {
                 print(&ok, target.json);
-                0
+                if ok["kind"] == "no-current-page" {
+                    3
+                } else {
+                    0
+                }
             }
             Err(failure) => report_failure(failure, target.json, "owner-start"),
         };
@@ -324,6 +345,15 @@ fn nodes(n: u64) -> String {
 pub(super) fn render(ok: &Value, out: &mut String) {
     use std::fmt::Write;
     match text(ok, "kind") {
+        "current-page" => {
+            let _ = writeln!(out, "{}\n{}", text(ok, "name"), text(ok, "url"));
+            if let Some(url) = ok["block_url"].as_str() {
+                let _ = writeln!(out, "{url}");
+            }
+        }
+        "no-current-page" => {
+            let _ = writeln!(out, "No current page: {}", text(ok, "reason"));
+        }
         "page" | "journal" => {
             let page = &ok["page"];
             let _ = writeln!(out, "# {}", text(page, "name"));
@@ -388,6 +418,26 @@ pub(super) fn render(ok: &Value, out: &mut String) {
                     out,
                     "skipped conflicted referrer: {}",
                     path.as_str().unwrap_or("")
+                );
+            }
+            for site in list(&ok["report"], "site_exceptions") {
+                let what = match site["disposition"].as_str() {
+                    Some("normalizedKey") => "property key respelled in key spelling",
+                    _ => "left unchanged, cannot spell the new name",
+                };
+                let _ = writeln!(
+                    out,
+                    "{what}: {} {} at bytes {}..{}",
+                    text(site, "path"),
+                    text(site, "kind"),
+                    count(site, "start"),
+                    count(site, "end")
+                );
+            }
+            if let Some(reason) = ok["report"]["config_skipped"].as_str() {
+                let _ = writeln!(
+                    out,
+                    "config.edn left unchanged ({reason}): its home page and favorites may still name the old page"
                 );
             }
         }
@@ -460,7 +510,11 @@ pub(super) fn render(ok: &Value, out: &mut String) {
                 git_line(page, out);
             }
             if let Some(again) = ok["revert_run"].as_str() {
-                let _ = writeln!(out, "undo this revert: tine run revert {again}");
+                let _ = writeln!(
+                    out,
+                    "undo this revert: {} run revert {again}",
+                    super::command_name()
+                );
             }
         }
         "deleted" => {

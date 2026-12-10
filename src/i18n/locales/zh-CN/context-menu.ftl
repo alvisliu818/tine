@@ -21,6 +21,8 @@ context-menu-delete-page-label = { $kind ->
    *[page] 删除页面
     }
 
+context-menu-delete-file-label = 删除文件“{ $path }”
+
 context-menu-ui-couldn-t-copy-clipboard-write-failed = 无法复制：写入剪贴板失败。
 
 context-menu-ui-page-actions = 页面操作
@@ -122,14 +124,12 @@ context-menu-ui-copy-page-ref = 复制页面引用
 
 context-menu-ui-copied-page-ref = 已复制页面引用
 
+context-menu-ui-copy-page-embed = 复制页面嵌入
+
+context-menu-ui-copied-page-embed = 已复制页面嵌入
+
 context-menu-ui-copy-export-as = 复制 / 导出为…
 context-menu-ui-share = 分享…
-
-context-menu-ui-copy-page-as-markdown = 将页面复制为 Markdown
-
-context-menu-ui-copied-page-as-markdown = 已将页面复制为 Markdown
-
-context-menu-ui-couldn-t-copy-page-as-markdown = 无法将页面复制为 Markdown。
 
 context-menu-ui-export-to-pdf = 导出为 PDF…
 
@@ -195,6 +195,10 @@ context-menu-ui-expand-all = 全部展开
 context-menu-ui-used-for-new-journals = ✓ 用于新日记
 
 context-menu-ui-use-for-new-journals = 用于新日记
+
+context-menu-ui-used-for-new-pages = ✓ 用于新页面
+
+context-menu-ui-use-for-new-pages = 用于新页面
 
 context-menu-ui-delete = { $count ->
     [one] 删除块

@@ -9,6 +9,10 @@ graph-allow-external-assets-directory = 允许外部附件目录吗？
 graph-graph-not-opened-its-external-assets-directory = 图谱未打开：其外部附件目录未获授权（{ $assetsDirectory }）。
 
 graph-some-pages-couldn-t-be-saved-resolve = 部分页面无法保存，请先解决冲突再切换图谱。
+graph-switch-refused-pages = { $more ->
+    [0] 以下页面的更改尚未保存，因此未切换图谱：{ $pages }。
+   *[other] 以下页面的更改尚未保存，因此未切换图谱：{ $pages }，以及另外 { $more } 个页面。
+    }
 
 graph-couldn-t-prepare-the-icloud-graph = 无法准备 iCloud 图谱。（{ $error }）
 
@@ -109,3 +113,4 @@ root-recovery-lock-unavailable = Tine 无法为恢复操作独占此图谱。请
 root-recovery-moved-durability-unwitnessed = 未保存的编辑已移入当前图谱，但 Tine 无法确认这次移动已持久保存。请保持此窗口打开，并在关闭 Tine 前检查已恢复的编辑。
 graph-open-other-app = 此图谱已在另一个 Tine 窗口中打开。
 root-moved-draft-error = 图谱文件夹被移动、替换或断开连接，且无法写入恢复副本。请保持此窗口打开并复制未保存的文本，直到设备存储恢复正常。
+graph-merge-unites-tags = 两个页面都有标签。合并前，保留页面的标签将变为：{ $tags }

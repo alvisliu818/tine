@@ -1,11 +1,12 @@
 //! NUI-LSDOC-0511: an Org `[[…]]` link inside a `#[[…]]` tag or inside
 //! emphasis, at top level and inside a `#+BEGIN_QUOTE` body, LF and CRLF.
 //! lsdoc v0.5.10 gave that inner link no source span at top level and a
-//! made-up zero-length span at the quote body start inside the quote (a
-//! debug build aborted the parse on a CRLF quote), so Linked References did
-//! not mark the emphasised link, or marked an empty place. Rename and merge
-//! go through the real path, `pages::rename_or_merge_page` on a page host
-//! (the audited save path), and assert the referrer's bytes on disk.
+//! made-up zero-length span at the quote body start inside the quote, so a
+//! rename or merge that places its edits by spans left the emphasised link
+//! naming the old page. Each case renames (or merges) through the real path,
+//! `pages::rename_or_merge_page` on a page host (the audited save path), and
+//! asserts the referrer's bytes on disk. Linked References must also mark the
+//! emphasised link where it stands.
 use std::fs;
 use tine_store::Store;
 
@@ -15,16 +16,14 @@ fn hosted<T>(store: &std::sync::Arc<Store>, run: impl FnOnce(&tine_store::PageHo
     run(&host)
 }
 
-/// The referrer page: every form at top level and inside a quote body. An Org
-/// labelled link `[[name][label]]` is left out on this line: its rename is a
-/// separate, span-independent gap of the text scanner here.
+/// The referrer page: every form at top level and inside a quote body.
 fn referrer(eol: &str, name: &str) -> String {
     [
-        format!("* top #[[{name}]] and *[[{name}]]*"),
+        format!("* top #[[{name}]] and *[[{name}]]* and /x [[{name}][lbl]]/"),
         "* quoted".to_string(),
         "#+BEGIN_QUOTE".to_string(),
         "a".to_string(),
-        format!("#[[{name}]] and *[[{name}]]*"),
+        format!("#[[{name}]] and *[[{name}]]* and /x [[{name}][lbl]]/"),
         "#+END_QUOTE".to_string(),
         String::new(),
     ]

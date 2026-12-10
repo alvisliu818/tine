@@ -2,10 +2,11 @@ import { shortcutKey } from "../shortcutKey";
 import { Rich } from "../i18n/Rich";
 import { msg, t } from "../i18n";
 import { nextResultIndex } from "../resultNavigation";
-import { For, Show, createSignal, createResource, createEffect, createMemo, onCleanup, type JSX } from "solid-js";
+import { For, Show, createSignal, createEffect, createMemo, onCleanup, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { bindingIdentity, captureBinding } from "../binding";
-import { bindingOwner, readOwned, writeOwned, type Owned } from "../owned";
+import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned, type Owned } from "../owned";
+import { coalescedRead } from "../coalescedRead";
 import { switcherOpen, closeSwitcher, switcherMode, switcherEmbryo, switcherPrefill, switcherPluginBlock, recentPages, isFavorite, openPageInSidebar, openBlockInSidebar, openPageContextMenu } from "../ui";
 import { createLongPress } from "../render/longPress";
 import { shouldOpenTextContextMenu } from "../contextMenuPolicy";
@@ -18,22 +19,25 @@ import { fuzzyScore } from "../editor/autocomplete";
 import { SEARCH_SYNTAX } from "../editor/searchQuery";
 import { EmojiText } from "../render/emoji";
 import { SearchResultRow } from "./SearchResultRow";
-import type { MatchSpan, ObjectiveMatchClass, PageKind } from "../types";
+import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
-import { createPage as saveCreatedPage, CreatePageRefusal, switcherPage } from "../document";
+import { createPage as saveCreatedPage, CreatePageRefusal, expandTemplateBlocks, switcherPage } from "../document";
 import type { QueryPageScope } from "../types";
+import { ownerPath } from "../pageIndex";
 import { blockDtoExternalId } from "../blockIdentity";
 import { readOr } from "../resourceRead";
 import { ResourceFailure } from "./ResourceFailure";
 import { queryAllWindows } from "../windowRealm";
+import { createGraphResource } from "../graphResource";
+import { prepareTemplateVars } from "../editor/templateVars";
 
 // One selectable result row.
 type Item =
   | { t: "page"; name: string; pageKind: PageKind; path?: string; spans?: MatchSpan[]; matchedAlias?: string; adaptiveClass: ObjectiveMatchClass; adaptiveIdentity: string; adaptiveFavorite: boolean }
   | { t: "create"; name: string }
   | { t: "command"; label: string; binding: string; run: () => void }
-  | { t: "block"; page: string; pageKind: PageKind; path?: string; blockId: string; text: string; crumb: string[]; spans: MatchSpan[]; adaptiveClass: ObjectiveMatchClass; adaptiveIdentity: string; adaptiveFavorite: boolean };
+  | { t: "block"; page: string; pageKind: PageKind; path?: string; blockId: string; pageHeader?: boolean; isComment?: boolean; text: string; crumb: string[]; spans: MatchSpan[]; adaptiveClass: ObjectiveMatchClass; adaptiveIdentity: string; adaptiveFavorite: boolean };
 
 interface Section {
   header: string;
@@ -93,9 +97,8 @@ export function QuickSwitcher(): JSX.Element {
   const pagesOnly = () => switcherMode() === "pages";
   const contentOnly = () => switcherMode() === "content";
   const currentPageOnly = () => currentPageScope() !== null;
-  // The backend search/quick-switch IPC keys off a debounced query so holding
-  // keys doesn't fire a whole-graph scan per character; local sections (recents,
-  // commands, create-option) still react to `query()` instantly.
+  // Only block search waits for a pause: page names must arrive while typing,
+  // independently of the more expensive block scan (GH #899).
   const [debouncedQuery, setDebouncedQuery] = createSignal("");
   let qTimer: ReturnType<typeof setTimeout> | undefined;
   createEffect(() => {
@@ -104,40 +107,55 @@ export function QuickSwitcher(): JSX.Element {
     qTimer = setTimeout(() => setDebouncedQuery(q), 110);
   });
   onCleanup(() => clearTimeout(qTimer));
-  // Fetch OG's complete ranked pools once per query. Presentation paging below
-  // changes only the rendered slice and therefore does not trigger another scan.
-  const [graphResultsResource, { refetch: retrySearch }] = createResource(
-    () => (commandsOnly() ? null : {
-      q: debouncedQuery(),
-      pages: currentPageOnly() || contentOnly() ? 0 : PAGE_POOL,
-      blocks: pagesOnly() ? 0 : BLOCK_POOL,
+  const pagesWanted = () => !currentPageOnly() && !contentOnly();
+  const blocksWanted = () => !pagesOnly();
+  const searchScope = {};
+  let searchLive = true;
+  const pageReads = coalescedRead<Owned<QueryExecution>>();
+  onCleanup(() => { searchLive = false; pageReads.cancel(); });
+  // Both branches still ask the same QueryPlan for its full ranked pool. A
+  // zero limit skips the other branch, so pages never wait for block ranking.
+  // Separate cancellation lanes keep the two requests from cancelling each
+  // other. Presentation paging below only slices these already-ranked pools.
+  // The request owner is `graphOwner`; createGraphResource keys it on the same
+  // epoch, so an answer the epoch outran is asked again (UI-SWITCHER-SEARCH-OUTLIVES-EPOCH-1111).
+  const searchResource = (target: "pages" | "blocks") => createGraphResource(
+    () => (!switcherOpen() || commandsOnly() || !(target === "pages" ? pagesWanted() : blocksWanted()) ? null : {
+      q: target === "pages" ? query() : debouncedQuery(),
       scope: currentPageScope(),
-      // Hits belong to one graph: a switch re-keys the search so the old graph's
-      // rows are neither shown nor reused.
       graphRoot: graphMeta()?.root ?? "",
       binding: bindingIdentity(),
       transliteration: pinyinMatchingEnabled(),
     }),
-    (s) => s && s.q.trim()
-      ? backend().runGraphSearch(
-          s.q,
-          s.pages,
-          s.blocks,
-          s.scope ? "quick-switch:current-page" : "quick-switch",
-          false,
-          s.scope ?? undefined,
-          undefined,
-          undefined,
-          s.transliteration,
-        )
-      : Promise.resolve({ hits: [], diagnostics: [], explanation: { branches: [] }, has_more: { pages: false, blocks: false }, cancelled: false })
+    async s => {
+      if (!s.q.trim()) return undefined;
+      const requestOwner = latestOwner(searchScope, target, graphOwner(() => searchLive && switcherOpen()
+        && s.q === (target === "pages" ? query() : debouncedQuery())));
+      const read = () => readOwned(requestOwner, backend().runGraphSearch(
+        s.q, target === "pages" ? PAGE_POOL : 0, target === "blocks" ? BLOCK_POOL : 0,
+        `${s.scope ? "quick-switch:current-page" : "quick-switch"}:${target}`,
+        false, s.scope ?? undefined, undefined, undefined, s.transliteration,
+      ));
+      const answer = target === "pages" ? await pageReads.run(requestOwner, read) : await read();
+      return answer?.kind === "current" ? answer.value : undefined;
+    },
   );
+  const [pageResultsResource, { refetch: retryPages }] = searchResource("pages");
+  const [blockResultsResource, { refetch: retryBlocks }] = searchResource("blocks");
+  const retrySearch = () => { void retryPages(); void retryBlocks(); };
+  const searchLoading = () => pageResultsResource.loading || (blocksWanted()
+    && (blockResultsResource.loading || debouncedQuery() !== query()));
   // A failed search says so (below) instead of throwing into the switcher's render
   // or claiming "No matched results".
   const graphResults = () => {
-    const result = readOr(graphResultsResource, undefined, "search results");
-    return pinyinMatchingEnabled() || !result ? result : {
-      ...result, hits: result.hits.filter(hit => hit.match_class !== "transliteration"),
+    const pages = pagesWanted() ? readOr(pageResultsResource, undefined, "search results") : undefined;
+    const blocks = blocksWanted() ? readOr(blockResultsResource, undefined, "search results") : undefined;
+    const hits = [...(pages?.hits ?? []).filter(hit => hit.entity === "page"),
+      ...(blocks?.hits ?? []).filter(hit => hit.entity === "block")];
+    return {
+      hits: pinyinMatchingEnabled() ? hits : hits.filter(hit => hit.match_class !== "transliteration"),
+      diagnostics: (pages ?? blocks)?.diagnostics ?? [],
+      has_more: { pages: pages?.has_more?.pages ?? false, blocks: blocks?.has_more?.blocks ?? false },
     };
   };
 
@@ -241,7 +259,9 @@ export function QuickSwitcher(): JSX.Element {
           pageKind: hit.kind,
           path: hit.path || undefined,
           blockId: blockDtoExternalId(hit.block),
+          pageHeader: !!(hit.block.page_property || hit.block.page_preamble),
           text: hit.display_text,
+          isComment: hit.is_comment,
           crumb: hit.block.breadcrumb ?? [],
           spans: hit.evidence.flatMap((evidence) => evidence.spans),
           adaptiveClass: hit.match_class ?? "body_evidence",
@@ -335,7 +355,8 @@ export function QuickSwitcher(): JSX.Element {
         it.run();
         return;
       case "block":
-        openPageAtBlock(it.page, it.pageKind, it.blockId, it.path);
+        if (it.pageHeader) it.path ? openFile(it.path, it.page, it.pageKind) : openPage(it.page, it.pageKind);
+        else openPageAtBlock(it.page, it.pageKind, it.blockId, it.path);
         break;
     }
     closeSwitcher();
@@ -362,7 +383,8 @@ export function QuickSwitcher(): JSX.Element {
         }
         break;
       case "block":
-        router.openPageAtBlock(it.page, it.pageKind, it.blockId, it.path);
+        if (it.pageHeader) it.path ? router.openFile(it.path, it.page, it.pageKind) : router.openPage(it.page, it.pageKind);
+        else router.openPageAtBlock(it.page, it.pageKind, it.blockId, it.path);
         break;
       case "command":
         it.run();
@@ -390,7 +412,7 @@ export function QuickSwitcher(): JSX.Element {
         it.run();
         break;
       case "block":
-        openRouteInOtherPane({ kind: "page", name: it.page, pageKind: it.pageKind, block: it.blockId, path: it.path });
+        openRouteInOtherPane({ kind: "page", name: it.page, pageKind: it.pageKind, block: it.pageHeader ? undefined : it.blockId, path: it.path });
         break;
     }
     closeSwitcher();
@@ -400,6 +422,8 @@ export function QuickSwitcher(): JSX.Element {
     recordChoice(it);
     if (it.t === "page") {
       openPageInSidebar(it.name, it.pageKind, it.path);
+    } else if (it.pageHeader) {
+      openPageInSidebar(it.page, it.pageKind, it.path);
     } else {
       // Search results can target a page that is not loaded in the frontend.
       // Opening is read-only (OG writes an id:: only when a reference is created).
@@ -419,7 +443,7 @@ export function QuickSwitcher(): JSX.Element {
         ? openInNewTab({ kind: "page", name: it.name, pageKind: it.pageKind, path: it.path })
         : openPageInNewTab(it.name, it.pageKind);
     else if (it.t === "block") openInNewTab({
-      kind: "page", name: it.page, pageKind: it.pageKind, block: it.blockId, path: it.path,
+      kind: "page", name: it.page, pageKind: it.pageKind, block: it.pageHeader ? undefined : it.blockId, path: it.path,
     });
   };
 
@@ -441,14 +465,32 @@ export function QuickSwitcher(): JSX.Element {
       // results arrive, so any name that already resolves (a page or an alias)
       // opens its target. Only an absent name writes a file.
       if (resolved.kind !== "absent") {
-        const path = resolved.kind === "existing" ? resolved.id : resolved.owners[0];
+        const path = ownerPath(resolved);
+        if (!path) throw new Error("resolved page has no file");
         const targetResult = await readOwned(owner, backend().getPageByPath(path));
         if (targetResult.kind === "stale") return stale();
         const target = targetResult.value;
         if (!target) throw new Error("resolved page disappeared");
         return { kind: "current", value: { name: target.name, pageKind: target.kind, path: target.id } };
       }
-      const saved = await writeOwned(owner, saveCreatedPage(name, switcherPage(name), { bindingGeneration: binding.backendGeneration }));
+      let page = switcherPage(name);
+      const templateName = graphMeta()?.default_page_template;
+      if (templateName) {
+        try {
+          const templates = await readOwned(owner, backend().listTemplates(templateName));
+          if (templates.kind === "stale") return stale();
+          const template = templates.value.find((candidate) => candidate.name === templateName);
+          if (template) {
+            await prepareTemplateVars();
+            page = switcherPage(name, expandTemplateBlocks(template, name));
+          }
+        } catch (error) {
+          // A missing or unreadable template must not stop the page from being
+          // created; say why it is empty instead of failing the create.
+          pushToast(msg("quick-switcher-could-not-apply-page-template", { name, error: String(error) }), "warn");
+        }
+      }
+      const saved = await writeOwned(owner, saveCreatedPage(name, page, { bindingGeneration: binding.backendGeneration }));
       return saved.kind === "stale" ? stale() : { kind: "current", value: null };
     } catch (error) {
       if (error instanceof CreatePageRefusal && error.reason === "graph-changed") return stale();
@@ -649,11 +691,11 @@ export function QuickSwitcher(): JSX.Element {
                 {graphResults()!.diagnostics.map((diagnostic) => diagnostic.message).join(" · ")}
               </div>
             </Show>
-            <ResourceFailure of={graphResultsResource} what="search results" onRetry={() => void retrySearch()} />
-            <Show when={query().trim() && (graphResultsResource.loading || debouncedQuery() !== query())}>
+            <ResourceFailure of={pageResultsResource.error ? pageResultsResource : blockResultsResource} what="search results" onRetry={retrySearch} />
+            <Show when={query().trim() && searchLoading()}>
               <div class="switcher-empty" role="status">{t("quick-switcher-searching")}</div>
             </Show>
-            <Show when={query().trim() && !graphResultsResource.loading && debouncedQuery() === query() && flat().length === 0 && graphResultsResource.error === undefined && !(graphResults()?.diagnostics.length ?? 0)}>
+            <Show when={query().trim() && !searchLoading() && flat().length === 0 && pageResultsResource.error === undefined && blockResultsResource.error === undefined && !(graphResults()?.diagnostics.length ?? 0)}>
               <div class="switcher-empty">{t("quick-switcher-no-matched-results")}</div>
             </Show>
           </div>
@@ -740,7 +782,7 @@ function Row(props: { item: Item }): JSX.Element {
       );
     case "block":
       return (
-        <SearchResultRow page={it.page} breadcrumb={it.crumb} text={it.text} spans={it.spans} />
+        <SearchResultRow page={it.page} breadcrumb={it.crumb} text={it.text} spans={it.spans} isComment={it.isComment} />
       );
   }
 }

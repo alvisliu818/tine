@@ -1,4 +1,4 @@
-import { msg } from "./i18n";
+import { msg, renderEnglish } from "./i18n";
 // Device-local view/navigation preferences (persisted in tine-settings.json via the
 // generic app_bool backend, so they survive a restart; localStorage does not in the
 // Tine app on WebKitGTK).
@@ -9,6 +9,37 @@ import { writePreference, loadPreference, seedPreference, preferenceRevision, pr
 import { pushToast } from "./toasts";
 
 const KEY_REUSE_TABS = "nav_reuse_tabs";
+const KEY_SHOW_WORKSPACES = "show_workspaces";
+const [showWorkspacesSig, setShowWorkspacesSig] = createSignal(true);
+
+/** Reactive device preference for saved-Workspace controls; reading is O(1). */
+export const showWorkspaces = showWorkspacesSig;
+
+/** Show or hide controls without changing workspace data. One device write;
+ * failure rolls back and toasts through the shared preference writer. */
+export function setShowWorkspaces(on: boolean): void {
+  writePreference(showWorkspacesSig, setShowWorkspacesSig, on, next => backend().setAppBool(KEY_SHOW_WORKSPACES, next), msg("toast-save-workspaces-failed"));
+}
+
+const KEY_SHOW_HELP_BUTTON = "show_help_button";
+const [showHelpButtonSig, setShowHelpButtonSig] = createSignal(true);
+let showHelpButtonListener: ((on: boolean) => void) | null = null;
+
+/** Reactive device preference for the corner "?" button (GH #926); reading is O(1).
+ *  Off hides only the button: the help menu still opens from the palette and
+ *  Settings → Help & diagnostics lists the same entries. */
+export const showHelpButton = showHelpButtonSig;
+
+/** Embed hook: observe user-driven changes without changing persistence. */
+export function setShowHelpButtonListener(listener: ((on: boolean) => void) | null): void {
+  showHelpButtonListener = listener;
+}
+
+/** One device write; failure rolls back and toasts through the shared preference writer. */
+export function setShowHelpButton(on: boolean): void {
+  writePreference(showHelpButtonSig, setShowHelpButtonSig, on, next => backend().setAppBool(KEY_SHOW_HELP_BUTTON, next), msg("toast-save-help-button-failed"));
+  showHelpButtonListener?.(on);
+}
 
 const KEY_QUERY_TEXT_OPEN = "query_text_open";
 
@@ -29,7 +60,7 @@ export const searchResultsOpenInThisTab = searchOpensHere;
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. O(1) plus backend write. */
 export function setSearchResultsOpenInThisTab(on: boolean): void {
-  writePreference(searchOpensHere, setSearchOpensHereSig, on, (next) => backend().setAppBool(KEY_SEARCH_OPENS_HERE, next), "search results preference");
+  writePreference(searchOpensHere, setSearchOpensHereSig, on, (next) => backend().setAppBool(KEY_SEARCH_OPENS_HERE, next), msg("toast-save-search-results-failed"));
 }
 
 /** Test seam: set the destination without persisting. */
@@ -45,7 +76,7 @@ export const mobileNavigationAtBottom = mobileNavBottom;
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. O(1) plus backend write. */
 export function setMobileNavigationAtBottom(on: boolean): void {
-  writePreference(mobileNavBottom, setMobileNavBottomSig, on, (next) => backend().setAppBool(KEY_MOBILE_NAV_BOTTOM, next), "navigation buttons preference");
+  writePreference(mobileNavBottom, setMobileNavBottomSig, on, (next) => backend().setAppBool(KEY_MOBILE_NAV_BOTTOM, next), msg("toast-save-navigation-buttons-failed"));
 }
 
 /** Test seam: set the placement without persisting. */
@@ -60,7 +91,7 @@ export const queryTextOpen = queryTextOpenSig;
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. O(1) plus backend write. */
 export function setQueryTextOpen(on: boolean): void {
-  writePreference(queryTextOpenSig, setQueryTextOpenSig, on, (next) => backend().setAppBool(KEY_QUERY_TEXT_OPEN, next), "query text preference");
+  writePreference(queryTextOpenSig, setQueryTextOpenSig, on, (next) => backend().setAppBool(KEY_QUERY_TEXT_OPEN, next), msg("toast-save-query-text-failed"));
 }
 
 /** Test seam: set the remembered state without persisting. */
@@ -76,11 +107,13 @@ export const navReuseTabs = reuseTabs;
 /** Apply now and queue a device-local write. Failure rolls back and toasts;
  * return does not confirm persistence. O(1) plus backend write. */
 export function setNavReuseTabs(on: boolean): void {
-  writePreference(reuseTabs, setReuseTabsSig, on, (next) => backend().setAppBool(KEY_REUSE_TABS, next), "tab reuse preference");
+  writePreference(reuseTabs, setReuseTabsSig, on, (next) => backend().setAppBool(KEY_REUSE_TABS, next), msg("toast-save-reuse-tabs-failed"));
 }
 
 /** Load the device preference at startup (default ON); read failure toasts and resolves. */
 export async function initNavSettings(): Promise<void> {
+  loadPreference(showWorkspacesSig, setShowWorkspacesSig, () => backend().getAppBool(KEY_SHOW_WORKSPACES, true), v => v, renderEnglish(msg("settings-show-workspaces")));
+  loadPreference(showHelpButtonSig, setShowHelpButtonSig, () => backend().getAppBool(KEY_SHOW_HELP_BUTTON, true), v => v, renderEnglish(msg("settings-show-help-button")));
   loadPreference(queryTextOpenSig, setQueryTextOpenSig, () => backend().getAppBool(KEY_QUERY_TEXT_OPEN, false), (v) => v, "query text preference");
   loadPreference(mobileNavBottom, setMobileNavBottomSig, () => backend().getAppBool(KEY_MOBILE_NAV_BOTTOM, false), (v) => v, "navigation buttons preference");
   loadPreference(searchOpensHere, setSearchOpensHereSig, () => backend().getAppBool(KEY_SEARCH_OPENS_HERE, false), (v) => v, "search results preference");

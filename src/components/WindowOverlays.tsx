@@ -7,6 +7,8 @@ import { AudioOverlay } from "./AudioOverlay";
 import { HelpPopup } from "./HelpShortcuts";
 import { DatePicker } from "./DatePicker";
 import { FormulaEditor } from "./FormulaEditor";
+import { RenameAliasDialog } from "./RenameAliasDialog";
+import { RenameHelperDialog } from "./RenameHelperDialog";
 import { PageProps } from "./PageProps";
 import { ExportModal } from "./ExportModal";
 import { PdfExportDialog } from "./PdfExportDialog";
@@ -15,6 +17,7 @@ import { ShareDialog } from "./ShareDialog";
 import { QuickShareDialog } from "./QuickShareDialog";
 import { GraphNamePrompt } from "./GraphNamePrompt";
 import { CommentNamePrompt } from "./CommentNamePrompt";
+import { LinkSchemePrompt } from "./LinkSchemePrompt";
 import { FailureBoundary } from "./FailureBoundary";
 import { DrawerBackground } from "./MobileDrawerShell";
 import { queryExportRequest, settingsOpen } from "../ui";
@@ -52,6 +55,8 @@ export function WindowOverlays(props: {
       <Show when={here()}>
         <FailureBoundary region="Page properties"><PageProps /></FailureBoundary>
         <FailureBoundary region="Export"><ExportModal /></FailureBoundary>
+        <FailureBoundary region="The rename dialog"><RenameAliasDialog /></FailureBoundary>
+        <FailureBoundary region="The rename dialog"><RenameHelperDialog /></FailureBoundary>
       </Show>
       {props.recovery}
       <Show when={here()}>
@@ -61,6 +66,7 @@ export function WindowOverlays(props: {
         <FailureBoundary region="Query export"><QueryExportDialog request={queryExportRequest} /></FailureBoundary>
         <FailureBoundary region="Graph creation"><GraphNamePrompt /></FailureBoundary>
         <FailureBoundary region="Your name"><CommentNamePrompt /></FailureBoundary>
+        <FailureBoundary region={t("links-remembered-schemes")}><LinkSchemePrompt /></FailureBoundary>
         <FailureBoundary region={t("css-editor-title")}><CssEditor /></FailureBoundary>
         <Show when={settingsOpen()}>
           <Suspense>

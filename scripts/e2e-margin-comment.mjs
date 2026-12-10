@@ -2,13 +2,14 @@
 // routed named page, select words in a block, click Comment, type a reply, and
 // the page file on disk holds a child bullet with the reply and `tine.quote::`. The
 // app must not reload on Ctrl+R (the webview's default for that chord). The
-// window is narrow, so the comment renders inline (the margin column is
+// window is narrow, so the comment opens in a popover (the margin column is
 // scripts/e2e-margin-column.mjs). The graph is under git and no name is set, so
 // the first comment asks for "Your name" once (tine#841); the name given there
 // is a device setting, shown in Settings, and the comment and the reply written
-// with Enter both carry `tine.author:: <name>`.
+// with the composer both carry `tine.author:: <name>`.
 import { execFileSync, spawn } from "node:child_process";
 import { remote } from "webdriverio";
+import { editorSelector, editorText, withEditor } from "./lib/e2e-block-editor.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
@@ -94,6 +95,12 @@ async function blockWith(text) {
   if (!id) throw new Error(`No block containing ${text}`);
   return browser.$(`[data-block-id="${id}"]`);
 }
+// The chip clips its own box (overflow: hidden, for the icon knob), so WebDriver's getText atom reads a visible chip
+// as empty: assert the chip's text content, that the driver finds it displayed, and that it has a visible box.
+async function assertAuthorChip(block, name, message) {
+  const chip = await block.$(".author-chip");
+  if ((await chip.getProperty("textContent")).trim() !== name || !await chip.isDisplayed() || !((await chip.getSize()).width > 0)) throw new Error(message);
+}
 try {
   browser = await remote({
     hostname: "127.0.0.1", port: DRIVER_PORT, path: "/", logLevel: "error", connectionRetryCount: 1, connectionRetryTimeout: 60_000,
@@ -103,7 +110,7 @@ try {
   await browser.$(".ls-block, .page-title").waitForExist({ timeout: 20_000 });
   await assertAppLease(account);
   console.log("app bundle:", await browser.execute(() => document.querySelector('link[rel="modulepreload"][href*="app-"]')?.getAttribute("href")));
-  // A window too narrow for the margin column (slice 2): comments stay inline.
+  // A window too narrow for the margin column: comments open in a live popover.
   await browser.setWindowSize(1000, 820);
   await openPageByName(browser, PAGE_NAME);
 
@@ -112,38 +119,39 @@ try {
   const initialBytes = fs.readFileSync(PAGE_FILE, "utf8");
   const quote = await blockWith("A quoted passage");
   if ((await quote.$(".md-quote").getText()).includes("tine.author")) throw new Error("Author metadata rendered inside the quote");
-  if (await quote.$(".author-chip").getText() !== "Quote Agent") throw new Error("Quote lost its author mark");
+  await assertAuthorChip(quote, "Quote Agent", "Quote lost its author mark");
   await shot("00-author-and-quote");
   if (fs.readFileSync(PAGE_FILE, "utf8") !== initialBytes) throw new Error("Viewing the quote rewrote its bytes");
   const authored = await blockWith("Authored note");
   const following = await blockWith("A following sentinel");
   const before = (await following.getLocation()).y;
   await authored.$(".block-content").click();
-  await browser.$("textarea.block-editor").waitForExist({ timeout: 5000 });
-  if (await browser.$("textarea.block-editor").getValue() !== "Authored note") throw new Error("Ordinary author metadata is visible in the editor");
+  await browser.$(editorSelector()).waitForExist({ timeout: 5000 });
+  if (await editorText(browser) !== "Authored note") throw new Error("Ordinary author metadata is visible in the editor");
   if (!await authored.$(".author-chip").isDisplayed()) throw new Error("Author chip disappeared during editing");
   const after = (await following.getLocation()).y;
   if (Math.abs(after - before) > 1) throw new Error(`Opening the authored block moved the following row: ${before} -> ${after}`);
   proof.steps.push({ outcome: "author hidden; mark and chip visible; following row stable", before, after });
   await shot("01-hidden-author-editor");
-  await browser.execute(() => { const ta = document.querySelector("textarea.block-editor"); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  await withEditor(browser, "", editor => editor.select(editor.value.length));
   await browser.keys(" revised");
   await browser.keys(["Escape"]);
   await waitForFileText(PAGE_FILE, text => text.includes("Authored note revised\n  tine.author:: Ada Marks  \t\n"), { timeoutMs: 20_000 });
   await quote.$(".block-content").click();
-  await browser.$("textarea.block-editor").waitForExist({ timeout: 5000 });
-  if (await browser.$("textarea.block-editor").getValue() !== "> A quoted passage") throw new Error("Quote editor exposes its author property");
-  await browser.execute(() => { const ta = document.querySelector("textarea.block-editor"); const at = ta.value.indexOf("quoted"); ta.setSelectionRange(at, at + 6); });
+  await browser.$(editorSelector()).waitForExist({ timeout: 5000 });
+  if (await editorText(browser) !== "> A quoted passage") throw new Error("Quote editor exposes its author property");
+  await withEditor(browser, "", editor => { const at = editor.value.indexOf("quoted"); editor.select(at, at + 6); });
   await browser.keys("revised"); await browser.keys(["Escape"]);
   await waitForFileText(PAGE_FILE, text => text.includes("> A revised passage") && text.includes("tine.author:: Quote Agent  \t"), { timeoutMs: 20_000 });
   await browser.refresh(); await ensureMainWindow(browser); await openPageByName(browser, PAGE_NAME);
   const reopenedQuote = await blockWith("A revised passage");
-  if ((await reopenedQuote.$(".md-quote").getText()).includes("tine.author") || await reopenedQuote.$(".author-chip").getText() !== "Quote Agent") throw new Error("Saved quote lost its text/author separation after reload");
+  if ((await reopenedQuote.$(".md-quote").getText()).includes("tine.author")) throw new Error("Saved quote lost its text/author separation after reload");
+  await assertAuthorChip(reopenedQuote, "Quote Agent", "Saved quote lost its text/author separation after reload");
   proof.steps.push("quote author never rendered as prose; retained author bytes survive an edit and reload");
   const reopened = await blockWith("Authored note revised");
   await reopened.$(".block-content").click();
-  await browser.$("textarea.block-editor").waitForExist({ timeout: 5000 });
-  await browser.execute(() => { const ta = document.querySelector("textarea.block-editor"); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  await browser.$(editorSelector()).waitForExist({ timeout: 5000 });
+  await withEditor(browser, "", editor => editor.select(editor.value.length));
   await browser.keys(" pending");
   await reopened.$(".author-chip").click();
   await browser.waitUntil(() => browser.execute(() => [...document.querySelectorAll(".ctx-item")].some(b => b.textContent.trim() === "Remove author")), { timeout: 5000 });
@@ -159,21 +167,18 @@ try {
   const agent = await browser.$(`.page-blocks .ls-block.authored`);
   await agent.waitForExist({ timeout: 10_000 });
   await (await agent.$(".block-content")).click();
-  const editor = await browser.$(".page-blocks textarea.block-editor");
+  const editor = await browser.$(editorSelector(".page-blocks"));
   await editor.waitForExist({ timeout: 5_000 });
 
   // A marker that a webview reload would erase.
   await browser.execute(() => { window.__marginE2E = "alive"; });
   // Select the phrase in the editor, as a mouse or Shift+arrow selection would.
-  const selected = await browser.execute((phrase) => {
-    const ta = document.querySelector(".page-blocks textarea.block-editor");
+  const selected = await withEditor(browser, ".page-blocks", (ta, phrase) => {
     const at = ta.value.indexOf(phrase);
-    ta.focus();
-    ta.setSelectionRange(at, at + phrase.length);
-    return ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    ta.select(at, at + phrase.length);
+    return ta.value.slice(ta.start, ta.end);
   }, PHRASE);
   if (selected !== PHRASE) throw new Error(`selection was ${JSON.stringify(selected)}`);
-  await browser.execute(() => document.querySelector("textarea.block-editor").dispatchEvent(new Event("select", { bubbles: true })));
   const toolbar = await browser.execute(() => {
     const button = document.querySelector('[data-selection-action="comment"]');
     return !!button?.querySelector("svg") && button === button.closest(".sel-toolbar").querySelector(":scope > button:last-of-type")
@@ -198,17 +203,17 @@ try {
   if (deviceSettings().comment_name_prompt_declined) throw new Error("saving a name recorded a decline");
 
   // The caret moves into the new comment's empty body line.
-  await browser.waitUntil(() => browser.execute(() => {
-    const ta = document.querySelector(".page-blocks textarea.block-editor");
-    return !!ta && ta.closest(".comment-in-thread") && ta.value === "" && ta.selectionStart === 0 && document.activeElement === ta;
+  await browser.waitUntil(() => withEditor(browser, ".comment-thread-popup", ta => {
+    return !!ta && ta.element.closest(".comment-in-thread") && ta.value === "" && ta.start === 0 && ta.focused;
   }), { timeout: 5_000, timeoutMsg: "Ctrl+R did not open an empty body editor on the new comment" });
   if ((await browser.execute(() => window.__marginE2E)) !== "alive") throw new Error("Ctrl+R reloaded the webview");
 
   await browser.keys(REPLY);
-  // Enter in the comment's text starts a reply as its last child.
-  await browser.keys(["Enter"]);
-  await browser.keys(REPLY_2);
   await browser.keys(["Escape"]);
+  await browser.$(".comment-card").moveTo();
+  await browser.$(".comment-reply-draft").click();
+  await browser.keys(REPLY_2);
+  await browser.keys(["Control", "Enter"]);
 
   // On disk: the reply is a child of the agent block and carries tine.quote::.
   const saved = await waitForFileText(PAGE_FILE, (text) => text.includes(REPLY_2) && text.includes(`tine.quote:: ${PHRASE}`), { timeoutMs: 20_000 });
@@ -218,12 +223,12 @@ try {
   const indent = (line) => line.length - line.trimStart().length;
   if (indent(lines[replyLine]) === 0) throw new Error(`reply is not a child bullet: ${JSON.stringify(saved)}`);
   if (lines[replyLine + 1]?.trim() !== `tine.quote:: ${PHRASE}`) throw new Error(`tine.quote:: does not follow the reply: ${JSON.stringify(saved)}`);
-  // The comment's own property lines: tine.quote::, its context (ADR 0075, MC2), then tine.author::.
+  // The comment's quote/context, author and immutable creation date.
   const props = [];
   for (let i = replyLine + 1; i < lines.length && !lines[i].trimStart().startsWith("- "); i++) props.push(lines[i].trim());
   if (!props.some((line) => line.startsWith("tine.quote-prefix:: "))) throw new Error(`the comment carries no tine.quote-prefix:: (MC2): ${JSON.stringify(saved)}`);
-  // Your name: the comment carries it, and so does the reply written with Enter.
-  if (props[props.length - 1] !== `tine.author:: ${MY_NAME}`) throw new Error(`the comment does not carry tine.author:: ${MY_NAME}: ${JSON.stringify(saved)}`);
+  // Your name: the comment carries it, and so does the reply from the composer.
+  if (props[props.length - 2] !== `tine.author:: ${MY_NAME}` || !/^tine.date:: \d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(props[props.length - 1])) throw new Error(`the comment does not carry its author and creation date: ${JSON.stringify(saved)}`);
   const secondReply = lines.findIndex((line) => line.trimStart() === `- ${REPLY_2}`);
   if (secondReply < 0 || indent(lines[secondReply]) <= indent(lines[replyLine]) || lines[secondReply + 1]?.trim() !== `tine.author:: ${MY_NAME}`) {
     throw new Error(`the reply does not nest under the comment with tine.author:: ${MY_NAME}: ${JSON.stringify(saved)}`);
@@ -237,17 +242,17 @@ try {
 
   // Rendered: a comment card with the quote, and the phrase marked in the parent.
   await browser.waitUntil(() => browser.execute((phrase) =>
-    document.querySelector(".page-blocks .ls-block.comment-card .comment-quote-text")?.textContent === phrase
+    document.querySelector(".comment-thread-popup .ls-block.comment-card .comment-quote-text")?.textContent === phrase
       && document.querySelector(".page-blocks .comment-quote-anchor")?.textContent === phrase, PHRASE), {
     timeout: 5_000, timeoutMsg: "the comment did not render as a card with its quote and a marked passage",
   });
   // Your own name renders as "you", not as an agent.
-  const chips = await browser.execute(() => [...document.querySelectorAll(".page-blocks .ls-block.comment-in-thread .author-chip")]
+  const chips = await browser.execute(() => [...document.querySelectorAll(".comment-thread-popup .ls-block.comment-in-thread .author-chip")]
     .map((el) => ({ text: el.textContent, agent: el.classList.contains("agent") })));
   if (!chips.length || chips.some((chip) => chip.text !== "you" || chip.agent)) throw new Error(`own comments are not shown as you: ${JSON.stringify(chips)}`);
   const beforeDraft = fs.statSync(PAGE_FILE).mtimeMs;
   await browser.execute(() => document.querySelector(".comment-card").dispatchEvent(new MouseEvent("mouseenter")));
-  // Focus via the native pointer after hovering the inline thread.
+  // Focus via the native pointer after hovering the live thread.
   await browser.$(".comment-card").moveTo();
   const draft = await browser.$(".comment-card > .comment-composer textarea");
   await draft.click();
@@ -268,7 +273,7 @@ try {
   await browser.$(".comment-card").moveTo();
   await draft.click();
   await browser.keys("A draft reply");
-  await browser.keys(["Enter"]);
+  await browser.keys(["Control", "Enter"]);
   const drafted = await waitForFileText(PAGE_FILE, text => text.includes("A draft reply"), { timeoutMs: 20_000 });
   const draftLines = drafted.split("\n");
   const draftAt = draftLines.findIndex(line => line.trim() === "- A draft reply");
@@ -277,13 +282,10 @@ try {
   await browser.$(".margin-thread .comment-card").waitForExist({ timeout: 5000 });
   const content = await browser.$(".comment-card > .block-main .block-content");
   await content.click();
-  await browser.$("textarea.block-editor").waitForExist({ timeout: 5000 });
-  await browser.execute(() => {
-    const ta = document.querySelector("textarea.block-editor");
-    ta.focus(); ta.setSelectionRange(0, 1);
-  });
+  await browser.$(editorSelector()).waitForExist({ timeout: 5000 });
+  await withEditor(browser, "", editor => editor.select(0, 1));
   await browser.keys(["Control", "r"]);
-  await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches("textarea.block-editor") && document.activeElement.value === ""), { timeout: 5000 });
+  await browser.waitUntil(() => withEditor(browser, "", editor => editor?.focused && editor.value === ""), { timeout: 5000 });
   await browser.keys("A quoted child");
   await browser.keys(["Escape"]);
   await waitForFileText(PAGE_FILE, text => text.includes("A quoted child") && text.includes("tine.quote:: I"), { timeoutMs: 20_000 });
@@ -295,7 +297,7 @@ try {
   await browser.keys("A draft worth thought");
   await browser.execute(() => document.querySelector(".comment-reply-draft").setSelectionRange(2, 7));
   await browser.keys(["Control", "r"]);
-  await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches("textarea.block-editor") && document.activeElement.value === ""), { timeout: 5000 });
+  await browser.waitUntil(() => withEditor(browser, "", editor => editor?.focused && editor.value === ""), { timeout: 5000 });
   await browser.keys("A nested draft remark");
   await browser.keys(["Escape"]);
   await waitForFileText(PAGE_FILE, text => text.includes("A draft worth thought") && text.includes("A nested draft remark") && text.includes("tine.quote:: draft"), { timeoutMs: 20_000 });

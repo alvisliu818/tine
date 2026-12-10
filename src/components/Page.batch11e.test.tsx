@@ -16,7 +16,7 @@ import { clearRecent, recentPages, setRecentPages } from "../ui";
 import { graphEpoch, setGraphMeta } from "../graphSession";
 import { installKeybindings } from "../keybindings";
 import { setToasts, toasts } from "../toasts";
-import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
+import { acceptPageMoves, bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { STALE_VERSION } from "../document/host/protocol";
 
 beforeAll(async () => { await initParser(); });
@@ -66,11 +66,13 @@ describe("batch 11e page identity and journal continuity", () => {
     const first = journalDto(today, "Visible today");
     const second = journalDto(older, "Move me");
     vi.spyOn(backend(), "journalFeedPage").mockResolvedValue(feedResponse([first, second]));
-    await bindTestHost(); // the cross-day transfer needs a storage host (L2-14)
     const mounted = mount(() => <PageView />);
     try {
       const id = second.blocks[0].id;
       await vi.waitFor(() => expect(mounted.root.querySelector(`[data-block-id="${id}"]`)).not.toBeNull());
+      // A move between pages runs through the page host, which the app binds at startup.
+      await bindTestHost();
+      acceptPageMoves();
       startEditing(id, 2);
       await vi.waitFor(() => expect(maybeEditorIn(mounted.root.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!)).not.toBeNull());
       const editor = maybeEditorIn(mounted.root.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!)!;

@@ -1,6 +1,6 @@
 //! Pages a page host holds (STEP3 §5, R13, A-V4, A-H1, A-H2). While a
-//! host holds a page, its publication consumer (or a reservation's
-//! transaction) is the page's only index writer, and everything installed
+//! host holds a page, its publication consumer is the page's only
+//! index writer, and everything installed
 //! about the page comes from the bytes that writer last published
 //! (`derived.rs`, (G)): a newer disk read installed there could be
 //! overwritten by an older host event still on its way to the consumer
@@ -72,14 +72,16 @@ impl Graph {
     /// at `path` from. With no host, `Disk` for every page.
     /// The row for the owner's `bytes` of `key`: the disk row its hold
     /// retired when `claim` holds exactly these bytes under the same entry
-    /// (R1, GH #623), else parsed ([`Self::owned_row`]). A saved Document
-    /// always reparses, to keep its runtime ids.
+    /// (R1, GH #623), else parsed ([`Self::owned_row`], against `row`, the
+    /// page's current row document). A saved Document always reparses, to
+    /// keep its runtime ids.
     pub(super) fn claimed_row(
         &self,
         key: &str,
         bytes: &[u8],
         doc: Option<&Document>,
         claim: Option<Row>,
+        row: Option<&Arc<Document>>,
     ) -> Option<Row> {
         let rev = std::str::from_utf8(bytes).ok().map(content_rev);
         let reuse = claim.filter(|(_, _, disk)| doc.is_none() && rev.as_ref() == Some(&disk.rev));
@@ -93,7 +95,8 @@ impl Graph {
                 return Some((entry, document, disk));
             }
         }
-        self.owned_row(key, bytes, doc)
+        // No row: the publication settles the page, which lists why.
+        self.owned_row(key, bytes, doc, row).ok().flatten()
     }
 
     pub(crate) fn source(&self, path: &Path) -> Source {
@@ -102,24 +105,25 @@ impl Graph {
 
     /// The listed paths a whole-graph build leaves out: those a held or
     /// unknown identity names ((G)); their rows are their owners'.
-    pub(super) fn withheld(&self, listed: &[PageEntry]) -> HashSet<PathBuf> {
+    pub(super) fn withheld(&self, listed: &[PageEntry], memo: &mut Memo) -> HashSet<PathBuf> {
         if self.held.is_empty() {
             return HashSet::new();
         }
-        let mut memo = Memo::default();
         listed
             .iter()
-            .filter(|entry| !self.disk_sourced_in(&mut memo, &entry.path))
+            .filter(|entry| !self.disk_sourced_in(memo, &entry.path))
             .map(|entry| entry.path.clone())
             .collect()
     }
 
-    /// A page's name from the content its document is built from (A-H1),
-    /// for every build and source: an ordinary page's `title::`, else its
-    /// decoded file stem; a journal's is its date.
-    pub(super) fn name_from(&self, entry: &PageEntry, content: &str) -> io::Result<String> {
-        if entry.kind != PageKind::Page {
-            return Ok(entry.name.clone());
+    /// Name `entry` from the content its document is built from (A-H1), for
+    /// every build and source: a journals-directory file keeps the date its
+    /// file name gives; any other file claims what its `title::`, else its
+    /// decoded file stem, claims (`page_identity::page_file_claim`: a date
+    /// is that day). On an error the entry keeps its file-name claim.
+    pub(super) fn name_from(&self, entry: &mut PageEntry, content: &str) -> io::Result<()> {
+        if entry.path.starts_with(self.journals_path()) {
+            return Ok(());
         }
         let stem = entry
             .path
@@ -127,7 +131,9 @@ impl Graph {
             .and_then(|stem| stem.to_str())
             .unwrap_or("");
         let stem = decode_page_name(stem, self.current_config().file_name_format);
-        page_identity::effective_page_name_from_text(&entry.path, &stem, content)
+        let name = page_identity::effective_page_name_from_text(&entry.path, &stem, content)?;
+        page_identity::set_page_file_claim(&self.current_journal_format(), entry, name);
+        Ok(())
     }
 }
 

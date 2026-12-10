@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderEnglish, type UiText } from "./i18n";
 import type { GraphFolderPickResult, PreparedGraphFolder, LoadGraphResult } from "./backend";
 import type { GraphMeta, PageDto, PageRead } from "./types";
+import type { Unsettled } from "./document";
 import { APP_IOS_DISPLAY_NAME } from "./appIdentity";
+import { expectOrderedIn } from "./testOrder.test.support";
 
 const toastLabel = (text: string | UiText) => typeof text === "string" ? text : renderEnglish(text);
 
@@ -13,13 +15,14 @@ const META: GraphMeta = {
   preferred_workflow: "now",
   shortcuts: {},
   start_of_week: 6,
-  block_hidden_properties: [], linked_references_collapsed_threshold: 100,
+  block_hidden_properties: [], linked_references_collapsed_threshold: 100, ref_default_open_blocks_level: 2,
   default_journal_template: "Daily",
   favorites: [],
   journal_page_title_format: "MMM do, yyyy",
   journal_file_name_format: "yyyy_MM_dd",
   preferred_format: "md",
   macros: {},
+  enable_tooltip: true, file_name_format: "legacy", doc_mode_enter_for_new_block: false, logical_outdenting: false, enable_search_remove_accents: true, quick_capture_template_text: null, quick_capture_template_media: null, quick_capture_default_page: null, quick_capture_insert_today: false, quick_capture_redirect_page: false,
   enable_timetracking: true,
   show_brackets: true,
   logbook_with_second_support: true,
@@ -95,7 +98,13 @@ async function loadHarness(
     frozen = true;
     return () => { frozen = false; };
   });
-  const flushAll = vi.fn(async () => true);
+  // `flushAll`'s answer for the switch: true, false (develop's unnamed failure)
+  // or the barrier's reason (`flushAllUnsettled`).
+  const flushAll = vi.fn(async (_departure: boolean): Promise<boolean | Unsettled> => true);
+  const flushAllUnsettled = vi.fn(async (departure: boolean): Promise<Unsettled | null> => {
+    const flushed = await flushAll(departure);
+    return flushed === true ? null : flushed === false ? { kind: "no-answer" } : flushed;
+  });
   const resetFrozen: boolean[] = [];
   const resetStore = vi.fn(() => { resetFrozen.push(frozen); });
 
@@ -114,7 +123,7 @@ async function loadHarness(
     setRightSidebar: vi.fn(),
     seedFavorites: vi.fn(),
     favorites: () => [],
-    renamePageInNavigation: vi.fn(),
+    followPagesInNavigation: vi.fn(),
     pruneSidebarBlocks: vi.fn(),
     pushToast: vi.fn(),
     refreshJournalConflicts: vi.fn(async () => {}),
@@ -132,6 +141,7 @@ async function loadHarness(
     graphEpoch: () => 0,
     bumpDataRev: vi.fn(),
     bumpGraphEpoch: () => { events.push("bump-epoch"); onEpoch?.(); },
+    bumpPageInventoryRev: () => { events.push("bump-inventory"); },
   }));
   vi.doMock("./pdfOwnership", () => ({
     drainPdfWork,
@@ -139,10 +149,9 @@ async function loadHarness(
     activatePdfOwnership,
   }));
   vi.doMock("./document", () => ({
-    resetStore, flushAll, tryFreezeGraphRewrite, bindHost: vi.fn(async () => {}),
+    resetStore, flushAllUnsettled, flushAll: async () => await flushAllUnsettled(false) === null, tryFreezeGraphRewrite, bindHost: vi.fn(async () => {}),
     installRenameRefreshHandler: vi.fn(),
     favoritesArrangementPage: vi.fn(), favoritesArrangementBlocks: vi.fn(),
-    reloadHlsIfLoaded: vi.fn(),
     createPage,
     journalTemplatePage: (title: string, blocks: unknown[], page?: PageRead | null) => ({
       name: title, kind: "journal", title, pre_block: page?.pre_block ?? null, blocks, format: page?.format,
@@ -163,17 +172,16 @@ async function loadHarness(
     flushSession: vi.fn(async () => {}),
   }));
   const focused = { activeId: () => "tab", routeIntentRevision: () => 0, route: () => ({ kind: "journals" }), openPage };
-  vi.doMock("./panes", () => ({ resetPaneLayoutToSingle: vi.fn(), focusedRouter: () => focused }));
+  vi.doMock("./panes", () => ({ resetPaneLayoutToSingle: vi.fn(), removePageTargetAcrossPanes: vi.fn(), rewritePagesAcrossPanes: vi.fn(), focusedRouter: () => focused }));
   vi.doMock("./journal", () => ({
     journalTitle: journal?.journalTitle ?? (() => "Jul 10th, 2026"),
     appNow: () => new Date(),
     localDayKey: (date = new Date()) => date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate(),
-    setJournalTitleFormat: journal?.setJournalTitleFormat ?? vi.fn(),
-    isJournalTitle: () => false,
+    setJournalFormats: journal ? (title: string | null | undefined) => journal.setJournalTitleFormat(title) : vi.fn(),
   }));
   vi.doMock("./editor/templateVars", () => ({ applyTemplateVars, prepareTemplateVars }));
   vi.doMock("./warmCache", () => ({ waitForWarmCache }));
-  vi.doMock("./pageIndex", () => ({ resetPageIndex, linkPageKind: () => "page" }));
+  vi.doMock("./pageIndex", () => ({ resetPageIndex, linkTarget: (name: string) => ({ name, kind: "page" }) }));
   vi.doMock("./lsShim", () => ({ CUSTOM_CSS_STYLE_ID: "test-css", ensureLsShimStyle: vi.fn() }));
   vi.doMock("./themeGallery", () => ({ ensureThemeStyle: vi.fn() }));
   vi.doMock("./platform", () => ({ isMobile: () => platform !== "desktop", platformKind: vi.fn(async () => platform) }));
@@ -229,6 +237,29 @@ it("keeps canonical graph identity and an open workspace when reopening the curr
   harness.api.loadGraph.mockResolvedValue({ kind: "already_current", meta: { ...META, root, display_root }, binding_generation: 1 });
   await expect(harness.loadGraphPath(root)).resolves.toEqual({ kind: "already_current", root });
   expect(workspaceVisible).toBe(true);
+});
+
+// UI-FEED-FIRST-CHANGE-RESTART: the open answer's published revision is the
+// window's change-summary baseline, so the session's first change summary is
+// read as a delta (a full one restarts a scrolled Journals feed).
+it("graph open takes the change-summary baseline from the open answer", async () => {
+  const harness = await loadHarness(null);
+  harness.api.loadGraph.mockResolvedValue({ kind: "loaded", meta: META, binding_generation: 1, published_rev: "41" });
+  await harness.loadGraphPath(META.root);
+  const { applyChangeSummary, changeSummary } = await import("./changeSummary");
+  const first = { rev: "42", full: false, pages: ["a"], blocks: [], linksTo: [], props: {}, inventoryChanged: false };
+  applyChangeSummary(first);
+  expect(changeSummary()).toEqual(first);
+  applyChangeSummary({ ...first, rev: "44" });
+  expect(changeSummary()?.full).toBe(true);
+});
+
+it("graph open without a published revision keeps the first summary full", async () => {
+  const harness = await loadHarness(null);
+  await harness.loadGraphPath(META.root);
+  const { applyChangeSummary, changeSummary } = await import("./changeSummary");
+  applyChangeSummary({ rev: "42", full: false, pages: ["a"], blocks: [], linksTo: [], props: {}, inventoryChanged: false });
+  expect(changeSummary()?.full).toBe(true);
 });
 
 // Ported from master graph.test.tsx "mobile graph folder picker" (027b5ae15,
@@ -729,13 +760,15 @@ describe("default journal template graph bind", () => {
     expect(waitForWarmCache).not.toHaveBeenCalled();
   });
 
-  it("resets the page index after a rename, before the epoch bump", async () => {
+  it("resets the page index after a rename, before the inventory bump", async () => {
     const { refreshAfterRename, events, resetPageIndex, resetAt } = await loadHarness(null);
 
-    refreshAfterRename("Old", "New");
+    refreshAfterRename((page) => page.name === "Old" ? { name: "New", pageKind: page.pageKind } : null);
     expect(resetPageIndex).toHaveBeenCalledTimes(1);
     expect(resetAt).toEqual([0]);
-    expect(events).toEqual(["bump-epoch"]);
+    // D-20261102-PERF row 3: no display-epoch bump, which reran every mounted
+    // reader; the rename's precise publication summary refreshes the rest.
+    expect(events).toEqual(["bump-inventory"]);
   });
 
   it("invalidates stale loads on bind; the visible-journal request materializes the template", async () => {
@@ -867,9 +900,7 @@ describe("PDF graph ownership", () => {
     expect(harness.events).toEqual(expect.arrayContaining([
       "drain-pdf", "retire-pdf", "load-next", "reset-tabs",
     ]));
-    expect(harness.events.indexOf("drain-pdf")).toBeLessThan(harness.events.indexOf("retire-pdf"));
-    expect(harness.events.indexOf("retire-pdf")).toBeLessThan(harness.events.indexOf("load-next"));
-    expect(harness.events.indexOf("load-next")).toBeLessThan(harness.events.indexOf("reset-tabs"));
+    expectOrderedIn(harness.events, "drain-pdf", "retire-pdf", "load-next", "reset-tabs");
     expect(harness.activatePdfOwnership).toHaveBeenLastCalledWith(nextMeta.root);
   });
 
@@ -905,8 +936,7 @@ describe("PDF graph ownership", () => {
     });
     await harness.loadGraphPath("/tmp/other-graph");
     expect(harness.closeAllWorkspaceWindows).toHaveBeenCalledWith("graph-switch");
-    expect(harness.events.indexOf("drain-pdf")).toBeLessThan(harness.events.indexOf("close-windows"));
-    expect(harness.events.indexOf("close-windows")).toBeLessThan(harness.events.indexOf("load-next"));
+    expectOrderedIn(harness.events, "drain-pdf", "close-windows", "load-next");
   });
 
   it("publishes a fresh PDF generation for a same-root force refresh", async () => {
@@ -961,6 +991,101 @@ describe("an edit typed while a graph switch is in flight (og A, 20B open item 5
     expect(harness.activatePdfOwnership).toHaveBeenLastCalledWith(META.root);
     const { toasts } = await import("./toasts");
     expect(toasts().at(-1)).toMatchObject({ kind: "error", message: expect.stringContaining("couldn't be saved") });
+  });
+});
+
+// tine#1041: a refused switch says what it refused for. Pages the host would
+// not publish are named by the files the host gave (three, then a count), with
+// no action on the notice; every other reason keeps the fixed text.
+describe("a refused graph switch names its pages (tine#1041)", () => {
+  const stuck = (...files: string[]): Unsettled => ({ kind: "stuck", files });
+  async function refusedSwitch(check: "first" | "late", reason: Unsettled) {
+    const harness = await loadHarness(null);
+    await harness.loadGraphPath(META.root);
+    if (check === "first") harness.flushAll.mockResolvedValueOnce(reason);
+    else harness.flushAll.mockResolvedValueOnce(true).mockResolvedValueOnce(reason);
+    await expect(harness.loadGraphPath("/tmp/other-graph")).resolves.toEqual({ kind: "aborted" });
+    expect(harness.api.loadGraph).toHaveBeenCalledOnce();
+    const { toasts } = await import("./toasts");
+    return { toast: toasts().at(-1)! };
+  }
+
+  it.each(["first", "late"] as const)("the %s switch check names a stuck page, with no action", async (check) => {
+    const { toast } = await refusedSwitch(check, stuck("pages/Repro 964.md"));
+    expect(toast).toMatchObject({ kind: "error", message: expect.stringContaining("pages/Repro 964.md") });
+    expect(toast.message).not.toContain("resolve conflicts");
+    expect(toast.action).toBeUndefined();
+  });
+
+  it("names only the refused files, three of them and a count", async () => {
+    const { toast } = await refusedSwitch("first", stuck("pages/Z.md", "pages/Y.md", "journals/2026_11_25.md", "pages/W.md"));
+    expect(toast.message).toContain("pages/Z.md, pages/Y.md, journals/2026_11_25.md, and 1 more");
+    expect(toast.message).not.toContain("pages/W.md");
+    expect(toast.action).toBeUndefined();
+  });
+
+  // Which file a page key stands for is the host's answer: the notice shows
+  // what it was given and reads nothing out of it.
+  it("shows the host's file names as given", async () => {
+    const { toast } = await refusedSwitch("first", stuck("pages/b.md", "pages/a b\u00001.md"));
+    expect(toast.message).toContain("pages/b.md, pages/a b\u00001.md");
+    expect(toast.action).toBeUndefined();
+  });
+
+  it("the same refusal again is the same notice with a count, as before", async () => {
+    const harness = await loadHarness(null);
+    await harness.loadGraphPath(META.root);
+    harness.flushAll.mockResolvedValue(stuck("pages/a.md"));
+    await harness.loadGraphPath("/tmp/other-graph");
+    await harness.loadGraphPath("/tmp/other-graph");
+    const { toasts } = await import("./toasts");
+    const named = toasts().filter((toast) => toast.message.includes("pages/a.md"));
+    expect(named).toHaveLength(1);
+    expect(named[0].count).toBe(2);
+  });
+
+  // Step 2: a switch to another graph asks both barriers for a departure, so a
+  // page no window has worked on, kept by its exact draft, does not hold it. Opening
+  // the first graph and refreshing the same graph ask for full publication.
+  it("asks for a departure only when the target is another graph", async () => {
+    const harness = await loadHarness(null);
+    await harness.loadGraphPath(META.root);
+    expect(harness.flushAll.mock.calls).toEqual([[false]]);
+    harness.flushAll.mockClear();
+    await harness.loadGraphPath(META.root, { forceRefresh: true });
+    expect(harness.flushAll.mock.calls).toEqual([[false], [false]]);
+    harness.flushAll.mockClear();
+    await harness.loadGraphPath("/tmp/other-graph");
+    expect(harness.flushAll.mock.calls).toEqual([[true], [true]]);
+  });
+
+  // An old iOS container spelling of the open graph is a different string, so
+  // the first barrier takes it for a departure; after the rebase it is the
+  // same graph, and the last barrier asks for full publication.
+  it("an iOS path rebased onto the open graph ends with the full barrier", async () => {
+    const stale = "/var/mobile/Containers/Data/Application/OLD/Documents/template-graph";
+    const harness = await loadHarness(null, undefined, true, true, undefined, undefined, { platform: "ios" });
+    await harness.loadGraphPath(META.root);
+    harness.api.prepareGraphFolder.mockResolvedValue({ status: "ready", location: "local", path: META.root });
+    harness.flushAll.mockClear();
+    harness.flushAll.mockResolvedValueOnce(true).mockResolvedValueOnce(stuck("pages/a.md"));
+    await expect(harness.loadGraphPath(stale)).resolves.toEqual({ kind: "aborted" });
+    expect(harness.flushAll.mock.calls).toEqual([[true], [false]]);
+    const { toasts } = await import("./toasts");
+    expect(toasts().at(-1)).toMatchObject({ kind: "error", message: expect.stringContaining("pages/a.md") });
+  });
+
+  it.each([
+    ["no answer", { kind: "no-answer" }],
+    ["still busy", { kind: "busy" }],
+    ["unbound", { kind: "unbound" }],
+  ] as const)("%s: develop's text, no action", async (_label, reason) => {
+    for (const check of ["first", "late"] as const) {
+      const { toast } = await refusedSwitch(check, reason);
+      expect(toast).toMatchObject({ kind: "error", message: expect.stringContaining("resolve conflicts before switching graphs") });
+      expect(toast.action).toBeUndefined();
+      vi.resetModules();
+    }
   });
 });
 
@@ -1053,12 +1178,12 @@ it("opens with the config-read problem available to Settings and clears it on a 
   const failure = await import("./uiFailure");
   const report = vi.spyOn(failure, "reportUiFailure");
   expect(await loadGraphPath(META.root)).toMatchObject({ kind: "loaded" });
-  const { graphConfigProblem } = await import("./graph");
-  expect(graphConfigProblem()).toEqual(problem);
+  const { graphConfigUnreadable } = await import("./graphConfig");
+  expect(graphConfigUnreadable()).toBe(true);
   expect(report).toHaveBeenCalledWith("config-read", problem);
   expect(createPage).not.toHaveBeenCalled();
   expect(await loadGraphPath(META.root, { forceRefresh: true })).toMatchObject({ kind: "loaded" });
-  expect(graphConfigProblem()).toBeNull();
+  expect(graphConfigUnreadable()).toBe(false);
 });
 
 

@@ -2,15 +2,16 @@
 //! that produces it (SPEC §7.1, §4.1).
 //!
 //! It lives in tine-core rather than in the Tauri command layer because the
-//! query publisher (`publish/app_export.rs`) bakes the exact answer the
-//! frontend's `parseQuery` would receive; two implementations would drift
-//! apart in precisely the merge order §4.1 fixes.
+//! query publisher and the frontend's `parseQuery` share the merge order
+//! §4.1 fixes.
 
 use super::ir::{
     Attr, CmpOp, Filter, Leaf, Query, ScopedDisplaySettings, Source, Value, ViewSettings,
 };
 use super::registry::Registry;
 use super::QueryInput;
+use crate::query_edn::js_whitespace;
+use std::sync::LazyLock;
 
 /// The wire dialect a `query_parse` caller names.
 ///
@@ -53,6 +54,12 @@ impl QueryTextDialect {
 pub struct ParsedQuery {
     pub query: Query,
     pub view: ViewSettings,
+    /// UTF-16 spans of the textual current-page variable in the authored argument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub current_page_tokens: Vec<(usize, usize)>,
+    /// Whether the typed current-page input takes its context from the focused pane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current_page_input: bool,
     /// OG's read-only table request: options, query-table, or a trailing table.
     /// Explicit Tine presentation properties override this in the renderer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -62,6 +69,46 @@ pub struct ParsedQuery {
     /// The D-18 on-query cue for a Logseq form that adds no condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub og_hint: Option<OgQueryHint>,
+}
+
+impl ParsedQuery {
+    /// Whether the authored query carries either kind of current-page input.
+    pub fn uses_current_page(&self) -> bool {
+        self.current_page_input || !self.current_page_tokens.is_empty()
+    }
+}
+
+/// The Logseq textual current-page variable's occurrences, in byte order.
+fn current_page_tokens(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    static TOKEN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // template.cljs:28. JS dot excludes all four line terminators, but the
+        // first character of the capture is only constrained by [^%].
+        regex::Regex::new(r"<%([^%][^\n\r\u{2028}\u{2029}]*?)%>").unwrap()
+    });
+    TOKEN.captures_iter(text).filter_map(|capture| {
+        (capture[1].trim_matches(js_whitespace).to_lowercase() == "current page")
+            .then(|| capture.get(0).unwrap().range())
+    })
+}
+
+/// Bind the textual current-page variable for execution. Callers check the
+/// resulting source against their parser limits before parsing it.
+pub fn bind_current_page<'a>(text: &'a str, page: &str) -> std::borrow::Cow<'a, str> {
+    let mut tokens = current_page_tokens(text).peekable();
+    if tokens.peek().is_none() {
+        return text.into();
+    }
+    let mut bound = String::new();
+    let mut end = 0;
+    for span in tokens {
+        bound.push_str(&text[end..span.start]);
+        bound.push_str("[[");
+        bound.push_str(page);
+        bound.push_str("]]");
+        end = span.end;
+    }
+    bound.push_str(&text[end..]);
+    bound.into()
 }
 
 /// **The on-query cue for Logseq's "no condition" forms (D-18, GH #422).**
@@ -255,7 +302,7 @@ pub fn parse_query_pair(
     block_properties: &[(String, String)],
     registry: &Registry,
 ) -> ParsedQuery {
-    let (query, parsed_view) = super::parse_query_input(
+    let (query, parsed_view, current_page_input) = super::parse::parse_query_input_details(
         text,
         dialect.input(),
         crate::date::JournalDate::today(),
@@ -273,12 +320,24 @@ pub fn parse_query_pair(
             if original.trim_end().ends_with("table"));
     let scoped = super::view::read_scoped_display_settings(block_properties);
     let og_hint = og_query_hint(&query);
+    let mut end = 0;
+    let mut utf16 = 0;
+    let current_page_tokens = current_page_tokens(text)
+        .map(|span| {
+            let start = utf16 + text[end..span.start].encode_utf16().count();
+            utf16 = start + text[span.clone()].encode_utf16().count();
+            end = span.end;
+            (start, utf16)
+        })
+        .collect();
     ParsedQuery {
         og_hint,
         query,
         legacy_table,
         view: super::view::merge_block_property_view(&parsed_view, block_properties),
         scoped,
+        current_page_tokens,
+        current_page_input,
     }
 }
 
@@ -323,6 +382,156 @@ pub fn anchored_view(parsed: &ParsedQuery, anchor: super::ir::Anchor) -> ViewSet
 mod tests {
     use super::*;
     use crate::query::ir::Anchor;
+
+    #[test]
+    fn current_page_uses_effective_edn_inputs() {
+        use crate::query::ir::{ExecutionContext, Quant, Rel};
+        let vector =
+            "[:find (pull ?b [*]) :in $ ?p :where [?page :block/name ?p] [?b :block/page ?page]]";
+        let mut cases = vec![
+            (" :inputs [:current-page]".into(), Some("focused")),
+            (" :inputs, [:current-page]".into(), Some("focused")),
+            (
+                " :inputs ; comment\n [:current-page]".into(),
+                Some("focused"),
+            ),
+            (
+                " :inputs ; comment\r\n [:current-page]".into(),
+                Some("focused"),
+            ),
+            (" :inputs ; comment\r [:current-page]".into(), None),
+            (" ; comment\r :inputs [:current-page]".into(), None),
+            (
+                " :inputs #_ :ignored [:current-page]".into(),
+                Some("focused"),
+            ),
+            (
+                " :inputs #_ [:ignored] [:current-page]".into(),
+                Some("focused"),
+            ),
+            (
+                " :inputs [#_ :ignored :current-page]".into(),
+                Some("focused"),
+            ),
+            (
+                " :inputs [#_ [:ignored] :current-page]".into(),
+                Some("focused"),
+            ),
+            (
+                r#" :inputs [#_ :current-page "literal"]"#.into(),
+                Some("literal"),
+            ),
+            (
+                r#" :inputs [#_ [:current-page] "literal"]"#.into(),
+                Some("literal"),
+            ),
+            (" :inputs [[:current-page]]".into(), None),
+            (" :inputs\u{feff}[:current-page]".into(), Some("focused")),
+            (" :inputs\u{0085}[:current-page]".into(), None),
+            (" :inputs (:current-page)".into(), Some("focused")),
+            (
+                " :inputs [:current-page] :note #unknown :value".into(),
+                None,
+            ),
+            (" :inputs [:current-page] #_ #unknown :value".into(), None),
+        ];
+        for decoy in [
+            "{:inputs [VALUE]}",
+            "[:inputs [VALUE]]",
+            "(:inputs [VALUE])",
+            "#{:inputs [VALUE]}",
+            "#queue [:inputs [VALUE]]",
+            r#"\""#,
+            r"\;",
+        ] {
+            for discard in [":note", "#_"] {
+                let accepted = !(discard == "#_" && decoy.starts_with("#queue"));
+                cases.push((
+                    format!(
+                        " {discard} {} :inputs [:current-page]",
+                        decoy.replace("VALUE", ":ignored")
+                    ),
+                    accepted.then_some("focused"),
+                ));
+                cases.push((
+                    format!(
+                        " {discard} {} :inputs ; gap\n [\"literal\"]",
+                        decoy.replace("VALUE", ":current-page")
+                    ),
+                    accepted.then_some("literal"),
+                ));
+            }
+        }
+        let mut differences = Vec::new();
+        for (options, expected) in cases {
+            for source in [
+                format!("{vector}{options}"),
+                format!("{{:query {vector}{options}}}"),
+            ] {
+                let parsed =
+                    parse_query_pair(&source, QueryTextDialect::MacroQuery, &[], Registry::none());
+                let page = if parsed.current_page_input {
+                    "Focused"
+                } else {
+                    "Owner"
+                };
+                let resolved = super::super::resolve_for_execution(
+                    &parsed.query,
+                    &ExecutionContext::on_page(page),
+                    crate::date::JournalDate::today(),
+                );
+                let filter = expected.map(|page| {
+                    Filter::rel(
+                        Rel::Page,
+                        Quant::Any,
+                        Filter::attr(Attr::Name, CmpOp::Eq, Value::text(page)),
+                    )
+                });
+                let actual = resolved.is_executable().then(|| &resolved.query().filter);
+                if actual != filter.as_ref()
+                    || parsed.current_page_input != (expected == Some("focused"))
+                {
+                    differences.push(format!("{source:?}: context = {page}, filter = {actual:?}"));
+                }
+            }
+        }
+        assert!(differences.is_empty(), "{differences:#?}");
+    }
+
+    #[test]
+    fn current_page_uses_logseq_template_matches() {
+        let mut differences = Vec::new();
+        for (token, focused) in [
+            ("<% CuRrEnT PaGe %>", true),
+            ("<%\u{feff}CuRrEnT PaGe\u{feff}%>", true),
+            ("<%\u{0085}CuRrEnT PaGe\u{0085}%>", false),
+            ("<%\ncurrent page %>", true),
+            ("<% current page\n%>", false),
+            ("<%x <% current page %>", false),
+            ("<%\r\ncurrent page %>", false),
+            ("<% current page\u{2029}%>", false),
+        ] {
+            let source = format!("(and [[🪴]] {token})");
+            let parsed =
+                parse_query_pair(&source, QueryTextDialect::MacroQuery, &[], Registry::none());
+            let expected_span = if focused {
+                vec![(12, 12 + token.encode_utf16().count())]
+            } else {
+                vec![]
+            };
+            let expected_arg = if focused {
+                "(and [[🪴]] [[Focused]])"
+            } else {
+                &source
+            };
+            if parsed.current_page_tokens != expected_span
+                || bind_current_page(&source, "Focused") != expected_arg
+            {
+                differences.push(format!("{source:?} → {:?}", parsed.current_page_tokens));
+            }
+        }
+        assert!(differences.is_empty(), "{differences:#?}");
+    }
 
     /// The producer half of the published-export view key: the engine writes
     /// its `ViewSettings` DENSELY (every list field present, empty or not),

@@ -49,6 +49,54 @@ fn gh628_inputs_resolve_without_changing_numeric_dates_or_string_identity() {
     }
 }
 
+/// GH #1017: a date disjunction lowers one filter per date kind present, each
+/// with the trailing predicates, so the lowered query grows with the query's
+/// size, never with inner options times trailing predicates.
+#[test]
+fn gh1017_lowered_date_disjunction_grows_linearly_in_options_and_predicates() {
+    let nodes = |n: usize| {
+        let options = (0..n)
+            .map(|i| match i % 2 {
+                0 => "[?h :block/page ?p]",
+                _ => "[?h :block/ref-pages ?p]",
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let predicates = (0..n)
+            .map(|i| format!("[(< ?d {})]", 20261201 + i))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let source = format!(
+            "[:find (pull ?h [*]) :where [?h :block/marker \"TODO\"] (or-join [?h ?d] (and (or {options}) [?p :block/journal-day ?d]) [?h :block/scheduled ?d]) {predicates}]"
+        );
+        let (query, _, ignored) = advanced_pred(&source, None, TODAY);
+        assert!(ignored.is_empty(), "{n}: {ignored:?}");
+        let filter = serde_json::to_string(&query.expect("lowered").filter).unwrap();
+        filter.matches("\"kind\":").count()
+    };
+    let [quarter, half, full] = [256, 512, 1024].map(nodes);
+    // Exactly linear: doubling the options and the predicates doubles the
+    // increment (options × predicates would quadruple it).
+    assert_eq!(full - half, 2 * (half - quarter), "{quarter} {half} {full}");
+    // Three kinds (journal page, referenced journal, scheduled), each one
+    // date binding plus the 1,024 predicates, a few nodes per leaf.
+    assert!(full <= 3 * 4 * (1024 + 4), "{full}");
+}
+
+/// GH #1017: many date disjunctions on one date variable are all refused, and
+/// the query does not run.
+#[test]
+fn gh1017_repeated_date_disjunctions_on_one_date_are_refused() {
+    for n in [2, 1024] {
+        let groups =
+            "(or-join [?h ?d] [?h :block/scheduled ?d] [?h :block/deadline ?d]) ".repeat(n);
+        let source = format!("[:find (pull ?h [*]) :where [?h :block/marker \"TODO\"] {groups}]");
+        let (query, _, ignored) = advanced_pred(&source, None, TODAY);
+        assert!(query.is_none(), "{n}");
+        assert!(!ignored.is_empty(), "{n}");
+    }
+}
+
 #[test]
 fn gh628_arbitrary_joins_rules_projections_and_transforms_refuse_whole() {
     let today = crate::date::JournalDate::from_ordinal(20261008);
@@ -286,6 +334,198 @@ fn advanced_datalog_is_unsupported() {
 }
 
 #[test]
+fn advanced_query_reads_unused_edn_literals() {
+    let clause = r#"[:find (pull ?b [*]) :where [?b :block/marker "TODO"]]"#;
+    let expected = advanced_pred(clause, None, TODAY).0.unwrap().filter;
+    let mut failures = Vec::new();
+    for option in [
+        r":note \o1",
+        r":note \o12",
+        r":note \o101",
+        r"#_ \o101",
+        ":note 0x12",
+        ":note 0X12",
+        ":note 022",
+        ":note 2r10",
+        ":note 2R10",
+        ":note 1/2",
+        ":note 01.5",
+        ":note 01e2",
+        ":note 01M",
+        ":note 0x12N",
+        r#":note #inst "2026-11-23""#,
+        r#":note #inst "2026-11-23T01:02:03.456+01:00""#,
+        r#":note #uuid "d9af1396-8889-4e6f-8995-023cf4bc11d2""#,
+        ":note #queue [1 2]",
+        ":note #js [1 2]",
+        r#":note #js {"x" 1 :tag 2}"#,
+        ":note #:ns{:value 1}",
+        r#":note "\uD800""#,
+        r#":note "\uDC00""#,
+        r#":note "\uD83D\uDE00""#,
+        r#":note #uuid "\uD800""#,
+        r#":note #js {"\uD800" "\uDC00"}"#,
+    ] {
+        let map = format!("{{:query {clause} {option}}}");
+        let stream = format!("{clause} {option}");
+        let begin = match crate::query_edn::inspect_begin_query(&map) {
+            crate::query_edn::BeginQueryMatch::Supported { query, .. } => Some(query),
+            _ => None,
+        };
+        for (kind, source) in [
+            ("map", Some(map)),
+            ("stream", Some(stream)),
+            ("BEGIN_QUERY", begin),
+        ] {
+            let filter = source.map(|source| {
+                let (query, _) =
+                    parse_query_input(&source, QueryInput::MacroQuery, TODAY, Registry::none());
+                resolve_for_execution(&query, &ExecutionContext::default(), TODAY)
+                    .query()
+                    .filter
+                    .clone()
+            });
+            if filter.as_ref() != Some(&expected) {
+                failures.push((kind, option));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "TODO row refused: {failures:?}");
+    for tag in [
+        r#"#inst "2026-11-23""#,
+        r#"#uuid "ABC""#,
+        "#queue []",
+        "#js []",
+        "#js {:a 1}",
+    ] {
+        let map = format!("{{:query {clause} #_ {tag}}}");
+        let stream = format!("{clause} #_ {tag}");
+        assert!(advanced_pred(&map, None, TODAY).0.is_none(), "{map}");
+        assert!(advanced_pred(&stream, None, TODAY).0.is_none(), "{stream}");
+        assert!(matches!(
+            crate::query_edn::inspect_begin_query(&map),
+            crate::query_edn::BeginQueryMatch::Unsupported { .. }
+        ));
+    }
+}
+
+#[test]
+fn advanced_rules_use_decoded_clauses_and_inputs() {
+    assert!(advanced_pred(
+        r#"[:find ?b :where (or (task ?b #{"TODO"}) (priority ?b #{:not-a-string}))]"#,
+        None,
+        TODAY,
+    )
+    .0
+    .is_none());
+    let expected = advanced_pred(r#"[:find ?b :where (task ?b #{"TODO"})]"#, None, TODAY)
+        .0
+        .unwrap()
+        .filter;
+    for source in [
+        r#"[:find ?b :where (task ?b #{"T\u004fDO" #_ "DONE"})]"#,
+        r#"[:find ?b :where (task ?b #{"TODO" ; "DONE"
+        })]"#,
+    ] {
+        assert_eq!(
+            advanced_pred(source, None, TODAY).0.unwrap().filter,
+            expected
+        );
+    }
+    let scheduled =
+        |arg| format!(r#"[:find ?b :in $ ?d :where [?b :block/scheduled ?d]] :inputs [{arg}]"#);
+    for arg in ["0x12", "022", "36/2", "18N"] {
+        assert_eq!(
+            advanced_pred(&scheduled(arg), None, TODAY)
+                .0
+                .unwrap()
+                .filter,
+            advanced_pred(&scheduled("18"), None, TODAY)
+                .0
+                .unwrap()
+                .filter,
+            "{arg}"
+        );
+    }
+}
+
+#[test]
+fn advanced_lowering_reads_one_edn_tree() {
+    let clause = r#"[:find (pull ?b [*]) :where [?b :block/marker "TODO"]]"#;
+    for (options, expected) in [
+        ("", None),
+        (
+            ":result-transform (fn [xs] (sort-by (fn [row] (get row :block/scheduled 1)) xs))",
+            None,
+        ),
+        (":rules []", Some("rules")),
+        (
+            ":result-transform (fn [rows] (take 2 rows))",
+            Some("result-transform"),
+        ),
+        (
+            ":result-transform nil :result-transform nil",
+            Some("result-transform"),
+        ),
+    ] {
+        let source = format!("{clause} {options}");
+        crate::edn::STREAM_READS.set(0);
+        let (lowered, _, ignored) = advanced_pred(&source, None, TODAY);
+        assert_eq!(lowered.is_some(), expected.is_none(), "{ignored:?}");
+        assert_eq!(ignored, expected.into_iter().collect::<Vec<_>>());
+        assert_eq!(crate::edn::STREAM_READS.get(), 1, "{source}");
+    }
+    crate::edn::STREAM_READS.set(0);
+    let (_, _, ignored) =
+        advanced_pred(&format!(r#"{clause} :result-transform #"x""#), None, TODAY);
+    assert_eq!(ignored, ["result-transform"]);
+    assert_eq!(crate::edn::STREAM_READS.get(), 2);
+}
+
+#[test]
+fn declaration_reads_are_shared_by_each_entry_path() {
+    use super::wire_parse::{parse_query_pair, QueryTextDialect};
+    let vector = r#"[:find ?b :in $ ?p :where [?page :block/name ?p] [?b :block/page ?page]]"#;
+    let transform = "(fn [rows] (sort-by (fn [row] (get row :block/content)) rows))";
+    let map = format!("{{:query {vector} :inputs [:current-page] :result-transform {transform}}}");
+    let stream = format!("{vector} :inputs [:current-page] :result-transform {transform}");
+    let once = |label, operation: &mut dyn FnMut()| {
+        crate::edn::STREAM_READS.set(0);
+        operation();
+        assert_eq!(crate::edn::STREAM_READS.get(), 1, "{label}");
+    };
+    for (source, dialect) in [
+        (map.as_str(), QueryTextDialect::Advanced),
+        (map.as_str(), QueryTextDialect::MacroQuery),
+        (stream.as_str(), QueryTextDialect::MacroQuery),
+    ] {
+        once(
+            "wire parse, current-page classification and display sort",
+            &mut || {
+                let answer = parse_query_pair(source, dialect, &[], Registry::none());
+                assert!(answer.current_page_input);
+                assert_eq!(answer.view.sort.len(), 1);
+            },
+        );
+        let parsed = parse_query_pair(source, dialect, &[], Registry::none());
+        once("execution lowering, child policy and sort", &mut || {
+            let resolved =
+                resolve_for_execution(&parsed.query, &ExecutionContext::on_page("Focus"), TODAY);
+            assert!(resolved.is_executable());
+            assert!(resolved.advanced_sort().is_some());
+            assert!(!resolved.keeps_block_children());
+        });
+    }
+    once("standalone result sort", &mut || {
+        assert!(super::advanced_sort::advanced_result_sort(&map).is_some());
+    });
+    once("BEGIN_QUERY inspection", &mut || {
+        assert!(matches!(crate::query_edn::inspect_begin_query(&map),
+            crate::query_edn::BeginQueryMatch::Supported { query, .. } if query == map));
+    });
+}
+
+#[test]
 fn advanced_entity_property_pair_refuses_instead_of_inventing_a_page_hop() {
     let source = r#"[:find (pull ?p [*])
                          :where
@@ -341,7 +581,7 @@ fn advanced_typed_inputs_keep_date_bounds_numeric() {
     let source = r#"[:find (pull ?b [*])
                          :in $ ?start ?end
                          :where (between ?b ?start ?end)]
-                        :inputs [2026-06-01 2026-06-30]"#;
+                        :inputs [20260601 20260630]"#;
     let (lowered, ran, ignored) = advanced_pred(source, Some("Not a date"), TODAY);
 
     assert_eq!(
@@ -354,6 +594,8 @@ fn advanced_typed_inputs_keep_date_bounds_numeric() {
     );
     assert_eq!(ran, vec!["between"]);
     assert!(ignored.is_empty());
+    let invalid = source.replace("20260601", "2026-06-01");
+    assert!(advanced_pred(&invalid, None, TODAY).0.is_none());
 }
 
 #[test]
@@ -492,10 +734,8 @@ fn gh690_next_lowers_one_direct_journal_reference() {
     }
 }
 
-/// REG-OG-C5-Q-RESULT-TRANSFORM (Martin 2026-10-11): only OG's exact NOW
-/// priority sort is recognised. A transform that changes the result set, its
-/// order otherwise, or the missing-priority default still refuses the query
-/// whole; no transform declared means no sort.
+/// The default NOW priority sort remains supported as the recognised subset
+/// grows (GH #852). Code outside that subset still refuses the whole query.
 #[test]
 fn only_ogs_priority_sort_transform_runs() {
     let vector = r#"[:find (pull ?h [*]) :where [?h :block/marker "TODO"]]"#;
@@ -521,10 +761,7 @@ fn only_ogs_priority_sort_transform_runs() {
     for transform in [
         r#"(fn [result] (take 1 (sort-by (fn [h] (get h :block/priority "Z")) result)))"#,
         r#"(fn [result] (reverse (sort-by (fn [h] (get h :block/priority "Z")) result)))"#,
-        r#"(fn [result] (sort-by (fn [h] (get h :block/priority "A")) result))"#,
-        r#"(fn [result] (sort-by (fn [h] (get h :block/priority)) result))"#,
         r#"(fn [result] (sort-by (fn [h] (get h :block/scheduled "Z")) result))"#,
-        r#"(fn [result] (sort-by (fn [result] (get result :block/priority "Z")) result))"#,
         r#"(fn [result] (sort-by (fn [h] (get h :block/priority "Z")) other))"#,
         r#"(fn [result] (filter (fn [h] (get h :block/priority "Z")) result))"#,
         r#"#(sort-by (fn [h] (get h :block/priority "Z")) %)"#,
@@ -911,7 +1148,7 @@ fn resolve_for_execution_says_whether_the_answer_reads_today() {
         Advanced,
     ));
     assert!(reads(
-        "[:find (pull ?b [*]) :where (between ?b -7d today)]",
+        "[:find (pull ?b [*]) :where (between ?b :-7d :today)]",
         Advanced,
     ));
 

@@ -47,7 +47,7 @@ it.each([false, true])("isolates a live block throw, keeps children and siblings
     document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
     const editor = maybeEditorIn(root)!;
     expect(editor.value()).toBe("broken render");
-    editor.replaceText("repaired"); editor.reportInput({ bubbles: true, inputType: "insertText" });
+    editor.input("repaired");
     endEdit("blur");
     expect(doc.byId.bad.raw).toBe("repaired");
     expect(root.querySelector(".region-failure")).toBeNull();
@@ -79,7 +79,7 @@ it("isolates a query table title throw and leaves the other result live", () => 
     pages: [{ name: "Sheet", title: "Sheet", kind: "page", roots: ["query"], preBlock: null, format: "md", readOnly: false, guide: false }], feed: ["Sheet"], loaded: true });
   const root = document.createElement("div"); document.body.append(root);
   const dispose = render(() => <FailureBoundary region="This page"><SheetTable ownerId="query" rowSource="query" groups={[{
-    page: "Isolation", kind: "page", blocks: [
+    page: "Isolation", kind: "page", format: "md", blocks: [
       { id: "bad", raw: "broken render", collapsed: false, children: [] },
       { id: "good", raw: "healthy result", collapsed: false, children: [] },
     ],

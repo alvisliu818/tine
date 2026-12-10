@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use git2::{Delta, FileMode, ObjectType, Oid};
+use tine_core::model::Format;
 use tine_store::{
     ApplyRefusal, Content, EditKind, FileId, FileRev, HostEffect, HostOp, Input, PageId, TrashIf,
     TxOutcome, Why,
@@ -210,8 +211,10 @@ fn pending_upstream(repo: &Repo) -> Option<(Oid, Oid)> {
 /// The resume test (s3.7 P3), run before every autocommit: `true` when a
 /// fetched `U` is a strict descendant of `H` and every path under the graph
 /// root that differs from `H` holds its `U` blob or is a path this process's
-/// pull applied (P4). Then the half-applied tree is the pull's, not a local
-/// change, and committing it on `H` would make the next cycle diverge. Costs
+/// pull applied (P4); a Tine temp is never a local change, and counts only
+/// when it holds the pull's own change. Then the half-applied tree is the
+/// pull's, not a local change, and committing it on `H` would make the next
+/// cycle diverge. Costs
 /// one status scan, and only while such a `U` exists. A scan that fails defers
 /// too (REG-SB1-GIT-RESUME-STATUS-ERROR).
 pub(super) fn defers_autocommit(repo: &Repo) -> bool {
@@ -278,12 +281,26 @@ pub(super) fn defers_autocommit(repo: &Repo) -> bool {
         // not the pull's paths: the pull leaves them out of `H` and `U`.
         if path.ends_with('/')
             || git_autocommit::tine_own(path.as_bytes())
-            || git_autocommit::tine_temp(path)
             || git_autocommit::syncthing_temp(path.as_bytes())
         {
             continue;
         }
         if entry.status().is_empty() || entry.status() == git2::Status::IGNORED {
+            continue;
+        }
+        // A Tine temp is never a local change. One the pull itself changed
+        // (a tracked temp `U` deletes, already gone from disk, or one this
+        // process's pull applied) is the pull's progress: without it, an
+        // interrupted pull whose only change was that deletion would be
+        // committed locally and then diverge (model check of c897398d8).
+        if git_autocommit::tine_temp(path) {
+            let at_u = blob_at(&u_tree, path);
+            if applied.contains(path)
+                || (at_u != blob_at(&h_tree, path)
+                    && hash_on_disk(&key.join(path)).is_ok_and(|disk| disk == at_u))
+            {
+                differs = true;
+            }
             continue;
         }
         differs = true;
@@ -533,27 +550,6 @@ fn check_sync(repo: &Repo) -> Result<(), PullOutcome> {
     Ok(())
 }
 
-/// A changed path git would convert on checkout (`text`, `eol`, `crlf`), or
-/// whose raw bytes must not be written (`filter`, `ident`,
-/// `working-tree-encoding`).
-fn conversion(repo: &Repo, path: &str) -> Result<Option<&'static str>, git2::Error> {
-    if let Some(attr) = super::git_run::raw_content_conversion(&repo.repo, Path::new(path))? {
-        return Ok(Some(attr));
-    }
-    for attr in ["text", "eol", "crlf"] {
-        let value =
-            repo.repo
-                .get_attr(Path::new(path), attr, git2::AttrCheckFlags::FILE_THEN_INDEX)?;
-        if !matches!(
-            git2::AttrValue::from_string(value),
-            git2::AttrValue::Unspecified | git2::AttrValue::False
-        ) {
-            return Ok(Some(attr));
-        }
-    }
-    Ok(None)
-}
-
 fn regular(mode: FileMode) -> Option<u32> {
     match mode {
         FileMode::Blob | FileMode::BlobGroupWritable => Some(0o100644),
@@ -699,7 +695,9 @@ fn pre_check(
     for change in changes {
         let mut pending: Vec<&str> = Vec::new();
         for path in change.paths() {
-            if let Some(attr) = conversion(repo, path).map_err(git)? {
+            if let Some(attr) =
+                super::git_run::checkout_conversion(&repo.repo, Path::new(path)).map_err(git)?
+            {
                 return Err(refused(
                     path,
                     format!("git converts it on checkout ({attr})"),
@@ -1096,11 +1094,40 @@ fn late_refusal(outcome: PullOutcome, published: bool) -> PullOutcome {
 fn planned(why: Why, path: &str) -> PullOutcome {
     match why {
         Why::Conflict { file, .. } => changed(file.as_str()),
+        // An unreadable config.edn stays the failure a pull has always
+        // reported (its codes are CLI API); only the window words it.
+        Why::Failed(error) | Why::Refused(tine_store::Refusal::ConfigUnreadable(error))
+            if error.kind == std::io::ErrorKind::WouldBlock =>
+        {
+            PullOutcome::Held(Held::Busy(error.message))
+        }
+        Why::Failed(error) | Why::Refused(tine_store::Refusal::ConfigUnreadable(error)) => {
+            PullOutcome::Incomplete(format!("{error:?}"))
+        }
         Why::Refused(refusal) => PullOutcome::Refused {
             path: path.to_string(),
             reason: format!("{refusal:?}"),
         },
-        Why::Failed(error) => PullOutcome::Incomplete(format!("{error:?}")),
+    }
+}
+
+#[cfg(test)]
+mod planning_tests {
+    use super::*;
+
+    #[test]
+    fn planning_busy_is_held_before_publication() {
+        let message =
+            "Tine is still finishing another change to these pages. Try again in a moment.";
+        let outcome = planned(
+            Why::Failed(tine_store::IoError {
+                kind: std::io::ErrorKind::WouldBlock,
+                message: message.into(),
+            }),
+            "pages/a.md",
+        );
+        assert_eq!(outcome.code(), "pull-held-busy");
+        assert_eq!(outcome, PullOutcome::Held(Held::Busy(message.into())));
     }
 }
 
@@ -1185,7 +1212,7 @@ fn page_input(path: &str, bytes: &[u8]) -> Result<(), PullOutcome> {
     if !tine_store::parse_input_depth_within_limit(text) {
         return Err(bad("the outline nests over 128 levels"));
     }
-    if path.to_ascii_lowercase().ends_with(".org")
+    if Format::from_path(Path::new(path)) == Format::Org
         && !tine_core::org::headline_levels_within_limit(text, 128)
     {
         return Err(bad("the Org headlines nest over 128 levels"));

@@ -80,6 +80,40 @@ describe("a checkout-sized batch (graph-changed-bulk)", () => {
   });
 });
 
+// tine#644 follow-up F5. A window answers a change on a page it shows but no
+// host holds with one read, and nothing here damps a repeat. So the bound is
+// the store's: reading a page must not announce a change for it
+// (`reading_a_contained_page_again_publishes_nothing`). With a store that does,
+// each read starts the next one.
+describe("a shown page no host holds", () => {
+  it("a read retired by graph switch cannot restart the new graph's feed", async () => {
+    let deliver!: (dto: PageDto) => void;
+    vi.spyOn(backend(), "getPage").mockImplementationOnce(() => new Promise(resolve => { deliver = resolve as never; }));
+    const request = applyGraphChange(changed("Open", "journal"));
+    resetStore();
+    deliver(page("Open", ["old graph text"]));
+    await request;
+    expect(pageByName("Open")).toBeUndefined();
+    expect(feedRestarts).toBe(0);
+  });
+  const readsFor = async (announcedByReads: number) => {
+    reads = [];
+    let left = announcedByReads;
+    vi.spyOn(backend(), "getPage").mockImplementation(async (name) => {
+      reads.push(name);
+      if (left-- > 0) await applyGraphChange(changed("Open"));
+      return page("Open", ["text"]) as never;
+    });
+    await applyGraphChange(changed("Open"));
+    return reads.length;
+  };
+
+  it("takes one read per announced change", async () => {
+    expect(await readsFor(0)).toBe(1);
+    expect(await readsFor(5)).toBe(6);
+  });
+});
+
 it.each(["publication-first", "reload-first"])("GH #907: %s CLI notifications do not turn duplicate precise evidence into full search invalidation", async (order) => {
   const answers = (rev: string): GraphAnswersChange => ({ rev, inventoryChanged: false, blockRefCounts: {},
     summary: { rev, full: false, pages: ["elsewhere"], blocks: [], linksTo: [], queryTo: [], props: {}, inventoryChanged: false } });

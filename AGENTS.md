@@ -10,7 +10,7 @@ not stop and do not recreate it. Work from the public material instead:
 - `README.md`: what Tine is and how to build it.
 - `docs/BACKLOG.md`: product direction; `docs/adr/`: architecture decisions;
   `docs/storage-sync-contract.md` and `docs/contracts/`: living contracts.
-- Build: `npm ci`, then `npm run build`; the desktop app is the Tauri crate in
+- Build: `pnpm install --frozen-lockfile`, then `pnpm run build`; the desktop app is the Tauri crate in
   `src-tauri/`. Tests: `npm test` and `npx tsc --noEmit` for the frontend,
   `cargo test` for the Rust crates. Format Rust only with `cargo fmt --all`.
 - Tine writes the user's real Logseq graph. Never add a file-write path that

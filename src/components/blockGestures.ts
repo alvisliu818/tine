@@ -15,7 +15,7 @@
  *   know the listeners. */
 import { createSignal } from "solid-js";
 import { captureBinding, bindingCurrent } from "../binding";
-import { blockExternalId, blockWritable, clearSelection, ensureBlockId, extendSelectionTo, hasSelection, selectionScope, insertOutlineAfter, insertOutlineBefore, insertOutlineChildren, moveBlocksRelative, selectBlock, selectedIds, node as docNode, type OutlineScope } from "../document";
+import { blockExternalId, blockWritable, clearSelection, ensureBlockId, extendSelectionTo, hasSelection, selectionScope, insertOutlineAfter, insertOutlineBefore, insertOutlineChildren, moveBlocksRelative, selectBlock, topSelected, node as docNode, type OutlineScope } from "../document";
 import { msg } from "../i18n";
 import { pushToast } from "../toasts";
 import { editingId, endEdit, startEditing } from "../editorController";
@@ -24,12 +24,13 @@ import { EDGE_ZONE_PX, PRESS_ZONE_PX, scrollHome, startEdgeAutoscroll, type Edge
 import { codeFences } from "../editor/fences";
 import { codeBodyProjection } from "../editor/codeFence";
 import { blockDropPosition, type BlockDropPosition } from "../editor/blockDrag";
+import { isRtlContext } from "../render/textDirection";
 import { textareaCaretPoints } from "../editor/caretRows";
 import { BUILTIN_HIDE, splitProps } from "../editor/properties";
-import { clickBeyondRenderedEnd, codeCardOffsetFromRange, editorOffsetFromRenderedRange } from "../render/spans";
+import { FOREIGN_SOURCE_ATTR, clickBeyondRenderedEnd, codeCardOffsetFromRange, editorOffsetFromRenderedRange } from "../render/spans";
 import { documentOf, isElementTag } from "../windowRealm";
-import { rowHostOf, rowPositionOf } from "./block/embedRowHost";
-import { threadRootOf } from "../document";
+import { rowHostOf, rowPositionOf, type RowHost } from "./block/embedRowHost";
+import { bodyScopeOf } from "../document";
 
 // Pointer-based drag reorder (HTML5 DnD is unreliable in WebKitGTK).
 const [dragId, setDragId] = createSignal<string | null>(null);
@@ -46,7 +47,8 @@ export function bulletDragMoved(): boolean {
 export { dragId, dropInd };
 
 export function beginDrag(id: string, e: MouseEvent) {
-  if (threadRootOf(id) !== null) return;
+  const bodyScope = bodyScopeOf(id);
+  if (bodyScope === undefined) return;
   const binding = captureBinding(), startX = e.clientX;
   const startY = e.clientY;
   // The drag's own window: listeners and hit tests follow the pointer's document.
@@ -61,9 +63,9 @@ export function beginDrag(id: string, e: MouseEvent) {
   const track = (x: number, y: number) => {
     const el = (doc.elementFromPoint(x, y) as HTMLElement | null)?.closest(".ls-block") as HTMLElement | null;
     const tid = el?.dataset.blockId;
-    if (tid && threadRootOf(tid) === null) {
+    if (tid && bodyScopeOf(tid) === bodyScope) {
       const main = el!.querySelector(".block-main")!.getBoundingClientRect();
-      const position = blockDropPosition(x, y, el!.getBoundingClientRect(), main);
+      const position = blockDropPosition(x, y, el!.getBoundingClientRect(), main, isRtlContext(el!));
       // A whole-block embed's root row sits where its host does: a drop beside
       // it lands beside the host; a child drop joins the source's children.
       const host = position === "child" ? null : rowHostOf(el);
@@ -77,7 +79,7 @@ export function beginDrag(id: string, e: MouseEvent) {
     if (!dragMoved) {
       dragMoved = true;
       // A bullet drag moves the active selection when there is one (GH #240).
-      const selected = selectedIds();
+      const selected = topSelected();
       capturedIds = selected.length ? [...selected] : [id];
       setDragId(id);
       endEdit("drag-start");
@@ -158,7 +160,7 @@ async function referenceDrop(sourceId: string, targetId: string, position: Block
 // selects raw text in the editor, and the moment the pointer enters a different
 // block the gesture escalates to Tine's block selection (deterministic: purely
 // "did the pointer enter a different block", never timing).
-const DRAG_THRESHOLD_PX = 4;
+export const DRAG_THRESHOLD_PX = 4;
 
 interface EditGesture {
   blockId: string;
@@ -187,7 +189,7 @@ export function beginEditGesture(
   // extends from there into the source rows inside it (D-20261030-EMB).
   const startRow = (e.target as Element | null)?.closest?.(".ls-block");
   const startHost = rowHostOf(startRow);
-  const anchor = startHost ?? { id: blockId, scope: outlineScope };
+  const anchor: RowHost = startHost ?? rowPositionOf(startRow) ?? { id: blockId, scope: outlineScope };
   if (e.shiftKey) {
     const editing = editingId();
     if (!editing && !hasSelection()) return;
@@ -199,8 +201,8 @@ export function beginEditGesture(
       // The editing row's own outline (an embed's rows sit in the embed's scope),
       // so a click outside that outline cannot extend across it.
       const row = documentOf(e).activeElement?.closest(".ls-block");
-      const from = rowPositionOf(row) ?? { id: editing, scope: outlineScope };
-      selectBlock(from.id, from.scope);
+      const from: RowHost = rowPositionOf(row) ?? { id: editing, scope: outlineScope };
+      selectBlock(from.id, from.scope, from.surface);
     }
     // Never across an outline boundary: an unscoped selection must not run into an
     // embed's rows (it would take the source parent with it), nor out of one.
@@ -281,7 +283,7 @@ export function beginEditGesture(
       g.escalated = true;
       endEdit("select-block");
       doc.getSelection()?.removeAllRanges();
-      selectBlock(anchor.id, anchor.scope);
+      selectBlock(anchor.id, anchor.scope, anchor.surface);
       extendSelectionTo(overSelection!, anchor.scope);
     }
   };
@@ -305,6 +307,62 @@ export function beginEditGesture(
   doc.addEventListener("mouseup", onUp, true);
 }
 
+/** The code card (`pre.code-block`) in `contentRef` holding `node`, or null, and whether the block renders it from
+ *  its own source. A card an embed, a query's results, a block reference's target or a macro's expansion draws
+ *  inside the block (under a {@link FOREIGN_SOURCE_ATTR} element) is another source's, never one of this block's
+ *  fences. O(depth of `node`). */
+function codeCardOf(contentRef: Element, node: Node): { card: Element; own: boolean } | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+  const card = el?.closest("pre.code-block");
+  if (!card || !contentRef.contains(card)) return null;
+  for (let up = card.parentElement; up && up !== contentRef; up = up.parentElement) {
+    if (up.hasAttribute(FOREIGN_SOURCE_ATTR)) return { card, own: false };
+  }
+  return { card, own: true };
+}
+
+/** The ordinal of `card` among the block's own code cards, in document order. Foreign subtrees and card interiors
+ *  are skipped whole, so the cost is the host's own elements before `card`, whatever the foreign sources draw. */
+function ownCodeCardIndex(contentRef: Element, card: Element): number {
+  let index = 0;
+  const walk = (parent: Element): boolean => {
+    for (let c = parent.firstElementChild; c; c = c.nextElementSibling) {
+      if (c === card) return true;
+      if (c.hasAttribute(FOREIGN_SOURCE_ATTR)) continue;
+      if (c.tagName === "PRE" && c.classList.contains("code-block")) { index++; continue; }
+      if (walk(c)) return true;
+    }
+    return false;
+  };
+  walk(contentRef);
+  return index;
+}
+
+/** The block's own code card holding `target`, with its parser-owned fence: the card's body start in visible
+ *  source, and `offset(point)`, a point in the card as a body click maps it (the body's end when the point cannot
+ *  be mapped). The card chooses body mode even then. null when `target` is in none of the block's own cards, or
+ *  the card has no parser-owned body (GH #489/#510).
+ *  Cost: O(visible text) + O(the block's own elements before the card); foreign subtrees are never walked. */
+export function codeCardBodyAt(
+  contentRef: Element,
+  visible: string,
+  fmt: "md" | "org",
+  target: Node,
+): { card: Element; bodyStart: number; offset: (point: Pick<Range, "startContainer" | "startOffset"> | null) => number } | null {
+  const hit = codeCardOf(contentRef, target);
+  if (!hit?.own) return null;
+  const card = hit.card;
+  const fence = codeFences(visible, fmt).filter(f => f.lang !== "calc")[ownCodeCardIndex(contentRef, card)];
+  const projection = fence && codeBodyProjection(visible, fmt, fence.openEnd);
+  if (!projection) return null;
+  const length = projection.body.length;
+  return {
+    card,
+    bodyStart: projection.open.length,
+    offset: point => Math.min((point && codeCardOffsetFromRange(card, point)) ?? length, length),
+  };
+}
+
 /** Click on rendered block content -> raw caret offset for the editor, placing
  *  the caret WHERE you clicked when lsdoc span data can map the rendered leaf
  *  back through source bytes and hidden props. Anything without trustworthy
@@ -316,14 +374,12 @@ export function renderedClickOffset(contentRef: HTMLElement, raw: string, fmt: "
   // parser-owned fence, then map its rendered body to visible-raw coordinates.
   const visible = splitProps(raw, BUILTIN_HIDE, fmt).visible;
   const range = d.caretRangeFromPoint?.(e.clientX, e.clientY);
-  if (range) {
-    const cards = Array.from(contentRef.querySelectorAll("pre.code-block > code"));
-    const index = cards.findIndex(card => card === range.startContainer || card.contains(range.startContainer));
-    const fence = codeFences(visible, fmt).filter(f => f.lang !== "calc")[index];
-    const projection = fence && codeBodyProjection(visible, fmt, fence.openEnd);
-    const offset = index < 0 ? null : codeCardOffsetFromRange(cards[index].parentElement!, range);
-    if (projection && offset !== null) return projection.open.length + Math.min(offset, projection.body.length);
-  }
+  const card = codeCardBodyAt(contentRef, visible, fmt, e.target as Node);
+  if (card) return card.bodyStart + card.offset(range ?? null);
+  // Another source's code card names none of this block's text: the click opens the block at its end, in source.
+  if (codeCardOf(contentRef, e.target as Node)?.own === false) return visible.length;
+  // An outside edge can resolve to a nearby code glyph; it still chooses source.
+  if (range && codeCardOf(contentRef, range.startContainer)?.card.querySelector(":scope > code")?.contains(range.startContainer)) return visible.length;
   // GH #465: a click in the empty run-out past the last glyph means "the end",
   // whatever the block ends with. Asked before the span map, because a trailing
   // construct with an invisible closing delimiter (`*italic*`) maps that click

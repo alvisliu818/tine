@@ -6,7 +6,7 @@ import type { Format, PageDto, PageKind } from "../../types";
 import { HostClient, type AssetWrites, type BaselineRev, type Content, type DocumentPort, type PageFacts } from "./client";
 import type { EditKinds } from "../../editKind";
 import type { DiskToken, HostPort, MailAnswer, MailNotice, MailPage, MailText, OwedPage, PageMail,
-  PageRefusal, PublishedNeed } from "./protocol";
+  PageRefusal, PublishedNeed, PublishedRevision } from "./protocol";
 
 export function page(name: string, text = "", rev?: string | null): PageDto {
   return { name, kind: "page", title: name, pre_block: null, format: "md", rev,
@@ -27,7 +27,7 @@ export type Call =
   | { cmd: "discard"; id: number; key: string }
   | { cmd: "close"; id: number; key: string }
   | { cmd: "saveNow"; keys: string[] }
-  | { cmd: "wait"; needs: PublishedNeed[] }
+  | { cmd: "wait"; needs: PublishedNeed[]; departure: boolean }
   | { cmd: "owed"; paths: readonly string[] | null };
 
 export class FakeHost implements HostPort {
@@ -41,8 +41,10 @@ export class FakeHost implements HostPort {
   baselineEntry = true;
   refuse: PageRefusal | null = null;
   owedPages: OwedPage[] = [];
-  /** Runs inside `waitPublished` before it resolves (to model work arriving meanwhile). */
-  onWait: ((needs: PublishedNeed[]) => boolean | null | void | Promise<boolean | null | void>) | null = null;
+  /** Runs inside `waitPublished` before it resolves (to model work arriving meanwhile).
+   * A revision list is a true answer carrying the host's own-publication witnesses. */
+  onWait: ((needs: PublishedNeed[]) => PublishedRevision[] | boolean | null | void
+    | Promise<PublishedRevision[] | boolean | null | void>) | null = null;
   /** Runs inside the second and later `owed` reads. */
   onOwed: (() => void) | null = null;
   /** Answers admitted commands with these mails (see `autoAnswer`). */
@@ -115,14 +117,14 @@ export class FakeHost implements HostPort {
   async saveNow(_session: number, keys: readonly string[]) { this.calls.push({ cmd: "saveNow", keys: [...keys] }); }
 
   /** `onWait` returning null models one bounded wait passing (F1). */
-  async waitPublished(_session: number, needs: readonly PublishedNeed[]) {
-    this.calls.push({ cmd: "wait", needs: [...needs] });
+  async waitPublished(_session: number, needs: readonly PublishedNeed[], departure: boolean) {
+    this.calls.push({ cmd: "wait", needs: [...needs], departure });
     const result = await this.onWait?.([...needs]);
     if (result === null) return null;
     // A publication proven here is no longer debt, as `page_owed` says.
     if (result !== false) this.owedPages = this.owedPages.filter((owed) =>
       !needs.some((need) => need.key === owed.key && need.version >= owed.version));
-    return result !== false;
+    return result === false ? false : Array.isArray(result) ? result : [];
   }
 
   async owed(session: number, paths: readonly string[] | null) {
@@ -182,9 +184,11 @@ export class FakeDoc implements DocumentPort {
   holds(name: string): boolean { return this.held.has(name); }
   holdsPush(name: string): boolean { return this.pushHeld.has(name); }
   tombstoned(name: string): boolean { return this.tombs.has(name); }
-  /** Took answers' revisions, in order. */
-  readonly tookRevs: [string, string][] = [];
-  took(name: string, rev: string): void { this.tookRevs.push([name, rev]); }
+  took(_name: string): void {}
+  /** Proven publications' revisions, in order. */
+  readonly publishedRevs: [string, string | null][] = [];
+  published(name: string, rev: string | null): void { this.publishedRevs.push([name, rev]); }
+  released(_name: string): void {}
 }
 
 export class FakeAssets implements AssetWrites {

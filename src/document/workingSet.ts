@@ -1,17 +1,17 @@
 import { type PageDto, type BlockDto, type PageKind } from "../types";
-import { activatePageInstance, pageInstanceGeneration, pageInstanceGenerations, retirePageInstance } from "./instance";
+import { activatePageInstance, pageInstanceGenerations, retirePageInstance } from "./instance";
 import { baseRevFor, deletePageOnDisk, forgetSaveState, hostBlocksReload, hostHolds, isConflicted, pageFrozen, rekeyPage, releaseHolds, setBaseRev, unsettledPages, untombstone } from "./host/wiring";
-import { clearCollapseEpochs, doc, hydrateWorkingSet, setDoc, setPageKind, FeedPage, pageByName } from "./model";
+import { clearCollapseEpochs, doc, hydrateWorkingSet, setDoc, setPageKind, writeWholePages, FeedPage, pageByName, pageReadOnly } from "./model";
 import { batch } from "solid-js";
 import { produce } from "solid-js/store";
 import { purgePageNodes, toFeedPage, reconcileLoadedPage, emptyPage, foldMarkedPageHeader, formatOfFile } from "./convert";
-import { invalidateAllMatrixDimensions, clearMatrixDimensionCache } from "../sheet/matrix";
+import { invalidateMatrixDimensionsForRows, clearMatrixDimensionCache } from "../sheet/matrix";
 import { invalidateUndoForPage, clearUndoHistory } from "./history";
 import { captureBinding, bindingCurrent, invalidateBinding } from "../binding";
-import { readOwned, type Owner, bindingOwner } from "../owned";
+import { type Owner } from "../owned";
 import { backend } from "../backend";
-import { removeDeletedPageFromNavigation, rightSidebar } from "../ui";
-import { bumpDataRev, bumpPageInventoryRev } from "../graphSession";
+import { removeDeletedFileFromNavigation, removeDeletedPageFromNavigation, rightSidebar } from "../ui";
+import { bumpPageInventoryRev } from "../graphSession";
 import { type Route } from "../routeTypes";
 import { type PageTarget } from "../routeTypes";
 import { captureHistoryEditorContext, editingId, endEdit, restoreHistoryEditorContext, startEditing } from "../editorController";
@@ -19,7 +19,7 @@ import { existingBlockId } from "../blockIdentity";
 import { clearSeededFacets } from "../render/facets";
 import { clearParseCache } from "../render/parse";
 import { notifyModeReset } from "../modeHooks";
-import { deferExternalReload, replayDeferredExternalReloads, whenPageReplaceable } from "./deferredReload";
+import { deferExternalReload, replayDeferredExternalReloads } from "./deferredReload";
 import { isBlockMoving } from "./edits/moves";
 import { journalTitle, appNow, parseJournalTitle } from "../journal";
 import { graphRewriteFrozen } from "./graphRewriteState";
@@ -27,9 +27,9 @@ import { pushToastUnique } from "../toasts";
 import { renderEnglish } from "../i18n";
 import { resetReferenceSectionState } from "../referenceSectionState";
 import { dbg } from "../debug";
-import { reportUiFailure } from "../uiFailure";
 import { msg, type UiText } from "../i18n";
-import { selectedIds } from "./edits/selection";
+import { topSelected } from "./edits/selection";
+import { admitRead, invalidatePageRead } from "./readAdmission";
 
 let publishIdentityNavigation: ((from: PageTarget, to: PageTarget) => void) | null = null;
 /** The UI installs the exact-path route, tab, Recent and sidebar rewrite. */
@@ -51,6 +51,8 @@ export function rekeyPageIdentityByPath(id: string, newName: string, rev: string
   const to: PageTarget = { name: newName, pageKind: old.kind, path: id };
   if (!publishIdentityNavigation) return false;
   publishIdentityNavigation(from, to);
+  invalidatePageRead(oldName);
+  invalidatePageRead(newName);
   rekeyPage(oldName, newName, rev);
   setDoc(produce((state) => {
     const page = state.pages.find((candidate) => candidate.id === id && candidate.name === oldName);
@@ -62,7 +64,23 @@ export function rekeyPageIdentityByPath(id: string, newName: string, rev: string
   return true;
 }
 
+/** Only walk the written page, never all observed grids. Collect before and
+ * after a replacement so removed and newly supplied row identities both fire. */
+function matrixRowsForPage(name: string): string[] {
+  const ids: string[] = [];
+  const visit = (roots: readonly string[]) => {
+    for (const id of roots) {
+      ids.push(id);
+      const node = doc.byId[id];
+      if (node) visit(node.children);
+    }
+  };
+  visit(pageByName(name)?.roots ?? []);
+  return ids;
+}
+
 function upsertPage(dto: PageDto & { id?: string }) {
+  invalidatePageRead(dto.name);
   // A real page with this name exists again → lift any delete tombstone so edits
   // to the freshly-(re)created page save normally.
   untombstone(dto.name);
@@ -90,6 +108,7 @@ function upsertPage(dto: PageDto & { id?: string }) {
   // context to that block's new copy with the caret clamped. The old editor's
   // removal blur neither writes nor ends the carried edit (`replacedUnderEditor`).
   const carried = existing ? editorOnPage(dto) : null;
+  const matrixRows = matrixRowsForPage(dto.name);
   const sameFile = existing && existing.id === dto.id && existing.kind === dto.kind;
   const edited = editingId();
   // Carry only an editor whose own loaded block changes. An offscreen update
@@ -99,7 +118,7 @@ function upsertPage(dto: PageDto & { id?: string }) {
   setBaseRev(dto.name, dto.rev ?? null);
   batch(() => {
     if (editorChanges) endEdit("external-reload");
-    const write = () => setDoc(
+    const write = () => writeWholePages([dto.name], () => setDoc(
       produce((s) => {
         if (sameFile) { reconcileLoadedPage(dto, s); return; }
         purgePageNodes(s, dto.name);
@@ -108,12 +127,12 @@ function upsertPage(dto: PageDto & { id?: string }) {
         if (i >= 0) s.pages[i] = fp;
         else s.pages.push(fp);
       })
-    );
+    ));
     if (replacing) write(); else hydrateWorkingSet(write);
     if (editorChanges) reopenEditor(dto.name, carried);
   });
   activatePageInstance(dto.name);
-  invalidateAllMatrixDimensions();
+  invalidateMatrixDimensionsForRows([...matrixRows, ...matrixRowsForPage(dto.name)]);
   if (replacing) invalidateUndoForPage(dto.name);
 }
 
@@ -271,7 +290,7 @@ export function reportPageLoadRefusal(refusal: PageLoadRefusal, after?: string):
   return renderEnglish(message);
 }
 
-/** Load a page into the working set if it isn't already there (used by
+/** Load a page into the working set, or replace a clean loaded copy whose revision changed (used by
  *  satellite surfaces — sidebar / query results / embeds — so they render the
  *  same live, editable nodes as the main view). Idempotent: never clobbers an
  *  already-loaded page's in-progress edits. Returns null when the slot now holds
@@ -281,11 +300,10 @@ export function reportPageLoadRefusal(refusal: PageLoadRefusal, after?: string):
 export function ensurePageLoaded(dto: PageDto & { id?: string }): PageLoadRefusal | null {
   const existing = doc.pages.find((p) => p.name === dto.name);
   if (existing && (existing.id ?? "") === (dto.id ?? "")) {
-    // Same-content hydration still carries new disk authority (master
-    // ba80a151e9a2): after a Concord resolution the winner can be open with an
-    // older baseline, and the next ordinary edit would look like a new
-    // conflict. Only a clean page whose content equals the DTO adopts its rev.
-    if (dto.rev !== undefined && reloadDisposition(dto.name) === "reload" && pageContentMatches(dto, existing)) setBaseRev(dto.name, dto.rev);
+    // Same file does not mean same content: a merge can publish while this
+    // window holds only a loaded copy. Reuse the feed's guarded replacement
+    // and deferred replay; unchanged revisions need no body comparison.
+    if (dto.rev !== undefined && dto.rev !== baseRevFor(dto.name)) return upsertUnlessDirty(dto);
     adoptFileKind(dto);
     return null;
   }
@@ -305,13 +323,24 @@ export function ensurePageLoaded(dto: PageDto & { id?: string }): PageLoadRefusa
  * that file (or `absent` when the page has no file yet) through
  * `ensurePageLoaded`, so another file holding the name is replaced when it has
  * no uncommitted input and refused (`"unsaved-work"`) when it has: the write
- * never lands in a file other than the one the name resolves to. "stale" when
- * `owner` retired; a failed read rejects. */
-export async function admitPageFile(name: string, kind: PageKind, owner: Owner, absent: PageDto): Promise<PageLoadRefusal | "stale" | null> {
-  const result = await readOwned(owner, backend().getPage(name, kind));
-  if (result.kind === "stale") return "stale";
-  return ensurePageLoaded(result.value ?? absent);
+ * never lands in a file other than the one the name resolves to. Admitted, it
+ * answers the target: the slot the file now holds, which is the resolved
+ * page's own name (another spelling, an alias or a date can resolve to it),
+ * and that file (null: none yet, the slot under `absent`'s name). "stale"
+ * when `owner` retired; a failed read rejects. */
+export async function admitPageFile(name: string, kind: PageKind, owner: Owner, absent: PageDto): Promise<PageAdmission> {
+  const result = await admitRead(owner, () => backend().getPage(name, kind), dto => [name, ...(dto ? [dto.name] : [])], (dto): PageAdmission => {
+    const page: PageDto & { id?: string } = dto ?? absent;
+    const refusal = ensurePageLoaded(page);
+    return refusal ? { kind: "refused", refusal } : { kind: "admitted", target: { name: page.name, file: page.id || null } };
+  });
+  return result.kind === "stale" ? result : result.value;
 }
+
+/** Where an admitted write lands: the name slot and the file it holds (null: no file yet). */
+export interface AdmittedPage { readonly name: string; readonly file: string | null }
+export type PageAdmission = { readonly kind: "stale" } | { readonly kind: "refused"; readonly refusal: PageLoadRefusal }
+  | { readonly kind: "admitted"; readonly target: AdmittedPage };
 
 /** Admit a routed DTO when safe, retaining the live copy if replacement is unsafe.
  * Marks the document loaded so later dirty pages can save; it neither dirties this
@@ -342,11 +371,12 @@ export function loadGuidePages(dtos: PageDto[]) {
  *  disk version"): otherwise the unsaved in-memory copy is left untracked — not
  *  dirty, not conflicted — and is silently lost at close. */
 export function forgetPage(name: string) {
+  const matrixRows = matrixRowsForPage(name);
   forgetSaveState(name);
   // The page is leaving the working set; a stale undo snapshot must not be able to
   // re-add it (and, with baseRev gone, recreate an externally-deleted file).
   invalidateUndoForPage(name);
-  setDoc(
+  writeWholePages([name], () => setDoc(
     produce((s) => {
       purgePageNodes(s, name);
       const pi = s.pages.findIndex((p) => p.name === name);
@@ -354,9 +384,9 @@ export function forgetPage(name: string) {
       const fi = s.feed.indexOf(name);
       if (fi >= 0) s.feed.splice(fi, 1);
     })
-  );
+  ));
   retirePageInstance(name);
-  invalidateAllMatrixDimensions();
+  invalidateMatrixDimensionsForRows(matrixRows);
 }
 
 /** Delete through the page host: ordinary input is published first; a conflict
@@ -370,25 +400,30 @@ export function forgetPage(name: string) {
  *  a route that names an already-purged page (GH #376: a black frame on
  *  Android). It must do UI-only work such as closing pane routes; if it throws,
  *  the delete still completes and the page is still retired. It never runs when
- *  the delete is refused or fails. */
+ *  the delete is refused or fails.
+ *
+ *  `file`: delete exactly the loaded file `expectedPath`, one of several files
+ *  claiming this name (GH #978), at the revision this window holds. The name
+ *  lives on in the other files, so its favorite stays. */
 export async function deletePage(
   name: string,
   kind: PageKind,
   expectedPath?: string,
   retireRoutes?: () => void,
   reportFailure?: (reason: UiText) => void,
+  file = false,
 ): Promise<boolean> {
   const refused = (reason: UiText) => { reportFailure?.(reason); return false; };
   if (graphRewriteFrozen()) return refused(msg("delete-reason-rewrite"));
   const binding = captureBinding();
   const loaded = pageByName(name);
-  if (expectedPath && loaded?.id !== expectedPath) return refused(msg("delete-reason-target"));
-  if (loaded?.readOnly || loaded?.guide) return refused(msg("delete-reason-read-only"));
+  if ((expectedPath || file) && loaded?.id !== expectedPath) return refused(msg("delete-reason-target"));
+  if (pageReadOnly(loaded) || loaded?.guide) return refused(msg("delete-reason-read-only"));
   // L2-04, D-20261022-JJ6: a delete consumes local input only after Applied.
   // Every other outcome leaves the conflicted draft available for recovery.
   let deleted = false;
   try {
-    deleted = await deletePageOnDisk(name, kind, expectedPath ?? loaded?.id ?? undefined, reportFailure);
+    deleted = await deletePageOnDisk(name, kind, expectedPath ?? loaded?.id ?? undefined, reportFailure, file);
   } catch (error) {
     // Keep the raw storage cause in both the debug log and the caller's toast.
     dbg(`page delete failed for ${name}: ${String(error)}`);
@@ -402,10 +437,13 @@ export async function deletePage(
     dbg(`route retirement after deleting ${name} failed: ${String(error)}`);
   }
   forgetPage(name); // success — now drop it from the working set + feed
-  removeDeletedPageFromNavigation({ name, pageKind: kind, ...(expectedPath ? { path: expectedPath } : {}) });
-  // A page delete changes every live query / backlink result. Nudge dataRev so
-  // open {{query}} panels re-run and drop the deleted page's rows.
-  bumpDataRev();
+  const target = { name, pageKind: kind, ...(expectedPath ? { path: expectedPath } : {}) };
+  if (file) removeDeletedFileFromNavigation(target);
+  else removeDeletedPageFromNavigation(target);
+  // The delete's publication carries a precise change summary (its page, its
+  // blocks, the names it linked and the mounted queries it touched; full when
+  // aliases regroup), which releases those readers like any publication
+  // (D-20261102-PERF row 3). Only the name inventory is bumped here.
   bumpPageInventoryRev();
   return true;
 }
@@ -437,11 +475,12 @@ export function pinPageWhileDrafting(page: () => string | null | undefined): () 
   };
 }
 const viewportPins = new Set<() => string | null | undefined>();
-/** Keep a page that a live surface is showing near the viewport from being
- * evicted (GH #849). Without this, more source pages near the view than the
+/** Keep a page that a live surface is showing near the viewport, or retaining
+ * for an open in-page search (or a rename helper's edited pages through its
+ * request and put-back, `renameHelpers.ts`), from being evicted (GH #849). Without this, more source pages near the view than the
  * working set holds evict each other and reload for ever on an idle page. It only
  * answers eviction: a clean page still takes reloads. The set can exceed the cap
- * by what the viewport shows, as other pins do. O(1) to register; each eviction
+ * by what the surface holds, as other pins do. O(1) to register; each eviction
  * check calls every registered accessor. Call the returned unpin from `onCleanup`. */
 export function pinPageNearViewport(page: () => string | null | undefined): () => void {
   viewportPins.add(page);
@@ -458,13 +497,16 @@ function pinnedPages(includeFeed = true): Set<string> {
   for (const r of paneRouteProvider()) {
     if (r.kind === "page") pin.add(r.name);
   }
-  for (const it of rightSidebar()) pin.add(it.kind === "page" ? it.name : it.page);
+  for (const it of rightSidebar()) {
+    const name = it.kind === "page" ? it.name : it.page;
+    if (name) pin.add(name); // a graph-scoped review query names no page
+  }
   // Input the host has not answered, a conflict, or a transfer in progress:
   // evicting the page would drop that input.
   for (const name of unsettledPages()) pin.add(name);
   const ed = editingId();
   if (ed && doc.byId[ed]) pin.add(doc.byId[ed].page);
-  for (const id of selectedIds()) if (doc.byId[id]) pin.add(doc.byId[id].page);
+  for (const id of topSelected()) if (doc.byId[id]) pin.add(doc.byId[id].page);
   return pin;
 }
 
@@ -478,24 +520,26 @@ export function retireFeedPages(offscreen: readonly string[]): string[] {
   if (count <= 12) return [];
   const pins = pinnedPages(false);
   const retired: string[] = [];
-  hydrateWorkingSet(() => setDoc(produce(state => {
+  const matrixRows: string[] = [];
+  hydrateWorkingSet(() => writeWholePages(retired, () => setDoc(produce(state => {
     for (const name of offscreen) {
       if (count <= 12) break;
       if (!feed.has(name) || pins.has(name) || pageFrozen(name) || reloadDisposition(name) !== "reload") continue;
       const i = state.pages.findIndex(page => page.name === name);
       if (i < 0) continue;
+      for (const id of matrixRowsForPage(name)) matrixRows.push(id);
       purgePageNodes(state, name);
       state.pages.splice(i, 1);
       retired.push(name);
       count--;
     }
-  })));
+  }))));
   for (const name of retired) {
     forgetSaveState(name);
     invalidateUndoForPage(name);
     retirePageInstance(name);
   }
-  if (retired.length) invalidateAllMatrixDimensions();
+  invalidateMatrixDimensionsForRows(matrixRows);
   return retired;
 }
 
@@ -514,36 +558,12 @@ export function reloadPageIfStillSafe(name: string, dto: PageDto & { id?: string
   return true;
 }
 
-/** After a PDF highlight write changed an `hls__` page on disk, refresh its
- *  loaded copy (main view or sidebar) so its content AND save baseline (baseRev)
- *  track disk — otherwise a later editor save would conflict against the highlight
- *  write. The full replacement gate decides, before and after the read (master
- *  7bd793bd0: an IME composition on the notes page was destroyed while the store
- *  was clean). A page held by an editor or draft is refreshed once the hold ends;
- *  one with unsaved edits or a conflict is left to its own save, which the caller
- *  flushed FIRST, so a later edit surfaces as a conflict, never a clobber.
- *  Returns whether the refresh applied now. One page read. */
-export async function reloadHlsIfLoaded(name: string): Promise<boolean> {
-  if (!pageByName(name)) return false;
-  const retryWhenFree = () => {
-    if (reloadDisposition(name) === "skip") whenPageReplaceable(name, "hls-refresh", () => {
-      // Nobody awaits a deferred retry, so its failure must be shown here (I-9).
-      void reloadHlsIfLoaded(name).catch((error) => reportUiFailure("page-refresh", error));
-    });
-    return false;
-  };
-  if (reloadDisposition(name) !== "reload") return retryWhenFree();
-  const generation = pageInstanceGeneration(name);
-  const owner = bindingOwner(() => pageInstanceGeneration(name) === generation);
-  const result = await readOwned(owner, backend().getPage(name, "page"));
-  if (result.kind !== "current" || !result.value) return false;
-  return reloadPageIfStillSafe(name, result.value) || retryWhenFree();
-}
-function evictIfNeeded() {
+export function evictIfNeeded() {
   if (doc.pages.length <= WORKING_SET_CAP) return;
   const pin = pinnedPages();
   const evicted: string[] = [];
-  hydrateWorkingSet(() => setDoc(
+  const matrixRows: string[] = [];
+  hydrateWorkingSet(() => writeWholePages(evicted, () => setDoc(
     produce((s) => {
       // Oldest first (insertion order); stop once at the cap or only pinned left.
       for (let i = 0; i < s.pages.length && s.pages.length > WORKING_SET_CAP; ) {
@@ -552,14 +572,15 @@ function evictIfNeeded() {
           i++;
           continue;
         }
+        for (const id of matrixRowsForPage(name)) matrixRows.push(id);
         purgePageNodes(s, name);
         s.pages.splice(i, 1);
         evicted.push(name);
       }
     })
-  ));
+  )));
   for (const name of evicted) retirePageInstance(name);
-  invalidateAllMatrixDimensions();
+  invalidateMatrixDimensionsForRows(matrixRows);
 }
 
 /** Clear the entire working set. Used for test isolation and when switching
@@ -623,7 +644,7 @@ export type ReloadDisposition = "reload" | "conflict" | "skip";
  *  - `"reload"` — safe to replace the loaded copy with the disk version.
  *  Every replacement of a loaded instance except the user's explicit "use disk"
  *  asks this: the watcher, navigation/feed loads (`upsertUnlessDirty`),
- *  `ensurePageLoaded`, and `reloadHlsIfLoaded`. */
+ *  and `ensurePageLoaded`. */
 export function reloadDisposition(name: string, incomingFile?: string | null): ReloadDisposition {
   // Input the host has not answered (unsent, or sent and not yet answered) or
   // a conflict: a reload would clobber it (audit H1). A page the host holds

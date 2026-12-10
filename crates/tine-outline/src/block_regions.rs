@@ -18,11 +18,23 @@
 //! coordinates, O(file bytes + AST nodes). Org directives are readable page
 //! properties, but never primary block properties for structural editing.
 
-use lsdoc::ast::{Block, Inline, ListItem, Span};
+use lsdoc::ast::{Block, Span};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 mod preservation;
+mod property_drawers;
+mod scan;
+pub use scan::{top_level_render_planning, RenderPlanning};
+use scan::{visit_blocks, PlanningScan};
+
+/// Validate the content of an already native-owned physical drawer marker.
+/// Matching uses mldoc's exact indentation alphabet; this does not establish
+/// ownership. The caller removes one physical terminator. O(line bytes).
+pub fn is_property_drawer_marker(content: &str, opening: bool) -> bool {
+    content
+        .trim_start_matches([' ', '\t', '\u{c}', '\u{1a}'])
+        .eq_ignore_ascii_case(if opening { ":PROPERTIES:" } else { ":END:" })
+}
 
 /// OG linkable-property member separator, shared by native references and wasm.
 /// `graph_parser/text.cljs::sep-by-comma` at Logseq c67b8b5fa splits both commas.
@@ -30,23 +42,29 @@ pub fn is_linkable_property_separator(ch: char) -> bool {
     ch == ',' || ch == '，'
 }
 
-use crate::lsdoc_block_parse::{block_lead, first_line_end, raw_offset};
+use crate::lsdoc_block_parse::{block_lead, first_line_end, Coords};
 use crate::page_filename as reference_filename;
 pub use crate::swallowed_rows::{extend_author_facet, strip_swallowed_rows};
 
 /// Interpret an already accepted link target. Evidence uses File labels;
 /// filename candidates use decoded page filenames, preserving the existing
 /// rename-candidate policy. Unlabeled local assets never name pages. O(target).
+///
+/// `legacy_file_names` is the graph's `:file/name-format` (true = legacy, the
+/// default): a filename candidate decodes the linked file's stem with the same
+/// codec the store names that file with, so `[[file:./a.b.org]]` names the
+/// page `a/b` in a legacy graph and `a.b` in a triple-lowbar one (census Q2,
+/// UI-CM-ORG-FILE-LINK-LEGACY-FORMAT). Unused without filename candidates.
 pub fn reference_target_name(
     kind: &str,
     value: &str,
     label: &str,
     org: bool,
     filename_candidates: bool,
+    legacy_file_names: bool,
 ) -> Option<String> {
     let path = value.strip_prefix("file:").unwrap_or(value);
-    let local_asset =
-        path.trim_start_matches(['.', '/']).starts_with("assets") || path.starts_with("draws");
+    let local_asset = local_asset_target(path);
     match kind {
         "page_ref" if !local_asset => Some(value.to_owned()),
         "search" if value.trim().starts_with("[[") && value.trim().ends_with("]]") => {
@@ -59,11 +77,21 @@ pub fn reference_target_name(
                 .rfind('.')
                 .filter(|&i| i > 0)
                 .map_or(file, |i| &file[..i]);
-            Some(reference_filename::decode_page_name(stem, false))
+            Some(reference_filename::decode_page_name(
+                stem,
+                legacy_file_names,
+            ))
         }
         "file" if !label.trim().is_empty() && label != value => Some(label.to_owned()),
         _ => None,
     }
+}
+
+/// A link target naming a local asset or a drawing, never a page: OG
+/// `config.cljs` `local-asset?` (`^[./]*assets`) and `draw?` (`draws` prefix),
+/// which `mldoc.cljc` `ast-link?` excludes. O(1).
+pub fn local_asset_target(path: &str) -> bool {
+    path.trim_start_matches(['.', '/']).starts_with("assets") || path.starts_with("draws")
 }
 
 pub fn unbracket(value: &str) -> &str {
@@ -75,6 +103,21 @@ pub fn unbracket(value: &str) -> &str {
 }
 
 pub fn nested_reference_names(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = nested_reference_ranges(content)
+        .into_iter()
+        .map(|range| content[range].to_string())
+        .collect();
+    if out.is_empty() && !content.trim().is_empty() {
+        out.push(unbracket(content).to_string());
+    }
+    out
+}
+
+/// The byte range of each name a nested link's source `content` holds (each
+/// balanced `[[…]]` body, inner first), in closing order: the one scan behind
+/// [`nested_reference_names`], kept with offsets for a rename that respells a
+/// name in place.
+pub fn nested_reference_ranges(content: &str) -> Vec<std::ops::Range<usize>> {
     let mut starts = Vec::new();
     let mut out = Vec::new();
     let bytes = content.as_bytes();
@@ -86,16 +129,13 @@ pub fn nested_reference_names(content: &str) -> Vec<String> {
         } else if bytes[index] == b']' && bytes[index + 1] == b']' {
             if let Some(start) = starts.pop() {
                 if start <= index {
-                    out.push(content[start..index].to_string());
+                    out.push(start..index);
                 }
             }
             index += 2;
         } else {
             index += content[index..].chars().next().map_or(1, char::len_utf8);
         }
-    }
-    if out.is_empty() && !content.trim().is_empty() {
-        out.push(unbracket(content).to_string());
     }
     out
 }
@@ -158,7 +198,7 @@ pub struct LiteralBlock {
     pub range: Range,
     pub open_end: usize,
     pub close_start: usize,
-    /// End of the opener's delimiter token (the backtick/tilde run, or
+    /// End of the opener's delimiter token (three backticks/tildes, or
     /// `#+BEGIN_X`); the info string / language follows it.
     pub delim_end: usize,
 }
@@ -176,12 +216,12 @@ pub struct OpenFence {
     pub delim_end: usize,
 }
 
-fn opener_delim_end(opener: &str) -> usize {
+fn opener_delim_end(opener: &str, limit: usize) -> usize {
     let t = opener.trim_start();
     let lead = opener.len() - t.len();
     let c = t.as_bytes().first().copied();
     lead + if matches!(c, Some(b'`' | b'~')) {
-        t.bytes().take_while(|&b| Some(b) == c).count()
+        t.bytes().take_while(|&b| Some(b) == c).count().min(limit)
     } else {
         t.find(char::is_whitespace).unwrap_or(t.len())
     }
@@ -193,7 +233,8 @@ impl LiteralBlock {
         let open_end = range.0 + text.find('\n').map_or(text.len(), |at| at + 1);
         let body = text.trim_end();
         let close_start = range.0 + body.rfind('\n').map_or(0, |at| at + 1);
-        let delim_end = range.0 + opener_delim_end(&raw[range.0..open_end]);
+        // lsdoc fence_marker: exactly three marker bytes; extras are language.
+        let delim_end = range.0 + opener_delim_end(&raw[range.0..open_end], 3);
         LiteralBlock {
             kind,
             lang: lang.to_owned(),
@@ -226,7 +267,7 @@ fn open_fence(raw: &str, literals: &[Range]) -> Option<OpenFence> {
                 .iter()
                 .any(|n| t.get(..n.len()).is_some_and(|h| h.eq_ignore_ascii_case(n)));
         if opens {
-            let delim_end = start + opener_delim_end(line);
+            let delim_end = start + opener_delim_end(line, usize::MAX);
             let fence_start = start + (line.len() - t.len());
             let info = raw[delim_end..start + line.trim_end().len()].trim();
             return Some(OpenFence {
@@ -282,6 +323,7 @@ pub struct Planning {
     #[serde(with = "json_value")]
     pub date: serde_json::Value,
 }
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drawer {
     pub name: String,
@@ -289,7 +331,7 @@ pub struct Drawer {
     pub close: usize,
     pub clocks: Vec<Range>,
 }
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct BlockRegions {
     pub header: Header,
     pub literals: Vec<Range>,
@@ -297,48 +339,70 @@ pub struct BlockRegions {
     pub properties: Vec<Property>,
     pub planning: Vec<Planning>,
     pub drawers: Vec<Drawer>,
-    pub id: Option<Property>,
+    pub id: Option<Box<Property>>,
     pub quarantined: bool,
     /// Block-level literal containers in source order (see [`LiteralBlock`]).
     pub literal_blocks: Vec<LiteralBlock>,
     /// A fence being typed, when no accepted container closes it.
-    pub open_fence: Option<OpenFence>,
+    pub open_fence: Option<Box<OpenFence>>,
     /// Where lsdoc's headline (the block's title with its line terminator)
     /// ends, when that is not the end of the first line after the block's
     /// leading trim: an empty title before the rows lsdoc reads at the title
     /// position (`*\n:PROPERTIES:`, `- id:: x`). `None` on most blocks, so
     /// empty regions stay shared (GH #623); [`Self::title_end`] reads it.
     pub headline_end: Option<usize>,
+    /// Org property regions (indices into `property_regions`) that are not
+    /// exactly one drawer framed by their first and last lines: more than one
+    /// drawer, a delimiter sharing its line, or other rows folded after the
+    /// closer. The editor shows them as text, and a merge refuses them.
+    #[serde(default)]
+    pub opaque_regions: Vec<usize>,
+}
+impl Serialize for BlockRegions {
+    /// The window's JSON omits an empty `opaque_regions`, as nearly every
+    /// block has one; a binary form (the launch checkpoint) is positional and
+    /// always carries it.
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let opaque = !s.is_human_readable() || !self.opaque_regions.is_empty();
+        let mut out = s.serialize_struct("BlockRegions", 11 + usize::from(opaque))?;
+        out.serialize_field("header", &self.header)?;
+        out.serialize_field("literals", &self.literals)?;
+        out.serialize_field("property_regions", &self.property_regions)?;
+        out.serialize_field("properties", &self.properties)?;
+        out.serialize_field("planning", &self.planning)?;
+        out.serialize_field("drawers", &self.drawers)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("quarantined", &self.quarantined)?;
+        out.serialize_field("literal_blocks", &self.literal_blocks)?;
+        out.serialize_field("open_fence", &self.open_fence)?;
+        out.serialize_field("headline_end", &self.headline_end)?;
+        if opaque {
+            out.serialize_field("opaque_regions", &self.opaque_regions)?;
+        }
+        out.end()
+    }
 }
 
 // The only conversion from prepared single-block coordinates to raw coordinates.
-pub(crate) fn raw_range(raw: &str, span: &Option<Span>, document: bool) -> Option<Range> {
+pub(crate) fn raw_range(raw: &str, span: &Option<Span>, coords: Coords) -> Option<Range> {
     let Span(start, end) = span.as_ref()?;
-    let at = |at: usize| {
-        if document {
-            at.min(raw.len())
-        } else {
-            raw_offset(raw, at)
-        }
-    };
-    let r = Range(at(*start), at(*end));
+    let r = Range(coords.raw(raw, *start), coords.raw(raw, *end));
     (r.0 < r.1 && raw.is_char_boundary(r.0) && raw.is_char_boundary(r.1)).then_some(r)
 }
-fn is_properties_drawer(raw: &str, r: &Range) -> bool {
-    r.slice(raw)
-        .lines()
-        .next()
-        .is_some_and(|line| line.trim().eq_ignore_ascii_case(":PROPERTIES:"))
-}
-fn whole_line(raw: &str, r: Range) -> Range {
+pub(crate) fn whole_line(raw: &str, r: Range) -> Range {
     let start = raw[..r.0].rfind('\n').map_or(0, |p| p + 1);
-    let end = if r.1 > start && raw.as_bytes()[r.1 - 1] == b'\n' {
-        r.1
-    } else {
-        raw[r.1..].find('\n').map_or(raw.len(), |p| r.1 + p + 1)
-    };
-    Range(start, end)
+    Range(start, end_of_line(raw, r.1, start))
 }
+
+fn end_of_line(raw: &str, end: usize, start: usize) -> usize {
+    if end > start && raw.as_bytes()[end - 1] == b'\n' {
+        end
+    } else {
+        raw[end..].find('\n').map_or(raw.len(), |p| end + p + 1)
+    }
+}
+
 pub(crate) fn line_ranges(raw: &str, range: Range) -> Vec<Range> {
     let mut at = range.0;
     range
@@ -382,7 +446,18 @@ pub fn parse(raw: &str, is_org: bool) -> BlockRegions {
 
 /// Derive regions from render's existing AST; O(block bytes), zero parses.
 pub fn from_blocks(raw: &str, is_org: bool, blocks: &[Block]) -> BlockRegions {
-    mapped_regions(raw, is_org, blocks, false)
+    mapped_regions(raw, is_org, blocks, false, &mut PlanningScan::default())
+}
+
+/// Structural and display planning ranges from the render AST in one pass.
+pub fn from_blocks_with_planning(
+    raw: &str,
+    is_org: bool,
+    blocks: &[Block],
+) -> (BlockRegions, Vec<RenderPlanning>) {
+    let mut planning = PlanningScan::for_render();
+    let regions = mapped_regions(raw, is_org, blocks, false, &mut planning);
+    (regions, planning.into_render())
 }
 
 /// Parser-owned regions for a whole file or preamble, without a block wrapper.
@@ -395,7 +470,13 @@ pub fn parse_document(raw: &str, is_org: bool) -> BlockRegions {
             ..Default::default()
         };
     };
-    mapped_regions(raw, is_org, &parsed.blocks, true)
+    mapped_regions(
+        raw,
+        is_org,
+        &parsed.blocks,
+        true,
+        &mut PlanningScan::default(),
+    )
 }
 
 /// The accepted header of a block's first node, with token spans when `locate`.
@@ -436,7 +517,13 @@ pub fn header_tokens(raw: &str, is_org: bool) -> Header {
     header_of(raw, &crate::render::parse_block(raw, is_org), true)
 }
 
-fn mapped_regions(raw: &str, is_org: bool, blocks: &[Block], document: bool) -> BlockRegions {
+fn mapped_regions(
+    raw: &str,
+    is_org: bool,
+    blocks: &[Block],
+    document: bool,
+    planning: &mut PlanningScan,
+) -> BlockRegions {
     let mut result = BlockRegions::default();
     result.header = header_of(raw, blocks, !document);
     // A whole document has no headline: its page-level rows keep the first
@@ -446,7 +533,15 @@ fn mapped_regions(raw: &str, is_org: bool, blocks: &[Block], document: bool) -> 
     } else {
         crate::lsdoc_block_parse::headline_end(raw, blocks)
     };
-    visit_blocks(raw, is_org, blocks, document, &mut result);
+    visit_blocks(
+        raw,
+        is_org,
+        blocks,
+        Coords::of(raw, document),
+        &mut result,
+        planning,
+        true,
+    );
     if !document && !is_org {
         crate::swallowed_rows::add_regions(raw, blocks, &mut result);
     }
@@ -462,7 +557,7 @@ fn mapped_regions(raw: &str, is_org: bool, blocks: &[Block], document: bool) -> 
     result.literals = merged;
     result.literal_blocks.sort_by_key(|b| b.range.0);
     if !document {
-        result.open_fence = open_fence(raw, &result.literals);
+        result.open_fence = open_fence(raw, &result.literals).map(Box::new);
     }
     // Nested content under a literal Custom belongs to that container, even if
     // lsdoc emitted child Properties or timestamps there.
@@ -470,14 +565,64 @@ fn mapped_regions(raw: &str, is_org: bool, blocks: &[Block], document: bool) -> 
     exclude_literals(&mut result.planning, &result.literals, |p| p.line.0);
     exclude_literals(&mut result.drawers, &result.literals, |p| p.range.0);
     let own = result.own_org_region(raw);
+    // The one owner of where a page header ends (OG `block.cljs
+    // extract-blocks`): only top-level nodes before the first block count.
+    // Org's: the directives there and the head drawer, outside its text.
+    // A Markdown file's are the property lines of the first property node
+    // there (a later node is prose, as in OG), up to the node's first line
+    // that is no property, and only when nothing but blank lines precedes the
+    // node. Tine shows a page as a header plus a prose row, so every other
+    // byte must be prose: two named differences from OG, which also reads a
+    // node after opening text and the lines after a folded one. A `#` key
+    // stays a property, as in a block (OG's `valid-property-name?` drops it).
+    let (mut top, mut first_node) = (Vec::new(), None);
+    let before_first_block = blocks
+        .iter()
+        .position(|b| matches!(b, Block::Bullet { .. } | Block::Heading { .. }))
+        .unwrap_or(blocks.len());
+    for (r, properties) in
+        crate::page_preamble::top_property_nodes(raw, &blocks[..before_first_block], true)
+    {
+        top.push(r);
+        first_node = first_node.or(Some(r).filter(|_| properties));
+    }
+    let first_node = first_node.filter(|r| {
+        raw[..r.0]
+            .chars()
+            .all(|c| c.is_whitespace() || c == '\u{feff}')
+    });
+    let cut = first_node.map_or(0, |node| {
+        let regions = &result.property_regions;
+        let mut lines = (result.properties.iter())
+            .filter(|p| p.primary && regions[p.region] == node)
+            .map(|p| p.line.0)
+            .peekable();
+        let stray = line_ranges(raw, node)
+            .into_iter()
+            .find(|line| lines.next_if_eq(&line.0).is_none());
+        stray.map_or(node.1, |line| line.0)
+    });
     for p in &mut result.properties {
-        p.primary = p.primary && (!is_org || Some(p.region) == own);
+        let region = result.property_regions[p.region];
+        p.directive &= !(document && is_org)
+            || top
+                .binary_search_by_key(&region.0, |r| r.0)
+                .is_ok_and(|i| top[i] == region);
+        p.primary &= if is_org {
+            Some(p.region) == own
+        } else {
+            !document || (Some(region) == first_node && p.line.0 < cut)
+        };
+    }
+    if document && is_org {
+        result.demote_org_properties_inside_text(raw, blocks);
     }
     result.id = result
         .properties
         .iter()
         .find(|p| p.primary && p.key.eq_ignore_ascii_case("id"))
-        .cloned();
+        .cloned()
+        .map(Box::new);
     result
 }
 
@@ -494,271 +639,13 @@ fn exclude_literals<T>(entries: &mut Vec<T>, literals: &[Range], start: impl Fn(
     });
 }
 
-fn visit_blocks(raw: &str, org: bool, blocks: &[Block], document: bool, out: &mut BlockRegions) {
-    for block in blocks {
-        match block {
-            Block::Src { span, .. }
-            | Block::Example { span, .. }
-            | Block::Export { span, .. }
-            | Block::CommentBlock { span, .. }
-            | Block::DisplayedMath { span, .. }
-            | Block::LatexEnv { span, .. }
-            | Block::RawHtml { span, .. } => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    out.literals.push(r);
-                    let (kind, lang) = match block {
-                        Block::Src { lang, .. } => ("src", lang.as_str()),
-                        Block::Example { .. } => ("example", ""),
-                        _ => ("other", ""),
-                    };
-                    out.literal_blocks
-                        .push(LiteralBlock::new(raw, kind, lang, r));
-                }
-            }
-            Block::Custom { span, children, .. } => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    out.literals.push(r);
-                    out.literal_blocks
-                        .push(LiteralBlock::new(raw, "other", "", r));
-                }
-                visit_blocks(raw, org, children, document, out);
-            }
-            Block::Quote { children, .. } => visit_blocks(raw, org, children, document, out),
-            Block::Paragraph { inline, .. }
-            | Block::Bullet { inline, .. }
-            | Block::Heading { inline, .. }
-            | Block::FootnoteDef { inline, .. } => visit_inline(raw, inline, document, out),
-            Block::List { items, .. } => visit_items(raw, org, items, document, out),
-            Block::Table { header, rows, .. } => {
-                for row in header.iter().chain(rows) {
-                    for cell in row {
-                        visit_inline(raw, cell, document, out);
-                    }
-                }
-            }
-            Block::Properties { props, span } => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    let r = whole_line(raw, r);
-                    let index = out.property_regions.len();
-                    out.property_regions.push(r);
-                    // Index accepted parser keys once, rather than searching
-                    // the entire folded property node for every source entry.
-                    let mut names = HashMap::new();
-                    for property in props {
-                        let name = &property.0;
-                        names.entry(name.to_ascii_lowercase()).or_insert(name);
-                    }
-                    for line in line_ranges(raw, r) {
-                        let t = trimmed_range(raw, line);
-                        let s = t.slice(raw);
-                        // A Properties node can fold Markdown lines, a drawer
-                        // and directives together. Split only this accepted node;
-                        // preserve each entry's source spelling and syntax.
-                        let markdown = s.split_once("::").map(|(k, v)| (k, v, 0, 2, !org));
-                        let directive = s
-                            .strip_prefix("#+")
-                            .and_then(|s| s.split_once(':'))
-                            .map(|(k, v)| (k, v, 2, 1, false));
-                        let drawer = s
-                            .strip_prefix(':')
-                            .and_then(|s| s.split_once(':'))
-                            .map(|(k, v)| (k, v, 1, 1, org));
-                        let candidates = if org {
-                            [directive, drawer, markdown]
-                        } else {
-                            [markdown, directive, drawer]
-                        };
-                        // Accepted entries of the other format still own spans
-                        // (e.g. template id removal), but are not active metadata.
-                        let Some((key, value, prefix, delim, appropriate)) = candidates
-                            .into_iter()
-                            .flatten()
-                            .find(|(key, ..)| names.contains_key(&key.to_ascii_lowercase()))
-                        else {
-                            continue;
-                        };
-                        let name = names[&key.to_ascii_lowercase()];
-                        let ks = t.0 + prefix;
-                        let vs = ks + key.len() + delim;
-                        let value_range = trimmed_range(raw, Range(vs, t.1));
-                        out.properties.push(Property {
-                            key: name.clone(),
-                            value: value.trim().to_string(),
-                            line,
-                            key_range: Range(ks, ks + key.len()),
-                            value_range,
-                            region: index,
-                            primary: appropriate,
-                            directive: org && prefix == 2,
-                            applicable: appropriate || (org && prefix == 2),
-                        });
-                    }
-                }
-            }
-            Block::Directive { name, value, span } if org => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    let line = whole_line(raw, r);
-                    let region = out.property_regions.len();
-                    out.property_regions.push(line);
-                    // Locate sub-tokens only inside lsdoc's accepted directive.
-                    let t = trimmed_range(raw, line);
-                    if let Some(colon) = t.slice(raw).find(':') {
-                        let key_range = Range(t.0 + 2, t.0 + colon);
-                        let value_range = trimmed_range(raw, Range(t.0 + colon + 1, t.1));
-                        out.properties.push(Property {
-                            key: name.clone(),
-                            value: value.clone(),
-                            line,
-                            key_range,
-                            value_range,
-                            region,
-                            primary: false,
-                            directive: true,
-                            applicable: true,
-                        });
-                    }
-                }
-            }
-            Block::Drawer { name, span } => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    let r = whole_line(raw, r);
-                    let lines = line_ranges(raw, r);
-                    if let Some(last) = lines.last() {
-                        let clocks = if name.eq_ignore_ascii_case("LOGBOOK") {
-                            lines
-                                .iter()
-                                .skip(1)
-                                .take(lines.len().saturating_sub(2))
-                                .filter(|r| r.slice(raw).trim_start().starts_with("CLOCK:"))
-                                .copied()
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                        out.drawers.push(Drawer {
-                            name: name.clone(),
-                            range: r,
-                            close: last.0,
-                            clocks,
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-fn visit_items(raw: &str, org: bool, items: &[ListItem], document: bool, out: &mut BlockRegions) {
-    for item in items {
-        visit_blocks(raw, org, &item.content, document, out);
-        visit_inline(raw, &item.name, document, out);
-        visit_items(raw, org, &item.items, document, out);
-    }
-}
-fn visit_inline(raw: &str, inline: &[Inline], document: bool, out: &mut BlockRegions) {
-    for i in inline {
-        match i {
-            Inline::Code { span, .. } | Inline::Verbatim { span, .. } => {
-                if let Some(r) = raw_range(raw, span, document) {
-                    out.literals.push(r);
-                }
-            }
-            Inline::Timestamp { ts, date, span }
-                if matches!(ts.as_str(), "Scheduled" | "Deadline" | "Closed") =>
-            {
-                if let Some(r) = raw_range(raw, span, document) {
-                    let line = whole_line(raw, r);
-                    // The Timestamp owns the planning prefix. A glued suffix
-                    // remains body text; only whitespace may precede the token.
-                    if raw[line.0..r.0].trim().is_empty() {
-                        out.planning.push(Planning {
-                            kind: ts.clone(),
-                            line,
-                            timestamp: r,
-                            date: date.clone(),
-                        });
-                    }
-                }
-            }
-            Inline::Emphasis { children, .. }
-            | Inline::Subscript { children, .. }
-            | Inline::Superscript { children, .. }
-            | Inline::Tag { children, .. } => visit_inline(raw, children, document, out),
-            Inline::Link { label, .. } => visit_inline(raw, label, document, out),
-            _ => {}
-        }
-    }
-}
+pub use crate::page_preamble::{
+    page_header, page_header_in, page_header_only, HeaderEntry, PageHeader,
+};
 
-/// One Markdown page-header property: the parser's accepted key and value, its
-/// 0-based line index, and the byte range of its line without the newline.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HeaderEntry {
-    pub key: String,
-    pub value: String,
-    pub line: usize,
-    pub start: usize,
-    pub end: usize,
-}
-
-/// Leading Markdown page-header properties (see [`page_header`]).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct PageHeader {
-    /// Byte end of the last header line, newline excluded; 0 with no entries.
-    pub end: usize,
-    pub entries: Vec<HeaderEntry>,
-}
-
-/// The page header of a Markdown page preamble or first root block: the parser's
-/// accepted properties (`parse_document`; literals and no-space `key::value`
-/// excluded) that form the leading run of the text, joined only by empty lines.
-/// Named Tine policies over that answer: the run starts at byte 0, every line
-/// starts at column zero, and a key may not start with `#` (a `#tag::` line is
-/// prose that merely parses). A parser-refused input has no header. O(bytes).
-pub fn page_header(raw: &str) -> PageHeader {
-    let regions = parse_document(raw, false);
-    let mut header = PageHeader::default();
-    if regions.quarantined {
-        return header;
-    }
-    let (mut at, mut line_no) = (0, 0);
-    for p in regions.properties.iter().filter(|p| p.primary) {
-        let gap = &raw[at..p.line.0.max(at)];
-        let eligible = p.line.0 >= at
-            && gap.bytes().all(|b| b == b'\n' || b == b'\r')
-            && p.key_range.0 == p.line.0
-            && !p.key.starts_with('#')
-            && (!header.entries.is_empty() || p.line.0 == 0);
-        if !eligible {
-            break;
-        }
-        line_no += gap.matches('\n').count();
-        let end = p.line.1 - usize::from(raw.as_bytes()[p.line.1 - 1] == b'\n');
-        header.entries.push(HeaderEntry {
-            key: p.key.clone(),
-            value: p.value.clone(),
-            line: line_no,
-            start: p.line.0,
-            end,
-        });
-        header.end = end;
-        at = p.line.1;
-        line_no += 1;
-    }
-    header
-}
-
-/// The page header of `raw` when the text is nothing but header properties (no
-/// leading or trailing newline, at least one entry). Single answerer (I-12) for
-/// "is this first block a page-properties block": a header line is a parser
-/// property, so `key::value` (no space) and literal-fence content are prose.
-pub fn page_header_only(raw: &str) -> Option<PageHeader> {
-    if raw.is_empty() || raw.starts_with('\n') || raw.ends_with('\n') {
-        return None;
-    }
-    let header = page_header(raw);
-    (!header.entries.is_empty() && header.end == raw.len()).then_some(header)
-}
+/// Prefix of the error an exact `Edit::Property` returns, followed by the
+/// other spelling: machine-readable, so the window can say which line.
+pub const OTHER_SPELLING_ERROR: &str = "property-other-spelling:";
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -766,6 +653,10 @@ pub enum Edit {
     Property {
         key: String,
         value: Option<String>,
+        /// A table or board cell's write: refused, writing nothing, when the
+        /// block holds another spelling of `key` ([`BlockRegions::other_spelling`]).
+        #[serde(default)]
+        exact: bool,
     },
     Properties {
         values: Vec<(String, String)>,
@@ -888,9 +779,18 @@ impl BlockRegions {
         if let Some((_, replacement)) = edits.iter_mut().find(|(r, _)| r.0 == at) {
             *replacement = text;
         } else {
-            edits.push((Range(at, at), text));
+            edits.push((Range(at, at), Self::planning_line(raw, at, text)));
         }
         splice(raw, edits)
+    }
+    /// Planning written where a block without title text begins goes after an
+    /// empty first line: a block's first line is its title, and Logseq takes no date from it.
+    fn planning_line(raw: &str, at: usize, text: String) -> String {
+        if at == 0 {
+            format!("{}{text}", newline(raw))
+        } else {
+            text
+        }
     }
     /// Where rows after the title go: after lsdoc's headline, or around a
     /// container the block opens with.
@@ -926,17 +826,31 @@ impl BlockRegions {
         }
         at
     }
-    fn own_org_region(&self, raw: &str) -> Option<usize> {
-        let at = self.head_end(raw, true);
-        self.property_regions
-            .iter()
-            .position(|r| (r.0 == at || r.0 == 0) && is_properties_drawer(raw, r))
-    }
-    /// Whether a `:PROPERTIES:` drawer region starts at `at`.
-    pub fn properties_drawer_at(&self, raw: &str, at: usize) -> bool {
-        self.property_regions
-            .iter()
-            .any(|r| r.0 == at && is_properties_drawer(raw, r))
+    /// Whether property region `index` is contiguous with the head: the region
+    /// starting at the block start or at `head_end`, then each region starting
+    /// at or before the furthest end so far. Two regions overlap when lsdoc
+    /// splits a line at a bare CR (`:END:\r:PROPERTIES:`). Regions are visited
+    /// in start order by a scan per step, O(regions²) over a block's few
+    /// regions, rather than sorting them.
+    fn in_head_chain(&self, raw: &str, org: bool, index: usize) -> bool {
+        let head = self.head_end(raw, org);
+        let (mut end, mut previous) = (None::<usize>, None);
+        loop {
+            let Some((i, r)) = (self.property_regions.iter().enumerate())
+                .filter(|(i, r)| previous.is_none_or(|p| (r.0, *i) > p))
+                .min_by_key(|(i, r)| (r.0, *i))
+            else {
+                return false;
+            };
+            previous = Some((r.0, i));
+            let chained = r.0 == 0 || r.0 == head || end.is_some_and(|end| r.0 <= end);
+            if chained {
+                end = Some(end.map_or(r.1, |end| end.max(r.1)));
+            }
+            if i == index {
+                return chained;
+            }
+        }
     }
     fn inserted(&self, raw: &str, at: usize, text: &str) -> String {
         let nl = newline(raw);
@@ -981,25 +895,47 @@ impl BlockRegions {
         Err("Drawer reattachment refused: metadata ownership would change".into())
     }
 
+    /// The first property, in the region an `Edit::Property` for `key` writes
+    /// (an Org block's own drawer; every accepted line in Markdown), that
+    /// Logseq reads as the same key (`property_key_norm`: `Ready` and `ready`
+    /// are `ready`; `re_ady` and `Re-Ady` are `re-ady`) but whose source
+    /// spelling is not exactly `key`. Compares the
+    /// spelling at each line's `key_range`, never `Property::key`, which one
+    /// parser node shares across its lines. O(properties), no parse.
+    pub fn other_spelling(&self, raw: &str, org: bool, key: &str) -> Option<String> {
+        let own = org.then(|| self.own_org_region(raw)).flatten();
+        let norm = crate::editor_text::property_key_norm(key);
+        self.properties
+            .iter()
+            .filter(|p| !org || Some(p.region) == own)
+            .map(|p| p.key_range.slice(raw).trim())
+            .find(|s| *s != key && crate::editor_text::property_key_norm(s) == norm)
+            .map(str::to_string)
+    }
     fn remove_properties(
         &self,
         raw: &str,
         org: bool,
         remove: impl Fn(&Property) -> bool,
     ) -> String {
-        let selected: Vec<&Property> = self.properties.iter().filter(|p| remove(p)).collect();
-        let mut edits = Vec::new();
-        for (index, r) in self.property_regions.iter().enumerate() {
-            let all: Vec<&Property> = self
-                .properties
-                .iter()
-                .filter(|p| p.region == index)
-                .collect();
-            if org && !all.is_empty() && all.iter().all(|p| remove(p)) {
-                edits.push((*r, String::new()));
-            } else {
-                for p in selected.iter().filter(|p| p.region == index) {
-                    edits.push((p.line, String::new()));
+        let mut edits: Vec<_> = self
+            .properties
+            .iter()
+            .filter(|p| remove(p))
+            .map(|p| (p.line, String::new()))
+            .collect();
+        if org {
+            // A parser region can fold directives after the drawer. Only its
+            // delimiters depend on whether the drawer's own entries survive.
+            let mut entries = self.properties.iter().peekable();
+            for (start, end) in self.property_drawer_boundaries(raw) {
+                while entries.next_if(|p| p.line.0 < start).is_some() {}
+                let mut drawer =
+                    std::iter::from_fn(|| entries.next_if(|p| p.line.0 < end)).peekable();
+                if drawer.peek().is_some() && drawer.all(|p| remove(p)) {
+                    edits.extend(
+                        [start, end].map(|at| (whole_line(raw, Range(at, at)), String::new())),
+                    );
                 }
             }
         }
@@ -1041,8 +977,7 @@ impl BlockRegions {
             }
             if let Some(first) = matching.first() {
                 let trailer = matches!(key.as_str(), "id" | "collapsed" | "logseq.order-list-type");
-                let region = self.property_regions[first.region];
-                if !org && !trailer && region.0 != 0 && region.0 != self.head_end(raw, org) {
+                if !org && !trailer && !self.in_head_chain(raw, org, first.region) {
                     // Move legacy trailing user properties to the existing head,
                     // using accepted property spans rather than a second scanner.
                     edits.extend(matching.iter().map(|p| (p.line, String::new())));
@@ -1229,21 +1164,23 @@ impl BlockRegions {
             Edit::NormalizePlanning => (vec![], false, None, None),
         };
         let out = match edit {
-            Edit::Property { key, value } => {
+            Edit::Property { key, value, exact } => {
                 if key.is_empty()
                     || key.contains(['\n', '\r', ':'])
                     || value.as_ref().is_some_and(|v| v.contains(['\n', '\r']))
                 {
                     return Err("Invalid property edit".into());
                 }
-                let own = org.then(|| self.own_org_region(raw)).flatten();
-                let matching: Vec<&Property> = self
-                    .properties
-                    .iter()
-                    .filter(|p| p.key.eq_ignore_ascii_case(&key) && (!org || Some(p.region) == own))
-                    .collect();
+                if exact {
+                    if let Some(other) = self.other_spelling(raw, org, &key) {
+                        return Err(format!("{OTHER_SPELLING_ERROR}{other}"));
+                    }
+                }
                 if value.is_none() {
-                    self.remove_properties(raw, org, |p| matching.contains(&p))
+                    let own = org.then(|| self.own_org_region(raw)).flatten();
+                    self.remove_properties(raw, org, |p| {
+                        p.key.eq_ignore_ascii_case(&key) && (!org || Some(p.region) == own)
+                    })
                 } else {
                     self.set_values(raw, org, vec![(key, value.unwrap())])?
                 }
@@ -1277,7 +1214,8 @@ impl BlockRegions {
                         );
                         splice(raw, edits)
                     } else {
-                        self.inserted(raw, self.title_end(raw, org), &text)
+                        let at = self.title_end(raw, org);
+                        self.inserted(raw, at, &Self::planning_line(raw, at, text))
                     }
                 } else {
                     splice(

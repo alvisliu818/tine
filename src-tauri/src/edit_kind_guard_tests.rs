@@ -78,23 +78,28 @@ fn pdf_open_reads_state_without_a_graph_write() {
 
 #[test]
 fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
-    const COMMANDS: &str = include_str!("commands.rs");
+    const COMMANDS: &str = concat!(
+        include_str!("commands.rs"),
+        include_str!("commands/file_merge.rs")
+    );
     const CONCORD: &str = include_str!("commands/concord.rs");
+    const RENAME: &str = include_str!("commands/rename.rs");
     // The backup module is two files since the og-B seam split; scan both so
     // the split never shrinks this census.
     const BACKUP: &str = include_str!("backup/restore.rs");
     const BACKUP_SNAPSHOT: &str = include_str!("backup.rs");
     const PAGES: &str = include_str!("../../crates/tine-graph-features/src/pages.rs");
+    const PAGE_RECOVERY: &str =
+        include_str!("../../crates/tine-graph-features/src/pages_refusal.rs");
+    const RENAME_ANSWER: &str =
+        include_str!("../../crates/tine-graph-features/src/pages_rename_offer.rs");
     const CONFLICTS: &str = include_str!("../../crates/tine-graph-features/src/conflicts.rs");
     const PDF: &str = include_str!("../../crates/tine-graph-features/src/pdf.rs");
     const GUIDE: &str = include_str!("../../crates/tine-graph-features/src/guide.rs");
     const JOURNALS: &str = include_str!("../../crates/tine-graph-features/src/journals.rs");
-    const FEATURES: &str = include_str!("../../crates/tine-graph-features/src/lib.rs");
+    // The rename commands live in their own module (CM step 2 batch 12).
+    let rename_routes = [("rename_page", "tine_graph_features::pages::rename_page_as")];
     let routes = [
-        (
-            "rename_page",
-            "tine_graph_features::pages::rename_or_merge_page",
-        ),
         (
             "copy_guide_into_graph",
             "tine_graph_features::guide::copy_guide_into_graph",
@@ -137,21 +142,24 @@ fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
         ),
     ];
     assert_eq!(
-        routes.len() + concord_routes.len(),
+        routes.len() + concord_routes.len() + rename_routes.len(),
         11,
         "OG-RULES Rule 8: update the page-writer census; exemplar src-tauri/src/commands.rs"
     );
     for (name, route) in routes {
         assert!(calls(body(COMMANDS, name), route), "OG-RULES Rule 8: {name} changed its page-write route; exemplar src-tauri/src/commands.rs");
     }
+    for (name, route) in rename_routes {
+        assert!(calls(body(RENAME, name), route), "OG-RULES Rule 8: {name} changed its page-write route; exemplar src-tauri/src/commands/rename.rs");
+    }
     for (name, route) in concord_routes {
         assert!(calls(body(CONCORD, name), route), "OG-RULES Rule 8: {name} changed its page-write route; exemplar src-tauri/src/commands/concord.rs");
     }
     let destinations = [
-        // A rename's transaction is `rename_transaction`: a rename of
-        // several pages plans it as a host operation (`multi_rename`), a
-        // case-only spelling moves run on the host driver
-        // (`commit_rename`); a single page's rename is the host's.
+        (PAGE_RECOVERY, "save_page_unchanged", "page_plan(Some(tine_store::EditKind::SaveBlock))"),
+        // Every rename plans rename_transaction as one HostOp through
+        // multi_rename; folded entry moves run on the host driver.
+        (RENAME_ANSWER, "rename_page_as", "rename_page_after_inventory("),
         (PAGES, "rename_page_after_inventory", "multi_rename("),
         (PAGES, "multi_rename", "rename_transaction("),
         (
@@ -167,7 +175,7 @@ fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
         (
             PAGES,
             "merge_pages",
-            "tx.save_page(&[tine_store::EditKind::InsertBlocks",
+            "page_plan(Some(tine_store::EditKind::InsertBlocks))",
         ),
         (
             GUIDE,
@@ -175,7 +183,7 @@ fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
             "page_plan(Some(tine_store::EditKind::ReplacePage))",
         ),
         // The migration's transaction is `migrate_one`, one per eligible
-        // proposal (under a page host's reservation of its two pages).
+        // proposal (a non-page transaction: it refuses when either file is a page).
         (JOURNALS, "migrate_journal_filenames", "migrate_one("),
         (
             JOURNALS,
@@ -188,19 +196,9 @@ fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
             "page_plan(Some(tine_store::EditKind::RenamePage))",
         ),
         (
-            FEATURES,
-            "trash_current",
-            "trash_transaction(",
-        ),
-        (
             JOURNALS,
             "trash_journal_file",
             "page_plan(Some(tine_store::EditKind::DeletePage))",
-        ),
-        (
-            FEATURES,
-            "trash_transaction",
-            "transaction(Some(tine_store::EditKind::DeletePage))",
         ),
         // Both two-file folds (a sync copy, a duplicate journal day) write
         // through the one shared `fold_pair`.
@@ -270,16 +268,16 @@ fn every_tauri_page_writer_reaches_a_kind_taking_store_entry() {
 
 #[test]
 fn writer_guard_rejects_a_missing_kind_path() {
-    let altered = "fn trash_current() { store.transaction(None); }";
+    let altered = "fn trash_journal_file() { store.page_plan(None); }";
     assert!(!calls(
-        body(altered, "trash_current"),
-        "transaction(Some(tine_store::EditKind::DeletePage))"
+        body(altered, "trash_journal_file"),
+        "page_plan(Some(tine_store::EditKind::DeletePage))"
     ));
-    let generic =
-        "fn trash_transaction<'a>() { store.transaction(Some(tine_store::EditKind::DeletePage)); }";
+    let kinded =
+        "fn trash_journal_file() { store.page_plan(Some(tine_store::EditKind::DeletePage)); }";
     assert!(calls(
-        body(generic, "trash_transaction"),
-        "transaction(Some(tine_store::EditKind::DeletePage))"
+        body(kinded, "trash_journal_file"),
+        "page_plan(Some(tine_store::EditKind::DeletePage))"
     ));
 }
 

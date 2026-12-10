@@ -13,14 +13,17 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tine_core::doc::DocBlock;
 use tine_core::editor_text::{set_text_with_policy, split, HidePolicy};
 use tine_core::model::{BlockDto, Format, PageDto};
 use tine_store::{
-    ApplyRefusal, EditKind, HostExpected, HostReadError, Input, PageId, SaveBase, StoreError, Why,
+    ApplyRefusal, EditKind, HostExpected, HostReadError, Input, PageId, Refusal, SaveBase,
+    StoreError, Why,
 };
 
 use super::endpoint::busy;
-use super::verbs::{internal, resolve_write_page, whole_graph, Diag};
+use super::op_counts::{count, Op};
+use super::verbs::{internal, named_page, resolve_write_page, whole_graph, Diag, Named};
 use super::wire::{ok, ErrorBody};
 use crate::state::GraphSlot;
 
@@ -37,9 +40,10 @@ pub(crate) fn author_name(explicit: Option<&str>) -> Result<String, String> {
     if let Some(name) = explicit {
         let name = name.trim();
         if name.is_empty() {
-            return Err(
-                "--author needs a name; `tine prop remove BLOCK tine.author` removes one".into(),
-            );
+            return Err(format!(
+                "--author needs a name; `{} prop remove BLOCK tine.author` removes one",
+                super::command_name()
+            ));
         }
         return Ok(name.into());
     }
@@ -78,11 +82,12 @@ pub(crate) fn position(path: &[usize]) -> String {
 /// `pos~fp` for the block at `path`.
 pub(crate) fn handle_of(doc: &PageDto, path: &[usize]) -> Option<String> {
     let block = block_at(&doc.blocks, path)?;
-    Some(format!(
-        "{}~{}",
-        position(path),
-        fingerprint(&block.raw, is_org(doc))
-    ))
+    Some(handle(path, &block.raw, is_org(doc)))
+}
+
+/// `pos~fp` for a block at `path` whose raw text is `raw`.
+fn handle(path: &[usize], raw: &str, org: bool) -> String {
+    format!("{}~{}", position(path), fingerprint(raw, org))
 }
 
 /// Put `handle` on every block of a page payload's `blocks` (the JSON form
@@ -207,6 +212,16 @@ fn stale(page: &PageId, message: impl Into<String>, extra: Value) -> ErrorBody {
     body
 }
 
+/// The page-properties refusal, naming the command the user can run. The
+/// catalog text is a literal that says `tine`.
+pub(super) fn page_properties_refusal(command: &str) -> String {
+    crate::i18n_shell::shell_text("en", "shell-cli-page-properties-refusal").replacen(
+        "tine prop set",
+        &format!("{command} prop set"),
+        1,
+    )
+}
+
 pub(super) fn refused(
     reason: &str,
     page: Option<&PageId>,
@@ -219,6 +234,14 @@ pub(super) fn refused(
         "page": page.map(PageId::as_str),
     }));
     body
+}
+
+fn plan_failed(error: tine_store::IoError, page: &PageId) -> ErrorBody {
+    if error.kind == std::io::ErrorKind::WouldBlock {
+        refused("page-busy", Some(page), error.message)
+    } else {
+        internal(Diag::WriteFailed, format!("{error:?}"))
+    }
 }
 
 /// Resolve the block a handle names on `doc` (the host's current read).
@@ -317,11 +340,11 @@ pub(crate) fn resolve_on(
 pub(super) fn handle_page(slot: &GraphSlot, handle: &Handle) -> Result<PageId, ErrorBody> {
     let graph = whole_graph(slot)?;
     match handle {
-        Handle::At { page, .. } => resolve_write_page(&graph, page),
+        Handle::At { page, .. } => resolve_write_page(slot, &graph, page),
         // Graph-wide: an id on two pages is `ambiguous`, never the first match
         // (review 5 B1; design §2).
         Handle::Uuid(uuid) => match graph.block_pages(uuid).as_slice() {
-            [page] => resolve_write_page(&graph, page),
+            [page] => resolve_write_page(slot, &graph, page),
             [] => Err(ErrorBody::new(
                 "not-found",
                 format!("no block has id:: {uuid}"),
@@ -422,10 +445,10 @@ pub(super) fn host_failed(message: String) -> ErrorBody {
 
 /// Compare the tree the command meant with the tree its bytes parse to:
 /// shape, and each block's raw up to trailing whitespace (design §1 4b).
-fn same_tree(meant: &[BlockDto], parsed: &[BlockDto]) -> bool {
+fn same_tree(meant: &[BlockDto], parsed: &[DocBlock]) -> bool {
     meant.len() == parsed.len()
         && meant.iter().zip(parsed).all(|(a, b)| {
-            a.raw.trim_end() == b.raw.trim_end() && same_tree(&a.children, &b.children)
+            a.raw.trim_end() == b.raw().trim_end() && same_tree(&a.children, &b.children)
         })
 }
 
@@ -497,6 +520,7 @@ impl PageTurns {
     /// Wait until no earlier writer overlaps `scope`; `None` past `wait`, out
     /// of the line.
     fn wait_turn(&self, graph: PathBuf, scope: TurnScope, wait: Duration) -> Option<PageTurn<'_>> {
+        count(&graph, Op::Turn);
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         let deadline = Instant::now() + wait;
         let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
@@ -594,6 +618,31 @@ pub(super) fn graph_turn(slot: &GraphSlot) -> Result<PageTurn<'static>, ErrorBod
         })
 }
 
+/// The turn for a command that writes to the page `name` names and creates it
+/// when nothing claims it (`add --page`, `page create`), with what the name
+/// names in that turn. A name something claims in the caller's view `graph`
+/// comes back at once with no turn: the caller takes that page's own. Else the
+/// command takes the whole graph's turn and resolves the name again in a fresh
+/// view that replaces `graph`, so a command ahead in line that created the page
+/// (`Foo`) is seen by the one behind it (`foo`): one page, not two ids on two
+/// page turns (a page's turn can only be taken once its name is resolved). The
+/// one behind writes to that page in the graph's turn it holds, which covers
+/// every page. Cost (`owner_tests::write_cost`): a claimed name, one lookup; a
+/// new name, or one created ahead in line, one turn, one more view, two lookups.
+pub(super) fn creation_turn(
+    slot: &GraphSlot,
+    graph: &mut tine_store::WholeGraph,
+    name: &str,
+) -> Result<(Named, Option<PageTurn<'static>>), ErrorBody> {
+    let named = named_page(slot, graph, name);
+    if let Named::Claimed { .. } = named {
+        return Ok((named, None));
+    }
+    let turn = graph_turn(slot)?;
+    *graph = whole_graph(slot)?;
+    Ok((named_page(slot, graph, name), Some(turn)))
+}
+
 /// One write: wait for the page's turn, flush, read through the host, compute,
 /// plan through the store's serializer, reparse, apply (design §1). Another
 /// command cannot move the page meanwhile; a page that an outside writer changed
@@ -604,20 +653,9 @@ pub(crate) fn write_page(
     page: &PageId,
     kind: EditKind,
     rev: Option<&str>,
-    compute: impl FnMut(&PageDto, &PageId) -> Result<Planned, ErrorBody>,
-) -> Result<Value, ErrorBody> {
-    write_page_with_create(slot, page, kind, rev, false, compute)
-}
-
-pub(super) fn write_page_with_create(
-    slot: &GraphSlot,
-    page: &PageId,
-    kind: EditKind,
-    rev: Option<&str>,
-    create: bool,
     mut compute: impl FnMut(&PageDto, &PageId) -> Result<Planned, ErrorBody>,
 ) -> Result<Value, ErrorBody> {
-    write_page_from_bytes(slot, page, kind, rev, create, |doc, page, _| {
+    write_page_from_bytes(slot, page, kind, rev, false, |doc, page, _| {
         compute(doc, page)
     })
 }
@@ -682,11 +720,41 @@ pub(super) fn write_page_from_bytes(
     create: bool,
     mut compute: impl FnMut(&PageDto, &PageId, &[u8]) -> Result<Planned, ErrorBody>,
 ) -> Result<Value, ErrorBody> {
-    let _turn = page_turn(slot, page)?;
+    write_page_from_source(slot, page, kind, rev, create, |doc, page, bytes, _| {
+        compute(doc, page, bytes)
+    })
+}
+
+/// Like `write_page_from_bytes`, exposing atomic creation status to imports.
+pub(super) fn write_page_from_source(
+    slot: &GraphSlot,
+    page: &PageId,
+    kind: EditKind,
+    rev: Option<&str>,
+    create: bool,
+    compute: impl FnMut(&PageDto, &PageId, &[u8], bool) -> Result<Planned, ErrorBody>,
+) -> Result<Value, ErrorBody> {
+    let turn = page_turn(slot, page)?;
+    write_page_in_turn(slot, turn, page, kind, rev, create, compute)
+}
+
+/// [`write_page_from_source`] for a caller that already holds the turn: `page`'s
+/// own, or the whole graph's ([`creation_turn`]). The turn is held until the
+/// write has landed or failed.
+pub(super) fn write_page_in_turn(
+    slot: &GraphSlot,
+    _turn: PageTurn<'static>,
+    page: &PageId,
+    kind: EditKind,
+    rev: Option<&str>,
+    create: bool,
+    mut compute: impl FnMut(&PageDto, &PageId, &[u8], bool) -> Result<Planned, ErrorBody>,
+) -> Result<Value, ErrorBody> {
     if RUN.with(|r| r.borrow().is_some()) {
         super::git_run::check_page(slot, page)?;
     }
     let flush = || {
+        count(&slot.root_key, Op::Flush);
         crate::page_commands::with_host(slot, |host| host.flush_input(std::slice::from_ref(page)))
             .map_err(host_failed)?
             .map_err(|refusal| apply_refused(refusal, page))
@@ -698,6 +766,7 @@ pub(super) fn write_page_from_bytes(
     let mut window = slot.window.get();
     let mut attempts = 0;
     while attempts < 2 {
+        count(&slot.root_key, Op::Read);
         let read = crate::page_commands::with_host(slot, |host| host.read(page))
             .map_err(host_failed)?
             .map_err(|error| match error {
@@ -769,7 +838,7 @@ pub(super) fn write_page_from_bytes(
                 ));
             }
         }
-        let planned = compute(&current.doc, &read.page, &bytes)?;
+        let planned = compute(&current.doc, &read.page, &bytes, absent)?;
         let mut tx = slot.store.page_plan(Some(kind));
         tx.save_page(
             &[kind],
@@ -784,11 +853,13 @@ pub(super) fn write_page_from_bytes(
         let mut op = match tx.plan() {
             Ok(op) => op,
             Err(Why::Conflict { .. }) => continue,
+            // An unreadable config.edn stays the write failure the CLI has
+            // always reported; only the window words it (CLI codes are API).
+            Err(Why::Failed(error) | Why::Refused(Refusal::ConfigUnreadable(error))) => {
+                return Err(plan_failed(error, &read.page))
+            }
             Err(Why::Refused(refusal)) => {
                 return Err(refused("store", Some(&read.page), format!("{refusal:?}")))
-            }
-            Err(Why::Failed(error)) => {
-                return Err(internal(Diag::WriteFailed, format!("{error:?}")))
             }
         };
         // The store planned from its own read; the host's must be the same
@@ -806,14 +877,32 @@ pub(super) fn write_page_from_bytes(
         }) else {
             return Err(internal(Diag::WriteFailed, "a page write planned no bytes"));
         };
-        let reparsed = slot
-            .store
-            .page_of(&read.page, &new_bytes)
-            .map_err(|error| store_refused(error, page))?;
-        if !same_tree(&planned.doc.blocks, &reparsed.doc.blocks)
+        // What the bytes mean, from the serializer's own parse of them and
+        // named as a read of them would be: not parsed a second time.
+        let Some((_, saved)) = std::mem::take(&mut op.saved).into_iter().next() else {
+            return Err(internal(Diag::WriteFailed, "a page write planned no parse"));
+        };
+        let reparsed = &saved.document;
+        if !same_tree(&planned.doc.blocks, &reparsed.roots)
             || planned.doc.pre_block.as_deref().map(str::trim_end)
-                != reparsed.doc.pre_block.as_deref().map(str::trim_end)
+                != reparsed.pre_block.as_deref().map(str::trim_end)
         {
+            if !is_org(&planned.doc)
+                && planned.doc.pre_block.as_deref().unwrap_or("").is_empty()
+                && planned.doc.blocks.first().is_some_and(|b| {
+                    b.children.is_empty()
+                        && tine_core::page_header::is_page_header_candidate(
+                            b.raw.trim_end_matches(['\n', '\r']),
+                        )
+                })
+                && reparsed.pre_block.is_some()
+            {
+                return Err(refused(
+                    "page-properties",
+                    Some(&read.page),
+                    page_properties_refusal(super::command_name()),
+                ));
+            }
             return Err(refused(
                 "does-not-round-trip",
                 Some(&read.page),
@@ -821,19 +910,42 @@ pub(super) fn write_page_from_bytes(
             ));
         }
         op.policy = Input::Flush;
+        count(&slot.root_key, Op::Write);
         match crate::page_commands::with_host(slot, |host| host.apply(op)).map_err(host_failed)? {
             Ok(()) => {
                 // A window that displays the page without holding it gets no
                 // page mail: tell it as of an outside edit (owner::window).
                 if let Some(link) = slot.window.get() {
-                    link.changed(
-                        read.page.as_str(),
-                        &reparsed.doc.name,
-                        reparsed.doc.kind,
-                        absent,
-                    );
+                    link.changed(read.page.as_str(), &saved.name, saved.kind, absent);
                 }
-                let mut reply = written(&read.page, &reparsed.doc, &reparsed.rev, &planned.changed);
+                let rev = tine_store::FileRev::from_bytes(&new_bytes);
+                let mut reply = written(
+                    &read.page,
+                    &saved.name,
+                    &reparsed.roots,
+                    is_org(&planned.doc),
+                    &rev,
+                    &planned.changed,
+                );
+                // A write that changed the page's name (its `title::`) moves
+                // home and favorites through the rename's config step and
+                // answerer (CM step 2, FAV-RETITLE), after the page landed:
+                // the page write stands whatever the config step does.
+                if !absent
+                    && current.doc.kind == tine_core::model::PageKind::Page
+                    && saved.kind == tine_core::model::PageKind::Page
+                    && !tine_core::refs::same_page(&current.doc.name, &saved.name)
+                {
+                    let follow = tine_graph_features::pages::follow_page_identity(
+                        &slot.store,
+                        read.page.as_str(),
+                        &current.doc.name,
+                    );
+                    reply["config"] = match follow {
+                        Ok(follow) => json!(follow),
+                        Err(error) => json!({ "error": error.to_string() }),
+                    };
+                }
                 commit_if_in_run(
                     slot,
                     &read.page,
@@ -856,7 +968,9 @@ pub(super) fn write_page_from_bytes(
 
 fn written(
     page: &PageId,
-    doc: &PageDto,
+    name: &str,
+    roots: &[DocBlock],
+    org: bool,
     rev: &tine_store::FileRev,
     changed: &[Vec<usize>],
 ) -> Value {
@@ -864,14 +978,23 @@ fn written(
     let handles: Vec<String> = changed
         .iter()
         .take(REPLY_HANDLES)
-        .filter_map(|path| handle_of(doc, path))
-        .map(|handle| format!("{}/{handle}", doc.name))
+        .filter_map(|path| {
+            let raw = path
+                .split_first()
+                .and_then(|(first, rest)| {
+                    rest.iter()
+                        .try_fold(roots.get(*first)?, |block, i| block.children.get(*i))
+                })?
+                .raw();
+            Some(handle(path, raw, org))
+        })
+        .map(|handle| format!("{name}/{handle}"))
         .collect();
     ok(
         "written",
         json!({
             "page": page.as_str(),
-            "name": doc.name,
+            "name": name,
             "rev": String::from(rev.clone()),
             "blocks": handles,
             "more": changed.len().saturating_sub(REPLY_HANDLES),
@@ -919,17 +1042,6 @@ struct MoveArgs {
     rev: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct PropArgs {
-    handle: String,
-    key: String,
-    /// `None` removes the property.
-    #[serde(default)]
-    value: Option<String>,
-    #[serde(default)]
-    rev: Option<String>,
-}
-
 /// The local time as the logbook writes it.
 fn now_parts() -> tine_core::logbook::TimestampParts {
     use chrono::{Datelike, Timelike};
@@ -963,6 +1075,26 @@ pub(crate) fn edit_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorB
     } = super::verbs::parse(args)?;
     let handle = parse_handle(&text)?;
     let page = handle_page(slot, &handle)?;
+    // Clock-only changes leave a visible-text fingerprint unchanged. A
+    // full-buffer replacement must therefore carry the read's file revision.
+    // Check before flushing drafts or entering the guarded save path, using
+    // parser-owned drawers so literal examples remain ordinary editor text.
+    if rev.is_none()
+        && tine_core::block_regions::may_have_logbook(&new_text)
+        && tine_core::block_regions::parse(
+            &new_text,
+            Format::from_path(std::path::Path::new(page.as_str())) == Format::Org,
+        )
+        .drawers
+        .iter()
+        .any(|drawer| drawer.name.eq_ignore_ascii_case("LOGBOOK"))
+    {
+        return Err(refused(
+            "revision-required",
+            Some(&page),
+            "block.edit with a supplied LOGBOOK requires the read's revision; reread the page and pass --rev",
+        ));
+    }
     let config = slot.store.config();
     write_page(
         slot,
@@ -1028,57 +1160,11 @@ pub(crate) fn edit_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorB
                     tine_core::block_regions::Edit::Property {
                         key: tine_core::tine_keys::AUTHOR.into(),
                         value: Some(author_name(Some(name)).map_err(|e| kernel_refused(page, e))?),
+                        exact: false,
                     },
                 )
                 .map_err(|e| kernel_refused(page, e))?,
             };
-            Ok(Planned {
-                doc: next,
-                changed: vec![path],
-            })
-        },
-    )
-}
-
-/// `block.prop`: set or remove one property through `block_regions::edit`,
-/// the window's `setBlockProperty`.
-pub(crate) fn prop_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBody> {
-    let PropArgs {
-        handle: text,
-        key,
-        value,
-        rev,
-    } = super::verbs::parse(args)?;
-    let handle = parse_handle(&text)?;
-    let page = handle_page(slot, &handle)?;
-    let value = if key.eq_ignore_ascii_case(tine_core::tine_keys::AUTHOR) {
-        value
-            .as_deref()
-            .map(|name| author_name(Some(name)))
-            .transpose()
-            .map_err(|e| kernel_refused(&page, e))?
-    } else {
-        value
-    };
-    write_page(
-        slot,
-        &page,
-        EditKind::SaveBlock,
-        rev.as_deref(),
-        |doc, page| {
-            let path = resolve_on(doc, page, &handle, &text, rev.is_some())?;
-            let org = is_org(doc);
-            let mut next = doc.clone();
-            let block = block_at_mut(&mut next.blocks, &path).expect("resolved path");
-            block.raw = tine_core::block_regions::edit(
-                &block.raw,
-                org,
-                tine_core::block_regions::Edit::Property {
-                    key: key.clone(),
-                    value: value.clone(),
-                },
-            )
-            .map_err(|e| kernel_refused(page, e))?;
             Ok(Planned {
                 doc: next,
                 changed: vec![path],
@@ -1176,6 +1262,7 @@ fn removed_fragment(root: &BlockDto, org: bool) -> (String, usize) {
     let doc = tine_core::Document {
         pre_block: None,
         roots: vec![block(root)],
+        org,
     };
     // Reuse the graph serializers so properties, multiline bodies and child
     // structure can be pasted back as a standalone fragment of the same format.
@@ -1278,6 +1365,25 @@ pub(crate) fn delete_block(slot: &GraphSlot, args: &Value) -> Result<Value, Erro
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn planning_busy_is_a_refusal_before_admission() {
+        let message =
+            "Tine is still finishing another change to these pages. Try again in a moment.";
+        let body = super::plan_failed(
+            tine_store::IoError {
+                kind: std::io::ErrorKind::WouldBlock,
+                message: message.into(),
+            },
+            &tine_store::PageId::from("pages/a.md"),
+        );
+        assert_eq!(body.code, "refused");
+        assert_eq!(body.message, message);
+        let detail = body.detail.unwrap();
+        assert_eq!(detail["reason"], "page-busy");
+        assert_eq!(detail["admitted"], false);
+        assert_eq!(detail["page"], "pages/a.md");
+    }
+
     use super::*;
 
     fn on(name: &str) -> TurnScope {

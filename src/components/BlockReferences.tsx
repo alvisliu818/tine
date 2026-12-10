@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { bulkCollapseTarget } from "../collapseToggle";
-import { For, Show, createSignal, createEffect, type JSX } from "solid-js";
+import { For, Show, createEffect, type JSX } from "solid-js";
+import { createKeyedGroupCollapse } from "../referenceGroupCollapse";
 import { backend } from "../backend";
 import { openPage, openPageInNewTab } from "../router";
 import { openRouteInOtherPane } from "../panes";
@@ -14,6 +15,8 @@ import { ResourceFailure } from "./ResourceFailure";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
 import { createMembershipResource, groupsContainEdit } from "../resultMembership";
 import { referenceRevision } from "../referenceKeys";
+import { FIND_REFERENCES_ATTR, FIND_REFERENCES_PAGE_ATTR } from "../inpageFind";
+import { bindOutlineSelection, createOutlineOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
 
 // Block-level "linked references": the blocks that reference THIS block (via
 // `((uuid))` / `[..](((uuid)))` / `{{embed ((uuid))}}`), grouped by page. Toggled
@@ -38,26 +41,17 @@ export function BlockReferences(props: { id: string }): JSX.Element {
   const groups = () => readOr(groupsResource, undefined, "block references");
   createEffect(() => dependency.remember(groups() ?? []));
   const count = () => (groups() ?? []).reduce((acc, g) => acc + g.blocks.length, 0);
-  const [collapsedGroups, setCollapsedGroups] = createSignal<Set<string>>(new Set());
   const groupKey = (group: { page: string; kind: string; path?: string }) =>
     `${group.kind}\0${group.path ?? ""}\0${group.page}`;
-  const groupCollapsed = (group: { page: string; kind: string; path?: string }) =>
-    collapsedGroups().has(groupKey(group));
-  const setGroupCollapsed = (group: { page: string; kind: string; path?: string }, value: boolean) => {
-    setCollapsedGroups((current) => {
-      const next = new Set(current);
-      if (value) next.add(groupKey(group)); else next.delete(groupKey(group));
-      return next;
-    });
-  };
+  const { groupCollapsed, setGroupCollapsed, setAll } = createKeyedGroupCollapse(groupKey);
   const setAllGroups = (value: boolean) =>
-    setCollapsedGroups(value ? new Set((groups() ?? []).map(groupKey)) : new Set<string>());
+    setAll(groups() ?? [], value);
 
   return (
     <>
       <ResourceFailure of={groupsResource} what="references to this block" onRetry={() => void refetch()} />
     <Show when={groups() && groups()!.length > 0}>
-      <div class="block-references-inner">
+      <div class="block-references-inner" {...{ [FIND_REFERENCES_ATTR]: "block", [FIND_REFERENCES_PAGE_ATTR]: props.id }}>
         <div class="block-references-header">
           {t("editor-references-linked-reference", { count: count() })}
           <Show when={(groups() ?? []).length > 1}>
@@ -67,9 +61,10 @@ export function BlockReferences(props: { id: string }): JSX.Element {
           </Show>
         </div>
         <For each={groups()}>
-          {(g) => (
-            <div class="reference-group">
-              <div class="reference-group-header">
+          {(g) => {
+            const owner = createOutlineOwner();
+            return <div class="reference-group" ref={el => bindOutlineSelection(el, owner)}>
+              <div class="reference-group-header" ref={el => registerOutlineBlankZone(el, owner)}>
               <button type="button" class="reference-group-disclosure"
                 aria-expanded={!groupCollapsed(g)}
                 aria-label={t("editor-references-references-from", { action: groupCollapsed(g) ? "expand" : "collapse", page: g.page })}
@@ -96,14 +91,14 @@ export function BlockReferences(props: { id: string }): JSX.Element {
               </div>
               </div>
               <Show when={!groupCollapsed(g)}>
-              <div class="reference-blocks">
+              <div class="reference-blocks" ref={el => registerOutlineBlankZone(el, owner)}>
                 {/* OG shows each referrer's ancestor breadcrumb in the block-ref
                     panel (:breadcrumb-show? true) for "where does this live" context. */}
-                <LiveRefGroup heightKey={`block-refs:${props.id}`} page={g.page} kind={g.kind} path={g.path} blocks={g.blocks} surface="ref" showBreadcrumb />
+                <LiveRefGroup selectionOwner={owner} heightKey={`block-refs:${props.id}`} page={g.page} kind={g.kind} path={g.path} format={g.format} blocks={g.blocks} surface="ref" showBreadcrumb />
               </div>
               </Show>
-            </div>
-          )}
+            </div>;
+          }}
         </For>
       </div>
     </Show>

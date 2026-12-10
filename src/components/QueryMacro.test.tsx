@@ -6,7 +6,7 @@ import { Block, CollapseSurfaceContext, type CollapseSurfaceApi } from "./Block"
 import { ContextMenu } from "./ContextMenu";
 import { initParser } from "../render/parse";
 import { backend } from "../backend";
-import { blockProperty, resetStore, setRaw, undo } from "../document";
+import { blockProperty, pageByName, resetStore, setRaw, undo } from "../document";
 import { type FeedPage, type Node as StoreNode } from "../document/model";
 import { doc, setDoc } from "../document/model";
 import { openJournals, openPage, route } from "../router";
@@ -191,6 +191,35 @@ function loadDamagedQueryDoc(raw: string) {
 }
 
 describe("QueryMacro sheet integration", () => {
+  it.each([
+    ["legacy table", "query (task TODO) {:table-view? true}", "", ".query-table tbody"],
+    ["sheet table", "query (task TODO)", "tine.view:: table", ".sheet-title-cell"],
+    ["sheet board", "query (task TODO)", "tine.view:: board", ".sheet-board-card-title"],
+  ])("renders a cold source's format in the %s without the inventory", async (_view, body, config, selector) => {
+    loadQueryDoc(`{{${body}}}\n${config}`.trimEnd());
+    const org = { format: "org" } as const;
+    const markdown = { format: "md" } as const;
+    vi.mocked(backend().queryRun).mockResolvedValue(blockRunResult([{
+      page: "Cold source", kind: "page", ...org,
+      blocks: [{ id: "cold-org", raw: "/Org title/\n:PROPERTIES:\n:CUSTOM: value\n:END:",
+        children: [], collapsed: false }],
+    }, {
+      page: "Cold Markdown source", kind: "page", ...markdown,
+      blocks: [{ id: "cold-md", raw: "_Markdown title_", children: [], collapsed: false }],
+    }, {
+      page: "Unknown source", kind: "page",
+      blocks: [{ id: "pathless", raw: "_Literal title_", children: [], collapsed: false }],
+    }]));
+    const { root, dispose } = mount(() => <QueryMacro body={body} blockId="query" />);
+    try {
+      await vi.waitFor(() => expect(root.querySelector(selector)?.textContent).toContain("Org title"));
+      expect([...root.querySelectorAll(`${selector} em`)].map(el => el.textContent).sort()).toEqual(["Markdown title", "Org title"]);
+      const titles = [...root.querySelectorAll(selector)].map(title => title.textContent).join(" ");
+      expect(titles).toContain("_Literal title_");
+      expect(titles).not.toContain(":PROPERTIES:");
+    } finally { dispose(); }
+  });
+
   it.each(["agenda", "config", "sections page"])("GH #944: folding the %s during publication keeps its answered header", async surface => {
     loadQueryDoc("{{query (task TODO)}}");
     let publishing = false;
@@ -657,6 +686,10 @@ describe("QueryMacro sheet integration", () => {
       await vi.waitFor(() => expect(blockProperty("todo", "collapsed")).toBe("true"));
       expect(root.querySelector('.query-group [data-block-id="child"]')).toBeNull();
       undo();
+      // The undo's save publishes; its summary names this query (the result's
+      // page changed). Local document changes alone no longer rerun a mounted
+      // query (D-20261102-PERF row 3); this test host has no publication feed.
+      bumpDataRev();
       await vi.waitFor(() => expect(root.querySelector('.query-group [data-block-id="child"]')).not.toBeNull());
       await click("Collapse all");
       await vi.waitFor(() => expect(blockProperty("todo", "collapsed")).toBe("true"));
@@ -681,6 +714,24 @@ describe("QueryMacro sheet integration", () => {
       finish();
       expect(block().getAttribute("aria-busy")).toBe("true");
       await vi.waitFor(() => expect(block().getAttribute("aria-busy")).not.toBe("true"));
+    } finally { dispose(); }
+  });
+  it("re-adopts its answer after an unrelated results change instead of rerunning", async () => {
+    // D-20261102-PERF row 3: a page create, delete or rename elsewhere opens a
+    // results change; only the query's own publication key reruns it.
+    loadQueryDoc("{{query (task TODO)}}");
+    const { root, dispose } = mount(() => <Block id="query" />);
+    try {
+      await settleQuery();
+      const block = () => root.querySelector(".query-block")!;
+      const runs = vi.mocked(backend().queryRun).mock.calls.length;
+      beginResultsChange()();
+      await vi.waitFor(() => expect(block().getAttribute("aria-busy")).not.toBe("true"));
+      await settleQuery();
+      expect(vi.mocked(backend().queryRun).mock.calls.length).toBe(runs);
+      expect(block().querySelector('.query-group [data-block-id="todo"]')).not.toBeNull();
+      bumpDataRev();
+      await vi.waitFor(() => expect(vi.mocked(backend().queryRun).mock.calls.length).toBeGreaterThan(runs));
     } finally { dispose(); }
   });
   it("does not run an empty new query before a condition is added", async () => {
@@ -1472,6 +1523,51 @@ describe("QueryMacro sheet integration", () => {
 });
 
 describe("QueryMacro through query_parse + query_run", () => {
+  it.each(["md", "org"] as const)("a real pointer sequence edits the %s preamble source instead of its query host", async format => {
+    const queryRaw = "{{query [[Target]]}}";
+    loadQueryDoc(queryRaw);
+    const header = format === "md" ? "related:: [[Target]]\n" : "#+RELATED: [[Target]]\n";
+    vi.spyOn(backend(), "getPage").mockResolvedValue({
+      id: `pages/Source.${format}`, name: "Source", kind: "page", title: "Source", format,
+      pre_block: header + "\nProse [[Target]]\n",
+      blocks: [{ id: "source-body", raw: "Body block", collapsed: false, children: [] }],
+    });
+    mockRun([{ page: "Source", kind: "page", blocks: [{
+      id: "page-property:Page:source", raw: header.trim(), collapsed: false, page_property: true, children: [],
+    }, {
+      id: "page-preamble:Page:source", raw: "Prose [[Target]]", collapsed: false, page_preamble: true, children: [],
+    }] }]);
+    const { root, dispose } = mount(() => <Block id="query" />);
+    try {
+      const content = await vi.waitFor(() => {
+        const row = root.querySelector<HTMLElement>('[data-block-id="page-preamble:Page:source"] .block-content');
+        expect(row).not.toBeNull();
+        return row!;
+      });
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        content.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+      }
+      const editor = await vi.waitFor(() => {
+        const editor = maybeEditorIn(root);
+        expect(editor?.value()).toBe("Prose [[Target]]");
+        return editor!;
+      });
+      expect(editingId()).toBe(pageByName("Source")!.roots[0]);
+      expect(doc.byId.query.raw).toBe(queryRaw);
+      expect(root.querySelector(".query-block")).not.toBeNull();
+      // Clearing the reference while replacing prose must not remove its
+      // promoted editor when an answer for the old synthetic row refreshes.
+      editor.input("", undefined, { inputType: "deleteContentBackward" });
+      mockRun([]);
+      beginResultsChange()();
+      await settleQuery();
+      expect(maybeEditorIn(root)?.value()).toBe("");
+      editor.input("Edited [[Target]]", undefined, { inputType: "insertText", data: "Edited [[Target]]" });
+      editor.keydown({ key: "Escape", bubbles: true, cancelable: true });
+      await vi.waitFor(() => expect(maybeEditorIn(root)).toBeNull());
+    } finally { endEdit("page-navigation"); dispose(); }
+  });
+
   const emptyRun = (extra: Partial<QueryResult> = {}): QueryResult => ({ ...blockRunResult([]), ...extra } as QueryResult);
 
   it("renders a page-anchored answer as page rows, sending the host block's tine.* view properties", async () => {
@@ -1527,6 +1623,10 @@ describe("QueryMacro through query_parse + query_run", () => {
   it("binds :current-page to OG's current page — the focused route, else today — not the rendering page", async () => {
     const source = "{{query {:query [:find (pull ?b [*]) :in $ ?current-page :where [?p :block/name ?current-page] [?b :block/refs ?p]] :inputs [:current-page]}}}";
     loadQueryDoc(source);
+    vi.mocked(backend().parseQuery).mockImplementation(async (text, dialect, properties) => ({
+      ...readQuery(text, dialect, properties),
+      current_page_input: true,
+    }));
     const run = vi.spyOn(backend(), "queryRun").mockResolvedValue(emptyRun());
     openJournals();
     const { dispose } = mount(() => <Block id="query" />);
@@ -1643,9 +1743,7 @@ it("choosing the Query slash command opens its sheet on the condition list, choo
   try {
     const editor = maybeEditorIn(root)!;
     editor.element.focus();
-    editor.replaceText("/query");
-    editor.select(6, 6);
-    editor.reportInput({ bubbles: true, inputType: "insertText", data: "y" });
+    editor.input("/query", 6, { inputType: "insertText", data: "y" });
     const command = await vi.waitFor(() => {
       const found = [...document.querySelectorAll<HTMLElement>(".autocomplete .ac-item")]
         .filter(item => item.querySelector(".ac-label")?.textContent === "Query");

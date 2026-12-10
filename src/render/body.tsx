@@ -1,11 +1,11 @@
 import { t } from "../i18n";
 import { codeWrapping } from "../codeDisplay";
-import { LineGutter } from "./LineGutter";
+import { codeGutterStyle, LineGutter } from "./LineGutter";
 import { TableWrap, longCellClass } from "../components/TableWrap";
 // Block-body rendering: splits a block's text lines into paragraphs, fenced
 // code blocks (syntax-highlighted), and markdown tables.
 
-import { For, Index, Show, createContext, createMemo, createResource, useContext, type JSX } from "solid-js";
+import { For, Index, Show, createContext, createMemo, createResource, useContext, type Accessor, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { astText, renderInlines, renderRawHtml, renderSanitizedHtml, MathView, CopyButton } from "./inline";
 import { EmojiText } from "./emoji";
@@ -20,12 +20,14 @@ import { TableV2, tableV2Options, type TableV2Options } from "./tableV2";
 import { isQuarantined, parserReady } from "./parse";
 import { parseBody, renderedProperties, stripPlanningLines } from "./facets";
 import { createNearBlockMount } from "../createNearBlockMount";
-import { BeginQuery, inspectBeginQuery } from "../components/BeginQuery";
+import { BeginQuery } from "../components/BeginQuery";
+import { inspectBeginQuery } from "./beginQuery";
 import { readOr } from "../resourceRead";
 import "./codeBlock.css";
 import { QueryMacro } from "../components/Macro";
 import { hasQueryMacroCandidate, queryMacroRenderExtents, queryMacroRenderRun } from "./queryMacroRender";
 import { PeekContext } from "./PeekPopup";
+import { CodeLanguage } from "./CodeLanguage";
 
 function escapeHtml(code: string): string {
   return code.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -42,6 +44,8 @@ function loadHljs() {
 // syntax-highlighted once highlight.js loads. The highlight result is memoized
 // (highlightAuto is expensive) so re-renders don't re-tokenize.
 function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs }): JSX.Element {
+  const editSource = useContext(BodySourceContext)?.codeEditAction;
+  const lines = createMemo(() => (props.code.endsWith("\n") ? props.code.slice(0, -1) : props.code).split("\n"));
   const [hljs] = createResource(loadHljs);
   const html = createMemo(() => {
     const h = readOr(hljs, undefined, "highlight.js");
@@ -56,11 +60,11 @@ function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs
     }
   });
   return (
-    <pre class="code-block" classList={{ "code-wrapping": codeWrapping() }} {...(props.spanAttrs ?? {})}>
-      <Show when={props.lang}><span class="code-language">{props.lang.toLowerCase()}</span></Show>
-      <LineGutter lines={(props.code.endsWith("\n") ? props.code.slice(0, -1) : props.code).split("\n")} code />
+    <pre class="code-block" style={codeGutterStyle(lines().length)} classList={{ "code-wrapping": codeWrapping() }} {...(props.spanAttrs ?? {})}>
+      <CodeLanguage lang={props.lang} onEdit={props.spanAttrs && editSource?.() ? () => editSource()?.(Number(props.spanAttrs!["data-so"])) : undefined} />
       <CopyButton text={props.code} title={t("render-copy-code")} class="code-copy" />
-      <code class="hljs" innerHTML={html()} />
+      {/* GH #970: the gutter lives inside the code, so its mirror inherits the code's text layout. */}
+      <code class="hljs"><LineGutter lines={lines()} code /><span class="code-text" innerHTML={html()} /></code>
     </pre>
   );
 }
@@ -246,40 +250,43 @@ function renderBlock(b: AstBlock, blockId?: string, macroExpansion = false, form
 // A `> [!NOTE]` callout (GitHub-flavoured) arrives as a `quote` whose first
 // paragraph's leading plain text is `[!TYPE] …` — re-detect it. (Org `#+BEGIN_NOTE`
 // is a `custom` block, handled in renderCustom.) Otherwise render a blockquote.
+// The lead run is returned too: the view draws the title as raw text, and so does the editor.
+export function calloutLead(b: Extract<AstBlock, { kind: "quote" }>): { lead: AstInline; match: RegExpExecArray } | null {
+  const first = b.children[0];
+  const lead = first?.kind === "paragraph" ? first.inline[0] : undefined;
+  const match = lead?.k === "plain" ? /^\[!(\w+)\]\s*(.*)$/.exec(lead.text) : null;
+  return lead && match ? { lead, match } : null;
+}
+
 function renderQuote(b: Extract<AstBlock, { kind: "quote" }>, blockId?: string, macroExpansion = false, format: Format = "md", tableOptions?: TableV2Options): JSX.Element {
   const first = b.children[0];
-  if (first && first.kind === "paragraph") {
-    const lead = first.inline[0];
-    if (lead && lead.k === "plain") {
-      const m = /^\[!(\w+)\]\s*(.*)$/.exec(lead.text);
-      if (m) {
-        const type = m[1].toLowerCase();
-        // Split the lead paragraph at the FIRST soft break: the `[!TYPE]` text remainder
-        // (`m[2]`) plus the inline markup BEFORE the break is the TITLE; everything after
-        // begins the BODY. (lsdoc v0.2.3: `> [!NOTE] Heads **up**` keeps `**up**` in the
-        // title, not the body — previously it spilled into the body.)
-        const titleText = m[2];
-        const afterLead = first.inline.slice(1);
-        const brk = afterLead.findIndex((n) => n.k === "break");
-        const titleMarkup = brk === -1 ? afterLead : afterLead.slice(0, brk);
-        const bodyInlines = brk === -1 ? [] : afterLead.slice(brk + 1);
-        const titleEmpty = titleText.trim() === "" && titleMarkup.length === 0;
-        const bodyChildren: AstBlock[] = bodyInlines.length
-          ? [{ kind: "paragraph", inline: bodyInlines }, ...b.children.slice(1)]
-          : b.children.slice(1);
-        return (
-          <div class={`callout callout-${type}`} {...(coarseSpanAttrs(b.span) ?? {})}>
-            <div class="callout-title">
-              <Show when={!titleEmpty} fallback={type.toUpperCase()}>
-                {titleText}
-                {renderInlines(titleMarkup, blockId, true, macroExpansion, format)}
-              </Show>
-            </div>
-            <div class="callout-body">{renderBlocks(bodyChildren, blockId, undefined, macroExpansion, format, tableOptions)}</div>
-          </div>
-        );
-      }
-    }
+  const m = calloutLead(b)?.match;
+  if (m && first.kind === "paragraph") {
+    const type = m[1].toLowerCase();
+    // Split the lead paragraph at the FIRST soft break: the `[!TYPE]` text remainder
+    // (`m[2]`) plus the inline markup BEFORE the break is the TITLE; everything after
+    // begins the BODY. (lsdoc v0.2.3: `> [!NOTE] Heads **up**` keeps `**up**` in the
+    // title, not the body — previously it spilled into the body.)
+    const titleText = m[2];
+    const afterLead = first.inline.slice(1);
+    const brk = afterLead.findIndex((n) => n.k === "break");
+    const titleMarkup = brk === -1 ? afterLead : afterLead.slice(0, brk);
+    const bodyInlines = brk === -1 ? [] : afterLead.slice(brk + 1);
+    const titleEmpty = titleText.trim() === "" && titleMarkup.length === 0;
+    const bodyChildren: AstBlock[] = bodyInlines.length
+      ? [{ kind: "paragraph", inline: bodyInlines }, ...b.children.slice(1)]
+      : b.children.slice(1);
+    return (
+      <div class={`callout callout-${type}`} {...(coarseSpanAttrs(b.span) ?? {})}>
+        <div class="callout-title">
+          <Show when={!titleEmpty} fallback={type.toUpperCase()}>
+            {titleText}
+            {renderInlines(titleMarkup, blockId, true, macroExpansion, format)}
+          </Show>
+        </div>
+        <div class="callout-body">{renderBlocks(bodyChildren, blockId, undefined, macroExpansion, format, tableOptions)}</div>
+      </div>
+    );
   }
   return <blockquote class="md-quote" {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(b.children, blockId, undefined, macroExpansion, format, tableOptions)}</blockquote>;
 }
@@ -350,16 +357,23 @@ function renderProps(b: Extract<AstBlock, { kind: "properties" }>, blockId?: str
   return <PropertyRows entries={b.props} format={formatForBlock(blockId) ?? format} blockId={blockId} macroExpansion={macroExpansion} />;
 }
 
-// The raw text this body was parsed from. A checkbox click maps its item to a raw
+// This body's parser source and optional live-host code action share one context.
+// A checkbox click maps its item to a raw
 // line through the item's own lsdoc source span, which is a position in THIS text;
 // `toggleAstCheckbox` refuses when it is not the block's current raw (a macro
 // expansion, or a render older than the text), so a click never edits a line the
-// renderer did not draw. Direct `renderBlocks` callers provide none: inert.
-const CheckboxSourceContext = createContext<string>();
+// renderer did not draw. Fragment hosts can provide only the code action,
+// leaving checkboxes inert without a matching raw source.
+// Only code widgets read editability; prose must not observe page-host revisions.
+type CodeEditAction = Accessor<((sourceByte: number) => void) | undefined>;
+export const BodySourceContext = createContext<{ raw?: string; codeEditAction?: CodeEditAction }>();
 
 // An in-block list from the AST (`ListItem[]`).
 function AstList(props: { items: AstListItem[]; blockId?: string; spanAttrs?: SpanDomAttrs; macroExpansion?: boolean; format?: Format; tableOptions?: TableV2Options }): JSX.Element {
-  const sourceRaw = useContext(CheckboxSourceContext);
+  const sourceRaw = useContext(BodySourceContext)?.raw;
+  // A body with no block (the opening text, D-20261119-PG) has no line to
+  // tick: its checkbox is drawn, inert, and a click on it is the host's.
+  const detached = !props.blockId;
   const ordered = props.items[0]?.ordered ?? false;
   return (
     <Dynamic component={ordered ? "ol" : "ul"} class="md-list" {...(props.spanAttrs ?? {})}>
@@ -367,6 +381,7 @@ function AstList(props: { items: AstListItem[]; blockId?: string; spanAttrs?: Sp
         {(item) => (
           <li
             class="md-list-item"
+            value={item.checkbox === undefined ? item.number : undefined}
             classList={{
               "has-checkbox": item.checkbox !== undefined,
               "has-term": !!item.name && item.name.length > 0,
@@ -378,9 +393,10 @@ function AstList(props: { items: AstListItem[]; blockId?: string; spanAttrs?: Sp
                 classList={{ checked: item.checkbox === true }}
                 role="checkbox"
                 aria-checked={item.checkbox === true}
-                onClick={(e) => {
+                aria-disabled={detached || undefined}
+                onClick={detached ? undefined : (e) => {
                   e.stopPropagation();
-                  if (props.blockId && sourceRaw !== undefined) toggleAstCheckbox(props.blockId, sourceRaw, item);
+                  if (sourceRaw !== undefined) toggleAstCheckbox(props.blockId!, sourceRaw, item);
                 }}
               />{" "}
             </Show>
@@ -404,9 +420,8 @@ function AstList(props: { items: AstListItem[]; blockId?: string; spanAttrs?: Sp
  *  shared with the facet cache), MINUS the nodes whose chrome Block.tsx draws —
  *  `properties` (chips) and standalone SCHEDULED/DEADLINE lines (date badges). The
  *  marker/priority/heading are facet FIELDS on `blocks[0]` (not inline), so the body
- *  renders markerless automatically. A planning `Timestamp` only ever appears on a
- *  standalone planning line (lsdoc never makes one mid-text), so dropping any block
- *  that contains one drops exactly the badge lines. */
+ *  renders markerless automatically. The bundle identifies the exact planning
+ *  timestamps to hide, leaving any body text in the same inline flow. */
 function bodyBlocks(parsed: AstBlock[], raw: string): AstBlock[] {
   if (isQuarantined(parsed)) return parsed;
   // Drop `properties` (chips in chrome), then remove only the parser-confirmed
@@ -417,20 +432,20 @@ function bodyBlocks(parsed: AstBlock[], raw: string): AstBlock[] {
   );
 }
 
-function renderBody(raw: string, format: Format, blockId?: string, headingLevel?: number | null, macroExpansion = false, inPeek = false): JSX.Element {
+function renderBody(raw: string, format: Format, blockId?: string, headingLevel?: number | null, macroExpansion = false, inPeek = false, codeEditAction?: CodeEditAction, untitled = false): JSX.Element {
   // One parse supplies both the visible body and its property-dependent table
   // presentation. This stays on AstBody's path, so SheetGrid cells inherit it.
-  const parsed = parseBody(raw, format);
+  const parsed = parseBody(raw, format, untitled);
   const properties: [string, string][] = [];
   for (const b of parsed) if (b.kind === "properties") properties.push(...b.props);
   const blocks = bodyBlocks(parsed, raw);
   // A hover preview never mounts a live query (GH #735; same rule as inline query macros).
   const beginQuery = inPeek ? null : inspectBeginQuery(raw, format, blocks);
   return beginQuery
-    ? <BeginQuery match={beginQuery} currentPage={blockId ? docNode(blockId)?.page : undefined} />
-    : <CheckboxSourceContext.Provider value={raw}>
+    ? <BeginQuery match={beginQuery} currentPage={blockId ? docNode(blockId)?.page : undefined} findHost={blockId} />
+    : <BodySourceContext.Provider value={{ raw, codeEditAction }}>
         {renderBlocks(blocks, blockId, headingLevel, macroExpansion, format, tableV2Options(properties))}
-      </CheckboxSourceContext.Provider>;
+      </BodySourceContext.Provider>;
 }
 
 /** Render a block's body. Parses the WHOLE block's `raw` (re-bulleted like OG, via
@@ -454,7 +469,9 @@ function PlaceholderText(props: { raw: string }): JSX.Element {
   return <>{placeholderLines(props.raw).join("\n")}</>;
 }
 
-export function AstBody(props: { raw: string; blockId?: string; format?: Format; headingLevel?: number | null; macroExpansion?: boolean }): JSX.Element {
+/** `untitled`: `raw` is no block (a page's opening text): nothing on its first
+ *  line is lifted as a block header (`parseBlock`). */
+export function AstBody(props: { raw: string; blockId?: string; format?: Format; headingLevel?: number | null; macroExpansion?: boolean; codeEditAction?: CodeEditAction; untitled?: boolean }): JSX.Element {
   // P1 block-render virtualization (see docs/adr): defer the synchronous parse +
   // AST→DOM build until the block is near the viewport. Render-once-keep: once a
   // block has rendered (latched by id in `renderedBlocks`) it renders eagerly
@@ -469,7 +486,7 @@ export function AstBody(props: { raw: string; blockId?: string; format?: Format;
   const queryRuns = createMemo(() => {
     if (!observe.near() || !parserReady() || insidePeek || props.macroExpansion || !props.raw.includes("{{")) return undefined;
     const format = props.format ?? "md";
-    const parsed = parseBody(props.raw, format);
+    const parsed = parseBody(props.raw, format, props.untitled);
     if (isQuarantined(parsed)) return undefined;
     const blocks = bodyBlocks(parsed, props.raw);
     if (!blocks.every(isInlineFlow)) return undefined;
@@ -500,7 +517,7 @@ export function AstBody(props: { raw: string; blockId?: string; format?: Format;
       }
     >
       <Show when={parserReady()} fallback={<span class="ast-fallback"><PlaceholderText raw={props.raw} /></span>}>
-        <Show when={queryRuns()} fallback={renderBody(props.raw, props.format ?? "md", props.blockId, props.headingLevel, props.macroExpansion ?? false, insidePeek)}>
+        <Show when={queryRuns()} fallback={renderBody(props.raw, props.format ?? "md", props.blockId, props.headingLevel, props.macroExpansion ?? false, insidePeek, props.codeEditAction, props.untitled)}>
           <Index each={queryRuns()}>{(run, blockIndex) => {
             const content = <Index each={run().entries}>{entry => <Show when={!!entry().extent}
               fallback={renderInlines([entry().inline], props.blockId, true, false, props.format, props.raw)}>

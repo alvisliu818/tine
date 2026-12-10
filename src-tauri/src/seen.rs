@@ -64,6 +64,23 @@ pub(crate) fn bound(app: &tauri::AppHandle, slot: &crate::state::GraphSlot) {
 }
 
 #[tauri::command]
+pub(crate) async fn get_page_last_changed(
+    path: String,
+    current_text: String,
+    state: crate::state::GraphContext<'_>,
+) -> Result<Vec<imp::last_changed::BlockChanged>, String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    crate::state::off_ui(move || {
+        slot.block_dates
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .read_page_dates(&slot.root_key, &path, &current_text)
+            .map(|blocks| blocks.as_ref().clone())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn get_page_changes(
     page_key: String,
     path: String,
@@ -163,28 +180,6 @@ pub(crate) fn page_renamed(
     page_gone(app, slot, Some(old), &moved);
 }
 
-/// Explicit scoped forget, for the UI (same rule as [`page_gone`]).
-#[tauri::command]
-pub(crate) async fn forget_seen_page(
-    page_key: String,
-    path: String,
-    app: tauri::AppHandle,
-    state: crate::state::GraphContext<'_>,
-) -> Result<(), String> {
-    let slot = crate::state::slot_for_context(&state)?;
-    crate::state::off_ui(move || {
-        let data =
-            crate::graph::checkpoint_app_data(&app).ok_or("No app-data directory is available.")?;
-        let path = (!path.is_empty()).then_some(path.as_str());
-        let key = (!page_key.is_empty()).then_some(page_key.as_str());
-        if key.is_none() && path.is_none() {
-            return Err("seen needs a page key or path".into());
-        }
-        imp::forget_page(&data, &slot.root_key, key, path)
-    })
-    .await
-}
-
 #[tauri::command]
 pub(crate) async fn forget_seen_state(
     app: tauri::AppHandle,
@@ -205,7 +200,11 @@ mod tests {
     /// page's seen record, after the operation and without failing it.
     #[test]
     fn seen_record_is_dropped_by_tine_rename_merge_and_delete() {
-        let commands = include_str!("commands.rs");
+        let commands = concat!(
+            include_str!("commands.rs"),
+            include_str!("commands/file_merge.rs")
+        );
+        let rename = include_str!("commands/rename.rs");
         let pages = include_str!("page_commands.rs");
         let body = |source: &'static str, name: &str| {
             let start = source
@@ -214,7 +213,7 @@ mod tests {
             let tail = &source[start..];
             &tail[..tail.find("\n}\n").unwrap()]
         };
-        assert!(body(commands, "rename_page").contains("crate::seen::page_renamed(&app, &slot"));
+        assert!(body(rename, "rename_page").contains("crate::seen::page_renamed(&app, &slot"));
         let renamed = &include_str!("seen.rs")[include_str!("seen.rs")
             .find("pub(crate) fn page_renamed")
             .unwrap()..];

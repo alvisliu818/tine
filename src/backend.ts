@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { errorFamily } from "./errorFamily";
+import { configUnreadableText, errorFamily } from "./errorFamily";
 // Backend abstraction. In the Tauri app we call Rust via `invoke`. In a plain
 // browser (Vite dev / Playwright screenshots) we fall back to an in-memory mock
 // seeded from a fixture graph, so the whole UI is exercisable without the shell.
@@ -36,7 +36,6 @@ import type {
   TemplateDto,
   TrashStats,
   JournalConflict,
-  SyncConflict,
   SyncConflictDiff,
   MergeDecision,
   ConflictInventory,
@@ -54,7 +53,7 @@ import type {
 import type { GraphFolderPickResult, PreparedGraphFolder, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheLoad, LoadGraphResult, CaptureGraphBindingResult, GraphAccessInspection, TrayStatus, GitAutocommitStatus, GitPolicy, GitSyncStatus } from "./backendTypes";
 import { dbg } from "./debug";
 import type { EditKinds } from "./editKind";
-import { mockBackend } from "./mock";
+import { browserMockBackend } from "./browserMock";
 import type { SheetExport, SheetInput, SheetScope } from "./sheet/staticExport";
 import { isPublishedExport, publishedBackend } from "./publishedBackend";
 
@@ -79,12 +78,12 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export type { Backend } from "./backendInterface";
-import type { Backend, ConfirmOptions } from "./backendInterface";
+import type { Backend, ConfirmOptions, FacetScope } from "./backendInterface";
 
 
 export type { DebugInfo, DiagnosticReport, DiagnosticFrontendKind, DiscardReason, DiagnosticFrontendFields, GpuEnv, BackupInfo, GraphChange, AssetChangedBatch, GraphConfigChange, CustomCssChange, TrashAssetOutcome, GraphAnswersChange, GraphFolderPickResult, PreparedGraphFolder, ClipboardAssetFile, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheEnvelope, PluginRegistryCacheLoad, LoadGraphResult, CaptureGraphBindingResult, GraphAccessInspection, GitAutocommitStatus, GitPolicy, GitSyncStatus, GitRemote } from "./backendTypes";
 import type { DebugInfo, DiagnosticReport, DiagnosticFrontendKind, DiagnosticFrontendFields, GpuEnv, BackupInfo, GraphChange, AssetChangedBatch, GraphConfigChange, CustomCssChange, TrashAssetOutcome, GraphAnswersChange } from "./backendTypes";
-import type { DiskToken, OwedPage, PageMail, PageOperation, PageRefusal, PublishedNeed } from "./document";
+import type { DiskToken, OwedPage, PageMail, PageOperation, PageRefusal, PublicationRefused, PublishedNeed, PublishedRevision } from "./document";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -93,6 +92,7 @@ export function isTauri(): boolean {
 export { QueryPrintRefusedError, queryPrintRefusal } from "./queryPrintRefusal";
 import { queryPrintRefusal } from "./queryPrintRefusal";
 import { dropDisplayedFor } from "./seen/displayed";
+import { fileConsentAsk, type FileLinkCall, type FilePurpose } from "./fileConsentWire";
 
 /** Commands whose timing would only describe the diagnostics channel. */
 const DIAGNOSTIC_COMMANDS = new Set([
@@ -163,9 +163,24 @@ class TauriBackend implements Backend {
       this.reportCommandTiming(cmd, started);
       return result;
     } catch (error) {
+      // tine#985: an outside-file Ask is an answer, not a failure: a slow one
+      // completes like any slow command; no failure report, no path logged.
+      const ask = fileConsentAsk(error);
+      if (ask) {
+        if (slow) this.reportIpcPhase(cmd, "completed", started);
+        throw ask;
+      }
       this.reportIpcPhase(cmd, "failed", started);
       dbg(`command ${cmd} failed: ${String(error)}`); // opt-in --debug log only (GH #594)
-      throw error;
+      // A write refused because config.edn could not be read arrives as a wire
+      // family plus the read error. Every caller prints the rejection as it
+      // prints any other (a string, as Tauri rejects), so it carries the sentence
+      // the open-time notice gives, not the raw read error.
+      const family = errorFamily(error);
+      if (family === "title-identity") throw t("page-rename-title-identity");
+      if (family === "missing-native-name-range") throw t("page-merge-missing-name-range");
+      if (family === "alias-owner") throw t("page-merge-alias-owner");
+      throw family === "config-unreadable" ? configUnreadableText(error) : error;
     } finally {
       clearTimeout(slowTimer);
       settleSlow?.();
@@ -317,7 +332,7 @@ class TauriBackend implements Backend {
     return this.call<import("./types").PageModified>("page_modified");
   }
   pageBacklinkCounts() {
-    return this.call<[string, number][]>("page_backlink_counts");
+    return this.call<import("./types").PageBacklinkCounts>("page_backlink_counts");
   }
   journalFeedPage(limit: number, beforeDay: number | null, waitForReferences = false, throughDay: number | null = null) {
     return this.call<import("./types").JournalFeedPage>("journal_feed_page", { limit, beforeDay, waitForReferences, throughDay });
@@ -373,8 +388,12 @@ class TauriBackend implements Backend {
     dropDisplayedFor({ name }); // the backend drops the page's seen record; a mark on leave would recreate it
     return this.call<PageOperation>("page_delete", { session, name, kind, expectedPath });
   }
-  pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number) {
-    return this.call<boolean | null>("page_wait", { session, needs, boundMs });
+  pageDeleteFile(session: number, path: string, baseRev: string) {
+    dropDisplayedFor({ path }); // the name lives on in its other files
+    return this.call<PageOperation>("page_delete_file", { session, path, baseRev });
+  }
+  pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number, departure: boolean) {
+    return this.call<PublishedRevision[] | PublicationRefused | false | null>("page_wait", { session, needs, boundMs, departure });
   }
   pageSaveNow(session: number, keys: readonly string[]) {
     return this.call<void>("page_save_now", { session, keys });
@@ -424,13 +443,19 @@ class TauriBackend implements Backend {
   getBlockReferrers(uuid: string) {
     return this.call<RefGroup[]>("block_referrers", { uuid });
   }
-  renamePage(old: string, next: string, _kind: "rename-page", expectedPath?: string, mergeInto?: string, unsavedPaths?: string[]) {
+  renamePage(old: string, next: string, _kind: "rename-page", expectedPath?: string, mergeInto?: string, unsavedPaths?: string[], saveFirst?: string) {
     dropDisplayedFor({ name: old });
     if (mergeInto) dropDisplayedFor({ name: mergeInto });
-    return this.call<import("./types").RenameDone>("rename_page", { old, new: next, expectedPath, mergeInto, unsavedPaths });
+    return this.call<import("./types").RenameDone>("rename_page", { old, new: next, expectedPath, mergeInto, unsavedPaths, saveFirst });
   }
-  publishHtml() {
-    return this.call<[string, number]>("publish_html");
+  renameOffer(old: string, next: string, expectedPath?: string) {
+    return this.call<import("./types").RenameOffer>("rename_offer", { old, new: next, expectedPath });
+  }
+  renameWouldChange(old: string, next: string, texts: import("./types").RenameProbeText[]) {
+    return this.call<boolean[]>("rename_would_change", { old, new: next, texts });
+  }
+  followPageIdentity(path: string, old: string) {
+    return this.call<import("./types").IdentityFollow>("follow_page_identity", { path, old });
   }
   publishQueryPlan(request: QueryPublicationRequest) {
     return this.call<QueryPublicationPlan>("publish_query_plan", { request });
@@ -438,8 +463,8 @@ class TauriBackend implements Backend {
   publishQuery(request: QueryPublicationRequest, fingerprint: string, sheets: SheetExport[]) {
     return this.call<PublicationReceipt>("publish_query", { request, fingerprint, sheets });
   }
-  publishLive(destination: string, name: string, allPages: boolean, sheets: SheetExport[]) {
-    return this.call<PublicationReceipt>("publish_live", { destination, name, allPages, sheets });
+  publishLive(destination: string, name: string, allPages: boolean, sheets: SheetExport[], includeComments = true) {
+    return this.call<PublicationReceipt>("publish_live", { destination, name, allPages, sheets, includeComments });
   }
   quickSharePrepare(request: QueryPublicationRequest, shareId?: string) {
     return this.call<QuickSharePrepared>("quick_share_prepare", { request, shareId });
@@ -513,14 +538,14 @@ class TauriBackend implements Backend {
   taggedPages(name: string) {
     return this.call<QueryResult>("tagged_pages", { name });
   }
+  tagTableAvailable(name: string) {
+    return this.call<boolean>("tag_table_available", { name });
+  }
   queryExplainEmpty(query: Query, view: ViewSettings, context?: ExecutionContext) {
     return this.call<ExplainEmptyResult>("query_explain_empty", { query, view, context });
   }
-  queryFacets(autocomplete = false) {
-    return this.call<[string, string[]][]>(
-      "query_facets",
-      autocomplete ? { autocomplete: true } : undefined,
-    );
+  queryFacets(scope: FacetScope) {
+    return this.call<[string, string[]][]>("query_facets", { scope });
   }
   pageIcons(names: string[]) {
     return this.call<Record<string, string>>("page_icons", { names });
@@ -540,6 +565,9 @@ class TauriBackend implements Backend {
   setShowBrackets(enabled: boolean) {
     return this.call<void>("set_show_brackets", { enabled });
   }
+  setEnableTooltip(enabled: boolean) {
+    return this.call<void>("set_enable_tooltip", { enabled });
+  }
   setDocModeEnterForNewBlock(enabled: boolean) {
     return this.call<void>("set_doc_mode_enter_for_new_block", { enabled });
   }
@@ -555,20 +583,24 @@ class TauriBackend implements Backend {
   setDefaultJournalTemplate(name: string | null) {
     return this.call<void>("set_default_journal_template", { name });
   }
+  setDefaultPageTemplate(name: string | null) {
+    return this.call<void>("set_default_page_template", { name });
+  }
   setStartOfWeek(n: number) {
     return this.call<void>("set_start_of_week", { n });
   }
   readCustomCss() {
     return this.call<string>("read_custom_css");
   }
-  openExternal(url: string, confirmedScheme?: string) {
-    return this.call<void>("open_external", { url, confirmedScheme: confirmedScheme ?? null });
+  openExternal(url: string, confirmedScheme?: string, file?: FileLinkCall) {
+    const args = { url, confirmedScheme: confirmedScheme ?? null, purpose: file?.purpose ?? null, show: file?.show ?? null };
+    return file ? this.call<void>("open_external", args, file.bindingGeneration) : this.call<void>("open_external", args);
   }
   openAsset(name: string, bindingGeneration: number) {
     return this.assetCall<void>("open_asset", { name }, bindingGeneration);
   }
-  openGraphFile(path: string, bindingGeneration: number) {
-    return this.assetCall<void>("open_graph_file", { path }, bindingGeneration);
+  openGraphFile(path: string, bindingGeneration: number, purpose: FilePurpose) {
+    return this.assetCall<void>("open_graph_file", { path, purpose }, bindingGeneration);
   }
   openPageFile(name: string, kind: "page" | "journal", path: string | undefined, reveal: boolean) {
     return this.call<void>("open_page_file", { name, kind, path: path || null, reveal });
@@ -604,6 +636,7 @@ class TauriBackend implements Backend {
   listTemplates(name?: string) {
     return this.call<TemplateDto[]>("list_templates", name === undefined ? undefined : { name });
   }
+  listTemplateNames() { return this.call<string[]>("list_template_names"); }
   resolveBlock(uuid: string) {
     return this.call<RefGroup | null>("resolve_block", { uuid });
   }
@@ -623,6 +656,9 @@ class TauriBackend implements Backend {
     const info = await this.assetCall<import("./pdfAssetSource").PdfAssetInfo>("stat_asset", { name, maxBytes }, bindingGeneration);
     return { length: info.length, read: async (begin: number, end: number) => new Uint8Array(
       await this.assetCall<ArrayBuffer>("read_asset_range", { name, maxBytes, begin, end, version: info.version }, bindingGeneration)) };
+  }
+  async readExternalPdf(url: string, bindingGeneration: number, purpose: FilePurpose) {
+    return new Uint8Array(await this.assetCall<ArrayBuffer>("read_external_pdf", { url, purpose }, bindingGeneration));
   }
   async streamAsset(name: string) {
     const path = await this.call<string>("stream_asset_path", { name });
@@ -676,17 +712,14 @@ class TauriBackend implements Backend {
     source?.(answer.source);
     return answer.page;
   }
-  mergePages(src: string, dst: string) {
+  mergePages(src: string, dst: string, _kinds?: EditKinds, saveFirst?: string) {
     dropDisplayedFor({ name: src });
     dropDisplayedFor({ name: dst });
-    return this.call<void>("merge_pages", { src, dst });
+    return this.call<void>("merge_pages", { src, dst, saveFirst });
   }
   renameFileToPage(path: string, newName: string) {
     dropDisplayedFor({ path });
     return this.call<void>("rename_file_to_page", { path, newName });
-  }
-  listSyncConflicts() {
-    return this.call<SyncConflict[]>("list_sync_conflicts");
   }
   syncConflictDiff(winner: string, conflict: string) {
     return this.call<SyncConflictDiff | null>("sync_conflict_diff", { winner, conflict });
@@ -810,6 +843,19 @@ class TauriBackend implements Backend {
     const res = await open({ multiple: false, title: t("backend-backend-choose-a-file") });
     return typeof res === "string" ? res : null;
   }
+  /** One native file chooser, any number of files, reopening at `defaultPath`.
+   *  Cancelling answers an empty list; a single pick still answers a list. */
+  async pickFiles(defaultPath?: string): Promise<string[]> {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const res = await open({
+      multiple: true,
+      directory: false,
+      title: t("backend-backend-choose-a-file"),
+      defaultPath: defaultPath || undefined,
+    });
+    if (typeof res === "string") return [res];
+    return Array.isArray(res) ? res.filter((path): path is string => typeof path === "string") : [];
+  }
   async writeText(text: string): Promise<void> {
     try {
       const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
@@ -907,14 +953,14 @@ class TauriBackend implements Backend {
   getPageChanges(pageKey: string, path: string, currentText: string) {
     return this.call<import("./backendTypes").SeenPageChanges>("get_page_changes", { pageKey, path, currentText });
   }
+  getPageLastChanged(path: string, currentText: string) {
+    return this.call<import("./backendTypes").PageBlockLastChanged[]>("get_page_last_changed", { path, currentText });
+  }
   markPageSeen(pageKey: string, path: string) {
     return this.call<void>("mark_page_seen", { pageKey, path });
   }
   markGraphSeen() {
     return this.call<void>("mark_graph_seen");
-  }
-  forgetSeenPage(pageKey: string, path: string) {
-    return this.call<void>("forget_seen_page", { pageKey, path });
   }
   forgetSeenState() {
     return this.call<void>("forget_seen_state");
@@ -1048,7 +1094,7 @@ class TauriBackend implements Backend {
   getAppString(key: string, fallback: string) {
     return this.call<string>("get_app_string", { key, default: fallback });
   }
-  setAppString(key: string, value: string) {
+  setAppString(key: string, value: string | null) {
     return this.call<void>("set_app_string", { key, value });
   }
   setUiLocale(locale: string) {
@@ -1069,13 +1115,7 @@ let _backend: Backend | null = null;
 
 export function backend(): Backend {
   if (!_backend) {
-    _backend = isTauri() ? new TauriBackend() : isPublishedExport() ? publishedBackend() : mockBackend();
+    _backend = isTauri() ? new TauriBackend() : isPublishedExport() ? publishedBackend() : browserMockBackend();
   }
   return _backend;
-}
-
-/** OG-visible graph property keys/values for the block editor. Kept separate
- * from query-builder facets even though both share the registered IPC command. */
-export function autocompleteFacets(): Promise<[string, string[]][]> {
-  return backend().queryFacets(true);
 }

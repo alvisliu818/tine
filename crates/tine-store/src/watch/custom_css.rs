@@ -30,7 +30,7 @@ impl Core {
         // last observation, and old enough not to be racy (§5.4), is the same
         // bytes, so a poll cycle or full diff never re-hashes a multi-megabyte
         // theme (base64 fonts) or an oversized file under the writer lock.
-        let observed = SystemTime::now();
+        let observed = tine_core::clock::system_now();
         let metadata = stamp_metadata(&path);
         match (previous.as_ref(), metadata.as_ref()) {
             (None, None) => return,
@@ -79,14 +79,7 @@ mod tests {
     use crate::{Area, Content, TxOutcome};
 
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "tine-{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = crate::test_support::fresh_dir(&format!("tine-{tag}-"));
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         fs::create_dir_all(root.join("logseq")).unwrap();
@@ -224,7 +217,7 @@ mod tests {
         let path = root.join("logseq/custom.css");
         let settle = |path: &std::path::Path| {
             let file = fs::File::options().write(true).open(path).unwrap();
-            file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            file.set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
                 .unwrap();
         };
 

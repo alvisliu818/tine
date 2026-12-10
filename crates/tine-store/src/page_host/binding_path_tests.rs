@@ -54,11 +54,16 @@ fn a_fileless_held_journal_reads_a_backdated_sync_delivery_with_a_watcher_event(
     }
 }
 
-/// The watcher of `live` drops every OS notification (a missed event).
+/// The watcher of `live` drops every OS notification (a missed event), and
+/// its thread has stopped: the reconcile it runs once after installing the
+/// watch does not check `deaf`, and `Live::build` does not wait for it, so on
+/// a loaded machine it ran after a test's delivery and indexed the file the
+/// test delivers "unobserved".
 fn deaf(live: &Live) {
     (live.store.watch.core_for_load())
         .deaf
         .store(true, std::sync::atomic::Ordering::Release);
+    live.store.watch.stop_background_for_test();
 }
 
 /// A sync client's delivery: a temporary file carrying its source's old
@@ -405,10 +410,61 @@ fn an_absent_day_opens_a_file_delivered_unobserved_under_another_accepted_name()
     let day = tine_core::date::JournalDate::from_file_stem("2026_11_10").unwrap();
     assert_eq!(
         live.store
-            .journal_id(crate::Day(day.ordinal_key()))
+            .journal_id(crate::Day(day.ordinal_key()), false)
             .as_str(),
         "journals/2026-11-10.md",
         "a creating save targets the delivered file"
+    );
+}
+
+/// GH #863: a missed delivery cannot make a masked journal the day's file.
+#[test]
+fn a_held_absent_day_keeps_an_unobserved_masked_delivery_absent() {
+    let live = Live::build(
+        &[
+            (
+                "logseq/config.edn",
+                "{:journal/page-title-format \"yyyy_MM_dd\"}\n",
+            ),
+            ("pages/2026_10_23.md", "- ordinary\n"),
+        ],
+        false,
+        crate::WatchMode::Notify,
+    );
+    deaf(&live);
+    // CM-DAYFILE: the date-named pages file holds the day, so the journals
+    // path of that day cannot be opened as a second, absent claimant (the
+    // existing Twin refusal). (Superseded: before CM step 2 the pages file
+    // was an ordinary literal page and the day's journals path opened held
+    // absent.) An unobserved delivery of that path stays unseen: the day is
+    // still the observed pages file, in every spelling.
+    let id = live.id();
+    let opened = live.host.open(
+        live.host.session(),
+        id,
+        &PageId::from("journals/2026_10_23.md"),
+        "2026_10_23",
+    );
+    assert!(
+        format!("{:?}", opened.err()).contains("pages/2026_10_23.md"),
+        "the day's file is named"
+    );
+    let key = "journals/2026_10_23.md".to_owned();
+    deliver(&live, &key, b"- masked journal\n");
+    for _ in 0..2 {
+        for spelling in ["2026-10-23", "2026_10_23"] {
+            let day = live
+                .store
+                .page_named(spelling, tine_core::model::PageKind::Journal)
+                .unwrap()
+                .expect("the day's file");
+            assert_eq!(day.id.as_str(), "pages/2026_10_23.md");
+            assert_eq!(day.doc.blocks[0].raw, "ordinary");
+        }
+    }
+    assert_eq!(
+        fs::read(live.root.join(key)).unwrap(),
+        b"- masked journal\n"
     );
 }
 
@@ -588,7 +644,7 @@ fn an_absent_day_opens_an_unpadded_delivery_and_proposes_no_duplicate() {
     let day = tine_core::date::JournalDate::from_file_stem("2026_11_01").unwrap();
     assert_eq!(
         live.store
-            .journal_id(crate::Day(day.ordinal_key()))
+            .journal_id(crate::Day(day.ordinal_key()), false)
             .as_str(),
         "journals/2026-11-1.md",
         "a creating save targets the delivered file"
@@ -658,4 +714,40 @@ fn closing_a_stale_sidebar_path_does_not_create_a_phantom_file_claimant() {
         }
         _ => panic!("the real file must remain the unique claimant"),
     }
+}
+
+/// Merge review F1 (HbcTw): an external edit that makes a clean, held page's
+/// projections panic reaches the host as an unreadable page. The panic must not
+/// unwind through the mail bridge and end the graph's page-host driver: the
+/// next edit of another page is still admitted and answered.
+#[test]
+fn an_external_edit_that_panics_a_held_pages_projection_mails_it_unreadable() {
+    let live = Live::watching(
+        &[
+            ("pages/Bad.md", "- fine\n"),
+            ("pages/Good.md", "- editable\n"),
+        ],
+        crate::WatchMode::Notify,
+    );
+    let (bad, _) = live.open("pages/Bad.md");
+    let bytes = format!(
+        "note:: {}\n\n- body\n",
+        tine_core::doc::TEST_PROJECTION_PANIC_SENTINEL
+    );
+    fs::write(live.root.join(&bad), bytes).unwrap();
+    live.wait(
+        &bad,
+        "the host mails the edited page as unreadable",
+        |mail| {
+            matches!(
+                mail.page.as_ref().map(|page| &page.text),
+                Some(MailText::Unreadable { .. })
+            )
+        },
+    );
+    let (good, _) = live.open("pages/Good.md");
+    fs::write(live.root.join(&good), "- edited outside\n").unwrap();
+    live.wait(&good, "the host still follows other pages", |mail| {
+        shows(mail, "- edited outside\n")
+    });
 }

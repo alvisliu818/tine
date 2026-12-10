@@ -60,13 +60,8 @@ interface MarkerTimeOptions {
   withSeconds: boolean;
 }
 
-/** True when parser-owned planning contains a supported repeater.
- * O(planning entries) on the warm block parse; literals never supply planning. */
-export function hasRepeater(raw: string, format: Format): boolean {
-  return blockRegions(raw, format).planning.some(p => p.kind !== "Closed" && repetition(p.date as TimestampPoint) !== null);
-}
-
-/** Advance accepted planning and reset the marker. Completion-time `. +` and
+/** Advance accepted planning and reset the marker; null when no parser-owned
+ * planning holds a supported repeater (literals never supply planning). Completion-time `. +` and
  * catch-up `++` policies retain the existing calendar rollover semantics.
  * One cached parse; O(planning entries + catch-up steps). */
 export function rollRepeat(raw: string, workflow: Workflow, format: Format): string | null {
@@ -85,8 +80,16 @@ export function rollRepeat(raw: string, workflow: Workflow, format: Format): str
       else date.setFullYear(date.getFullYear() + r.num);
     };
     const today = appNow(); today.setHours(0,0,0,0);
-    let guard = 0;
-    do { step(); } while (r.mode === "++" && date <= today && ++guard < 100000);
+    if (r.mode === "++" && date <= today && (r.unit === "d" || r.unit === "w")) {
+      // Days and weeks are a fixed calendar length, so a date of any age lands
+      // past today in one step (Math.round absorbs a DST hour in the difference).
+      const days = r.num * (r.unit === "w" ? 7 : 1);
+      const behind = Math.round((today.getTime() - date.getTime()) / 86_400_000);
+      date.setDate(date.getDate() + (Math.floor(behind / days) + 1) * days);
+    } else {
+      // Months and years step on the calendar (a month end overflows into the next month); there are few.
+      do { step(); } while (r.mode === "++" && date <= today);
+    }
     next = editBlock(next, format, {kind:"planning", which:p.kind, value:planningTimestamp({
       y:date.getFullYear(), m:date.getMonth(), d:date.getDate(), time:parts.time, repeater:parts.repeater,
     })});

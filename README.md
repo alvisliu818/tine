@@ -89,7 +89,8 @@ warn the first time — here's how to get past it:
 
 **Test the Betas.** Beta testers are welcome and genuinely help: Betas get the fixes first, and what
 you notice shapes the next stable release. *Tine Beta* is a separate app that installs next to Tine,
-so you can keep both.
+so you can keep both. From a Linux `.deb` or `.rpm`, its command is `tine-beta`: type
+`tine-beta` wherever this README says `tine`.
 - **iPhone and iPad** — install Apple's TestFlight app, then open
   **[the Tine Beta link](https://testflight.apple.com/join/f2HQgJGn)**.
 - **Desktop and Android** — take the newest pre-release from
@@ -116,6 +117,7 @@ tine capture
 tine doctor ~/notes
 tine export static ~/notes --output ~/Sites
 tine export live ~/notes --output ~/Sites --name "My notes" --all-pages
+tine export query ~/notes '((82400000-0000-4000-8000-000000000001))' --name "Task review"
 ```
 
 `--output` is an existing absolute folder outside the graph; the export creates one new child
@@ -156,7 +158,7 @@ raw speed. (Comparisons are against current Logseq desktop core, no plugins.)
   builder, and name it only when it deserves to become an ordinary query page.
 - **🪟 Split view.** Panes have their own tabs/history, keyboard pane/seam navigation, `Ctrl+click`
   open-to-side, and tab drag to pane or seam.
-- **⏯️ Browser-style back/forward** — `Alt+Left` / `Alt+Right`, per-tab history, works mid-edit.
+- **⏯️ Browser-style back/forward** — `Alt+Left` / `Alt+Right` (`Cmd+[` / `Cmd+]` on macOS), per-tab history, works mid-edit.
 - **🎯 Focus mode + dim-inactive-blocks** (`t f` / `t b`) — fade everything but the block you're on.
 - **⚡ Global quick-capture** — bind `tine --capture` to a desktop hotkey and a small always-on-top
   box pops from *any* app with the full editor, filing a bullet to today's journal.
@@ -241,47 +243,19 @@ samples/             Demo graph used by tests/screenshots
 
 ## Build & run
 
-Use Node.js 22.13 or newer (pdf.js 5 requires Node 22).
-The PDF image decoder uses Emscripten **4.0.20** by default. `npm run build:pdf-decoder`
-compiles pinned, vendored OpenJPEG sources with standard SIMD, without network
-access. Builds and tests reuse the verified result until its inputs change. See
-[`vendor/pdfjs-openjpeg/README.md`](vendor/pdfjs-openjpeg/README.md) for provenance
-and the offline Flatpak setup.
+Use Node.js 22.13 or newer (pdf.js 6 requires Node 22).
 
-### PDF decoder SDK
+### PDF decoder assets
 
-Emscripten's SDK manager, `emsdk`, comes from its own repository and installs into
-any directory you choose. It does not need root, and the install takes about 2 GB
-of disk (on Windows, use `emsdk.bat` and `emsdk_env.bat`):
-
-```bash
-git clone https://github.com/emscripten-core/emsdk.git ~/.local/share/emsdk
-cd ~/.local/share/emsdk
-./emsdk install 4.0.20
-./emsdk activate 4.0.20
-source ./emsdk_env.sh        # sets EMSDK for this shell
-```
-
-The default build finds the SDK through `EMSDK` or through `TINE_PDFJS_EMSDK`,
-which names the SDK's `upstream/` directory. If you use `TINE_TOOLCHAIN` or a
-sibling `.toolchain/` containing `cargo/bin/rustup`, `source scripts/env.sh` sets
-`EMSDK` when the SDK is installed at `emsdk/` inside it and `EMSDK` is unset.
-
-Distribution packagers can set `TINE_PDFJS_EMCC=emcc` to use `emcc` and `emar`
-from `PATH`, or set `TINE_PDFJS_EMCC=/path/to/emcc` to use that executable and
-its sibling `emar`. Set it in the environment of the full Tine build. This
-uses the compiler installation's configuration, including any `EM_CONFIG`
-and `EM_CACHE` supplied by the packaging environment. The minimum packager
-version is Emscripten 3.1.69, available on Debian trixie. Versions other than
-4.0.20 produce a build warning, and every decoder must pass the pdf.js interface
-check. The tools run from the directory the build was started in.
-A decoder built this way is never reused from the build cache: `npm run build`
-compiles it once, in its Vite asset step, and a later build without the
-variable never ships it.
+pdf.js **6.5.438** supplies the image decoders, fonts, CMaps and colour profiles
+that Tine bundles for offline reading. Its official OpenJPEG WASM uses standard
+SIMD and loads in WebKitGTK, so building Tine no longer needs Emscripten or a
+separately compiled decoder. The former pdf.js 5 workaround is retired; the
+native PDF journey still validates the bundled decoder in the actual WebView.
 
 ```bash
 source scripts/env.sh        # toolchain env (CARGO_HOME/RUSTUP_HOME, lib paths)
-npm install                  # first time
+pnpm install                  # first time
 
 # Build the release binary (NOT plain `cargo build` — that produces a dev-mode
 # binary that can't connect to the bundled frontend):
@@ -302,7 +276,7 @@ copy of Tine is packaged by Nixpkgs. Update it there." It applies on every deskt
 
 ### Release checklist
 
-Before tagging a release, run `npm run e2e:caret` against the release binary to
+Before tagging a release, run `pnpm run e2e:caret` against the release binary to
 guard the ADR 0013 duplicate-instance caret/focus invariant.
 
 - Point `TINE_GRAPH` at the same `journals/` + `pages/` + `logseq/config.edn` tree you use with
@@ -340,8 +314,8 @@ title to capture a **new page**, leave it empty to **append to today**, then `Ct
 ### Develop
 
 ```bash
-npm run dev                  # frontend only, in a browser, against an in-memory mock backend
-npm run app                  # full Tauri dev window  (alias for: tauri dev)
+pnpm run dev                  # frontend only, in a browser, against an in-memory mock backend
+pnpm run app                  # full Tauri dev window  (alias for: tauri dev)
 node scripts/screenshot.mjs  # regenerate screenshots from the mock backend
 ```
 
@@ -391,13 +365,11 @@ unrestricted DOM/filesystem/network access. This is not Logseq or Obsidian plugi
 compatibility; see [the user overview](https://tine.page/plugins.html) and
 [developer guide](docs/plugins/README.md).
 
-**Planned / under evaluation:** graph view.
+**What's planned for each version:** [docs/ROADMAP.md](docs/ROADMAP.md) (updated at every Beta release).
 
 **Mobile:** Tine has a **native Android build** (Tauri v2) as of 0.4.0 — it opens and edits your real
 Logseq graph on the phone over your own sync, alongside the Logseq mobile app. **iOS** (iPhone and
 iPad) is on the [App Store](https://apps.apple.com/us/app/tineoutline/id6804403687).
-
-**Under discussion, not promised:** built-in git integration.
 
 **Out of scope (by design):** whiteboards, flashcards, and unrestricted in-process
 plugins. Tine's experimental plugin API instead uses capability-limited WebAssembly

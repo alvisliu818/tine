@@ -17,8 +17,37 @@ pub fn encode_page_name(name: &str, fmt: crate::config::FileNameFormat) -> Strin
 /// Decode a page filename according to the graph's Logseq naming format.
 /// Legacy dots become namespace separators before percent decoding.
 /// Cost O(stem bytes); malformed percent escapes are preserved.
+///
+/// The stem `contents` names the page "Contents", as OG names
+/// `pages/contents.*` (`graph_parser/extract.cljc get-page-name` at OG
+/// 6e7afa8eb; REG-CM-CONTENTS-PAGE-NAME). Display only: the page key is
+/// `contents` either way. Intentional differences from OG, both
+/// presentation: OG matches only the top of `pages/`, this matches the stem
+/// anywhere in the pages area; and OG lets "Contents" win over a `title::`,
+/// here a `title::` still names the page (the answer reads the title first),
+/// so the key never changes.
 pub fn decode_page_name(stem: &str, fmt: crate::config::FileNameFormat) -> String {
+    if stem == "contents" {
+        return "Contents".to_owned();
+    }
     page_filename::decode_page_name(stem, fmt == crate::config::FileNameFormat::Legacy)
+}
+
+/// The stem of an Org `file:` link's path, the part that names a page through
+/// the file-name codec ([`decode_page_name`]): its range in `link`, the link's
+/// whole text (`[[file:dir/stem.ext]]` or `[[file:…][label]]`). `None` for a
+/// link with no `file:` path or an empty stem. The one reading for the rename
+/// writer and the model check. Cost O(link bytes).
+pub fn org_file_link_stem(link: &str) -> Option<std::ops::Range<usize>> {
+    let body = link
+        .get(2..link.len().saturating_sub(2))?
+        .strip_prefix("file:")?;
+    let path = &body[..body.find("][").unwrap_or(body.len())];
+    let slash = path.rfind('/').map_or(0, |at| at + 1);
+    let file = &path[slash..];
+    let stem_len = file.rfind('.').unwrap_or(file.len());
+    let start = "[[file:".len() + slash;
+    (stem_len > 0).then(|| start..start + stem_len)
 }
 
 /// First nonempty `title::` in the preamble; Org also accepts `#+title:` and
@@ -100,43 +129,39 @@ fn org_meta_line(trimmed: &str) -> bool {
     directive || drawer
 }
 
-/// Rewrite the preamble title that [`page_title_from_preamble`] reads to
-/// `new_name`, when that title still names `old_name` (`refs::same_page`). A
-/// `title::` line becomes `title:: <new_name>`; an Org `#+title:` directive or
-/// `:title:` drawer line keeps its own spelling and only its value changes.
-/// Line endings and every other byte are kept. `None`: no title, or a title
-/// naming another page (user content a rename must not touch). Cost
-/// O(content bytes); no I/O or error.
-pub fn rebind_page_title(
-    content: &str,
-    format: Format,
-    old_name: &str,
-    new_name: &str,
-) -> Option<String> {
-    let line = page_title_line(content, format)?;
-    if !crate::refs::same_page(&content[line.value.clone()], old_name) {
-        return None;
-    }
-    let (replaced, text) = if line.property {
-        (line.line, format!("title:: {new_name}"))
-    } else {
-        (line.value, new_name.to_owned())
-    };
-    Some(format!(
-        "{}{}{}",
-        &content[..replaced.start],
-        text,
-        &content[replaced.end..]
-    ))
+/// The span of the page header title's name value (as [`page_title_from_header`]
+/// reads it: a `title::` property, Org `#+title:` directive or `:title:`
+/// drawer line) when that title still names `old` (`refs::same_page`). `None`:
+/// no title, or a title naming another page (user content a rename must not
+/// touch). The renamed title's bytes have one producer,
+/// `refs::RenameProposal::rebind_title`; this only answers whether the title
+/// is the page's own. Cost O(content bytes); no I/O or error.
+pub fn own_title_span(content: &str, format: Format, old: &str) -> Option<std::ops::Range<usize>> {
+    let value = title_name_span(content, format)?;
+    crate::refs::same_page(&content[value.clone()], old).then_some(value)
 }
 
-/// Where the preamble title is: the line without its newline, the trimmed
-/// value, and whether it is a `title::` property line (else an Org directive
-/// or drawer line). The one scan both title readers and the rebind share.
+/// The title in the parser-owned page header, before the outline or in its
+/// first properties-only root. Uses the same header selection as the model
+/// observation and the alias reader. Cost O(content bytes), one outline parse;
+/// no I/O. `None` when the selected header has no nonempty title.
+pub fn page_title_from_header(content: &str, format: Format) -> Option<String> {
+    title_name_span(content, format).map(|value| content[value].to_owned())
+}
+
+/// The title field in an already selected and read page header. Coordinate
+/// consumers use the same selection as the existing title/span readers.
+pub(crate) fn title_property_in(
+    regions: &crate::block_regions::BlockRegions,
+) -> Option<&crate::block_regions::Property> {
+    regions
+        .page_properties()
+        .find(|p| p.key.eq_ignore_ascii_case("title") && !p.value.is_empty())
+}
+
+/// Preamble-only title, used by file classification and streaming reads.
 struct TitleLine {
-    line: std::ops::Range<usize>,
     value: std::ops::Range<usize>,
-    property: bool,
 }
 
 /// Byte length of the page's preamble: where the outline authority opens the
@@ -155,17 +180,37 @@ fn page_title_line(content: &str, format: Format) -> Option<TitleLine> {
     page_title_line_before(content, format, preamble_end(content, format))
 }
 
+pub(crate) fn title_name_span(content: &str, format: Format) -> Option<std::ops::Range<usize>> {
+    // A necessary token, not header recognition: avoid parsing ordinary
+    // referrers with no title key. The parser still owns every candidate.
+    if !content
+        .as_bytes()
+        .windows(5)
+        .any(|token| token.eq_ignore_ascii_case(b"title"))
+    {
+        return None;
+    }
+    let read = crate::doc::parse_outlined(content, format == Format::Org, true);
+    let doc = &read.document;
+    let raw = crate::page_header::page_header_text(
+        doc.pre_block.as_deref(),
+        doc.roots.first().map(crate::doc::DocBlock::raw),
+    )?;
+    let regions = crate::block_regions::parse_document(raw, format == Format::Org);
+    let value = &title_property_in(&regions)?.value_range;
+    let (from, to) = (value.0, value.1);
+    // The parser owns the header selection and property recognition; the
+    // reader's source map places its offset. A native property value is one line.
+    let start = read.map?.native(doc.pre_block.is_none().then_some(0), from);
+    Some(start..start + to - from)
+}
+
 fn page_title_line_before(content: &str, format: Format, end: usize) -> Option<TitleLine> {
     let text = crate::org::lone_cr_to_lf(content);
     let regions = crate::block_regions::parse_document(&text[..end], format == Format::Org);
-    let p = regions
-        .page_properties()
-        .find(|p| p.key.eq_ignore_ascii_case("title") && !p.value.is_empty())?;
-    let line = p.line.0..text[..p.line.1].trim_end_matches(['\r', '\n']).len();
+    let p = title_property_in(&regions)?;
     Some(TitleLine {
-        line,
         value: p.value_range.0..p.value_range.1,
-        property: format == Format::Md,
     })
 }
 
@@ -420,6 +465,42 @@ impl PageEntry {
     pub fn rel_path_str(&self) -> &str {
         self.rel_path.as_ref().map_or("", PageId::as_str)
     }
+
+    /// Format of the physical source, if this entry has a file.
+    pub fn source_format(&self) -> Option<Format> {
+        self.rel_path
+            .as_ref()
+            .map(|id| Format::from_path(id.as_str().as_ref()))
+    }
+}
+
+/// The opening claimant order (CM SPEC §2.2; D-20261110-CM CM-ORDER: "file
+/// path (unsigned UTF-8 …), with one extra line: a journal wins over an
+/// ordinary page"): among the claimants of one identity, a file in the
+/// journals directory `journals_dir` (graph-relative, as configured) first,
+/// then unsigned UTF-8 graph-relative path bytes. Configured filename/date
+/// formats and a file's text do not rank valid, distinct physical paths.
+///
+/// Name-keyed tables (`page_key` alone) can hold two identities under one
+/// key only when a year-less title format gives a day the label of an
+/// ordinary name (`MM-dd`: the page `11-02` and the day 2026-11-02, SPEC §2.1
+/// label limitation). The ordinary claim ranks first there: it is the real
+/// file of the typed name, and the label identifies no day.
+pub fn compare_page_claimants(
+    journals_dir: &str,
+    a: &PageEntry,
+    b: &PageEntry,
+) -> std::cmp::Ordering {
+    let rank = |entry: &PageEntry| {
+        let in_journals = entry
+            .rel_path_str()
+            .strip_prefix(journals_dir.trim_end_matches('/'))
+            .is_some_and(|tail| tail.starts_with('/'));
+        (entry.date_key.is_some(), !in_journals)
+    };
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| a.rel_path_str().as_bytes().cmp(b.rel_path_str().as_bytes()))
 }
 
 mod optional_page_path {
@@ -480,6 +561,19 @@ pub struct BlockDto {
     /// `raw` as an outline block because this flag is only result metadata.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_property: bool,
+    /// Synthetic, read-only result row representing the source page's prose
+    /// before its first block (`page_properties::preamble_content_range`), which
+    /// every reference question reads as the page's first block (CM step 2
+    /// batch 8). It has no outline identity until the page promotes it (GH #85):
+    /// the window opens the source page for it. Same save caveat as
+    /// `page_property`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_preamble: bool,
+    /// Source thread membership for a detached root: preview/query export
+    /// hydration and shallow reference rows (linked, unlinked, block referrers).
+    /// Descendants inherit it during export; ordinary page DTOs omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub comment: bool,
     // --- M1: block-header facets, computed ONCE off the lsdoc projection (the one
     // grammar source) and shipped so the frontend never re-derives them with its
     // own scanner. Derived (not authoritative — `raw` round-trips); the frontend
@@ -517,6 +611,9 @@ pub struct RefGroup {
     pub page: String,
     /// Source page kind.
     pub kind: PageKind,
+    /// Source file format, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<Format>,
     /// Matching blocks or projected subtrees.
     pub blocks: Vec<BlockDto>,
     /// Result-only source evidence keyed by block id. Empty for ordinary query
@@ -651,25 +748,6 @@ pub struct ReferenceBlockEvidence {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReferenceDiagnosticTrace {
-    pub page: String,
-    pub kind: PageKind,
-    pub block_id: String,
-    pub occurrences: Vec<ReferenceOccurrence>,
-    pub included_linked: bool,
-    pub included_unlinked: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exclusion_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReferenceDiagnostics {
-    pub engine_version: String,
-    pub target: String,
-    pub traces: Vec<ReferenceDiagnosticTrace>,
-}
-
 /// A named template (a block with `template:: <name>`) and the blocks to insert.
 #[deny(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -719,6 +797,8 @@ pub struct JournalFile {
     pub name: String,
     pub path: String,
     pub preview: String,
+    /// The day's keeper: the file the day opens (the claimant order's winner).
+    /// Exactly one file of a day carries it, listed first.
     pub canonical: bool,
     /// Why this file's preview could not be read (undecodable, oversized, a
     /// disk error). The file stays listed so the day remains reviewable.
@@ -790,7 +870,7 @@ pub struct PageDto {
     /// bypass a read-only refusal or make an editable file read-only.
     #[serde(default)]
     pub read_only: bool,
-    /// True for bundled in-app Guide pages. `Store::save` rejects this DTO
+    /// True for bundled in-app Guide pages. A page plan rejects this DTO
     /// before disk access even if the caller supplies a real `PageId`.
     #[serde(default)]
     pub guide: bool,
@@ -804,6 +884,11 @@ fn default_linkable_property_keys() -> Vec<String> {
 /// OG's default when `:ref/linked-references-collapsed-threshold` is absent.
 fn default_linked_references_collapsed_threshold() -> u32 {
     crate::config::DEFAULT_LINKED_REFERENCES_COLLAPSED_THRESHOLD
+}
+
+/// OG's default when `:ref/default-open-blocks-level` is absent or not an integer.
+fn default_ref_open_blocks_level() -> i32 {
+    crate::config::DEFAULT_REF_OPEN_BLOCKS_LEVEL
 }
 
 /// Effective graph settings returned when opening a store.
@@ -828,7 +913,7 @@ pub struct GraphMeta {
     /// graph configuration's `Workflow`, not an independent edit setting.
     pub preferred_workflow: String,
     /// Configured keyboard shortcuts.
-    pub shortcuts: std::collections::HashMap<String, String>,
+    pub shortcuts: std::collections::HashMap<String, crate::config::ShortcutBinding>,
     /// First day of week in Logseq numbering (0=Monday … 6=Sunday); the
     /// frontend converts it to the date picker's JavaScript weekday index.
     pub start_of_week: u32,
@@ -840,10 +925,20 @@ pub struct GraphMeta {
     /// (`:ref/linked-references-collapsed-threshold`, OG default 100).
     #[serde(default = "default_linked_references_collapsed_threshold")]
     pub linked_references_collapsed_threshold: u32,
+    /// Level to which references and query results open by default
+    /// (`:ref/default-open-blocks-level`, OG default 2; GH #793). A block at
+    /// this level or deeper that has children starts folded in those views;
+    /// the file's `collapsed::` is never written for it.
+    #[serde(default = "default_ref_open_blocks_level")]
+    pub ref_default_open_blocks_level: i32,
     /// Template name for the caller to apply to a new, empty journal page (if
     /// configured); match it exactly against `TemplateDto.name`. The store
     /// does not insert its body on save.
     pub default_journal_template: Option<String>,
+    /// Template name for the caller to apply to a newly created ordinary page
+    /// (if configured); match it exactly against `TemplateDto.name`.
+    #[serde(default)]
+    pub default_page_template: Option<String>,
     /// Graph home page name from config.edn `:default-home {:page "..."}`,
     /// untrimmed (blank is `None`); the frontend opens it for `g h` and on
     /// graph open when it resolves. A snapshot of config at open.
@@ -859,12 +954,23 @@ pub struct GraphMeta {
     pub quick_capture_template_text: Option<String>,
     /// OG `:quick-capture-templates {:media …}`; `None` = the OG default.
     pub quick_capture_template_media: Option<String>,
+    /// OG `:quick-capture-options {:default-page …}`; `None` = none configured.
+    pub quick_capture_default_page: Option<String>,
+    /// OG `:quick-capture-options {:insert-today? …}`; only a literal `true`.
+    pub quick_capture_insert_today: bool,
+    /// OG `:quick-capture-options {:redirect-page? …}`; only a literal `true`.
+    pub quick_capture_redirect_page: bool,
     /// Effective journal title format (`:journal/page-title-format`, default
     /// `MMM do, yyyy`) — so the frontend formats "today" to match the backend.
     pub journal_page_title_format: String,
     /// Effective journal filename format (`:journal/file-name-format`, default
     /// `yyyy_MM_dd`).
     pub journal_file_name_format: String,
+    /// Page file-name format (`:file/name-format`): `"legacy"` (the default)
+    /// or `"triple-lowbar"`. The frontend hands it to the shared link policy
+    /// (`block_regions::reference_target_name` via wasm) so an Org
+    /// `[[file:…]]` link names the page the store names that file.
+    pub file_name_format: String,
     /// Format new pages/journals are created in (`"md"` or `"org"`), from
     /// `:preferred-format`. The frontend uses it to label the toggle and pick the
     /// new-page extension. This string reflects the graph configuration's
@@ -879,6 +985,10 @@ pub struct GraphMeta {
     pub enable_search_remove_accents: bool,
     /// `:ui/show-brackets?` effective value; default true.
     pub show_brackets: bool,
+    /// `:ui/enable-tooltip?` effective value; default true. False turns the
+    /// page, tag and block-reference previews off (GH #824).
+    #[serde(default = "default_true")]
+    pub enable_tooltip: bool,
     /// `:feature/enable-journals?` effective value; default true. False turns
     /// the sidebar's Journals entry into the configured home page (OG
     /// `container.cljs` `home-nav`).
@@ -955,7 +1065,7 @@ pub fn ref_groups_estimated_bytes(groups: &[RefGroup]) -> usize {
                                 .sum::<usize>()
                     })
                     .sum::<usize>()
-                + std::mem::size_of::<RefGroup>()
+                + std::mem::size_of::<RefGroup>() // includes the inline source format
         })
         .sum()
 }
@@ -969,7 +1079,7 @@ impl GraphMeta {
         journal_format: &crate::date::JournalFormat,
     ) -> Self {
         Self {
-            display_root: crate::graph_paths::normalize_graph_path(&root),
+            display_root: crate::graph_paths::display_graph_path(&root),
             root,
             default_journal_queries: config.default_journal_queries.clone(),
             disable_scheduled_and_deadline_query: config.disable_scheduled_and_deadline_query,
@@ -984,7 +1094,9 @@ impl GraphMeta {
             block_hidden_properties: config.block_hidden_properties.clone(),
             property_pages_enabled: config.property_pages_enabled,
             linked_references_collapsed_threshold: config.linked_references_collapsed_threshold,
+            ref_default_open_blocks_level: config.ref_default_open_blocks_level,
             default_journal_template: config.default_journal_template.clone(),
+            default_page_template: config.default_page_template.clone(),
             default_home: config.default_home.clone(),
             favorites: config.favorites.clone(),
             favorites_page: config.favorites_page.clone(),
@@ -993,13 +1105,22 @@ impl GraphMeta {
                 .clone(),
             quick_capture_template_text: config.quick_capture_template_text.clone(),
             quick_capture_template_media: config.quick_capture_template_media.clone(),
+            quick_capture_default_page: config.quick_capture_default_page.clone(),
+            quick_capture_insert_today: config.quick_capture_insert_today,
+            quick_capture_redirect_page: config.quick_capture_redirect_page,
             journal_page_title_format: journal_format.title_format().to_string(),
             journal_file_name_format: journal_format.file_format().to_string(),
+            file_name_format: match config.file_name_format {
+                crate::config::FileNameFormat::Legacy => "legacy",
+                crate::config::FileNameFormat::TripleLowbar => "triple-lowbar",
+            }
+            .into(),
             preferred_format: config.preferred_format.ext().to_string(),
             macros: config.macros.clone(),
             enable_timetracking: config.enable_timetracking,
             enable_search_remove_accents: config.enable_search_remove_accents,
             show_brackets: config.show_brackets,
+            enable_tooltip: config.enable_tooltip,
             enable_journals: config.enable_journals,
             linkable_property_keys: crate::query::atom::linkable_property_keys(
                 &crate::query::atom::ParseConfig::from_config(config),

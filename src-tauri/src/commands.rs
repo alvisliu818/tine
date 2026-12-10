@@ -10,18 +10,22 @@ use serde::Serialize;
 use std::sync::Arc;
 use tauri::{State, WebviewWindow};
 use tine_core::model::{
-    AssetInfo, BacklinkFilterContext, BacklinkFilterTarget, PageDto, PageEntry, PageKind, RefGroup,
+    AssetInfo, BacklinkFilterContext, BacklinkFilterTarget, PageKind, RefGroup,
 };
-use tine_graph_features::journals::{self, JournalFilenameMigration};
-use tine_graph_features::{config, IncompleteTransaction as IncompleteTx};
-use tine_store::{FacetPolicy, PageId, Resolved, StoreError, WholeGraph};
-mod device_reads;
-mod discovery;
-mod templates;
-use discovery::{
-    alias_group_wire, page_inventory_wire, page_modified_wire, resolve_name, AliasGroupWire,
+use tine_graph_features::graph_read_wire::{self, AutocompleteFacetScope};
+use tine_graph_features::inventory_wire::{
+    alias_group_wire, capture_quick_switch as capture_completion, completion_entries,
+    page_inventory_wire, page_modified_wire, resolve_name, AliasGroupWire, CompletionPageEntry,
     PageInventoryWire, PageModifiedWire, ResolvedWire,
 };
+use tine_graph_features::journals::{self, JournalFilenameMigration};
+use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
+use tine_store::{PageId, Resolved, StoreError, WholeGraph};
+#[cfg(test)]
+mod browser_core_fixture_tests;
+mod device_reads;
+pub(crate) mod discovery;
+mod templates;
 
 pub(crate) fn feature_asset_error(error: std::io::Error, slot: &GraphSlot) -> String {
     tine_graph_features::assets::error_for_user(&slot.store, error)
@@ -34,16 +38,14 @@ fn feature_pdf_error(error: std::io::Error) -> String {
     }
 }
 
-mod page_read;
-pub(crate) use page_read::PageWire;
-use page_read::{page_dto, PagePathAnswer};
+use tine_graph_features::page_read_wire::{PagePathAnswer, PageSource, PageWire};
 fn store_error(error: StoreError) -> String {
     match error {
         StoreError::NotFound(_) => std::io::ErrorKind::NotFound.to_string(),
         StoreError::InvalidTarget(_) | StoreError::PageSource(_) | StoreError::StreamSymlink(_) => {
             "invalid page path".into()
         }
-        StoreError::Undecodable => "stream did not contain valid UTF-8".into(),
+        StoreError::Undecodable => tine_store::not_utf8().to_string(),
         StoreError::Unparseable(reason) => reason,
         StoreError::TooLarge { .. } => "asset-too-large".into(),
         StoreError::Io(error) => error.to_string(),
@@ -95,7 +97,6 @@ fn feature_page_read_error(error: tine_graph_features::pages::PageReadError) -> 
         tine_graph_features::pages::PageReadError::Load(error) => format!("{error:?}"),
         tine_graph_features::pages::PageReadError::Source(reason) => reason,
         tine_graph_features::pages::PageReadError::Store(error) => store_error(error),
-        tine_graph_features::pages::PageReadError::EmptyAlias => "alias has no owner".into(),
     }
 }
 
@@ -205,15 +206,6 @@ pub(crate) async fn save_workspaces(
     crate::settings::save_workspaces(data, app, state).await
 }
 
-pub(crate) fn feature_search_error(error: tine_graph_features::search::SearchError) -> String {
-    match error {
-        tine_graph_features::search::SearchError::Load(error) => {
-            format!("graph load failed: {error:?}")
-        }
-        tine_graph_features::search::SearchError::Query(error) => query_error(error),
-    }
-}
-
 #[cfg(test)]
 mod result_bridge_budget_tests {
     use super::query_error;
@@ -295,6 +287,8 @@ pub(crate) async fn page_modified(state: GraphContext<'_>) -> Result<PageModifie
 
 mod journals_feed;
 pub(crate) use journals_feed::*;
+mod rename;
+pub(crate) use rename::*;
 #[tauri::command]
 pub(crate) async fn get_page(
     name: String,
@@ -303,9 +297,8 @@ pub(crate) async fn get_page(
 ) -> Result<Option<PageWire>, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::pages::get_page(&slot.store, &name, kind)
-            .map(|read| read.map(page_dto))
-            .map_err(feature_page_read_error)
+        tine_graph_features::page_read_wire::get_page(PageSource::Live(&slot.store), &name, kind)
+            .map_err(store_error)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -345,7 +338,7 @@ pub(crate) async fn resolve_page(
         slot.store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))
-            .map(|view| resolve_name(view, &name, kind == PageKind::Journal))
+            .map(|view| resolve_name(&view, &name, kind == PageKind::Journal))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -410,8 +403,8 @@ mod wire_family_tests {
 }
 
 #[tauri::command]
-pub(crate) fn guide_pages() -> Vec<tine_core::guide::GuidePage> {
-    tine_core::guide::bundled_guide_pages()
+pub(crate) fn guide_pages() -> Vec<tine_guide::GuidePage> {
+    tine_guide::bundled_guide_pages()
 }
 
 #[tauri::command]
@@ -443,7 +436,7 @@ pub(crate) async fn get_backlinks(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        view.backlinks(&name).map_err(reference_error)
+        graph_read_wire::backlinks(&view, &name).map_err(reference_error)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -461,8 +454,7 @@ pub(crate) async fn get_backlink_filter_context(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        view.backlink_filter_context(&name, &targets)
-            .map_err(query_error)
+        graph_read_wire::backlink_filter_context(&view, &name, &targets)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -499,7 +491,7 @@ pub(crate) async fn get_unlinked_refs(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        view.unlinked_references(&name).map_err(reference_error)
+        graph_read_wire::unlinked_refs(&view, &name).map_err(reference_error)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -516,7 +508,7 @@ pub(crate) async fn block_ref_counts(
     tauri::async_runtime::spawn_blocking(move || {
         slot.store
             .whole_graph()
-            .map(|view| view.block_ref_counts())
+            .map(|view| graph_read_wire::block_ref_counts(&view))
             .map_err(|e| format!("graph load failed: {e:?}"))
     })
     .await
@@ -536,48 +528,7 @@ pub(crate) async fn block_referrers(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        view.block_referrers(&uuid).map_err(query_error)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-pub(crate) async fn rename_page(
-    old: String,
-    new: String,
-    expected_path: Option<String>,
-    merge_into: Option<String>,
-    unsaved_paths: Option<Vec<String>>,
-    app: tauri::AppHandle,
-    state: GraphContext<'_>,
-) -> Result<tine_graph_features::pages::RenameReport, String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // A rename is the page host's (STEP3 §7): a revoked slot is the
-        // stale-binding refusal, an off one refuses with no write. One
-        // statement-temporary guard (A-K3, `host_slot_guard_tests.rs`).
-        // On a git graph that autocommits, bracketed by commits (ADR 0078).
-        crate::git_settings::around(
-            &slot.root_key,
-            || match &merge_into {
-                Some(_) => format!("Merge page \"{old}\" into \"{new}\""),
-                None => format!("Rename page \"{old}\" to \"{new}\""),
-            },
-            || {
-                tine_graph_features::pages::rename_or_merge_page(
-                    &slot.store,
-                    slot.host_slot()?.running()?,
-                    &old,
-                    &new,
-                    expected_path.as_deref(),
-                    merge_into.as_deref(),
-                    unsaved_paths.as_deref().unwrap_or_default(),
-                )
-                .map_err(|e| e.to_string())
-            },
-        )
-        .inspect(|report| crate::seen::page_renamed(&app, &slot, &old, report))
+        graph_read_wire::block_referrers(&view, &uuid)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -587,10 +538,16 @@ pub(crate) async fn rename_page(
 mod graph_wide_command_boundary_tests {
     #[test]
     fn expensive_reference_and_rename_commands_cross_the_blocking_pool() {
-        let source = include_str!("commands.rs");
+        let source = [
+            include_str!("commands.rs"),
+            include_str!("commands/rename.rs"),
+            include_str!("commands/file_merge.rs"),
+        ]
+        .concat();
         for name in [
             "get_backlinks",
             "get_unlinked_refs",
+            "rename_offer",
             "rename_page",
             "merge_pages",
             "rename_file_to_page",
@@ -605,16 +562,6 @@ mod graph_wide_command_boundary_tests {
             );
         }
     }
-}
-
-#[tauri::command]
-pub(crate) async fn publish_html(state: GraphContext<'_>) -> Result<(String, usize), String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::publish::publish_html(&slot.store).map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Reveal an exported site using the shared desktop file-manager helper.
@@ -679,15 +626,6 @@ pub(crate) async fn export_query_subtrees(
     .map_err(|error| error.to_string())?
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct QueryPageScope {
-    name: String,
-    page_kind: PageKind,
-    #[serde(default)]
-    path: Option<String>,
-}
-
 #[tauri::command]
 pub(crate) async fn run_graph_search(
     source: String,
@@ -696,7 +634,7 @@ pub(crate) async fn run_graph_search(
     lane: Option<String>,
     lane_seq: Option<u64>,
     explain: bool,
-    scope: Option<QueryPageScope>,
+    scope: Option<graph_search::Scope>,
     page_match_scope: Option<tine_core::query::ir::FriendlyPageMatchScope>,
     page_view: Option<tine_core::query::ir::ViewSettings>,
     block_view: Option<tine_core::query::ir::ViewSettings>,
@@ -704,14 +642,14 @@ pub(crate) async fn run_graph_search(
     state: GraphContext<'_>,
 ) -> Result<tine_core::query_plan::QueryExecution, String> {
     let slot = slot_for_context(&state)?;
-    let scope = scope.map(|scope| tine_graph_features::search::Scope {
-        name: scope.name,
-        kind: scope.page_kind,
-        path: scope.path,
-    });
     tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::search::run_graph_search_sequenced(
-            &slot.store,
+        // A final on-screen answer needs pages added while Tine was closed.
+        let view = slot
+            .store
+            .whole_graph_reconciled()
+            .map_err(|error| format!("graph load failed: {error:?}"))?;
+        graph_search::run_graph_search_sequenced(
+            &view,
             &slot.block_search_lanes,
             source,
             page_limit,
@@ -725,7 +663,7 @@ pub(crate) async fn run_graph_search(
             block_view,
             transliteration.unwrap_or(false),
         )
-        .map_err(feature_search_error)
+        .map_err(query_error)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -734,23 +672,13 @@ pub(crate) async fn run_graph_search(
 #[tauri::command]
 pub(crate) async fn query_facets(
     state: GraphContext<'_>,
-    autocomplete: Option<bool>,
+    scope: AutocompleteFacetScope,
 ) -> Result<Vec<(String, Vec<String>)>, String> {
-    let policy = if autocomplete.unwrap_or(false) {
-        FacetPolicy::Truncated
-    } else {
-        FacetPolicy::Budgeted
-    };
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let view = slot
-            .store
-            .whole_graph()
-            .map_err(|e| format!("graph load failed: {e:?}"))?;
-        view.property_facets(policy).map_err(query_error)
+    let policy = scope.into_policy()?;
+    off_ui_graph_read(&state, move |view| {
+        Ok(graph_read_wire::query_facets(&view, policy))
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -762,7 +690,7 @@ pub(crate) async fn page_icons(
     tauri::async_runtime::spawn_blocking(move || {
         slot.store
             .whole_graph()
-            .map(|view| view.page_icons(&names))
+            .map(|view| graph_read_wire::page_icons(&view, &names))
             .map_err(|e| format!("graph load failed: {e:?}"))
     })
     .await
@@ -817,6 +745,18 @@ pub(crate) async fn set_show_brackets(
 }
 
 #[tauri::command]
+pub(crate) async fn set_enable_tooltip(
+    enabled: bool,
+    state: GraphContext<'_>,
+) -> Result<(), String> {
+    with_config_store(&state, move |store| {
+        tine_graph_features::config::set_enable_tooltip(store, enabled).map_err(|e| e.to_string())
+    })
+    .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn set_doc_mode_enter_for_new_block(
     enabled: bool,
     state: GraphContext<'_>,
@@ -862,6 +802,18 @@ pub(crate) async fn set_default_journal_template(
 ) -> Result<(), String> {
     with_config_store(&state, move |store| {
         tine_graph_features::config::set_default_journal_template(store, name.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn set_default_page_template(
+    name: Option<String>,
+    state: GraphContext<'_>,
+) -> Result<(), String> {
+    with_config_store(&state, move |store| {
+        tine_graph_features::config::set_default_page_template(store, name.as_deref())
             .map_err(|e| e.to_string())
     })
     .await
@@ -954,15 +906,19 @@ pub(crate) async fn search(
 ) -> Result<Vec<RefGroup>, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::search::find_blocks_sequenced(
-            &slot.store,
+        let view = slot
+            .store
+            .whole_graph()
+            .map_err(|error| format!("graph load failed: {error:?}"))?;
+        graph_search::find_blocks_sequenced(
+            &view,
             &slot.block_search_lanes,
             &query,
             limit,
             lane.as_deref(),
             lane_seq,
         )
-        .map_err(feature_search_error)
+        .map_err(query_error)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -981,8 +937,9 @@ pub(crate) async fn quick_switch(
 ) -> Result<Vec<CompletionPageEntry>, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
+        // Completions are final on screen: not from the launch checkpoint.
         slot.store
-            .whole_graph()
+            .whole_graph_reconciled()
             .map(
                 |view| match (editor_page_name, editor_block_id, editor_original_raw) {
                     (Some(page), Some(id), Some(original)) => view.complete_page_names(
@@ -1008,22 +965,6 @@ pub(crate) async fn quick_switch(
     .map_err(|error| error.to_string())?
 }
 
-/// Request-local DTO: PageEntry's persisted inventory shape is unchanged.
-#[derive(serde::Serialize)]
-pub(crate) struct CompletionPageEntry {
-    #[serde(flatten)]
-    page: PageEntry,
-    match_class: tine_core::query_plan::ObjectiveMatchClass,
-}
-
-fn completion_entries(
-    hits: Vec<(PageEntry, tine_core::query_plan::ObjectiveMatchClass)>,
-) -> Vec<CompletionPageEntry> {
-    hits.into_iter()
-        .map(|(page, match_class)| CompletionPageEntry { page, match_class })
-        .collect()
-}
-
 #[cfg(test)]
 fn capture_quick_switch_for(
     state: &AppState,
@@ -1031,17 +972,13 @@ fn capture_quick_switch_for(
     binding_generation: Option<u64>,
     query: &str,
     limit: usize,
-) -> Result<Vec<PageEntry>, String> {
+) -> Result<Vec<CompletionPageEntry>, String> {
     let slot = capture_quick_switch_slot(state, caller, binding_generation)?;
     let view = slot
         .store
         .whole_graph()
         .map_err(|e| format!("graph load failed: {e:?}"))?;
-    Ok(view
-        .complete_page_names(query, limit.min(8), None, false, None)
-        .into_iter()
-        .map(|(page, _)| page)
-        .collect())
+    Ok(capture_completion(&view, query, limit, false))
 }
 
 /// The sole graph-backed capability exposed to Quick Capture. It is deliberately
@@ -1062,13 +999,12 @@ pub(crate) async fn capture_quick_switch(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        Ok(completion_entries(view.complete_page_names(
+        Ok(capture_completion(
+            &view,
             &query,
-            limit.min(8),
-            None,
+            limit,
             transliteration.unwrap_or(false),
-            None,
-        )))
+        ))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1146,8 +1082,8 @@ mod capture_quick_switch_tests {
                 .unwrap();
         assert!(result
             .iter()
-            .any(|page| page.name == "Selected Capture Target"));
-        assert!(!result.iter().any(|page| page.name == "Other Target"));
+            .any(|entry| entry.page.name == "Selected Capture Target"));
+        assert!(!result.iter().any(|entry| entry.page.name == "Other Target"));
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -1259,28 +1195,12 @@ pub(crate) async fn off_ui_graph_read<T: Send + 'static>(
     .map_err(|error| error.to_string())?
 }
 
-/// Every template, or with `name` at most the one graph-wide discovery picks
-/// for that exact name, answered early from the files when they settle it
-/// (BqbeQ; `templates::named_template`).
-#[tauri::command]
-pub(crate) async fn list_templates(
-    name: Option<String>,
-    state: GraphContext<'_>,
-) -> Result<Vec<tine_core::model::TemplateDto>, String> {
-    let Some(name) = name else {
-        return off_ui_graph_read(&state, |view| Ok(view.templates())).await;
-    };
-    templates::named_template(slot_for_context(&state)?, name).await
-}
+pub(crate) use templates::{list_template_names, list_templates};
 
 #[tauri::command]
 pub(crate) async fn journal_content_days(state: GraphContext<'_>) -> Result<Vec<i64>, String> {
     off_ui_graph_read(&state, |view| {
-        Ok(view
-            .journal_content_days()
-            .into_iter()
-            .map(|day| day.0)
-            .collect())
+        Ok(graph_read_wire::journal_content_days(&view))
     })
     .await
 }
@@ -1291,7 +1211,9 @@ pub(crate) async fn resolve_block(
     state: GraphContext<'_>,
 ) -> Result<Option<RefGroup>, String> {
     off_ui_graph_read(&state, move |view| {
-        Ok(view.blocks(&[uuid]).map_err(query_error)?.pop().flatten())
+        Ok(graph_read_wire::resolve_blocks(&view, &[uuid])?
+            .pop()
+            .flatten())
     })
     .await
 }
@@ -1301,7 +1223,10 @@ pub(crate) async fn resolve_blocks(
     uuids: Vec<String>,
     state: GraphContext<'_>,
 ) -> Result<Vec<Option<RefGroup>>, String> {
-    off_ui_graph_read(&state, move |view| view.blocks(&uuids).map_err(query_error)).await
+    off_ui_graph_read(&state, move |view| {
+        graph_read_wire::resolve_blocks(&view, &uuids)
+    })
+    .await
 }
 
 /// Explicit, bounded subtree resolution for hover previews. Ordinary
@@ -1314,7 +1239,7 @@ pub(crate) async fn preview_block(
     state: GraphContext<'_>,
 ) -> Result<Option<tine_core::BlockPreview>, String> {
     off_ui_graph_read(&state, move |view| {
-        view.preview_block(&uuid, max_nodes).map_err(query_error)
+        graph_read_wire::preview_block(&view, &uuid, max_nodes)
     })
     .await
 }
@@ -1589,27 +1514,39 @@ fn read_text_file_from_path(p: &std::path::Path, state: &AppState) -> Result<Str
 }
 
 /// Open a graph-relative file or folder that a file link resolved to
-/// (GH #457) in the OS default app. `crate::platform::graph_relative_target`
-/// refuses a path that leaves the graph folder, including through a symlink,
-/// and a missing target. Read-only OS handoff on the blocking pool (I-21);
-/// iOS/Android refuse, as for `open_asset`.
+/// (GH #457) in the OS default app. A lexical escape is refused; a path that
+/// cannot be proven inside the graph without probing outside asks first
+/// (tine#985, `outside_file::open_graph_relative`); after Open, a final target
+/// outside the graph folder is still refused, and a missing one reported.
+/// Read-only OS handoff on the blocking pool (I-21); iOS/Android refuse
+/// before any lookup, as for `open_asset`.
 #[tauri::command]
-pub(crate) async fn open_graph_file(path: String, state: GraphContext<'_>) -> Result<(), String> {
+pub(crate) async fn open_graph_file(
+    path: String,
+    purpose: Option<String>,
+    state: GraphContext<'_>,
+) -> Result<(), String> {
     let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let target = crate::platform::graph_relative_target(&slot.root_key, &path)?;
-        #[cfg(desktop)]
-        {
-            open_page_source(&target)
-        }
-        #[cfg(not(desktop))]
-        {
-            let _ = target;
-            Err("opening files from links is available on desktop only".to_string())
-        }
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    #[cfg(desktop)]
+    {
+        let purpose = crate::outside_file::Purpose::parse(purpose.as_deref())?;
+        crate::state::off_ui(move || {
+            crate::outside_file::open_graph_relative(
+                &slot.root_key,
+                &slot.outside_files_granted,
+                &path,
+                purpose,
+                &mut crate::outside_file::Fs,
+                open_page_source,
+            )
+        })
+        .await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (path, purpose, slot);
+        Err("opening files from links is available on desktop only".to_string())
+    }
 }
 
 /// Open an `assets/`-relative file, directory, or (empty name) the assets root (GH #367)
@@ -2215,55 +2152,19 @@ pub(crate) async fn get_page_by_path(
     state: GraphContext<'_>,
 ) -> Result<PagePathAnswer, String> {
     let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || match slot.store.page(&PageId::from(path)) {
-        Ok(read) => Ok(PagePathAnswer {
-            source: Some(read.source),
-            page: Some(page_dto(read)),
-        }),
-        Err(StoreError::NotFound(source)) => Ok(PagePathAnswer {
-            source: Some(source),
-            page: None,
-        }),
-        Err(StoreError::InvalidTarget(_)) => Ok(PagePathAnswer {
-            source: None,
-            page: None,
-        }),
-        Err(error) => Err(store_error(error)),
+    tauri::async_runtime::spawn_blocking(move || {
+        tine_graph_features::page_read_wire::get_page_by_path(
+            PageSource::Live(&slot.store),
+            PageId::from(path),
+        )
+        .map_err(store_error)
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-/// Reconcile a duplicate-day pair: append the blocks of `src` to `dst`, then trash
-/// `src` (both graph-root-relative paths). The merged `dst` is written through the
-/// normal round-tripping save path (#21).
-#[tauri::command]
-pub(crate) async fn merge_pages(
-    src: String,
-    dst: String,
-    app: tauri::AppHandle,
-    state: GraphContext<'_>,
-) -> Result<(), String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::git_settings::around(
-            &slot.root_key,
-            || format!("Merge \"{src}\" into \"{dst}\""),
-            || {
-                tine_graph_features::pages::merge_pages(
-                    &slot.store,
-                    slot.host_slot()?.running()?,
-                    &src,
-                    &dst,
-                )
-                .map_err(graph_write_error_to_wire)
-            },
-        )
-        .inspect(|()| crate::seen::page_gone(&app, &slot, None, &[src.as_str()]))
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
+mod file_merge;
+pub(crate) use file_merge::*;
 
 fn graph_write_error_to_wire(error: std::io::Error) -> String {
     error.to_string()
@@ -2294,7 +2195,7 @@ pub(crate) async fn rename_file_to_page(
     new_name: String,
     app: tauri::AppHandle,
     state: GraphContext<'_>,
-) -> Result<(), String> {
+) -> Result<(), rename::RewriteError> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         crate::git_settings::around(
@@ -2307,13 +2208,13 @@ pub(crate) async fn rename_file_to_page(
                     &path,
                     &new_name,
                 )
-                .map_err(|error| error.to_string())
+                .map_err(rename::RewriteError::of)
             },
         )
         .inspect(|()| crate::seen::page_gone(&app, &slot, None, &[path.as_str()]))
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| rename::RewriteError::from(error.to_string()))?
 }
 
 #[tauri::command]

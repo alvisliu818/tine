@@ -9,14 +9,21 @@ const RULE = "I-12/I-25: one name answerer: the store; the frontend caches `page
   "(imitate src/pageIndex.ts: look a name up there, never build a name/alias map)";
 
 const INVENTORY_OWNER = "src/pageIndex.ts";
+// The one reader of an alias's first owner: the pure row readers `pageIndex.ts`
+// applies to its held inventory (and the published site to a snapshot's rows).
+const OWNER_READER = "src/inventoryRows.ts";
 // `resolvePage` answers ONE name for a save that has no file id yet (B15b): the
-// journal seed/template, QuickSwitcher Create and query materialize. (A working-set
-// page's first save resolves inside the `page_open` port, STEP3 §3.1.) It never
-// feeds a name map.
-const RESOLVE_FOR_SAVE = new Set([
+// journal seed/template, QuickSwitcher Create, query materialize and the day
+// move's check that its destination is the confirmed file (renameHelpers.ts).
+// (A working-set page's first save resolves inside the `page_open` port, STEP3
+// §3.1.) A published permalink also resolves one explicit name while its
+// inventory loads. These calls never feed a name map.
+const DIRECT_RESOLVE = new Set([
   "src/graph.ts",
+  "src/renameHelpers.ts",
   "src/components/QuickSwitcher.tsx",
   "src/components/QueryWorkspace.tsx",
+  "src/publishedPermalink.ts",
 ]);
 // Backends that implement `page_open` (which resolves a page with no file yet),
 // including the test-only page-host fakes that stand in for the native port.
@@ -67,14 +74,26 @@ export function nameAnswererViolations(file: string, source: string): string[] {
     if (ts.isStringLiteralLike(node) && node.text === "page_inventory" && file !== "src/backend.ts") {
       report(node, "page_inventory invoked outside backend.ts");
     }
+    // CM step 2 (I-12): which file an alias opens is the backend's first owner,
+    // read through `ownerPath` in inventoryRows.ts only, never by indexing `owners`.
+    const ownersList = (expr: ts.Expression) =>
+      (ts.isIdentifier(expr) && expr.text === "owners") ||
+      (ts.isPropertyAccessExpression(expr) && expr.name.text === "owners");
+    if (file !== OWNER_READER && ts.isElementAccessExpression(node) && ownersList(node.expression)) {
+      report(node, "alias owner picked by indexing `owners` (use ownerPath from pageIndex.ts)");
+    }
+    if (file !== OWNER_READER && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+      ["at", "find", "shift"].includes(node.expression.name.text) && ownersList(node.expression.expression)) {
+      report(node, "alias owner picked from `owners` (use ownerPath from pageIndex.ts)");
+    }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       if (method === "pageInventory" && file !== INVENTORY_OWNER) {
         report(node, "pageInventory() called outside pageIndex.ts");
       }
       if (method === "resolvePage") {
-        if (!RESOLVE_FOR_SAVE.has(file) && !DEFINITIONS.has(file)) {
-          report(node, "resolvePage() used as a name answerer outside the save callers");
+        if (!DIRECT_RESOLVE.has(file) && !DEFINITIONS.has(file)) {
+          report(node, "resolvePage() used outside the single-name save and permalink callers");
         } else if (insideIteration(node)) {
           report(node, "resolvePage() called per name in a loop (a name map)");
         }
@@ -108,12 +127,27 @@ describe("page index guard (Rule 3: one answerer, frontend included)", () => {
     const loop = 'for (const n of names) await backend().resolvePage(n, "page");\n' +
       'await Promise.all(names.map((n) => backend().resolvePage(n, "page")));';
     expect(nameAnswererViolations("src/document/save/engine.ts", loop)).toHaveLength(2);
+    expect(nameAnswererViolations("src/publishedPermalink.ts", loop)).toHaveLength(2);
+    expect(nameAnswererViolations("src/publishedPermalink.ts", 'await backend().resolvePage(name, "page");')).toEqual([]);
     expect(nameAnswererViolations("src/pageIndex.ts", "await backend().pageInventory();")).toEqual([]);
+  });
+
+  it("rejects a planted second alias-owner pick (CM step 2 OW, I-12)", () => {
+    const planted = [
+      'const path = target.kind === "alias" ? target.owners[0] : undefined;',
+      'void landAliasDraft(c, name, owners[0]);',
+      'const first = reply.owners.at(0);',
+      'const sorted = [...owners].sort()[0];',
+    ].join("\n");
+    expect(nameAnswererViolations("src/router.ts", planted)).toHaveLength(3);
+    // The one reader moved with the pure row readers (CM Q13): only it may index.
+    expect(nameAnswererViolations("src/inventoryRows.ts", 'return target.owners[0];')).toEqual([]);
+    expect(nameAnswererViolations("src/pageIndex.ts", 'return target.owners[0];')).toHaveLength(1);
   });
 });
 
 it("I-12/I-25: link existence reuses resolvedTarget (exemplar src/render/inline.tsx), never a second batch/cache", () => {
   const inline = readFileSync("src/render/inline.tsx", "utf8");
-  expect(inline).toContain('resolvedTarget(targetName(), kind())?.kind === "absent"');
+  expect(inline).toContain('resolvedTarget(link().name, kind())?.kind === "absent"');
   expect(nameAnswererViolations("src/render/inline.tsx", "backend().pageExistsBatch(names); backend().pageInventory();")).toHaveLength(2);
 });

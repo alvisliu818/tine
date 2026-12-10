@@ -3,14 +3,15 @@ import { activeLocale, msg, render, t, type Msg } from "../i18n";
 // trigger at the caret, and apply a chosen completion. No DOM — unit-testable.
 
 import { TEMPLATE_VARS } from "./templateVars";
-import { isBareTagPrefix, tagRef } from "../tags";
-import { propertyKeyNorm } from "../render/block";
+import { tagRef } from "../tags";
+import { propertyKeyNorm } from "../propertyKey";
 import { QUERY_MACRO_SCAFFOLD, QUERY_MACRO_SCAFFOLD_CARET } from "./queryMacroName";
 import { searchFold } from "./searchFold";
 import { pageIdentityKey } from "../pageIdentity";
-import { isEditablePropertyKey } from "./properties";
+import { isEditablePropertyKey, propertyValuePosition } from "./properties";
 import { codeFences, lineStartsInFence } from "./fences";
 import type { Format } from "../render/ast";
+import { referenceCompletion } from "./referenceCompletion";
 import type { ObjectiveMatchClass } from "../types";
 
 // Deferred catalog messages; property getters resolve in the consuming computation.
@@ -63,6 +64,7 @@ const UI_MESSAGES = {
   "editor-completion-page-reference": msg("editor-completion-page-reference"),
   "editor-completion-link": msg("editor-completion-link"),
   "editor-completion-upload-an-asset": msg("editor-completion-upload-an-asset"),
+  "editor-completion-external-file": msg("editor-completion-external-file"),
   "editor-completion-voice-recording": msg("editor-completion-voice-recording"),
   "editor-completion-draw-io-diagram": msg("editor-completion-draw-io-diagram"),
   "editor-completion-code-block": msg("editor-completion-code-block"),
@@ -165,6 +167,8 @@ export interface Trigger {
   start: number;
   /** Index in `raw` where the query ends (the caret). */
   end: number;
+  /** End of the existing reference when it extends beyond the caret. */
+  replaceEnd?: number;
   /** Canonical key owning a property-value query. */
   property?: string;
   /** Earlier comma-separated values on the same property line. */
@@ -174,93 +178,71 @@ export interface Trigger {
 /** Existing canonical property identity, re-exported for editor authoring. */
 export const propertyKeyFold = propertyKeyNorm;
 
-/** Detect an active completion trigger immediately before `caret`. */
+/** Detect an active completion trigger immediately before `caret`. None opens
+ *  inside a fenced code block (its body lines and closer line): code is literal.
+ *  CM6-D9 made this the rule for both editors (Martin 2026-11-09), a deliberate
+ *  difference from Logseq, whose `[[` and `/` handlers open their menus in code
+ *  too (og/src/main/frontend/handler/editor.cljs:1606 and :1894, 6e7afa8eb).
+ *  Reference completion also checks parser-owned inline literals. The fence
+ *  parse runs only when a trigger is pending. An editor showing a projected
+ *  code body says so through its adapter's
+ *  `suppressTriggers` (editorCompletions.ts), since that buffer holds no fence. */
 export function detectTrigger(
   raw: string,
   caret: number,
-  propertyValueKey?: string | null,
   format: Format = "md",
 ): Trigger | null {
+  const lineStart = raw.lastIndexOf("\n", caret - 1) + 1;
+  const trigger = triggerBeforeCaret(raw, caret, lineStart, format);
+  return trigger && lineStart > 0 && lineStartsInFence(raw, lineStart, format) ? null : trigger;
+}
+
+function triggerBeforeCaret(raw: string, caret: number, lineStart: number, format: Format): Trigger | null {
   // No trigger spans a newline: the `[[` inner forbids it, `#tag`/`/command`
   // are anchored at line start or after whitespace, and `<command` starts its
   // own logical line. So only the CURRENT line's
   // prefix can matter — slicing just that (not the whole `raw[0..caret]`) avoids
   // an O(block length) allocation per keystroke on long blocks. Returned indices
   // are offset back into `raw` by `lineStart`, so callers see absolute positions.
-  const lineStart = raw.lastIndexOf("\n", caret - 1) + 1;
   const before = raw.slice(lineStart, caret);
 
-  // Property completion is line syntax, never inline prose/reference/fence
-  // syntax. A value lifecycle exists only after this editor selected its key;
-  // merely moving into an existing `key:: value` line must not pop a menu.
-  // OG parity: handler/editor.cljs:1907-1924 (name trigger) and :2211-2226
-  // (chosen key immediately transitions to value search), checkout 6e7afa8eb.
-  const propertyTrigger = ((): Trigger | null => {
-    if (propertyValueKey) {
-      const delimiter = before.indexOf("::");
-      if (delimiter > 0) {
-        const sourceKey = before.slice(0, delimiter);
-        if (
-          isEditablePropertyKey(sourceKey) &&
-          propertyKeyFold(sourceKey) === propertyKeyFold(propertyValueKey)
-        ) {
-          const afterDelimiter = delimiter + 2;
-          const valueOffset = afterDelimiter + (before[afterDelimiter] === " " ? 1 : 0);
-          const authored = before.slice(valueOffset);
-          const comma = authored.lastIndexOf(",");
-          const segmentOffset = comma === -1 ? 0 : comma + 1;
-          const segment = authored.slice(segmentOffset);
-          const leading = /^\s*/.exec(segment)?.[0].length ?? 0;
-          const query = segment.slice(leading);
-          const propertyValues = comma === -1
-            ? []
-            : authored
-                .slice(0, comma)
-                .split(",")
-                .map((value) => value.trim())
-                .filter(Boolean);
-          return {
-            kind: "property-value",
-            query,
-            start: lineStart + valueOffset + segmentOffset + leading,
-            end: caret,
-            property: propertyKeyFold(propertyValueKey),
-            ...(propertyValues.length ? { propertyValues } : {}),
-          };
-        }
-      }
-    }
+  // Use the persisted parser's property-key alphabet, including Unicode letters.
+  const nameBeforeDelimiter = before.endsWith("::") ? before.slice(0, -2) : null;
+  if (nameBeforeDelimiter !== null && (nameBeforeDelimiter === "" || isEditablePropertyKey(nameBeforeDelimiter))) {
+    return { kind: "property-name", query: nameBeforeDelimiter, start: lineStart, end: caret };
+  }
 
-    // The persisted parser's property-key alphabet (`isEditablePropertyKey`, the
-    // one answerer; Unicode letters included). In particular, a
-    // whitespace-separated prose phrase ending in `::` is not property syntax.
-    const nameBeforeDelimiter = before.endsWith("::") ? before.slice(0, -2) : null;
-    if (nameBeforeDelimiter !== null && (nameBeforeDelimiter === "" || isEditablePropertyKey(nameBeforeDelimiter))) {
-      return {
-        kind: "property-name",
-        query: nameBeforeDelimiter,
-        start: lineStart,
-        end: caret,
-      };
-    }
+  // OG moves the caret before a line-opening `::`. Include the delimiter in
+  // the replacement span so `alp|::` accepts as `alpha:: `.
+  if (raw.slice(caret, caret + 2) === "::" && (before === "" || isEditablePropertyKey(before))) {
+    return { kind: "property-name", query: before, start: lineStart, end: caret + 2 };
+  }
 
-    // OG's line-opening `::` lifecycle puts the caret BEFORE the delimiter and
-    // lets the user type the property name to its left. Keep the replacement
-    // span through the delimiter even though the caret is before it, so
-    // `::` -> caret 0 -> type `alp` yields `alp|::` and accepts as `alpha:: `.
-    if (raw.slice(caret, caret + 2) === "::" && (before === "" || isEditablePropertyKey(before))) {
-      return {
-        kind: "property-name",
-        query: before,
-        start: lineStart,
-        end: caret + 2,
-      };
-    }
-    return null;
-  })();
-  // Code is literal: no property completion inside a fence. The parse behind that answer runs only
-  // when a property trigger is actually pending, never for ordinary typing.
-  if (propertyTrigger && !lineStartsInFence(raw, lineStart, format)) return propertyTrigger;
+  const reference = referenceCompletion(raw, before, lineStart, caret, format);
+  if (reference) return reference;
+
+  // Explicit references and tags take precedence in property values (#853).
+  // Tine offers property values at any parser-accepted Markdown value position.
+  // OG starts the value picker after a name choice (6e7afa8eb, editor.cljs:2211).
+  const valuePosition = propertyValuePosition(raw, before, lineStart, format);
+  if (valuePosition) {
+    const authored = raw.slice(valuePosition.start, caret);
+    const comma = authored.lastIndexOf(",");
+    const segmentOffset = comma === -1 ? 0 : comma + 1;
+    const segment = authored.slice(segmentOffset);
+    const leading = /^\s*/.exec(segment)?.[0].length ?? 0;
+    const propertyValues = comma === -1
+      ? []
+      : authored.slice(0, comma).split(",").map(value => value.trim()).filter(Boolean);
+    return {
+      kind: "property-value",
+      query: segment.slice(leading),
+      start: valuePosition.start + segmentOffset + leading,
+      end: caret,
+      property: propertyKeyFold(valuePosition.key),
+      ...(propertyValues.length ? { propertyValues } : {}),
+    };
+  }
 
   // Opening Markdown fence language. Do not pop a menu for a bare fence typed
   // by hand (Enter keeps its established behavior); one language character is
@@ -271,37 +253,6 @@ export function detectTrigger(
     const opener = codeFences(raw).find((f) => lineStart <= f.start && f.start - lineStart <= 3 && f.delimEnd <= caret && caret < f.openEnd);
     const language = opener ? raw.slice(opener.delimEnd, caret) : "";
     if (opener && /^[\w+#.-]+$/.test(language)) return { kind: "code-language", query: language, start: opener.delimEnd, end: caret };
-  }
-
-  // [[page and ((block — an opener with no closer since (the line has no
-  // newline). Whichever opener sits closer to the caret wins (you can type a
-  // `((` inside text that follows a `[[`, or vice-versa, e.g. `{{embed ((`).
-  const openPage = before.lastIndexOf("[[");
-  const openBlock = before.lastIndexOf("((");
-  if (openPage !== -1 && openPage > openBlock) {
-    const inner = before.slice(openPage + 2);
-    if (!inner.includes("]") && !inner.includes("[")) {
-      return { kind: "page", query: inner, start: lineStart + openPage, end: caret };
-    }
-  }
-  if (openBlock !== -1 && openBlock > openPage) {
-    const inner = before.slice(openBlock + 2);
-    if (!inner.includes(")") && !inner.includes("(")) {
-      return { kind: "block", query: inner, start: lineStart + openBlock, end: caret };
-    }
-  }
-
-  // #tag — `#` at start or after whitespace, followed by the same hard-stop
-  // contract as lsdoc's bare-tag lexer. Do not use `\w`: it is ASCII-only and
-  // closes the picker after CJK/Indic/emoji IME commits. Logseq OG 6e7afa8
-  // (`handle-last-input` + `close-autocomplete-if-outside`) likewise starts on
-  // the marker boundary and keeps arbitrary committed tag text active.
-  const hash = before.lastIndexOf("#");
-  if (hash !== -1 && (hash === 0 || /\s/u.test(before[hash - 1]))) {
-    const query = before.slice(hash + 1);
-    if (isBareTagPrefix(query)) {
-      return { kind: "tag", query, start: lineStart + hash, end: caret };
-    }
   }
 
   // /command — `/` at start or after whitespace.
@@ -323,26 +274,6 @@ export function detectTrigger(
   return null;
 }
 
-/** Property key when a just-typed boundary should enter/re-enter value search.
- * This is input-event scoped so merely moving the caret through an existing
- * property line never opens autocomplete. A space immediately after `key::`
- * starts values; a comma starts the next value in a multi-value property. */
-export function propertyValueKeyAfterBoundary(
-  raw: string,
-  caret: number,
-  typed: string,
-): string | null {
-  if (typed !== " " && typed !== ",") return null;
-  const lineStart = raw.lastIndexOf("\n", caret - 1) + 1;
-  const before = raw.slice(lineStart, caret);
-  const delimiter = before.indexOf("::");
-  if (delimiter <= 0 || !isEditablePropertyKey(before.slice(0, delimiter))) return null;
-  const rest = before.slice(delimiter + 2);
-  if (typed === " " && rest !== " ") return null;
-  if (typed === "," && !rest.endsWith(",")) return null;
-  return propertyKeyFold(before.slice(0, delimiter));
-}
-
 /** OG-style bracket auto-pairing for page refs, run AFTER the browser has
  *  applied a single typed character. `value`/`caret` are the post-input textarea
  *  state; `typed` is the inserted char. Returns the adjusted `{value, caret}`, or
@@ -355,7 +286,7 @@ export function propertyValueKeyAfterBoundary(
  *  - Typing a `]` immediately before an existing `]` types THROUGH it instead of
  *    stacking a new one — so manually closing an auto-paired `[[…]]` can never
  *    pile up to `]]]]`. (The autocomplete-picker path is handled separately in
- *    Block.tsx's replaceTrigger, which swallows a trailing `]]`.) */
+ *    the shared replacement range, which includes the reference's own `]]`.) */
 export function autoPairEdit(
   value: string,
   caret: number,
@@ -459,20 +390,13 @@ export function applyCompletion(
   };
 }
 
-/** OG accept-range parity (GH #199): when a completion ends in a ref closer
- *  (`]]`/`))`/`}}`), the replacement must extend past the caret to swallow that
- *  closer even when the user typed text between the caret and it (editing inside
- *  an existing ref). Scans the CURRENT LINE only, forward from `end`. Returns the
- *  index just past the closer, or `end` unchanged when there is no matching closer
- *  ahead on this line. */
-export function refCompletionEnd(value: string, end: number, insertedText: string): number {
-  for (const pair of ["]]", "))", "}}"] as const) {
-    if (!insertedText.endsWith(pair)) continue;
-    const lineEnd = value.indexOf("\n", end);
-    const closer = value.indexOf(pair, end);
-    return closer !== -1 && (lineEnd === -1 || closer < lineEnd) ? closer + pair.length : end;
-  }
-  return end;
+/** Reference triggers carry their replacement boundary. Slash macro commands
+ * retain the same-line `}}` handling from before the reference picker fix. */
+export function completionReplacementEnd(value: string, { kind, end, replaceEnd }: Trigger, insertedText: string): number {
+  if (kind !== "command" || !insertedText.endsWith("}}")) return replaceEnd ?? end;
+  const lineEnd = value.indexOf("\n", end);
+  const closer = value.indexOf("}}", end);
+  return closer !== -1 && (lineEnd === -1 || closer < lineEnd) ? closer + 2 : end;
 }
 
 /** Build the inserted text for a page reference (`[[Name]]`). */
@@ -514,6 +438,9 @@ export interface NamedAutocompleteItem<T> {
   matchClass?: ObjectiveMatchClass;
 }
 
+/** Sort key for completion rows (presentation: shorter, then lexical). Not
+ * page identity: whether a row IS the typed page is `pageIdentityKey`, the
+ * wasm build of the store's `page_key` (I-12, census Q1). */
 function canonicalName(name: string): string {
   return name.normalize("NFC").toLowerCase();
 }
@@ -533,10 +460,12 @@ export function orderAcItems<T>(
   createItem: NamedAutocompleteItem<T>,
   opts: { query: string; policy: LinkAutocompletePolicy; removeAccents?: boolean },
 ): T[] {
-  const query = canonicalName(opts.query.trim());
+  if (!opts.query.trim()) return [];
+  // The typed text names a page by the store's identity key, so `Foo/`,
+  // `/Foo` or ` Foo ` typed with page Foo existing defaults to Foo.
+  const query = pageIdentityKey(opts.query);
   const removeAccents = opts.removeAccents !== false;
   const foldedQuery = searchFold(opts.query.trim(), removeAccents);
-  if (!query) return [];
   // Keep the existing Create policy entirely inside the native band. Both
   // inline completion and Capture pass the backend's explicit expansion class.
   const expansions = matches.filter((match) => match.matchClass === "transliteration");
@@ -544,9 +473,9 @@ export function orderAcItems<T>(
     return [...orderAcItems(matches.filter((match) => match.matchClass !== "transliteration"), createItem, opts),
       ...expansions.map((match) => match.item)];
   }
-  const exact = matches.filter((match) => canonicalName(match.name) === query).sort(canonicalCompare);
+  const exact = matches.filter((match) => pageIdentityKey(match.name) === query).sort(canonicalCompare);
   const remaining = exact.length
-    ? matches.filter((match) => canonicalName(match.name) !== query)
+    ? matches.filter((match) => pageIdentityKey(match.name) !== query)
     : matches;
 
   const prefix = remaining.filter((match) => searchFold(match.name, removeAccents).startsWith(foldedQuery)).sort(canonicalCompare);
@@ -569,6 +498,7 @@ export type CommandAction =
   | "scheduled"
   | "deadline"
   | "upload-asset"
+  | "link-external-file"
   | "record"
   | "drawio"
   | "now-time"
@@ -688,10 +618,14 @@ const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     return { matchLabel: `Template var: ${v.label}`, labelMessage: label, insert: v.insert };
   }),
   { matchLabel: "Template var: date…", labelMessage: UI_MESSAGES["editor-completion-template-var-date"], insert: "<% date:  %>", caret: 9 },
+  // Appended, never inserted above: matchTieOrder is the definition index, and
+  // the typed-query tiebreaks of every existing command depend on it. The empty
+  // slash menu places it through BARE_ORDER instead.
+  { matchLabel: "Link external file", labelMessage: UI_MESSAGES["editor-completion-external-file"], action: "link-external-file" },
 ];
 
 const BARE_ORDER = new Map<string, number>([
-  "Page reference", "Link", "Upload an asset", "Voice recording", "Draw.io diagram",
+  "Page reference", "Link", "Link external file", "Upload an asset", "Voice recording", "Draw.io diagram",
   "Heading (Auto)", "Heading 1", "Heading 2", "Heading 3", "Heading 4",
   "Today", "Tomorrow", "Yesterday", "Date picker", "That day", "Current time",
   "TODO", "DOING", "LATER", "NOW", "DONE", "WAITING", "WAIT", "IN-PROGRESS", "CANCELED", "Scheduled", "Deadline",
@@ -709,7 +643,10 @@ export const COMMANDS: readonly Command[] = Object.freeze(COMMAND_DEFINITIONS.ma
     ...command,
     get label() {
       const translated = command.labelMessage ? render(command.labelMessage) : command.label!;
-      return activeLocale() === "zh-CN" ? `${command.matchLabel ?? command.label} (${translated})`
+      const keyword = command.matchLabel ?? command.label;
+      // Any translated locale shows the English keyword it can be typed by next to
+      // its gloss; a marker Persian leaves as TODO needs no gloss of itself.
+      return activeLocale() !== "en" ? (translated === keyword ? translated : `${keyword} (${translated})`)
         : command.taskMarker ? command.matchLabel! : translated;
     },
     matchTieOrder,
@@ -798,7 +735,7 @@ export function commandScore(query: string, c: Command): number {
 // the displayed gloss for localized input. Shared by the / and < pickers.
 function commandLabelScore(query: string, command: { matchLabel?: string; label: string }): number {
   return Math.max(fuzzyScore(query, command.matchLabel ?? command.label),
-    activeLocale() === "zh-CN" && /[^\x00-\x7f]/.test(query) ? fuzzyScore(query, command.label) : 0);
+    activeLocale() !== "en" && /[^\x00-\x7f]/.test(query) ? fuzzyScore(query, command.label) : 0);
 }
 
 /** Slash-command matches for `query`, ranked best-first (OG-style). An empty

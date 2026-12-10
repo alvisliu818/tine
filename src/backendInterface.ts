@@ -28,7 +28,6 @@ import type {
   TemplateDto,
   TrashStats,
   JournalConflict,
-  SyncConflict,
   SyncConflictDiff,
   MergeDecision,
   ConflictInventory,
@@ -49,7 +48,8 @@ import type { SheetExport, SheetInput, SheetScope } from "./sheet/staticExport";
 import type { NativeTineLinks } from "./nativeTineLinks";
 import type { QuickShareCheckOutcome, QuickShareConnectStart, QuickShareConnectStatus, QuickShareCreated, QuickShareDeleteOutcome, QuickShareFound, QuickShareListing, QuickSharePrepared } from "./quickShare/commands";
 import type { DebugInfo, DiagnosticReport, DiagnosticFrontendKind, DiagnosticFrontendFields, GpuEnv, BackupInfo, GraphChange, AssetChangedBatch, GraphConfigChange, CustomCssChange, TrashAssetOutcome, GraphAnswersChange } from "./backendTypes";
-import type { DiskToken, OwedPage, PageMail, PageOperation, PageRefusal, PublishedNeed } from "./document";
+import type { DiskToken, OwedPage, PageMail, PageOperation, PageRefusal, PublicationRefused, PublishedNeed, PublishedRevision } from "./document";
+import type { FileLinkCall, FilePurpose } from "./fileConsentWire";
 
 /** What a native confirmation shows: the action it offers and the way back. */
 export interface ConfirmOptions {
@@ -59,6 +59,9 @@ export interface ConfirmOptions {
   /** The way back ("Cancel", "Go back", "Keep editing"). */
   cancelLabel: string;
 }
+
+/** A property-completion facet request (see `queryFacets`). */
+export type FacetScope = { keys: true } | { key: string };
 
 export interface Backend {
   graphBindingGeneration(): number;
@@ -125,7 +128,7 @@ export interface Backend {
   /** Last-modified time of every page file, read once when the All pages view
    *  opens: times the store already holds (no stat, nothing persisted). */
   pageModified(): Promise<import("./types").PageModified>;
-  pageBacklinkCounts(): Promise<[string, number][]>;
+  pageBacklinkCounts(): Promise<import("./types").PageBacklinkCounts>;
   journalFeedPage(limit: number, beforeDay: number | null, waitForReferences?: boolean, throughDay?: number | null): Promise<import("./types").JournalFeedPage>;
   /** Journal date-keys (yyyymmdd) whose page has real content. */
   journalContentDays(): Promise<number[]>;
@@ -157,8 +160,13 @@ export interface Backend {
    * (twins, a stale `expectedPath`, an external removal) and binds the host's
    * deletion to the bytes it read (GH #620, Q-P2b-5); a failed check rejects. */
   pageDelete(session: number, name: string, kind: PageKind, expectedPath?: string): Promise<PageOperation>;
+  /** Delete exactly the page file `path`, loaded at `baseRev` (GH #978): one of
+   * several files claiming one name, which `pageDelete` refuses as ambiguous. A
+   * changed revision or a path that is not a page file rejects; the other files
+   * are not written. */
+  pageDeleteFile(session: number, path: string, baseRev: string): Promise<PageOperation>;
   /** One bounded wait (≤ 5 s) for these needs to publish; null at the bound. */
-  pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number): Promise<boolean | null>;
+  pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number, departure: boolean): Promise<PublishedRevision[] | PublicationRefused | false | null>;
   pageSaveNow(session: number, keys: readonly string[]): Promise<void>;
   pageOwed(session: number, paths: readonly string[] | null): Promise<OwedPage[] | null>;
   /** Retry crash-draft storage after the host reported it unavailable. */
@@ -196,13 +204,23 @@ export interface Backend {
   /** Blocks that reference block `uuid`, grouped by page (the referrers panel). */
   getBlockReferrers(uuid: string): Promise<RefGroup[]>;
   /** Rename a page and update all [[refs]]/#tags across the graph. `mergeInto`
-   *  is the confirmed path of the one page `next` reaches (its file or alias
-   *  owner); the backend merges into it in one transaction and refuses if that
-   *  changed. Without it, a `next` another page already has is refused.
+   *  is the confirmed path of the one file that holds `next`; the backend
+   *  merges into it in one transaction and refuses if that changed, or if
+   *  nothing was asked (model r6 O3). Without it, a `next` another page already has is refused.
    *  `unsavedPaths`: page files whose edits could not be saved; the rename
    *  refuses, writing nothing, if it would move or rewrite one (GH #535). */
-  renamePage(old: string, next: string, kind: "rename-page", expectedPath?: string, mergeInto?: string, unsavedPaths?: string[]): Promise<import("./types").RenameDone>;
-  publishHtml(): Promise<[string, number]>;
+  renamePage(old: string, next: string, kind: "rename-page", expectedPath?: string, mergeInto?: string, unsavedPaths?: string[], saveFirst?: string): Promise<import("./types").RenameDone>;
+  /** What renaming `old` to `next` asks of the user: the backend rename's own
+   *  answer (`pages::rename_offer`), read-only. */
+  renameOffer(old: string, next: string, expectedPath?: string): Promise<import("./types").RenameOffer>;
+  /** Per text (an unsaved page's pre-block or block, as the window holds it):
+   *  whether renaming `old` to `next` would rewrite it. The backend's own rename answer
+   *  (`pages::rename_would_change`), so the stuck-page check cannot disagree
+   *  with the rewrite. */
+  renameWouldChange(old: string, next: string, texts: import("./types").RenameProbeText[]): Promise<boolean[]>;
+  /** After a title:: change renamed the page at `path` (formerly `old`):
+   *  the backend moves config.edn's home and favorites and returns them. */
+  followPageIdentity(path: string, old: string): Promise<import("./types").IdentityFollow>;
   /** Resolve a query's complete owner pages without writing. O(graph query +
    * selected source bytes); the fingerprint binds the reviewed selection. */
   publishQueryPlan(request: QueryPublicationRequest): Promise<QueryPublicationPlan>;
@@ -212,7 +230,7 @@ export interface Backend {
   publishQuery(request: QueryPublicationRequest, fingerprint: string, sheets: SheetExport[]): Promise<PublicationReceipt>;
   /** Publish a whole-graph read-only app plus static fallback under a picked
    * folder. `allPages` explicitly includes private pages; default public only. */
-  publishLive(destination: string, name: string, allPages: boolean, sheets: SheetExport[]): Promise<PublicationReceipt>;
+  publishLive(destination: string, name: string, allPages: boolean, sheets: SheetExport[], includeComments?: boolean): Promise<PublicationReceipt>;
   /** Quick share (DESIGN §3.9; src-tauri/src/quick_share). Every GitHub call,
    * the token and each share's key stay native; failures reject with a
    * `QuickShareError`. Prepare builds the exact payload a later create uploads,
@@ -257,7 +275,7 @@ export interface Backend {
    *  Syntax errors resolve as raw nodes with diagnostics. Cost: waits for graph
    *  load; first registry use is O(pages + blocks), then O(text). Rejects an
    *  over-64-KiB UTF-8 source, excessive nesting, or a missing/stale/failed graph. */
-  parseQuery(text: string, dialect: QueryTextDialect, blockProperties?: [string, string][]): Promise<ParsedQuery>;
+  parseQuery(text: string, dialect: QueryTextDialect, blockProperties?: [string, string][], location?: string): Promise<ParsedQuery>;
   /** Print a macro argument (`og`, `tql_macro`, `advanced_macro`) or TQL pane text.
    *  Pure. `preserveForm` keeps authored text/options, but refuses builder or
    *  wrong-dialect sources. OG prints one sort and sample; other view fields
@@ -282,13 +300,19 @@ export interface Backend {
    *  which stays literal. Same
    *  cost, memoization and bounds as `queryRun`. */
   taggedPages(name: string): Promise<QueryResult>;
+  /** Exact tag-query existence from maintained membership. One boolean IPC,
+   *  O(alias component × log targets); no query parsing or block DTOs. */
+  tagTableAvailable(name: string): Promise<boolean>;
   /** On-demand empty explanation: roughly two full evaluations per conjunct,
    *  O(conjuncts × (pages + blocks)), without result rows or memoization. Ignores
    *  view; no `result-too-large` refusal. Waits for graph load. */
   queryExplainEmpty(query: Query, view: ViewSettings, context?: ExecutionContext): Promise<ExplainEmptyResult>;
   /** Property keys (each with their distinct values) for query-builder
-   *  autocomplete. */
-  queryFacets(autocomplete?: boolean): Promise<[string, string[]][]>;
+   *  autocomplete. With `autocomplete` and a `scope`, the editor's property
+   *  completion asks for less: `{ keys: true }` every key (values may be
+   *  empty), `{ key }` that key's values only. A backend may ignore `scope`
+   *  and answer every key with its values; callers read only what they asked. */
+  queryFacets(scope: FacetScope): Promise<[string, string[]][]>;
   /** `icon::` property for each named page that has one (page-name → icon). */
   pageIcons(names: string[]): Promise<Record<string, string>>;
   /** Persist favorited page names to config.edn `:favorites` and, when given,
@@ -302,6 +326,8 @@ export interface Backend {
   setTimetrackingEnabled(enabled: boolean): Promise<void>;
   /** Persist `:ui/show-brackets?` (default on when absent). */
   setShowBrackets(enabled: boolean): Promise<void>;
+  /** Persist `:ui/enable-tooltip?` (previews on when absent). */
+  setEnableTooltip(enabled: boolean): Promise<void>;
   /** Persist document-mode Enter's structural escape hatch to config.edn. */
   setDocModeEnterForNewBlock(enabled: boolean): Promise<void>;
   /** Persist `:editor/logical-outdenting?` (default off when absent). */
@@ -316,16 +342,21 @@ export interface Backend {
   /** Set (or clear, with null) the new-journal default template in config.edn
    *  `:default-templates {:journals "Name"}`. */
   setDefaultJournalTemplate(name: string | null): Promise<void>;
+  /** Set (or clear, with null) the new-page default template in config.edn
+   *  `:default-templates {:pages "Name"}`. */
+  setDefaultPageTemplate(name: string | null): Promise<void>;
   /** Persist the first day of week to config.edn `:start-of-week` (Logseq
    *  convention: 0=Monday … 6=Sunday). */
   setStartOfWeek(n: number): Promise<void>;
   /** The graph's logseq/custom.css (empty string if none). */
   readCustomCss(): Promise<string>;
-  /** Open an http(s)/mailto/`file:` URL in the OS default app. Any other
-   *  scheme (GH #503) opens only when `confirmedScheme` names it: pass it only
-   *  after the user confirmed a prompt naming the scheme and the full target
-   *  (`openOutboundLink`); the native side refuses it otherwise. */
-  openExternal(url: string, confirmedScheme?: string): Promise<void>;
+  /** Open a web or mail URL, with native routes for file and Tine links.
+   * Custom schemes need `confirmedScheme` from `openOutboundLink` (GH #503).
+   * Refused URLs reject before browser or OS handoff (GH #984). A `file:`
+   * target outside the graph opens only with `file` from a note link's consent
+   * (`withFileConsent`, tine#985); without it (Settings buttons) it rejects
+   * with `outside-file`. A `file` call's first answer may be `FileConsentAsk`. */
+  openExternal(url: string, confirmedScheme?: string, file?: FileLinkCall): Promise<void>;
   // Graph binding: every asset/PDF method that takes `bindingGeneration` needs
   // a positive safe-integer generation for this window's current graph. The frontend
   // rejects missing/invalid generations with missing-graph-binding; after IPC, a
@@ -337,10 +368,11 @@ export interface Backend {
    * unsupported mobile handoff reject. Cost O(path components). */
   openAsset(name: string, bindingGeneration: number): Promise<void>;
   /** Open an existing graph-relative file or folder (a resolved relative link,
-   * GH #457) in the desktop OS default app. A path that leaves the graph folder,
-   * including through a symlink, a missing target, and mobile reject. Read-only
-   * OS handoff. Cost O(path components). */
-  openGraphFile(path: string, bindingGeneration: number): Promise<void>;
+   * GH #457) in the desktop OS default app. A lexical escape, a final target
+   * outside the graph folder, a missing target, and mobile reject; a path not
+   * provable inside without probing outside answers `FileConsentAsk` to a
+   * `link` call (tine#985). Read-only OS handoff. Cost O(path components). */
+  openGraphFile(path: string, bindingGeneration: number, purpose: FilePurpose): Promise<void>;
   openPageFile(name: string, kind: "page" | "journal", path: string | undefined, reveal: boolean): Promise<void>;
   /** Launch a desktop editor for an existing assets-relative file. Blank command
    * uses the OS opener; otherwise argv is parsed without a shell, replacing `{}`
@@ -372,11 +404,13 @@ export interface Backend {
   /** Move one journal file (by exact filename) to the recoverable trash. */
   trashJournalFile(name: string, kind: "delete-page"): Promise<void>;
   /** Title-named journal files and the date names they would get. Opening a
-   *  graph only proposes these renames (master e6f9b6e1ceae). */
-  listJournalFilenameMigrations(): Promise<import("./types").JournalFilenameMigration[]>;
+   *  graph only proposes these renames (master e6f9b6e1ceae). Absent with
+   *  its apply where no file is renamed (the browser preview, a publication):
+   *  Settings then shows no migration panel. */
+  listJournalFilenameMigrations?(): Promise<import("./types").JournalFilenameMigration[]>;
   /** Apply the proposed renames after a snapshot of the graph. */
   /** Renames only these confirmed proposals; stale ones come back as skipped. */
-  applyJournalFilenameMigrations(migrations: import("./types").JournalFilenameMigration[]): Promise<import("./types").JournalMigrationResult>;
+  applyJournalFilenameMigrations?(migrations: import("./types").JournalFilenameMigration[]): Promise<import("./types").JournalMigrationResult>;
   /** Raw contents of one journal file (by exact filename), for inspecting a
    *  duplicate day's files before reconciling. */
   readJournalFile(name: string): Promise<string>;
@@ -388,13 +422,10 @@ export interface Backend {
   getPageByPath(path: string, source?: (value: import("./types").PageReadSource | null) => void): Promise<import("./types").PageRead | null>;
   /** Append the blocks of `src` (graph-root-relative path) onto `dst`, then trash
    *  `src` — fold a duplicate-day stray into the canonical day (#21). */
-  mergePages(src: string, dst: string, kinds: EditKinds): Promise<void>;
+  mergePages(src: string, dst: string, kinds: EditKinds, saveFirst?: string): Promise<void>;
   /** Move a stray file (graph-root-relative path) to a uniquely-named page so it
    *  stops colliding and becomes normally navigable (#21). */
   renameFileToPage(path: string, newName: string, kind: "rename-page"): Promise<void>;
-  /** Sync-tool conflict copies (Syncthing/Dropbox) sitting in the graph — for the
-   *  user to review + merge instead of them showing as garbage pages. */
-  listSyncConflicts(): Promise<SyncConflict[]>;
   /** Block-level diff of a conflict copy against its winner (graph-root-relative
    *  paths). Read-only; null if a path is invalid or the file is gone. */
   syncConflictDiff(winner: string, conflict: string): Promise<SyncConflictDiff | null>;
@@ -482,6 +513,8 @@ export interface Backend {
   /** Every template; with `name`, at most the one graph-wide discovery picks
    * for that exact name, answered early when the graph's files settle it. */
   listTemplates(name?: string): Promise<TemplateDto[]>;
+  /** Template names in discovery order, duplicates included; no insertion bodies. */
+  listTemplateNames(): Promise<string[]>;
   resolveBlock(uuid: string): Promise<RefGroup | null>;
   resolveBlocks(uuids: string[]): Promise<(RefGroup | null)[]>;
   /** Explicit bounded subtree; ordinary resolution is intentionally shallow. */
@@ -489,6 +522,9 @@ export interface Backend {
   readAsset(name: string, maxBytes: number): Promise<Uint8Array>;
   /** Native PDF range reads; browser/published backends retain their byte loader. */
   pdfAssetSource?(name: string, maxBytes: number, bindingGeneration: number): Promise<import("./pdfAssetSource").PdfAssetSource>;
+  /** Desktop-only bounded read, called only after opening a host-rendered PDF link.
+   *  An outside PDF answers `FileConsentAsk` to a `link` call (tine#985). */
+  readExternalPdf?(url: string, bindingGeneration: number, purpose: FilePurpose): Promise<Uint8Array>;
   /** Native range-aware URL for audio/video. Unlike `readAsset`, this never
    *  copies the whole media file through IPC. */
   streamAsset(name: string): Promise<string>;
@@ -551,6 +587,9 @@ export interface Backend {
   prepareGraphFolder(path: string): Promise<PreparedGraphFolder>;
   /** Native file picker (asset upload). Null if cancelled / unsupported. */
   pickFile(): Promise<string | null>;
+  /** Native multi-file picker (`/external-file`): every absolute path chosen,
+   *  starting in `defaultPath` when given. Empty when cancelled. */
+  pickFiles(defaultPath?: string): Promise<string[]>;
   /** Android: take a photo with the camera (or pick an existing image) → base64
    *  bytes + ext. `status: "cancelled"` if dismissed. */
   capturePhoto(): Promise<MediaCaptureResult>;
@@ -647,13 +686,13 @@ export interface Backend {
    * is the complete rendered page snapshot, including unsaved local edits.
    * Re-read on page focus/visibility and external page-file changes. */
   getPageChanges(pageKey: string, path: string, currentText: string): Promise<import("./backendTypes").SeenPageChanges>;
+  /** Hover-only, read-only git attribution for the supplied unsaved-inclusive
+   * page snapshot. One IPC; cached by page and HEAD, bounded to 500 commits.
+   * Unknown outside git; failures reject. See block-last-changed contract. */
+  getPageLastChanged(path: string, currentText: string): Promise<import("./backendTypes").PageBlockLastChanged[]>;
   /** Call on leave, or explicitly from Mark page seen; never per edit. */
   markPageSeen(pageKey: string, path: string): Promise<void>;
   markGraphSeen(): Promise<void>;
-  /** Drop one page's seen baseline (by pageKey or recorded path); the page
-   * then inherits the graph baseline. Tine's own rename/merge/delete already
-   * do this in the backend. */
-  forgetSeenPage(pageKey: string, path: string): Promise<void>;
   forgetSeenState(): Promise<void>;
   /** Set this device's autocommit policy for the bound graph; answers the new status. */
   setGitAutocommit(policy: GitPolicy, intervalMinutes: number): Promise<GitAutocommitStatus>;
@@ -733,7 +772,8 @@ export interface Backend {
   /** Generic device-local STRING preference (tine-settings.json); caller supplies
    *  the key + default. Used by the asset-filename format template. */
   getAppString(key: string, fallback: string): Promise<string>;
-  setAppString(key: string, value: string): Promise<void>;
+  /** Null removes the device preference through the same guarded update. */
+  setAppString(key: string, value: string | null): Promise<void>;
   /** The UI locale the frontend resolved (tine#107): native shell text (the
    *  tray) follows it, since native code never negotiates or formats messages. */
   setUiLocale(locale: string): Promise<void>;

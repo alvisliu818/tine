@@ -1,17 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tine_store::{Area, OpenOptions, RestoreFile, Store, TrashKind};
 
-static SEQ: AtomicU64 = AtomicU64::new(0);
-
 fn scratch(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "tine-store-restore-{tag}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let path = crate::test_support::fresh_dir(&format!("tine-store-restore-{tag}-"));
     fs::create_dir_all(&path).unwrap();
     path
 }
@@ -298,7 +291,7 @@ fn generated_restore_copy_errors_conserve_payloads_at_each_input() {
                 .extend(std::iter::repeat_n(b' ', 8192));
             case.backup(&backup);
             graph.store.close();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = std::process::Command::new(tine_store::test_binary::own_test_binary())
                 .args([
                     "--exact",
                     "restore::generated_restore_copy_error_worker",
@@ -559,7 +552,7 @@ fn restore_journal_updates_day_and_view() {
         )
         .unwrap();
     assert_eq!(
-        store.journal_id(tine_store::Day(20260925)).as_str(),
+        store.journal_id(tine_store::Day(20260925), false).as_str(),
         "journals/2026_09_25.org"
     );
     let view = store.whole_graph().unwrap();

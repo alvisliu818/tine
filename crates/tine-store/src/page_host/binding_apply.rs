@@ -27,9 +27,40 @@ pub enum Expected {
     Absent,
 }
 
+/// Held input used to select an operation's write set. Admission checks the
+/// entire set again, including pages excluded because their input was unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostInputs(u64, BTreeMap<PageKey, (PageId, Text, u64, bool)>);
+
+impl HostInputs {
+    /// Each held page's current spelling, buffer and saved-input status.
+    pub fn pages(&self) -> impl Iterator<Item = (&PageId, Option<&[u8]>, bool)> {
+        self.1
+            .values()
+            .map(|(id, text, _, clean)| (id, text.as_deref(), *clean))
+    }
+
+    pub(super) fn current<F: HostIo>(&self, host: &Host<F>) -> bool {
+        self.0 == host.incarnation
+            && self.1.len() == host.pages.len()
+            && self.1.iter().all(|(key, (id, text, version, clean))| {
+                host.pages.get(key).is_some_and(|page| {
+                    page.buf == *text
+                        && page.version == *version
+                        && page.clean() == *clean
+                        && host.fs.spelling(key) == id.as_str()
+                })
+            })
+    }
+}
+
 /// One feature write (DESIGN §3.1).
 #[derive(Clone, Debug)]
 pub struct HostOp {
+    /// Use distinct entries for an absent case-only target on a sensitive volume.
+    pub separate_case_entries: bool,
+    /// Optional held-input selection guard, checked before admission effects.
+    pub inputs: Option<HostInputs>,
     /// Every page's effect, with the content it was computed from.
     pub pages: Vec<(PageId, Effect, Expected)>,
     /// The edit kinds recorded for its pages (OG-RULES Rule 8).
@@ -58,6 +89,25 @@ pub struct HostOp {
     /// feature replans (in-scope scenario: a sync service or an external
     /// editor changed a page or `config.edn` since the plan). In memory only.
     pub(crate) view: Option<(crate::GraphRev, Arc<tine_core::config::Config>)>,
+    /// What the planner knows of each page it serialized (`PagePlan::plan`
+    /// of a `save_page` step), in `pages` order. The host never reads it:
+    /// a writer that checks what its bytes mean takes it before `apply`
+    /// instead of parsing them again (PRINCIPLES 3). Hand-built operations
+    /// leave it empty. Memory only.
+    pub saved: Vec<(PageId, Saved)>,
+}
+
+/// One page a plan serialized: the name and kind its new bytes give it, and
+/// the Document those bytes parse to (the serializer's own round-trip parse,
+/// `Graph::prepare_page_content`), with the runtime ids of the plan's blocks.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    /// The page's name from its new bytes (`title::`, else its file name).
+    pub name: String,
+    /// Page or journal.
+    pub kind: tine_core::model::PageKind,
+    /// The new bytes' parse.
+    pub document: tine_core::doc::Document,
 }
 
 /// Why a host operation did not apply, or did not finish.
@@ -102,17 +152,50 @@ enum Admitted {
 }
 
 impl PageHost {
+    pub(crate) const PLANNING_WAIT: std::time::Duration = OPERATION_WAIT;
+
+    /// Capture held input without reading disk or saving typed text. A feature
+    /// selecting from it attaches the snapshot to its resulting operation.
+    pub fn inputs(&self) -> Result<HostInputs, ApplyRefusal> {
+        self.driver
+            .shared
+            .read(|state: &HostState| {
+                let host = &state.progress.host;
+                HostInputs(
+                    host.incarnation,
+                    host.pages
+                        .iter()
+                        .map(|(key, page)| {
+                            (
+                                key.clone(),
+                                (
+                                    PageId::from(host.fs.spelling(key)),
+                                    page.buf.clone(),
+                                    page.version,
+                                    page.clean(),
+                                ),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .map_err(|_| ApplyRefusal::Refused)
+    }
+
     /// Run `op` as one host operation (DESIGN §3.1). Admission is one
     /// decision on the driver under the operation's path locks: unsaved
     /// input refuses (`Input::Refuse`) or is saved first (`Input::Flush`);
-    /// a page busy in another operation or reservation waits, at most
+    /// a page busy in another operation waits, at most
     /// `OPERATION_WAIT` from entry (`Busy`), while a flush waits for the
-    /// save as a reservation's does (`bounded`: past the deadline
+    /// save as an operation's does (`bounded`: past the deadline
     /// only a page held by a rename refuses); a page whose content is not
     /// the operation's expected content refuses (`Changed`). Then waits
     /// for the operation's answer and every page's publication, as
     /// `rename` does.
-    pub fn apply(&self, op: HostOp) -> Result<(), ApplyRefusal> {
+    pub fn apply(&self, mut op: HostOp) -> Result<(), ApplyRefusal> {
+        // The plan's knowledge of its pages is its caller's: not held through
+        // the operation (a page's Document is as large as the page).
+        drop(std::mem::take(&mut op.saved));
         // Validate kinds at their admission owner, including before a
         // folded wrapper can move an entry. The wrapper forwards them intact.
         if op.kinds.is_empty() {
@@ -122,21 +205,24 @@ impl PageHost {
         // an ordinary operation; the byte-preserving entry move runs on the
         // driver before that operation is admitted (S3, no new draft record).
         let mut spellings = Vec::new();
+        let mut distinct_case_entries = BTreeSet::new();
         for (dst, src) in &op.moves {
             let source = self.try_identify(src).ok_or(ApplyRefusal::Refused)?;
             let target = self.try_identify(dst).ok_or(ApplyRefusal::Refused)?;
-            // A case-only move on a sensitive volume also needs the
-            // entry-first path: registering its source would otherwise make
-            // the absent destination an unproved folded collision. A real
-            // second entry (or a separately held destination) still refuses.
+            // Single-page policy keeps distinct entries on sensitive volumes,
+            // including source-trash custody. Carry local absence through
+            // registration; other operations retain their entry-first policy.
             let sensitive_case_move = crate::file_kind::case_only(&src.file(), &dst.file())
                 && !target.2
                 && self
                     .store
                     .page_plan(None)
                     .admission_slot(&dst.file(), None, Some(&src.file()))
-                    .is_ok();
-            if source.0 == target.0 || sensitive_case_move {
+                    .is_ok_and(|absent| absent);
+            if op.separate_case_entries && sensitive_case_move && source.0 != target.0 {
+                distinct_case_entries.extend([src.clone(), dst.clone()]);
+            }
+            if source.0 == target.0 || (sensitive_case_move && !op.separate_case_entries) {
                 spellings.push((dst.clone(), src.clone(), source.0, source.1));
             }
         }
@@ -158,7 +244,7 @@ impl PageHost {
             }
             // A path that only collides with a registered entry, unproved,
             // is not the page the feature planned from (DESIGN §3.1).
-            if !proved {
+            if !proved && !distinct_case_entries.contains(page) {
                 return Err(ApplyRefusal::Changed);
             }
             self.try_register(&key, &spelling).ok_or_else(ended)?;
@@ -201,7 +287,7 @@ impl PageHost {
         }
         let keys: BTreeSet<PageKey> = effects.keys().cloned().collect();
         let (policy, kinds) = (op.policy, op.kinds);
-        let mut deadline = std::time::Instant::now() + OPERATION_WAIT;
+        let mut deadline = tine_core::clock::Instant::now() + OPERATION_WAIT;
         let shared = Arc::downgrade(&self.driver.shared);
         let effects = Arc::new(effects);
         let store = self.store.clone();
@@ -250,10 +336,14 @@ impl PageHost {
             let save_rules = save_rules.clone();
             let publications = publications.clone();
             let publication_names = publication_names.clone();
+            let inputs = op.inputs.clone();
             let admit = move |state: &mut HostState| {
                 let host = &state.progress.host;
                 if !host.alive {
                     return Wait::Ready(Err(ApplyRefusal::Refused));
+                }
+                if inputs.as_ref().is_some_and(|inputs| !inputs.current(host)) {
+                    return Wait::Ready(Err(ApplyRefusal::Changed));
                 }
                 // The planner's receipt snapshot may predate an older
                 // Uncertain operation's publication and a window undo.
@@ -323,7 +413,7 @@ impl PageHost {
                         Wait::Ready(Ok(Admitted::Slot(ReplySlot::new(shared.clone(), id))))
                     }
                     (Disposition::Waiting | Disposition::Pending, _) => {
-                        let now = std::time::Instant::now();
+                        let now = tine_core::clock::Instant::now();
                         if now >= deadline {
                             return Wait::Ready(Err(ApplyRefusal::Busy));
                         }
@@ -353,7 +443,7 @@ impl PageHost {
                         // admission after it gets a whole budget again
                         // (REVIEW P2 round 2, finding 2).
                         Ok(()) => {
-                            deadline = std::time::Instant::now() + OPERATION_WAIT;
+                            deadline = tine_core::clock::Instant::now() + OPERATION_WAIT;
                             continue;
                         }
                         Err(FlushRefusal::Unsaved(pages)) => {
@@ -395,7 +485,7 @@ impl PageHost {
         let keys = self
             .register_all(pages.to_vec())
             .ok_or(ApplyRefusal::Refused)?;
-        let deadline = std::time::Instant::now() + OPERATION_WAIT;
+        let deadline = tine_core::clock::Instant::now() + OPERATION_WAIT;
         self.flush(&keys, &keys, deadline)
             .map_err(|refusal| match refusal {
                 FlushRefusal::Unsaved(pages) => {

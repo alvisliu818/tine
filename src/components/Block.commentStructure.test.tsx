@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { openCommentThread } from "../tests/commentEntry";
 import { For } from "solid-js";
 import { render } from "solid-js/web";
 import { editingId, endEdit, startEditing } from "../editorController";
@@ -29,7 +30,8 @@ function mount(child = true, surfaceKey = "main") {
   const root = document.createElement("div");
   document.body.appendChild(root);
   dispose = render(() => <SurfaceContext.Provider value={surfaceKey}><For each={pageByName("M")!.roots}>{id => <Block id={id} />}</For></SurfaceContext.Provider>, root);
-  return root;
+  openCommentThread(root);
+  return document.body;
 }
 function key(root: HTMLElement, id: string, key: string, end = false) {
   startEditing(id, end ? Number.MAX_SAFE_INTEGER : 0, null, mountedSurface);
@@ -72,6 +74,13 @@ describe("GH #891 body keystrokes treat inline threads as annotations", () => {
     setRaw("deep", "");
     key(root, "deep", "Backspace");
     expect(node("deep")).toMatchObject({ parent: "reply", raw: "" });
+  });
+  it("body Backspace preserves a reply's numbered-list metadata", () => {
+    const root = mount();
+    const raw = "Reply\nlogseq.order-list-type:: number";
+    setRaw("deep", raw);
+    key(root, "deep", "Backspace");
+    expect(node("deep")).toMatchObject({ parent: "reply", raw });
   });
   it("retains inline navigation past a quoted reply to the next reply", () => {
     const root = mount();

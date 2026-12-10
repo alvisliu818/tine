@@ -7,8 +7,10 @@ import { resetStore } from "./document";
 import { loadSingle } from "./document/workingSet";
 import { pageByName } from "./document/model";
 import type { BlockDto } from "./types";
-import { isCommentId, marginColumnWidth, marginNext, marginPrev, MARGIN_COLUMN_MAX, MARGIN_COLUMN_MIN, pageHasComment, stackThreads, threadRootOf } from "./margin";
+import { isCommentId, marginColumnWidth, marginNext, marginPrev, outlineNext, outlinePrev, MARGIN_COLUMN_MAX, MARGIN_COLUMN_MIN, stackThreads, threadRootOf } from "./margin";
 import { commentsFirst, nextVisible, prevVisible } from "./document";
+import { createRoot } from "solid-js";
+import { createCommentIndex } from "./commentIndex";
 
 function block(id: string, raw: string, children: BlockDto[] = []): BlockDto {
   const properties = blockRegions(raw, "md").properties.filter((p) => p.primary).map((p): [string, string] => [p.key, p.value]);
@@ -17,6 +19,14 @@ function block(id: string, raw: string, children: BlockDto[] = []): BlockDto {
 
 function load(blocks: BlockDto[]): void {
   loadSingle({ name: "M", kind: "page", title: "M", pre_block: null, blocks });
+}
+
+function hasComment(roots: readonly string[]): boolean {
+  return createRoot(dispose => {
+    const found = createCommentIndex(() => roots).roots().length > 0;
+    dispose();
+    return found;
+  });
 }
 
 beforeAll(async () => {
@@ -88,10 +98,10 @@ describe("inline comments sit right under their block (MARGIN-POS, GH #110)", ()
 describe("which blocks belong in the margin", () => {
   it("finds comments anywhere on the page and nothing on a page without them", () => {
     load([block("p", "plain"), block("q", "parent", [block("r", "reply-less child")])]);
-    expect(pageHasComment(pageByName("M")!.roots, "md")).toBe(false);
+    expect(hasComment(pageByName("M")!.roots)).toBe(false);
     resetStore();
     load([block("p", "plain"), block("q", "parent text", [block("c", "a comment\ntine.quote:: parent")])]);
-    expect(pageHasComment(pageByName("M")!.roots, "md")).toBe(true);
+    expect(hasComment(pageByName("M")!.roots)).toBe(true);
     expect(isCommentId("c", "md")).toBe(true);
     expect(isCommentId("q", "md")).toBe(false);
   });
@@ -101,7 +111,7 @@ describe("which blocks belong in the margin", () => {
       block("top", "a root\ntine.quote:: something"),
       block("p", "parent text", [block("c", "comment\ntine.quote:: parent", [block("r", "reply", [block("rr", "deeper")])])]),
     ]);
-    expect(pageHasComment(["top"], "md")).toBe(false);
+    expect(hasComment(["top"])).toBe(false);
     expect(threadRootOf("rr", "md")).toBe("c");
     expect(threadRootOf("c", "md")).toBe("c");
     expect(threadRootOf("p", "md")).toBeNull();
@@ -135,5 +145,53 @@ describe("arrow keys with comments in the margin", () => {
     expect(marginNext("r1", null, t1)).toBe("kid");
     const t2 = { thread: { root: "c2", parent: "p" }, format: "md" as const };
     expect(marginNext("c2", null, t2)).toBe("kid");
+  });
+});
+
+describe("arrow keys through a dated thread drawn inline (secondary surfaces)", () => {
+  const date = "\ntine.date:: 2026-11-07T13:37Z";
+  const outline = (folded: boolean) => load([
+    block("p", "commented text", [
+      block("r", "First message\ntine.quote:: commented" + date, [
+        { ...block("ev", "Evidence", [block("nested", "nested body"), block("reply", "Hand-nested reply" + date, [block("rbody", "reply body")])]), collapsed: folded },
+        block("trail", "trailing body"),
+      ]),
+    ]),
+    block("after", "the next block"),
+  ]);
+
+  it("follows message order, not the stored tree", () => {
+    outline(false);
+    expect(outlineNext("nested", null)).toBe("trail");
+    expect(outlineNext("trail", null)).toBe("reply");
+    expect(outlinePrev("reply", null)).toBe("trail");
+    expect(outlineNext("reply", null)).toBe("rbody");
+    expect(outlineNext("rbody", null)).toBe("after");
+    expect(outlinePrev("r", null)).toBe("p");
+  });
+
+  it("a reply opened alone (sidebar scope) stays inside what the surface shows", () => {
+    outline(false);
+    const scope = { roots: ["reply"] };
+    expect(outlinePrev("reply", scope)).toBeNull();
+    expect(outlineNext("reply", scope)).toBe("rbody");
+    expect(outlinePrev("rbody", scope)).toBe("reply");
+    expect(outlineNext("rbody", scope)).toBeNull();
+  });
+
+  it("a page scope leaves the thread for the next body block", () => {
+    outline(false);
+    const scope = { roots: ["p", "after"] };
+    expect(outlineNext("nested", scope)).toBe("trail");
+    expect(outlineNext("rbody", scope)).toBe("after");
+  });
+
+  it("a folded body still leads on to the messages under it", () => {
+    outline(true);
+    expect(outlineNext("ev", null)).toBe("trail");
+    expect(outlineNext("trail", null)).toBe("reply");
+    expect(outlinePrev("reply", null)).toBe("trail");
+    expect(outlineNext("rbody", null)).toBe("after");
+    expect(outlineNext("rbody", { roots: ["p", "after"] })).toBe("after");
   });
 });

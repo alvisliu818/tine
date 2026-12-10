@@ -9,13 +9,25 @@ import { PageIcon } from "./PageIcon";
 import { Show } from "solid-js";
 
 /** Render an emoji-safe label; horizontal overflow on pointer hover exposes
- * fullTitle (or text). Recheck hovered width/content changes, clear on leave. */
-export function SidebarTitle(props: { text: string; fullTitle?: string; icon?: string; pageName?: string }): JSX.Element {
+ * fullTitle (or text). Recheck hovered width/content changes, clear on leave.
+ * `clipWithin` names a horizontal scroll port the label scrolls inside: the
+ * favorites tree sizes rows to `max-content` and pans instead of ellipsizing,
+ * so an overflowing name is clipped by the port, never by the label itself. */
+export function SidebarTitle(props: { text: string; fullTitle?: string; icon?: string; pageName?: string; clipWithin?: string }): JSX.Element {
   let label!: HTMLSpanElement;
   let hovered = false;
   let observer: ResizeObserver | undefined;
+  const cutByPort = () => {
+    if (!props.clipWithin) return false;
+    const port = label.closest(props.clipWithin);
+    if (!port) return false;
+    const box = label.getBoundingClientRect();
+    const bounds = port.getBoundingClientRect();
+    return box.left < bounds.left - 0.5 || box.right > bounds.right + 0.5;
+  };
   const refresh = () => {
-    label.title = hovered && label.scrollWidth > label.clientWidth ? props.fullTitle ?? props.text : "";
+    const cut = label.scrollWidth > label.clientWidth || cutByPort();
+    label.title = hovered && cut ? props.fullTitle ?? props.text : "";
   };
   const leave = () => {
     hovered = false;

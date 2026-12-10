@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Renames are the page host's (STEP3 §7): each runs through a host started
 /// for it under its own app data, as the app's graph binding runs one.
@@ -114,12 +113,7 @@ fn disk_tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn fixture(label: &str) -> (PathBuf, std::sync::Arc<Store>) {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-client-{label}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir(&format!("tine-client-{label}-"));
     fs::create_dir_all(root.join("pages")).unwrap();
     fs::create_dir_all(root.join("assets")).unwrap();
     let store = std::sync::Arc::new(Store::open(&root, Default::default()).unwrap().0);
@@ -180,7 +174,7 @@ fn source_scan_guard_clients_touch_no_path() {
 /// bundled templates. The Guide's text lives in exactly one place (the
 /// templates); no test restates it.
 fn guide_pages() -> impl Iterator<Item = (&'static str, &'static str)> {
-    tine_core::guide::GUIDE_TEMPLATES
+    tine_guide::GUIDE_TEMPLATES
         .iter()
         .map(|template| (template.title, template.markdown))
 }
@@ -206,11 +200,11 @@ fn expected_demo_tree() -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut tree = std::collections::BTreeMap::new();
     tree.insert(
         "logseq/config.edn".to_string(),
-        tine_core::guide::CONFIG_EDN.as_bytes().to_vec(),
+        tine_core::config::NEW_GRAPH_CONFIG_EDN.as_bytes().to_vec(),
     );
     tree.insert(
         "assets/quick-capture.png".to_string(),
-        tine_core::guide::QUICK_CAPTURE_PNG.to_vec(),
+        tine_guide::QUICK_CAPTURE_PNG.to_vec(),
     );
     for (title, markdown) in guide_pages() {
         tree.insert(
@@ -370,10 +364,10 @@ fn guide_copy_rewrites_inter_guide_links_and_keeps_existing_files() {
         let mut expected = copies.clone();
         expected.insert(
             "assets/quick-capture.png".to_string(),
-            tine_core::guide::QUICK_CAPTURE_PNG.to_vec(),
+            tine_guide::QUICK_CAPTURE_PNG.to_vec(),
         );
         if case == "page" {
-            let name = tine_core::guide::guide_copy_page_name("Features/Sheets");
+            let name = tine_guide::guide_copy_page_name("Features/Sheets");
             let file = format!(
                 "{}.md",
                 tine_core::model::encode_page_name(
@@ -400,7 +394,7 @@ fn guide_copy_rewrites_inter_guide_links_and_keeps_existing_files() {
         if case == "page" {
             assert!(actual
                 .skipped_pages
-                .contains(&tine_core::guide::guide_copy_page_name("Features/Sheets")));
+                .contains(&tine_guide::guide_copy_page_name("Features/Sheets")));
         }
         if case == "asset" || case == "asset_dir" {
             assert!(!actual
@@ -486,6 +480,82 @@ fn config_setters_match_legacy_values_and_bytes() {
 }
 
 #[test]
+fn config_setters_insert_qualified_keys_in_namespaced_roots() {
+    let _integration_guard = crate::integration_lock();
+    type Setter = fn(&Store) -> std::io::Result<()>;
+    type ReadsBack = fn(&tine_core::config::Config) -> bool;
+    let operations: [(Setter, &str, ReadsBack); 8] = [
+        (
+            |s| config::set_show_brackets(s, false),
+            ":ui/show-brackets? false",
+            |c| !c.show_brackets,
+        ),
+        (
+            |s| config::set_timetracking_enabled(s, false),
+            ":feature/enable-timetracking? false",
+            |c| !c.enable_timetracking,
+        ),
+        (
+            |s| config::set_enable_tooltip(s, false),
+            ":ui/enable-tooltip? false",
+            |c| !c.enable_tooltip,
+        ),
+        (
+            |s| config::set_doc_mode_enter_for_new_block(s, true),
+            ":shortcut/doc-mode-enter-for-new-block? true",
+            |c| c.doc_mode_enter_for_new_block,
+        ),
+        (
+            |s| config::set_logical_outdenting(s, true),
+            ":editor/logical-outdenting? true",
+            |c| c.logical_outdenting,
+        ),
+        (
+            |s| config::set_guide_announced(s, true),
+            ":tine/guide-announced? true",
+            |c| c.guide_announced,
+        ),
+        (
+            |s| config::set_journal_page_title_format(s, "yyyy-MM-dd"),
+            r#":journal/page-title-format "yyyy-MM-dd""#,
+            |c| c.journal_page_title_format.as_deref() == Some("yyyy-MM-dd"),
+        ),
+        (
+            |s| config::set_favorites(s, &["Starred".into()], Some("Favorites")),
+            ":_/favorites [\"Starred\"]\n\n :tine/favorites-page \"Favorites\"",
+            |c| c.favorites == ["Starred"] && c.favorites_page.as_deref() == Some("Favorites"),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for prefix in ["#:ui", "^:meta #:ui", "#^:meta #:ui"] {
+        for (setter, entry, reads_back) in operations {
+            let (root, store) = fixture("config-namespaced-insert");
+            fs::create_dir_all(root.join("logseq")).unwrap();
+            let path = root.join("logseq/config.edn");
+            let source = format!("{prefix}{{}}\n");
+            fs::write(&path, &source).unwrap();
+            store.refresh(tine_store::Depth::Stamps).unwrap();
+            if let Err(error) = setter(&store) {
+                assert_eq!(fs::read_to_string(&path).unwrap(), source);
+                failures.push(format!("{prefix} / {entry}: {error}"));
+                continue;
+            }
+            let saved = fs::read_to_string(&path).unwrap();
+            assert_eq!(saved, format!("{prefix}{{\n {entry}\n}}\n"));
+            assert!(tine_core::edn::parse_strict(&saved).is_some(), "{saved}");
+            let settings = store.config();
+            assert_eq!(settings.source(), Some(saved.as_str()));
+            assert!(reads_back(&settings), "{saved}");
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "settings refused:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
 fn custom_css_matches_legacy_present_absent_and_unreadable() {
     let _integration_guard = crate::integration_lock();
     for (index, (name, contents)) in [
@@ -525,19 +595,40 @@ fn config_retry_reapplies_edit_over_external_write() {
 }
 
 #[test]
-fn config_invalid_utf8_error_matches_legacy() {
+fn config_invalid_utf8_error_keeps_its_cause_in_the_typed_config_family() {
     let _integration_guard = crate::integration_lock();
     let (new_root, store) = fixture("config-invalid-utf8-new");
     fs::create_dir_all(new_root.join("logseq")).unwrap();
     fs::write(new_root.join("logseq/config.edn"), b"\xff").unwrap();
-    let new = config::set_start_of_week(&store, 1)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(new, "stream did not contain valid UTF-8");
+    let error = config::set_start_of_week(&store, 1).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        error.to_string(),
+        "config-unreadable: stream did not contain valid UTF-8"
+    );
     assert_eq!(
         fs::read(new_root.join("logseq/config.edn")).unwrap(),
         b"\xff"
     );
+}
+
+#[test]
+fn config_invalid_utf8_seen_at_open_has_the_same_cause_as_one_read_at_save() {
+    // The store's own config read (at open, or when the watcher delivers the
+    // file) and the settings save's read are two producers of one refusal:
+    // the text must not depend on which saw the file first.
+    let _integration_guard = crate::integration_lock();
+    let root = crate::test_support::fresh_dir("tine-client-config-invalid-utf8-open-");
+    fs::create_dir_all(root.join("logseq")).unwrap();
+    fs::write(root.join("logseq/config.edn"), b"\xff").unwrap();
+    let store = Store::open(&root, Default::default()).unwrap().0;
+    let error = config::set_start_of_week(&store, 1).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        error.to_string(),
+        "config-unreadable: stream did not contain valid UTF-8"
+    );
+    assert_eq!(fs::read(root.join("logseq/config.edn")).unwrap(), b"\xff");
 }
 
 #[test]
@@ -886,8 +977,7 @@ fn stream_cap_and_missing_trash_leave_no_asset() {
 #[test]
 fn asset_import_creates_missing_assets_directory() {
     let _integration_guard = crate::integration_lock();
-    let root = std::env::temp_dir().join(format!("tine-missing-assets-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-missing-assets-");
     fs::create_dir_all(root.join("pages")).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     assert_eq!(
@@ -1437,7 +1527,7 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
     let h = highlight("one");
     fs::write(
         a.join("assets").join(format!("{legacy}.edn")),
-        tine_core::pdf::write_highlights(&[h.clone()], ""),
+        include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/My Paper.edn"),
     )
     .unwrap();
     let page = tine_core::pdf::hls_page_document_for_format(
@@ -1454,7 +1544,7 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
     store.refresh(tine_store::Depth::Stamps).unwrap();
     pdf::open_pdf(&store, pdf_name, "My Paper").unwrap();
     assert!(!a.join("assets").join(format!("{key}.edn")).exists());
-    assert_eq!(fs::read(a.join("assets").join(format!("{legacy}.edn"))).unwrap(), b"{:highlights [{:id \"one\" :page 1 :position {:page 1 :bounding {:top 0 :left 0 :width 1 :height 1} :rects ()} :content {:text \"one\"} :properties {:color \"yellow\"}}] :extra {}}\n");
+    assert_eq!(fs::read(a.join("assets").join(format!("{legacy}.edn"))).unwrap(), include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/My Paper.edn").as_slice());
     pdf::write_highlights(
         &store,
         &host,
@@ -1621,7 +1711,14 @@ fn operation_result(result: &std::io::Result<()>, root: &std::path::Path) -> Str
             // the separators portably.
             let mut text = format!("{:?}: {}", error.kind(), error);
             if let Ok(canonical) = fs::canonicalize(root) {
-                text = text.replace(&canonical.to_string_lossy().to_string(), "<root>");
+                let canonical = canonical.to_string_lossy().to_string();
+                text = text.replace(&canonical, "<root>");
+                // A message that names a file for the user drops the `\\?\`
+                // prefix (graph_paths::normalize_graph_path); name that root too.
+                text = text.replace(
+                    &tine_core::graph_paths::normalize_graph_path(&canonical),
+                    "<root>",
+                );
             }
             let text = text.replace(&root.to_string_lossy().to_string(), "<root>");
             if cfg!(windows) {
@@ -1762,7 +1859,7 @@ fn page_rename_refusals_match_legacy_and_keep_disk() {
         let client = hosted(&store, |host| {
             pages::rename_page_expected(&store, host, "x", to, None)
         });
-        assert_eq!(format!("{:?}", operation_result(&client, &a)), match index { 0 => "\"AlreadyExists: target page identity already exists elsewhere in the graph\"", 1 => "\"PermissionDenied: cannot rename: <root>/pages/ref.org is a read-only .org file (does not round-trip)\"", _ => unreachable!() });
+        assert_eq!(format!("{:?}", operation_result(&client, &a)), match index { 0 => "\"AlreadyExists: cannot rename: pages/y.md now owns that name; start the rename again to review the merge choice\"", 1 => "\"PermissionDenied: cannot rename or merge: Tine cannot save pages/ref.org without changing its content; edit it in another Org editor or move the notes into a new page, then try again\"", _ => unreachable!() });
         assert_eq!(disk_tree(&a), before, "{label} client changed disk");
         assert_disk_tree(
             &a,
@@ -1845,7 +1942,7 @@ fn page_merge_delete_and_rescue_match_legacy_bytes() {
             .collect();
         let bound = std::time::Duration::from_secs(20);
         assert_eq!(
-            host.wait_published(session, &needs, bound),
+            host.wait_published(session, &needs, bound).0,
             tine_store::PageOperation::Applied
         );
     });
@@ -1974,11 +2071,12 @@ fn page_rename_keeps_an_external_referrer_change_and_a_failed_draft_changes_noth
     assert_eq!(disk_tree(&b), before, "a refused rename changed disk");
 }
 
-/// OG `:block/refs` excludes `{{query}}` arguments, so a page that mentions the
-/// renamed page only inside a query is not a referrer and keeps its bytes. v0.6.5
-/// did this only with a warm reference index; its full-scan fallback rewrote them.
+/// A query's page-name arguments follow a rename like links (D-20261031-CMQ,
+/// superseding the M2(4) exception this test pinned until batch 6): a page that
+/// mentions the renamed page only inside a query is rewritten too, although OG
+/// `:block/refs` excludes `{{query}}` arguments and so leaves it stale.
 #[test]
-fn page_rename_leaves_query_only_mentions_alone() {
+fn page_rename_rewrites_query_only_mentions() {
     let _integration_guard = crate::integration_lock();
     let (a, _) = fixture("rename-query-only");
     put(&a, "pages/x.md", "- body\n");
@@ -1995,7 +2093,7 @@ fn page_rename_leaves_query_only_mentions_alone() {
     .unwrap();
     assert_eq!(
         fs::read(a.join("pages/query.md")).unwrap(),
-        b"- {{query (and (task TODO) [[x]])}}\n"
+        b"- {{query (and (task TODO) [[y]])}}\n"
     );
     assert_eq!(
         fs::read(a.join("pages/ref.md")).unwrap(),

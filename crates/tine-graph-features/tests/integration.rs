@@ -1,11 +1,53 @@
 //! One integration executable; module names retain each source suite in test filters.
 
-// Store cost/fault probes are process-global. Every case takes this lock so
-// ordinary graph activity cannot contaminate a measurement in another suite.
+mod comment_surfaces;
+#[path = "../../test-support/temp_dir.rs"]
+mod test_support;
+
+use tine_store as store_crate;
+#[path = "../../tine-store/src/test_host_writer.rs"]
+mod test_host_writer;
+
+// Store cost probes are process-global: the cost counters and the process's
+// thread, file-descriptor and allocation totals. A case that reads them takes
+// `exclusive_integration_lock`, so no other case's graph activity runs beside
+// its measurement. Every other case takes the shared `integration_lock` and
+// runs in parallel with the rest (scripts/test-rust-integration-layout.mjs
+// checks that every case takes one). Fault plants are per thread
+// (`host_faults`), so they need no lock.
 // Child workers start a fresh executable and therefore have their own lock.
-fn integration_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+static INTEGRATION_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn integration_lock() -> std::sync::RwLockReadGuard<'static, ()> {
+    INTEGRATION_LOCK
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn exclusive_integration_lock() -> std::sync::RwLockWriteGuard<'static, ()> {
+    INTEGRATION_LOCK
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// `store`'s static site as `tine publish` writes it (`publish_static`, rendered
+/// from the private build graph): the folder it landed in and its page count.
+/// Each call writes a fresh folder outside the graph.
+fn published_site(store: &tine_store::Store) -> std::io::Result<(String, usize)> {
+    // Callers read the output after return. Keep that lifetime, with a fresh
+    // parent even when the OS reuses a test process's PID.
+    let parent = tempfile::Builder::new()
+        .prefix("tine-published-site-")
+        .tempdir()?
+        .keep();
+    let receipt = tine_graph_features::publish_query::publish_static(
+        store,
+        &parent,
+        "site",
+        store.config().all_pages_public,
+        true,
+    )?;
+    Ok((receipt.path, receipt.pages))
 }
 
 /// A running page host for `store`, the only writer of page files
@@ -47,6 +89,42 @@ mod c3w_keep_both_ids;
 
 #[path = "c3w_rename_refs.rs"]
 mod c3w_rename_refs;
+#[path = "cm_rename_bytes.rs"]
+mod cm_rename_bytes;
+#[path = "rename_report_identities.rs"]
+mod rename_report_identities;
+#[path = "rename_would_change.rs"]
+mod rename_would_change;
+
+#[path = "cm_merge_rules.rs"]
+mod cm_merge_rules;
+
+#[path = "cm_helper_native_crash.rs"]
+mod cm_helper_native_crash;
+#[path = "cm_helper_preview_cost.rs"]
+mod cm_helper_preview_cost;
+#[path = "cm_rename_helpers.rs"]
+mod cm_rename_helpers;
+
+#[path = "cm_merge_o6.rs"]
+mod cm_merge_o6;
+
+#[path = "cm_operation_cost.rs"]
+mod cm_operation_cost;
+
+#[path = "cm_conformance_names.rs"]
+mod cm_conformance_names;
+
+#[path = "cm_alias_merge.rs"]
+mod cm_alias_merge;
+
+#[path = "cm_favorites_rename.rs"]
+mod cm_favorites_rename;
+#[path = "cm_keys_publish.rs"]
+mod cm_keys_publish;
+
+#[path = "cm_conformance_published.rs"]
+mod cm_conformance_published;
 
 #[path = "c3w_rename_unreadable.rs"]
 mod c3w_rename_unreadable;
@@ -131,6 +209,8 @@ mod identity_switch_guide;
 
 #[path = "journal_migrations.rs"]
 mod journal_migrations;
+#[path = "journal_step_cost.rs"]
+mod journal_step_cost;
 
 #[path = "l8_03_duplicate_day_asset.rs"]
 mod l8_03_duplicate_day_asset;
@@ -156,8 +236,10 @@ mod og_c5_p2_bad_file;
 #[path = "og_c5_p2_merge_rename.rs"]
 mod og_c5_p2_merge_rename;
 
+mod merge_generated;
 #[path = "merge_keeps_aliases.rs"]
 mod merge_keeps_aliases;
+mod merge_text_trace;
 
 #[path = "og_dupal2_format.rs"]
 mod og_dupal2_format;
@@ -191,6 +273,12 @@ mod page_case_alias;
 
 #[path = "page_delete_missing.rs"]
 mod page_delete_missing;
+
+#[path = "page_delete_twin.rs"]
+mod page_delete_twin;
+
+#[path = "page_op_walks.rs"]
+mod page_op_walks;
 
 #[path = "page_rename_identity.rs"]
 mod page_rename_identity;
@@ -227,17 +315,20 @@ mod query_owner_context;
 #[path = "query_publication.rs"]
 mod query_publication;
 
+#[path = "publication_sources.rs"]
+mod publication_sources;
+
 #[path = "quick_share.rs"]
 mod quick_share;
+
+#[path = "share_cost.rs"]
+mod share_cost;
 
 #[path = "share_selector.rs"]
 mod share_selector;
 
 #[path = "rename_cost.rs"]
 mod rename_cost;
-
-#[path = "rename_cost_probe.rs"]
-mod rename_cost_probe;
 
 #[path = "rename_io.rs"]
 mod rename_io;

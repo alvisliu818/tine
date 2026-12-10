@@ -1,11 +1,12 @@
 import type { Backend } from "./backend";
 
-type JournalFileMethods = "listJournalConflicts" | "trashJournalFile" | "readJournalFile"
-  | "listJournalFilenameMigrations" | "applyJournalFilenameMigrations";
-
-/** The mock backend's journal-file surface: duplicate days, title-named files
- *  and their proposed date names (demoed via `?conflicts`). */
-export function mockJournalFiles(): Pick<Backend, JournalFileMethods> {
+/** The mock backend's journal-file host state: the conflict demo's inventory
+ *  of duplicate days (demoed via `?conflicts`, whose journal files are fixture
+ *  files). A file's text is the core's answer (`read_journal_file_json`).
+ *  Trashing a file is the store's: the mock refuses it until the core exposes
+ *  it (ADR 0081). Filename migration is absent (`MOCK_ABSENT_METHODS`), so
+ *  Settings offers none. */
+export function mockJournalFiles(): Pick<Backend, "listJournalConflicts"> {
   const demo = () => typeof location !== "undefined" && /[?&]conflicts\b/.test(location.search);
   return {
     async listJournalConflicts() {
@@ -22,21 +23,6 @@ export function mockJournalFiles(): Pick<Backend, JournalFileMethods> {
           ],
         },
       ];
-    },
-    async trashJournalFile(): Promise<void> {
-      // no-op in the browser mock
-    },
-    async readJournalFile(name: string): Promise<string> {
-      return name.startsWith("Friday")
-        ? "* something something\n*\n"
-        : "* Tried out the Org demo graph in Tine today\n* TODO follow up on the [[kitchen-sink]] feature tour\nSCHEDULED: <2026-06-27 Sat>\n* DONE loaded the graph and clicked around\n";
-    },
-    async listJournalFilenameMigrations() {
-      // Not the conflicted 26th: the backend never proposes a duplicate day.
-      return demo() ? [{ from: "Thursday, 25-06-2026.org", to: "2026_06_25.org" }] : [];
-    },
-    async applyJournalFilenameMigrations() {
-      return { migrated: 0, skipped: [] };
     },
   };
 }

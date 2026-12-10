@@ -10,7 +10,7 @@ atomic publication have the same payload as their final name.
 | Page Markdown | configured pages and journals directories, `.md` | `crates/tine-store/src/transaction.rs:403`, `:739`; `crates/tine-store/src/atomic_file.rs:34` |
 | Page Org | configured pages and journals directories, `.org` | `crates/tine-store/src/transaction.rs:403`, `:739`; `crates/tine-core/src/org.rs:210` |
 | Graph configuration EDN | `logseq/config.edn` | `crates/tine-store/src/store.rs:837`, `:844`; `crates/tine-graph-features/src/config.rs:35`, `:193` |
-| Graph link identity | `logseq/tine-graph-id`, one UUID + LF (37 ASCII bytes), created only on explicit Copy link | `crates/tine-store/src/link_identity.rs::ensure_link_identity`, through the existing guarded `Transaction::create` (ADR 0071; Martin 2026-10-04) |
+| Graph link identity | `logseq/tine-graph-id`, one UUID + LF (37 ASCII bytes), created by explicit Copy link or `tine page current` | `crates/tine-store/src/link_identity.rs::ensure_link_identity`, through the existing guarded `Transaction::create` (ADR 0071; Martin 2026-10-04, D-20261113-PG) |
 | Graph stylesheet | `logseq/custom.css` | `crates/tine-store/src/store.rs:878` (graph seed); `crates/tine-graph-features/src/custom_css.rs::ensure_custom_css` creates a missing file, only, through the guarded `Transaction::create` (GH #610, Settings > Edit custom.css); `crates/tine-graph-features/src/config.rs:51` reads it |
 | Graph assets | configured assets directory, original binary bytes | `crates/tine-graph-features/src/assets.rs:133`, `:137`, `:150`; `crates/tine-store/src/model.rs:4771` |
 | Asset sidecar EDN | assets `*.edn`, including PDF metadata | `crates/tine-graph-features/src/pdf.rs:299`, `:340` |
@@ -74,8 +74,7 @@ remains necessary. New formats require an ADR and Martin's approval under
 OG-RULES Rule 8; their writer sites are listed in `APPROVED_WRITER_SITES`.
 
 The experiment build's one-time config seed (`src-tauri/src/experiment_config_seed.rs`,
-temporary, `docs/app-identity.md`; absent from stable builds, which delete it at the
-cut) adds **no format**. It copies census files
+temporary, `docs/app-identity.md`) adds **no format**. It copies census files
 byte for byte (device settings, graph sessions, workspace registry, plugin packages, the
 webview's own store) from the released Tine's app-data dir into the experiment's. Its
 writer sites are approved in `APPROVED_WRITER_SITES`. The same document classifies each
@@ -87,7 +86,5 @@ Quick share's records (ADR 0076) cost no graph bytes. The share's in-graph
 trace is the `tine.share:: <login>/<gist_id>` property on its export definition
 (`tine.share:: pending/<record id>` while its upload is unconfirmed),
 an ordinary page edit through the guarded save (no new format: a block property
-in Page Markdown/Org). `prepare`'s private build graph is a scratch copy of the
-selected pages in a temporary directory under app cache, removed before
-`prepare` returns; it is not a persisted format, and its writer sites are
-approved as such.
+in Page Markdown/Org). `prepare`'s private build graph holds the selected pages
+in memory (`WholeGraph::subgraph`) and writes nothing.

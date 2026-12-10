@@ -41,7 +41,6 @@ function clickCode(
   const dispose = render(() => (
     <For each={pageByName(init.name)?.roots ?? []}>{(id) => <Block id={id} />}</For>
   ), root);
-  const content = root.querySelector(".block-content") as HTMLElement;
   const code = root.querySelectorAll("pre.code-block > code")[init.card ?? 0]!;
   const target = landOn(code);
   (document as unknown as { caretRangeFromPoint: () => Range }).caretRangeFromPoint = () => {
@@ -50,15 +49,16 @@ function clickCode(
     range.collapse(true);
     return range;
   };
-  content.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  code.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
   document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
   return { root, dispose };
 }
 
+// A real engine's hit test never lands in the gutter's hidden line copies (aria-hidden, invisible, no pointer events).
 function textNodeContaining(code: Element, needle: string): Text {
   const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if ((n.textContent ?? "").includes(needle)) return n as Text;
+    if ((n.textContent ?? "").includes(needle) && !n.parentElement?.closest("[aria-hidden]")) return n as Text;
   }
   throw new Error(`no text node contains ${needle}`);
 }

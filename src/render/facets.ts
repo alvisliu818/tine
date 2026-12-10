@@ -1,9 +1,9 @@
 // Single frontend source for a block's HEADER FACETS (marker / priority / heading
 // level / scheduled / deadline / properties), read off the ONE lsdoc parse — never
 // re-derived by a hand-rolled regex (that was `blockView`, which could disagree with
-// Rust `doc.rs` and lsdoc). Mirrors the Rust projection (crates/tine-core/src/doc.rs
-// header_facets + planning_dates), so the chip a block shows matches what the backend
-// computed for search/query/carry.
+// Rust `doc.rs` and lsdoc). Uses the same planning tokens as the native projection,
+// so the chip a block shows matches what the backend computes for
+// search/query/carry.
 //
 // PERFORMANCE (P1): the chip renders for every mounted block, incl. off-screen, so we
 // must NOT parse every block on load. The store SEEDS this cache from the backend
@@ -11,7 +11,7 @@
 // parses. A miss happens only for a raw the backend hasn't seen yet (the block being
 // edited); that one derives from a single wasm lsdoc parse. Robust to every mutation:
 // any raw → lookup → hit (backend-known) or one parse (novel).
-import { blockRegions, parseBlock } from "./parse";
+import { blockRegions, parseBlock, renderPlanningOf } from "./parse";
 import { propertyKeyNorm } from "./block";
 import { DONE_MARKERS } from "../markers";
 import type { Block, Format, Inline } from "./ast";
@@ -45,11 +45,11 @@ const EMPTY: Facets = {
 
 /** Parse a whole block body. `parseBlock` (→ wasm `parse_block_json`) ALREADY
  *  re-bullets like Rust `render::parse_block` (prepends `"- "`/`"* "` to
- *  `raw.trim_start()`), so lsdoc breaks the marker/priority/heading onto
+ *  OG's ECMAScript left trim), so lsdoc breaks the marker/priority/heading onto
  *  `blocks[0]` — we must NOT prepend a second bullet (that double-bullets, nesting
  *  the body as a list item). */
-export function parseBody(raw: string, format: Format): Block[] {
-  return parseBlock(raw, format === "org");
+export function parseBody(raw: string, format: Format, untitled = false): Block[] {
+  return parseBlock(raw, format === "org", untitled);
 }
 
 // Loaded nodes own backend seeds (seededFacets.ts); large pages keep all hits.
@@ -83,6 +83,13 @@ export function facetsFromDto(d: {
     tags: d.tags ?? [],
     properties: d.properties ?? [],
   };
+}
+
+/** The heading state a block's own `heading::` property declares (what the editor needs when the property is
+ * hidden from its text), in the shape `effectiveHeadingLevel` takes. */
+export function headingPropertyFacets(properties: readonly [string, string][]): Pick<Facets, "headingLevel" | "headingAuto"> {
+  const { level, auto } = headingPropertyState(properties);
+  return { headingLevel: level, headingAuto: auto };
 }
 
 function headingPropertyState(properties: readonly [string, string][]): {
@@ -156,7 +163,13 @@ function deriveFacets(raw: string, format: Format): Facets {
   }
   const headingProperty = headingPropertyState(properties);
   if (headingLevel == null) headingLevel = headingProperty.level;
-  const { scheduled, deadline } = planningDates(blocks, raw);
+  let scheduled: string | null = null;
+  let deadline: string | null = null;
+  for (const p of renderPlanningOf(blocks)) {
+    if (!p.top_level) continue;
+    if (p.kind === "Scheduled") scheduled ??= p.value;
+    else deadline ??= p.value;
+  }
   return {
     marker,
     done: marker != null && DONE_MARKERS.has(marker),
@@ -247,101 +260,38 @@ function tagsOf(blocks: readonly Block[]): string[] {
   return out;
 }
 
-const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder();
+const isBreak = (i: Inline | undefined) => i?.k === "break" || i?.k === "hardbreak";
 
-type PlanningSourceLine = { text: string; hasTrailingBody: boolean };
-
-/** Map an lsdoc span from the re-bulleted parser input (`"- " + raw.trimStart()`)
- *  back to the original raw bytes. Return the spanned source only when it starts
- *  its source line (optional horizontal whitespace may precede it); trailing text
- *  is ordinary body content. Deliberate OG divergence: a parser-recognized
- *  mid-text `Discuss SCHEDULED: <…>` remains content in Tine. */
-function standaloneSourceLine(
-  raw: string,
-  span: readonly [number, number] | undefined
-): PlanningSourceLine | null {
-  if (!span || span[0] < 2 || span[1] < span[0]) return null;
-  const trimmed = raw.trimStart();
-  const leading = raw.slice(0, raw.length - trimmed.length);
-  const leadBytes = UTF8_ENCODER.encode(leading).length;
-  const bytes = UTF8_ENCODER.encode(raw);
-  const start = span[0] - 2 + leadBytes;
-  const end = span[1] - 2 + leadBytes;
-  if (start < 0 || end < start || end > bytes.length) return null;
-
-  let lineStart = start;
-  while (lineStart > 0 && bytes[lineStart - 1] !== 0x0a) lineStart--;
-  let lineEnd = end;
-  while (lineEnd < bytes.length && bytes[lineEnd] !== 0x0a) lineEnd++;
-  const before = UTF8_DECODER.decode(bytes.slice(lineStart, start));
-  const after = UTF8_DECODER.decode(bytes.slice(end, lineEnd));
-  if (before.trim() !== "") return null;
-  return {
-    text: UTF8_DECODER.decode(bytes.slice(start, end)),
-    hasTrailingBody: after.trim() !== "",
-  };
-}
-
-function planningLineText(i: Inline, raw: string): PlanningSourceLine | null {
-  if (i.k !== "timestamp" || (i.ts !== "Scheduled" && i.ts !== "Deadline")) return null;
-  return standaloneSourceLine(raw, i.span);
-}
-
-function angleText(line: string): string | null {
-  const lt = line.indexOf("<");
-  const gt = lt < 0 ? -1 : line.indexOf(">", lt + 1);
-  return lt >= 0 && gt > lt ? line.slice(lt + 1, gt) : null;
-}
-
-/** Remove genuine line-leading planning timestamps from the body AST while
- *  preserving any following text in the SAME paragraph. lsdoc represents both
- *  same-line and next-line body text in the planning timestamp's inline flow, so
- *  filtering the whole AST block either leaks the timestamp or deletes body text. */
+/** Hide the bundle's planning tokens while retaining body text in the same inline flow. */
 export function stripPlanningLines(blocks: Block[], raw: string): Block[] {
-  // Normal blocks must retain the pre-fix one-filter hot path: scrolling a large
-  // page mounts thousands of bodies, and allocating a second AST array for every
-  // block measurably regresses that path. This is only a cheap candidate gate;
-  // lsdoc Timestamp + source-span boundaries still decide semantics below.
-  if (!raw.includes("SCHEDULED:") && !raw.includes("DEADLINE:")) return blocks;
+  const planning = renderPlanningOf(blocks);
+  // Preserve the existing body filter for blocks with uppercase keywords.
+  if (planning.length === 0 || (!raw.includes("SCHEDULED:") && !raw.includes("DEADLINE:"))) return blocks;
+  const byStart = new Map(planning.filter((p) => p.top_level).map((p) => [p.span_start, p]));
+  if (byStart.size === 0) return blocks;
   return blocks.map((b) => {
     if (b.kind !== "paragraph" && b.kind !== "bullet" && b.kind !== "heading") return b;
-    const planning = new Map<number, boolean>();
-    b.inline.forEach((i, index) => {
-      const line = planningLineText(i, raw);
-      if (line !== null) planning.set(index, line.hasTrailingBody);
-    });
-    if (planning.size === 0) return b;
-
-    const remove = new Set(planning.keys());
-    for (const [index, hasTrailingBody] of planning) {
-      if (hasTrailingBody) continue;
-      const next = b.inline[index + 1];
-      const prev = b.inline[index - 1];
-      if (next?.k === "break" || next?.k === "hardbreak") remove.add(index + 1);
-      else if (prev?.k === "break" || prev?.k === "hardbreak") remove.add(index - 1);
+    const remove = new Set<number>();
+    let previous: { index: number; lineStart: number } | undefined;
+    for (const [index, inline] of b.inline.entries()) {
+      if (inline.k !== "timestamp" || !inline.span) continue;
+      const line = byStart.get(inline.span[0]);
+      if (!line) continue;
+      remove.add(index);
+      // Blanks between timestamps on the same source line go with them.
+      if (previous?.lineStart === line.line_start) {
+        for (let k = previous.index + 1; k < index; k++) {
+          const between = b.inline[k];
+          if (between.k === "plain" && between.text.trim() === "") remove.add(k);
+        }
+      }
+      previous = { index, lineStart: line.line_start };
+      if (line.has_trailing_body) continue;
+      if (isBreak(b.inline[index + 1])) remove.add(index + 1);
+      else if (isBreak(b.inline[index - 1])) remove.add(index - 1);
     }
-    return { ...b, inline: b.inline.filter((_, index) => !remove.has(index)) };
+    return remove.size ? { ...b, inline: b.inline.filter((_, index) => !remove.has(index)) } : b;
   });
-}
-
-/** SCHEDULED/DEADLINE display text for date chrome. The Timestamp comes from lsdoc;
- *  its parser-provided byte span proves the token starts a source line, so mid-text
- *  and inline-code lookalikes remain ordinary body content. */
-function planningDates(blocks: Block[], raw: string): { scheduled: string | null; deadline: string | null } {
-  let scheduled: string | null = null;
-  let deadline: string | null = null;
-  for (const b of blocks) {
-    if (b.kind !== "paragraph" && b.kind !== "bullet" && b.kind !== "heading") continue;
-    for (const i of b.inline) {
-      const line = planningLineText(i, raw);
-      if (line === null || i.k !== "timestamp") continue;
-      const value = angleText(line.text);
-      if (i.ts === "Scheduled" && scheduled === null) scheduled = value;
-      if (i.ts === "Deadline" && deadline === null) deadline = value;
-    }
-  }
-  return { scheduled, deadline };
 }
 
 export { EMPTY as EMPTY_FACETS };

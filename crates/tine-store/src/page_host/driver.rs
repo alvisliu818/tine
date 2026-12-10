@@ -7,14 +7,15 @@
 //! path locks its next step needs (`Host::lacks_locks`) and returns before
 //! any side effect; the driver drops the state mutex, takes those path locks,
 //! retakes the state mutex and polls again. That poll recomputes the next
-//! legal step from the current state, so an admission, reservation or
+//! legal step from the current state, so an admission or
 //! observation that arrived meanwhile is honoured; a step needing other locks
 //! releases everything and replans.
 //!
 //! The state is private to this file (host-only-writer §3.2): every other
 //! thread reaches it through a request on the driver's inbox, run on the
 //! driver thread between its steps. A caller's only wait is for its answer,
-//! bounded by its deadline even while the driver sits in a disk call. A
+//! bounded by its deadline (plus the mid-ask grace) even while the driver sits
+//! in a disk call. A
 //! request that needs the store writer has the driver take it first (lock
 //! order); one whose path lock another thread holds is parked and retried
 //! (A4), so a caller never waits holding a lock the driver may need.
@@ -26,7 +27,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Condvar, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tine_core::clock::Instant;
 
 /// Where a driver step's results go, called on the driver thread after it
 /// has released the state mutex and every path lock: host events in host
@@ -55,7 +57,7 @@ pub(super) enum Owner {
     Consumer,
 }
 
-/// A watcher read or a released reservation the driver must observe (§5, §7).
+/// A watcher read the driver must observe (§5, §7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Observation {
     pub failures: u32,
@@ -224,9 +226,9 @@ impl<F: HostIo, C: Clock> State<F, C> {
         self.progress.poll()
     }
 
-    /// A busy page is observed after its job, worker step or reservation
+    /// A busy page is observed after its job or worker step
     /// ends; until then its observation is blocked and contributes no
-    /// deadline (the job's progress or the release wakes the driver).
+    /// deadline (the job's progress wakes the driver).
     fn observable(&self, key: &str) -> bool {
         let host = &self.progress.host;
         let retried = |(_, retry): &(u32, Instant)| *retry <= Instant::now();
@@ -341,7 +343,7 @@ pub(super) struct Shared<F: HostIo, C: Clock> {
     stop: AtomicBool,
     /// The driver thread returned or unwound: nothing will answer a caller.
     ended: AtomicBool,
-    /// Pauses a retained writer's flush before its first check (tests, N1).
+    /// Pauses a host operation's flush before its first check (tests, N1).
     #[cfg(test)]
     pub flush_pause: Mutex<Option<crate::store::TestPause>>,
     /// Commands deferred on the store writer after the driver's last pass
@@ -451,7 +453,7 @@ impl<F: HostIo + 'static, C: Clock + 'static> Shared<F, C> {
     }
 
     /// Run `action` on the driver under the state mutex and wake it: the
-    /// wake source for admission, reservations and switches.
+    /// wake source for admission and switches.
     pub fn call<R: Send + 'static>(
         &self,
         action: impl FnOnce(&mut State<F, C>) -> R + Send + 'static,
@@ -1142,7 +1144,7 @@ fn deliver<F: HostIo, C: Clock>(
             }
         }
         for (publication, indexing) in &results {
-            if matches!(indexing, Indexing::Indexed) {
+            if matches!(indexing, Indexing::Indexed(_)) {
                 if let Some((version, _)) = &publication.own {
                     state
                         .progress
@@ -1159,11 +1161,11 @@ fn deliver<F: HostIo, C: Clock>(
 }
 
 /// Wall-clock milliseconds since the driver started.
-pub(super) struct SystemClock(std::time::Instant);
+pub(super) struct SystemClock(tine_core::clock::Instant);
 
 impl SystemClock {
     pub fn new() -> Self {
-        Self(std::time::Instant::now())
+        Self(tine_core::clock::Instant::now())
     }
 }
 

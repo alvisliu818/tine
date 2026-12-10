@@ -136,7 +136,7 @@ fn cancelling_discard_waits_for_a_locked_rename_source() {
     assert_eq!(closed.s.gates, x.s.gates);
     assert_eq!(closed.s.pages, x.s.pages);
     x = step(&x, Action::WDiscard(2)).unwrap();
-    assert_eq!(partner(&x.s, 2), Some(0));
+    assert_eq!(partner(&x, 2), Some(0));
     assert!(locked(&x, 0));
     assert!(step(&x, Action::DeliverUp(true)).is_none());
     assert!(step(&x, Action::DeliverUp(false)).is_none());
@@ -429,7 +429,7 @@ fn discard_after_destination_publication_keeps_the_source_deletion_and_order() {
     ] {
         x = step(&x, action).expect("model witness prefix is enabled");
     }
-    assert_eq!(partner(&x.s, 2), None);
+    assert_eq!(partner(&x, 2), None);
     let queued = step(&x, Action::WDiscard(2)).unwrap();
     let discarded = step(&queued, Action::DeliverUp(true)).unwrap();
     assert_eq!(discarded.s.pages[0], x.s.pages[0]);
@@ -493,8 +493,8 @@ fn cancelling_a_rename_keeps_an_absent_source_protected_with_or_without_its_draf
 
 #[test]
 fn cancelling_after_faulty_early_source_publication_respects_its_saved_promise() {
-    // MDF permits publishing the source before the destination. Cancel after
-    // that fault: restoring an already clean source must keep it clean, and an
+    // MDF permits starting the source save before the destination. Cancel
+    // after a faulty publication: restoring a clean source keeps it clean, and an
     // external replacement ends its saved promise even if ABSENT returns.
     for replaced in [false, true] {
         let mut x = init(config("base", "MDF"));
@@ -516,7 +516,15 @@ fn cancelling_after_faulty_early_source_publication_respects_its_saved_promise()
             Action::Rename,
             Action::DirSync(true),
         ] {
-            x = step(&x, action).expect("model witness prefix is enabled");
+            // Fault the independent receiver pre-check to reach the early
+            // publication whose saved promise this witness exercises.
+            if matches!(action, Action::Check) {
+                x.config.mutant = "MSkipPrecheck".into();
+                x = step(&x, action).expect("guard fault permits early publication");
+                x.config.mutant = "MDF".into();
+            } else {
+                x = step(&x, action).expect("model witness prefix is enabled");
+            }
         }
         assert!(!rename_resolves(&x));
         if replaced {
@@ -640,7 +648,7 @@ fn cancelling_one_of_two_disjoint_renames_keeps_the_other_order() {
     let cancelled = step(&queued, Action::DeliverUp(true)).unwrap();
     assert_eq!(cancelled.g.obl, other);
     assert_eq!(cancelled.s.gates.len(), 1);
-    assert_eq!(cancelled.s.gates[0].dst, 3);
+    assert_eq!(cancelled.s.gates[0].moves, BTreeSet::from([(3, 1)]));
     assert!(step(&cancelled, Action::FlushDel(1)).is_none());
     assert!(checked(&cancelled));
 }
@@ -674,6 +682,9 @@ pub(super) fn eval(e: &Value, x: &State) -> Value {
                 "guarantee" => json!(guarantee(x)),
                 "orderHolds" => json!(order_holds(x)),
                 "renameResolves" => json!(rename_resolves(x)),
+                "draftOwner" => json!(x.s.owners.len() <= 1),
+                "retainedRecords" => json!(retained_records(&x.s)),
+                "disjointPairs" => json!(disjoint_pairs(&x.s)),
                 "canSwitch" => json!(can_switch(x)),
                 "ABSENT" => json!(ABSENT),
                 "NONE" => json!(NONE),
@@ -702,6 +713,9 @@ pub(super) fn eval(e: &Value, x: &State) -> Value {
         ),
         "bin" => {
             let a = eval(&e[2], x);
+            if e[1] == "and" && a == false || e[1] == "or" && a == true {
+                return a;
+            }
             let b = eval(&e[3], x);
             match e[1].as_str().unwrap() {
                 "and" => json!(a.as_bool().unwrap() && b.as_bool().unwrap()),
@@ -721,6 +735,10 @@ pub(super) fn eval(e: &Value, x: &State) -> Value {
         "call" => {
             let f = &e[1];
             let args = e[2].as_array().unwrap();
+            if f[0] == "id" && f[1] == "touches" {
+                let keys = serde_json::from_value(eval(&args[1], x)).unwrap();
+                return json!(order::touches(x, &keys));
+            }
             if f[0] == "id" && (f[1] == "Set" || f[1] == "Map" || f[1] == "List") {
                 let mut values: Vec<_> = args.iter().map(|e| eval(e, x)).collect();
                 if f[1] == "Set" {
@@ -757,8 +775,14 @@ pub(super) fn eval(e: &Value, x: &State) -> Value {
                         .map(|v| json!([v, eval(&substitute(&lambda[3], name, v), x)]))
                         .collect::<Vec<_>>());
                 }
-                if method == "get" {
+                if method == "get" || method == "nth" {
                     return eval(&f[1], x)[eval(&args[0], x).as_u64().unwrap() as usize].clone();
+                }
+                if method == "head" {
+                    return eval(&f[1], x)[0].clone();
+                }
+                if method == "length" {
+                    return json!(eval(&f[1], x).as_array().unwrap().len());
                 }
                 if method == "contains" && f[1][1] == "RACES" {
                     return json!(match eval(&args[0], x).as_str().unwrap() {
@@ -784,6 +808,7 @@ pub(super) fn eval(e: &Value, x: &State) -> Value {
                 "draftEntry" => json!(draft_entry(&serde_json::from_value(a).unwrap())),
                 "opClean" => json!(op_clean(&x.s, eval(&args[1], x).as_u64().unwrap() as usize)),
                 "opCur" => json!(op_cur(&x.s, eval(&args[1], x).as_u64().unwrap() as usize)),
+                "gated" => json!(gated(x, eval(&args[1], x).as_u64().unwrap() as usize)),
                 function => panic!("unsupported function {function}"),
             }
         }
@@ -822,7 +847,7 @@ pub(super) fn action(name: &str, args: &[Value]) -> Action {
                 })
                 .collect(),
         ),
-        "opApply" => {
+        "opApply" | "opApplyMoves" => {
             let map = |i: usize| -> std::collections::BTreeMap<usize, Text> {
                 args[i]
                     .as_array()
@@ -836,7 +861,18 @@ pub(super) fn action(name: &str, args: &[Value]) -> Action {
                     })
                     .collect()
             };
-            Action::OpApply(map(0), map(1), v(2), v(3))
+            if name == "opApplyMoves" {
+                Action::OpApplyMoves(
+                    map(0),
+                    map(1),
+                    serde_json::from_value::<Vec<(usize, usize)>>(args[2].clone())
+                        .unwrap()
+                        .into_iter()
+                        .collect(),
+                )
+            } else {
+                Action::OpApply(map(0), map(1), v(2), v(3))
+            }
         }
         // The trace driver's encoding: which pages change (bits), their new
         // texts, the bytes each page holds (the plan), then (dst, src).
@@ -882,6 +918,13 @@ pub(super) fn action(name: &str, args: &[Value]) -> Action {
         "windowCrash" => Action::WindowCrash,
         "power" => Action::Power(b(0), b(1)),
         "launch" => Action::Launch,
+        "launchWithClaim" => Action::LaunchWithClaim(b(0)),
+        "pairRewrite" => Action::PairRewrite(p(), b(1)),
+        "restoreSource" => Action::RestoreSource(p()),
+        "otherOwner" => Action::OtherOwner(b(0)),
+        "draftStore" => Action::DraftStore(b(0)),
+        "unreadableDecision" => Action::UnreadableDecision(p()),
+        "pairedDraftFailure" => Action::PairedDraftFailure(p()),
         _ => panic!("unknown action {name}"),
     }
 }
@@ -992,29 +1035,40 @@ fn scenario_outcomes_equal_quint_in_all_profiles_and_mutants() {
     assert_eq!(fixture["model_sha256"], MODEL_SHA);
     assert_eq!(
         fixture["scenario_sha256"],
-        "9200a28404f60177fa3dadda6e3b932f8a866c6bb7a2110854fcd7e181abe6b5"
+        "bf9605a64f6a0f1ea7b9d2984191a7865ba0997df25f6990ceaf1324ee8c4960"
     );
     let scenarios = fixture["scenarios"].as_object().unwrap();
-    assert_eq!(scenarios.len(), 194);
-    assert_eq!(fixture["oracles"].as_array().unwrap().len(), 42);
+    assert_eq!(scenarios.len(), 221);
+    assert_eq!(fixture["oracles"].as_array().unwrap().len(), 61);
     let mut comparisons = 0;
+    let mut differences = Vec::new();
     for oracle in fixture["oracles"].as_array().unwrap() {
         let profile = oracle["profile"].as_str().unwrap();
         let mutant = oracle["mutant"].as_str().unwrap();
-        for (name, ops) in scenarios {
-            let mut x = init(config(profile, mutant));
+        for (name, expected) in oracle["outcomes"].as_object().unwrap() {
+            let ops = &scenarios[name];
+            let mut cfg = config(profile, mutant);
+            cfg.pages = fixture["scenario_pages"][name].as_u64().unwrap_or(3) as usize;
+            let mut x = init(cfg);
             let result = program(ops.as_array().unwrap(), &mut x);
             let status = result.err().unwrap_or("pass");
-            assert_eq!(
-                status,
-                oracle["outcomes"][name].as_str().unwrap(),
-                "{profile}/{mutant}/{name}: bad={:?}",
-                x.g.bad
-            );
+            let expected = expected.as_str().unwrap();
+            if status != expected {
+                differences.push(format!(
+                    "{profile}/{mutant}/{name}: Rust {status}, Quint {expected}, bad={:?}",
+                    x.g.bad
+                ));
+            }
             comparisons += 1;
         }
     }
-    assert_eq!(comparisons, 8148);
+    assert_eq!(comparisons, 12731);
+    assert!(
+        differences.is_empty(),
+        "{} differences\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
 }
 
 #[test]
@@ -1027,13 +1081,11 @@ fn every_declared_mutant_is_caught() {
         if mutant == "none" {
             continue;
         }
-        let mut x = init(config(oracle["profile"].as_str().unwrap(), mutant));
-        let result = program(
-            fixture["scenarios"][format!("m{mutant}")]
-                .as_array()
-                .unwrap(),
-            &mut x,
-        );
+        let name = format!("m{mutant}");
+        let mut cfg = config(oracle["profile"].as_str().unwrap(), mutant);
+        cfg.pages = fixture["scenario_pages"][&name].as_u64().unwrap_or(3) as usize;
+        let mut x = init(cfg);
+        let result = program(fixture["scenarios"][&name].as_array().unwrap(), &mut x);
         assert_eq!(result, Err("assertion"), "{mutant}");
         // MDE's own scenario checks risk before the later power-loss suffix.
         // Run that suffix to demonstrate the actual A violation as well.
@@ -1043,7 +1095,25 @@ fn every_declared_mutant_is_caught() {
             }
             x = power(&x, false, true).unwrap();
         }
-        if mutant != "MRN5" && mutant != "MRH" {
+        if !matches!(
+            mutant,
+            "MRN5"
+                | "MRH"
+                | "MForgetChoice"
+                | "MForgetGates"
+                | "MNoResave"
+                | "MDropRetained"
+                | "MRejectRetainedSwitch"
+                | "MForgetTouches"
+                | "MKeepSettled"
+                | "MOverlapMoves"
+                | "MSharedChoice"
+                | "MDropSibling"
+                | "MDropShared"
+                | "MRewriteOnFailure"
+                | "MDropPreimage"
+                | "MUseLaunchBytes"
+        ) {
             assert!(!checked(&x), "{mutant} failed only a scenario predicate");
         }
         eprintln!(
@@ -1060,7 +1130,7 @@ fn every_declared_mutant_is_caught() {
         );
         count += 1;
     }
-    assert_eq!(count, 38);
+    assert_eq!(count, 57);
 }
 
 fn replay_traces(fixture: &Value) -> (usize, usize) {

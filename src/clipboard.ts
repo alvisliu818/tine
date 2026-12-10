@@ -90,13 +90,6 @@ export function normalizeClipboardText(text: string): string {
   return lf.endsWith("\n") ? lf.slice(0, -1) : lf;
 }
 
-// Concise stage-B read API named by the CB1 contract. Keep the descriptive
-// names above for call-site readability and backwards-compatible focused tests.
-export const peekClipboardSlot = peekClipboardPayload;
-export const consumeCutGrant = consumeClipboardCutGrant;
-export const clearClipboardSlot = clearClipboardPayload;
-export const normalize = normalizeClipboardText;
-
 const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -106,7 +99,14 @@ export function outlineToHtml(md: string): string {
   for (const raw of md.split("\n")) {
     const m = /^(\t*)- ?(.*)$/.exec(raw);
     if (m) items.push({ depth: m[1].length, html: esc(m[2]) });
-    else if (items.length && raw.trim()) items[items.length - 1].html += "<br>" + esc(raw.replace(/^[\t ]+/, ""));
+    else if (items.length && raw.trim()) {
+      // A receiver collapses ordinary spaces, and these may be code.
+      // The serializer's own indentation is the block's tabs plus two spaces.
+      const item = items[items.length - 1];
+      const body = raw.slice(/^\t*/.exec(raw)![0].length).replace(/^ {1,2}/, "");
+      const indent = /^[\t ]*/.exec(body)![0];
+      item.html += "<br>" + indent.replace(/\t/g, "    ").replace(/ /g, "&nbsp;") + esc(body.slice(indent.length));
+    }
   }
   if (!items.length) return "";
   let out = "";

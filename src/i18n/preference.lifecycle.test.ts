@@ -37,7 +37,12 @@ const { setUiLanguage, startUiLanguage, uiLanguagePreference } = await import(".
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 const until = (check: () => boolean) => vi.waitFor(() => { if (!check()) throw new Error("not yet"); }, { timeout: 4000, interval: 5 });
 // Each startUiLanguage() call subscribes once (one per webview in the app); use the latest.
-const broadcast = (payload: string) => listeners.at(-1)!({ payload });
+const broadcast = (payload: string) => {
+  // A broadcast follows a persisted write in the other window. Outstanding
+  // reads retain their captured promises; new reads see the new stored choice.
+  vi.spyOn(backend(), "getAppString").mockResolvedValue(payload);
+  listeners.at(-1)!({ payload });
+};
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -47,6 +52,20 @@ const deferred = <T,>() => {
 /** Run startup past its 500 ms read bound (the read itself stays pending). */
 async function pastTheReadBound(started: Promise<void>) {
   await started;
+}
+/** Hold startup's 500 ms read bound until the test fires it. `armed` once
+ * startup has subscribed, begun its operation and waits on its read: the
+ * moment a broadcast can supersede that read. */
+function holdReadBound() {
+  const real = globalThis.setTimeout;
+  const bound = { armed: false, fire: () => {} };
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== 500) return real(handler, ms, ...rest);
+    bound.armed = true;
+    bound.fire = handler;
+    return 0;
+  }) as typeof setTimeout);
+  return bound;
 }
 async function releaseAll(tag: string) {
   await until(() => held.some((entry) => entry.tag === tag));
@@ -128,6 +147,7 @@ describe("the UI language lifecycle", () => {
 
   it("an older catalog failure after a newer success does not fall back to English (F2)", async () => {
     broadcast("zh-CN");
+    await until(() => held.length === 1);
     broadcast("zh-CN");
     await until(() => held.length === 2);
     const [older, newer] = held.splice(0);
@@ -144,9 +164,15 @@ describe("the UI language lifecycle", () => {
   it("startup waits for a broadcast that superseded its read (CODE-2 A)", async () => {
     const read = deferred<string>();
     vi.spyOn(backend(), "getAppString").mockReturnValue(read.promise);
+    // Broadcast once startup has subscribed and begun, while its read is
+    // pending and before its read bound fires. A 20 ms flush raced both on a
+    // loaded host: the broadcast reached an earlier window's subscription
+    // before this startup began, and startup then settled on its own read
+    // (flakes-1110).
+    const bound = holdReadBound();
     let settled = false;
     const started = startUiLanguage().then(() => { settled = true; });
-    await flush();
+    await until(() => bound.armed);
     broadcast("zh-CN");
     await until(() => held.some((entry) => entry.tag === "zh-CN"));
     read.resolve("");

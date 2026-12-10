@@ -1,4 +1,5 @@
 import { focusOnMount } from "../focusOnMount";
+import { ownSelectionSurface } from "../document";
 import { dropSelection, setDragSelectionSuppressed } from "../dragSelectionGuard";
 import { t, msg } from "../i18n";
 import { sheetSourceRows } from "../sheet/sheetRows";
@@ -7,9 +8,9 @@ import { displayLimitThrough, sheetCellMenu } from "../sheet/interactions";
 import { cellIsSelected } from "../sheet/selection";
 import { clearOnBindingInvalidated } from "../binding";
 import { resultWriteTarget } from "./queryResultIdentity";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, mapArray, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
 import { observeNear, unobserveNear } from "../lazyObserve";
-import { blockPageReadOnly, formatForBlock, formatForPage, readPageProperty, readPageProperties, node as docNode } from "../document";
+import { blockPageReadOnly, formatForBlock, readPageProperty, readPageProperties, sourceFormatForPage, node as docNode } from "../document";
 import { facetsOf } from "../render/facets";
 import { InlineText } from "../render/inline";
 import { BlockRenderBoundary } from "./BlockRenderBoundary";
@@ -32,8 +33,6 @@ import {
   type CellSel,
 } from "../sheet/selection";
 import {
-  boardGroupByOptions,
-  fieldIdsForBlocks,
   cycleField,
   fieldLabel,
   groupKeysForBlock,
@@ -45,8 +44,8 @@ import {
 import { parseFields, sheetConfig, type FieldSpec } from "../sheet/config";
 import { formulasOf, mergeFormulas } from "../sheet/formulaFields";
 import { formulaReferenceName, boardCardChips, boardGroupField, boardRowTitle, buildBoardColumns, type BoardColumn as BoardColumnOf } from "../sheet/boardColumns";
-import { fieldIdsForRecords, recordFacets, rowRaw } from "../sheet/tableFields";
-import { createFormulaFilterMemo, formulaRowKey, liveFormulaRowNode, type FormulaEvalRow } from "../sheet/formulaEval";
+import { createRecordFieldsMemo, sameItems, recordFacets, rowRaw } from "../sheet/tableFields";
+import { createFormulaFilterMemo, formulaRowKey, liveFormulaClock, liveFormulaRowNode, type FormulaEvalRow } from "../sheet/formulaEval";
 import { setBoardGroupBy } from "../sheet/mutations";
 import { graphEpoch } from "../graphSession";
 import { openDatePicker, openSheetContextMenu, workflow } from "../ui";
@@ -58,7 +57,6 @@ import { isBareTagName } from "../tags";
 import { hydrateVisibleQueryPages, SHEET_RENDER_PAGE } from "../sheet/queryHydration";
 import { registerTransientLayer } from "../transientLayers";
 
-import { appNow } from "../journal";
 import { elementFromPointIn, windowOf } from "../windowRealm";
 interface RowRecord extends FormulaEvalRow {}
 
@@ -91,12 +89,16 @@ export function SheetBoard(props: {
   hostProperties?: readonly [string, string][];
 }): JSX.Element {
   const surfaceId = useContext(SurfaceContext);
+  ownSelectionSurface(cellSurfaceKey(props.ownerId, surfaceId), undefined, surfaceId);
   const groupBy = createMemo<FieldId>(() => boardGroupField(props.groupBy));
   /** A query's explicit "No grouping" (the engine's `Cleared`, `group_by === ""`):
    *  one column holding every result. An ordinary board has no such state. */
   const ungrouped = () => props.rowSource === "query" && props.groupBy === "";
+  const childRows = createMemo(() => (docNode(props.ownerId)?.children ?? [])
+    .map(id => ({ id, page: docNode(props.ownerId)?.page ?? "" })));
+  const childFields = createRecordFieldsMemo(childRows, () => false);
   const groupByOptions = createMemo<FieldId[]>(() => {
-    const options = boardGroupByOptions(props.ownerId);
+    const options: FieldId[] = ["state", "priority", "tags", ...childFields().filter(field => field.startsWith("prop:"))];
     const current = groupBy();
     return options.includes(current) ? options : [...options, current];
   });
@@ -169,14 +171,21 @@ export function SheetBoard(props: {
     setPendingEjection(null);
   });
 
+  const observedFields = createRecordFieldsMemo(rows, () => props.rowSource === "query");
+  const clock = liveFormulaClock();
+  const groupedRows = mapArray(rows, row => ({ row, keys: createMemo(() => groupKeysForBlock(row, groupBy(), {
+    formulas: formulas(), now: clock,
+  }), undefined, { equals: sameItems }) }));
   const baseColumns = createMemo<BoardColumn[]>(() => {
     if (ungrouped()) return [{ key: null, label: t("sheet-sheet-board-all-results"), rows: rows() }];
-    const now = appNow();
     return buildBoardColumns(rows(), groupBy(), schemaFields(), {
       formulas: formulas(),
-      now,
       workflow: workflow(),
       onRow: __sheetBoardTestHooks.onGroupingRowWalk,
+      rowKeys: (() => {
+        const keys = new Map(groupedRows().map(item => [item.row, item.keys()]));
+        return row => keys.get(row)!;
+      })(),
     });
   });
   const columns = createMemo<BoardColumn[]>(() => {
@@ -220,7 +229,7 @@ export function SheetBoard(props: {
     return pointIndex().first.get(rowId) ?? null;
   };
   createEffect(() => {
-    const sel = cellSel();
+    const sel = cellSel(props.ownerId);
     if (!sel || sel.gridId !== props.ownerId || sel.surfaceId !== surfaceId) return;
     if (sel.kind === "cell" && sel.rowId) {
       const point = pointForRowId(sel.rowId, sel.columnId);
@@ -259,7 +268,7 @@ export function SheetBoard(props: {
     if (limit !== null) setRenderLimit(limit);
   };
   createEffect(() => {
-    const sel = cellSel();
+    const sel = cellSel(props.ownerId);
     if (!sel || sel.gridId !== props.ownerId || sel.surfaceId !== surfaceId) return;
     if (sel.kind === "cell" && sel.rowId) {
       const row = pointIndex().rowOrder.get(sel.rowId);
@@ -283,7 +292,7 @@ export function SheetBoard(props: {
   });
   const maxRows = createMemo(() => Math.max(1, ...displayedColumns().map((c) => c.rows.length)));
   const formulaHintFields = createMemo(() => {
-    const observed = observedFieldsForRows(rows(), props.rowSource === "query");
+    const observed = observedFields();
     const out: string[] = [];
     const seen = new Set<string>();
     for (const field of [...schemaFields().map((s) => s.field), ...observed, groupBy()]) {
@@ -563,11 +572,6 @@ export function SheetBoard(props: {
   );
 }
 
-function observedFieldsForRows(rows: readonly RowRecord[], includePage: boolean): FieldId[] {
-  const loadedIds = rows.filter((r) => liveFormulaRowNode(r, "mount")).map((r) => r.id);
-  if (loadedIds.length === rows.length) return fieldIdsForBlocks(loadedIds, { includePage });
-  return fieldIdsForRecords(rows, includePage);
-}
 
 
 
@@ -622,7 +626,7 @@ function BoardCard(props: {
     col: props.colIndex,
   });
   const editing = () => editingId() === props.row.id && editingOwner() === cellOwner(cell());
-  const fmt = () => (liveFormulaRowNode(props.row) ? formatForBlock(props.row.id) : formatForPage(props.row.page));
+  const sourceFormat = createMemo(() => sourceFormatForPage(props.row.page, props.row.kind, props.row.path, props.row.format) ?? null);
   const [near, setNear] = createSignal(renderedBoardCards.has(props.row.id));
   const observeCard = (el: Element) => {
     if (near()) {
@@ -878,11 +882,11 @@ function BoardCard(props: {
           <BlockRenderBoundary raw={rowRaw(props.row)}>
           <Show
             when={near()}
-            fallback={<div class="sheet-board-card-title sheet-cell-defer">{boardRowTitle(props.row)}</div>}
+            fallback={<div class="sheet-board-card-title sheet-cell-defer">{boardRowTitle(props.row, sourceFormat())}</div>}
           >
             <div class="sheet-board-card-title">
               <Show when={props.query}><QueryResultTask row={props.row} /></Show>
-              <InlineText text={boardRowTitle(props.row)} format={fmt()} />
+              <InlineText text={boardRowTitle(props.row, sourceFormat())} format={sourceFormat()} />
             </div>
             <CardChips row={props.row} groupBy={props.groupBy} onFieldClick={onChipClick} />
           </Show>

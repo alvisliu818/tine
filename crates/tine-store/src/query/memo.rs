@@ -11,9 +11,12 @@
 //! - the day rolled over, or the query configuration changed.
 //!
 //! Per-page evaluation is page-local (refs, tags, properties, task attributes,
-//! the page's own name and preamble), so these cover every input. Page
+//! the page's own name and preamble), so these cover every input. Page file
 //! additions/removals and alias changes never reach here: the snapshot drops
-//! all memos for them (`ReadSnapshot::carry_memos_from`).
+//! all memos for them (`ReadSnapshot::carry_memos_from`). A page that starts
+//! or stops existing without a file (a reference-only page, a namespace
+//! parent) is in no edited document: the publication drops the answers that
+//! can list it (`drop_fileless_listings`, from `Snapshot::change_summary`).
 //!
 //! Persisted only inside the launch checkpoint (ADR 0070,
 //! `memo_checkpoint.rs`), as part of the generation it belongs to; memory is bounded at 64
@@ -239,8 +242,12 @@ impl QueryMemo {
     /// Carry `previous`'s answers into this (new) snapshot's memo, dropping
     /// every answer one of `edits` (entry, old document, new document) can
     /// change. `parse_config` is the new snapshot's.
+    /// `graph` is the snapshot `previous` belongs to (its plans' reference
+    /// classes are that generation's; a carry happens only when no alias
+    /// and no page name moved).
     pub(crate) fn carry_from(
         &self,
+        graph: &crate::model::ReadSnapshot,
         previous: &QueryMemo,
         parse_config: &ParseConfig,
         edits: &[(PageEntry, Arc<Document>, Arc<Document>)],
@@ -260,6 +267,7 @@ impl QueryMemo {
                 };
                 !(cached.contains(entry)
                     || plan.touches_edit(
+                        graph,
                         entry,
                         before,
                         after,
@@ -272,6 +280,31 @@ impl QueryMemo {
         memo.lru.retain(|key| memo.entries.contains_key(key));
         memo.bytes = memo.entries.values().map(|entry| entry.bytes).sum();
         *self.inner.write().unwrap() = Some(memo);
+    }
+
+    /// Drop every answer whose plan can list a fileless page keyed by one
+    /// of `keys` ([`Plan::may_list_fileless`]); `None` admits any fileless row.
+    /// O(entries x keys); nothing is cloned or taken when no answer goes.
+    pub(crate) fn drop_fileless_listings(
+        &self,
+        keys: Option<&[String]>,
+        format: &tine_core::date::JournalFormat,
+    ) {
+        let mut guard = self.inner.write().unwrap();
+        let Some(memo) = guard.as_mut() else {
+            return;
+        };
+        let before = memo.entries.len();
+        memo.entries.retain(|_, cached| {
+            cached
+                .plan
+                .as_ref()
+                .is_none_or(|plan| !plan.may_list_fileless(keys, format))
+        });
+        if memo.entries.len() != before {
+            memo.lru.retain(|key| memo.entries.contains_key(key));
+            memo.bytes = memo.entries.values().map(|entry| entry.bytes).sum();
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -349,6 +382,7 @@ mod tests {
                 &query,
                 JournalDate::today(),
                 false,
+                true,
                 false,
                 || unreachable!(),
                 || unreachable!(),
@@ -402,6 +436,7 @@ mod tests {
             &query,
             JournalDate::today(),
             false,
+            true,
             false,
             || Arc::new(tine_core::query::registry::Registry::empty(&config)),
             || unreachable!(),
@@ -443,6 +478,7 @@ mod tests {
             &query,
             JournalDate::today(),
             false,
+            true,
             false,
             || Arc::new(tine_core::query::registry::Registry::empty(&config)),
             || Arc::new(targets),
@@ -490,6 +526,7 @@ mod tests {
                 &query,
                 JournalDate::today(),
                 false,
+                true,
                 false,
                 || Arc::new(tine_core::query::registry::Registry::empty(&config)),
                 || unreachable!(),
@@ -577,6 +614,7 @@ mod tests {
             &query,
             JournalDate::today(),
             false,
+            true,
             false,
             || unreachable!(),
             || unreachable!(),

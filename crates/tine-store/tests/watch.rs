@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
@@ -10,7 +9,7 @@ use crate::{
 
 struct Fixture {
     root: PathBuf,
-    store: Store,
+    store: std::sync::Arc<Store>,
     subscription: Subscription,
 }
 
@@ -20,12 +19,7 @@ impl Fixture {
     }
 
     fn with_mode(name: &str, files: &[(&str, &str)], mode: WatchMode) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "tine-store-watch-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = crate::test_support::fresh_dir(&format!("tine-store-watch-{name}-"));
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::create_dir_all(root.join("journals")).unwrap();
         for (rel, text) in files {
@@ -43,6 +37,7 @@ impl Fixture {
         )
         .unwrap()
         .0;
+        let store = std::sync::Arc::new(store);
         store.whole_graph().unwrap();
         let subscription = store.subscribe();
         Self {
@@ -355,11 +350,17 @@ fn own_commit_publishes_once_without_external_echo() {
     let id = graph.store.file_id(Area::Pages, "Own.md").unwrap();
     let mut tx = graph.store.page_plan(Some(crate::EditKind::ReplacePage));
     tx.create(&id, crate::Content::Bytes(b"- own\n".to_vec()));
-    assert!(matches!(
-        tx.commit_internal(),
-        crate::TxOutcome::Committed { .. }
-    ));
-    let first = graph.subscription.recv().unwrap();
+    let op = tx.plan().unwrap();
+    crate::test_host_writer::HostWriter::start(&graph.store)
+        .apply(op)
+        .unwrap();
+    // A new hold's retired rows publish first and name no file.
+    let first = loop {
+        let change = graph.subscription.recv().unwrap();
+        if !change.files.is_empty() {
+            break change;
+        }
+    };
     assert_eq!(first.origin, Origin::Own);
     assert_eq!(first.files.len(), 1);
     assert_eq!(first.files[0].1, ChangeKind::Created);
@@ -374,15 +375,12 @@ fn own_config_commit_reloads_format_and_sets_config_changed() {
     let graph = Fixture::new("own-config", &[]);
     std::fs::create_dir_all(graph.path("logseq")).unwrap();
     let id = graph.store.file_id(Area::Meta, "config.edn").unwrap();
-    let mut tx = graph.store.page_plan(Some(crate::EditKind::ReplacePage));
+    let mut tx = graph.store.transaction(None);
     tx.create(
         &id,
         crate::Content::Bytes(b"{:preferred-format :org}\n".to_vec()),
     );
-    assert!(matches!(
-        tx.commit_internal(),
-        crate::TxOutcome::Committed { .. }
-    ));
+    assert!(matches!(tx.commit(), crate::TxOutcome::Committed { .. }));
     let change = graph.subscription.recv().unwrap();
     assert_eq!(change.origin, Origin::Own);
     assert!(change
@@ -392,7 +390,7 @@ fn own_config_commit_reloads_format_and_sets_config_changed() {
     assert_eq!(graph.store.config().preferred_format.ext(), "org");
     assert!(graph
         .store
-        .journal_id(crate::Day(20260925))
+        .journal_id(crate::Day(20260925), false)
         .as_str()
         .ends_with(".org"));
 }
@@ -483,11 +481,7 @@ fn second_subscribe_ends_first() {
 #[test]
 fn subscribe_then_view_preserves_startup_and_later_changes() {
     let _integration_guard = crate::test_transactions::integration_lock();
-    let root = std::env::temp_dir().join(format!(
-        "tine-subscribe-start-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let root = crate::test_support::fresh_dir("tine-subscribe-start-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(root.join("pages/A.md"), "- old\n").unwrap();
     let store = Store::open(
@@ -527,7 +521,7 @@ fn scan_refresh_keeps_journal_day_index_current() {
     graph.write("journals/2026_09_25.org", "* day\n");
     graph.changes();
     assert_eq!(
-        graph.store.journal_id(crate::Day(20260925)).as_str(),
+        graph.store.journal_id(crate::Day(20260925), false).as_str(),
         "journals/2026_09_25.org"
     );
     let view = graph.store.whole_graph().unwrap();
@@ -551,12 +545,7 @@ fn scan_refresh_keeps_journal_day_index_current() {
 #[test]
 fn notify_with_one_missing_directory_falls_back_to_polling() {
     let _integration_guard = crate::test_transactions::integration_lock();
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-watch-partial-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir("tine-watch-partial-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = Store::open(
         &root,
@@ -592,7 +581,7 @@ fn notify_with_one_missing_directory_falls_back_to_polling() {
         "missing notify directory must be recovered by polling"
     );
     assert_eq!(
-        store.journal_id(crate::Day(20260925)).as_str(),
+        store.journal_id(crate::Day(20260925), false).as_str(),
         "journals/2026_09_25.org"
     );
     store.close();
@@ -634,12 +623,7 @@ fn unreadable_subdirectory_keeps_its_pages_until_access_returns() {
 #[test]
 fn external_changes_during_initial_load_publish_after_ready() {
     let _integration_guard = crate::test_transactions::integration_lock();
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-watch-loading-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir("tine-watch-loading-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages/Existing.md"), "- old\n").unwrap();

@@ -5,6 +5,7 @@ import { installMobileDrawerMode } from "../mobileDrawers";
 import { openPage, resetTabsToJournals, route } from "../router";
 import type { LoadGraphPathOutcome } from "../graph";
 import type { PageEntry, PageInventoryEntry } from "../types";
+import { withOrdinaryParent } from "../namespaceInventory.test.support";
 import { resetPageIndex } from "../pageIndex";
 import { activeDrawer, closeContextMenu, closeSwitcher, completeActiveLeftNavigation, resetLeftSidebarSections, setFavorites, setLeftSidebarOpen, setRecentPages, setRightSidebar, setRightSidebarOpen, sidebarOpen } from "../ui";
 import { bumpGraphEpoch } from "../graphSession";
@@ -78,7 +79,8 @@ describe("GH #161 successful left-navigation boundary", () => {
       page("Namespace/Child"),
       ...Array.from({ length: 303 }, (_, index) => page(`Filler ${String(index).padStart(3, "0")}`)),
     ];
-    const entries: PageInventoryEntry[] = pages.map((row) => ({
+    // Each row carries the tree parent the store answers.
+    const entries: PageInventoryEntry[] = pages.map((row) => withOrdinaryParent({
       key: row.name.toLowerCase(),
       name: row.name,
       is_journal: false,
@@ -180,7 +182,7 @@ describe("GH #161 successful left-navigation boundary", () => {
 
       armLeft();
       before = completion.mock.calls.length;
-      dispatch(findText(root, ".nav-section-header", "NAMESPACES"));
+      dispatch(findText(root, ".nav-section-header", "Namespaces"));
       await expectNotCompleted(before);
       expect(sidebarOpen()).toBe(true);
       const namespace = await vi.waitFor(() => findText(root, ".ns-node-label", "Namespace"));
@@ -194,12 +196,12 @@ describe("GH #161 successful left-navigation boundary", () => {
       before = completion.mock.calls.length;
       dispatch(root.querySelector('[data-sidebar-section="favorites"]')!);
       dispatch(root.querySelector('[data-sidebar-section="recent"]')!);
-      dispatch(findText(root, ".nav-section-header", "NAMESPACES"));
+      dispatch(findText(root, ".nav-section-header", "Namespaces"));
       await expectNotCompleted(before);
       expect(sidebarOpen()).toBe(true);
 
       // Namespace disclosure remains independent of All pages navigation.
-      dispatch(findText(root, ".nav-section-header", "NAMESPACES"));
+      dispatch(findText(root, ".nav-section-header", "Namespaces"));
       const namespaceToggle = await vi.waitFor(() => root.querySelector<HTMLElement>(".ns-node-toggle")!);
       dispatch(namespaceToggle);
       await expectNotCompleted(before);

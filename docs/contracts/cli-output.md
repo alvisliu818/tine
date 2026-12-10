@@ -10,6 +10,46 @@ row here that no payload carries, fails the build. Protocol, framing and handove
 in `tine-agents/specs/campaigns/2026-10-cli/PROTOCOL.md`; this file owns the *content* of
 `ok` replies and of errors.
 
+Standalone publication commands use plain text: `tine export static GRAPH --output PARENT`
+prints `Published N pages to PATH` on success. If public-page selection publishes zero pages,
+stderr also explains that no publishable page has `public:: true` and names `--all-pages` as the override.
+This warning keeps the successful export status (exit 0).
+
+Static, live and query exports include comment threads by default. `--no-comments`
+omits complete threads and leaves their body hosts intact. Static HTML labels
+included comments as annotations (author/date where known); the live viewer uses
+the app's margin. Query export also reads the definition's `tine.comments:: false`;
+the CLI flag excludes comments for that run without editing the definition.
+
+`tine export query GRAPH ('((UUID))' | --query TEXT | --page PAGE) [--name NAME] [--force]` uses the same
+plain-text success line and warning/recovery reporting. It publishes the selected
+query's result pages into `published-queries/<folder>/` through the shared
+query publisher in the graph's existing app or headless owner (starting one when needed).
+Unknown UUIDs, non-query blocks, multiple queries and existing
+output without `--force` exit 1 with an explanation on stderr. A bare UUID is
+also accepted. Sheets retain the documented CLI plain-outline rendering.
+
+Exactly one source is required; missing or conflicting sources exit 2 before
+contacting an owner. Inline `--query` requires `--name` and accepts the complete
+argument of `{{query …}}`: OG simple queries or advanced queries, selected by
+the shared Rust macro-query discriminator (no TQL auto-detection). It has no
+host page or block properties. `--page` resolves names exactly as `page show`
+(case, aliases, namespaces and journal titles), then selects the first
+parser-recognized query in depth-first document order: parent before children,
+siblings in authored order, first query within a block. It does not follow
+embeds; code and properties count only when the body parser recognizes a query.
+A page without a query exits 1. Page selection uses the query's title, else
+`Query PAGE` with the resolved page name; UUID naming remains `Query UUID`.
+The selected block retains its properties and host context. All sources share
+the publisher's validation, privacy rules, refusal and recovery behavior.
+
+Source resolution adds no durable writes. Inline input costs O(text bytes);
+page lookup uses the existing bounded name resolver, file inventory and named
+corpus, then O(page bytes) parser work up to the first query, without visiting
+unrelated pages. UUID resolution retains its indexed candidate-page cost.
+Each invocation sends one publication verb after owner discovery; query
+evaluation, review and output retain the shared publisher's cost bounds.
+
 ## One payload, two renderings
 
 - The owner's reply to a verb is `{"id":…,"ok":<payload>}` or `{"id":…,"error":<body>}`.
@@ -30,6 +70,14 @@ in `tine-agents/specs/campaigns/2026-10-cli/PROTOCOL.md`; this file owns the *co
 
 Column *presence*: `always` (present, never null), `nullable` (always present, may be
 `null`), `optional` (omitted when it does not apply).
+
+Request lines other than `block.edit`, `block.add`, `block.prop`, and `page.prop` are limited
+to 1 MiB, including ignored fields. Oversized requests answer `frame-too-large`,
+`admitted: false`, and close the connection before dispatch, even for status.
+Those four text verbs retain the `8 × MAX_PARSE_BYTES + 1 MiB` envelope.
+Because JSON permits `verb` after `args`, framing initially uses the larger
+envelope for every request; the non-text limit is checked after decoding.
+This does not reduce the framing allocation bound.
 
 ### Spelling: `rev` and `revision`
 
@@ -60,6 +108,70 @@ Kind `status`.
 | `version` | string | always | no | the owner's Tine version |
 | `state` | string | always | no | `serving`; `busy` (stopped admitting, not yet stopping); or the stop's progress text (`stopping`, or `retrying: <reason>` while a stop waits to write a crash draft). Treat any other value as progress text |
 
+### `page.current`
+
+`tine page current` asks the selected graph's running owner for the active pane
+of its most recently focused window, whether or not Tine has OS focus (the
+asking script's app usually does). Graph selection follows `page show` (`--graph`, `TINE_GRAPH`,
+or the working directory). It never starts `serve`. Like `page show`, it uses
+the endpoint's ordinary admission gate and can return `busy` during handover.
+
+Kind `current-page` exits 0. Text prints the name, page URL, then the block URL
+when present, each on its own line. JSON carries the same fields. Only the
+block in edit mode with focus inside its occurrence in that pane supplies `block_url`; selection alone
+does not. In Journals, that editor identifies the displayed journal day, including
+when it edits a block embedded from another page. Without one,
+Journals is a view rather than a page. Zoomed page routes still identify the page.
+All Pages, search, PDF and other non-page panes have no current page.
+
+Kind `no-current-page` is an ordinary answer on stdout, exiting 3. Text includes
+its reason: `no-owner-endpoint` (no endpoint for the selected graph),
+`no-focused-window` (a headless owner: no graph window), `not-page`, or `journals`.
+A frontend that fails to answer within 5 seconds
+returns `busy` on stderr; it is not reported as an absent page.
+
+Page URLs are `tine://page/NAME?graph=UUID`, made by the same `pageLink`
+producer as Copy Tine link. Before asking a graph window, the owner obtains the
+UUID through `Store::ensure_link_identity`: one bounded identity read, or a
+one-time guarded create of `logseq/tine-graph-id` when missing. If that fails
+(including a read-only graph, refused publication or malformed existing identity),
+the command returns the existing `internal` error (`cli-write-failed`, exit 1),
+with the cause on stderr and no page payload. A failed publication may have left
+the complete identity visible; retry reuses it. An unqualified page link would
+open the active graph rather than reliably naming the requested graph. `block_url` is
+`tine://block/UUID` for the editing block's authored `id::`, the address Copy Tine link
+gives a block, and is null for a block with no authored `id::` (including one just inserted
+or loaded without one): its runtime id changes at the next load, so a saved link would
+silently stop resolving. The verb never writes an `id::`; Copy block ref or Copy Tine link
+on the block does that explicitly.
+
+The operation's lower bound and implementation are one owner request/reply and
+one frontend question/answer, O(name + URL bytes + bounded identity I/O).
+After ordinary CLI endpoint discovery, a graph-window request reads only the
+small identity (at most 128 bytes) through its existing bounded metadata checks;
+the first request creates one 37-byte file through the guarded transaction
+(temp, fsync, no-clobber publication, lock). Repeated requests only read it.
+There are zero other graph reads, writes, stats, fsyncs or renders. A missing
+owner/window returns absence without identity work. There is no
+cached route: the frontend reads its existing focused-window/pane state once, and
+the authored `id::` from the block's loaded text.
+The existing owner hello exchange remains part of connection setup: including
+it, a successful invocation has two owner socket round trips and one frontend
+question/answer. Only one owner verb is sent. A test pins the question and answer
+counts, one identity read per request and exactly one create across repeats,
+zero other store work and a 50 ms budget per request below the socket
+(`owner::window::current_page_tests`), and the real-app journey pins one
+`owner_current_page_answer` per invocation and a 1.5 s median for the whole command.
+
+| field | type | presence | disclosure | meaning |
+|---|---|---|---|---|
+| `schema` | string | always | no | `"tine.cli/1"` |
+| `kind` | string | always | no | `"current-page"` or `"no-current-page"` |
+| `name` | string | optional | no | current page's displayed name; present on `current-page` |
+| `url` | string | optional | no | graph-qualified page URL; present on `current-page` |
+| `block_url` | string or null | optional | no | focused editor's block URL; present on `current-page`, null without an editor or without an authored `id::` on its block |
+| `reason` | string | optional | yes | why there is no page; present on `no-current-page` |
+
 ### `page.show` / `journal`
 
 `tine page show NAME`. The page as the page host sees it: a held page's buffer (unsaved text
@@ -89,6 +201,12 @@ The fields of both:
 
 Read by the text output: `page.name`, `page.pre_block`,
 `page.blocks[].raw`, `page.blocks[].children`, `page.blocks[].properties`.
+
+For `page.show` on an indexed file, `page.name` is its name in the view used to resolve the
+read, including when the request used an alias or different capitalization.
+The current bytes can already declare a different title before the index
+observes it. Keeping the indexed name makes handles address the file read;
+`text`, `rev`, and the parsed title still describe the current bytes.
 
 **Pages the parser refuses.** `page show` and `journal` parse the page's bytes before they build
 the payload, and the store's parse validation refuses bytes that are not valid UTF-8, an outline
@@ -221,7 +339,7 @@ Not a read verb: `tine serve --stop`, and the app's handover. Its success payloa
 `{"schema":"tine.cli/1","kind":"yield","yielded":true}`, sent while the owner still holds the
 lock. It is produced by `serve.rs` and exercised by the handover tests, not by `output_tests`.
 
-### Writes: `block.add` / `block.edit` / `block.prop` / `block.move`
+### Writes: `block.add` / `block.edit` / `block.prop` / `page.prop` / `block.move`
 
 `tine add`, `tine edit`, `tine prop set|remove`, `tine move`. Every write goes through the graph's owner and
 the page host's guarded save, the path the app's own edits use: the owner first saves any text typed in a window
@@ -230,7 +348,10 @@ checks they read back as the intended outline, and writes. Commands writing one 
 turns, so they never race each other: parallel writes that name no revision land, in some order, while `--rev`
 and a handle are checked against the page as it stands at that command's turn. Turns follow the order commands
 reach the line; a `--run` write reaches it only after the graph's run lock, whose waiters have no order, and
-`page rename` and `page delete` take the whole graph's turn and resolve their name in it. If something outside
+`page rename`, `page delete` and a command that creates its page by name (`add --page`, `page create`, when
+nothing claims the name yet) take the whole graph's turn and resolve their name in it, so two spellings of one
+new page (`Foo`, `foo`) are one page and the later command writes to the first's file, still in the graph's
+turn it holds. A write to a page that exists when the command names it takes only that page's turn. If something outside
 the owner's commands changed the page in between (someone typed, an editor, Syncthing), the write re-reads and
 re-resolves once; a second change is `stale`. A write still in line after 45 seconds is `refused`, reason
 `page-busy`, nothing written (other writers behind a wedged or very slow one). The 45 seconds cover the line
@@ -249,17 +370,41 @@ or is killed while its write stands in line does not cancel it: the write can la
   copy, a case twin, a `title::` collision); a write to the owning file would edit one twin while the agent never
   learns of the other. Recovery: resolve the duplicate in the app (merge, or rename or remove one file), then
   retry. Reads keep answering the owning file.
-- **`--rev REV`** (optional, every write): write only if the page is still at that rev; else `stale` with the
+- **`--rev REV`** (required for `block.edit` supplying a parsed LOGBOOK drawer; otherwise optional):
+  write only if the page is still at that rev; else `stale` with the
   current `detail.rev`.
 - **`block.add`**: `--under|--after|--before BLOCK`, or `--page PAGE` (created when absent), or `--journal`
-  (today) / `--journal=DATE` (created when absent); content `-` reads stdin. Content is a page fragment in the
-  page's format (Markdown `- ` or Org outline). Every created block gets `tine.author::` (from `--author`, else
+  (today) / `--journal=DATE` (created when absent); content `-` reads stdin. A `PAGE` that is a date in the
+  graph's journal format (`2026_11_02`, `2026-11-02`, `Nov 2nd, 2026`) and that no ordinary page, journal or
+  alias claims is that day's journal, created under `journals/` as `[[PAGE]]` is in the app
+  (`JournalFormat::absent_link_is_journal`, the rule `WholeGraph::link_target` uses), never a second file under
+  `pages/`; an ordinary page file with exactly that name keeps its own file (D-20261107-KD, where OG would
+  count that file as the same page as the journal: `convert-page-if-journal-impl`). Content is a page fragment in the
+  page's format (Markdown `- ` or Org outline). By default, every created block gets `tine.author::` (from `--author`, else
   `TINE_AUTHOR`, else `agent`); edits add one only for an explicit `--author`. Names are trimmed for both block attribution and run commits. An explicit blank `--author` is refused; blank or whitespace-only `TINE_AUTHOR` counts as unset. An anchor without `id::` gets one in the same write. A
   `((uuid))` that names no block is refused `broken-ref`.
+  When `--under` targets a comment or any descendant of its thread, each
+  inserted fragment root also gets a creation-only UTC minute `tine.date`;
+  its body descendants get no implicit date (D-20261108-MC5). Ordinary outline
+  insertion gets no date. Existing threads and their nesting stay unchanged.
+  When creating a page, a properties-only leading pre-block, or qualifying first Markdown
+  properties-only bullet, becomes the page header. It receives no implicit `tine.author`;
+  outline blocks still do unless `--no-author` is set. Existing pages keep add's outline-insertion behavior.
+- **`page.prop`**: `tine prop set --page PAGE KEY VALUE` / `tine prop remove --page PAGE KEY`,
+  or `--journal` / `--journal=DATE` instead of `--page`. Exactly one page/journal target is
+  required; the page must already exist. Wire args: `page` or `journal`, `key`, `value`
+  (null removes), optional `rev`, `run`, `author` as for block writes. Uses the app's page-property
+  editor: replace the first case-insensitive match in place, remove duplicates, prepend new keys,
+  preserve other properties and preamble prose. Markdown writes `key:: value`; Org writes
+  `#+key: value` for a new key and preserves existing drawer/directive placement.
+  Blank values remove, as in the app. Tags, alias and title use the existing page identity rules.
+  No implicit author property is added (including with `--author`, which still names run commits).
+  Reply kind `written`, with `blocks: []` and `more: 0`: a header has no outline handle.
 - **`block.edit`**: the text replaces the block's text. Every accepted property the text does not name (OG hidden
   built-ins including SRS keys, graph-configured hidden keys, editor-hidden `tine.author::`, and visible ones such as
   `status::`, `src::`) is kept byte-exact; children are kept too. The app also retains editor-hidden `tine.author::`
-  byte-exact when editing ordinary blocks; its author chip stays visible and offers **Remove author** in its menu.
+  byte-exact when editing ordinary blocks; the run's first author chip stays visible and offers **Remove author** in its menu
+  ([author-mark display contract](author-marks.md)).
   OG reads `tine.author::` as an ordinary property; its file syntax is unchanged.
   Removing a property from the CLI takes `tine prop remove`. This is an
   intentional difference from typing in the app, whose editor buffer owns visible properties, and from OG, which
@@ -276,18 +421,18 @@ or is killed while its write stands in line does not cancel it: the write can la
   metadata nor counts as naming a key.
   `--author NAME` on the command line sets `tine.author::`, replacing a retained or supplied one and adding one
   to a block without it. An empty name is refused (`refused:kernel`, malformed input). `TINE_AUTHOR` alone names
-  the run's commits and leaves `tine.author::` alone: set once for a session, it would overwrite people's attribution
+  the run's commits and leaves `tine.author::` alone on edits (on adds it names new blocks by default): set once for a session, it would overwrite people's attribution
   on every edit.
   Text-only edits preserve the source position and order of hidden rows and LOGBOOK when that keeps
   property ownership and creates no more property groups than canonical placement. Otherwise the join
   restores canonical placement so OG can read the retained properties, including repairing earlier split groups.
   If the supplied text contains a parsed LOGBOOK drawer, that drawer replaces the retained one; fence lookalikes
   remain ordinary text. A marker change writes the logbook as the app does.
-  Clients supplying LOGBOOK content must pass `--rev` from the read that supplied it. A clock-only change does
-  not change an editor-text fingerprint: without that revision, an old full buffer can replace newer history.
+  Clients supplying a parsed LOGBOOK drawer must pass `--rev` from the read that supplied it; otherwise the
+  owner refuses before saving (`refused:revision-required`, exit 6, `admitted: false`), saying to reread and
+  pass `--rev`. This applies to UUID and fingerprint handles too. A clock-only change does not change an
+  editor-text fingerprint: without that revision, an old full buffer could replace newer history.
   Plain visible-text edits retain the current history, including clock changes since the client's read.
-  The CLI currently permits explicit history replacement without `--rev`; the revision requirement is a client
-  concurrency obligation, not an enforced refusal.
 - **`block.move`**: the block and its children go under (last child), after or before a target on the same page.
   When the moved block's indentation changes, its descendants' indentation changes with it; their relative
   indentation, continuation text and properties are preserved. Markdown uses whitespace before bullets;
@@ -300,6 +445,11 @@ or is killed while its write stands in line does not cancel it: the write can la
   part of a run (see *Runs*). Checked before the write: a graph with no usable repository is refused `git` and
   nothing changes. **`--author NAME`** (or `TINE_AUTHOR`, default `agent`) names the agent on created blocks'
   `tine.author::` and on the run's commits; on `block.edit`, see above.
+  **`--no-author`** skips automatic block attribution for personal scripts, including every
+  block in an added outline. It overrides `TINE_AUTHOR` for block attribution, keeps existing
+  and explicitly supplied properties as an app edit does, and leaves run commit identity unchanged.
+  It conflicts with `--author NAME` (usage error, exit 2). An explicitly empty `--author`
+  remains refused (exit 6). MCP does not expose this flag.
 
 Kind `written`. Write replies carry no page text.
 
@@ -313,6 +463,7 @@ Kind `written`. Write replies carry no page text.
 | `blocks` | array of string | always | no | the handles (`PAGE/POS~FP`) of the blocks created or changed, in the new text, in outline order; at most 200 |
 | `more` | integer | always | yes | blocks created or changed beyond the 200 listed; the text output says how many |
 | `git` | object | optional | yes | present only for a write with `--run`: its commit, or why it has none |
+| `config` | object | optional | yes | present only when the write changed the page's name (its `title::`): the rename config step's answer, `{name, home_page, favorites, config_skipped}` as `follow_page_identity` returns it, or `{error}` when that step failed (the page write stands) |
 | `git.committed` | boolean | optional | yes | `true`: the write's bytes are committed. `false`: the file is saved but not committed (`git.error`, `git.message` say why: `refused:git` for a repository error, `refused:git-busy` when the branch kept moving) |
 | `git.commit` | string | optional | no | the agent commit's id |
 | `git.snapshot` | string | nullable | yes | the commit of the user's uncommitted edits to the file, made first under the user's git identity; `null` when `HEAD` already had the bytes the write started from |
@@ -396,6 +547,7 @@ branch. A same-branch concurrent commit still uses compare-and-swap retries.
 
 | Refusal | In-scope threat | Recovery |
 | --- | --- | --- |
+| `refused:quitting` | quit or crash between a run write's save and its commit, which `tine run revert` would then miss | retry once Tine has restarted; nothing was saved |
 | `refused:git` naming a conversion attribute | repository content conversion, including git-crypt plaintext disclosure | use Git's own conversion workflow; no page, ref, index or raw object is changed by the refused run write |
 | `git.committed: false` naming a changed branch | concurrent honest terminal checkout between repository open and index locking | inspect the saved page and active branch before starting another write; neither branch nor the new branch's index is changed by the refused commit |
 | `git.committed: false`, "the index could not be written" | disk error or full disk while the index is installed, before the branch moves (s3.7 P1/P1b) | the file is saved and the branch is unmoved, so no stale index sits under a new `HEAD`; the index is the old one or already stages the write, and the next commit records it |
@@ -425,7 +577,7 @@ branch. A same-branch concurrent commit still uses compare-and-swap retries.
   `run revert REVERT_RUN` undoes its committed pages in one command; it is not a step of the app's Undo. Text:
   `reverted PAGE` / `unchanged PAGE` / `not reverted PAGE (ERROR): MESSAGE`, each kept block as
   `  kept your text (REASON): FIRST LINE` (`  not brought back (unclear whether you removed it) (unclear): FIRST
-  LINE`), then `undo this revert: tine run revert REVERT_RUN`. `run revert` passes the same index-lock gate as a
+  LINE`), then `undo this revert: COMMAND run revert REVERT_RUN`. `run revert` passes the same index-lock gate as a
   `--run` write.
 
 Only commits within 10 minutes before the run's begin time and at most 20,000 first-parent commits back are
@@ -435,29 +587,55 @@ searched.
 
 `tine page create NAME` creates an empty page through the owner's guarded save,
 with EditKind `create-page`. It creates no blocks, so there is no `tine.author::` to
-add. An existing page, alias or file refuses as `refused:page-exists`. Its payload
+add. An existing page, alias or file refuses as `refused:page-exists`; two spellings of a new page named at once
+(`Foo`, `foo`) create one page and refuse the other this way. A name that is a date no page claims creates that
+day's journal file, as for `add --page`. Its payload
 and text are the `block.edit` / `written` fields above (`blocks: []`, `more: 0`).
 An absent page cannot match `--rev` (`stale`). `--run` uses the existing commits.
 
 ### `page.rename`
 
 `tine page rename OLD NEW` calls the app's rename operation, including references,
-namespaces, titles and the home page. A sole alias resolves to its canonical page.
-A reference-only source or fileless namespace parent uses the same operation:
+namespaces, titles, the home page and favorites. An alias typed as the source is renamed
+itself: its declarations and references are respelled and the page declaring it keeps its
+name and file. A reference-only source or fileless namespace parent uses the same operation:
 references and physical descendants move without creating a placeholder page.
-A destination owned by a file or alias refuses as `refused:page-exists`; merging
-requires confirmation in the app. Duplicate source claimants return `ambiguous`.
+Renaming a page to an alias it declares itself is one step, and the declaration stays.
+A destination another file holds, or an alias another page declares, refuses as
+`refused:page-exists` (for an alias, the message names the page it opens); merging
+requires confirmation in the app. The same refusal covers every other name the rename
+touches (each name under the source, from a file, a reference or any page's alias, and
+the aliases the source declares): one that would become a name another page already
+holds (the message names both spellings and that page), or one several files claim (the
+message names the files). Every other refusal of the app's rename planner (a name no
+page or alias has, a journal day as the source, a name inside the source's own namespace, a
+moved file with conflict markers that would need a rewrite) refuses as
+`refused:rename-refused` with the planner's message. All of these come before any change
+(`detail.admitted: false`). The rename's check of every file it would write (the
+conceptual model's P2 and P3, R-RENAME-CHECK) also refuses as `refused:rename-refused`,
+before any change, naming the file as it is on disk: either Tine's next save of that
+file would rewrite its header, so the rename cannot write it as it is (the message says
+to open the file in the Tine app, save it once, then repeat the rename; no `tine` verb
+saves a page without changing it), or Tine's rewrite of it would not read back as the
+rename intends, which is a bug in Tine (the message asks for a bug report). A date whose day has a journal file is owned by that
+journal under every spelling the app accepts for the day (`2026_11_02`, `2026-11-02`,
+`Nov 2nd, 2026`), so it refuses the same way and writes nothing. A date no file claims is
+an ordinary page under `pages/` with exactly that name: `[[NAME]]` then opens it, and the
+day's other spellings keep meaning the journal day (conceptual model D-20261107-KD). Duplicate source claimants return `ambiguous`.
 The window saves typed text first and receives the app's rename report to refresh
-navigation and rewritten pages. A graph-wide rename cannot use the existing
+navigation (by `report.renamed`) and rewritten pages. A graph-wide rename cannot use the existing
 single-file revision guard or run commits: `--rev` or `--run` (including `TINE_RUN`)
 refuses as `refused:rename-options` before any change. An error from the app's I/O
 adapter whose admission cannot be proved returns `uncertain` with
 `detail.admitted: null`; inspect disk and any rollback diagnostic before retrying.
-If page/referrer publication succeeded but the separate home-page config update
-failed, it returns `uncertain` with `detail.admitted: true` and `detail.report`
-containing the known applied page changes (`home_page: null`). The window receives
-that report too. This error is a partial outcome, never a no-change refusal;
-inspect the home-page configuration before retrying.
+The home page and `:favorites` (with `:tine/favorites-page`) follow in one
+config.edn step, its own guarded transaction after the page operation. If page/referrer
+publication succeeded but that config.edn write failed, it returns `uncertain` with
+`detail.admitted: true` and `detail.report` containing the known applied page changes
+(`home_page: null`, no `favorites`). The window receives that report too. This error
+is a partial outcome, never a no-change refusal; inspect config.edn's home page and
+favorites before retrying. A config.edn the step cannot read or edit safely is left
+unchanged without failing the rename: `report.config_skipped` says why.
 
 | field | type | presence | disclosure | meaning |
 |---|---|---|---|---|
@@ -466,10 +644,22 @@ inspect the home-page configuration before retrying.
 | `old` | string | always | no | canonical file title, or trimmed source name for a fileless source |
 | `name` | string | always | no | requested destination title, trimmed |
 | `report` | `tine_graph_features::pages::RenameReport` | always | no | app operation report |
-| `report.outcome` | string | always | no | `renamed` or `unchanged` |
+| `report.outcome` | string | always | no | `renamed` for every admitted rename, also one that changes no page bytes (every referrer left unspellable, already reading the new name, or conflicted); its config.edn step runs either way. `unchanged` only when the request names the page's own spelling: nothing is written |
 | `report.touched` | array | always | no | old paths and whether they moved |
+| `report.renamed` | array | always | no | every page identity the rename moved: the renamed page (one with no file too), each file-backed namespace descendant, and each reference-only namespace member named by an applied rewrite (links, tags, macro/query arguments and Org file links, including namespace parents; `path` is `null`). Skipped conflicted files contribute no reference-only members. Once per page, in no promised order. The app's window moves its tabs (closed ones too), Recent and sidebar by exactly this list. Empty for `unchanged` |
+| `report.renamed[].from` | string | always | no | the page's name before the rename |
+| `report.renamed[].to` | string | always | no | the name the rename gave it (its file name or title, and the references that followed) |
+| `report.renamed[].path` | string | nullable | no | graph-relative path of its file before the rename; `null` for a renamed page with no file and for a reference-only member |
 | `report.skipped_conflicted_referrers` | array of string | always | yes | referrers carrying VCS markers left unchanged; text prints each path |
+| `report.site_exceptions` | array | always | yes | every name site the rename left unchanged because it cannot spell the new name there, and every property key it wrote in key spelling (lower-cased, whitespace hyphenated) that differs from the new name; sorted by `path`, then `start`; empty when there are none; text prints one line per site |
+| `report.site_exceptions[].path` | string | always | no | graph-relative path of the file before the rename |
+| `report.site_exceptions[].start` | integer | always | no | byte offset where the site starts in that file before the rename |
+| `report.site_exceptions[].end` | integer | always | no | byte offset where the site ends (exclusive) |
+| `report.site_exceptions[].kind` | string | always | no | `link`, `tag`, `embed`, `propertyKey`, `propertyValue`, `query` or `macroArg` |
+| `report.site_exceptions[].disposition` | string | always | no | `unspellable` (left as it was) or `normalizedKey` (the key was rewritten in key spelling) |
 | `report.home_page` | string | nullable | no | new home-page title when changed |
+| `report.favorites` | object | optional | no | config.edn's favorites after the rename, present only when they changed: `names` (`:favorites`, in order) and `page` (`:tine/favorites-page`, nullable). A merged-away page's favorite moves to the survivor (deduplicated); an alias spelling stays |
+| `report.config_skipped` | string | optional | yes | why the config step left config.edn unchanged (unreadable, or a value it cannot edit safely); home and favorites may still name the old page; text prints the reason |
 
 ### `page.delete`
 
@@ -558,6 +748,11 @@ id pages/a.md rev d24f22bfce0d5568
 
 ## Errors
 
+`COMMAND` in a hint is the program's name as it was started: the file name it was run under when that is one plain
+word (`tine`, `tine-beta` for the Beta's Linux packages, `tine.exe` on Windows), otherwise `tine`. Usage lines and
+`--help` print the same name (`src-tauri/src/owner/command_name.rs`). A hint answered by the graph's owner prints the
+owner's name. The version line names the product, `tine`, under every name.
+
 A failed command prints one line to stderr and exits non-zero.
 
 - Text: `tine: <code>: <message>`. A refusal puts its reason in the code so a script can match
@@ -596,7 +791,7 @@ owner newer than this `tine`) exits `1`, like `internal`.
 |---|---|---|
 | `not-found` | 3 | the page, block or journal day does not exist |
 | `ambiguous` | 3 | a name matched several pages (a read: an alias of several pages; a write: also a name several files claim), or a write's `id::` UUID is on several pages (nothing is written) |
-| `busy` | 4 | the owner is yielding or stopping; not admitted. Reads retry for 30 s first |
+| `busy` | 4 | the owner is yielding or stopping, or `page.current`'s frontend did not answer; not admitted. Reads retry for 30 s first |
 | `unknown-verb` | 2 | the owner does not know the verb (an older Tine) |
 | `bad-args` | 2 | arguments invalid for the verb; also a query that does not parse |
 | `frame-too-large` | 2 | the request line was over the cap |
@@ -680,14 +875,18 @@ whose reply is lost reports `uncertain` (exit 8) and is never resent automatical
 | `no-host` | no page host could be started for the write |
 | `read-only` | the page is read-only in Tine (a Guide page, or a page that cannot round-trip) |
 | `does-not-round-trip` | the new text would not read back as written (an unclosed fence, a line that becomes a new block) |
+| `page-properties` | malformed agent input would turn an outline write into page properties, changing page metadata; use `COMMAND prop set --page PAGE KEY VALUE` on an existing page |
 | `store` | the store refused the save plan |
 | `cross-page` | `move` between two pages (not supported yet) |
 | `broken-ref` | `add` content names a `((uuid))` no block has (`detail.uuid`) |
 | `page-exists` | page creation or rename would replace an existing file or alias |
+| `rename-refused` | `page rename` refused by the app's rename planner for another reason, or by the rename's check of a file it would write (message says why and names the file); nothing changed |
 | `confirmation` | `page delete`, or `delete` of a block whose removal would break incoming references, needs `--yes` or `--force` |
 | `rename-options` | graph-wide `page rename` cannot use the single-file `--rev` guard or run commits |
+| `revision-required` | `block.edit` supplies a parser-owned LOGBOOK drawer without the read's `--rev`; reread and pass that revision |
 | `git` | a run verb or `--run` write: the graph's git repository cannot take the run's commits (none, bare, a merge/rebase in progress, a detached HEAD, an ignored file, a libgit2 error) |
 | `git-busy` | a `--run` write while another git command holds the index (before any change), or inside a `git` object: the branch kept moving while a run write committed |
+| `quitting` | a `--run` write while Tine is exiting: nothing was saved; retry once it has restarted |
 | `merge` | `run.revert`: a page's Concord merge refused it (nothing changed); inside a page entry, the same for a page that changed between the check and its write |
 | `kernel` | the edit itself cannot apply to the block (message says why) |
 | `kernel:<reason>` | the outline refused the verb: `kernel:depth_cap`, `kernel:cycle`, `kernel:read_only`, `kernel:frozen`, `kernel:cross_page_merge`, `kernel:header_root`, `kernel:no_outline_step`, `kernel:incomplete`, `kernel:unparseable` |
@@ -713,4 +912,4 @@ The set is closed (`verbs.rs::Diag`) and this table is pinned to it.
 | `cli-read-failed` | a references, block preview or search read failed |
 | `cli-query-failed` | a parsed query failed to run |
 | `cli-store-failed` | the Store failed a page read in a way no code names |
-| `cli-write-failed` | a write's plan failed on an I/O error, or planned no bytes |
+| `cli-write-failed` | a write's plan failed on an I/O error, planned no bytes, or `page.current` could not obtain the graph link identity |

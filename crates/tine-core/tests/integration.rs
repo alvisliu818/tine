@@ -21,6 +21,12 @@ mod linkable_page_property_refs;
 #[path = "logseq_pdf_edn.rs"]
 mod logseq_pdf_edn;
 
+// tine-store owns how a test starts its own binary again; tine-core has no
+// dependency on it, so its one such test compiles the same source.
+#[cfg(unix)]
+#[path = "../../tine-store/src/test_binary.rs"]
+mod test_binary;
+
 #[path = "lsdoc_parse_boundary.rs"]
 mod lsdoc_parse_boundary;
 
@@ -59,6 +65,9 @@ mod og_gh644_f2_quote_property_group;
 
 #[path = "og_k1_content.rs"]
 mod og_k1_content;
+
+#[path = "cm_rename_retained_bytes.rs"]
+mod cm_rename_retained_bytes;
 
 #[path = "og_p10_journal_date_cost.rs"]
 mod og_p10_journal_date_cost;

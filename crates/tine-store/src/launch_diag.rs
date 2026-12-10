@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+use tine_core::clock::Instant;
 
 /// Entries kept in each recent-event ring.
 const RECENT: usize = 16;
@@ -174,7 +175,8 @@ pub(crate) const OUTCOME_CANCELLED: &str = "cancelled";
 /// Why a full stat diff ran.
 #[derive(Clone, Copy)]
 pub(crate) enum DiffTrigger {
-    /// `refresh(Depth::Stamps)` on a ready graph: the rescan on return to the window.
+    /// `refresh(Depth::Stamps)` on a ready graph: the rescan on return to the
+    /// window; also `Depth::PageStamps`, a page planner's walk.
     Rescan,
     /// `refresh` retrying a failed load.
     Recovery,
@@ -203,7 +205,7 @@ pub(crate) enum DiffTrigger {
 }
 
 impl DiffTrigger {
-    fn token(self) -> &'static str {
+    pub(crate) fn token(self) -> &'static str {
         match self {
             Self::Rescan => "rescan_command",
             Self::Recovery => "load_recovery",
@@ -362,7 +364,7 @@ impl DiagRecorder {
     pub(crate) fn new() -> Self {
         Self {
             began: Instant::now(),
-            began_unix_ms: SystemTime::now()
+            began_unix_ms: tine_core::clock::system_now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis().min(u128::from(u64::MAX)) as u64),
             state: Mutex::new(State::default()),
@@ -410,10 +412,15 @@ impl DiagRecorder {
         self.state().fill = Some(stats);
     }
 
-    /// First publication done and status Ready; `publish_began` is when the
-    /// worker started publishing (snapshot capture included).
+    /// First ready snapshot installed, before notification and deferred-change
+    /// draining. `publish_began` includes snapshot capture (also on recovery).
+    /// Called under the load-status lock, before setting Ready. Later recovery
+    /// leaves the first successful launch completion intact.
     pub(crate) fn ready(&self, publish_began: Instant) {
         let mut state = self.state();
+        if state.ready_us.is_some() {
+            return;
+        }
         state.publish_us = Some(micros(publish_began.elapsed()));
         state.ready_us = Some(micros(self.began.elapsed()));
     }

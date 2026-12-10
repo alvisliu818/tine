@@ -20,6 +20,7 @@ const NOTES = path.join(GRAPH, "pages/hls__shared.md");
 const ID = "6a5604f8-a337-4336-a711-2ba6bc14fbfd";
 const TEXT_LINES = ["Shared text highlight", "continues on another line"];
 const TEXT = TEXT_LINES.join(" ");
+const NOTES_HEADER = "file:: [Original PDF label](assets/shared.pdf)\nfile-path:: ./assets/shared.pdf\n";
 const DRIVER_PORT = Number(process.env.E2E_DRIVER_PORT || 4890);
 const NATIVE_PORT = Number(process.env.E2E_NATIVE_PORT || 4891);
 const APP = process.env.TINE_APP || path.join(ROOT, "target/debug/tine");
@@ -62,9 +63,27 @@ for (const graph of [GRAPH, OTHER]) {
   fs.writeFileSync(path.join(graph, "pages/Multiview.md"), "- ![Shared PDF](../assets/shared.pdf)\n");
 }
 fs.writeFileSync(path.join(GRAPH, "assets/shared.pdf"), fixturePdf());
-const rect = "{:x1 72 :y1 88 :x2 225 :y2 104 :width 612 :height 792}";
-fs.writeFileSync(SIDECAR, `{:highlights [{:id #uuid "${ID}" :page 1 :position {:bounding ${rect} :rects (${rect}) :page 1} :content {:text "Existing shared highlight"} :properties {:color "yellow"}}] :extra {:page 1 :scale 1.0}}\n`);
-fs.writeFileSync(NOTES, `file:: [Shared PDF](../assets/shared.pdf)\nfile-path:: ../assets/shared.pdf\n\n- Existing shared highlight\n  hl-page:: 1\n  hl-color:: yellow\n  ls-type:: annotation\n  id:: ${ID}\n`);
+// Synthetic Logseq/Fipp layout with wrapped text and a sensitive coordinate.
+const existingRecord = `{:id #uuid "${ID}",
+               :page 1,
+               :position {:bounding {:x1 72,
+                                     :y1 88,
+                                     :x2 225.00000000000003,
+                                     :y2 104,
+                                     :width 612,
+                                     :height 792},
+                          :rects ({:x1 72,
+                                   :y1 88,
+                                   :x2 225.00000000000003,
+                                   :y2 104,
+                                   :width 612,
+                                   :height 792}),
+                          :page 1},
+               :content {:text "Existing shared\\nhighlight"},
+               :properties {:color "yellow"}}`;
+const originalSidecar = `{:highlights [${existingRecord}],\n :extra {:page 1, :scale 1}}\n`;
+fs.writeFileSync(SIDECAR, originalSidecar);
+fs.writeFileSync(NOTES, `${NOTES_HEADER}\n- Existing shared highlight\n  hl-page:: 1\n  hl-color:: yellow\n  ls-type:: annotation\n  id:: ${ID}\n`);
 const xdg = path.join(ARTIFACTS, "xdg");
 for (const dir of ["data", "config", "cache", "state", "home"]) fs.mkdirSync(path.join(xdg, dir), { recursive: true });
 const appData = path.join(xdg, "data", APP_ID);
@@ -238,17 +257,20 @@ try {
   journey = "recolor A propagates to B and disk";
   const green = await editExisting(a, ID, 1);
   await overlay(ID, green);
-  await waitForFileText(SIDECAR, (t) => t.includes(':color "green"'));
+  const recolored = await waitForFileText(SIDECAR, (t) => t.includes(':color "green"'));
+  check(recolored === originalSidecar.replace(':color "yellow"', ':color "green"'), "#954: recolor changed unrelated sidecar bytes");
   await assertViews(expected, "recolor");
 
   journey = "create text in B propagates once to A and paired files";
   await selectText(b);
   const purple = await chooseColor(b, 4);
   const written = await waitForFileText(SIDECAR, (t) => t.includes(`:text "${TEXT}"`));
+  check(written.includes(existingRecord.replace(':color "yellow"', ':color "green"')), "#954: adding a highlight changed the existing record's layout, text or coordinates");
   const ids = [...written.matchAll(/:id #uuid "([^"]+)"/g)].map((m) => m[1]);
   const newId = ids.find((id) => id !== ID);
   check(newId && ids.length === 2 && count(written, newId) === 1, "sidecar did not contain each highlight once");
   await waitForFileText(NOTES, (t) => count(t, newId) === 1 && count(t, TEXT) === 1);
+  check(fs.readFileSync(NOTES, "utf8").startsWith(NOTES_HEADER), "#953: adding a highlight rewrote the existing asset label");
   await browser.saveScreenshot(path.join(ARTIFACTS, "wrapped-highlight.png"));
   await overlay(newId, purple);
   await assertViews(expected, "create");

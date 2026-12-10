@@ -4,6 +4,36 @@ use super::*;
 use tine_core::model::Format;
 
 impl<'a> PagePlan<'a> {
+    pub(super) fn path(&self, file: &FileId) -> Result<PathBuf, Why> {
+        #[cfg(feature = "test-faults")]
+        crate::cost_counters::save_path_resolution();
+        let path = self
+            .store
+            .path_for_os_handoff(file, false)
+            .map_err(|error| match error {
+                StoreError::InvalidTarget(message) => Why::Refused(Refusal::InvalidTarget(message)),
+                StoreError::Io(error)
+                    if file.as_str().starts_with("logseq/.tine-trash/")
+                        && error.kind() == io::ErrorKind::NotADirectory =>
+                {
+                    let target = self.store.graph.root.join(file.as_str());
+                    failed_trash_dir(error.into(), target.parent().unwrap_or(&target))
+                }
+                StoreError::Io(error) => Why::Failed(error.into()),
+                other => Why::Refused(Refusal::InvalidTarget(format!("{other:?}"))),
+            })?;
+        self.store
+            .ensure_write_target(file, &path)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::InvalidInput => {
+                    Why::Refused(Refusal::InvalidTarget(error.to_string()))
+                }
+                // Uninspectable now (REG-WIN-WRITE-TARGET-TRANSIENT): a failure, not outside.
+                _ => Why::Failed(error.into()),
+            })?;
+        Ok(path)
+    }
+
     pub(super) fn preflight_names(&self) -> Result<Vec<FileId>, (usize, Why)> {
         if self.store.is_closed() {
             return Err((0, Why::Refused(Refusal::Closed)));
@@ -36,26 +66,70 @@ impl<'a> PagePlan<'a> {
         Ok(names)
     }
 
-    pub(super) fn prepare_steps(&self) -> Result<Vec<Prepared>, (usize, Why)> {
+    /// Prepare every step, in order. A rename's or merge's prepared rewrite
+    /// (its certificate and copy of the old text) and its model check (with
+    /// the writer's reading of the old text) are read by this step's
+    /// preflight and check only, so they are taken out of the step here and
+    /// freed as soon as those have used them: the certificate when the
+    /// rewrite is reused or discarded, the reading and the check after the
+    /// check. Nothing later (planning, the host's commit, a refusal) reads
+    /// them, and a plan is prepared once (PC-9).
+    pub(super) fn prepare_steps(&mut self) -> Result<Vec<Prepared>, (usize, Why)> {
         let mut allocated = HashSet::new();
         let mut prepared = Vec::new();
-        for (index, step) in self.steps.iter().enumerate() {
+        let mut titles = validation::TitleIndexes::default();
+        for index in 0..self.steps.len() {
+            let (rewrite, mut check) = self.steps[index].take_certified();
+            let carried = check.as_mut().and_then(|check| check.observed.take());
+            let this = &*self;
+            let step = &this.steps[index];
             // Preflight reads and computes, writing nothing, under the writer
             // lock: a page's own-title read and reference rewrite parse it with
             // lsdoc. A parser panic on one malformed page (an external editor,
             // sync delivery or an import wrote bytes lsdoc cannot take) refuses
             // this transaction and leaves the file untouched; unwound, it would
             // poison the writer lock and fail every later save and read of the
-            // graph until restart (og-gh644 F3).
+            // graph until restart (og-gh644 F3). The model's check of a
+            // rename's or merge's step runs here, per step, on its final bytes
+            // (the parse it makes is under the same isolation).
             let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.preflight(step, &allocated)
+                let mut observed = None;
+                #[allow(unused_mut)]
+                let held = (rewrite, carried);
+                let mut next =
+                    this.preflight(step, &allocated, &mut titles, held, &mut observed)?;
+                #[cfg(any(test, feature = "test-faults"))]
+                model_check::writer_bug(step, &mut next);
+                if let Some(check) = &check {
+                    let run = || model_check::check(check, &next, observed);
+                    #[cfg(feature = "test-faults")]
+                    let run = || crate::cost_counters::model_check(run);
+                    run()?;
+                }
+                Ok(next)
             }))
             .unwrap_or_else(|_| {
                 Err(Why::Refused(Refusal::ReadOnly(
                     "page could not be parsed; Tine will not rewrite it".into(),
                 )))
             })
-            .map_err(|why| (index, why))?;
+            .map_err(|why| {
+                let why = match why {
+                    Why::Refused(Refusal::TextRealization(reason)) => {
+                        let file = match step {
+                            Step::Rewrite { id, .. } => Some(id.file()),
+                            Step::Move { file, .. } => Some(file.clone()),
+                            _ => None,
+                        };
+                        Why::Refused(match file {
+                            Some(file) => Refusal::FileTextRealization { reason, file },
+                            None => Refusal::TextRealization(reason),
+                        })
+                    }
+                    why => why,
+                };
+                (index, why)
+            })?;
             // File IDs and configured directories are dynamic. The public
             // commit builder may inspect pages, but may never mutate one.
             if self.non_page && !matches!(step, Step::Expect { .. }) {
@@ -81,15 +155,25 @@ impl<'a> PagePlan<'a> {
 
     pub(super) fn raw_create_slot(&self, file: &FileId) -> Result<(), Why> {
         self.absent(file)?;
-        self.twin(file, None)?;
-        self.unreadable_owner(file, &[])
+        self.twin(file, None, true)
     }
 
+    /// `certified` is a rewrite or move step's prepared rewrite and the
+    /// writer's reading of its old text, taken out of the step
+    /// ([`Self::prepare_steps`]); `observed` receives the reading the step's
+    /// check uses.
     pub(super) fn preflight(
         &self,
         step: &Step,
         allocated: &HashSet<FileId>,
+        titles: &mut validation::TitleIndexes,
+        certified: (
+            Option<Box<PreparedRewrite>>,
+            Option<Arc<tine_core::cm_check::Content>>,
+        ),
+        observed: &mut Option<Arc<tine_core::cm_check::Content>>,
     ) -> Result<Prepared, Why> {
+        let (kept, carried) = certified;
         let unsupported_config_step = match step {
             Step::Trash { file, .. } => file.as_str() == "logseq/config.edn",
             Step::Unique {
@@ -111,8 +195,8 @@ impl<'a> PagePlan<'a> {
                 dst: None,
                 old: Some(self.stage(file, expected)?),
                 new: None,
-                saved_page: None,
                 opaque_rev: None,
+                parsed: None,
             }),
             Step::Save {
                 id,
@@ -132,15 +216,20 @@ impl<'a> PagePlan<'a> {
                     }
                     SaveBase::CreateNew => None,
                 };
-                let (new, saved_page) =
-                    self.serialize_page(&file, doc, old.as_deref(), *markers == Markers::Resolve)?;
+                let path = self.path(&file)?;
+                let (new, parsed) = self.serialize_page_at(
+                    &path,
+                    doc,
+                    old.as_deref(),
+                    *markers == Markers::Resolve,
+                )?;
                 Ok(Prepared {
                     src: file,
                     dst: None,
                     old,
                     new: Some(new),
-                    saved_page: Some(saved_page),
                     opaque_rev: None,
+                    parsed: Some((path, parsed)),
                 })
             }
             Step::Create { file, content } => {
@@ -164,8 +253,8 @@ impl<'a> PagePlan<'a> {
                     dst: None,
                     old: None,
                     new: None,
-                    saved_page: None,
                     opaque_rev: None,
+                    parsed: None,
                 })
             }
             Step::Unique {
@@ -216,8 +305,7 @@ impl<'a> PagePlan<'a> {
                     if allocated.contains(&candidate) || self.occupied(&candidate)? {
                         continue;
                     }
-                    self.twin(&candidate, None)?;
-                    self.unreadable_owner(&candidate, &[])?;
+                    self.twin(&candidate, None, true)?;
                     if self.fixed_step_names().contains(&candidate) {
                         return Err(Why::Refused(Refusal::RepeatedFile(candidate)));
                     }
@@ -229,8 +317,8 @@ impl<'a> PagePlan<'a> {
                     dst: None,
                     old: None,
                     new: None,
-                    saved_page: None,
                     opaque_rev: None,
+                    parsed: None,
                 })
             }
             Step::Replace {
@@ -256,8 +344,8 @@ impl<'a> PagePlan<'a> {
                     dst: None,
                     old: Some(old),
                     new: Some(bytes.clone()),
-                    saved_page: None,
                     opaque_rev: None,
+                    parsed: None,
                 })
             }
             Step::Rewrite {
@@ -265,35 +353,71 @@ impl<'a> PagePlan<'a> {
                 expected,
                 renames,
                 rebind_title,
-                prepared,
+                ..
             } => {
                 let file = id.file();
                 if !self.page(&file) {
                     return Err(Why::Refused(Refusal::InvalidTarget(file.as_str().into())));
                 }
+                let merge = kept.as_ref().is_some_and(|p| p.is_merge());
                 let old = self.stage(&file, expected)?;
                 let path = self.path(&file)?;
-                let name_format = self.store.config().file_name_format;
-                let reused = prepared
-                    .as_ref()
-                    .and_then(|prepared| prepared.reuse(&file, &old, name_format));
+                let config = self.store.config();
+                let name_format = config.file_name_format;
+                let days = config.config.journal_format();
+                let format = tine_core::refs::RenameFormat {
+                    names: name_format,
+                    days: Some(&days),
+                };
+                let reused = kept
+                    .map(|prepared| prepared.reuse(&file, &old, name_format))
+                    .transpose()?
+                    .flatten()
+                    .map(|(text, _certificate)| text);
+                // The writer's reading describes the prepared text only.
+                let carried = carried.filter(|_| reused.is_some());
                 let new = if *rebind_title {
-                    rewrite_move(&old, &path, renames, name_format)?
-                } else if let Some(new) = reused {
+                    let (new, read) = rewrite_move(&old, &path, renames, titles, format, None)?;
+                    *observed = read;
+                    new
+                } else if let Some(new) = reused.map(String::into_bytes) {
                     let is_org = Format::from_path(&path) == Format::Org;
                     refuse_read_only_org(&old, &new, is_org)?;
+                    *observed = carried;
                     new
                 } else {
-                    rewrite(&old, &path, renames, name_format)?
+                    let (new, read) = rewrite(&old, &path, renames, format)?;
+                    *observed = read;
+                    new
                 };
+                // Reject an unreadable replacement before further native
+                // validation walks; its byte bound is already known.
+                validation::page_bytes(&file, &new)?;
+                if file
+                    .as_str()
+                    .starts_with(&format!("{}/", self.store.config().pages_dir))
+                    && !merge
+                {
+                    validation::title_identity(
+                        &old,
+                        &new,
+                        Format::from_path(&path),
+                        renames,
+                        titles,
+                        &days,
+                    )?;
+                }
                 refuse_marker_rewrite(&old, &new, Format::from_path(&path))?;
+                if merge {
+                    refuse_marker_rewrite(&new, &old, Format::from_path(&path))?;
+                }
                 Ok(Prepared {
                     src: file,
                     dst: None,
                     old: Some(old),
                     new: Some(new),
-                    saved_page: None,
                     opaque_rev: None,
+                    parsed: None,
                 })
             }
             Step::Move {
@@ -301,6 +425,7 @@ impl<'a> PagePlan<'a> {
                 expected,
                 to,
                 renames,
+                ..
             } => {
                 if to.as_str().starts_with("logseq/.tine-") {
                     return Err(Why::Refused(Refusal::InvalidTarget(to.as_str().into())));
@@ -315,29 +440,63 @@ impl<'a> PagePlan<'a> {
                 } else {
                     Some(self.stage(file, expected)?)
                 };
-                self.available_move_destination(file, to)?;
-                self.twin(to, Some(file))?;
+                let absent = self.available_move_destination(file, to)?;
+                self.twin(to, Some(file), absent)?;
+                let config = self.store.config();
+                let days = config.config.journal_format();
                 let new = match (&old, renames) {
-                    (Some(old), Some(map)) => Some(rewrite_move(
-                        old,
-                        &self.spelled_path(to)?,
-                        map,
-                        self.store.config().file_name_format,
-                    )?),
+                    (Some(old), Some(map)) => {
+                        let path = self.spelled_path(to)?;
+                        let name_format = config.file_name_format;
+                        let format = tine_core::refs::RenameFormat {
+                            names: name_format,
+                            days: Some(&days),
+                        };
+                        // The planning read's rewrite, when it was made from
+                        // these staged bytes, this format and this syntax.
+                        let same_syntax =
+                            Format::from_path(&path) == Format::from_path(Path::new(file.as_str()));
+                        let reused = match kept {
+                            Some(prepared) if same_syntax => {
+                                prepared.reuse_proposal(file, old, name_format)?
+                            }
+                            _ => None,
+                        };
+                        let carried = reused.as_ref().and(carried);
+                        let (new, read) = rewrite_move(old, &path, map, titles, format, reused)?;
+                        *observed = read.or(carried);
+                        Some(new)
+                    }
                     (Some(old), None) => Some(old.clone()),
                     (None, None) => None,
                     (None, Some(_)) => unreachable!(),
                 };
                 if let (Some(old), Some(new)) = (&old, &new) {
+                    if let Some(map) = renames.as_ref().filter(|_| {
+                        file.as_str()
+                            .starts_with(&format!("{}/", self.store.config().pages_dir))
+                    }) {
+                        validation::title_identity(
+                            old,
+                            new,
+                            Format::from_path(&self.path(file)?),
+                            map,
+                            titles,
+                            &days,
+                        )?;
+                    }
                     refuse_marker_rewrite(old, new, Format::from_path(&self.path(file)?))?;
+                    if renames.is_some() {
+                        validation::page_bytes(to, new)?;
+                    }
                 }
                 Ok(Prepared {
                     src: file.clone(),
                     dst: Some(to.clone()),
                     old,
                     new,
-                    saved_page: None,
                     opaque_rev,
+                    parsed: None,
                 })
             }
             Step::Trash {
@@ -362,8 +521,8 @@ impl<'a> PagePlan<'a> {
                     dst: None,
                     old,
                     new: None,
-                    saved_page: None,
                     opaque_rev,
+                    parsed: None,
                 })
             }
         }
@@ -399,63 +558,31 @@ impl PagePlan<'_> {
     /// Every page save, whatever its base: Guide-ephemeral, page target and
     /// nesting depth.
     pub(crate) fn page_save_target(&self, file: &FileId, doc: &PageDto) -> Result<(), Why> {
-        if doc.guide {
-            return Err(Why::Refused(Refusal::InvalidTarget(
-                "Guide pages are ephemeral".into(),
-            )));
-        }
-        if !self.page(file) {
-            return Err(Why::Refused(Refusal::InvalidTarget(file.as_str().into())));
-        }
-        if !crate::model::dto_depth_within_limit(doc) {
-            return Err(Why::Refused(Refusal::InvalidTarget(
-                "page content nesting exceeds 512 levels".into(),
-            )));
-        }
-        Ok(())
+        page_save_target(doc, || self.page(file), file)
     }
 
     /// Create-only: a `CreateNew` save, and the page host's open of a path
     /// with no file. `name` is the name the new page claims.
     pub(crate) fn page_create_checks(&self, file: &FileId, name: &str) -> Result<(), Why> {
-        if let Some(existing) = self.disk_twin(file)? {
-            return Err(Why::Refused(Refusal::Twin {
-                existing: PageId::from(existing.as_str()),
-            }));
-        }
+        self.disk_twin(file, None)?;
         self.absent(file)?;
-        self.twin(file, None)?;
-        self.unreadable_owner(file, &[name])
+        self.check_page_claim(
+            file,
+            Some(name),
+            None,
+            ClaimStage::Transaction { absent: true },
+        )
     }
 
-    /// The creating host save's logical slot, after its physical absence/twin
-    /// guard. Only creation pays: published lookup and bounded unreadable probes.
-    /// A running move's source may still claim the receiver's name.
+    /// A creating host save has already checked the physical slot. Consult
+    /// the name claim before renaming and again for the post-rename notice.
     pub(crate) fn creating_save_owner(
         &self,
         file: &FileId,
         name: Option<&str>,
         source: Option<&FileId>,
     ) -> Result<(), Why> {
-        let path = self.path(file)?;
-        let graph = &self.store.graph;
-        let filename = graph.entry_for_path_in(&path, Some(""));
-        for entry in filename.iter() {
-            if let Some(existing) = self.store.move_claimant(&entry.name, entry.kind) {
-                if existing.path != path
-                    && source.is_none_or(|source| graph.root.join(source.as_str()) != existing.path)
-                {
-                    return Err(Why::Refused(Refusal::Twin {
-                        existing: PageId::from(graph.rel_path(&existing.path)),
-                    }));
-                }
-            }
-        }
-        if source.is_none() {
-            let names: Vec<_> = name.into_iter().collect();
-            self.unreadable_owner(file, &names)?;
-        }
-        Ok(())
+        self.check_page_claim(file, name, source, ClaimStage::HostSave)
     }
 
     /// The page host's open of `file` (STEP3 §2): an eligible page target;
@@ -475,20 +602,6 @@ impl PagePlan<'_> {
             Err(Why::Conflict { .. }) => Ok(()),
             result => result,
         }
-    }
-
-    /// Serialize `doc` over `old`, the bytes it replaces (None creates), with
-    /// every content firewall: parse validation of both sides, VCS markers
-    /// (unless `resolving` them), the page-header and Org round-trip
-    /// firewalls in `prepare_page_bytes`.
-    pub(crate) fn serialize_page(
-        &self,
-        file: &FileId,
-        doc: &PageDto,
-        old: Option<&[u8]>,
-        resolving: bool,
-    ) -> Result<(Vec<u8>, Document), Why> {
-        self.serialize_page_at(&self.path(file)?, doc, old, resolving)
     }
 
     /// Admission must retain input typed after a root detaches. Serialization
@@ -517,6 +630,12 @@ impl PagePlan<'_> {
         self.serialize_page_at(&path, doc, old, false)
     }
 
+    /// Serialize `doc` at `path` over `old`, the bytes it replaces (None
+    /// creates), with every content firewall: `guarded_save`'s (parse
+    /// validation of both sides, VCS markers unless `resolving` them, the
+    /// refusal R-VCS-MARKERS), and the page-header and Org round-trip
+    /// firewalls in `prepare_page_bytes`. This is the one place og serializes
+    /// page bytes for a save.
     fn serialize_page_at(
         &self,
         path: &Path,
@@ -524,45 +643,60 @@ impl PagePlan<'_> {
         old: Option<&[u8]>,
         resolving: bool,
     ) -> Result<(Vec<u8>, Document), Why> {
-        if let Some(old) = old {
-            crate::model::validate_parse_bytes_for_path(old, path).map_err(content_refusal)?;
-        }
-        let text = match old {
-            Some(bytes) => Some(std::str::from_utf8(bytes).map_err(|error| {
-                content_refusal(io::Error::new(io::ErrorKind::InvalidData, error))
-            })?),
-            None => None,
-        };
-        // Refusal R-VCS-MARKERS (docs/storage-contract.md). Threat
-        // scenario: a VCS merge by an external writer left unresolved
-        // markers; a rewrite would re-indent them and silently lose a
-        // side. This is the one place og serializes page bytes for a
-        // save (ordinary, forced, merged and PDF-highlight page saves
-        // all reach it, and the page host's submits). Only a resolving save
-        // passes.
-        let found = text
-            .map(|text| {
-                tine_core::concord_queue::vcs_conflict_markers(text, Format::from_path(&path))
-            })
-            .unwrap_or_default();
-        if !found.is_empty() && !resolving {
-            return Err(Why::Refused(Refusal::ReadOnly(format!(
-                "unresolved VCS merge conflict markers ({}); resolve them first",
-                found.join(" ")
-            ))));
-        }
-        let (new, saved_page) = self
-            .store
-            .graph
-            .prepare_page_bytes(doc, &path, text)
-            .map_err(|error| {
-                if error.kind() == io::ErrorKind::PermissionDenied {
-                    Why::Refused(Refusal::ReadOnly(error.to_string()))
-                } else {
-                    Why::Failed(error.into())
-                }
-            })?;
-        crate::model::validate_parse_bytes_for_path(&new, &path).map_err(content_refusal)?;
-        Ok((new, saved_page))
+        serialize_page_at(&self.store.graph, path, doc, old, resolving)
     }
+}
+
+/// Whether a page save of `doc` is admitted at `file` (`is_page`: the file
+/// is a page path): a Guide page is ephemeral, and content nested beyond 128
+/// levels is refused. The one answer for the desktop's page saves and a
+/// memory graph's ([`crate::WholeGraph::submit_page`]).
+pub(crate) fn page_save_target(
+    doc: &PageDto,
+    is_page: impl FnOnce() -> bool,
+    file: &FileId,
+) -> Result<(), Why> {
+    if doc.guide {
+        return Err(Why::Refused(Refusal::InvalidTarget(
+            "Guide pages are ephemeral".into(),
+        )));
+    }
+    if !is_page() {
+        return Err(Why::Refused(Refusal::InvalidTarget(file.as_str().into())));
+    }
+    if !crate::model::dto_depth_within_limit(doc) {
+        return Err(Why::Refused(Refusal::InvalidTarget(
+            "page content nesting exceeds 128 levels".into(),
+        )));
+    }
+    Ok(())
+}
+
+/// The bytes `doc` becomes at `path` of `graph` over `old`
+/// ([`PagePlan::serialize_page_at`]): the one page serializer, for the
+/// desktop's saves and a memory graph's.
+pub(crate) fn serialize_page_at(
+    graph: &crate::model::Graph,
+    path: &Path,
+    doc: &PageDto,
+    old: Option<&[u8]>,
+    resolving: bool,
+) -> Result<(Vec<u8>, Document), Why> {
+    use crate::model::unchanged_save::{guarded_save, Guard};
+    let prepare = |text: Option<&str>| graph.prepare_page_bytes(doc, path, text);
+    guarded_save(old, path, resolving, prepare).map_err(|guard| match guard {
+        Guard::Content(error) => content_refusal(error),
+        Guard::Markers(why) => Why::Refused(Refusal::ReadOnly(why)),
+        Guard::Prepare(error) => {
+            if error.kind() == io::ErrorKind::PermissionDenied
+                || error
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<crate::model::ParserPanicked>())
+            {
+                Why::Refused(Refusal::ReadOnly(error.to_string()))
+            } else {
+                Why::Failed(error.into())
+            }
+        }
+    })
 }

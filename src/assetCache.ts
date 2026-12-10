@@ -5,6 +5,7 @@ import { dbg } from "./debug";
 import { errorFamily, type ErrorFamily } from "./errorFamily";
 import { graphOwner } from "./owned";
 import { clearOnBindingInvalidated } from "./binding";
+import { isQuickCaptureWindow } from "./windowRole";
 import { reportUiFailure } from "./uiFailure";
 import { mime_from_path } from "./render/wasm/lsdoc_wasm";
 import { isStaticIconImage } from "./staticImage";
@@ -19,6 +20,7 @@ import { isStaticIconImage } from "./staticImage";
 // same asset share one read. Bound both count and retained backing bytes: Blob
 // URLs keep their Blob alive even after every image unmounts.
 interface CacheEntry {
+  key: string;
   icon?: boolean;
   /** The read limit this entry's IPC read was issued with. */
   maxBytes: number;
@@ -121,10 +123,13 @@ function prune(protectedKey: string) {
  * missing file is a normal state (the broken-image placeholder is its visible
  * form) but any other failure is reported. `device` reads are opt-in files
  * outside the graph whose refusal (setting off, moved file) is an expected state
- * that the placeholder already shows, so they are logged only. */
+ * that the placeholder already shows, so they are logged only. A window
+ * granted no graph read (Quick Capture) does not ask: its graph assets answer
+ * as unreadable (the "preview unavailable" placeholder), unreported. */
 type ReadKind = "graph" | "device";
 
 function cachedBlob(key: string, read: () => Promise<Uint8Array>, typePath: string, kind: ReadKind, maxBytes = MAX_IMAGE_BYTES): CacheEntry {
+  if (kind === "graph" && isQuickCaptureWindow()) return { key, promise: Promise.resolve(""), bytes: 0, leases: 0, evicted: false, maxBytes, failure: "unknown" };
   const hit = cache.get(key);
   if (hit) {
     touch(key, hit);
@@ -132,7 +137,7 @@ function cachedBlob(key: string, read: () => Promise<Uint8Array>, typePath: stri
   }
   const live = liveEntries.get(key);
   if (live) return live;
-  const entry: CacheEntry = { promise: Promise.resolve(""), bytes: 0, leases: 0, evicted: false, maxBytes };
+  const entry: CacheEntry = { key, promise: Promise.resolve(""), bytes: 0, leases: 0, evicted: false, maxBytes };
   const owner = graphOwner();
   // Publish identity before starting the limiter: its first two tasks begin
   // synchronously, and must see themselves in the cache.
@@ -191,9 +196,7 @@ function retain(entry: CacheEntry): () => void {
       queueMicrotask(() => {
         entry.cleanupQueued = false;
         if (entry.leases !== 0) return;
-        for (const [key, candidate] of liveEntries) {
-          if (candidate === entry) liveEntries.delete(key);
-        }
+        if (liveEntries.get(entry.key) === entry) liveEntries.delete(entry.key);
         revokeEvictedUrl(entry.promise);
       });
     }
@@ -287,6 +290,7 @@ export function seedAssetBlob(rel: string, bytes: Uint8Array): string {
     return url;
   }
   const entry: CacheEntry = {
+    key: rel,
     maxBytes: MAX_IMAGE_BYTES,
     staticIcon: isStaticIconImage(bytes),
     url,

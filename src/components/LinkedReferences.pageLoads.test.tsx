@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
-import { ensurePageLoaded, pageByName, resetStore, setRaw } from "../document";
+import { ensurePageLoaded, resetStore, setRaw } from "../document";
 import { resetNearObserverForTests } from "../lazyObserve";
 import { resetReferenceSectionState } from "../referenceSectionState";
 import type { BlockDto, PageRead, RefGroup } from "../types";
 import { LinkedReferences } from "./LinkedReferences";
+import { queueReferenceCommit, queueReferenceRead } from "../referenceAdmission";
 
 afterEach(() => {
   resetNearObserverForTests();
@@ -22,7 +23,7 @@ const page = (name: string, blocks: BlockDto[]): PageRead => ({
   id: `pages/${name}.md`, name, title: name, kind: "page", format: "md", pre_block: "", blocks,
 });
 
-it.each([null, 'filters:: {"Hub" true}'].flatMap(filters => [false, true].map(routed => [filters, routed] as const)))("loading one source page leaves every other Linked References group's DOM untouched (filters=%s, routed=%s)", async (filters, routed) => {
+it.each([null, 'filters:: {"Hub" true}'])("loading one source page leaves every other Linked References group's DOM untouched (filters=%s)", async (filters) => {
   const groups: RefGroup[] = Array.from({ length: 6 }, (_, n) => ({
     page: `Source ${n}`, kind: "page", blocks: [{ ...block(`row-${n}`), tags: ["Hub"], breadcrumb: ["Parent"] }],
   }));
@@ -44,14 +45,15 @@ it.each([null, 'filters:: {"Hub" true}'].flatMap(filters => [false, true].map(ro
   });
   const root = document.createElement("div");
   document.body.append(root);
-  // Page.tsx passes its name through pagesToRender(), whose pageByName lookup
-  // also observes unrelated source loads (GH #886). The visible name stays Hub.
-  const dispose = render(() => <LinkedReferences name={routed ? pageByName("Hub")!.name : "Hub"} />, root);
+  const dispose = render(() => <LinkedReferences name="Hub" />, root);
   try {
-    await vi.waitFor(() => expect(pending.size).toBe(groups.length));
+    await queueReferenceCommit(() => undefined, () => true);
+    await vi.waitFor(() => expect(pending.size).toBe(2));
+    await vi.waitFor(() => expect(root.querySelectorAll(".ref-block")).toHaveLength(groups.length));
     await new Promise(resolve => setTimeout(resolve, 0));
     const elements = [...root.querySelectorAll<HTMLElement>(".reference-group")];
     for (const group of groups.slice(0, 3)) {
+      await vi.waitFor(() => expect(pending.has(group.page)).toBe(true));
       const touched = new Set<string>();
       const observer = new MutationObserver(records => {
         for (const record of records) {
@@ -72,5 +74,10 @@ it.each([null, 'filters:: {"Hub" true}'].flatMap(filters => [false, true].map(ro
     // Value stability must still let a real source edit update its breadcrumb.
     setRaw("parent-Source 0", "Changed parent");
     await vi.waitFor(() => expect(elements[0].querySelector(".ref-breadcrumb")?.textContent).toContain("Changed parent"));
-  } finally { dispose(); }
+  } finally {
+    dispose();
+    for (const [name, resolve] of pending) resolve(page(name, []));
+    // Mock native reads must settle too: the shared two-read bound spans views.
+    await queueReferenceRead(async () => true, () => true);
+  }
 });

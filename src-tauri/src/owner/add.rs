@@ -5,15 +5,13 @@ use serde_json::{json, Value};
 use tine_core::block_regions::{self, Edit};
 use tine_core::model::{BlockDto, Format};
 use tine_core::outline_kernel::{apply, KeySource, OutlineNode, Place, Verb};
-use tine_store::{EditKind, Resolved};
+use tine_store::EditKind;
 
-use super::verbs::{
-    internal, journal_day, journal_write_page, resolve_write_page, whole_graph, Diag,
-};
+use super::verbs::{internal, journal_day, journal_write_page, whole_graph, Diag};
 use super::wire::ErrorBody;
 use super::write::{
-    block_at_mut, handle_page, outline_refused, parse_handle, refused, resolve_on, store_refused,
-    write_page_with_create, Planned,
+    block_at_mut, creation_turn, handle_page, outline_refused, page_turn, parse_handle, refused,
+    resolve_on, store_refused, write_page_in_turn, Planned,
 };
 use crate::state::GraphSlot;
 
@@ -33,6 +31,8 @@ struct Args {
     content: String,
     #[serde(default)]
     author: Option<String>,
+    #[serde(default)]
+    no_author: bool,
     #[serde(default)]
     rev: Option<String>,
 }
@@ -63,30 +63,41 @@ pub(super) fn add_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBo
         .or(args.after.as_ref())
         .or(args.before.as_ref());
     let handle = anchor.map(|s| parse_handle(s)).transpose()?;
-    let graph = whole_graph(slot)?;
-    let page = if let Some(handle) = &handle {
-        handle_page(slot, handle)?
+    let mut graph = whole_graph(slot)?;
+    // A page named by a name nothing claimed is written under the whole graph's
+    // turn (`creation_turn`); any other target under its page's own.
+    let (page, held) = if let Some(handle) = &handle {
+        (handle_page(slot, handle)?, None)
     } else if let Some(name) = &args.page {
         if name.trim().is_empty() {
             return Err(ErrorBody::new("bad-args", "page name is empty", false));
         }
-        match graph.resolve(name, false) {
-            Resolved::Absent { id } => id,
-            _ => resolve_write_page(&graph, name)?,
-        }
+        let (named, held) = creation_turn(slot, &mut graph, name)?;
+        (named.page(name)?, held)
     } else {
         let day = journal_day(slot, args.journal.as_deref().filter(|d| !d.is_empty()))?;
-        journal_write_page(slot, &graph, day)?
+        (journal_write_page(slot, &graph, day)?, None)
     };
-    let author = super::write::author_name(args.author.as_deref())
-        .map_err(|e| refused("kernel", Some(&page), e))?;
-    write_page_with_create(
+    let turn = match held {
+        Some(turn) => turn,
+        None => page_turn(slot, &page)?,
+    };
+    let author = if args.no_author {
+        None
+    } else {
+        Some(
+            super::write::author_name(args.author.as_deref())
+                .map_err(|e| refused("kernel", Some(&page), e))?,
+        )
+    };
+    write_page_in_turn(
         slot,
+        turn,
         &page,
         EditKind::InsertBlocks,
         args.rev.as_deref(),
         handle.is_none(),
-        |doc, page| {
+        |doc, page, _, creating| {
             let org = doc.format == Format::Org;
             // Use the very same bounded page parser as a file read. A fragment's
             // pre-block is its first imported block, like the app's visible header.
@@ -102,7 +113,11 @@ pub(super) fn add_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBo
                 ));
             }
             let mut blocks = fragment.doc.blocks;
+            let mut explicit_header = false;
             if let Some(raw) = fragment.doc.pre_block.filter(|raw| !raw.trim().is_empty()) {
+                explicit_header = !tine_core::page_header::page_property_lines(&raw, org)
+                    .is_empty()
+                    && tine_core::page_properties::preamble_content_range(&raw, org).is_none();
                 blocks.insert(
                     0,
                     BlockDto {
@@ -114,19 +129,30 @@ pub(super) fn add_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBo
             if blocks.is_empty() {
                 return Err(ErrorBody::new("bad-args", "content has no blocks", false));
             }
+            let header = creating
+                && (explicit_header
+                    || (!org
+                        && blocks.first().is_some_and(|b| {
+                            b.children.is_empty()
+                                && tine_core::page_header::is_page_header_candidate(
+                                    b.raw.trim_end_matches(['\n', '\r']),
+                                )
+                        })));
             let graph = whole_graph(slot)?;
             let mut live_ids = Vec::new();
             fn prepare(
                 blocks: &[BlockDto],
                 org: bool,
-                author: &str,
+                author: Option<&str>,
                 graph: &tine_store::WholeGraph,
                 live_ids: &mut Vec<String>,
                 page: &tine_store::PageId,
+                header: bool,
             ) -> Result<Vec<OutlineNode>, ErrorBody> {
                 blocks
                     .iter()
-                    .map(|block| {
+                    .enumerate()
+                    .map(|(index, block)| {
                         for uuid in tine_core::render::block_refs(&block.raw, org).block {
                             if graph
                                 .preview_block(&uuid, 1)
@@ -152,28 +178,90 @@ pub(super) fn add_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBo
                                 live_ids.push(id);
                             }
                         }
-                        let raw = block_regions::edit(
-                            &block.raw,
-                            org,
-                            Edit::Property {
-                                key: tine_core::tine_keys::AUTHOR.into(),
-                                value: Some(author.into()),
-                            },
-                        )
-                        .map_err(|e| refused("kernel", Some(page), e))?;
+                        let raw = match (header && index == 0, author) {
+                            (false, Some(author)) => block_regions::edit(
+                                &block.raw,
+                                org,
+                                Edit::Property {
+                                    key: tine_core::tine_keys::AUTHOR.into(),
+                                    value: Some(author.into()),
+                                    exact: false,
+                                },
+                            )
+                            .map_err(|e| refused("kernel", Some(page), e))?,
+                            _ => block.raw.clone(),
+                        };
                         Ok(OutlineNode {
                             raw,
-                            children: prepare(&block.children, org, author, graph, live_ids, page)?,
+                            children: prepare(
+                                &block.children,
+                                org,
+                                author,
+                                graph,
+                                live_ids,
+                                page,
+                                false,
+                            )?,
                         })
                     })
                     .collect()
             }
-            let blocks = prepare(&blocks, org, &author, &graph, &mut live_ids, page)?;
+            let mut blocks = prepare(
+                &blocks,
+                org,
+                author.as_deref(),
+                &graph,
+                &mut live_ids,
+                page,
+                header,
+            )?;
             let mut next = doc.clone();
+            if header {
+                next.pre_block = Some(blocks.remove(0).raw);
+                if blocks.is_empty() {
+                    return Ok(Planned {
+                        doc: next,
+                        changed: vec![],
+                    });
+                }
+            }
             let path = handle
                 .as_ref()
                 .map(|h| resolve_on(doc, page, h, anchor.unwrap(), args.rev.is_some()))
                 .transpose()?;
+            // MC5: only message roots get a creation date; their descendants
+            // remain an ordinary outline. Ordinary --under is unchanged.
+            let in_thread = args.under.is_some()
+                && path.as_ref().is_some_and(|path| {
+                    (2..=path.len()).any(|depth| {
+                        super::write::block_at(&doc.blocks, &path[..depth]).is_some_and(|block| {
+                            let regions = block_regions::parse(&block.raw, org);
+                            tine_core::editor_text::comment_quote(
+                                regions
+                                    .properties
+                                    .iter()
+                                    .filter(|p| p.primary)
+                                    .map(|p| (p.key.as_str(), p.value.as_str())),
+                            )
+                            .is_some()
+                        })
+                    })
+                });
+            if in_thread {
+                let date = chrono::Utc::now().format("%Y-%m-%dT%H:%MZ").to_string();
+                for block in &mut blocks {
+                    block.raw = block_regions::edit(
+                        &block.raw,
+                        org,
+                        Edit::Property {
+                            key: "tine.date".into(),
+                            value: Some(date.clone()),
+                            exact: false,
+                        },
+                    )
+                    .map_err(|e| refused("kernel", Some(page), e))?;
+                }
+            }
             if let Some(path) = &path {
                 let block = block_at_mut(&mut next.blocks, path).expect("resolved path");
                 if block_regions::parse(&block.raw, org).id.is_none() {
@@ -183,6 +271,7 @@ pub(super) fn add_block(slot: &GraphSlot, args: &Value) -> Result<Value, ErrorBo
                         Edit::Property {
                             key: "id".into(),
                             value: Some(uuid::Uuid::new_v4().to_string()),
+                            exact: false,
                         },
                     )
                     .map_err(|e| refused("kernel", Some(page), e))?;

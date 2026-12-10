@@ -7,7 +7,7 @@ import type { PluginEffect } from "../plugins/protocol";
 import { initParser } from "../render/parse";
 import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
-import { doc } from "../document/model";
+import { doc, setDoc } from "../document/model";
 import type { GraphMeta, PageDto } from "../types";
 import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { setGraphTransitioning } from "../ui";
@@ -18,9 +18,9 @@ beforeAll(() => initParser());
 function meta(root: string): GraphMeta {
   return {
     root, journals_dir: "journals", pages_dir: "pages", preferred_workflow: "now",
-    shortcuts: {}, start_of_week: 6, block_hidden_properties: [], linked_references_collapsed_threshold: 100, default_journal_template: null,
+    shortcuts: {}, start_of_week: 6, block_hidden_properties: [], linked_references_collapsed_threshold: 100, ref_default_open_blocks_level: 2, default_journal_template: null,
     favorites: [], journal_page_title_format: "MMM do, yyyy", journal_file_name_format: "yyyy_MM_dd",
-    preferred_format: "md", macros: {}, enable_timetracking: true, show_brackets: true, logbook_with_second_support: true,
+    preferred_format: "md", macros: {}, enable_tooltip: true, file_name_format: "legacy", doc_mode_enter_for_new_block: false, logical_outdenting: false, enable_search_remove_accents: true, quick_capture_template_text: null, quick_capture_template_media: null, quick_capture_default_page: null, quick_capture_insert_today: false, quick_capture_redirect_page: false, enable_timetracking: true, show_brackets: true, logbook_with_second_support: true,
     logbook_enabled_in_timestamped_blocks: false, logbook_enabled_in_all_blocks: false, guide_announced: true, mobile_gestures_disabled_in_block_with_tags: [],
   };
 }
@@ -56,6 +56,27 @@ afterEach(() => {
 });
 
 describe("plugin slash editor ownership", () => {
+  it.each(["typing", "read-only"])("refuses a delayed plugin result after %s", async change => {
+    vi.spyOn(pluginManager, "slashCommands").mockReturnValue([{
+      pluginId: "page.tine.delayed",
+      contribution: { id: "delayed", title: "Delayed" },
+    }]);
+    let finish!: (effects: PluginEffect[]) => void;
+    vi.spyOn(pluginManager, "invokeSlashCommand").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    setGraphMeta(meta("/graph-a"));
+    loadSingle(page());
+    startEditing("shared-id", 8);
+    const current = mountEditor();
+    try {
+      await choosePlugin(current.textarea);
+      await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+      if (change === "typing") current.textarea.input("newer text");
+      else setDoc("pages", p => p.name === "Shared", "readOnly", true);
+      finish([{ kind: "insert-at-caret", text: "obsolete" }]);
+      await Promise.resolve(); await Promise.resolve();
+      expect(doc.byId["shared-id"].raw).toBe(change === "typing" ? "newer text" : "/Delayed");
+    } finally { current.dispose(); }
+  });
   it("drops a delayed graph-A completion after unmount without changing or focusing equal graph-B content", async () => {
     vi.spyOn(pluginManager, "slashCommands").mockReturnValue([{
       pluginId: "page.tine.delayed",

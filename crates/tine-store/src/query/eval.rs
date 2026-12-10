@@ -26,6 +26,8 @@
 use std::cell::{OnceCell, RefCell};
 
 mod hierarchy;
+pub(crate) mod ref_classes;
+use ref_classes::RefClasses;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -193,12 +195,74 @@ fn planning_text<'a>(
 pub(crate) struct EvalCache {
     atoms: RefCell<AtomSlots>,
     likes: RefCell<HashMap<String, Rc<LikePattern>>>,
-    /// The journal spellings a reference name is read in ([`reference_day`]),
-    /// compiled once per execution: the configuration is fixed for it.
+    /// The graph's date answerer ([`reference_day`]), compiled once per
+    /// execution: the configuration is fixed for it.
     reference_format: OnceCell<tine_core::date::JournalFormat>,
     /// Reference name -> the journal day it denotes, for the digit-bearing
     /// names only (every other name is no day without a parse).
     reference_days: RefCell<HashMap<String, Option<i64>>>,
+    /// This execution's reference classes with the snapshot's referenced
+    /// spellings of each journal day ([`RefClasses::build`] `spelled`), so a
+    /// reference compares by key, not by a date parse. Unset outside an
+    /// execution (a memo carry or touch test reads the plan's own classes).
+    ref_classes: OnceCell<RefClasses>,
+    /// This execution's declared aliases, set only when a plan reads
+    /// `contains(…)`: every other name leaf compares the page's own name
+    /// (D-20261019-Q8), and building the graph-wide list for those would be
+    /// work no rule reads.
+    aliases: OnceCell<AliasNames>,
+}
+
+/// The graph's declared aliases, one execution's answer: which names a page
+/// owns (`alias::` in its preamble) and which page declares a name.
+pub(crate) struct AliasNames {
+    /// Owner page key -> the alias keys it declares.
+    alias_of: HashMap<String, Vec<String>>,
+    /// Alias key -> the page key that declares it.
+    owner_of: HashMap<String, String>,
+}
+
+impl AliasNames {
+    fn build(graph: &crate::model::ReadSnapshot) -> AliasNames {
+        let mut alias_of: HashMap<String, Vec<String>> = HashMap::new();
+        let mut owner_of: HashMap<String, String> = HashMap::new();
+        for (alias, owner, _) in graph.page_aliases_with_owners() {
+            let owner = refs::page_key(&owner);
+            let alias = refs::page_key(&alias);
+            owner_of
+                .entry(alias.clone())
+                .or_insert_with(|| owner.clone());
+            alias_of.entry(owner).or_default().push(alias);
+        }
+        AliasNames { alias_of, owner_of }
+    }
+
+    /// Every name `key` answers to: its own, the page that declares it as an
+    /// alias, and that page's other aliases. `key` comes first; duplicates are
+    /// not repeated.
+    pub(crate) fn names_of<'a>(&'a self, key: &'a str) -> Vec<&'a str> {
+        let owner = self.owner_of.get(key).map(String::as_str).unwrap_or(key);
+        let mut names = vec![key];
+        if owner != key {
+            names.push(owner);
+        }
+        if let Some(aliases) = self.alias_of.get(owner) {
+            for alias in aliases {
+                if alias != key && alias != owner {
+                    names.push(alias);
+                }
+            }
+        }
+        names
+    }
+
+    /// Whether some name of the page `mine` contains some name of `theirs`.
+    fn any_contains(&self, mine: &str, theirs: &str) -> bool {
+        let theirs = self.names_of(theirs);
+        self.names_of(mine)
+            .iter()
+            .any(|name| theirs.iter().any(|other| name.contains(*other)))
+    }
 }
 
 /// Indexed by `format == Org`, then source key, then value; looked up by
@@ -207,6 +271,40 @@ type AtomSlots = ([HashMap<String, HashMap<String, Rc<[Atom]>>>; 2], usize);
 
 impl EvalCache {
     const MAX_ENTRIES: usize = 65_536;
+
+    /// Fix this execution's reference classes over `graph` (the snapshot it
+    /// runs on). Called once, before any page is evaluated.
+    pub(crate) fn spell_ref_classes(&self, graph: &crate::model::ReadSnapshot, filter: &Filter) {
+        let _ = self.ref_classes.set(RefClasses::build(graph, filter, true));
+    }
+
+    /// This execution's reference classes, when [`Self::spell_ref_classes`]
+    /// fixed them.
+    pub(crate) fn ref_classes(&self) -> Option<&RefClasses> {
+        self.ref_classes.get()
+    }
+
+    /// Fix this execution's alias groups over `graph`, when the plan reads
+    /// `contains(…)`. Called once, before any page is evaluated.
+    pub(crate) fn spell_aliases(&self, graph: &crate::model::ReadSnapshot, filter: &Filter) {
+        let reads = filter.any_leaf(&mut |leaf| {
+            matches!(
+                leaf,
+                Leaf::Attr {
+                    op: CmpOp::NameContains | CmpOp::ContainedIn,
+                    ..
+                }
+            )
+        });
+        if reads {
+            let _ = self.aliases.set(AliasNames::build(graph));
+        }
+    }
+
+    /// This execution's alias groups, when a `contains(…)` leaf asked for them.
+    pub(crate) fn alias_names(&self) -> Option<&AliasNames> {
+        self.aliases.get()
+    }
 
     fn get(&self, key: &str, value: &str, format: AtomFormat, config: &ParseConfig) -> Rc<[Atom]> {
         let org = usize::from(format == AtomFormat::Org);
@@ -238,9 +336,9 @@ impl EvalCache {
         if let Some(day) = self.reference_days.borrow().get(name) {
             return *day;
         }
-        let format = self.reference_format.get_or_init(|| {
-            tine_core::date::JournalFormat::new(config.journal_page_title_format.as_deref(), None)
-        });
+        let format = self
+            .reference_format
+            .get_or_init(|| config.journal_format());
         let day = reference_day(name, format);
         let mut days = self.reference_days.borrow_mut();
         if days.len() < Self::MAX_ENTRIES {
@@ -298,11 +396,13 @@ pub(crate) struct EvalCtx<'a> {
     /// computed before any row; empty unless the plan reads links).
     pub(crate) links: &'a super::link_graph::LinkAnswers,
     /// This row's link-table node when the caller already knows it (every
-    /// row evaluated while building a link answer, and the only way to reach
-    /// a page without a file, which has no key in the table's page index).
-    /// `None`: look the node up by `page_key`.
+    /// row evaluated while building a link answer).
+    /// `None`: look the node up by `(is_journal, page_key)`.
     pub(crate) link_node: Option<u32>,
     pub(crate) cache: &'a EvalCache,
+    /// What each reference operand of the plan names (its alias class and
+    /// journal days, D-20261019-Q8); [`RefClasses::none`] compares literally.
+    pub(crate) ref_classes: &'a RefClasses,
 }
 
 impl<'a> EvalCtx<'a> {
@@ -321,6 +421,7 @@ impl<'a> EvalCtx<'a> {
         tag_targets: &'a HashSet<String>,
         links: &'a super::link_graph::LinkAnswers,
         cache: &'a EvalCache,
+        ref_classes: &'a RefClasses,
     ) -> Self {
         EvalCtx {
             hierarchy: OnceCell::new(),
@@ -340,6 +441,7 @@ impl<'a> EvalCtx<'a> {
             links,
             link_node: None,
             cache,
+            ref_classes,
         }
     }
 
@@ -526,7 +628,12 @@ pub(crate) fn eval_page(filter: &Filter, ctx: &EvalCtx) -> bool {
                     }
                 }
                 Attr::Namespace => {
-                    // The immediate parent segment (Tine-only, M20).
+                    // The immediate parent segment (Tine-only, M20). Declared
+                    // different question (I-12, census Q10): "which page is my
+                    // direct parent", not namespace closure
+                    // (`refs::namespace_refs`, which every reference leaf
+                    // walks); the advanced `namespace` rule matches every
+                    // depth on purpose.
                     let parent = ctx
                         .page_key
                         .rsplit_once('/')
@@ -546,14 +653,20 @@ pub(crate) fn eval_page(filter: &Filter, ctx: &EvalCtx) -> bool {
                 }
                 _ => false,
             },
-            Leaf::Near { .. } => ctx.links.near(leaf, ctx.link_node, &ctx.page_key),
+            Leaf::Near { .. } => ctx
+                .links
+                .near(leaf, ctx.link_node, &ctx.page_key, ctx.is_journal),
             Leaf::Rel { rel, quant, pred } => match rel {
                 Rel::Props => eval_props(*quant, pred, ctx.page_props, ctx),
                 Rel::Blocks => eval_page_blocks(*quant, pred, ctx),
-                Rel::Links | Rel::LinkedBy => {
-                    ctx.links
-                        .related(leaf, *rel, *quant, ctx.link_node, &ctx.page_key)
-                }
+                Rel::Links | Rel::LinkedBy => ctx.links.related(
+                    leaf,
+                    *rel,
+                    *quant,
+                    ctx.link_node,
+                    &ctx.page_key,
+                    ctx.is_journal,
+                ),
                 // A `page` hop from a page row is the row itself (og.rs
                 // `rebase_to_page`; the TQL printer collapses it the same way).
                 // The builder's page conditions carry it at `@page` (GH #619 c6).
@@ -603,9 +716,10 @@ fn quantify<T>(
 
 /// The journal day a referenced page NAME denotes: OG graph-parser
 /// `block.cljs::page-name->map` gives a referenced journal its day even before
-/// a journal file exists. `format` puts the configured TITLE first, followed by
-/// OG's safe defaults (`JournalFormat::new(title, None)`): a custom FILENAME
-/// format must not turn an ordinary page reference into a journal reference.
+/// a journal file exists. `format` is the graph's one date answerer
+/// (`Config::journal_format`, the native list incl. the configured file-name
+/// format: D-20261102-JDL, a deliberate deviation from OG's title-only list),
+/// so the query `journal`/`day` facts agree with what the link opens.
 ///
 /// Every accepted spelling has a numeric year and day (`Format::parse` reads
 /// both as ASCII digits), so a name without a digit is never a day. That is
@@ -692,11 +806,69 @@ fn eval_direct_ref(pred: &Filter, name: &str, ctx: &EvalCtx) -> bool {
             ctx.cache.reference_day(name, ctx.config),
             ctx.today,
         ),
+        _ => eval_ref_element(pred, name, ctx),
+    }
+}
+
+/// A reference element (`refs`, `direct_refs`) exposes its name; `name = A`
+/// holds for every name of A's alias group and every spelling of a journal
+/// day in it (D-20261019-Q8, S10/S12; [`RefClasses`]).
+/// `direct_refs` (TQL `direct_ref`, advanced `:block/refs`) expands the same
+/// way: "references A through the block's own refs" is still a reference
+/// to A (QL-3, ruled 2026-11-03).
+fn eval_ref_element(pred: &Filter, name: &str, ctx: &EvalCtx) -> bool {
+    match pred {
+        Filter::And { items } => items.iter().all(|item| eval_ref_element(item, name, ctx)),
+        Filter::Or { items } => items.iter().any(|item| eval_ref_element(item, name, ctx)),
+        Filter::Not { inner } => !eval_ref_element(inner, name, ctx),
+        Filter::Leaf {
+            leaf:
+                Leaf::Attr {
+                    attr: Attr::Name,
+                    op: CmpOp::Eq,
+                    value: Value::Text { text },
+                },
+        } => match ctx.ref_classes.class(text) {
+            Some(class) => class.holds(&refs::page_key(name), |key| {
+                ctx.cache.reference_day(key, ctx.config)
+            }),
+            None => refs::page_key(name) == refs::page_key(text),
+        },
         _ => eval_name_element(pred, name),
     }
 }
 
-/// Path-ref and tag elements expose only their name.
+/// Whether the path-refs closure of a block (its own references with their
+/// namespace prefixes, its ancestors', and its page) holds a name of the
+/// operand's class: the `[[A]]` fast path of [`eval_refs`].
+fn closure_holds(
+    operand: &str,
+    page_key: &str,
+    own: &[String],
+    ancestors: &PathRefCounts,
+    ctx: &EvalCtx,
+) -> bool {
+    let Some(class) = ctx.ref_classes.class(operand) else {
+        return closure_contains(page_key, own, ancestors, &refs::normalize(operand));
+    };
+    if class
+        .keys()
+        .any(|key| closure_contains(page_key, own, ancestors, key))
+    {
+        return true;
+    }
+    class.has_days()
+        && own
+            .iter()
+            .flat_map(|name| refs::namespace_refs(name))
+            .chain(ancestors.keys().map(String::as_str))
+            .chain(std::iter::once(page_key))
+            .any(|name| class.holds(name, |key| ctx.cache.reference_day(key, ctx.config)))
+}
+
+/// Tag elements expose only their name, compared literally: block
+/// `tag("x")` is a declared different question from `refs` (I-12), like
+/// `(page-tags x)` (KI2).
 fn eval_name_element(pred: &Filter, name: &str) -> bool {
     match pred {
         Filter::True => true,
@@ -727,14 +899,16 @@ fn eval_refs(
 ) -> bool {
     let own = &block.projection().refs_norm();
     if let Some(name) = single_ref_name(pred) {
-        let hit = closure_contains(&ctx.page_key, own, ancestor_refs, &refs::normalize(name));
+        let hit = closure_holds(name, &ctx.page_key, own, ancestor_refs, ctx);
         return match quant {
             Quant::Any | Quant::Every => hit,
             Quant::None => !hit,
         };
     }
     let names = closure_names(&ctx.page_key, own, ancestor_refs);
-    quantify(quant, names.iter(), |name| eval_name_element(pred, name))
+    quantify(quant, names.iter(), |name| {
+        eval_ref_element(pred, name, ctx)
+    })
 }
 
 /// The `name = 'x'` shape both `[[x]]` and `#x` produce.
@@ -1048,25 +1222,58 @@ fn eval_optional_text(op: CmpOp, value: &Value, actual: Option<&str>, ctx: &Eval
     }
 }
 
+/// `name` / `page` compare the literal name (no alias expansion,
+/// D-20261019-Q8) through the page key, which folds a date spelling onto its
+/// journal (S12): `(page "2026-10-26")` names the Oct 26th, 2026 journal,
+/// read by the graph's one date answerer ([`reference_day`]). An ordinary
+/// page named like a date keeps its own name (P2).
 fn eval_page_name(op: CmpOp, value: &Value, page_name: &str, ctx: &EvalCtx) -> bool {
     let key = refs::page_key(page_name);
     let text = value.as_text();
+    let names = |text: &str| {
+        let requested = refs::page_key(text);
+        if ctx.ref_classes.ordinary_claim(&requested) {
+            return !ctx.is_journal && key == requested;
+        }
+        key == requested
+            || (ctx.is_journal
+                && ctx.journal.is_some()
+                && ctx.cache.reference_day(text, ctx.config) == ctx.journal)
+    };
     let listed = || {
-        value.as_list().map(|items| {
-            items.iter().any(|item| {
-                item.as_text()
-                    .is_some_and(|text| key == refs::page_key(text))
-            })
-        })
+        value
+            .as_list()
+            .map(|items| items.iter().any(|item| item.as_text().is_some_and(names)))
     };
     match op {
-        CmpOp::Eq => text.is_some_and(|text| key == refs::page_key(text)),
-        CmpOp::NotEq => text.is_some_and(|text| key != refs::page_key(text)),
+        CmpOp::Eq => text.is_some_and(names),
+        CmpOp::NotEq => text.is_some_and(|text| !names(text)),
         CmpOp::StartsWith => text.is_some_and(|text| key.starts_with(&page_prefix_key(text))),
         // A LIKE pattern keeps its boundary slashes: they are pattern text.
+        // Declared different question (I-12, census Q1): this folds a PATTERN
+        // to match against the page_key, it does not name a page, so it keeps
+        // edge whitespace and slashes that page_key would strip.
         CmpOp::Like => text.is_some_and(|text| {
             ctx.cache
                 .like(&key, &text.to_lowercase().nfc().collect::<String>())
+        }),
+        // `contains(name, 'x')`: a name of this page — its own or an alias —
+        // contains a name of `x`, aliases included. Logseq's `page-name` rules.
+        CmpOp::NameContains => text.is_some_and(|needle| {
+            let needle = refs::page_key(needle);
+            match ctx.cache.alias_names() {
+                Some(aliases) => aliases.any_contains(&key, &needle),
+                None => key.contains(&needle),
+            }
+        }),
+        // `contains('haystack', name)`: a name of the haystack (aliases
+        // included) contains a name of this page.
+        CmpOp::ContainedIn => text.is_some_and(|haystack| {
+            let haystack = refs::page_key(haystack);
+            match ctx.cache.alias_names() {
+                Some(aliases) => aliases.any_contains(&haystack, &key),
+                None => haystack.contains(&key),
+            }
         }),
         CmpOp::In => listed().unwrap_or(false),
         CmpOp::NotIn => listed().is_some_and(|hit| !hit),
@@ -1112,7 +1319,7 @@ const MODIFIED_KEYS: &[&str] = &["last-modified-at", "last_modified_at"];
 
 /// The wall clock in epoch milliseconds (OG `util/time-ms`).
 fn clock_now_ms() -> i64 {
-    std::time::SystemTime::now()
+    tine_core::clock::system_now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
@@ -1225,7 +1432,7 @@ mod tests {
     /// ordinary use still compiles and matches in linear time.
     #[test]
     fn regex_compilation_is_bounded_and_matching_is_linear() {
-        let started = std::time::Instant::now();
+        let started = tine_core::clock::Instant::now();
         assert!(
             compile_regex("(a{1000}){1000}").is_none(),
             "hostile program refused"

@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[path = "runtime_id_own_save_tests.rs"]
+mod runtime_id_own_save_tests;
 #[path = "s36_creation_tests.rs"]
 mod s36_creation_tests;
 
@@ -63,6 +65,7 @@ impl Unit {
             document: Document {
                 pre_block: Some(mark.into()),
                 roots: vec![],
+                org: false,
             },
             kinds: vec![EditKind::SaveBlock],
         };
@@ -279,6 +282,25 @@ impl Live {
     }
 
     fn build(files: &[(&str, &str)], checkpoint: bool, watch: crate::WatchMode) -> Self {
+        Self::build_with(files, checkpoint, watch, DraftOwnership::Owned)
+    }
+
+    /// A host whose caller's owner claim holds no lock (call 21).
+    fn unowned(files: &[(&str, &str)]) -> Self {
+        Self::build_with(
+            files,
+            false,
+            crate::WatchMode::Notify,
+            DraftOwnership::Unowned,
+        )
+    }
+
+    fn build_with(
+        files: &[(&str, &str)],
+        checkpoint: bool,
+        watch: crate::WatchMode,
+        drafts: DraftOwnership,
+    ) -> Self {
         let dir = match std::env::var_os("TINE_HOST_FS_ROOT") {
             Some(base) => tempfile::tempdir_in(base).unwrap(),
             None => tempfile::tempdir().unwrap(),
@@ -308,9 +330,16 @@ impl Live {
         let root = store.graph.root.clone();
         let (sender, mail) = mpsc::channel();
         let kinds = Kinds::default();
-        let host = PageHost::start(&store, &app, "test-graph", recording(&kinds), move |mail| {
-            let _ = sender.send(mail);
-        })
+        let host = PageHost::start(
+            &store,
+            &app,
+            "test-graph",
+            drafts,
+            recording(&kinds),
+            move |mail| {
+                let _ = sender.send(mail);
+            },
+        )
         .unwrap();
         Self {
             _dir: dir,
@@ -332,10 +361,15 @@ impl Live {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let mail = self
-                .mail
-                .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("no mail: {what}"));
+            let mail = self.mail.recv_timeout(left).unwrap_or_else(|_| {
+                let state = self.host.driver.shared.state_for_tests();
+                panic!(
+                    "no mail: {what}; page={:?}; job={:?}; saves={}",
+                    state.progress.host.pages.get(key),
+                    state.progress.host.job,
+                    state.progress.host.storage_diag.snapshot(),
+                )
+            });
             assert_eq!(
                 mail.session,
                 self.host.session(),
@@ -448,6 +482,45 @@ impl Live {
             assert!(Instant::now() < deadline, "{key} kept its timestamp");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// [`Self::rewrite_externally`] the way an editor's atomic save does:
+    /// the bytes are staged outside the graph and renamed over the page, so
+    /// the watcher can only ever read the old bytes or `body`. A truncating
+    /// `fs::write` exposes an empty page between its truncate and its write;
+    /// a watcher that reads it there indexes an empty page, which rightly
+    /// drops the page's runtime ids (another outline), and `body` is then
+    /// keyed positionally (seen under IO load, 2026-11-23).
+    fn replace_externally(&self, key: &str, body: &str) {
+        let path = self.root.join(key);
+        let staged = self.root.parent().unwrap().join("replace-staged");
+        let modified = || fs::metadata(&path).unwrap().modified().unwrap();
+        let before = modified();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            fs::write(&staged, body).unwrap();
+            fs::rename(&staged, &path).unwrap();
+            if modified() != before {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{key} kept its timestamp");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// [`Self::external`] through [`Self::replace_externally`]: held `key`
+    /// is replaced atomically, then its owner's observation of `body` is
+    /// awaited.
+    fn adopt_externally(&self, key: &str, body: &str) -> MailPage {
+        self.replace_externally(key, body);
+        let token = token(body);
+        self.wait(key, "observation", |mail| {
+            mail.page
+                .as_ref()
+                .is_some_and(|p| p.disk == Some(token.clone()))
+        })
+        .page
+        .unwrap()
     }
 
     fn until_disk(&self, key: &str, body: &str) {
@@ -567,6 +640,231 @@ fn open_submit_and_mail_round_trip_through_a_real_store() {
     live.until_recoverable(&needs);
     assert!(live.host.pages_recoverable(&needs));
     live.host.stop();
+}
+
+/// Browser core 5a round 3 (review finding 1): the desktop editor's save
+/// publishes its own document through the one runtime-id owner, so an
+/// unkeyed block never takes the id a kept block holds (prepend a root,
+/// insert a child, append after reparenting; Markdown and Org, LF and CRLF;
+/// the authored-id block among the kept ones).
+#[test]
+fn an_editor_save_holds_each_runtime_id_once() {
+    use crate::store::memory_owner_tests::{assert_distinct, edits, pages};
+    for (rel, crlf, text) in pages() {
+        for (edit, apply) in edits() {
+            let case = format!("{rel} crlf={crlf} {edit}");
+            let live = Live::new(&[(rel, &text)]);
+            let (key, page) = live.open(rel);
+            let MailText::Page { dto } = &page.text else {
+                panic!("{case}: an open answer carries the page");
+            };
+            let mut edited = dto.clone();
+            apply(&mut edited);
+            let (id, session) = (live.id(), live.host.session());
+            let kinds = [EditKind::SaveBlock];
+            (live
+                .host
+                .submit(session, id, &key, &edited, page.version, None, &kinds))
+            .unwrap();
+            assert!(live.answer(&key, id).answer.unwrap().took, "{case}");
+            // The index's row once it holds the save (what queries and
+            // references read; a read of a held page parses its bytes afresh).
+            let path = live.root.join(rel);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let roots: Vec<tine_core::model::BlockDto> = loop {
+                let roots = live.store.graph.with_pages(|pages| {
+                    let (_, doc) = pages.iter().find(|(entry, _)| entry.path == path).unwrap();
+                    doc.roots
+                        .iter()
+                        .map(tine_core::projection::block_to_dto)
+                        .collect()
+                });
+                if format!("{roots:?}").contains("omega") {
+                    break roots;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{case}: the save was never indexed"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let after = PageDto {
+                blocks: roots,
+                ..PageDto::clone(dto)
+            };
+            assert_distinct(&case, dto, &after);
+            live.host.stop();
+        }
+    }
+}
+
+/// The index row of held `rel` once its bytes are `text` (what queries and
+/// references read), as block DTOs.
+fn indexed_row(live: &Live, rel: &str, text: &str, case: &str) -> Vec<tine_core::model::BlockDto> {
+    let path = live.root.join(rel);
+    let rev = Some(crate::model::content_rev(text));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let row: Vec<tine_core::model::BlockDto> = live.store.graph.with_pages(|pages| {
+            let row = pages.iter().find(|(entry, _)| entry.path == path);
+            (row.into_iter())
+                .flat_map(|(_, doc)| doc.roots.iter().map(tine_core::projection::block_to_dto))
+                .collect()
+        });
+        let saved = format!("{row:?}").contains("omega");
+        if saved && live.store.graph.cached_rev(&path) == rev {
+            return row;
+        }
+        assert!(Instant::now() < deadline, "{case}: never indexed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Round 4 (review 909240cc finding 1), the desktop's owner adoption: after
+/// an editor's structural save, bytes it did not save that hold the same
+/// outline (any line terminator, a final terminator added or removed) keep
+/// the index row's runtime ids, as the desktop's reconciliation of an
+/// unheld page and a memory graph's raw write do (`Graph::kept_outline`).
+#[test]
+fn an_owner_adoption_of_the_same_outline_keeps_runtime_ids() {
+    use crate::store::memory_owner_tests::{assert_distinct, edits, equivalents, pages};
+    for (rel, _, text) in pages().into_iter().filter(|(_, crlf, _)| !crlf) {
+        for (edit, apply) in edits() {
+            let case = format!("{rel} {edit}");
+            let live = Live::new(&[(rel, &text)]);
+            let (key, page) = live.open(rel);
+            let MailText::Page { dto } = &page.text else {
+                panic!("{case}: an open answer carries the page");
+            };
+            let mut edited = dto.clone();
+            apply(&mut edited);
+            let (id, session) = (live.id(), live.host.session());
+            let kinds = [EditKind::SaveBlock];
+            (live
+                .host
+                .submit(session, id, &key, &edited, page.version, None, &kinds))
+            .unwrap();
+            assert!(live.answer(&key, id).answer.unwrap().took, "{case}");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let saved = loop {
+                let text = fs::read_to_string(live.root.join(rel)).unwrap();
+                if text.contains("omega") {
+                    break text;
+                }
+                assert!(Instant::now() < deadline, "{case}: never saved");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let kept = indexed_row(&live, rel, &saved, &case);
+            let held = PageDto {
+                blocks: kept.clone(),
+                ..PageDto::clone(dto)
+            };
+            assert_distinct(&case, dto, &held);
+            // Bytes the file already holds are no observation.
+            let mut last = saved.clone();
+            for (variant, bytes) in equivalents(&saved) {
+                if bytes == last {
+                    continue;
+                }
+                last.clone_from(&bytes);
+                let case = format!("{case}, then {variant}");
+                live.adopt_externally(rel, &bytes);
+                let now = indexed_row(&live, rel, &bytes, &case);
+                let pairs = |blocks: &[tine_core::model::BlockDto]| {
+                    let mut out = Vec::new();
+                    fn walk(
+                        blocks: &[tine_core::model::BlockDto],
+                        out: &mut Vec<(String, String)>,
+                    ) {
+                        for block in blocks {
+                            out.push((block.raw.clone(), block.id.clone()));
+                            walk(&block.children, out);
+                        }
+                    }
+                    walk(blocks, &mut out);
+                    out
+                };
+                assert_eq!(
+                    pairs(&now),
+                    pairs(&kept),
+                    "{case}: every block keeps its id"
+                );
+            }
+            live.host.stop();
+        }
+    }
+}
+
+/// The same adoption through a closed page (path R): the page is closed
+/// after the structural save, rewritten with the same outline while closed,
+/// and opened again. The reopening hold retires the disk row into a claim and
+/// publishes the bytes it did not save; the claim's document is the page's
+/// current row, so [`kept_outline`](crate::model::page_parse) keeps its ids.
+#[test]
+fn a_reopened_page_rewritten_with_the_same_outline_keeps_runtime_ids() {
+    use crate::store::memory_owner_tests::{edits, equivalents, pages};
+    let pairs = |blocks: &[tine_core::model::BlockDto]| {
+        fn walk(blocks: &[tine_core::model::BlockDto], out: &mut Vec<(String, String)>) {
+            for block in blocks {
+                out.push((block.raw.clone(), block.id.clone()));
+                walk(&block.children, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(blocks, &mut out);
+        out
+    };
+    for (rel, _, text) in pages().into_iter().filter(|(_, crlf, _)| !crlf) {
+        for (edit, apply) in edits() {
+            let case = format!("{rel} {edit}");
+            let live = Live::new(&[(rel, &text)]);
+            let (key, page) = live.open(rel);
+            let MailText::Page { dto } = &page.text else {
+                panic!("{case}: an open answer carries the page");
+            };
+            let mut edited = dto.clone();
+            apply(&mut edited);
+            let (id, session) = (live.id(), live.host.session());
+            let kinds = [EditKind::SaveBlock];
+            (live
+                .host
+                .submit(session, id, &key, &edited, page.version, None, &kinds))
+            .unwrap();
+            assert!(live.answer(&key, id).answer.unwrap().took, "{case}");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let saved = loop {
+                let text = fs::read_to_string(live.root.join(rel)).unwrap();
+                if text.contains("omega") {
+                    break text;
+                }
+                assert!(Instant::now() < deadline, "{case}: never saved");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let kept = pairs(&indexed_row(&live, rel, &saved, &case));
+            let Some((variant, bytes)) = equivalents(&saved).into_iter().find(|(_, b)| *b != saved)
+            else {
+                continue;
+            };
+            let case = format!("{case}, closed, then {variant}, reopened");
+            live.close(&key);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while live.held(rel) {
+                assert!(Instant::now() < deadline, "{case}: never released");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            live.replace_externally(rel, &bytes);
+            live.until_indexed(rel, &bytes);
+            let _ = live.open(rel);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !live.held(rel) {
+                assert!(Instant::now() < deadline, "{case}: never held");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let now = pairs(&indexed_row(&live, rel, &bytes, &case));
+            assert_eq!(now, kept, "{case}: every block keeps its id");
+            live.host.stop();
+        }
+    }
 }
 
 /// Q-P2b-3 (GH #538): the save-failure notice names the failed platform
@@ -853,6 +1151,23 @@ fn q2_a_block_reference_barrier_needs_the_id_in_the_published_bytes() {
     assert_eq!(live.disk(&key), "- target\n- more\n");
     let barrier = |version| vec![(key.clone(), version, Some(ID.to_string()))];
     assert!(live.host.pages_published(&[(key.clone(), v2, None)]));
+    assert_eq!(
+        live.host.wait_published(
+            live.host.session(),
+            &[(key.clone(), v2, None)],
+            Duration::from_secs(20)
+        ),
+        (
+            PageOperation::Applied,
+            vec![PublishedRevision {
+                key: key.clone(),
+                version: v3,
+                rev: Some(FileRev::from_bytes(b"- target\n- more\n")),
+            }],
+            vec![]
+        ),
+        "a skipped version returns the revision actually published"
+    );
     assert!(
         !live.host.pages_published(&barrier(v2)),
         "Q2: no publication of the target held the id"
@@ -864,6 +1179,9 @@ fn q2_a_block_reference_barrier_needs_the_id_in_the_published_bytes() {
     assert!(live.host.pages_published(&barrier(v2)));
     // Typing on: the page is dirty again, and v4's completed publication
     // (the index watermark) still answers the barrier.
+    // Hold the next index result so the driver cannot prove the newer input
+    // while the wait is in flight.
+    live.index_faults(u32::MAX);
     let more = format!("{stamped}- typing\n");
     let id = live.submit(&key, &more, v4, None).unwrap();
     live.answer(&key, id);
@@ -871,7 +1189,81 @@ fn q2_a_block_reference_barrier_needs_the_id_in_the_published_bytes() {
         live.host.pages_published(&barrier(v4)),
         "§4.4: a completed publication at v4 satisfies a v4 barrier"
     );
+    assert_eq!(
+        live.host
+            .wait_published(live.host.session(), &barrier(v4), Duration::from_secs(20))
+            .1,
+        vec![PublishedRevision {
+            key: key.clone(),
+            version: v4,
+            rev: Some(FileRev::from_bytes(stamped.as_bytes()))
+        }],
+        "newer unproved input does not replace the publication evidence"
+    );
+    live.index_faults(0);
     live.host.stop();
+}
+
+#[test]
+fn gh964_publication_evidence_survives_observations_and_failed_indexing() {
+    let mut book = Book::default();
+    let publication = |version: Option<u64>, bytes: &[u8]| Publication {
+        key: "a.md".into(),
+        spelling: "a.md".into(),
+        bytes: Some(Arc::from(bytes)),
+        own: version.map(|v| (v, None)),
+        stamp: None,
+    };
+    // Indexing's result carries the revision it hashed (`bridge::index`).
+    let indexed = |bytes: &[u8]| Indexing::Indexed(Some(FileRev::from_bytes(bytes)));
+    book.record(
+        vec![(publication(Some(3), b"- saved\n"), indexed(b"- saved\n"))],
+        0,
+    );
+    book.record(
+        vec![(publication(None, b"- external\n"), indexed(b"- external\n"))],
+        0,
+    );
+    assert_eq!(book.index["a.md"].1, 3);
+    assert_eq!(
+        book.index["a.md"].2,
+        Some(FileRev::from_bytes(b"- saved\n"))
+    );
+    book.record(
+        vec![(publication(Some(4), b"- not indexed\n"), Indexing::Failed)],
+        0,
+    );
+    assert_eq!(book.index["a.md"].1, 3);
+    assert_eq!(
+        book.index["a.md"].2,
+        Some(FileRev::from_bytes(b"- saved\n"))
+    );
+    book.record(
+        vec![(publication(Some(5), b"- latest\n"), indexed(b"- latest\n"))],
+        0,
+    );
+    assert_eq!(book.index.len(), 1);
+    assert_eq!(book.index["a.md"].1, 5);
+    assert_eq!(
+        book.index["a.md"].2,
+        Some(FileRev::from_bytes(b"- latest\n"))
+    );
+    book.record(
+        vec![(
+            Publication {
+                bytes: None,
+                ..publication(Some(6), b"")
+            },
+            Indexing::Indexed(None),
+        )],
+        0,
+    );
+    assert_eq!(book.index["a.md"].1, 6);
+    assert_eq!(book.index["a.md"].2, None);
+    println!(
+        "gh964 retained revision inline bytes: {}",
+        std::mem::size_of::<(Text, u64, Option<FileRev>)>() - std::mem::size_of::<(Text, u64)>()
+    );
 }
 
 /// Q5 (REVIEW-3): an untouched opened page owes no save. Once its Open
@@ -1014,9 +1406,16 @@ fn a_restore_stop_saves_every_edit_and_a_fresh_host_reads_the_restored_tree() {
     }
     let (sender, mail) = mpsc::channel();
     let kinds = Kinds::default();
-    let host = PageHost::start(&store, &app, "test-graph", recording(&kinds), move |mail| {
-        let _ = sender.send(mail);
-    })
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        recording(&kinds),
+        move |mail| {
+            let _ = sender.send(mail);
+        },
+    )
     .unwrap();
     let live = Live {
         _dir,
@@ -1159,7 +1558,20 @@ fn v3_an_external_return_to_the_pre_save_observation_updates_the_index() {
     let writer = live.store.writer.lock().unwrap();
     let id = live.submit(&key, "- p\n", page.version, None).unwrap();
     let saved = live.answer(&key, id).page.unwrap().version;
-    live.until_disk(&key, "- p\n");
+    // A visible rename can still fail the directory-sync publication check.
+    // Wait for the host's completed save while the writer keeps its index
+    // publication (and the watcher's observation of P) blocked.
+    let shared = &live.host.driver.shared;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !shared.state_for_tests().progress.host.pages[&key].clean() {
+        assert!(Instant::now() < deadline, "the save never completed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        shared.state_for_tests().progress.host.pages[&key].obs,
+        Some(text("- a\n")),
+        "the watcher has not observed the saved bytes"
+    );
     live.rewrite_externally(&key, "- a\n");
     drop(writer);
     live.wait(&key, "the adopted return", |mail| {
@@ -1449,7 +1861,7 @@ fn a4_a_held_path_lock_does_not_stall_another_pages_due_save() {
 /// index failure keeps the restore waiting and a success lets it close.
 #[test]
 fn v5_a_restore_waits_for_a_collected_publication_in_flight() {
-    for (indexing, ready) in [(Indexing::Failed, false), (Indexing::Indexed, true)] {
+    for (failed, ready) in [(true, false), (false, true)] {
         let mut u = Unit::new();
         let version = u.version();
         u.submit("saved", version, None, "saved");
@@ -1468,6 +1880,10 @@ fn v5_a_restore_waits_for_a_collected_publication_in_flight() {
             StopState::Waiting,
             "V5: the restore was ready with a publication in flight"
         );
+        let indexing = match failed {
+            true => Indexing::Failed,
+            false => Indexing::Indexed(publication.bytes.as_deref().map(FileRev::from_bytes)),
+        };
         u.book.record(vec![(publication, indexing)], 0);
         let state = stop_state(&u.progress, &u.book);
         assert_eq!(state == StopState::Ready, ready, "{state:?}");
@@ -1477,8 +1893,11 @@ fn v5_a_restore_waits_for_a_collected_publication_in_flight() {
 #[path = "binding_stop_tests.rs"]
 mod stop_saved;
 
+#[path = "binding_departure_tests.rs"]
+mod departure;
+
 #[path = "binding_rename_tests.rs"]
-mod rename;
+pub(super) mod rename;
 
 #[path = "binding_apply_tests.rs"]
 mod apply_tests;
@@ -1543,6 +1962,64 @@ fn v4_a_read_or_rebuild_never_indexes_a_held_page() {
     live.host.stop();
 }
 
+/// REG-PANIC-UNDECODABLE-KEEPS-CACHE: the host's publication of a page no
+/// host holds any more, with bytes no parse may take, costs that file only:
+/// it is listed and every other page keeps its cached row. It discarded the
+/// whole cache before, and with it every other file's reported state.
+#[test]
+fn a_publication_of_bytes_no_parse_may_take_costs_that_file_only() {
+    let oversized = vec![b' '; crate::model::PARSE_INPUT_MAX_BYTES as usize + 1];
+    for (tag, bytes) in [
+        ("undecodable", b"- a \xff\xfe\n".to_vec()),
+        ("oversized", oversized),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("pages")).unwrap();
+        fs::write(temp.path().join("pages/a.md"), "- a [[Target]]\n").unwrap();
+        fs::write(temp.path().join("pages/b.md"), "- b [[Target]]\n").unwrap();
+        let store = Store::open(temp.path(), Default::default()).unwrap().0;
+        store.whole_graph().unwrap();
+        let cached = |store: &Store| {
+            let pages = store
+                .graph
+                .peek_pages()
+                .expect("the page cache stays built");
+            let (_, doc) = (pages
+                .iter()
+                .find(|(entry, _)| entry.rel_path_str() == "pages/b.md"))
+            .expect("b stays cached");
+            Arc::clone(doc)
+        };
+        let before = cached(&store);
+        let writer = store.writer.lock().unwrap();
+        // The bytes the host read from the file, as it publishes them.
+        fs::write(temp.path().join("pages/a.md"), &bytes).unwrap();
+        let publication = Publication {
+            key: "pages/a.md".into(),
+            spelling: "pages/a.md".into(),
+            bytes: Some(Arc::from(&bytes[..])),
+            own: None,
+            stamp: None,
+        };
+        assert!(
+            matches!(index(&store, &publication), Indexing::Indexed(_)),
+            "{tag}"
+        );
+        drop(writer);
+        let view = store.whole_graph().unwrap();
+        let listed: Vec<_> = (view.unreadable_files().iter())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert_eq!(listed, ["pages/a.md"], "{tag}");
+        assert!(
+            Arc::ptr_eq(&before, &cached(&store)),
+            "{tag}: b was read again"
+        );
+        assert_eq!(view.backlinks("Target").unwrap().len(), 1, "{tag}");
+        store.close();
+    }
+}
+
 /// H1 #3 (REVIEW-AH2-AW1-plan R6, (G)): the consumer's external
 /// publication names the page from the bytes it publishes, while the file
 /// says something else.
@@ -1563,7 +2040,7 @@ fn a_consumer_publication_names_the_bytes_it_publishes() {
         own: None,
         stamp: None,
     };
-    assert!(index(&store, &publication));
+    assert!(matches!(index(&store, &publication), Indexing::Indexed(_)));
     drop(writer);
     let view = store.whole_graph().unwrap();
     assert!(
@@ -1580,6 +2057,128 @@ fn a_consumer_publication_names_the_bytes_it_publishes() {
         ),
         "(G): the publication named the page from its file"
     );
+    store.close();
+}
+
+/// REG-LOADING-JOURNAL-DAY-ON-HELD-PATH: an owner's first reading before the
+/// first view defers without a change, and still names its journal day. The
+/// file name is not the proposed one, so the answer can only come from the
+/// day index.
+#[test]
+fn a_journal_file_delivered_on_a_held_path_during_load_names_its_day() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("journals")).unwrap();
+    fs::write(temp.path().join(".tine-test-pause-load"), "").unwrap();
+    let store = Store::open(temp.path(), Default::default()).unwrap().0;
+    let day = crate::Day(
+        tine_core::date::JournalDate {
+            year: 2026,
+            month: 10,
+            day: 2,
+        }
+        .ordinal_key(),
+    );
+    let writer = store.writer.lock().unwrap();
+    store.graph.hold_unhosted("journals/2026-10-02.md");
+    fs::write(temp.path().join("journals/2026-10-02.md"), "- delivered\n").unwrap();
+    let publication = Publication {
+        key: "journals/2026-10-02.md".into(),
+        spelling: "journals/2026-10-02.md".into(),
+        bytes: Some(Arc::from(&b"- delivered\n"[..])),
+        own: None,
+        stamp: None,
+    };
+    assert!(matches!(index(&store, &publication), Indexing::Indexed(_)));
+    drop(writer);
+    assert_eq!(
+        store.journal_id(day, false).as_str(),
+        "journals/2026-10-02.md"
+    );
+    fs::remove_file(temp.path().join(".tine-test-pause-load")).unwrap();
+    store.close();
+}
+
+/// REG-LOADING-ECHO-KEEPS-RACED: before the first view an owner observes its
+/// own deferred save (the read before its next edit, the production echo),
+/// and a delivery with a preserved old mtime lands between that read and the
+/// stamp. The echo's file is dropped; its race must not be: the stamp now
+/// says "the save's bytes" over the delivery's metadata, and no later diff
+/// rereads the file.
+#[test]
+fn a_filtered_echo_keeps_the_delivery_that_raced_it() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("pages")).unwrap();
+    let path = temp.path().join("pages/c.md");
+    fs::write(&path, "- old\n").unwrap();
+    fs::write(temp.path().join(".tine-test-pause-load"), "").unwrap();
+    let store = Store::open(
+        temp.path(),
+        crate::OpenOptions {
+            watch: crate::WatchMode::Poll,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let parsed: crate::store::TestPause =
+        Arc::new((Mutex::new((false, false)), std::sync::Condvar::new()));
+    *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&parsed));
+    fs::remove_file(temp.path().join(".tine-test-pause-load")).unwrap();
+    {
+        let (state, ready) = &*parsed;
+        let mut state = state.lock().unwrap();
+        while !state.0 {
+            state = ready.wait(state).unwrap();
+        }
+    }
+    let publication = |own| Publication {
+        key: "pages/c.md".into(),
+        spelling: "pages/c.md".into(),
+        bytes: Some(Arc::from(&b"- own\n"[..])),
+        own,
+        stamp: None,
+    };
+    {
+        let _writer = store.writer.lock().unwrap();
+        store.graph.hold_unhosted("pages/c.md");
+        fs::write(&path, "- own\n").unwrap();
+        assert!(matches!(
+            index(&store, &publication(Some((1, None)))),
+            Indexing::Indexed(_)
+        ));
+        assert!(store
+            .deferred_rev(&FileId::from("pages/c.md".to_owned()))
+            .is_some());
+        fs::write(&path, "- delivered\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
+        assert!(matches!(
+            index(&store, &publication(None)),
+            Indexing::Indexed(_)
+        ));
+    }
+    {
+        let (state, ready) = &*parsed;
+        state.lock().unwrap().1 = true;
+        ready.notify_all();
+    }
+    store.whole_graph().unwrap();
+    // Released after the first view: its row is the save's, so the release
+    // rereads the file only if the race reached the stamp.
+    {
+        let _writer = store.writer.lock().unwrap();
+        store.watch.release_hold("pages/c.md");
+        store.publish_retired();
+    }
+    let view = store.whole_graph().unwrap();
+    let raw = view.corpus(None, false).pages[0].document.roots[0]
+        .raw()
+        .to_owned();
+    assert_eq!(raw, "delivered");
     store.close();
 }
 
@@ -1619,7 +2218,15 @@ fn e101_every_host_instance_and_reload_draws_a_fresh_session() {
     let app = live.app();
     let Live { store, host, .. } = live;
     host.stop();
-    let host = PageHost::start(&store, &app, "test-graph", |_, _| {}, |_| {}).unwrap();
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        |_, _| {},
+        |_| {},
+    )
+    .unwrap();
     assert!(
         ![first, reloaded.session].contains(&host.session()),
         "E101: a relaunched host draws a new session"
@@ -1645,6 +2252,7 @@ fn f1_publication_queries_never_answer_for_another_session() {
         let wait = scope.spawn(|| {
             live.host
                 .wait_published(first, &unpublished, Duration::from_secs(20))
+                .0
         });
         std::thread::sleep(Duration::from_millis(200));
         live.host.window_reloaded();
@@ -1660,12 +2268,14 @@ fn f1_publication_queries_never_answer_for_another_session() {
     let now = live.host.session();
     assert_eq!(
         live.host
-            .wait_published(now, &published, Duration::from_secs(20)),
+            .wait_published(now, &published, Duration::from_secs(20))
+            .0,
         PageOperation::Applied
     );
     assert_eq!(
         live.host
-            .wait_published(first, &published, Duration::from_secs(20)),
+            .wait_published(first, &published, Duration::from_secs(20))
+            .0,
         PageOperation::Refused,
         "F1: never success for an earlier session"
     );
@@ -1674,14 +2284,23 @@ fn f1_publication_queries_never_answer_for_another_session() {
     let app = live.app();
     let Live { store, host, .. } = live;
     host.stop();
-    let host = PageHost::start(&store, &app, "test-graph", |_, _| {}, |_| {}).unwrap();
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        |_, _| {},
+        |_| {},
+    )
+    .unwrap();
     assert_eq!(
         host.owed(now, None),
         None,
         "F1: a relaunched host refuses it too"
     );
     assert_eq!(
-        host.wait_published(now, &published, Duration::from_secs(1)),
+        host.wait_published(now, &published, Duration::from_secs(1))
+            .0,
         PageOperation::Refused
     );
     host.stop();
@@ -1719,6 +2338,61 @@ fn a_discard_takes_the_current_disk_and_an_old_session_discard_is_not_admitted()
     );
     assert_eq!(live.disk(&key), "- one\n");
     live.host.stop();
+}
+
+/// What a retried Quick Capture reads: the version of a text the host took
+/// while the file had changed outside is never reported as written by a
+/// Discard that follows it; a Keep mine that follows it reports its own
+/// version, with the bytes it wrote.
+#[test]
+fn wait_published_reports_a_conflicted_text_only_when_keep_mine_wrote_it() {
+    let trace = |keep: bool| {
+        let live = Live::new(&[("pages/a.md", "- one\n")]);
+        let (key, opened) = live.open("pages/a.md");
+        let theirs = "- theirs\n";
+        assert!(!live.external(&key, theirs).conflict);
+        let mine = "- one\n- captured\n";
+        let id = live.submit(&key, mine, opened.version, None).unwrap();
+        let mail = live.answer(&key, id);
+        let (answer, page) = (mail.answer.unwrap(), mail.page.unwrap());
+        assert!(
+            answer.took && page.conflict,
+            "the host took the text, in conflict"
+        );
+        let taken = answer.version;
+        let resolved = if keep {
+            let id = live.submit(&key, mine, page.version, Some(&token(theirs)));
+            live.answer(&key, id.unwrap()).answer.unwrap().version
+        } else {
+            let id = live.id();
+            live.host.discard(live.host.session(), id, &key).unwrap();
+            live.answer(&key, id).page.unwrap().version
+        };
+        let (operation, written, _) = live.host.wait_published(
+            live.host.session(),
+            &[(key.clone(), resolved, None)],
+            Duration::from_secs(20),
+        );
+        assert_eq!(operation, PageOperation::Applied);
+        assert_eq!(live.disk(&key), if keep { mine } else { theirs });
+        live.host.stop();
+        (taken, resolved, written)
+    };
+    let (taken, _, written) = trace(false);
+    assert!(
+        written.iter().all(|row| row.version != taken),
+        "a Discard never reports the discarded text's version as written: {written:?}"
+    );
+    let (_, kept, written) = trace(true);
+    assert_eq!(
+        written,
+        vec![PublishedRevision {
+            key: "pages/a.md".into(),
+            version: kept,
+            rev: Some(FileRev::from_bytes(b"- one\n- captured\n")),
+        }],
+        "Keep mine reports the version it wrote"
+    );
 }
 
 /// N1 (OG-RULES Rule 8, STEP3 §3.2 `kinds`): a published page's edit kinds
@@ -1811,7 +2485,7 @@ fn wait_published_is_true_on_publication_false_on_conflict_or_bound() {
     let long = Duration::from_secs(20);
     let session = live.host.session();
     let wait = |needs: &[(String, u64, Option<String>)], bound| {
-        live.host.wait_published(session, needs, bound)
+        live.host.wait_published(session, needs, bound).0
     };
     assert_eq!(
         wait(&[(key.clone(), version, None)], long),
@@ -1843,6 +2517,61 @@ fn wait_published_is_true_on_publication_false_on_conflict_or_bound() {
     live.host.stop();
 }
 
+/// tine#1041: a refused wait names the files of the needed keys its own
+/// tests matched, and only those. In one batch `pages/A.md` publishes and `pages/Z.md` is
+/// conflicted: the refusal carries `Z` alone, so the window's switch refusal
+/// names and opens `Z`, never `A`.
+#[test]
+fn wait_published_refusal_names_only_the_pages_that_refused() {
+    let live = Live::new(&[("pages/A.md", "- a\n"), ("pages/Z.md", "- z\n")]);
+    live.submits_wait();
+    let (a, page) = live.open("pages/A.md");
+    let id = live.submit(&a, "- a two\n", page.version, None).unwrap();
+    let va = live.answer(&a, id).answer.unwrap().version;
+    let (z, page) = live.open("pages/Z.md");
+    let id = live.submit(&z, "- mine\n", page.version, None).unwrap();
+    let vz = live.answer(&z, id).answer.unwrap().version;
+    fs::write(live.root.join(&z), "- theirs\n").unwrap();
+    let needs = [(a.clone(), va, None), (z.clone(), vz, None)];
+    assert_eq!(
+        live.host
+            .wait_published(live.host.session(), &needs, Duration::from_secs(20)),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/Z.md".to_string()]
+        ),
+        "the refusal names the conflicted page only"
+    );
+    live.until_published(&[(a.clone(), va, None)]);
+    assert_eq!(live.disk(&a), "- a two\n");
+    live.host.stop();
+}
+
+/// tine#1041 (tine#1033's shape): a needed page whose save keeps failing is
+/// named by the refusal.
+#[test]
+fn wait_published_refusal_names_a_page_whose_save_keeps_failing() {
+    let live = Live::new(&[("pages/a.md", "- one\n")]);
+    live.faults(super::io::Phase::PageTemp, 10_000);
+    let (key, page) = live.open("pages/a.md");
+    let id = live.submit(&key, "- two\n", page.version, None).unwrap();
+    let version = live.answer(&key, id).answer.unwrap().version;
+    assert_eq!(
+        live.host.wait_published(
+            live.host.session(),
+            &[(key.clone(), version, None)],
+            Duration::from_secs(20)
+        ),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/a.md".to_string()]
+        ),
+    );
+    live.host.stop();
+}
+
 /// REVIEW-3b-P2b R3: with real taken debt (a version whose save keeps
 /// failing), a publication wait is Refused once nothing will publish it: the
 /// driver ended, the host went down, or its state is poisoned (failure, not a
@@ -1866,8 +2595,8 @@ fn wait_published_refuses_once_the_driver_ended_or_the_host_is_down() {
     assert!(ended.host.driver.shared.ended());
     assert_eq!(
         ended.host.wait_published(session, &needs, bound),
-        PageOperation::Refused,
-        "an ended driver publishes nothing"
+        (PageOperation::Refused, vec![], vec![]),
+        "an ended driver publishes nothing, and its refusal names no file"
     );
 
     let down = Live::new(&[("pages/a.md", "- one\n")]);
@@ -1879,8 +2608,8 @@ fn wait_published_refuses_once_the_driver_ended_or_the_host_is_down() {
         .with_state_for_tests(|state| state.progress.host.stop());
     assert_eq!(
         down.host.wait_published(session, &needs, bound),
-        PageOperation::Refused,
-        "a host that is down publishes nothing"
+        (PageOperation::Refused, vec![], vec![]),
+        "a host that is down publishes nothing, and its refusal names no file"
     );
     down.host.stop();
 
@@ -1894,7 +2623,7 @@ fn wait_published_refuses_once_the_driver_ended_or_the_host_is_down() {
     });
     assert!(poisoner.join().is_err());
     let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        poisoned.host.wait_published(session, &needs, bound)
+        poisoned.host.wait_published(session, &needs, bound).0
     }));
     // Torn down before the assertion: a failure's unwind would meet the
     // failed host's panicking teardown and abort the binary.
@@ -1935,7 +2664,8 @@ fn q_p2b_4_a_deletion_in_flight_is_owed_and_unpublished_until_its_file_is_gone()
         let needs = [(owed[0].0.clone(), owed[0].1, None)];
         assert_eq!(
             live.host
-                .wait_published(session, &needs, Duration::from_millis(300)),
+                .wait_published(session, &needs, Duration::from_millis(300))
+                .0,
             PageOperation::Pending
         );
         assert!(live.root.join("pages/a.md").exists());
@@ -1947,7 +2677,8 @@ fn q_p2b_4_a_deletion_in_flight_is_owed_and_unpublished_until_its_file_is_gone()
         );
         assert_eq!(
             live.host
-                .wait_published(session, &needs, Duration::from_secs(20)),
+                .wait_published(session, &needs, Duration::from_secs(20))
+                .0,
             PageOperation::Applied
         );
     });
@@ -1994,7 +2725,8 @@ fn q_p2b_4_a_queued_submit_is_owed_until_its_text_is_on_disk() {
     let needs: Vec<_> = owed.into_iter().map(|(k, v)| (k, v, None)).collect();
     assert_eq!(
         live.host
-            .wait_published(session, &needs, Duration::from_millis(300)),
+            .wait_published(session, &needs, Duration::from_millis(300))
+            .0,
         PageOperation::Pending
     );
     assert_eq!(live.disk(&key), "- one\n");
@@ -2009,7 +2741,8 @@ fn q_p2b_4_a_queued_submit_is_owed_until_its_text_is_on_disk() {
         let needs: Vec<_> = owed.into_iter().map(|(k, v)| (k, v, None)).collect();
         assert_eq!(
             live.host
-                .wait_published(session, &needs, Duration::from_secs(20)),
+                .wait_published(session, &needs, Duration::from_secs(20))
+                .0,
             PageOperation::Applied
         );
     }
@@ -2103,9 +2836,16 @@ fn s9_draft_status_names_recovered_and_unsaved_pages() {
     crate::page_host::faults::fail(Phase::PageTemp, std::io::ErrorKind::Other, 100);
     let (sender, mail) = mpsc::channel();
     let kinds = Kinds::default();
-    let host = PageHost::start(&store, &app, "test-graph", recording(&kinds), move |mail| {
-        let _ = sender.send(mail);
-    })
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        recording(&kinds),
+        move |mail| {
+            let _ = sender.send(mail);
+        },
+    )
     .unwrap();
     let live = Live {
         _dir,
@@ -2534,9 +3274,16 @@ fn the_kinds_sink_runs_outside_the_store_writer() {
         seen.lock().unwrap().push(taken);
     };
     let (sender, mail) = mpsc::channel();
-    let host = PageHost::start(&store, &app, "test-graph", kinds, move |mail| {
-        let _ = sender.send(mail);
-    })
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        kinds,
+        move |mail| {
+            let _ = sender.send(mail);
+        },
+    )
     .unwrap();
     let live = Live {
         root: store.graph.root.clone(),
@@ -2586,9 +3333,16 @@ fn a_driver_panic_mid_delivery_leaves_the_store_writable_and_closable() {
         }
     };
     let (sender, mail) = mpsc::channel();
-    let host = PageHost::start(&store, &app, "test-graph", kinds, move |mail| {
-        let _ = sender.send(mail);
-    })
+    let host = PageHost::start(
+        &store,
+        &app,
+        "test-graph",
+        crate::DraftOwnership::Owned,
+        kinds,
+        move |mail| {
+            let _ = sender.send(mail);
+        },
+    )
     .unwrap();
     let shared = Arc::clone(&host.driver.shared);
     let poisoner = Arc::clone(&shared);
@@ -2713,4 +3467,87 @@ fn the_host_read_returns_the_held_buffer_not_the_file() {
     assert_eq!((absent.bytes, absent.revision), (None, None));
     live.until_disk(&key, "- two\n");
     live.host.stop();
+}
+
+/// Call 21: a host whose owner claim yields no lease starts with drafts
+/// unowned. Its page saves are unchanged; it creates, writes and retires
+/// nothing in the draft namespace, says why crash recovery is off, Retry
+/// cannot bring it up, and a paired move (its destructive step needs a
+/// durable vehicle) fails typed with nothing changed.
+#[test]
+fn call21_an_unowned_host_saves_pages_and_writes_no_draft() {
+    let live = Live::unowned(&[("pages/a.md", "- one\n")]);
+    let drafts = live.app().join("drafts-v2");
+    let unavailable = live
+        .host
+        .draft_status()
+        .unavailable
+        .expect("drafts are down");
+    assert!(unavailable.contains("owner lock"), "{unavailable}");
+    let (key, page) = live.open("pages/a.md");
+    let id = live.submit(&key, "- two\n", page.version, None).unwrap();
+    let version = live.answer(&key, id).answer.unwrap().version;
+    live.until_published(&[(key.clone(), version, None)]);
+    assert_eq!(live.disk(&key), "- two\n");
+    assert!(live.host.drafts_retry().is_err());
+    assert!(live.host.draft_status().unavailable.is_some());
+    let moving = HostOp {
+        separate_case_entries: false,
+        inputs: None,
+        creation_checks: Vec::new(),
+        pages: vec![
+            (
+                PageId::from("pages/b.md"),
+                Effect::Write(Arc::from(&b"- two\n"[..])),
+                Expected::Absent,
+            ),
+            (
+                PageId::from("pages/a.md"),
+                Effect::Delete,
+                Expected::Bytes(Arc::from(&b"- two\n"[..])),
+            ),
+        ],
+        kinds: vec![EditKind::InsertBlocks],
+        policy: Input::Refuse,
+        moves: vec![(PageId::from("pages/b.md"), PageId::from("pages/a.md"))],
+        publications: None,
+        view: None,
+        saved: Vec::new(),
+    };
+    assert_eq!(live.host.apply(moving), Err(ApplyRefusal::DraftFailed));
+    assert_eq!(live.disk(&key), "- two\n");
+    assert!(!live.root.join("pages/b.md").exists());
+    // Only the page save's own custody (its guarded trash marker, unchanged
+    // by ownership) may live there: no vehicle, decision or temp file.
+    let custody = drafts.join("test-graph").join("trash-custody");
+    let created: Vec<_> = walkdir_names(&drafts)
+        .into_iter()
+        .filter(|name| !std::path::Path::new(name).starts_with(&custody))
+        .filter(|name| std::path::Path::new(name) != drafts.join("test-graph"))
+        .collect();
+    assert!(
+        created.is_empty(),
+        "an unowned host wrote a draft: {created:?}"
+    );
+    assert!(live.drafts().is_empty());
+    live.host.stop();
+}
+
+/// Every entry under `dir` (none when it is missing).
+fn walkdir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            names.push(entry.path().display().to_string());
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(entry.path());
+            }
+        }
+    }
+    names.sort();
+    names
 }

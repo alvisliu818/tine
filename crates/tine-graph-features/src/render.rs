@@ -1,5 +1,6 @@
 //! HTML byte rendering for print and static publication.
 
+use crate::output_comments::{collect_wanted_doc_blocks, flat_text, OutlineNode};
 use crate::render_query_cache::{QueryCache, QueryCacheKey, SharedQueryCache};
 use crate::{macro_budget::within as budgeted, print::PrintOpts};
 use serde_json::json;
@@ -8,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use tine_core::doc::{self, DocBlock};
+use tine_core::html_sanitize::safe_export_url;
 use tine_core::lsdoc::ast::{Block, Inline, Url};
-use tine_core::model::{BlockDto, BlockPreview, Format, PageKind, RefGroup};
+use tine_core::model::{BlockPreview, Format, PageKind, RefGroup};
 use tine_core::projection::{block_to_bounded_dto, subtree_node_count};
 use tine_core::query::wire_parse::QueryTextDialect;
 use tine_core::refs::block_id;
@@ -21,7 +23,7 @@ mod render_facets;
 #[path = "render_lookups.rs"]
 mod render_lookups;
 #[path = "render_query_source.rs"]
-mod render_query_source;
+pub(crate) mod render_query_source;
 #[path = "render_sheets.rs"]
 mod render_sheets;
 use render_facets::{emit_header_facets, emit_trailer_facets, Ordinal};
@@ -33,6 +35,7 @@ pub use render_sheets::{sheet_inputs, SheetExport, SheetIndex, SheetInput};
 mod review_tests;
 
 pub(crate) struct RenderGraph<'a> {
+    pub include_comments: bool,
     pub corpus: &'a Corpus,
     pub whole: &'a WholeGraph,
     pub store: &'a Store,
@@ -54,19 +57,39 @@ impl<'a> RenderGraph<'a> {
         sheets: Option<&'a SheetIndex>,
     ) -> Self {
         Self {
+            include_comments: true,
             corpus,
             whole,
             store,
             sheets,
             query_export: false,
             lookups: Default::default(),
-            hidden_props: store.config().block_hidden_properties.clone(),
+            hidden_props: whole.config().config.block_hidden_properties.clone(),
         }
     }
 
+    /// A render of the pages in `corpus` only (single-page print): embeds,
+    /// block references and query results reach other pages through the
+    /// view's keyed indexes, never a whole-graph corpus (I-13, D-10).
+    pub(crate) fn for_pages(
+        corpus: &'a Corpus,
+        whole: &'a WholeGraph,
+        store: &'a Store,
+        sheets: Option<&'a SheetIndex>,
+    ) -> Self {
+        let mut graph = Self::new(corpus, whole, store, sheets);
+        graph.lookups.keyed = true;
+        graph
+    }
+
     /// The bounded preview of a block and whether its page is Org.
-    fn publish_preview_block(&self, uuid: &str) -> Option<(BlockPreview, bool)> {
-        let (page, block) = self.lookups.block(self.corpus, uuid)?;
+    fn publish_preview_block(&self, uuid: &str) -> Option<(BlockPreview, bool, bool)> {
+        let hit = self.lookups.block(self.corpus, self.whole, uuid)?;
+        let (block, comment) = hit.block();
+        if comment && !self.include_comments {
+            return None;
+        }
+        let page = &hit.page;
         let total = subtree_node_count(block);
         let mut remaining_nodes = 10_000;
         let mut remaining_bytes = 8 * 1024 * 1024;
@@ -77,16 +100,42 @@ impl<'a> RenderGraph<'a> {
             group: RefGroup {
                 page: page.name.clone(),
                 kind: page.kind,
+                format: Some(Format::from_path(page.id.as_str().as_ref())),
                 blocks,
                 evidence: Vec::new(),
             },
             truncated: total.saturating_sub(10_000 - remaining_nodes),
         };
-        Some((preview, block.is_org()))
+        Some((preview, block.is_org(), comment))
     }
 
     fn list_pages(&self) -> Vec<&CorpusPage> {
         self.corpus.pages.iter().collect()
+    }
+
+    // Shallow query rows carry no ancestor properties. Reuse source hydration
+    // (one parsed-page walk per result group) to identify excluded threads.
+    fn retain_output_rows(&self, group: &mut RefGroup) {
+        if self.include_comments {
+            return;
+        }
+        let Some(doc) = self
+            .lookups
+            .doc(self.corpus, self.whole, &group.page, group.kind)
+        else {
+            group.blocks.clear();
+            return;
+        };
+        let wanted = group.blocks.iter().map(|block| block.id.as_str()).collect();
+        let mut found = HashMap::new();
+        collect_wanted_doc_blocks(&doc.roots, &wanted, &mut found);
+        let kept: HashSet<_> = found
+            .into_iter()
+            .filter_map(|(_, (block, comment))| (!comment).then(|| block.uuid.clone()))
+            .collect();
+        group.blocks.retain(|block| {
+            block.page_property || block.page_preamble || kept.contains(&block.id.as_str().into())
+        });
     }
 
     fn read_asset_limited(
@@ -230,12 +279,15 @@ fn inline_asset_uri(ctx: &Ctx, src: &str) -> Option<String> {
     if src.contains("://") || src.starts_with("data:") {
         return None;
     }
-    // `read_asset` re-guards against traversal; pass just the file name so a
-    // `../assets/x` (or `assets/x`) ref resolves to `<graph>/assets/x`.
-    let name = src.rsplit('/').next().unwrap_or(src);
+    // Preserve the complete assets-relative identity, including PDF area-image
+    // subdirectories. The store validates traversal and symlinks after decoding.
+    let name = tine_core::asset_refs::percent_decode(
+        src.strip_prefix("../assets/")
+            .or_else(|| src.strip_prefix("assets/"))?,
+    );
     let mut budget = budget_cell.borrow_mut();
     let admission_limit = budget.per_asset.min(budget.remaining);
-    let bytes = graph.read_asset_limited(name, admission_limit).ok()?;
+    let bytes = graph.read_asset_limited(&name, admission_limit).ok()?;
     budget.remaining = budget.remaining.saturating_sub(bytes.len() as u64);
     let mime = match name
         .rsplit('.')
@@ -372,41 +424,6 @@ fn fragment(s: &str) -> String {
     out
 }
 
-/// Closed URL policy for navigable content in a static export. External links
-/// are limited to ordinary web/contact schemes; graph assets and local export
-/// links may use a relative path or fragment. Scheme-like and network-path
-/// references do not fall through to the relative case.
-fn safe_export_url(url: &str) -> Option<&str> {
-    let url = url.trim();
-    if url.is_empty()
-        || url.bytes().any(|b| b == 0 || b.is_ascii_control())
-        || url.starts_with("//")
-        || url.starts_with('\\')
-        || url.contains('\\')
-    {
-        return None;
-    }
-    let first_delimiter = url.find(['/', '?', '#']).unwrap_or(url.len());
-    if let Some(colon) = url.find(':').filter(|colon| *colon < first_delimiter) {
-        let scheme = &url[..colon];
-        if !scheme.bytes().enumerate().all(|(i, b)| {
-            if i == 0 {
-                b.is_ascii_alphabetic()
-            } else {
-                b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')
-            }
-        }) {
-            return None;
-        }
-        return matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "mailto" | "tel"
-        )
-        .then_some(url);
-    }
-    Some(url)
-}
-
 fn safe_media_url(url: &str) -> Option<&str> {
     let safe = safe_export_url(url)?;
     let lower = safe.to_ascii_lowercase();
@@ -480,10 +497,10 @@ fn take_to_close(html: &str, i: &mut usize, tag: &str) -> String {
 /// Everything else (tags, classes, escaped text, nesting, `td`/`th` `data-align`) passes
 /// through verbatim.
 ///
-/// O(n) single pass over the html: lsdoc escapes every text + attribute value, so the only
-/// raw `<` in its output opens a tag — a `<`-delimited scan is exact and can't be fooled by
-/// content. (`depth` bounds macro-expansion recursion; see `expand_macro`.)
+/// O(n) over lsdoc HTML: text and attributes are escaped, so raw `<` opens a tag.
+/// `depth` bounds macro recursion; outer bodies start the shared expansion budget.
 fn decorate(html: &str, ctx: &Ctx, depth: u8) -> String {
+    crate::macro_budget::begin_body(depth);
     let refs = ctx.refs;
     let b = html.as_bytes();
     let mut out = String::with_capacity(html.len() + 64);
@@ -624,9 +641,11 @@ fn decorate(html: &str, ctx: &Ctx, depth: u8) -> String {
             let _ = take_to_close(html, &mut i, "span");
             if let Some(raw_esc) = tag_attr(inner, "data-raw") {
                 // Sanitize to the shared allowlist and emit LIVE (mirrors the app's
-                // DOMPurify pass — see html_sanitize). Handlers/`style`/`<script>`/
-                // `<iframe>` are stripped; the surviving markup is already safe, so it
-                // is pushed verbatim (NOT re-escaped).
+                // DOMPurify pass — see html_sanitize). Typed HTML and transcribed
+                // Hiccup (`body_html`) both arrive here. Handlers, `<script>`,
+                // `<iframe>` and all but colour declarations of `style` are stripped;
+                // the surviving markup is already safe, so it is pushed verbatim
+                // (NOT re-escaped).
                 out.push_str(&tine_core::html_sanitize::sanitize(&unescape(raw_esc)));
             }
             continue;
@@ -829,19 +848,86 @@ fn ast_plain_text(blocks: &[Block]) -> String {
 /// Parse + property/planning-filter one block body the way `render_block` does — the
 /// shared front of the render and search-index paths (one lsdoc parse per call).
 fn body_blocks(raw: &str, org: bool) -> Vec<Block> {
+    body_blocks_with_queries(raw, org).0
+}
+
+fn body_blocks_with_queries(
+    raw: &str,
+    org: bool,
+) -> (Vec<Block>, render_query_source::QuerySources) {
+    let mut blocks = parsed_body(raw, org);
+    let queries = render_query_source::restore(&mut blocks, raw);
+    (blocks, queries)
+}
+
+/// lsdoc's canonical skeleton for a block body, with every Hiccup vector turned
+/// into raw HTML first. lsdoc transcribes the vector; `decorate` then sends that
+/// HTML through `html_sanitize::sanitize` like typed HTML, so export emits note
+/// markup through one allowlist (the app's: colours survive, positioning, forms,
+/// handlers and ids do not). A vector lsdoc refuses keeps its inert escaped
+/// literal. Search text and other AST readers still see the Hiccup node.
+/// O(body nodes) plus one lsdoc render per Hiccup vector.
+fn body_html(blocks: &mut [Block], org: bool) -> String {
+    let opts = render_opts(org);
+    let transcribe = |v: &str| {
+        let html = tine_core::lsdoc::render_html(
+            &[Block::Hiccup {
+                v: v.to_string(),
+                span: None,
+            }],
+            &opts,
+        );
+        let literal = format!(
+            "<span class=\"ast-hiccup\">{}</span>",
+            v.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        );
+        (html != literal).then_some(html)
+    };
+    let _: Result<(), std::convert::Infallible> = render_query_source::visit_nodes(
+        blocks,
+        |block| {
+            if let Block::Hiccup { v, span } = block {
+                if let Some(text) = transcribe(v) {
+                    *block = Block::RawHtml {
+                        text,
+                        span: span.take(),
+                    };
+                }
+            }
+        },
+        |inlines| {
+            for inline in inlines {
+                if let Inline::Hiccup { v, span } = inline {
+                    if let Some(text) = transcribe(v) {
+                        *inline = Inline::InlineHtml {
+                            text,
+                            span: span.take(),
+                        };
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+    tine_core::lsdoc::render_html(blocks, &opts)
+}
+
+pub(crate) fn parsed_body(raw: &str, org: bool) -> Vec<Block> {
     let mut parsed = tine_core::render::parse_block(raw, org);
     if !org {
         // Metadata rows a final quote swallowed (GH #721): the editor hides them, so
         // every native consumer of the body (HTML, print, search text) drops them too.
         tine_core::block_regions::strip_swallowed_rows(raw, &mut parsed);
     }
-    let mut blocks: Vec<_> = tine_core::doc::strip_planning_lines(parsed, raw)
+    tine_core::doc::strip_planning_lines(parsed, raw)
         .into_iter()
         .filter(|b| !matches!(b, Block::Properties { .. }))
-        .collect();
-    render_query_source::restore(&mut blocks, raw);
-    blocks
+        .collect()
 }
+
+pub(crate) use render_query_source::query_for_export;
 
 struct BeginQuery {
     title: Option<String>,
@@ -859,7 +945,7 @@ enum BeginQueryInspection {
 /// `#+BEGIN_QUERY` container. This mirrors `WHOLE_BEGIN_QUERY` in the frontend:
 /// spaces/tabs are accepted around the delimiters, all three line endings are
 /// accepted, and neither a prefix nor a suffix may share the block.
-fn whole_begin_query_payload(raw: &str) -> Option<&str> {
+pub(crate) fn whole_begin_query_payload(raw: &str) -> Option<&str> {
     const BEGIN: &str = "#+BEGIN_QUERY";
     const END: &str = "#+END_QUERY";
 
@@ -927,15 +1013,7 @@ fn whole_begin_query_payload(raw: &str) -> Option<&str> {
 /// EDN is always sliced from `raw`; rendered/flattened AST text is never rebuilt.
 fn inspect_begin_query(raw: &str, blocks: &[Block]) -> Option<BeginQueryInspection> {
     let payload = whole_begin_query_payload(raw)?;
-    let body = if matches!(
-        blocks.first(),
-        Some(Block::Bullet { .. } | Block::Heading { .. })
-    ) {
-        &blocks[1..]
-    } else {
-        blocks
-    };
-    if !matches!(body, [Block::Custom { name, .. }] if name.eq_ignore_ascii_case("query")) {
+    if !is_query_body(blocks) {
         return Some(BeginQueryInspection::Unsupported);
     }
     Some(match tine_core::query_edn::inspect_begin_query(payload) {
@@ -952,6 +1030,14 @@ fn inspect_begin_query(raw: &str, blocks: &[Block]) -> Option<BeginQueryInspecti
             BeginQueryInspection::Unsupported
         }
     })
+}
+
+pub(crate) fn is_query_body(blocks: &[Block]) -> bool {
+    let body = match blocks {
+        [Block::Bullet { .. } | Block::Heading { .. }, rest @ ..] => rest,
+        _ => blocks,
+    };
+    matches!(body, [Block::Custom { name, .. }] if name.eq_ignore_ascii_case("query"))
 }
 
 /// The first visible block's plain text — a `((block ref))`'s shown label when it has none.
@@ -1028,56 +1114,13 @@ fn emit_block_inner(raw: &str, org: bool, out: &mut String, ctx: &Ctx, depth: u8
         "<div class=\"b\">"
     });
     emit_header_facets(blk.marker(), blk.priority(), out);
-    let body = decorate(
-        &tine_core::lsdoc::render_html(&body_blocks(raw, org), &render_opts(org)),
-        ctx,
-        depth,
-    );
+    let body = decorate(&body_html(&mut body_blocks(raw, org), org), ctx, depth);
     out.push_str(&body);
     out.push_str("</div>");
     emit_trailer_facets(&blk, raw, &blk.properties(), ctx.hidden_props(), out);
 }
 
 const MAX_RENDER_TREE_DEPTH: usize = 128;
-
-/// A block tree the renderer walks: a bounded embed preview (`BlockDto`) or a
-/// parsed document (`DocBlock`). One walk renders both (I-12).
-trait OutlineNode: Sized {
-    fn raw_text(&self) -> &str;
-    fn child_nodes(&self) -> &[Self];
-}
-
-impl OutlineNode for BlockDto {
-    fn raw_text(&self) -> &str {
-        &self.raw
-    }
-    fn child_nodes(&self) -> &[Self] {
-        &self.children
-    }
-}
-
-impl OutlineNode for DocBlock {
-    fn raw_text(&self) -> &str {
-        self.raw()
-    }
-    fn child_nodes(&self) -> &[Self] {
-        &self.children
-    }
-}
-
-/// A subtree's raw text, one block per line in preorder (the over-deep fallback).
-fn flat_text<N: OutlineNode>(root: &N) -> String {
-    let mut text = String::new();
-    let mut stack = vec![root];
-    while let Some(block) = stack.pop() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(block.raw_text());
-        stack.extend(block.child_nodes().iter().rev());
-    }
-    text
-}
 
 /// Render an embedded or query-result block as an `<li>` with its facets and
 /// children, at `depth` (bounds macro recursion) and `tree_depth` (bounds the
@@ -1089,39 +1132,39 @@ fn render_outline_item<N: OutlineNode>(
     ctx: &Ctx,
     depth: u8,
     tree_depth: usize,
+    in_comment: bool,
 ) {
+    let comment = in_comment
+        || crate::output_comments::is_comment_properties(node.properties(), tree_depth > 0);
+    if comment && ctx.graph.is_some_and(|graph| !graph.include_comments) {
+        return;
+    }
     out.push_str("<li>");
+    if comment {
+        crate::output_comments::open_annotation(node.properties(), out);
+    }
     if tree_depth >= MAX_RENDER_TREE_DEPTH {
         out.push_str("<pre class=\"outline-flat\">");
         out.push_str(&esc(&flat_text(node)));
-        out.push_str("</pre></li>");
+        out.push_str("</pre>");
+        if comment {
+            out.push_str("</aside>");
+        }
+        out.push_str("</li>");
         return;
     }
     emit_block_inner(node.raw_text(), org, out, ctx, depth);
     if !node.child_nodes().is_empty() {
         out.push_str("<ul>");
         for child in node.child_nodes() {
-            render_outline_item(child, org, out, ctx, depth, tree_depth + 1);
+            render_outline_item(child, org, out, ctx, depth, tree_depth + 1, comment);
         }
         out.push_str("</ul>");
     }
-    out.push_str("</li>");
-}
-
-fn collect_wanted_doc_blocks<'a>(
-    blocks: &'a [DocBlock],
-    wanted: &std::collections::HashSet<&str>,
-    found: &mut std::collections::HashMap<&'a str, &'a DocBlock>,
-) {
-    let mut stack: Vec<_> = blocks.iter().rev().collect();
-    while let Some(block) = stack.pop() {
-        if wanted.contains(block.uuid.as_str()) {
-            found.insert(block.uuid.as_str(), block);
-        }
-        // OG can retain a matching descendant below a non-matching child of a
-        // retained ancestor. Keep walking so both roots hydrate from source.
-        stack.extend(block.children.iter().rev());
+    if comment {
+        out.push_str("</aside>");
     }
+    out.push_str("</li>");
 }
 
 /// Query DTOs intentionally carry shallow membership rows. Static publishing
@@ -1137,7 +1180,8 @@ fn render_query_groups(
     for group in groups {
         // The export-wide page index; a result without a source in this exact
         // projection has no publication capability. Never fall back to DTO bytes.
-        let Some(doc) = (graph.lookups).doc(graph.corpus, &group.page, group.kind) else {
+        let Some(doc) = (graph.lookups).doc(graph.corpus, graph.whole, &group.page, group.kind)
+        else {
             continue;
         };
         let wanted = group
@@ -1148,8 +1192,8 @@ fn render_query_groups(
         let mut found = std::collections::HashMap::with_capacity(wanted.len());
         collect_wanted_doc_blocks(&doc.roots, &wanted, &mut found);
         for block in &group.blocks {
-            if let Some(source) = found.get(block.id.as_str()) {
-                render_outline_item(*source, source.is_org(), out, ctx, depth, 0);
+            if let Some((source, comment)) = found.get(block.id.as_str()) {
+                render_outline_item(*source, source.is_org(), out, ctx, depth, 0, *comment);
             }
         }
     }
@@ -1165,7 +1209,7 @@ fn expand_macro(name: &str, args: &[String], ctx: &Ctx, depth: u8) -> String {
     }
     let arg0 = args.first().map(|s| s.as_str()).unwrap_or("").trim();
     match name {
-        "embed" | "query" | "tine-query" => budgeted(name, depth, || match name {
+        "embed" | "query" | "tine-query" => budgeted(name, || match name {
             "embed" => render_embed(graph, arg0, ctx, depth + 1),
             _ => render_query(graph, arg0, name == "tine-query", ctx, depth + 1),
         }),
@@ -1282,12 +1326,12 @@ fn render_embed(graph: &RenderGraph<'_>, arg: &str, ctx: &Ctx, depth: u8) -> Str
                 .into();
         }
         return match graph.publish_preview_block(uuid) {
-            Some((preview, org)) if publish_page_allowed(ctx, &preview.group.page) => {
+            Some((preview, org, comment)) if publish_page_allowed(ctx, &preview.group.page) => {
                 let mut out = String::from(
                     "<div class=\"embed block-embed single-root\"><ul class=\"embed-outline\">",
                 );
                 for blk in &preview.group.blocks {
-                    render_outline_item(blk, org, &mut out, ctx, depth, 0);
+                    render_outline_item(blk, org, &mut out, ctx, depth, 0, comment);
                 }
                 if preview.truncated > 0 {
                     out.push_str(&format!(
@@ -1318,7 +1362,7 @@ fn render_embed(graph: &RenderGraph<'_>, arg: &str, ctx: &Ctx, depth: u8) -> Str
                 .into();
         }
         return match load_page_doc(graph, page) {
-            Some(doc) => render_page_embed_doc(page, doc, ctx, depth),
+            Some(doc) => render_page_embed_doc(page, &doc, ctx, depth),
             None => "<div class=\"embed embed-missing\">Embedded page not found.</div>".into(),
         };
     }
@@ -1377,7 +1421,7 @@ fn youtube_id(url: &str) -> Option<String> {
 /// List every page under a `{{namespace X}}` prefix (`X/…`, any depth) as links.
 fn render_namespace(graph: &RenderGraph<'_>, ns: &str, ctx: &Ctx) -> String {
     let prefix = format!("{}/", ns.trim());
-    let mut children = graph.lookups.names_under(graph.corpus, &prefix);
+    let mut children = graph.lookups.names_under(graph.whole, &prefix);
     children.retain(|name| publish_page_allowed(ctx, name));
     if children.is_empty() {
         return format!(
@@ -1422,15 +1466,15 @@ fn render_page_embed_doc(page: &str, doc: &doc::Document, ctx: &Ctx, depth: u8) 
         esc(page)
     );
     for b in &doc.roots {
-        render_outline_item(b, b.is_org(), &mut out, ctx, depth, 0);
+        render_outline_item(b, b.is_org(), &mut out, ctx, depth, 0, false);
     }
     out.push_str("</ul></div>");
     out
 }
 
 /// Find a parsed page by name in the supplied corpus, case-insensitively.
-fn load_page_doc<'a>(graph: &RenderGraph<'a>, name: &str) -> Option<&'a doc::Document> {
-    graph.lookups.doc_named(graph.corpus, name)
+fn load_page_doc(graph: &RenderGraph<'_>, name: &str) -> Option<Arc<doc::Document>> {
+    graph.lookups.doc_named(graph.corpus, graph.whole, name)
 }
 
 /// Every block's anchor on one page: its `id::` value, else `b{n}` in source
@@ -1481,16 +1525,19 @@ fn render_block(
     ord: Ordinal,
     tree_depth: usize,
     at: &SheetPath,
+    in_comment: bool,
 ) {
+    let comment = in_comment || crate::output_comments::is_comment(b, tree_depth > 0);
     if tree_depth >= MAX_RENDER_TREE_DEPTH {
         out.push_str("<li><pre class=\"outline-flat\">");
+        if comment {
+            out.push_str("[Comment] ");
+        }
         out.push_str(&esc(&flat_text(b)));
         out.push_str("</pre></li>");
         return;
     }
-    // ONE lsdoc parse → the canonical body skeleton (M3), property/planning-filtered like
-    // the app's `bodyBlocks`. No second hand-rolled inline parser (the old `render_inline`).
-    let blocks = body_blocks(b.raw(), b.is_org());
+    let mut blocks = body_blocks(b.raw(), b.is_org());
     // BEGIN_QUERY is a static-site feature. The print context deliberately has
     // no public-page capability (`pages: None`) and retains its prior rendering
     // and whole-graph query behavior.
@@ -1514,6 +1561,9 @@ fn render_block(
         ""
     };
     out.push_str(&format!("<li id=\"{}\"{class}>", esc_attr(&anchor)));
+    if comment {
+        crate::output_comments::open_annotation(b.projection().properties(), out);
+    }
     // The container payload is executable/configuration source, not visible
     // page prose. In particular, malformed payload bytes must not be copied to
     // the publication search index after the visible block fails closed.
@@ -1526,12 +1576,6 @@ fn render_block(
         index.push(json!({"slug": slug, "title": title, "anchor": anchor, "text": text}));
     }
 
-    // Header facets (task checkbox + marker, priority) → the decorated body (lsdoc's
-    // canonical render_html; a `# heading` block is wrapped in `<span class="heading-text
-    // h{n}">` by render_html itself, so the export markup matches the app) → trailer facets
-    // (SCHEDULED/DEADLINE, block properties). Macros in the body are expanded via `ctx`.
-    // Static parents disclose from their own row. Leaves and print keep the
-    // original markup; every static child stays in the document and index.
     if view_fold {
         out.push_str(if b.collapsed() {
             "<details class=\"outline-fold\">"
@@ -1595,7 +1639,7 @@ fn render_block(
             });
             if sheet.is_none() {
                 out.push_str(&decorate(
-                    &tine_core::lsdoc::render_html(&blocks, &render_opts(b.is_org())),
+                    &body_html(&mut blocks, b.is_org()),
                     ctx,
                     0,
                 ));
@@ -1635,11 +1679,6 @@ fn render_block(
         }
     }
 
-    // A collapsed block hides its children on screen; the print export expands them
-    // by default (a PDF usually wants the whole page), but the dialog can keep them
-    // folded to match what's visible.
-    // Static pages keep every child in the HTML and let readers disclose it
-    // without a script. Print retains its expand/omit policy.
     if view_fold || opts.expand_collapsed || !b.collapsed() {
         let mut emit = render_sheets::Emit {
             ctx,
@@ -1668,6 +1707,7 @@ fn render_block(
                     child_ord,
                     tree_depth + 1,
                     &at.child(i),
+                    comment,
                 );
             }
             out.push_str("</ul>");
@@ -1675,6 +1715,9 @@ fn render_block(
     }
     if view_fold {
         out.push_str("</details>");
+    }
+    if comment {
+        out.push_str("</aside>");
     }
     out.push_str("</li>");
 }
@@ -1710,6 +1753,7 @@ fn page_html(
             ord,
             0,
             &SheetPath::root(i),
+            false,
         );
     }
     body.push_str("</ul>");
@@ -1904,8 +1948,6 @@ pub fn page_print_html(
         query_cache: None,
         pages: None,
     };
-    // `page_html` builds the heading + outline and wraps it in `shell`; we want the
-    // same body but the print shell, so mirror its body build here.
     let mut blocks: Vec<serde_json::Value> = Vec::new();
     let mut body = String::new();
     body.push_str("<ul class=\"outline\">");
@@ -1928,6 +1970,7 @@ pub fn page_print_html(
             ord,
             0,
             &SheetPath::root(i),
+            false,
         );
     }
     body.push_str("</ul>");
@@ -2191,6 +2234,26 @@ pub(crate) fn page_public_flag(page: &CorpusPage) -> Option<bool> {
     }
     flag
 }
+/// Physical source ambiguity for publication admission. The old corpus kept
+/// every ordinary file and one file per journal day; preserve that safety
+/// boundary while semantic rendering/query inputs use the active projection.
+pub(crate) fn ambiguous_source_keys(whole: &WholeGraph) -> HashSet<String> {
+    let inventory = whole.inventory(tine_store::InventoryScope::ConflictingFiles(None));
+    let mut buckets = std::collections::HashMap::<String, (usize, HashSet<i64>)>::new();
+    for entry in &inventory.0 {
+        let (count, days) = buckets
+            .entry(tine_core::refs::page_key(&entry.name))
+            .or_default();
+        if !entry.is_journal || entry.day.is_none_or(|day| days.insert(day.0)) {
+            *count += 1;
+        }
+    }
+    buckets
+        .into_iter()
+        .filter_map(|(key, (count, _))| (count > 1).then_some(key))
+        .collect()
+}
+
 /// Emit the complete site's files and return the public page count.
 pub(crate) fn publish_graph(
     graph: &RenderGraph<'_>,
@@ -2220,6 +2283,12 @@ pub(crate) fn publish_graph(
         *source_identity_counts
             .entry(tine_core::refs::page_key(&page.name))
             .or_default() += 1;
+    }
+    // Rendering reads active documents; the existing publication admission
+    // check still inspects physical ordinary/cross-kind twins. Masking a
+    // private file must not erase the ambiguity this guard refuses.
+    for key in ambiguous_source_keys(graph.whole) {
+        source_identity_counts.insert(key, 2);
     }
     let mut entries: Vec<_> = pages.iter().collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2269,8 +2338,8 @@ pub(crate) fn publish_graph(
         }
     }
     for entry in &graph.whole.inventory(tine_store::InventoryScope::All).0 {
-        if let tine_store::Resolved::Alias { owners } = &entry.target {
-            if let Some(slug) = owners.first().and_then(|owner| exported_ids.get(owner)) {
+        if let alias @ tine_store::Resolved::Alias { .. } = &entry.target {
+            if let Some(slug) = alias.page_owner().and_then(|owner| exported_ids.get(owner)) {
                 slugs
                     .entry(tine_core::refs::page_key(&entry.name))
                     .or_insert_with(|| slug.clone());
@@ -2407,7 +2476,7 @@ mod tests {
     use super::*;
 
     /// I-12: `whole_begin_query_payload` and the frontend's `WHOLE_BEGIN_QUERY`
-    /// (components/BeginQuery.tsx, authoritative) read one golden of block raws.
+    /// (src/render/beginQuery.ts, authoritative) read one golden of block raws.
     #[test]
     fn begin_query_container_matches_the_shared_frontend_golden() {
         let golden: serde_json::Value = serde_json::from_str(include_str!(
@@ -2475,11 +2544,7 @@ mod tests {
             query_cache: None,
             pages: None,
         };
-        decorate(
-            &tine_core::lsdoc::render_html(&body_blocks(raw, false), &render_opts(false)),
-            &ctx,
-            0,
-        )
+        decorate(&body_html(&mut body_blocks(raw, false), false), &ctx, 0)
     }
     fn search_text(raw: &str) -> String {
         ast_plain_text(&body_blocks(raw, false))
@@ -2548,6 +2613,151 @@ mod tests {
         assert!(!bad.contains("onerror"), "{bad}");
         // A paired <script> IS raw HTML to mldoc; the sanitizer drops it.
         assert!(!render_body("<script>steal()</script>", &no_refs()).contains("steal()"));
+    }
+
+    /// The shared fixture cases that carry a Hiccup vector, with the equivalent
+    /// HTML and the case's `mustContain` needles.
+    pub(crate) fn hiccup_sanitize_cases() -> Vec<(String, String, String, Vec<String>)> {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/html-sanitize-cases.json"))
+                .expect("fixtures parse");
+        let cases: Vec<_> = cases["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .filter_map(|c| {
+                Some((
+                    c["name"].as_str()?.to_owned(),
+                    c["hiccup"].as_str()?.to_owned(),
+                    c["input"].as_str()?.to_owned(),
+                    c["mustContain"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|n| Some(n.as_str()?.to_owned()))
+                        .collect(),
+                ))
+            })
+            .collect();
+        assert!(!cases.is_empty(), "no Hiccup fixture case");
+        cases
+    }
+
+    /// Hiccup reaches a published page through the same sanitizer as typed HTML:
+    /// positioning, handlers and forms go, colour declarations stay (as in the app).
+    #[test]
+    fn hiccup_export_equals_the_shared_sanitizer() {
+        for (name, hiccup, html, must_contain) in hiccup_sanitize_cases() {
+            let want = tine_core::html_sanitize::sanitize(&html);
+            for needle in &must_contain {
+                assert!(
+                    want.contains(needle.as_str()),
+                    "[{name}] {needle:?}: {want}"
+                );
+            }
+            assert_eq!(render_body(&hiccup, &no_refs()), want, "[{name}]");
+            let inline = render_body(&format!("before {hiccup} after"), &no_refs());
+            assert!(inline.contains(&want), "[{name}] inline: {inline}");
+            assert!(!inline.contains("position:"), "[{name}] inline: {inline}");
+        }
+        // A vector lsdoc refuses keeps its escaped literal; nested vectors and
+        // attribute names cannot fake a decorate hook.
+        let refused = render_body("[:div [:script \"steal()\"]]", &no_refs());
+        assert!(!refused.contains("<script"), "{refused}");
+        assert!(
+            refused.contains("&lt;") || refused.contains("[:div"),
+            "{refused}"
+        );
+        let faked = render_body(
+            "[:a {:xhref \"https://ok\" :href \"file:///etc/passwd\"} \"x\"]",
+            &no_refs(),
+        );
+        assert!(!faked.contains("file:"), "{faked}");
+        let page = render_body(
+            "[:span.raw-html {:data-raw \"&lt;b onclick=x&gt;\"} \"y\"]",
+            &no_refs(),
+        );
+        assert!(
+            !page.contains("onclick") && !page.contains("data-raw"),
+            "{page}"
+        );
+        // The export's link rule still holds for Hiccup links.
+        for link in [
+            "[:a {:href \"//evil.example/x\"} \"x\"]",
+            "[:a {:href \"javascript:steal()\"} \"x\"]",
+            "[:a {:href \"file:///etc/passwd\"} \"x\"]",
+        ] {
+            let out = render_body(link, &no_refs());
+            assert!(!out.contains("href="), "{link}: {out}");
+        }
+        let ok = render_body("[:a {:href \"https://ok.example\"} \"x\"]", &no_refs());
+        assert!(ok.contains("href=\"https://ok.example\""), "{ok}");
+    }
+
+    /// One link rule in export: a destination is navigable through a Markdown
+    /// link, a raw-HTML anchor and a Hiccup anchor exactly when
+    /// `safe_export_url` accepts it, and an inert link keeps its text.
+    #[test]
+    fn every_note_link_obeys_the_export_link_rule() {
+        let destinations = [
+            "",
+            "\t",
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "/\r/evil.example",
+            "//evil.example/x",
+            " //evil.example",
+            "\\\\evil.example",
+            "/\\evil.example",
+            "docs\\a.pdf",
+            "javascript:steal()",
+            "JaVaScRiPt:steal()",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "https://ok.example/a?b=1",
+            "mailto:someone@example.com",
+            "../assets/a.pdf",
+            "#b1",
+        ];
+        let mut wrong = Vec::new();
+        for dest in destinations {
+            let html_attr: String = dest
+                .chars()
+                .map(|c| match c {
+                    '\t' | '\n' | '\r' => format!("&#{};", c as u32),
+                    '"' => "&quot;".into(),
+                    c => c.to_string(),
+                })
+                .collect();
+            let edn: String = dest
+                .chars()
+                .map(|c| match c {
+                    '\t' => "\\t".into(),
+                    '\n' => "\\n".into(),
+                    '\r' => "\\r".into(),
+                    '\\' => "\\\\".into(),
+                    c => c.to_string(),
+                })
+                .collect();
+            let surfaces = [
+                ("markdown", format!("see [linktext]({dest}) end")),
+                (
+                    "raw-html",
+                    format!("see <a href=\"{html_attr}\">linktext</a> end"),
+                ),
+                (
+                    "hiccup",
+                    format!("see [:a {{:href \"{edn}\"}} \"linktext\"] end"),
+                ),
+            ];
+            let want = tine_core::html_sanitize::safe_export_url(dest).is_some();
+            for (surface, raw) in surfaces {
+                let out = render_body(&raw, &no_refs());
+                if out.contains("href=") != want || !out.contains("linktext") {
+                    wrong.push(format!("{dest:?} via {surface} (want {want}): {out}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

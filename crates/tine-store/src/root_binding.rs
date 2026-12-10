@@ -86,6 +86,18 @@ impl RootBinding {
         }
     }
 
+    /// A graph held in memory: no root on disk is probed, and a check
+    /// refuses (nothing writes such a graph).
+    pub(crate) fn unbound(path: &Path) -> Self {
+        Self {
+            path: path.into(),
+            identity: Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a graph held in memory has no root on disk",
+            )),
+        }
+    }
+
     pub(crate) fn check(&self) -> io::Result<()> {
         #[cfg(test)]
         CHECKS.with(|count| count.set(count.get() + 1));
@@ -402,12 +414,36 @@ impl Identity {
     }
 }
 
+// The browser build (wasm32) has no file system and never opens a store, so
+// it binds no root: every binding attempt there is unsupported.
+#[cfg(target_arch = "wasm32")]
+#[derive(PartialEq, Eq)]
+struct Identity;
+
+#[cfg(target_arch = "wasm32")]
+fn identity(_path: &Path) -> io::Result<Identity> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn current(path: &Path) -> io::Result<Identity> {
+    identity(path)
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Identity {
+    fn matches(&self, actual: &Self) -> bool {
+        self == actual
+    }
+}
+
 #[cfg(not(any(
     target_os = "linux",
     target_os = "macos",
     target_os = "ios",
     target_os = "android",
-    target_os = "windows"
+    target_os = "windows",
+    target_arch = "wasm32"
 )))]
 compile_error!("graph root identity needs an explicit platform implementation");
 

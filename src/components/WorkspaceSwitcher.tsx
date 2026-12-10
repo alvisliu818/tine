@@ -1,5 +1,6 @@
 import { msg, t } from "../i18n";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
+import { ToolbarActionIcon } from "./ToolbarActionIcon";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { bindingOwner, readOwned, writeOwned } from "../owned";
@@ -8,6 +9,8 @@ import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLay
 import { pushToast } from "../toasts";
 import { hoverIntent } from "./hoverIntent";
 import { useOwnerWindow, listen } from "../windowRealm";
+import { mobileDrawerMode } from "../mobileDrawers";
+import { sidebarOpen } from "../ui";
 import {
   activeWorkspaceId,
   createWorkspace,
@@ -21,7 +24,7 @@ import {
 
 type EditState = { kind: "new"; value: string } | { kind: "rename"; id: string; value: string };
 
-export function WorkspaceSwitcher(props: { compact?: boolean } = {}): JSX.Element {
+export function WorkspaceSwitcher(props: { compact?: boolean; toolbarStyle?: JSX.CSSProperties } = {}): JSX.Element {
   let root: HTMLDivElement | undefined;
   let editInput: HTMLInputElement | undefined;
   const [hoverOpen, setHoverOpen] = createSignal(false);
@@ -37,10 +40,15 @@ export function WorkspaceSwitcher(props: { compact?: boolean } = {}): JSX.Elemen
     setEditValue(state.value);
     setEdit(state);
   };
-  onCleanup(listen(useOwnerWindow(), "tine-new-workspace", () => {
+  onCleanup(listen(useOwnerWindow(), "tine-open-workspace-menu", event => {
+    // One visible switcher claims creation. A hidden chosen toolbar control
+    // declines, letting the command reveal the sidebar instead.
+    if (event.defaultPrevented || (props.compact && (mobileDrawerMode() || sidebarOpen() || props.toolbarStyle?.display === "none"))) return;
+    event.preventDefault();
     setHoverOpen(false);
     setMenuOpen(true);
-    openEdit({ kind: "new", value: "" });
+    if (event.detail.create) openEdit({ kind: "new", value: "" });
+    else setEdit(null);
   }));
   const active = createMemo(() => workspaces().find((workspace) => workspace.id === activeWorkspaceId()));
 
@@ -102,14 +110,17 @@ export function WorkspaceSwitcher(props: { compact?: boolean } = {}): JSX.Elemen
       class="workspace-switcher"
       classList={{ "workspace-switcher-compact": props.compact === true }}
       data-workspace-switcher
+      data-toolbar-action={props.toolbarStyle ? "workspaces" : undefined}
+      style={props.toolbarStyle}
       data-workspace-switcher-compact={props.compact ? "true" : undefined}
       ref={root}
       onMouseEnter={() => { hover.enter(); if (!menuOpen() && workspaces().length) setHoverOpen(true); }}
       onMouseLeave={hover.leave}
     >
+      {/* GH #1024: in the toolbar it is one of the toolbar's icon buttons, with the toolbar's own glyph and no caret. */}
       <button
         type="button"
-        class="workspace-switcher-btn"
+        class={props.compact ? "icon-btn" : "workspace-switcher-btn"}
         aria-label={t("workspace-switcher-workspace", { name: String(active() ? workspaceDisplayName(active()!) : "loading") })}
         aria-haspopup="menu"
         aria-expanded={menuOpen() || hoverOpen()}
@@ -120,13 +131,13 @@ export function WorkspaceSwitcher(props: { compact?: boolean } = {}): JSX.Elemen
           setEdit(null);
         }}
       >
-        <span class="workspace-switcher-mark" aria-hidden="true">W</span>
-        <Show when={!props.compact}>
+        <Show when={!props.compact} fallback={<ToolbarActionIcon id="workspaces" />}>
+          <span class="workspace-switcher-mark" aria-hidden="true">W</span>
           <span class="workspace-switcher-name">
             <EmojiText text={active() ? workspaceDisplayName(active()!) : "Workspace"} />
           </span>
+          <ReferenceDisclosure class="workspace-switcher-caret" collapsed={false} />
         </Show>
-        <ReferenceDisclosure class="workspace-switcher-caret" collapsed={false} />
       </button>
 
       <Show when={hoverOpen() && !menuOpen()}>

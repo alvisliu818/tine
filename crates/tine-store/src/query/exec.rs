@@ -25,7 +25,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use tine_core::date::JournalDate;
-use tine_core::doc::{property_key_norm, DocBlock, Document};
+use tine_core::doc::{DocBlock, Document};
 use tine_core::model::{BlockDto, PageEntry, PageKind, RefGroup};
 use tine_core::query::atom::ParseConfig;
 use tine_core::query::ir::{
@@ -35,7 +35,7 @@ use tine_core::query::ir::{
 use tine_core::query::og::rebase_to_block;
 use tine_core::query::path_refs::{PathRefCounts, PathRefVisitor};
 use tine_core::query::registry::Registry;
-use tine_core::query::sort::{compare_sort_decorations, lexical_property_sort_text, SortDecor};
+use tine_core::query::sort::{compare_sort_decorations, SortDecor};
 use tine_core::query::statistics::{StatisticsFold, StatisticsResourceLimit};
 use tine_core::query::view::{explain_empty_plan, statistics_execution_view};
 use tine_core::query::{
@@ -44,6 +44,7 @@ use tine_core::query::{
 };
 use tine_core::refs;
 
+use super::eval::ref_classes::RefClasses;
 use super::eval::{self, CompiledLeaves, EvalCache, EvalCtx};
 use super::index::{atom_format, PageFacts, QueryIndex};
 use super::link_graph::{LinkAnswers, LinkGraph, VirtualNode};
@@ -52,12 +53,24 @@ use super::{result_dto, shallow_dto_estimated_bytes, BoundedGroups, Construction
 #[path = "exec_candidates.rs"]
 mod candidates;
 
+#[path = "exec_order.rs"]
+mod order;
+use order::{base_order, is_recency_field, recency, statistics_keys, statistics_values};
+pub(crate) use order::{block_sort_decor, page_sort_decor};
+
 #[path = "exec_sample.rs"]
 mod sample;
 #[cfg(test)]
 pub(crate) use sample::pin_sample_seed;
 use sample::take_random_subset;
 
+#[cfg(test)]
+#[path = "exec_key_tests.rs"]
+mod key_tests;
+#[cfg(test)]
+pub(crate) fn take_candidate_pages() -> usize {
+    candidates::CANDIDATE_PAGES.with(|count| count.replace(0))
+}
 #[cfg(test)]
 #[path = "exec_scope_tests.rs"]
 mod scope_tests;
@@ -66,10 +79,8 @@ mod scope_tests;
 /// filter, its compiled patterns and the registry snapshot it coerces by.
 pub(crate) struct Plan {
     anchor: Anchor,
-    /// Whether the header page-property block is one of the page's block rows:
-    /// true for a query that is block-anchored as written (OG's block
-    /// queries). A `@page` query the legacy bridge lists block-wise answers
-    /// with the page's outline blocks, as before.
+    /// Whether the header page-property block is one of the page's block rows
+    /// ([`Query::shows_header_rows`]).
     page_property_rows: bool,
     /// Whether a block row whose immediate parent also matched is absorbed
     /// (OG `tree/filter-top-level-blocks`). False only for an advanced query
@@ -85,6 +96,11 @@ pub(crate) struct Plan {
     /// filter reads `used_as_tag` (graph-wide, so the memo cannot treat such a
     /// plan as page-local: see [`Plan::reads_tag_targets`]).
     tag_targets: Option<Arc<HashSet<String>>>,
+    /// What each reference operand names in the generation the plan runs on
+    /// (alias class and journal days, D-20261019-Q8). Not persisted: set by
+    /// [`plan`], or built on first use from the graph a carried or restored
+    /// plan is asked about ([`Self::ref_classes`]).
+    ref_classes: std::sync::OnceLock<Arc<RefClasses>>,
 }
 
 /// A [`Plan`]'s persisted half (launch checkpoint, ADR 0070): every field
@@ -107,6 +123,7 @@ impl Plan {
     /// no sound page-local test and deliberately invalidate on every edit.
     pub(crate) fn touches_edit(
         &self,
+        graph: &ReadSnapshot,
         entry: &PageEntry,
         before: &Document,
         after: &Document,
@@ -122,8 +139,8 @@ impl Plan {
             || self.reads_links()
             || self.registry().is_some() && old_facts.registry_rows_differ(new_facts)
             || self.reads_tag_targets() && old_facts.tags() != new_facts.tags()
-            || self.touches(entry, before, old_facts, config)
-            || self.touches(entry, after, new_facts, config)
+            || self.touches(graph, entry, before, old_facts, config)
+            || self.touches(graph, entry, after, new_facts, config)
     }
 
     pub(super) fn estimated_bytes(&self) -> usize {
@@ -139,7 +156,28 @@ impl Plan {
             .saturating_add(self.tag_targets.as_ref().map_or(0, |targets| {
                 super::memo::retained::serialized_bytes(&**targets)
             }))
+            .saturating_add(
+                self.ref_classes
+                    .get()
+                    .map_or(0, |classes| classes.estimated_bytes()),
+            )
             .saturating_add(std::mem::size_of::<Self>())
+    }
+
+    /// The reference classes of this plan in `graph`'s generation, built on
+    /// first use. `graph` must hold the same alias relation and page names as
+    /// the generation the plan answers for: every caller passes the snapshot
+    /// the plan runs on or is carried from (a carry happens only when neither
+    /// moved).
+    pub(crate) fn ref_classes(&self, graph: &ReadSnapshot) -> &RefClasses {
+        self.ref_classes
+            .get_or_init(|| Arc::new(RefClasses::build(graph, &self.filter, false)))
+    }
+
+    fn known_ref_classes(&self) -> &RefClasses {
+        self.ref_classes
+            .get()
+            .map_or(RefClasses::none(), |classes| classes.as_ref())
     }
 
     /// Whether an answer depends on the wall-clock instant rather than the
@@ -169,6 +207,7 @@ impl Plan {
         query: &Query,
         today: JournalDate,
         block_rows: bool,
+        top_level_only: bool,
         remove_accents: bool,
         registry: impl FnOnce() -> Arc<Registry>,
         tag_targets: impl FnOnce() -> Arc<HashSet<String>>,
@@ -193,8 +232,8 @@ impl Plan {
             .then(tag_targets);
         Plan {
             anchor,
-            page_property_rows: query.anchor == Anchor::Block,
-            top_level_only: query.removes_block_children(),
+            page_property_rows: query.shows_header_rows(),
+            top_level_only,
             compiled: CompiledLeaves::for_query(&filter),
             track: eval::uses_path_refs(&filter),
             filter,
@@ -202,6 +241,7 @@ impl Plan {
             remove_accents,
             registry,
             tag_targets,
+            ref_classes: std::sync::OnceLock::new(),
         }
     }
 
@@ -218,6 +258,7 @@ impl Plan {
             top_level_only,
             filter,
             compiled: _,
+            ref_classes: _,
             track,
             today,
             remove_accents,
@@ -262,6 +303,7 @@ impl Plan {
             remove_accents,
             registry: registry.cloned(),
             tag_targets: tag_targets.cloned(),
+            ref_classes: std::sync::OnceLock::new(),
         }
     }
 
@@ -282,6 +324,19 @@ impl Plan {
 
     pub(crate) fn registry(&self) -> Option<&Arc<Registry>> {
         self.registry.as_ref()
+    }
+
+    /// Whether a page whose name spells a journal day (`day_keys`, page keys)
+    /// appearing or leaving can reshape this plan's reference classes
+    /// ([`Self::ref_classes`], read in `graph`, the generation the plan
+    /// answers for): only then must a mounted reader renew the plan.
+    pub(crate) fn reference_classes_reshaped_by(
+        &self,
+        graph: &ReadSnapshot,
+        day_keys: &[String],
+    ) -> bool {
+        super::eval::ref_classes::has_reference_operands(&self.filter)
+            && self.ref_classes(graph).reshaped_by(day_keys)
     }
 
     fn ctx<'a>(
@@ -307,6 +362,9 @@ impl Plan {
             self.tag_targets.as_deref().unwrap_or(empty_tag_targets()),
             links,
             atoms,
+            atoms
+                .ref_classes()
+                .unwrap_or_else(|| self.known_ref_classes()),
         )
     }
 
@@ -337,6 +395,9 @@ impl Plan {
             self.tag_targets.as_deref().unwrap_or(empty_tag_targets()),
             links,
             atoms,
+            atoms
+                .ref_classes()
+                .unwrap_or_else(|| self.known_ref_classes()),
         )
     }
 
@@ -359,7 +420,10 @@ impl Plan {
             if cancelled() {
                 return None;
             }
-            let Some(node) = table.node(&refs::normalize(&entry.name)) else {
+            let Some(node) = table.node(
+                &refs::normalize(&entry.name),
+                entry.kind == PageKind::Journal,
+            ) else {
                 continue;
             };
             if set[node as usize] {
@@ -463,12 +527,12 @@ impl Plan {
         facts: &PageFacts,
         out: &mut Vec<Hit<'a>>,
     ) {
-        if let Some(block) = facts
-            .page_property_block()
-            .filter(|_| self.page_property_rows)
-        {
+        for (ordinal, block) in facts.pre_blocks().iter().enumerate() {
+            if !self.page_property_rows && !block.uuid.text().starts_with("page-preamble:") {
+                continue;
+            }
             if eval::eval_block(&self.filter, block, &PathRefCounts::new(), ctx) {
-                out.push(Hit::PageProperty);
+                out.push(Hit::PreBlock(ordinal));
             }
         }
         struct Roots<'a, 'o, 'c, 'data> {
@@ -505,11 +569,13 @@ impl Plan {
     /// registry snapshot.
     pub(crate) fn touches(
         &self,
+        graph: &ReadSnapshot,
         entry: &PageEntry,
         doc: &Document,
         facts: &PageFacts,
         config: &ParseConfig,
     ) -> bool {
+        self.ref_classes(graph);
         let atoms = EvalCache::default();
         if self.skips(entry, facts, config, &atoms) {
             return false;
@@ -550,17 +616,31 @@ impl Plan {
         cache: &EvalCache,
     ) -> bool {
         self.anchor == Anchor::Block
-            && (required_refs(&self.filter)
-                .is_some_and(|names| !facts.may_reference(entry, &names))
-                || required_reference_days(&self.filter).is_some_and(|preds| {
-                    !facts.refs().iter().any(|name| {
-                        let day = cache.reference_day(name, config);
-                        day.is_some()
-                            && preds.iter().any(|pred| {
-                                eval::reference_date_pred(pred, day, self.today) == Some(true)
-                            })
-                    })
-                }))
+            && (required_refs(&self.filter).is_some_and(|operands| {
+                let classes = cache
+                    .ref_classes()
+                    .unwrap_or_else(|| self.known_ref_classes());
+                !operands.iter().any(|operand| match classes.class(operand) {
+                    None => facts.may_reference(entry, &[refs::normalize(operand)]),
+                    Some(class) => {
+                        facts.may_reference(entry, class.key_list())
+                            || class.has_days()
+                                && std::iter::once(&refs::normalize(&entry.name))
+                                    .chain(facts.refs())
+                                    .any(|name| {
+                                        class.holds(name, |key| cache.reference_day(key, config))
+                                    })
+                    }
+                })
+            }) || required_reference_days(&self.filter).is_some_and(|preds| {
+                !facts.refs().iter().any(|name| {
+                    let day = cache.reference_day(name, config);
+                    day.is_some()
+                        && preds.iter().any(|pred| {
+                            eval::reference_date_pred(pred, day, self.today) == Some(true)
+                        })
+                })
+            }))
     }
 }
 
@@ -569,12 +649,10 @@ fn empty_tag_targets() -> &'static HashSet<String> {
     EMPTY.get_or_init(HashSet::new)
 }
 
-/// One block row of a page: a block of its document, or the page's header
-/// property block, which lives in the page's facts (`PageFacts::
-/// page_property_block`) rather than in `Document::roots`.
+/// One block row of a page: an outline block or an indexed pre-block.
 #[derive(Clone, Copy)]
 enum Hit<'a> {
-    PageProperty,
+    PreBlock(usize),
     Block(&'a DocBlock),
 }
 
@@ -586,9 +664,7 @@ impl<'a> Hit<'a> {
     {
         match self {
             Hit::Block(block) => block,
-            Hit::PageProperty => facts
-                .page_property_block()
-                .expect("a PageProperty hit comes from facts that carry the block"),
+            Hit::PreBlock(ordinal) => &facts.pre_blocks()[*ordinal],
         }
     }
 }
@@ -597,15 +673,21 @@ impl<'a> Hit<'a> {
 /// synthetic row (`BlockDto::page_property`), exactly as in backlinks.
 fn row_dto(facts: &PageFacts, block: &DocBlock) -> BlockDto {
     let mut dto = result_dto(block);
-    dto.page_property = facts
-        .page_property_block()
-        .is_some_and(|header| std::ptr::eq(header, block));
+    if facts
+        .pre_blocks()
+        .iter()
+        .any(|pre| std::ptr::eq(pre, block))
+    {
+        super::mark_pre_block_dto(&mut dto, block);
+    }
     dto
 }
 
-/// Page refs one of which every matching block's path-refs closure must
-/// contain, normalized; `None` when the filter does not require any.
-fn required_refs(filter: &Filter) -> Option<Vec<String>> {
+/// Reference operands one of which every matching block's path-refs closure
+/// must hold a name of (the operand's class, [`RefClasses`]: the same names
+/// [`eval::eval_refs`] matches, so narrowing never drops a row); `None` when
+/// the filter does not require any.
+fn required_refs(filter: &Filter) -> Option<Vec<&str>> {
     match filter {
         Filter::Leaf {
             leaf:
@@ -614,7 +696,7 @@ fn required_refs(filter: &Filter) -> Option<Vec<String>> {
                     quant: Quant::Any | Quant::Every,
                     pred,
                 },
-        } => eval::single_ref_name(pred).map(|name| vec![refs::normalize(name)]),
+        } => eval::single_ref_name(pred).map(|name| vec![name]),
         Filter::And { items } => items.iter().find_map(required_refs),
         Filter::Or { items } if !items.is_empty() => items
             .iter()
@@ -701,195 +783,20 @@ fn cost(filter: &Filter) -> u8 {
     }
 }
 
-/// The recency axis (Unix seconds): a journal by the day it represents, any
-/// other page by the mtime captured with the page table; oldest when unknown.
-fn recency(
-    entry: &PageEntry,
-    mtimes: &crate::model::persistent::Map<String, std::time::SystemTime>,
-) -> i64 {
-    if let Some(day) = entry.date_key {
-        return JournalDate::from_ordinal(day).to_days() * 86_400;
-    }
-    mtimes
-        .get(entry.rel_path_str())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(i64::MIN, |elapsed| elapsed.as_secs() as i64)
-}
-
-fn is_recency_field(field: &str) -> bool {
-    matches!(
-        field.to_ascii_lowercase().as_str(),
-        "modified" | "updated" | "updated-at" | "date"
-    )
-}
-
-fn kind_rank(kind: PageKind) -> u8 {
-    match kind {
-        PageKind::Journal => 0,
-        PageKind::Page => 1,
-    }
-}
-
-/// SPEC §3.5's base order for block groups (M13), amended for OG parity (#8a):
-/// OG renders grouped results with `(sort-by (comp :block/journal-day first) >)`
-/// (`components/block.cljs:3497,3523,3552`), so journal days run NEWEST first and
-/// pages that are not journals follow. The reference groups (`query::collect_bounded`)
-/// already order this way; one rule for every group list (I-12). Ties fall back
-/// to page name, then kind rank, then physical path.
-fn base_order(a: &PageEntry, b: &PageEntry) -> std::cmp::Ordering {
-    b.date_key
-        .unwrap_or(i64::MIN)
-        .cmp(&a.date_key.unwrap_or(i64::MIN))
-        .then_with(|| a.name.cmp(&b.name))
-        .then_with(|| kind_rank(a.kind).cmp(&kind_rank(b.kind)))
-        .then_with(|| a.rel_path_str().as_bytes().cmp(b.rel_path_str().as_bytes()))
-}
-
-fn first_property(properties: &[(String, String)], field: &str) -> Option<String> {
-    let field = property_key_norm(field);
-    properties
-        .iter()
-        .find(|(key, _)| property_key_norm(key) == field)
-        .map(|(_, value)| value.clone())
-}
-
-/// One row's aggregate inputs: `count` reads no value; every other function
-/// reads the row's first value of the named property.
-fn statistics_values(
-    fold: &StatisticsFold,
-    properties: &[(String, String)],
-) -> Vec<Option<String>> {
-    fold.view()
-        .aggregates
-        .iter()
-        .map(|(field, op)| match op {
-            tine_core::query::ir::AggFn::Count => None,
-            _ => first_property(properties, field.as_str()),
-        })
-        .collect()
-}
-
-fn statistics_keys(
-    fold: &StatisticsFold,
-    special: impl FnOnce(&str) -> Option<Vec<Option<String>>>,
-    properties: &[(String, String)],
-) -> Vec<Option<String>> {
-    let mut keys = match fold.view().group_by.as_ref().map(|field| field.as_str()) {
-        None => Vec::new(),
-        Some(field) if field.starts_with("formula:") => Vec::new(),
-        Some(field) => special(field).unwrap_or_else(|| {
-            vec![first_property(
-                properties,
-                field.strip_prefix("prop:").unwrap_or(field),
-            )]
-        }),
-    };
-    if keys.is_empty() {
-        keys.push(None);
-    }
-    keys
-}
-
-/// Shared block sort meaning for IR and Friendly rows. Missing properties use
-/// visible first-line text; planning fields use their stable missing sentinel.
-/// Cost O(properties on one block); no failure for a parsed block.
-pub(crate) fn block_sort_decor(
-    field: &str,
-    entry: &PageEntry,
-    block: &DocBlock,
-    page_recency: impl FnOnce() -> i64,
-) -> SortDecor {
-    let projection = block.projection();
-    match field.to_ascii_lowercase().as_str() {
-        _ if is_recency_field(field) => SortDecor::Num(page_recency()),
-        "priority" => SortDecor::Text(
-            block
-                .priority()
-                .map_or_else(|| "Z".to_string(), str::to_ascii_uppercase),
-        ),
-        "page" => SortDecor::Text(entry.name.to_lowercase()),
-        "deadline" => SortDecor::Text(
-            projection
-                .deadline()
-                .map_or_else(|| "~".to_string(), str::to_owned),
-        ),
-        "scheduled" => SortDecor::Text(
-            projection
-                .scheduled()
-                .map_or_else(|| "~".to_string(), str::to_owned),
-        ),
-        _ => SortDecor::Text(lexical_property_sort_text(
-            projection
-                .properties()
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
-            field,
-            || {
-                block
-                    .visible_text()
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
-            },
-        )),
-    }
-}
-
-/// Shared page sort meaning for IR and Friendly rows. Missing properties use
-/// the page name. Cost O(properties on one page); no failure for a page entry.
-pub(crate) fn page_sort_decor(
-    field: &str,
-    entry: &PageEntry,
-    properties: &[(String, String)],
-    page_recency: i64,
-) -> SortDecor {
-    match field.to_ascii_lowercase().as_str() {
-        "name" | "page" => SortDecor::Text(entry.name.to_lowercase()),
-        "kind" => SortDecor::Text(
-            match entry.kind {
-                PageKind::Journal => "journal",
-                PageKind::Page => "page",
-            }
-            .into(),
-        ),
-        "day" | "journal-day" | "journal_day" => SortDecor::Num(entry.date_key.unwrap_or(i64::MIN)),
-        _ if is_recency_field(field) => SortDecor::Num(page_recency),
-        _ => SortDecor::Text(lexical_property_sort_text(
-            properties
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
-            field,
-            || entry.name.clone(),
-        )),
-    }
-}
-
-/// Execute one plan over the graph's current generation.
-pub(crate) fn execute(
-    graph: &ReadSnapshot,
-    plan: &Plan,
-    query: &Query,
-    view: &ViewSettings,
-    bounds: Bounds,
-) -> Result<QueryResult, StatisticsResourceLimit> {
-    execute_cancellable(graph, plan, query, view, bounds, &|| false)
-        .map(|result| result.expect("never cancelled"))
-}
-
-/// [`execute`], stopping cooperatively once `cancelled` reports true: `Ok(None)`
+/// Execute one plan over the graph's current generation. `Ok(None)`
 /// carries no partial result. The row scan checks it once per candidate page,
 /// and the link work (`links`, `linked_by`, `near`: table build, element and
 /// seed conditions, searches) at least once per page and per 1024 references
 /// or nodes.
-pub(crate) fn execute_cancellable(
+fn execute_cancellable(
     graph: &ReadSnapshot,
     plan: &Plan,
-    query: &Query,
+    resolved: &ResolvedQuery,
     view: &ViewSettings,
     bounds: Bounds,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<QueryResult>, StatisticsResourceLimit> {
+    let query = resolved.query();
     let mut result = QueryResult {
         rows: match plan.anchor {
             Anchor::Block => QueryRows::Block { groups: Vec::new() },
@@ -926,6 +833,11 @@ pub(crate) fn execute_cancellable(
         .iter()
         .map(|(_, dir)| *dir == SortDir::Asc)
         .collect();
+    // Keep authored transform semantics separate from Display's normal text
+    // folding and missing-last sentinels. A Display sort override still wins.
+    let transform_sort = resolved
+        .advanced_sort()
+        .filter(|sort| sort.view_sort() == view.sort);
     let sample = view.sample.map(|n| n as usize);
     let mut fold = StatisticsFold::new(view, bounds.max_bytes)?;
     let mut stopped = false;
@@ -933,6 +845,8 @@ pub(crate) fn execute_cancellable(
         let candidates = candidates::Candidates::new(graph, pages, plan);
         let config = candidates.config();
         let atoms = EvalCache::default();
+        atoms.spell_ref_classes(graph, &plan.filter);
+        atoms.spell_aliases(graph, &plan.filter);
         let Some(links) = plan.link_answers(graph, &candidates, config, &atoms, cancelled) else {
             stopped = true;
             return Ok(());
@@ -982,15 +896,19 @@ pub(crate) fn execute_cancellable(
                         .enumerate()
                         .map(|(base, (at, block))| {
                             let entry = groups[at].0;
-                            let keys = view
-                                .sort
-                                .iter()
-                                .map(|(field, _)| {
-                                    block_sort_decor(field.as_str(), entry, block, || {
-                                        *page_recency[at].get_or_insert_with(|| recency_of(entry))
+                            let keys = if let Some(sort) = &transform_sort {
+                                sort.decorate(&order::advanced_sort_row(Some(block)))
+                            } else {
+                                view.sort
+                                    .iter()
+                                    .map(|(field, _)| {
+                                        block_sort_decor(field.as_str(), entry, block, || {
+                                            *page_recency[at]
+                                                .get_or_insert_with(|| recency_of(entry))
+                                        })
                                     })
-                                })
-                                .collect();
+                                    .collect()
+                            };
                             (keys, base, (at, block))
                         })
                         .collect();
@@ -1050,6 +968,7 @@ pub(crate) fn execute_cancellable(
                         out.push(RefGroup {
                             page: entry.name.clone(),
                             kind: entry.kind,
+                            format: entry.source_format(),
                             blocks: vec![row_dto(facts, block)],
                             evidence: Vec::new(),
                         });
@@ -1062,7 +981,7 @@ pub(crate) fn execute_cancellable(
             }
             Anchor::Page => {
                 let mut matches: Vec<(&PageEntry, Arc<PageFacts>)> = Vec::new();
-                for (entry, doc) in candidates.pages() {
+                for (entry, doc) in candidates.pages().chain(candidates.reference_only()) {
                     if cancelled() {
                         stopped = true;
                         return Ok(());
@@ -1075,10 +994,11 @@ pub(crate) fn execute_cancellable(
                         matches.push((entry, facts));
                     }
                 }
+                // Files in path order, then the fileless rows in key order
+                // (the stable sort keeps `reference_only`'s order).
                 matches.sort_by(|a, b| {
-                    a.0.rel_path_str()
-                        .as_bytes()
-                        .cmp(b.0.rel_path_str().as_bytes())
+                    (a.0.rel_path.is_none(), a.0.rel_path_str().as_bytes())
+                        .cmp(&(b.0.rel_path.is_none(), b.0.rel_path_str().as_bytes()))
                 });
                 let matched = matches.len();
                 if let Some(sample) = sample {
@@ -1091,18 +1011,21 @@ pub(crate) fn execute_cancellable(
                             .enumerate()
                             .map(|(base, (entry, facts))| {
                                 let page_recency = recency_of(entry);
-                                let keys = view
-                                    .sort
-                                    .iter()
-                                    .map(|(field, _)| {
-                                        page_sort_decor(
-                                            field.as_str(),
-                                            entry,
-                                            facts.properties(),
-                                            page_recency,
-                                        )
-                                    })
-                                    .collect();
+                                let keys = if let Some(sort) = &transform_sort {
+                                    sort.decorate(&order::advanced_sort_row(None))
+                                } else {
+                                    view.sort
+                                        .iter()
+                                        .map(|(field, _)| {
+                                            page_sort_decor(
+                                                field.as_str(),
+                                                entry,
+                                                facts.properties(),
+                                                page_recency,
+                                            )
+                                        })
+                                        .collect()
+                                };
                                 (keys, base, (entry, facts))
                             })
                             .collect();
@@ -1182,10 +1105,12 @@ fn count(graph: &ReadSnapshot, plan: &Plan, cancelled: &dyn Fn() -> bool) -> Opt
         let candidates = candidates::Candidates::new(graph, pages, plan);
         let config = candidates.config();
         let atoms = EvalCache::default();
+        atoms.spell_ref_classes(graph, &plan.filter);
+        atoms.spell_aliases(graph, &plan.filter);
         let links = plan.link_answers(graph, &candidates, config, &atoms, cancelled)?;
         let mut count = 0usize;
         let mut hits = Vec::new();
-        for (entry, doc) in candidates.pages() {
+        for (entry, doc) in candidates.pages().chain(candidates.reference_only()) {
             if cancelled() {
                 return None;
             }
@@ -1214,15 +1139,18 @@ pub(crate) fn plan(
     query: &Query,
     today: JournalDate,
     block_rows: bool,
+    top_level_only: bool,
 ) -> Plan {
-    Plan::new(
+    let plan = Plan::new(
         query,
         today,
         block_rows,
+        top_level_only,
         graph.config().enable_search_remove_accents,
         || graph.with_pages(|pages| graph.query_index().registry(pages)),
         || graph.with_pages(|pages| Arc::new(graph.query_index().tag_targets(pages))),
-    )
+    );
+    plan
 }
 
 /// [`crate::WholeGraph::query_ir`]'s body: the one IR front door over a
@@ -1235,7 +1163,7 @@ pub(crate) fn query_ir(
 ) -> Result<Option<crate::IrAnswer>, StatisticsResourceLimit> {
     let began = (matches!(&request, crate::IrRequest::Run { .. })
         && crate::bench_events::enabled())
-    .then(std::time::Instant::now);
+    .then(tine_core::clock::Instant::now);
     let answer = query_ir_on_day_cancellable(
         graph,
         request,
@@ -1252,7 +1180,7 @@ pub(crate) fn query_ir(
 }
 
 /// Same production entry body, with the sampled day explicit for conformance.
-#[cfg(any(test, feature = "test-faults"))]
+#[cfg(test)]
 pub(crate) fn query_ir_on_day(
     graph: &crate::model::ReadSnapshot,
     request: crate::IrRequest<'_>,
@@ -1273,6 +1201,13 @@ fn query_ir_on_day_cancellable(
     let default_view = ViewSettings::default();
     let no_context = tine_core::query::ir::ExecutionContext::none();
     let (query, view, context) = match request {
+        crate::IrRequest::TagTableAvailable { name } => {
+            if cancelled() {
+                return Ok(None);
+            }
+            let available = graph.tag_table_available(name);
+            return Ok((!cancelled()).then_some(crate::IrAnswer::Available(available)));
+        }
         crate::IrRequest::TaggedPages { name } => {
             tagged_pages = crate::query::tagged_pages_query(graph, name);
             (&tagged_pages, &default_view, &no_context)
@@ -1324,9 +1259,42 @@ fn query_ir_on_day_cancellable(
         Answer::Result(result) => result.map(|result| {
             let mut result = result.as_ref().clone();
             result.as_of_day = as_of_day;
+            omit_query_scaffold(&mut result, context);
             Some(crate::IrAnswer::Result(Box::new(result)))
         }),
         _ => unreachable!("R keys hold IR results"),
+    }
+}
+
+/// Drop the rows an answer must never show about itself: the caller names the
+/// block group the query is written inside (`ExecutionContext::omit_blocks`),
+/// so a dashboard of queries does not list its own scaffolding as page
+/// content. Rows are filtered after the memo, which keeps one answer per
+/// query text and view; the context changes what is reported, never what was
+/// matched.
+fn omit_query_scaffold(result: &mut QueryResult, context: &ExecutionContext) {
+    if context.omit_blocks.is_empty() {
+        return;
+    }
+    let QueryRows::Block { groups } = &mut result.rows else {
+        return;
+    };
+    let omitted: HashSet<&str> = context.omit_blocks.iter().map(String::as_str).collect();
+    let mut removed = 0usize;
+    for group in groups.iter_mut() {
+        let before = group.blocks.len();
+        group
+            .blocks
+            .retain(|block| !omitted.contains(block.id.as_str()));
+        removed += before - group.blocks.len();
+    }
+    if removed == 0 {
+        return;
+    }
+    groups.retain(|group| !group.blocks.is_empty());
+    result.total = groups.iter().map(|group| group.blocks.len()).sum();
+    if let Some(matched) = result.matched_total.as_mut() {
+        *matched = matched.saturating_sub(removed);
     }
 }
 
@@ -1344,15 +1312,20 @@ fn run_resolved_cancellable(
     Arc<Plan>,
 ) {
     let view = statistics_execution_view(resolved.query(), view);
-    let plan = Arc::new(plan(graph, resolved.query(), resolved.today(), false));
-    let result = execute_cancellable(graph, &plan, resolved.query(), &view, bounds, cancelled).map(
-        |result| {
+    let plan = Arc::new(plan(
+        graph,
+        resolved.query(),
+        resolved.today(),
+        false,
+        !resolved.keeps_block_children(),
+    ));
+    let result =
+        execute_cancellable(graph, &plan, resolved, &view, bounds, cancelled).map(|result| {
             result.map(|mut result| {
                 result.report = resolved.report().clone();
                 result
             })
-        },
-    );
+        });
     (result, plan)
 }
 
@@ -1367,7 +1340,13 @@ pub(crate) fn explain_empty(
         .probes
         .iter()
         .map(|probe| {
-            let plan = plan(graph, probe, resolved.today(), false);
+            let plan = plan(
+                graph,
+                probe,
+                resolved.today(),
+                false,
+                !resolved.keeps_block_children(),
+            );
             count(graph, &plan, cancelled)
         })
         .collect::<Option<_>>()?;
@@ -1387,7 +1366,13 @@ pub(crate) fn run_block_groups(
     max_rows: usize,
     max_bytes: usize,
 ) -> (BoundedGroups, Arc<Plan>) {
-    let plan = Arc::new(plan(graph, resolved.query(), resolved.today(), true));
+    let plan = Arc::new(plan(
+        graph,
+        resolved.query(),
+        resolved.today(),
+        true,
+        !resolved.keeps_block_children(),
+    ));
     let view = ViewSettings {
         aggregates: Vec::new(),
         group_by: None,
@@ -1397,8 +1382,9 @@ pub(crate) fn run_block_groups(
         max_rows,
         max_bytes,
     };
-    let result = execute(graph, &plan, resolved.query(), &view, bounds)
-        .expect("no statistics were requested");
+    let result = execute_cancellable(graph, &plan, resolved, &view, bounds, &|| false)
+        .expect("no statistics were requested")
+        .expect("not cancelled");
     let groups = BoundedGroups {
         groups: match result.rows {
             QueryRows::Block { groups } => groups,
@@ -1489,4 +1475,77 @@ pub(crate) fn run_advanced_query_at(
         supported: true,
     };
     ((result, bounded.exceeded, bounded.total), Some(plan))
+}
+
+#[cfg(test)]
+mod omit_scaffold_tests {
+    use super::*;
+    use tine_core::query::ir::QueryReport;
+
+    fn group(page: &str, ids: &[&str]) -> RefGroup {
+        RefGroup {
+            page: page.to_string(),
+            kind: PageKind::Page,
+            format: None,
+            blocks: ids
+                .iter()
+                .map(|id| BlockDto {
+                    id: (*id).to_string(),
+                    raw: format!("block {id}"),
+                    ..BlockDto::default()
+                })
+                .collect(),
+            evidence: Vec::new(),
+        }
+    }
+
+    fn result(groups: Vec<RefGroup>) -> QueryResult {
+        let total: usize = groups.iter().map(|group| group.blocks.len()).sum();
+        QueryResult {
+            rows: QueryRows::Block { groups },
+            diagnostics: Vec::new(),
+            report: QueryReport {
+                ran: Vec::new(),
+                ignored: Vec::new(),
+                supported: true,
+            },
+            total,
+            matched_total: Some(total),
+            statistics: None,
+            exceeded: false,
+            as_of_day: None,
+        }
+    }
+
+    #[test]
+    fn drops_the_scaffold_rows_and_drops_the_emptied_group() {
+        let mut answer = result(vec![
+            group("Alpha", &["query-1", "probe"]),
+            group("Beta", &["other"]),
+        ]);
+        let context = ExecutionContext {
+            omit_blocks: vec!["query-1".to_string(), "probe".to_string()],
+            ..ExecutionContext::none()
+        };
+        omit_query_scaffold(&mut answer, &context);
+        let QueryRows::Block { groups } = &answer.rows else {
+            panic!("a block answer keeps block rows")
+        };
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].page, "Beta");
+        assert_eq!(answer.total, 1);
+        assert_eq!(answer.matched_total, Some(1));
+    }
+
+    #[test]
+    fn keeps_every_row_when_nothing_is_omitted() {
+        let mut answer = result(vec![group("Alpha", &["a", "b"])]);
+        omit_query_scaffold(&mut answer, &ExecutionContext::none());
+        let QueryRows::Block { groups } = &answer.rows else {
+            panic!("a block answer keeps block rows")
+        };
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].blocks.len(), 2);
+        assert_eq!(answer.total, 2);
+    }
 }

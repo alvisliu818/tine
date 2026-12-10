@@ -10,7 +10,7 @@ import { revealCommentMarginFor } from "./commentMargin";
 
 import { createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { pushRecent } from "./ui";
-import { navigationName, resolvedTarget } from "./pageIndex";
+import { navigationTarget, ownerPath, resolvedTarget } from "./pageIndex";
 import { blockRef, resolveBlockRef, settleBlockRef, expandAncestors, extendFeedForScroll, type HistoryRouteContext, node as docNode, loadedPage } from "./document";
 import { backend } from "./backend";
 import { captureBinding, stillBound } from "./binding";
@@ -21,69 +21,17 @@ import { isMobilePlatform } from "./nativeChrome";
 import type { PageKind } from "./types";
 import { installRouterBridge } from "./routerBridge";
 import { retirePdfNavigationIntent } from "./pdfNavigation";
-import { VIEW_KINDS } from "./editor/queryIr";
-import { normalizeFriendlyPageMatchScope, normalizeQueryDisplayDraft } from "./editor/queryDisplayDraft";
-import type { PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
+import { applyQueryRoutePatch, type QueryRoutePatch } from "./queryRoutePatch";
+import type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
 import { mainWindow } from "./windowRealm";
 import { captureScrollAnchor, pursueScroll, type ScrollAnchor } from "./routeScrollAnchor";
+import { readScrollMemory, writeScrollMemory } from "./scrollMemory";
 import {
   moveTabOutOfGroup as treeMoveOutOfGroup, moveTabSubtree, removeTabPromoting,
   rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree,
 } from "./tabTree";
-export type { PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
-
-/** The one reader of a query presentation; null is "unreadable". */
-export function normalizeQueryPresentation(value: unknown): QueryPresentation | null {
-  return typeof value === "string" && (VIEW_KINDS as readonly string[]).includes(value) ? value as QueryPresentation : null;
-}
-
-/** What one atomic edit to the active query workspace may change. For each display
- * or presentation field: absent keeps the route's value, an explicit `undefined`
- * removes the override, a present value must normalize (`{}` stays an explicit clear). */
-export type QueryRoutePatch = Partial<Pick<QueryRoute,
-  "source" | "sourceKind" | "presentation" | "pageMatchScope" | "pagePresentation" | "blockPresentation" | "pageDisplay" | "blockDisplay">>;
-
-/** The pure half of `updateActiveQuery`: the next route, or null when the patch
- * carries a value this build cannot read and the whole edit is refused. */
-export function applyQueryRoutePatch(current: QueryRoute, patch: QueryRoutePatch): QueryRoute | null {
-  const next: QueryRoute = { ...current };
-  if (Object.hasOwn(patch, "source")) {
-    if (typeof patch.source !== "string") return null;
-    next.source = patch.source;
-  }
-  if (Object.hasOwn(patch, "sourceKind")) {
-    if (patch.sourceKind !== "search" && patch.sourceKind !== "dsl") return null;
-    next.sourceKind = patch.sourceKind;
-  }
-  if (Object.hasOwn(patch, "presentation")) {
-    const presentation = normalizeQueryPresentation(patch.presentation);
-    if (!presentation) return null;
-    next.presentation = presentation;
-  }
-  for (const key of ["pageDisplay", "blockDisplay"] as const) {
-    if (!Object.hasOwn(patch, key)) continue;
-    if (patch[key] === undefined) { delete next[key]; continue; }
-    const display = normalizeQueryDisplayDraft(patch[key]);
-    if (!display) return null;
-    next[key] = display;
-  }
-  for (const key of ["pagePresentation", "blockPresentation"] as const) {
-    if (!Object.hasOwn(patch, key)) continue;
-    if (patch[key] === undefined) { delete next[key]; continue; }
-    const presentation = normalizeQueryPresentation(patch[key]);
-    if (!presentation) return null;
-    next[key] = presentation;
-  }
-  if (Object.hasOwn(patch, "pageMatchScope")) {
-    if (patch.pageMatchScope === undefined) delete next.pageMatchScope;
-    else {
-      const scope = normalizeFriendlyPageMatchScope(patch.pageMatchScope);
-      if (!scope) return null;
-      next.pageMatchScope = scope;
-    }
-  }
-  return next;
-}
+export type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
+export { normalizeQueryPresentation, applyQueryRoutePatch, type QueryRoutePatch } from "./queryRoutePatch";
 
 /** One logical page plus its optional concrete graph-relative file owner. */
 export interface BlockTarget extends PageTarget {
@@ -155,6 +103,8 @@ export interface AdoptedTab {
 
 export interface PaneRouter {
   paneId: string;
+  /** The pane closed: drop its browser history entries. O(entries). */
+  retireMobileHistory(): void;
   /** O(1) read of this pane's session-local foreground navigation revision.
    * Foreground routes, history, tab activation and closure advance it. Background
    * tab creation, page-target rewrites/removals, route replacement, query edits
@@ -167,6 +117,9 @@ export interface PaneRouter {
   tabRoute(t: Tab): Route;
   route(): Route;
   restoreScrollFor(r: Route): void;
+  /** Persist the active entry's current scroll now, even before it owns the
+   *  position (the window is closing). Session + page/block memory. */
+  captureScroll(): void;
   /** Record the currently displayed route as a real foreground activation.
    *  Session restore/preload deliberately do not call this boundary. */
   activateCurrentRoute(): void;
@@ -179,6 +132,7 @@ export interface PaneRouter {
   openJournals(opts?: { inPlace?: boolean }): void;
   openConflicts(opts?: { inPlace?: boolean }): void;
   openAllPages(opts?: { inPlace?: boolean }): void;
+  openNamespaces(opts?: { inPlace?: boolean }): void;
   openAllGraphs(opts?: { inPlace?: boolean }): void;
   /** Navigate this pane to a PDF tab. Cost O(tabs); no file read until mounted. */
   openPdf(route: PdfRoute, opts?: { inPlace?: boolean }): void;
@@ -205,6 +159,7 @@ export interface PaneRouter {
   openPageTargetInNewTab(target: PageTarget, foreground?: boolean): void;
   openPageInNewTab(name: string, pageKind?: "journal" | "page", block?: string, foreground?: boolean): void;
   rewritePageTarget(from: PageTarget, to: PageTarget): void;
+  rewritePages(follow: PageFollower): void;
   removePageTarget(target: PageTarget): void;
   canGoBack(): boolean;
   canGoForward(): boolean;
@@ -245,6 +200,7 @@ export function routeTitle(r: Route): string {
   if (r.kind === "journals") return translate("navigation-prose-journals");
   if (r.kind === "conflicts") return translate("navigation-prose-conflicts");
   if (r.kind === "all-pages") return translate("navigation-prose-all-pages");
+  if (r.kind === "namespaces") return translate("sidebar-namespaces-title");
   if (r.kind === "all-graphs") return translate("command-go-all-graphs");
   if (r.kind === "pdf") return r.label.trim() || r.filename;
   if (r.kind === "invalid") return r.title;
@@ -274,7 +230,7 @@ export function resolveRouteBlock(r: Route): string | null {
 
 export function sameRoute(a: Route, b: Route): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "journals" || a.kind === "conflicts" || a.kind === "all-pages" || a.kind === "all-graphs") return true;
+  if (a.kind === "journals" || a.kind === "conflicts" || a.kind === "all-pages" || a.kind === "namespaces" || a.kind === "all-graphs") return true;
   if (a.kind === "query") return a.id === (b as QueryRoute).id;
   if (a.kind === "pdf") return a.viewId === (b as PdfRoute).viewId;
   if (a.kind === "invalid") return a === b;
@@ -293,9 +249,7 @@ function sameNavigationRoute(a: Route, b: Route): boolean {
     || a.block !== b.block || a.blockPos !== b.blockPos) return false;
   const physicalPath = (r: typeof a): string | undefined => {
     if (r.path) return r.path;
-    const target = resolvedTarget(r.name, r.pageKind);
-    return target?.kind === "existing" ? target.id
-      : target?.kind === "alias" ? target.owners[0] : undefined;
+    return ownerPath(resolvedTarget(r.name, r.pageKind));
   };
   const path = physicalPath(a);
   return path !== undefined && path === physicalPath(b);
@@ -383,6 +337,36 @@ export function installNavigationInterceptor(
   navigationInterceptor = handler;
 }
 
+/** A router's end of the browser history bridge. */
+interface MobileHistoryBridge {
+  /** Its in-app Back asked for this pop. */
+  requested(): boolean;
+  /** Take the pop; false when the router has nothing to go back to. */
+  pop(): boolean;
+}
+
+/** Who pushed each browser history entry this window made, oldest first. The
+ *  browser has ONE history for all panes, so one listener hands each pop to
+ *  one pane: the one that asked for it, else the pane whose navigation it undoes. */
+const mobileHistoryEntries: MobileHistoryBridge[] = [];
+let mobileHistoryListening = false;
+
+function listenForMobileHistory(): void {
+  if (mobileHistoryListening) return;
+  mobileHistoryListening = true;
+  window.addEventListener("popstate", () => {
+    const requester = [...mobileHistoryEntries].reverse().find((entry) => entry.requested());
+    if (requester) {
+      mobileHistoryEntries.splice(mobileHistoryEntries.lastIndexOf(requester), 1);
+      requester.pop();
+      return;
+    }
+    while (mobileHistoryEntries.length) {
+      if (mobileHistoryEntries.pop()!.pop()) return;
+    }
+  });
+}
+
 export function createPaneRouter(paneId = "main"): PaneRouter {
   let counter = 0;
   let intentRevision = 0;
@@ -421,6 +405,9 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   // scroll.
   const scrollByRoute = new WeakMap<Route, number>();
   const anchorByRoute = new WeakMap<Route, ScrollAnchor>();
+  // Entries whose navigation reveals one specific block (`openPageAtBlock`): the
+  // jump owns that entry's first scroll, not the remembered page offset.
+  const blockRevealRoutes = new WeakSet<Route>();
   // The active history entry changes before its asynchronous view is laid out.
   // Snapshots must not save that loading view's zero over the returning entry.
   let scrollOwner: ReturnType<typeof routeVisit> | null = routeVisit();
@@ -429,7 +416,6 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   let mobileHistoryDepth = 0;
   let mobileHistoryBackPending = false;
   let handlingMobilePopState = false;
-  let mobileHistoryListenerAttached = false;
   let pdfViewStateSaveTimer: ReturnType<typeof setTimeout> | undefined;
   function setScrollerElement(el: HTMLElement | null) {
     if (scrollerElement !== el) scrollOwner = null;
@@ -470,17 +456,22 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   }
 
   /** Record the current scroll offset against the active tab's current route.
-   *  Called right before any navigation that leaves the current entry. */
-  function rememberScroll() {
+   *  Called right before any navigation that leaves the current entry; `force`
+   *  also records it while the entry does not own the position yet (a window
+   *  that closes mid-restore still keeps the reader's place). */
+  function rememberScroll(force = false) {
     const el = mainScroller();
     if (!el) return;
     const visit = routeVisit();
-    if ((visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner) return;
+    if (!force && (visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner) return;
     const route = visit.route;
     scrollByRoute.set(route, el.scrollTop);
     const anchor = captureScrollAnchor(el);
     if (anchor) anchorByRoute.set(route, anchor);
     else anchorByRoute.delete(route);
+    // Persist the same offset in the note itself: one property per zoom level,
+    // so it survives a relaunch and is shared by every window/tab.
+    if (route.kind === "page") writeScrollMemory(route.name, resolveRouteBlock(route), el.scrollTop);
   }
 
   function applyRouterBack() {
@@ -490,28 +481,36 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     persist();
   }
 
-  function ensureMobileHistoryBridge() {
-    if (!mobileHistoryAvailable() || mobileHistoryListenerAttached) return;
-    mobileHistoryListenerAttached = true;
-    window.addEventListener("popstate", () => {
+  const mobileHistoryBridge: MobileHistoryBridge = {
+    requested: () => mobileHistoryBackPending,
+    pop() {
       if (mobileHistoryDepth > 0) mobileHistoryDepth--;
       mobileHistoryBackPending = false;
-      if (!canGoBack()) return;
+      if (!canGoBack()) return false;
       handlingMobilePopState = true;
       try {
         goBack();
       } finally {
         handlingMobilePopState = false;
       }
-    });
+      return true;
+    },
+  };
+
+  /** The pane closed: its entries stop answering Back and stop retaining it. */
+  function retireMobileHistory() {
+    for (let i = mobileHistoryEntries.length - 1; i >= 0; i--) {
+      if (mobileHistoryEntries[i] === mobileHistoryBridge) mobileHistoryEntries.splice(i, 1);
+    }
   }
 
   function pushMobileHistoryEntry() {
     if (!mobileHistoryAvailable() || !canGoBack()) return;
-    ensureMobileHistoryBridge();
+    listenForMobileHistory();
     try {
       window.history.pushState(MOBILE_HISTORY_STATE, "", window.location?.href);
       mobileHistoryDepth++;
+      mobileHistoryEntries.push(mobileHistoryBridge);
     } catch {
       // History is best-effort: if a WebView refuses pushState, router navigation still works.
     }
@@ -522,7 +521,6 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
       return false;
     }
     if (mobileHistoryBackPending) return true;
-    ensureMobileHistoryBridge();
     mobileHistoryBackPending = true;
     try {
       window.history.back();
@@ -546,7 +544,11 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     // The visit, not the intent revision: an unrelated tab change must not cancel the pursuit and leave it unowned.
     const current = () => stillBound(binding) && activeId() === tabId
       && routeVisit() === visit && sameRoute(route(), r);
-    const target = scrollByRoute.get(entry) ?? 0;
+    // A navigation that reveals one block owns the position: the remembered
+    // offset must not pursue the page under the jump (search results, refs).
+    const revealsBlock = blockRevealRoutes.delete(entry);
+    const target = revealsBlock ? 0 : scrollByRoute.get(entry)
+      ?? (entry.kind === "page" ? readScrollMemory(entry.name, resolveRouteBlock(entry)) : 0);
     const anchor = anchorByRoute.get(entry);
     pursueScroll({ target, anchor, scroller: mainScroller, current, extend: extendFeedForScroll,
       onPositioned: () => { scrollOwner = visit; } });
@@ -606,21 +608,22 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   function openPageTarget(target: PageTarget, opts: { inPlace?: boolean } = {}) {
     // An exact physical owner is authoritative. Alias resolution is only valid
     // for deliberately logical targets.
-    const name = target.pageKind === "page" && !target.path && !isGuideRouteName(target.name)
-      ? navigationName(target.name)
-      : target.name;
+    const { name, kind: pageKind } = target.pageKind === "page" && !target.path && !isGuideRouteName(target.name)
+      ? navigationTarget(target.name)
+      : { name: target.name, kind: target.pageKind };
     navigate(
-      { kind: "page", name, pageKind: target.pageKind, ...(target.path ? { path: target.path } : {}) },
+      { kind: "page", name, pageKind, ...(target.path ? { path: target.path } : {}) },
       { sticky: !opts.inPlace },
     );
   }
 
-  function openOverview(kind: "journals" | "conflicts" | "all-pages" | "all-graphs", opts: { inPlace?: boolean } = {}) {
+  function openOverview(kind: "journals" | "conflicts" | "all-pages" | "namespaces" | "all-graphs", opts: { inPlace?: boolean } = {}) {
     navigate({ kind }, { sticky: !opts.inPlace });
   }
   const openJournals = (opts?: { inPlace?: boolean }) => openOverview("journals", opts);
   const openConflicts = (opts?: { inPlace?: boolean }) => openOverview("conflicts", opts);
   const openAllPages = (opts?: { inPlace?: boolean }) => openOverview("all-pages", opts);
+  const openNamespaces = (opts?: { inPlace?: boolean }) => openOverview("namespaces", opts);
   const openAllGraphs = (opts?: { inPlace?: boolean }) => openOverview("all-graphs", opts);
 
   function openPdf(pdfRoute: PdfRoute, opts: { inPlace?: boolean } = {}) {
@@ -802,11 +805,15 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     // placeholder) - a heavy target (table/image) then lands at its true height
     // instead of growing after the scroll. See AstBody / docs/adr (P1 lazy body).
     renderedBlocks.add(liveId() ?? target.block);
+    const before = route();
     openPageTarget(target);
+    const openedRoute = route();
+    // Only a real navigation gets a new entry; re-opening the route already
+    // shown keeps its remembered offset history for later back/forward.
+    if (openedRoute !== before) blockRevealRoutes.add(openedRoute);
     const binding = captureBinding();
     const tabId = activeId();
     const intent = routeIntentRevision();
-    const openedRoute = route();
     const current = () => stillBound(binding) && activeId() === tabId
       && routeIntentRevision() === intent && sameRoute(route(), openedRoute);
     // Let the page render, then scroll + briefly highlight the target block.
@@ -855,10 +862,10 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   }
 
   function openPageTargetInNewTab(target: PageTarget, foreground = false) {
-    const name = target.pageKind === "page" && !target.path && !isGuideRouteName(target.name)
-      ? navigationName(target.name)
-      : target.name;
-    openInNewTab({ kind: "page", name, pageKind: target.pageKind, ...(target.path ? { path: target.path } : {}) }, foreground);
+    const { name, kind: pageKind } = target.pageKind === "page" && !target.path && !isGuideRouteName(target.name)
+      ? navigationTarget(target.name)
+      : { name: target.name, kind: target.pageKind };
+    openInNewTab({ kind: "page", name, pageKind, ...(target.path ? { path: target.path } : {}) }, foreground);
   }
 
   function openPageInNewTab(
@@ -876,14 +883,20 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     route.kind === "page" && route.name === target.name && route.pageKind === target.pageKind
       && (target.path !== undefined ? route.path === target.path : route.path === undefined);
 
-  function rewritePageTarget(from: PageTarget, to: PageTarget) {
+  /** Point every history entry (open and closed tabs) that shows a page `follow` moved at its new place. */
+  function rewritePages(follow: PageFollower) {
     const rewrite = (r: Route): Route => {
-      if (r.kind !== "page" || !targetIdentityMatches(r, from)) return r;
-      return { ...r, name: to.name, pageKind: to.pageKind, path: to.path };
+      if (r.kind !== "page") return r;
+      const to = follow(r);
+      return to ? { ...r, name: to.name, pageKind: to.pageKind, path: to.path } : r;
     };
     setTabs(tabs().map((tab) => ({ ...tab, history: tab.history.map(rewrite) })));
     for (const closed of closedTabs) closed.history = closed.history.map(rewrite);
     persist();
+  }
+
+  function rewritePageTarget(from: PageTarget, to: PageTarget) {
+    rewritePages((page) => targetIdentityMatches({ kind: "page", ...page }, from) ? to : null);
   }
 
   function removePageTarget(target: PageTarget) {
@@ -1195,6 +1208,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
 
   return {
     paneId,
+    retireMobileHistory,
     routeIntentRevision,
     tabs,
     activeId,
@@ -1203,12 +1217,14 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     tabRoute,
     route,
     restoreScrollFor,
+    captureScroll: () => rememberScroll(true),
     activateCurrentRoute,
     openPage,
     openPageTarget,
     openJournals,
     openConflicts,
     openAllPages,
+    openNamespaces,
     openAllGraphs,
     openPdf,
     updateActivePdfViewState,
@@ -1226,6 +1242,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     openPageTargetInNewTab,
     openPageInNewTab,
     rewritePageTarget,
+    rewritePages,
     removePageTarget,
     canGoBack,
     canGoForward,
@@ -1346,6 +1363,10 @@ export function openConflicts(opts: { inPlace?: boolean } = {}) {
 
 export function openAllPages(opts: { inPlace?: boolean } = {}) {
   focusedRouterInstance().openAllPages(opts);
+}
+
+export function openNamespaces(opts: { inPlace?: boolean } = {}) {
+  focusedRouterInstance().openNamespaces(opts);
 }
 
 export function openAllGraphs(opts: { inPlace?: boolean } = {}) {

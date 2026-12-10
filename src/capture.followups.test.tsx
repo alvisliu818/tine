@@ -3,11 +3,13 @@ import { backend } from "./backend";
 import { pageByName, setRaw, insertOutlineAfter, blockSubtreeMarkdown } from "./document";
 import { CAPTURE_SCRATCH_NAME } from "./captureSeed";
 import { initParser } from "./render/parse";
+import { mountCapture } from "./tests/captureApp";
 
 const h = vi.hoisted(() => ({
   api: null as null | { submit(): void; cancel(): void },
   listeners: new Map<string, (e: { payload: unknown }) => void>(),
   requests: [] as Array<{ id: string; text: string }>,
+  abandoned: [] as Array<{ to: string; id: string; target: string }>,
   hide: vi.fn(),
 }));
 vi.mock("./components/Block", () => ({ Block: () => null,
@@ -19,8 +21,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, cb: (e: { payload: unknown }) => void) => {
     h.listeners.set(name, cb); return () => h.listeners.delete(name);
   },
-  emitTo: async (_: string, event: string, payload: { id: string; text: string }) => {
+  emitTo: async (to: string, event: string, payload: { id: string; text: string }) => {
     if (event === "quick-capture") h.requests.push(payload);
+    if (event === "quick-capture-abandon") h.abandoned.push({ to, ...(payload as unknown as { id: string; target: string }) });
   },
 }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({
@@ -32,8 +35,7 @@ beforeAll(async () => {
   vi.spyOn(backend(), "getCaptureEnterFiles").mockResolvedValue(false);
   vi.spyOn(backend(), "captureTarget").mockResolvedValue("main");
   vi.spyOn(backend(), "graphBindingGeneration").mockReturnValue(17);
-  const root = document.createElement("div"); root.id = "capture-root"; document.body.append(root);
-  await import("./capture");
+  await mountCapture();
   await vi.waitFor(() => expect(h.api).not.toBeNull());
 });
 const roots = () => pageByName(CAPTURE_SCRATCH_NAME)!.roots;
@@ -135,6 +137,37 @@ it("F2: a closed-graph acknowledgement explains uncertainty and Cancel keeps the
   await ack(fresh.id, { ok: true });
 });
 
+it("an acknowledgement that the save is unproved keeps the text and the retry, and offers a new capture", async () => {
+  setRaw(roots()[0], "maybe discarded thought");
+  const request = await submit();
+  await ack(request.id, { ok: false, landed: true });
+  expect(document.querySelector("[data-testid=capture-start-new]")).toBeNull();
+  // The retry reaches a settled page that no save of Tine's is known to have written the capture to.
+  const retry = await submit();
+  expect(retry.id).toBe(request.id);
+  await ack(retry.id, { ok: false, landed: true, unproved: true });
+  expect(scratch()).toContain("maybe discarded thought");
+  expect(document.body.textContent).toContain("can't confirm this capture was saved");
+  // Hiding the window keeps that explanation, the text and the same request.
+  h.api!.cancel();
+  await Promise.resolve();
+  expect(document.body.textContent).toContain("can't confirm this capture was saved");
+  expect((await submit()).id).toBe(request.id);
+  await ack(request.id, { ok: false, landed: true, unproved: true });
+  const next = document.querySelector<HTMLButtonElement>("[data-testid=capture-start-new]")!;
+  expect(next).not.toBeNull();
+  next.click();
+  expect(scratch()).toContain("maybe discarded thought");
+  expect(document.body.textContent).toContain("already on the page");
+  expect(document.body.textContent).not.toContain("previous graph");
+  expect(document.querySelector("[data-testid=capture-start-new]")).toBeNull();
+  // The window that took the attempt is told it was given up, once, by its id.
+  await vi.waitFor(() => expect(h.abandoned.filter((a) => a.id === request.id)).toEqual([{ to: "main", id: request.id, target: "main" }]));
+  const fresh = await submit();
+  expect(fresh.id).not.toBe(request.id);
+  await ack(fresh.id, { ok: true });
+});
+
 it("FU2: cancelling before any acknowledgement keeps a plain retry", async () => {
   setRaw(roots()[0], "still waiting for acknowledgement");
   const request = await submit();
@@ -194,4 +227,35 @@ it("A1: a refused old binding keeps text on Esc and files next in the current bi
   expect(next.id).not.toBe(first.id);
   expect(next).toMatchObject({ bindingGeneration: 19 });
   await ack(next.id, { ok: true });
+});
+
+it("L9-18: focus leaving a composing field ends the composition, so File capture is not refused for good", async () => {
+  setRaw(roots()[0], "typed before the IME was cancelled");
+  const title = document.querySelector<HTMLInputElement>(".capture-title")!;
+  title.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  const filed = h.requests.length;
+  h.api!.submit();
+  await Promise.resolve();
+  expect(h.requests.length).toBe(filed); // refused while a composition is open
+  title.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); // cancelled by blur: no compositionend
+  const request = await submit();
+  expect(request.text).toContain("typed before the IME was cancelled");
+  await ack(request.id, { ok: true });
+});
+
+it("L9-18: another window taking native focus ends the composition too (WebKitGTK sends blur, not focusout)", async () => {
+  setRaw(roots()[0], "typed before another window took focus");
+  const title = document.querySelector<HTMLInputElement>(".capture-title")!;
+  title.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  const filed = h.requests.length;
+  h.api!.submit();
+  await Promise.resolve();
+  expect(h.requests.length).toBe(filed);
+  // What the real webview delivers: `blur` on the field (it does not bubble)
+  // and on the window, with no `focusout` at all.
+  title.dispatchEvent(new FocusEvent("blur"));
+  window.dispatchEvent(new FocusEvent("blur"));
+  const request = await submit();
+  expect(request.text).toContain("typed before another window took focus");
+  await ack(request.id, { ok: true });
 });

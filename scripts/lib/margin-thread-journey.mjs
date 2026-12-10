@@ -1,9 +1,11 @@
 // GH #891 / #110: routed-page proof for anchoring, flat threads and wide layout.
 import fs from "node:fs";
+import { editorSelector, selectEditor, withEditor } from "./e2e-block-editor.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { openPageByName } from "./e2e-navigation.mjs";
 import { waitForFileText } from "../e2e-file-poll.mjs";
+import { saveJourneyScreenshot } from "./e2e-screenshot.mjs";
 
 const PAGE = "Margin Thread Order";
 const IDS = {
@@ -58,7 +60,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
   try {
     await openPageByName(browser, PAGE);
     await browser.$(".margin-column .margin-thread").waitForExist({ timeout: 10000 });
-    await browser.waitUntil(() => browser.execute(() => document.querySelectorAll(".margin-thread").length === 5), { timeout: 10000 });
+    await browser.waitUntil(() => browser.execute(() => document.querySelectorAll(".margin-thread").length === 4), { timeout: 10000 });
     if (process.env.E2E_MARGIN_BASE_CSS === "1") {
       const css = execFileSync("git", ["show", "f391144efb930724415efa2fc380b525e38d6d88:src/styles/comments.css"], { encoding: "utf8" });
       await browser.execute(text => {
@@ -68,7 +70,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
       }, css);
       proof.reconstruction = "assigned-base comment stylesheet over candidate app";
     }
-    await browser.saveScreenshot(path.join(shots, "threads-initial.png"));
+    await saveJourneyScreenshot(browser, path.join(shots, "threads-initial.png"));
     const initial = await browser.execute((ids) => {
       const row = id => document.querySelector('.ls-block[data-block-ref="' + id + '"]');
       const thread = id => row(id).closest(".margin-thread");
@@ -80,10 +82,10 @@ export async function checkMarginThreads(browser, graph, artifact) {
       if (mark) before.setEndBefore(mark);
       const bodyX = id => row(id).querySelector(":scope > .block-main .block-content").getBoundingClientRect().left;
       return {
-        order: [...document.querySelectorAll(".margin-thread")].slice(0, 3).map(el => el.querySelector(".ls-block").dataset.blockRef),
+        order: [...document.querySelectorAll(".margin-thread")].slice(0, 2).flatMap(el => [...el.querySelectorAll(".comment-card")].map(row => row.dataset.blockRef)),
         beforeLast: mark ? before.toString() : null, parentText: content.textContent,
         xs: [ids.early, ids.reply, ids.deep].map(bodyX),
-        count: p.querySelector(".margin-marker").textContent,
+        count: p.querySelector("button.margin-marker")?.textContent ?? null,
         ambiguous: [...document.querySelectorAll(".comment-quote")].some(el => el.textContent.includes("quoted text ambiguous")),
         missing: [...document.querySelectorAll(".comment-quote")].some(el => el.textContent.includes("quoted text changed")),
       };
@@ -92,7 +94,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
     assert(JSON.stringify(initial.order) === JSON.stringify([IDS.early, IDS.tie, IDS.late]), "threads do not follow stable passage order", initial);
     assert(initial.beforeLast !== null && initial.beforeLast.split("laborum.").length === 4, "the last laborum did not receive the highlight", initial);
     assert(Math.max(...initial.xs) - Math.min(...initial.xs) <= 2, "responses still draw at different nesting levels", initial);
-    assert(initial.count.trim() === "3", "badge counted replies", initial);
+    assert(initial.count === null, "expanded wide block duplicated its visible threads with a badge", initial);
     assert(initial.ambiguous && initial.missing, "uncertain quotes were silently anchored or dropped", initial);
     assert(fs.readFileSync(file, "utf8") === RAW, "viewing hand-nested replies rewrote their file");
     proof.steps.push("last laborum, stable passage order, flat hand nesting, thread-only count and uncertain quotes");
@@ -110,7 +112,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
       const mark = document.querySelector('.page-blocks [data-comment-id="' + thread.dataset.threadId + '"]');
       return Math.abs(thread.getBoundingClientRect().top - mark.getBoundingClientRect().top) <= 2;
     }, IDS), { timeout: 5000, timeoutMsg: "focused thread moved away from its anchor" });
-    await browser.saveScreenshot(path.join(shots, "threads-focused.png"));
+    await saveJourneyScreenshot(browser, path.join(shots, "threads-focused.png"));
     const cards = await browser.execute(() => [...document.querySelectorAll(".margin-thread")].map(el => {
       const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom };
     }));
@@ -125,19 +127,15 @@ export async function checkMarginThreads(browser, graph, artifact) {
     // Comment on a deeply nested response through its editor. The quote remains
     // compact, but the newly persisted response must be a direct root child.
     await browser.$('.ls-block[data-block-ref="' + IDS.deep + '"] > .block-main .block-content').click();
-    await browser.$(".margin-column textarea.block-editor").waitForExist({ timeout: 5000 });
-    await browser.execute(() => {
-      const ta = document.querySelector(".margin-column textarea.block-editor");
-      ta.focus(); ta.setSelectionRange(0, 4);
-    });
+    await browser.$(editorSelector(".margin-column")).waitForExist({ timeout: 5000 });
+    await selectEditor(browser, 0, 4, ".margin-column");
     await browser.keys(["Control", "r"]);
-    await browser.waitUntil(() => browser.execute(() =>
-      !!document.querySelector(".comment-name-prompt") || document.querySelector(".margin-column textarea.block-editor")?.value === ""),
+    await browser.waitUntil(() => withEditor(browser, ".margin-column", editor =>
+      !!document.querySelector(".comment-name-prompt") || editor?.value === ""),
     { timeout: 5000, timeoutMsg: "in-thread Comment opened neither a name prompt nor an empty editor" });
     if (await browser.$(".comment-name-prompt").isExisting()) await browser.$(".comment-name-prompt .export-btn-secondary").click();
-    await browser.waitUntil(() => browser.execute(() => {
-      const ta = document.querySelector(".margin-column textarea.block-editor");
-      return ta?.value === "" && document.activeElement === ta;
+    await browser.waitUntil(() => withEditor(browser, ".margin-column", ta => {
+      return ta?.value === "" && ta.focused;
     }), { timeout: 5000, timeoutMsg: "the new quoted reply did not receive editor focus" });
     // WebKitWebDriver drops adjacent repeated keys ("oo" becomes "o").
     const body = "New flat reply";
@@ -147,7 +145,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
     const indentOf = text => saved.split("\n").find(line => line.trim() === "- " + text)?.match(/^[ \t]*/)[0];
     assert(indentOf(body) === indentOf("First reply"), "in-thread Comment nested its reply under the selected response", saved);
     assert(saved.includes("      - Deep reply\n        id:: " + IDS.deep), "existing nested reply was moved", saved);
-    await browser.saveScreenshot(path.join(shots, "threads-new-reply.png"));
+    await saveJourneyScreenshot(browser, path.join(shots, "threads-new-reply.png"));
     proof.steps.push("Ctrl+R in a deep reply saves a root child and leaves existing nesting intact");
     proof.persistedBytes = { before: Buffer.byteLength(RAW), after: Buffer.byteLength(saved), replyDelta: Buffer.byteLength(saved) - Buffer.byteLength(RAW) };
     proof.result = "pass";
@@ -155,7 +153,7 @@ export async function checkMarginThreads(browser, graph, artifact) {
   } catch (error) {
     proof.result = "fail";
     proof.failure = { message: String(error), classification: error.classification ?? "ambiguous", expected: "stable passage order, flat replies, root-child writes, pinned focus", observed: String(error) };
-    await browser.saveScreenshot(path.join(shots, "threads-failure.png")).catch(() => {});
+    await saveJourneyScreenshot(browser, path.join(shots, "threads-failure.png")).catch(() => {});
     throw error;
   } finally {
     fs.writeFileSync(path.join(artifact, "thread-proof.json"), JSON.stringify(proof, null, 2) + "\n");

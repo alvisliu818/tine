@@ -142,6 +142,10 @@ fn every_filter_variant() -> Filter {
             Filter::attr(Attr::Name, CmpOp::Eq, Value::text("alpha")),
         ),
         Filter::rel(Rel::LinkedBy, Quant::None, Filter::True),
+        // `contains(name, 'x')`: a name of the page (alias included) contains x.
+        Filter::attr(Attr::Name, CmpOp::NameContains, Value::text("leaf")),
+        // `contains('haystack', name)`: the name occurs inside the literal.
+        Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text("root/leaf")),
         Filter::near(
             Filter::attr(Attr::Name, CmpOp::Eq, Value::text("seed")),
             2,
@@ -202,6 +206,8 @@ fn the_corpus_spells_every_comparison_operator() {
                 CmpOp::NotIn => "not_in",
                 CmpOp::Like => "like",
                 CmpOp::StartsWith => "starts_with",
+                CmpOp::NameContains => "name_contains",
+                CmpOp::ContainedIn => "contained_in",
                 CmpOp::Match => "match",
                 CmpOp::Regex => "regex",
                 CmpOp::IsSet => "is_set",
@@ -222,6 +228,8 @@ fn the_corpus_spells_every_comparison_operator() {
         "not_in",
         "like",
         "starts_with",
+        "name_contains",
+        "contained_in",
         "match",
         "regex",
         "is_set",
@@ -369,6 +377,7 @@ fn the_query_result_wire_format_is_tagged_by_anchor() {
             statistics: Some(statistics_wire_example()),
             rows: QueryRows::Block {
                 groups: vec![RefGroup {
+                    format: None,
                     page: "Home".to_string(),
                     kind: PageKind::Page,
                     blocks: vec![BlockDto {

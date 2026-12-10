@@ -1,25 +1,21 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::test_host_writer::HostWriter;
+use std::sync::Arc;
 use tine_core::model::{BlockDto, PageDto, PageKind};
-use tine_graph_features::{assets, pages};
-use tine_store::{OpenOptions, PageId, Resolved, SaveOutcome, Store};
+use tine_graph_features::assets;
+use tine_store::{OpenOptions, PageId, Resolved, SaveBase, Store};
 
 struct Fixture(std::path::PathBuf);
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "tine-feature-transport-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = crate::test_support::fresh_dir("tine-feature-transport-");
         for area in ["pages", "journals", "assets"] {
             std::fs::create_dir_all(root.join(area)).unwrap();
         }
         std::fs::write(root.join("pages/Note.md"), "alias:: Shortcut\n- before\n").unwrap();
         Self(root)
     }
-    fn store(&self) -> Store {
-        Store::open(&self.0, OpenOptions::default()).unwrap().0
+    fn store(&self) -> Arc<Store> {
+        Arc::new(Store::open(&self.0, OpenOptions::default()).unwrap().0)
     }
 }
 impl Drop for Fixture {
@@ -56,23 +52,24 @@ fn journal_template_save_matches_master_bytes() {
         read_only: false,
         guide: false,
     };
-    let saved = pages::save_page(
-        &store,
-        tine_store::EditKind::CreatePage,
-        &id,
-        &page,
-        None,
-        false,
-    )
-    .unwrap();
-    assert!(matches!(saved, SaveOutcome::Saved(_)));
+    let writer = HostWriter::start(&store);
+    writer
+        .save(
+            tine_store::EditKind::CreatePage,
+            &id,
+            SaveBase::CreateNew,
+            &page,
+        )
+        .unwrap();
     assert_eq!(
         std::fs::read(fixture.0.join("journals/2026_07_30.md")).unwrap(),
         b"- ### Meetings\n- ### Notes\n- ### Tasks\n",
     );
+    drop(writer);
     drop(store);
     let reopened = fixture.store();
-    let loaded = pages::get_page(&reopened, name, PageKind::Journal)
+    let loaded = reopened
+        .page_named(name, PageKind::Journal)
         .unwrap()
         .expect("templated journal survives reopening");
     assert_eq!(
@@ -84,16 +81,15 @@ fn journal_template_save_matches_master_bytes() {
             .collect::<Vec<_>>(),
         ["### Meetings", "### Notes", "### Tasks"],
     );
-    let saved = pages::save_page(
-        &reopened,
-        tine_store::EditKind::ReplacePage,
-        &loaded.id,
-        &loaded.doc,
-        Some(loaded.rev.into()),
-        false,
-    )
-    .unwrap();
-    assert!(matches!(saved, SaveOutcome::Unchanged(_)));
+    let rev = HostWriter::start(&reopened)
+        .save(
+            tine_store::EditKind::ReplacePage,
+            &loaded.id,
+            SaveBase::Existing(loaded.rev.clone()),
+            &loaded.doc,
+        )
+        .unwrap();
+    assert_eq!(rev, loaded.rev, "the same bytes keep their revision");
     assert_eq!(
         std::fs::read(fixture.0.join("journals/2026_07_30.md")).unwrap(),
         b"- ### Meetings\n- ### Notes\n- ### Tasks\n",
@@ -105,11 +101,13 @@ fn page_resolution_and_force_save_preserve_the_live_revision_guard() {
     let _integration_guard = crate::integration_lock();
     let fixture = Fixture::new();
     let store = fixture.store();
-    let alias = pages::get_page(&store, "Shortcut", PageKind::Page)
+    let alias = store
+        .page_named("Shortcut", PageKind::Page)
         .unwrap()
         .unwrap();
     assert_eq!(alias.id, PageId::from("pages/Note.md"));
-    assert!(pages::get_page(&store, "Missing", PageKind::Page)
+    assert!(store
+        .page_named("Missing", PageKind::Page)
         .unwrap()
         .is_none());
 
@@ -120,29 +118,21 @@ fn page_resolution_and_force_save_preserve_the_live_revision_guard() {
         "alias:: Shortcut\n- changed outside\n",
     )
     .unwrap();
-    let outcome = pages::save_page(
-        &store,
-        tine_store::EditKind::ReplacePage,
-        &alias.id,
-        &doc,
-        None,
-        true,
-    )
-    .unwrap();
-    assert!(matches!(outcome, SaveOutcome::Saved(_)));
+    // Keep mine, through the host as the window sends it: the save guards on
+    // the disk bytes the user reviewed, not the editor's base.
+    let reviewed = std::fs::read(fixture.0.join("pages/Note.md")).unwrap();
+    let reviewed = String::from(tine_store::FileRev::from_bytes(&reviewed));
+    crate::l9_live_safety::save_guarded(&store, &alias.id, &doc, &reviewed).unwrap();
     assert!(std::fs::read_to_string(fixture.0.join("pages/Note.md"))
         .unwrap()
         .contains("kept by force"));
     std::fs::write(fixture.0.join("pages/Note.md"), [0xff]).unwrap();
-    assert!(pages::save_page(
-        &store,
-        tine_store::EditKind::ReplacePage,
-        &alias.id,
-        &doc,
-        None,
-        true
-    )
-    .is_err());
+    // Keep mine over bytes that are not text refuses: nothing to keep them by.
+    let undecodable = String::from(tine_store::FileRev::from_bytes(&[0xff]));
+    assert!(matches!(
+        crate::l9_live_safety::save_guarded(&store, &alias.id, &doc, &undecodable),
+        Err(tine_store::PageRefusal::Undecodable)
+    ));
     assert_eq!(
         std::fs::read(fixture.0.join("pages/Note.md")).unwrap(),
         [0xff]

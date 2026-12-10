@@ -1,3 +1,5 @@
+import { settingLabel, settingAttributes, settingDescription } from "./settingsField";
+import { settings } from "./settingDefinitions";
 import { Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { exportSheets } from "../sheet/exportSheets";
@@ -14,6 +16,7 @@ import { pushToast } from "../toasts";
 export function GraphPublish(): JSX.Element {
   const [name, setName] = createSignal("Tine graph");
   const [allPages, setAllPages] = createSignal(false);
+  const [includeComments, setIncludeComments] = createSignal(true);
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal("");
   const [exportPath, setExportPath] = createSignal("");
@@ -32,9 +35,9 @@ export function GraphPublish(): JSX.Element {
       const everyPage = allPages();
       setMessage("Exporting…");
       const exportName = name().trim() || "Tine graph";
-      const sheets = await readOwned(owner, exportSheets(undefined, { kind: "live", allPages: everyPage }));
+      const sheets = await readOwned(owner, exportSheets(undefined, { kind: "live", allPages: everyPage, includeComments: includeComments() }));
       if (sheets.kind === "stale" || !owner()) return;
-      const result = await writeOwned(owner, backend().publishLive(destination, exportName, everyPage, sheets.value));
+      const result = await writeOwned(owner, backend().publishLive(destination, exportName, everyPage, sheets.value, includeComments()));
       // A zero reads as a broken button unless it names the rule (GH #560, master 350efef1f).
       if (result.kind === "current" && owner()) setMessage(result.value.pages === 0 && !everyPage
         ? `Exported 0 pages to ${result.value.path} — only pages with “public:: true” are exported.`
@@ -51,16 +54,18 @@ export function GraphPublish(): JSX.Element {
     } finally { if (owner()) setBusy(false); }
   };
   return <>
-    <div class="settings-row"><span class="settings-label">{t("graph-publish-graph")}</span><div>
+    <div class="settings-row" {...settingAttributes(settings["graph-publish-graph"])}><span class="settings-label">{settingLabel(settings["graph-publish-graph"])}</span><div>
       <span class="settings-value mono">{graphMeta()?.display_root ?? graphMeta()?.root ?? "—"}</span>
       <div style={{ "margin-top": "6px" }}><button class="settings-btn" onClick={() => void switchGraph()}>{t("graph-publish-open-another-graph")}</button></div>
     </div></div>
-    <div class="settings-row"><span class="settings-label">{t("graph-publish-publish")}</span><div>
+    <div class="settings-row" {...settingAttributes(settings["graph-publish-publish"])}><span class="settings-label">{settingLabel(settings["graph-publish-publish"])}</span><div>
       <label class="settings-hint">{t("graph-publish-export-name")}<input value={name()} onInput={(event) => setName(event.currentTarget.value)} /></label>
       <label class="settings-hint"><input type="checkbox" checked={allPages()}
         onChange={(event) => setAllPages(event.currentTarget.checked)} />{t("graph-publish-include-every-page-not-marked-public-false")}</label>
+      <label class="settings-hint"><input type="checkbox" checked={includeComments()} disabled={busy()}
+        onChange={event => setIncludeComments(event.currentTarget.checked)} />{t("export-include-comments")}</label>
       <div><button class="settings-btn" disabled={busy()} onClick={() => void publish()}>{t("graph-publish-export-html-and-read-only-app")}</button></div>
-      <div class="settings-hint">{t("graph-publish-choose-a-destination-outside-the-graph-the-export")}</div>
+      <div class="settings-hint">{settingDescription(settings["graph-publish-publish"])}</div>
       <Show when={message()}><div class="settings-hint" role="status">{message()}</div></Show>
       <Show when={desktop() && exportPath()}>
         <button class="settings-btn" onClick={() => {

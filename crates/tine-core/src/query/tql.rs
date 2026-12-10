@@ -694,6 +694,10 @@ impl Lower<'_> {
                         Quant::Any,
                         Filter::and(vec![key_test, Filter::attr(Attr::Value, op, value)]),
                     ),
+                    // Unreachable: `op_applies` refuses them on a property
+                    // (`contains(…)` needs the page row's `name`), so `build`
+                    // has already diagnosed them above.
+                    CmpOp::NameContains | CmpOp::ContainedIn => Filter::False,
                 };
                 self.hop(through_page, leaf)
             }
@@ -1040,6 +1044,7 @@ impl Lower<'_> {
                 }
                 None => Filter::False,
             },
+            ("contains", 2) => self.contains(args[0], args[1], scope),
             ("off", 1) => {
                 self.disabled_depth += 1;
                 let inner = self.filter(args[0], scope);
@@ -1054,6 +1059,66 @@ impl Lower<'_> {
                 &name,
                 format!("`{name}` is not a function of the query language"),
             ),
+        }
+    }
+
+    /// `contains(<haystack>, <needle>)` — page-name containment, one side being
+    /// the row's `name`. Both sides read a page's whole alias group, the way
+    /// Logseq's `page-name` rules do:
+    ///
+    /// - `contains(name, 'x')`: a name of the page contains a name of `x`
+    ///   (`CmpOp::NameContains`).
+    /// - `contains('haystack', name)`: a name of `haystack` contains a name of
+    ///   the page — the direction a `like` pattern cannot say, since the
+    ///   pattern would have to come from the column (`CmpOp::ContainedIn`).
+    ///
+    /// `<% current page %>` and `[[page]]` both lower to `ref('page')` here, so
+    /// a page template can write `contains(name, <% current page %>)`.
+    fn contains(&mut self, haystack: &Expr, needle: &Expr, scope: Scope) -> Filter {
+        if scope != Scope::Page {
+            return self.reject(
+                DiagnosticKind::Syntax,
+                "`contains(…)` is a page condition: it compares page names",
+            );
+        }
+        let (haystack_is_name, needle_is_name) =
+            (is_page_name_column(haystack), is_page_name_column(needle));
+        match (haystack_is_name, needle_is_name) {
+            (true, false) => match self.page_name_arg(needle) {
+                Some(needle) => Filter::attr(Attr::Name, CmpOp::NameContains, Value::text(needle)),
+                None => Filter::False,
+            },
+            (false, true) => match self.page_name_arg(haystack) {
+                Some(haystack) => {
+                    Filter::attr(Attr::Name, CmpOp::ContainedIn, Value::text(haystack))
+                }
+                None => Filter::False,
+            },
+            // A name contains itself.
+            (true, true) => Filter::True,
+            (false, false) => self.reject(
+                DiagnosticKind::Syntax,
+                "`contains(…)` compares a page name with a text: write `contains(name, '…')` or `contains('…', name)`",
+            ),
+        }
+    }
+
+    /// A page-name argument: a quoted string, or the `ref('page')` call that
+    /// `[[page]]` / `<% current page %>` lower to.
+    fn page_name_arg(&mut self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Function(function) if function_name(function) == "ref" => {
+                let args = function_args(function);
+                if args.len() != 1 {
+                    self.reject(
+                        DiagnosticKind::Syntax,
+                        "`ref(…)` takes exactly one page name",
+                    );
+                    return None;
+                }
+                self.string_arg(args[0])
+            }
+            other => self.string_arg(other),
         }
     }
 
@@ -1273,6 +1338,11 @@ impl Lower<'_> {
 /// The prose a retained capsule shows. Diagnostic PROSE may be regenerated;
 /// the payload and its kind may not be lost (§4.3.2). The renderer shows the
 /// decoded original text, never the hexadecimal.
+/// Whether an argument expression is the page row's `name` column.
+fn is_page_name_column(expr: &Expr) -> bool {
+    matches!(expr, Expr::Identifier(ident) if ident.value.eq_ignore_ascii_case("name"))
+}
+
 fn retained_message(kind: DiagnosticKind, text: &str) -> String {
     let what = match kind {
         DiagnosticKind::UnknownHead => "is not a query filter",

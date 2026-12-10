@@ -10,17 +10,17 @@ fn in_directory(path: &str, directory: &str) -> bool {
 }
 
 impl Store {
-    /// The file-name listing answer: read an ordinary page by effective name, or a journal by its file
-    /// stem or parseable display title (falling back to an ordinary file of
-    /// the requested date name when no journal exists), without waiting for the initial
-    /// parse. A page some file is named for is found from a listing of file
-    /// names and the matching files; otherwise the first lookup or
-    /// invalidation builds a live O(P) file/preamble index, seeing files
-    /// created after `open`, and warm lookups reuse it. This remains available after a
-    /// failed initial parse; aliases require a successful graph view and are
-    /// not resolved here. When files claim the same name or journal day, it
-    /// uses the same claimant ranking as `WholeGraph::resolve` (canonical
-    /// date-stem journal first, then Markdown before Org). A missing name
+    /// The file-name listing answer: read a page by effective name, or a day
+    /// by any accepted spelling (its files in any directory, CM SPEC §2.1),
+    /// without waiting for the initial parse. A page some file is named for
+    /// is found from a listing of file names and the matching files;
+    /// otherwise the first lookup or invalidation builds a live O(P)
+    /// file/preamble index, seeing files created after `open`, and warm
+    /// lookups reuse it. This remains available after a failed initial
+    /// parse; aliases require a successful graph view and are not resolved
+    /// here. When files claim the same name or day, it uses the same
+    /// claimant order as `WholeGraph::resolve` (journals directory first,
+    /// then unsigned UTF-8 relative paths, SPEC §2.2). A missing name
     /// returns `None`, also while a file's name is undecodable: that file is
     /// listed in `unreadable_files()` and one bad file never blocks the graph.
     /// The selected file is read through `page()`, with the same safety, revision, and publication
@@ -30,25 +30,27 @@ impl Store {
         name: &str,
         kind: PageKind,
     ) -> Result<Option<PageRead>, StoreError> {
-        let lookup = if kind == PageKind::Journal {
-            self.graph
-                .current_journal_format()
-                .parse(name)
-                .map(|date| self.graph.current_journal_format().title(date))
-                .unwrap_or_else(|| name.to_owned())
-        } else {
-            name.to_owned()
+        // The ready view's lookup rule, without reclassifying the file.
+        let lookup = crate::model::claim_lookup(&self.graph.current_journal_format(), name, kind);
+        let held = |kind| {
+            (self.graph.find_claimants(&lookup.name, kind).into_iter())
+                .find(|entry| lookup.holds(entry))
         };
-        let entry = self
-            .graph
-            .find_entry_named_file_first(&lookup, kind)
-            .or_else(|| {
-                // Match ready-view link resolution without reclassifying the file.
-                (kind == PageKind::Journal
-                    && self.graph.current_journal_format().parse(name).is_some())
-                .then(|| self.graph.find_entry_named_file_first(name, PageKind::Page))
-                .flatten()
-            });
+        // A day a pages file's `title::` names (CM-DAYFILE) is read only by
+        // the pages listing; a journals listing keeps the rows it found.
+        if lookup.day.is_some() {
+            self.graph.find_claimants(&lookup.name, PageKind::Page);
+        }
+        let journals_dir = &self.graph.current_config().journals_dir;
+        // A name that is no day is one identity across both kinds (a
+        // journals-directory file whose name is no date, SPEC §2.1).
+        let entry = held(lookup.kind).and_then(|_| {
+            [PageKind::Page, PageKind::Journal]
+                .into_iter()
+                .filter(|kind| lookup.day.is_none() || *kind == PageKind::Journal)
+                .filter_map(held)
+                .min_by(|a, b| crate::model::compare_page_claimants(journals_dir, a, b))
+        });
         let Some(entry) = entry else {
             return Ok(None);
         };
@@ -92,8 +94,9 @@ impl Store {
     /// another case or normalization spelling. Canonicalization reveals the
     /// disk spelling; accept it only under the shared Unicode fold and as an
     /// eligible graph text file. The normal page path guard runs afterward.
-    /// A spelling resolver only (for a read and a new host key): which page
-    /// a path names is [`crate::model::Graph::identify`]'s (B1).
+    /// A spelling resolver only (for a read and a new host key): which page a
+    /// path names is [`crate::model::Graph::identify`]'s (B1).
+    /// Cost: two canonicalizations, no read.
     pub(crate) fn disk_spelling(&self, id: &PageId) -> Option<PageId> {
         let root = canonical_existing_path(&self.graph.root).ok()?;
         let actual = canonical_existing_path(&root.join(id.as_str())).ok()?;
@@ -107,6 +110,70 @@ impl Store {
             return None;
         }
         Some(PageId::from(spelling))
+    }
+
+    /// The one answer to "which entry occupies this move destination", for
+    /// the rename planner and the transaction's no-replace move guard alike:
+    /// `None` when no directory entry answers to `to`; otherwise the listed
+    /// spelling of that entry. `to` is first checked the way the move guard
+    /// checks it ([`Self::path_for_os_handoff`] and the write-target check),
+    /// so an absolute, parent-relative or out-of-graph id, or one under an
+    /// ancestor linked outside the graph, is refused before anything is
+    /// probed. Then [`Self::occupant_at`] answers.
+    /// Cost O(path components); see [`Self::occupant_at`] for the probe.
+    pub fn move_occupant(&self, to: &FileId) -> Result<Option<FileId>, StoreError> {
+        let path = self.path_for_os_handoff(to, false)?;
+        self.ensure_write_target(to, &path)
+            .map_err(StoreError::from_io)?;
+        let spelled = self.spelled_destination(to).map_err(StoreError::from_io)?;
+        self.occupant_at(to, &spelled).map_err(StoreError::from_io)
+    }
+
+    /// [`Self::move_occupant`]'s probe of an already checked destination,
+    /// `spelled` being [`Self::spelled_destination`] of `to`. A final symlink
+    /// is its own entry and is never followed (discovery skips it; the guard
+    /// treats it as occupied at the requested spelling). Only a regular entry
+    /// may resolve to another listed spelling: on a case-folding volume
+    /// `pages/B.md` reaches the listed `pages/b.md` ([`Self::disk_spelling`]).
+    /// Cost: one `lstat`; two canonicalizations when a regular entry answers.
+    pub(crate) fn occupant_at(
+        &self,
+        to: &FileId,
+        spelled: &Path,
+    ) -> std::io::Result<Option<FileId>> {
+        match fs::symlink_metadata(spelled) {
+            Err(error) if crate::atomic_file::names_nothing(&error) => Ok(None),
+            Err(error) => Err(error),
+            Ok(meta) if meta.file_type().is_symlink() => Ok(Some(to.clone())),
+            Ok(_) => Ok(Some(
+                self.as_page(to)
+                    .and_then(|page| self.disk_spelling(&page))
+                    .map_or_else(|| to.clone(), |page| page.file()),
+            )),
+        }
+    }
+
+    /// `file`'s OS path with its parent resolved and its requested leaf kept,
+    /// never a final symlink's target: a separately listed destination must
+    /// remain occupied at its requested location. The caller has checked
+    /// `file` ([`Self::path_for_os_handoff`]).
+    pub(crate) fn spelled_destination(&self, file: &FileId) -> std::io::Result<PathBuf> {
+        let candidate = self.graph.root.join(file.as_str());
+        let parent = candidate.parent().unwrap();
+        let (existing, resolved) = crate::model::canonical_existing_ancestor(parent)?;
+        Ok(resolved
+            .join(parent.strip_prefix(existing).unwrap())
+            .join(candidate.file_name().unwrap()))
+    }
+
+    /// The write-target boundary for `path`, `file`'s checked OS path: the
+    /// approved assets root for `assets/`, the graph root otherwise.
+    pub(crate) fn ensure_write_target(&self, file: &FileId, path: &Path) -> std::io::Result<()> {
+        if file.as_str().starts_with("assets/") {
+            self.graph.ensure_asset_write_target(path)
+        } else {
+            self.graph.ensure_write_target(path)
+        }
     }
 
     /// Type an eligible graph `.md`, `.markdown`, or `.org` file as a page id

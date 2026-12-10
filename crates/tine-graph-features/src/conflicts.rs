@@ -12,12 +12,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 
 use tine_core::concord_queue::{parse_vcs_marker_sides, MarkerConflictDiff};
-use tine_core::date::JournalFormat;
 use tine_core::doc::{self, Document};
 use tine_core::model::{
     decode_page_name, sync_conflict_base, Format, PageDto, PageKind, SyncConflict,
 };
-use tine_core::projection::{assign_doc_runtime_ids_unique, block_to_dto};
+use tine_core::projection::{assign_doc_runtime_ids, block_to_dto};
 use tine_core::sync_diff::{self, SyncConflictDiff};
 use tine_store::{Area, FileId, FileRev, Input, PageHost, PageId, SaveBase, Store};
 
@@ -194,9 +193,12 @@ impl Unreadable {
     }
 }
 
-/// The page kind, area-relative stem and display name of a page/journal file,
-/// or `None` for any other path. One answer for both conflict listings.
-fn graph_text_title(store: &Store, file: &FileId) -> Option<(PageKind, String, String)> {
+/// The directory's page kind and file stem of a page/journal file, or `None`
+/// for any other path. Pure path arithmetic, shared by both conflict
+/// listings. The kind is only the directory's: a row labels its page with
+/// the store's answer ([`page_answer_of`]), which makes a pages-directory day
+/// a journal (K SPEC §2.1).
+fn graph_text_stem(store: &Store, file: &FileId) -> Option<(PageKind, String)> {
     let config = store.config();
     let (kind, rel) = if let Some(rel) = file
         .as_str()
@@ -213,28 +215,65 @@ fn graph_text_title(store: &Store, file: &FileId) -> Option<(PageKind, String, S
         return None;
     }
     let stem = rel.rsplit('/').next()?.rsplit_once('.')?.0.to_owned();
-    let title = |stem: &str| {
-        if kind == PageKind::Journal {
-            let journal_format = JournalFormat::new(
-                config.journal_file_name_format.as_deref(),
-                config.journal_page_title_format.as_deref(),
-            );
-            journal_format
-                .parse(stem)
-                .map(|day| journal_format.title(day))
-                .unwrap_or_else(|| stem.to_owned())
-        } else {
-            decode_page_name(stem, config.file_name_format)
-        }
+    Some((kind, stem))
+}
+
+/// A VCS-marker row's page name from its file name alone, for bytes the
+/// store cannot name ([`page_answer_of`] answers every other row from the
+/// bytes the listing already read): the journal date title, else the stem
+/// decoded under the graph's file-name format.
+fn marker_row_name(store: &Store, kind: PageKind, stem: &str) -> String {
+    let config = store.config();
+    if kind == PageKind::Journal {
+        let journal_format = config.journal_format();
+        journal_format
+            .parse(stem)
+            .map(|day| journal_format.title(day))
+            .unwrap_or_else(|| stem.to_owned())
+    } else {
+        decode_page_name(stem, config.file_name_format)
+    }
+}
+
+/// The kind and name page file `id` has when it holds `bytes`: the store's
+/// one answer (census Q2, `Store::page_of` over the `effective_page_name`
+/// family): the `title::` when the text has one, else the decoded file name;
+/// a day, in either directory, is a journal named by its date (K SPEC §2.1).
+/// `None` only when the store cannot name `id` as a page file. Cost
+/// O(bytes + blocks), no disk read.
+fn page_answer_of(store: &Store, id: &PageId, bytes: &[u8]) -> Option<(PageKind, String)> {
+    (store.page_of(id, bytes).ok()).map(|read| (read.doc.kind, read.doc.name))
+}
+
+/// The kind and name a sync copy is listed under: its winner's, read from
+/// the winner's bytes now. A winner the store cannot read (gone, too large,
+/// a disk error) is named as the store names a file it cannot read
+/// (`discover_page_name`): from its file name alone, which `Store::page_of`
+/// answers for empty text. Its bytes are never taken as empty content: the
+/// file-name answer is the store's rule for that case, and the copy stays
+/// listed (I-22) with its own preview read reporting its own failures. A
+/// path the store cannot name as a page keeps the directory's kind and the
+/// raw stem. Cost O(winner
+/// bytes + blocks), once per copy per listing.
+fn sync_copy_base(
+    store: &Store,
+    winner: &str,
+    kind: PageKind,
+    base_stem: &str,
+) -> (PageKind, String) {
+    let id = PageId::from(winner);
+    let read = match store.read(&id.file(), Some(tine_store::PARSE_INPUT_MAX_BYTES)) {
+        Ok((bytes, _)) => page_answer_of(store, &id, &bytes),
+        Err(_) => None,
     };
-    let name = sync_conflict_base(&stem).map_or_else(|| title(&stem), title);
-    Some((kind, stem, name))
+    read.or_else(|| page_answer_of(store, &id, b""))
+        .unwrap_or_else(|| (kind, base_stem.to_owned()))
 }
 
 /// The winner a graph page or journal file shadows when it is a
 /// sync-conflict copy; `None` for every other file. Pure path arithmetic.
 pub fn sync_copy_of(store: &Store, file: &FileId) -> Option<String> {
-    let (_, stem, _) = graph_text_title(store, file)?;
+    let (_, stem) = graph_text_stem(store, file)?;
     sync_conflict_base(&stem)?;
     sync_copy_winner(file.as_str())
 }
@@ -261,7 +300,7 @@ fn sync_copy_entry(
     file: &FileId,
     winner_exists: impl FnOnce(&str) -> io::Result<bool>,
 ) -> io::Result<Option<SyncConflict>> {
-    let Some((kind, stem, base_name)) = graph_text_title(store, file) else {
+    let Some((kind, stem)) = graph_text_stem(store, file) else {
         return Ok(None);
     };
     let Some(base_stem) = sync_conflict_base(&stem) else {
@@ -270,6 +309,7 @@ fn sync_copy_entry(
     let Some(winner) = sync_copy_winner(file.as_str()) else {
         return Ok(None);
     };
+    let (kind, base_name) = sync_copy_base(store, &winner, kind, base_stem);
     let tag = stem[base_stem.len()..]
         .trim_matches(|ch: char| matches!(ch, '.' | ' ' | '(' | ')'))
         .to_owned();
@@ -529,7 +569,9 @@ fn union_pre(mine: Option<&str>, theirs: Option<&str>, fmt: Format) -> io::Resul
             Some((key, value)) => match mine_props.get(key) {
                 None => extra_props.push(line.to_owned()),
                 Some((_, mine_value)) if mine_value.trim() == value.trim() => {}
-                Some((at, mine_value)) if matches!(key.as_str(), "tags" | "alias" | "aliases") => {
+                Some((at, mine_value))
+                    if tine_core::query::atom::is_editable_linkable_built_in(key) =>
+                {
                     let split = |v: &str| -> Vec<String> {
                         v.split(tine_core::refs::is_linkable_property_separator)
                             .map(|m| m.trim().to_owned())
@@ -630,35 +672,30 @@ pub(crate) fn merge_refused(refusal: sync_diff::MergeRefused) -> io::Error {
 pub(crate) fn dto(store: &Store, id: &PageId, mut doc: Document) -> PageDto {
     // A merge keeps the draft's live keys beside freshly parsed blocks: never
     // hand the window two blocks under one key (GH #800).
-    assign_doc_runtime_ids_unique(&mut doc.roots, id.as_str());
-    let config = store.config();
-    let stem = id
-        .as_str()
-        .rsplit('/')
-        .next()
-        .unwrap_or(id.as_str())
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or("");
-    let kind = if id
-        .as_str()
-        .starts_with(&format!("{}/", config.journals_dir))
-    {
-        PageKind::Journal
-    } else {
-        PageKind::Page
-    };
-    let name = if kind == PageKind::Journal {
-        let fmt = JournalFormat::new(
-            config.journal_file_name_format.as_deref(),
-            config.journal_page_title_format.as_deref(),
-        );
-        fmt.parse(stem)
-            .map(|day| fmt.title(day))
-            .unwrap_or_else(|| stem.to_owned())
-    } else {
-        decode_page_name(stem, config.file_name_format)
-    };
+    assign_doc_runtime_ids(&mut doc.roots, id.as_str());
+    // The page is named and kinded as the store will once this document is
+    // saved: both depend only on the path and the preamble (the `title::`),
+    // so the store's answer reads them from the merged pre-block (census Q2,
+    // REG-CM-MERGED-PAGE-DTO-NAME; a day in pages/ is a journal, K SPEC
+    // §2.1). A target the store cannot name keeps its directory's kind and raw
+    // stem.
+    let pre = doc.pre_block.as_deref().unwrap_or("");
+    let (kind, name) = page_answer_of(store, id, pre.as_bytes()).unwrap_or_else(|| {
+        let journals = format!("{}/", store.config().journals_dir);
+        let kind = if id.as_str().starts_with(&journals) {
+            PageKind::Journal
+        } else {
+            PageKind::Page
+        };
+        let stem = id
+            .as_str()
+            .rsplit('/')
+            .next()
+            .unwrap_or(id.as_str())
+            .rsplit_once('.')
+            .map_or("", |(stem, _)| stem);
+        (kind, stem.to_owned())
+    });
     PageDto {
         title: name.clone(),
         name,
@@ -915,7 +952,16 @@ fn folded(
     )
     .map_err(merge_refused)?;
     let pre_block = choose_pre(pre_choice, fmt, &mine_doc, &their_doc)?;
-    let doc = dto(store, page, Document { pre_block, roots });
+    let org = fmt == Format::Org;
+    let doc = dto(
+        store,
+        page,
+        Document {
+            pre_block,
+            roots,
+            org,
+        },
+    );
     Ok(Folded {
         doc,
         win_rev,
@@ -934,7 +980,7 @@ fn trash_copy(store: &Store, copy: &FileId, rev: FileRev) -> io::Result<Option<(
 }
 
 /// Recoverably trash only a sync copy, with four revision-guard retries. The
-/// copy is no page, so neither a host operation nor a reservation fences
+/// copy is no page, so no host operation fences
 /// it. Cost O(copy bytes) per attempt.
 pub fn trash_sync_conflict(
     store: &Store,
@@ -1067,7 +1113,9 @@ pub fn resolve_duplicate_journal_day(
         );
     }
     // `journal_conflicts` sorts canonical-first: files[0] is the keeper.
-    if day.files.first().map(|file| file.path.as_str()) != Some(canonical) {
+    if day.files.first().map(|file| file.path.as_str()) != Some(canonical)
+        || !day.files.first().is_some_and(|file| file.canonical)
+    {
         return refuse(
             io::ErrorKind::InvalidInput,
             "that file is not the day's canonical file",
@@ -1159,7 +1207,7 @@ pub fn resolve_vcs_marker_conflict(
     const EXHAUSTED: &str = "marker file changed repeatedly during resolve";
     let file = id(store, rel)?;
     let page = store.as_page(&file).ok_or_else(invalid_path)?;
-    // A retained writer (STEP3 §7): unsaved input on the page is refused as
+    // A host operation (STEP3 §7): unsaved input on the page is refused as
     // a change on disk would be.
     let refused = |_: &str| changed("file");
     // The review's text, read now. Scenario: the VCS or an external editor
@@ -1245,5 +1293,14 @@ fn marker_resolution(
     )
     .map_err(merge_refused)?;
     let pre_block = choose_pre(pre_choice, fmt, &mine, &theirs)?;
-    Ok(dto(store, page, Document { pre_block, roots }))
+    let org = fmt == Format::Org;
+    Ok(dto(
+        store,
+        page,
+        Document {
+            pre_block,
+            roots,
+            org,
+        },
+    ))
 }

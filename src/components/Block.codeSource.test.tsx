@@ -14,6 +14,7 @@ vi.mock("../inputCapability", async original => ({
 }));
 
 installBlockEditorLifecycle();
+// Run under both render and CM6 configs: block navigation always opens source.
 afterEach(() => endEdit("page-navigation"));
 const raw = "```js\nconst x = 1;\n```";
 

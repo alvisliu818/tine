@@ -134,17 +134,44 @@ Unlinked references (plain mentions) are not links. A block reference
 so such a page is a node too: it can be a seed (`near(name = 'idea', 1, 'in')`
 selects the pages linking to a fileless `idea`) and an element (`any(links, name
 = 'idea')`). It has its name, `journal = true` and its `day` when the name is a
-date, no properties and no blocks, and it never links anywhere. Like every
-`@page` query, the result lists only pages that have a file.
+date, no properties and no blocks, and it never links anywhere. A `@page`
+query lists such a page as a row like any other (D-20261102-CM4 CM-REFONLY):
+the row carries its name and no file, and a table shows its other columns
+empty. The fileless pages are those a block names (a link, a tag, a property
+value or key page, a task marker or a priority) that no file, alias or journal
+day answers to.
+
+**Counts.** All pages shows, per page, the number of blocks the page's
+unfiltered Linked References panel lists: a block once however many of the
+page's names it uses, never a block of the page's own panel or of the Favorites
+arrangement page (`WholeGraph::page_backlink_counts`). One membership rule
+(`member_rows`) answers both: a block belongs to a panel when one of its
+explicit reference targets is one of the panel's names (or a property key
+folding like one) and the block is not on the panel's own page. The counts
+read builds the snapshot membership over every source; a panel reads it when it
+is resident and holds that exact panel, and otherwise applies the same rule to
+only the sources the explicit index lists for its names and their folded
+property keys (a first Linked References open never builds the graph-wide
+membership). A panel's members depend only on its names and own page, so both
+paths give one answer. Every listed page, and every spelling a
+reference target names (a property key whose fold another title also reaches
+included), is registered under the names its panel resolver gives it, so every
+All pages row counts the size of the panel its name opens. Parser-owned reference
+evidence contributes one source/block membership per reached panel, deduplicated
+across names. Source arrays and reverse panel leaves share immutable snapshots;
+publications replace changed contributions and registrations. A target can reach
+several panels (alias members, chains, multiple declarers, date spellings). A
+block embed (`{{embed ((uuid))}}`) names no page: no panel lists it, so it is
+no page without a file either.
 
 ## Renames
 
 Seeds and element conditions are ordinary page conditions, so the existing
-rename rule applies unchanged (`docs/contracts/export-definitions.md`): inside an
-export definition block, renaming a page rewrites a quoted page name of an
+rename rule applies unchanged (`docs/contracts/export-definitions.md`): in every
+query block (D-20261031-CMQ), renaming a page rewrites a quoted page name of an
 active `name` comparison (`=`, `!=`, `in`, `not in`), wherever it sits —
-including inside `near(…)` and `any(links, …)`. An ordinary query block keeps
-its text, as in OG.
+including inside `near(…)` and `any(links, …)`. OG leaves query text alone
+unless the block also links the page; this is a declared difference.
 
 ## Evaluation and cost
 
@@ -160,8 +187,23 @@ its text, as in OG.
   final sort, never R times an alias's owner count (200 owners of one alias
   named 50,000 times peak at about 1 MB above the start of the build for a
   338 KB table; before review r1 the occurrences were expanded first, +72 MB). Measured on the
-  realistic 10k graph: 13,904 nodes, 94,121 links, about 2.3 MiB retained. A
-  later snapshot builds its own.
+  realistic 10k graph: 13,904 nodes, 94,121 links, about 2.3 MiB retained
+  (before CM step 2 batch 5 dropped the 3,259 block-embed uuid names, so
+  about 10,645 nodes now, by subtraction). A later snapshot builds its own.
+- **All pages metrics** use the Linked References membership owner, separate
+  from this page-to-page link table. One lazy frontend owner per graph shares
+  timestamp/count seeds across panes. Seeds carry publication revisions; newer
+  in-flight deltas replay after the seed, and graph switches retire old reads.
+  Each target orders its own rows after the seed revision; a newer row for one
+  page never discards another page's older update. Removal revisions remain
+  until the next seed or graph switch, so late rows cannot restore a removal.
+  A full invalidation newer than the seed reloads the metric even when a newer
+  individual row has already arrived.
+  Later publications carry changed timestamp and final count rows (null removes
+  a row). A body edit contributes one timestamp and no changed counts, with no
+  metric IPC or graph recount. Identity changes update reached registrations and
+  sources; reference-policy/date-format changes rebuild derived memberships in
+  memory. No membership state is persisted or added to the checkpoint format.
 - **`near`** is breadth-first search over that table, one search per
   direction, never recursion: O(seeds + pages reached + links followed). The seed
   condition is evaluated once per page.

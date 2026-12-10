@@ -122,6 +122,92 @@ fn cli_reads_ignore_logseq_backups_cold_and_from_checkpoint() {
 }
 
 #[test]
+fn journal_reads_the_active_cross_kind_opening_file() {
+    let graph = Graph::new();
+    graph.store.stop_watcher_for_tests();
+    std::fs::create_dir_all(graph.root.join("journals")).unwrap();
+    let ordinary = "title:: Nov 6th, 2026\n- ordinary opening file\n";
+    let journal = "- HIDDEN_JOURNAL_SENTINEL\n";
+    seed(
+        &graph,
+        &[
+            ("pages/A.md", ordinary),
+            ("journals/2026_11_06.md", journal),
+        ],
+    );
+    let slot = graph.slot();
+    // CM-ORDER (D-20261110-CM): the journals-directory file wins the day over
+    // a pages file whose title is that date, whatever the title does.
+    // (Superseded: before CM step 2 the ordinary file opened first.)
+    for (text, expected) in [
+        (ordinary, journal),
+        ("title:: Elsewhere\n- ordinary opening file\n", journal),
+        (ordinary, journal),
+    ] {
+        std::fs::write(graph.root.join("pages/A.md"), text).unwrap();
+        graph.store.refresh(tine_store::Depth::Bytes).unwrap();
+        let read = verb(&slot, "journal", json!({"date":"2026-11-06"})).unwrap();
+        assert_eq!(read["text"], expected);
+    }
+    assert_eq!(
+        std::fs::read_to_string(graph.root.join("journals/2026_11_06.md")).unwrap(),
+        journal
+    );
+    // Without the journals file the titled pages file is the day (CM-DAYFILE).
+    std::fs::remove_file(graph.root.join("journals/2026_11_06.md")).unwrap();
+    graph.store.refresh(tine_store::Depth::Bytes).unwrap();
+    let read = verb(&slot, "journal", json!({"date":"2026-11-06"})).unwrap();
+    assert_eq!(read["text"], ordinary);
+}
+
+#[test]
+fn page_show_uses_the_indexed_name_during_a_title_change() {
+    for org in [false, true] {
+        let graph = Graph::new();
+        graph.store.stop_watcher_for_tests();
+        let file = if org {
+            "pages/source.org"
+        } else {
+            "pages/source.md"
+        };
+        let source = if org {
+            "#+TITLE: Indexed\n#+ALIAS: Shortcut\n* same\n"
+        } else {
+            "title:: Indexed\nalias:: Shortcut\n\n- same\n"
+        };
+        seed(&graph, &[(file, source), ("pages/Other.md", "- same\n")]);
+        let slot = graph.slot();
+        let changed = source.replace("Indexed", "Other");
+        std::fs::write(graph.root.join(file), &changed).unwrap();
+        // No refresh: the title in the current bytes names a different file.
+        for name in ["Indexed", "Shortcut", "indexed"] {
+            let read = verb(&slot, "page.show", json!({"name":name})).unwrap();
+            assert_eq!(read["text"], changed);
+            assert_eq!(read["page"]["name"], "Indexed");
+        }
+        let read = verb(&slot, "page.show", json!({"name":"Indexed"})).unwrap();
+        let handle = format!(
+            "{}/{}",
+            read["page"]["name"].as_str().unwrap(),
+            block_handle(&read, 0)
+        );
+        verb(
+            &slot,
+            "block.edit",
+            json!({"handle":handle,"text":"changed through the read handle"}),
+        )
+        .unwrap();
+        assert!(std::fs::read_to_string(graph.root.join(file))
+            .unwrap()
+            .contains("changed through the read handle"));
+        assert_eq!(
+            std::fs::read_to_string(graph.root.join("pages/Other.md")).unwrap(),
+            "- same\n"
+        );
+    }
+}
+
+#[test]
 fn page_create_rename_delete_and_lazy_reference_helpers() {
     let graph = Graph::new();
     let slot = graph.slot();
@@ -303,8 +389,11 @@ fn rename_fileless_sources_rewrites_references_and_moves_namespace_children() {
     }
 }
 
+/// The title identity and namespace descendants. (Before model r6 the source
+/// was typed as the alias `Shortcut` and renamed its owner; an alias is now
+/// renamed itself, `cm_rename_cli_tests`.)
 #[test]
-fn rename_uses_title_identity_aliases_and_namespace_descendants_in_both_formats() {
+fn rename_uses_title_identity_and_namespace_descendants_in_both_formats() {
     for (ext, header, block) in [
         ("md", "title:: Project\nalias:: Shortcut\n\n", "- "),
         ("org", "#+TITLE: Project\n#+ALIAS: Shortcut\n", "* "),
@@ -325,7 +414,7 @@ fn rename_uses_title_identity_aliases_and_namespace_descendants_in_both_formats(
         let result = verb(
             &slot,
             "page.rename",
-            json!({"old":"Shortcut","new":"New/Project"}),
+            json!({"old":"Project","new":"New/Project"}),
         )
         .unwrap();
         assert_eq!(result["old"], "Project");

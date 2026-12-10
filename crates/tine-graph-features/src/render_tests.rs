@@ -20,7 +20,7 @@ mod tests {
         .unwrap();
         let store = Store::open(dir.path(), Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let mut files = HashMap::<String, String>::new();
         publish_graph(
@@ -65,7 +65,7 @@ mod tests {
         }
         let store = Store::open(dir.path(), Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let refs = no_refs();
         let cache = RefCell::new(QueryCache::default());
@@ -114,9 +114,7 @@ mod tests {
 
     #[test]
     fn published_alias_links_and_authored_anchors_resolve() {
-        let dir =
-            std::env::temp_dir().join(format!("tine-publish-alias-anchor-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-alias-anchor-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Actual.md"),
@@ -126,7 +124,7 @@ mod tests {
         fs::write(dir.join("pages/Source.md"), "- [[Other]] and [[Actual]]\n").unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let mut files = HashMap::<String, String>::new();
         publish_graph(
@@ -149,8 +147,7 @@ mod tests {
 
     #[test]
     fn published_page_shows_logbook_badge_and_ordinal_markers() {
-        let dir = std::env::temp_dir().join(format!("tine-publish-facets-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-facets-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Facets.md"),
@@ -172,7 +169,7 @@ mod tests {
         .unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let mut files = HashMap::<String, String>::new();
         publish_graph(
@@ -208,11 +205,7 @@ mod tests {
 
     #[test]
     fn repeated_query_sources_use_one_render_cache_entry() {
-        let dir = std::env::temp_dir().join(format!(
-            "tine-publish-query-memo-cache-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-query-memo-cache-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Tasks.md"),
@@ -221,7 +214,7 @@ mod tests {
         .unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let refs = no_refs();
         let cache = RefCell::new(QueryCache::default());
@@ -246,11 +239,7 @@ mod tests {
 
     #[test]
     fn repeated_page_embeds_render_from_corpus_after_source_removal() {
-        let dir = std::env::temp_dir().join(format!(
-            "tine-publish-embed-reuse-corpus-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-embed-reuse-corpus-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Target.md"),
@@ -263,7 +252,7 @@ mod tests {
         ).unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         fs::remove_file(dir.join("pages/Target.md")).unwrap();
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let mut dashboard = Vec::new();
@@ -297,17 +286,126 @@ mod tests {
         assert_eq!(base64_encode(&[0xff, 0xef, 0xbf]), "/++/");
     }
 
+    /// Published pages and the print/PDF document emit Hiccup through the shared
+    /// sanitizer: no page overlay, handler or form, and the colour stays.
+    #[test]
+    fn published_and_printed_hiccup_match_the_shared_sanitizer() {
+        for (name, hiccup, html, _) in super::super::tests::hiccup_sanitize_cases() {
+            let want = tine_core::html_sanitize::sanitize(&html);
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir_all(dir.path().join("pages")).unwrap();
+            fs::write(
+                dir.path().join("pages/Hiccup.md"),
+                format!("- {hiccup}\n- inline {hiccup} text\n"),
+            )
+            .unwrap();
+            let store = Store::open(dir.path(), Default::default()).unwrap().0;
+            let printed = crate::print::page_print_html(&store, "Hiccup", Default::default())
+                .unwrap()
+                .expect("page prints");
+            let whole = store.whole_graph().unwrap();
+            let corpus = whole.corpus(None, false);
+            let graph = RenderGraph::new(&corpus, &whole, &store, None);
+            let mut files = HashMap::<String, String>::new();
+            publish_graph(
+                &graph,
+                PageSelection::AllButOptedOut,
+                &[],
+                &mut |n, bytes| {
+                    files.insert(n.to_owned(), String::from_utf8(bytes.to_vec()).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            for (surface, out) in [("print", &printed), ("publish", &files["hiccup.html"])] {
+                // The page body: the inlined stylesheet itself positions things.
+                let out = &out[out.find("<h1 class=\"page\"").expect("page title")..];
+                assert_eq!(
+                    out.matches(want.as_str()).count(),
+                    2,
+                    "[{name}] {surface}: {out}"
+                );
+                for needle in [
+                    "inset:0",
+                    "steal()",
+                    "<form><input",
+                    "name=\"pw\"",
+                    "<button>Log in",
+                ] {
+                    assert!(
+                        !out.contains(needle),
+                        "[{name}] {surface} kept {needle}: {out}"
+                    );
+                }
+            }
+            store.close();
+        }
+    }
+
+    #[test]
+    fn print_nested_assets_keep_their_full_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("paper/scan.png", b"paper".as_slice()),
+            ("other/scan.png", b"other".as_slice()),
+            ("scan.png", b"root".as_slice()),
+            ("paper/only.png", b"nested only".as_slice()),
+            ("paper/space name.png", b"space".as_slice()),
+        ] {
+            let path = dir.path().join("assets").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let store = Store::open(dir.path(), Default::default()).unwrap().0;
+        let whole = store.whole_graph().unwrap();
+        let corpus = whole.corpus(None, false);
+        let graph = RenderGraph::new(&corpus, &whole, &store, None);
+        let refs = no_refs();
+        let budget = RefCell::new(PrintAssetBudget::standard());
+        let ctx = Ctx {
+            refs: &refs,
+            reverse_refs: None,
+            graph: Some(&graph),
+            slugs: None,
+            inline_assets: true,
+            print_asset_budget: Some(&budget),
+            query_cache: None,
+            pages: None,
+            current_page: None,
+        };
+        for (src, expected) in [
+            ("../assets/paper/scan.png", b"paper".as_slice()),
+            ("assets/other/scan.png", b"other".as_slice()),
+            ("../assets/paper/only.png", b"nested only".as_slice()),
+            ("../assets/paper/space%20name.png", b"space".as_slice()),
+        ] {
+            assert_eq!(
+                inline_asset_uri(&ctx, src),
+                Some(format!("data:image/png;base64,{}", base64_encode(expected))),
+                "{src}"
+            );
+        }
+        for src in [
+            "../assets/../scan.png",
+            "../elsewhere/scan.png",
+            "https://example.com/assets/scan.png",
+            "data:image/png;base64,eA==",
+        ] {
+            assert_eq!(inline_asset_uri(&ctx, src), None, "{src}");
+        }
+        store.close();
+    }
+
     #[test]
     fn print_asset_inlining_enforces_per_file_and_shared_export_budgets() {
-        let dir = std::env::temp_dir().join(format!("tine-print-budget-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-print-budget-");
         fs::create_dir_all(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/one.png"), b"1234").unwrap();
         fs::write(dir.join("assets/two.png"), b"5678").unwrap();
         fs::write(dir.join("assets/large.png"), b"123456").unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         let refs = no_refs();
         let cumulative = RefCell::new(PrintAssetBudget {
@@ -357,20 +455,16 @@ mod tests {
 
     #[test]
     fn publication_rejects_query_sources_before_keying_and_bounds_valid_memos() {
-        let dir = std::env::temp_dir().join(format!(
-            "tine-publish-query-source-bound-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-query-source-bound-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
         fs::write(dir.join("pages").join("P.md"), "- TODO target\n").unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
-        let _ = whole.corpus();
+        let _ = whole.corpus(None, false);
         let refs = RefIndex::new();
         let cache: SharedQueryCache = RefCell::new(QueryCache::default());
         let ctx = Ctx {
@@ -405,8 +499,7 @@ mod tests {
     /// once per publish, so lookup work does not grow with the macro count.
     #[test]
     fn publish_macro_lookups_are_built_once_per_publish() {
-        let dir = std::env::temp_dir().join(format!("tine-publish-probes-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-publish-probes-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         const PAGES: usize = 40;
         const MACROS: usize = 30;
@@ -427,7 +520,7 @@ mod tests {
         fs::write(dir.join("pages/Host.md"), host).unwrap();
         let store = Store::open(&dir, Default::default()).unwrap().0;
         let whole = store.whole_graph().unwrap();
-        let corpus = whole.corpus();
+        let corpus = whole.corpus(None, false);
         let graph = RenderGraph::new(&corpus, &whole, &store, None);
         render_lookups::PAGE_PROBES.with(|probes| probes.set(0));
         let mut host_html = String::new();
@@ -453,4 +546,40 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// A render reads the config of the view it renders, not the store's newer
+/// one: an export holding a view taken before a config reload renders that
+/// view's hidden properties (one generation per export).
+#[test]
+fn a_render_reads_the_config_of_its_view() {
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["pages", "logseq"] {
+        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+    }
+    let config = dir.path().join("logseq/config.edn");
+    std::fs::write(&config, "{:block-hidden-properties #{:mine}}\n").unwrap();
+    std::fs::write(dir.path().join("pages/Page.md"), "- x\n  mine:: y\n").unwrap();
+    let options = tine_store::OpenOptions {
+        approved_external_assets: None,
+        watch: tine_store::WatchMode::Poll,
+        launch_checkpoint: None,
+    };
+    let store = tine_store::Store::open(dir.path(), options).unwrap().0;
+    let view = store.whole_graph().unwrap();
+    let temp = dir.path().join("logseq/config.edn.tmp");
+    std::fs::write(&temp, "{}\n").unwrap();
+    std::fs::rename(&temp, &config).unwrap();
+    let began = std::time::Instant::now();
+    while !store.config().block_hidden_properties.is_empty() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(20),
+            "the store reloads the config"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let corpus = view.corpus(None, true);
+    let render = RenderGraph::new(&corpus, &view, &store, None);
+    assert_eq!(render.hidden_props, ["mine"]);
+    store.close();
 }

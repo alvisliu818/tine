@@ -11,15 +11,17 @@ import { shouldOpenTextContextMenu } from "../contextMenuPolicy";
 import { observeNear, unobserveNear } from "../lazyObserve";
 import { LiveRefGroup } from "./LiveRefGroup";
 import { requestFrame } from "../windowRealm";
+import { bindOutlineSelection, createOutlineOwner } from "../outlineSelectionTarget";
+import { registerQueryResultList, type QueryResultList } from "../collapseCommandSurface";
 
-interface QueryGroupProps { group: () => RefGroup | undefined; flat?: boolean; /** The query block these results belong to (GH #792). */ hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> } }
+interface QueryGroupProps { group: () => RefGroup | undefined; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; /** The query block these results belong to (GH #792). */ hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> }; resultList?: QueryResultList }
 
 /** Present the complete keyed List without one graph-sized DOM commit. Existing
  * groups survive membership refreshes; at most 32 new shells mount per frame.
  * Pending groups reserve the same approximate height as their eventual shells.
  * A covering picker pauses new mounts while retaining the existing keyed rows.
  * Without browser layout all groups mount immediately, like observeNear. */
-export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?: boolean; paused?: boolean; hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> } }): JSX.Element {
+export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; paused?: boolean; hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> } }): JSX.Element {
   const [keys, setKeys] = createSignal<string[]>([]);
   let frame: (() => void) | undefined;
   let generation = 0;
@@ -30,6 +32,13 @@ export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?:
     frame = undefined;
   };
   onCleanup(cancel);
+  // GH #1004: this list's last one-level press on its host's results.
+  const resultList: QueryResultList = { resultFold: undefined };
+  createEffect(() => {
+    const host = props.hostBlockId;
+    resultList.resultFold = undefined;
+    if (host) onCleanup(registerQueryResultList(host, resultList));
+  });
   createEffect(() => {
     const all = [...props.groups().keys()];
     const paused = !!props.paused;
@@ -68,7 +77,7 @@ export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?:
     return rows * 1.9;
   });
   return <>
-    <For each={keys()}>{(key) => <QueryGroup group={() => props.groups().get(key)} flat={props.flat} hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} />}</For>
+    <For each={keys()}>{(key) => <QueryGroup group={() => props.groups().get(key)} flat={props.flat} showBreadcrumb={props.showBreadcrumb} showPage={props.showPage} hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={resultList} />}</For>
     <Show when={pendingHeight() > 0}>
       <div class="query-pending-groups" aria-hidden="true" style={{ "min-height": `${pendingHeight()}em` }} />
     </Show>
@@ -78,6 +87,7 @@ export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?:
 // Keep the keyed group shell and approximate scroll height. The header and
 // live result subtree start together on first viewport approach, then persist.
 export function QueryGroup(props: QueryGroupProps): JSX.Element {
+  const owner = createOutlineOwner();
   const [near, setNear] = createSignal(false);
   let element: HTMLDivElement | undefined;
   const surface = useContext(SurfaceContext);
@@ -94,9 +104,9 @@ export function QueryGroup(props: QueryGroupProps): JSX.Element {
     onCleanup(() => unobserveNear(node));
   });
   return (
-    <div ref={element} class="query-group" classList={{ "query-group-flat": props.flat }}
+    <div ref={el => { element = el; bindOutlineSelection(el, owner); }} class="query-group" classList={{ "query-group-flat": props.flat, "query-group-no-page": props.showPage === false && props.showBreadcrumb === false }} data-find-source-mounted={near()}
       style={!near() ? { "min-height": reserved() ? `${reserved()}px` : `${(1 + (props.group()?.blocks.length ?? 0)) * 1.9}em` } : undefined}>
-      <Show when={near()}><MountedQueryGroup {...props} /></Show>
+      <Show when={near()}><MountedQueryGroup {...props} selectionOwner={owner} /></Show>
     </div>
   );
 }
@@ -109,7 +119,7 @@ export function QueryGroup(props: QueryGroupProps): JSX.Element {
 // Keyed by page name (outer <For>) and block uuid (inner <For>) so a reactive
 // re-query that returns the same membership reuses the existing rows — it never
 // re-mounts a block you're editing in a result and yanks the caret out.
-function MountedQueryGroup(props: QueryGroupProps): JSX.Element {
+function MountedQueryGroup(props: QueryGroupProps & { selectionOwner: ReturnType<typeof createOutlineOwner> }): JSX.Element {
   const kind = (): PageKind => props.group()?.kind ?? "page";
   const page = () => props.group()?.page ?? "";
   const target = () => ({ name: page(), pageKind: kind(), ...(props.group()?.path ? { path: props.group()!.path } : {}) });
@@ -117,7 +127,9 @@ function MountedQueryGroup(props: QueryGroupProps): JSX.Element {
     <Show when={props.group()}>
       {(g) => (
         <>
-          <div
+          {/* OG block.cljs/->hiccup keeps grouped page headings independently
+              of breadcrumb-show?; flat page crumbs follow the caller's option. */}
+          <Show when={props.showPage !== false}><div
             class={props.flat ? "query-crumb" : "query-page"}
             onClick={(e) => {
               e.stopPropagation();
@@ -140,8 +152,8 @@ function MountedQueryGroup(props: QueryGroupProps): JSX.Element {
             }}
           >
             {page()}
-          </div>
-          <LiveRefGroup page={page()} kind={kind()} path={g().path} blocks={g().blocks} surface="query" showBreadcrumb eager hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} />
+          </div></Show>
+          <LiveRefGroup selectionOwner={props.selectionOwner} page={page()} kind={kind()} path={g().path} format={g().format} blocks={g().blocks} surface="query" showBreadcrumb={props.showBreadcrumb !== false} eager hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={props.resultList} />
         </>
       )}
     </Show>

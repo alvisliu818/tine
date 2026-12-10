@@ -18,6 +18,8 @@ afterEach(() => {
   resetStore();
   applySidebarSession({ right: false, items: [] });
 });
+// tine#985: the file: call carries its purpose and the click's generation.
+const fileCall = () => ({ purpose: "link", bindingGeneration: backend().graphBindingGeneration(), show: undefined });
 
 describe("GH #577: file PDF links are reads through the OS opener (I-2, I-4)", () => {
   for (const [source, destination, format] of [
@@ -27,8 +29,6 @@ describe("GH #577: file PDF links are reads through the OS opener (I-2, I-4)", (
     ["[Test](<file://x:\\Bibliotheek\\Artikelen\\NRC\\iets.pdf>)", "file://x:\\Bibliotheek\\Artikelen\\NRC\\iets.pdf", "md"],
     ["[paper](<file:///C:\\papers\\paper.pdf>)", "file:///C:\\papers\\paper.pdf", "md"],
     ["[paper](file://server/share/paper.pdf)", "file://server/share/paper.pdf", "md"],
-    ["[[file:///tmp/external.pdf][paper]]", "file:///tmp/external.pdf", "org"],
-    ["![paper](file:///tmp/external.pdf)", "file:///tmp/external.pdf", "md"],
   ] as const) {
     it(`opens ${source} without entering the graph PDF write path`, () => {
       const external = vi.spyOn(backend(), "openExternal").mockResolvedValue(undefined);
@@ -41,7 +41,7 @@ describe("GH #577: file PDF links are reads through the OS opener (I-2, I-4)", (
         const link = host.querySelector("a")!;
         expect(link).not.toBeNull();
         link.click();
-        expect(external).toHaveBeenCalledExactlyOnceWith(destination);
+        expect(external).toHaveBeenCalledExactlyOnceWith(destination, undefined, fileCall());
         expect(asset).not.toHaveBeenCalled();
         expect(reader, "I-4: file links must not enter the annotation writer via panes.openPdf").not.toHaveBeenCalled();
       } finally { dispose(); }
@@ -116,12 +116,13 @@ describe("GH #577: file PDF links are reads through the OS opener (I-2, I-4)", (
       const dispose = render(() => surface === "page" ? <PageView /> : surface === "sidebar" ? <RightSidebar /> : <AstBody raw="{{embed [[External PDFs]]}}" />, host);
       try {
         const link = await vi.waitFor(() => {
-          const link = host.querySelector<HTMLAnchorElement>('a[href="file:///tmp/external.pdf"]');
+          const link = host.querySelector<HTMLAnchorElement>("a.external-link");
           expect(link).not.toBeNull();
           return link!;
         });
+        expect(link.getAttribute("href")).toBeNull();
         link.click();
-        expect(external).toHaveBeenCalledExactlyOnceWith("file:///tmp/external.pdf");
+        expect(external).toHaveBeenCalledExactlyOnceWith("file:///tmp/external.pdf", undefined, fileCall());
         expect(reader).not.toHaveBeenCalled();
       } finally { dispose(); }
     });

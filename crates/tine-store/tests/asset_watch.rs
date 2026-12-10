@@ -6,21 +6,15 @@
 //! released with the store.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tine_store::{ChangeKind, OpenOptions, Origin, Store, Subscription, WatchMode};
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 /// Serialize these tests so a sibling cannot reuse the descriptor being observed.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "tine-asset-watch-{name}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = crate::test_support::fresh_dir(&format!("tine-asset-watch-{name}-"));
     std::fs::create_dir_all(&dir).unwrap();
     // The store canonicalizes its root; so do the tests, or macOS /tmp differs.
     std::fs::canonicalize(dir).unwrap()
@@ -244,7 +238,7 @@ fn wait_for_watch_release(descriptor: &Path) {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_watch_is_released_when_the_store_closes() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let root = scratch("lifecycle");
     graph_at(&root);

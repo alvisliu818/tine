@@ -1,14 +1,18 @@
 import { type PageKind, type Format } from "../types";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { batch, createRoot, createMemo, createSignal, untrack } from "solid-js";
+import { ChangeKeyRegistry } from "../changeKeyRegistry";
 import { acceptedBlockIdentityClaims, existingBlockId } from "../blockIdentity";
 import { graphMeta } from "../graphSession";
-import { resolvedTarget } from "../pageIndex";
+import { graphConfigUnreadable } from "../graphConfig";
+import { ownerPath, resolvedTarget } from "../pageIndex";
 import { page_file_format } from "../render/wasm/lsdoc_wasm.js";
 import { sheetConfigFromRaw } from "../sheet/config";
 import { beginResultsChange } from "../queryResultsEpoch";
 import { clearOnBindingInvalidated } from "../binding";
 import { flushFacetOwners } from "../render/seededFacets";
+import { pageIdentityKey } from "../pageIdentity";
+import { initParser, parserReady } from "../render/parse";
 
 export interface Node {
   id: string;
@@ -23,6 +27,10 @@ export interface Node {
    * header. Spread-based undo snapshots retain it; DTO serialization consumes
    * it and never sends it over the wire. */
   originatedFromPageHeader?: boolean;
+  /** On a header root `beginPageHeaderEdit` made: the page's opening text,
+   * the parser's range when the editor began. While this root is the header
+   * the pre-block holds only what followed it, and nothing splits that again. */
+  headerOpening?: string | null;
 }
 
 export interface FeedPage {
@@ -75,12 +83,45 @@ export function hydrateWorkingSet<T>(write: () => T): T {
 // (rawFunnel.guard.test.ts), so an outline window keeps one listener, not one
 // tracked computation per row. Replacing or removing a node is structure, which
 // readers observe through `node(id)`.
-const rawListeners = new Set<(id: string) => void>();
+const rawListeners = new Map<string, Set<(id: string) => void>>();
 let producedRaw: string[] = [];
-/** Calls `fn(id)` after each committed raw write; returns the unsubscribe. */
-export function onBlockRawChanged(fn: (id: string) => void): () => void {
-  rawListeners.add(fn);
-  return () => { rawListeners.delete(fn); };
+/** Calls `fn(id)` after each committed raw write to a member; returns the
+ * unsubscribe. Owners replace their registration when membership changes. */
+export function onBlockRawChanged(fn: (id: string) => void, ids: Iterable<string>): () => void {
+  const members = new Set(ids);
+  for (const id of members) {
+    let listeners = rawListeners.get(id);
+    if (!listeners) rawListeners.set(id, listeners = new Set());
+    listeners.add(fn);
+  }
+  return () => {
+    for (const id of members) {
+      const listeners = rawListeners.get(id);
+      listeners?.delete(fn);
+      if (listeners?.size === 0) rawListeners.delete(id);
+    }
+  };
+}
+// The same notification for owners that follow every block of whole pages
+// (comment membership, GH #891 review round 3): one registration per page
+// instead of one per block, so a structural rescan re-registers nothing per row.
+const pageRawListeners = new Map<string, Set<(id: string) => void>>();
+/** Calls `fn(id)` after each committed raw write to a block of one of `pages`;
+ * returns the unsubscribe. Same funnel and timing as `onBlockRawChanged`. */
+export function onPageRawChanged(fn: (id: string) => void, pages: Iterable<string>): () => void {
+  const members = new Set(pages);
+  for (const page of members) {
+    let listeners = pageRawListeners.get(page);
+    if (!listeners) pageRawListeners.set(page, listeners = new Set());
+    listeners.add(fn);
+  }
+  return () => {
+    for (const page of members) {
+      const listeners = pageRawListeners.get(page);
+      listeners?.delete(fn);
+      if (listeners?.size === 0) pageRawListeners.delete(page);
+    }
+  };
 }
 /** The only in-place raw assignment, for `setDoc(produce(...))` drafts. */
 export function writeRaw(state: DocState, id: string, raw: string): void {
@@ -100,14 +141,30 @@ export const setDoc: typeof writeDoc = ((...args: unknown[]) => {
       const changedRaw = rawField ? [args[1] as string] : producedRaw;
       producedRaw = [];
       untrack(() => {
-        for (const id of changedRaw) for (const listener of rawListeners) listener(id);
+        for (const id of changedRaw) {
+          for (const listener of rawListeners.get(id) ?? []) listener(id);
+          const page = pageRawListeners.size ? doc.byId[id]?.page : undefined;
+          if (page !== undefined) for (const listener of pageRawListeners.get(page) ?? []) listener(id);
+        }
         if (rawField) {
           updateAuthoredIdentity(args[1] as string);
         } else if (!fieldOnly && args[0] !== "feed" && args[0] !== "loaded") {
+          publishPageIndex();
           // Producers can replace/reparent/remove arbitrary nodes. Rebuild on
           // the next lookup, never on ordinary raw-only typing or folding.
-          authoredIdentityPages.clear();
-          setIdentityStructureRevision(v => v + 1);
+          if (scopedStructurePages) {
+            // GH #886: admitting, replacing or evicting whole pages changes only
+            // those pages' trees. Clearing every page's index made each mounted
+            // reference group rebuild its source's claims per page load, so a
+            // scroll through N groups did N x N work.
+            for (const page of scopedStructurePages) {
+              authoredIdentityPages.delete(page);
+              setPageStructureRevisions(page, (v) => (v ?? 0) + 1);
+            }
+          } else {
+            authoredIdentityPages.clear();
+            setIdentityStructureRevision(v => v + 1);
+          }
         }
       });
     }
@@ -135,6 +192,12 @@ export const clearCollapseEpochs = (): void => setCollapseEpochState("byId", {})
 export type ReadonlyNode = Readonly<Omit<Node, "children">> & { readonly children: readonly string[] };
 export type ReadonlyFeedPage = Readonly<Omit<FeedPage, "roots">> & { readonly roots: readonly string[] };
 
+/** Effective read-only presentation: the store's graph restriction plus the
+ * page's intrinsic round-trip restriction. O(1), reactive, no page reload. */
+export function pageReadOnly(page: ReadonlyFeedPage | undefined): boolean {
+  return graphConfigUnreadable() || !!page?.readOnly;
+}
+
 /** Live document queries. Each call reads the Solid store in the caller's tracking scope. */
 export function node(id: string): ReadonlyNode { return doc.byId[id]; }
 export function childIds(id: string): readonly string[] { return doc.byId[id]?.children ?? []; }
@@ -151,23 +214,40 @@ export function isLoaded(name?: string): boolean { return name === undefined ? d
 interface AuthoredIdentityPage {
   byNode: Map<string, string | null>;
   claims: Map<string, Set<string>>;
-  revision: () => number;
-  changed: () => void;
+  changes: ChangeKeyRegistry;
 }
 const authoredIdentityPages = new Map<string, AuthoredIdentityPage>();
 clearOnBindingInvalidated(() => authoredIdentityPages.clear());
 const [identityStructureRevision, setIdentityStructureRevision] = createSignal(0);
+const [pageStructureRevisions, setPageStructureRevisions] = createStore<Record<string, number | undefined>>({});
+let scopedStructurePages: readonly string[] | null = null;
+/** Run a setDoc write that adds, replaces or removes only the whole pages in
+ * `pages` (read after the write, so a producer may fill the array as it goes).
+ * Their authored-identity indexes rebuild; other pages' do not. Only page
+ * admission, reload, forget and eviction use this: an edit producer can move
+ * nodes between pages and keeps the global invalidation. */
+export function writeWholePages<T>(pages: readonly string[], write: () => T): T {
+  const outer = scopedStructurePages;
+  scopedStructurePages = pages;
+  try { return write(); } finally { scopedStructurePages = outer; }
+}
 /** Moves on every write that can change any page's structure (each setDoc write
- * except the raw/loadedRaw/collapsed/preBlock/title fields, feed and loaded).
- * A whole-document question can read nodes untracked and depend on this alone. */
+ * except the raw/loadedRaw/collapsed/preBlock/title fields, feed and loaded),
+ * except whole-page admission, reload, forget and eviction (`writeWholePages`),
+ * which publish the affected pages' own structure revisions. */
 export const structureRevision = (): number => identityStructureRevision();
 /** Whether `test` holds for some block in the trees under `roots`; stops at the
- * first. Reads plain nodes untracked and depends on structureRevision alone, so
- * a whole-page question at open subscribes to nothing per block (BIGLOAD-090b). */
+ * first. Reads plain nodes untracked and tracks the roots' owning pages plus
+ * unscoped structural edits, with no per-block subscriptions (BIGLOAD-090b). */
 export function someBlockInTrees(roots: readonly string[], test: (n: ReadonlyNode) => boolean): boolean {
   structureRevision();
+  // The roots and nodes are read plain and untracked: a page of 2000 roots costs no
+  // proxy reads and no subscriptions; only the pages' structure revisions are tracked.
+  const byId = unwrap(doc.byId);
+  const plainRoots = unwrap(roots);
+  const pages = untrack(() => new Set(plainRoots.map(id => byId[id]?.page).filter((page): page is string => page !== undefined)));
+  for (const page of pages) void pageStructureRevisions[page];
   return untrack(() => {
-    const byId = unwrap(doc.byId);
     const visit = (ids: readonly string[]): boolean => {
       for (const id of ids) {
         const n = byId[id];
@@ -175,7 +255,7 @@ export function someBlockInTrees(roots: readonly string[], test: (n: ReadonlyNod
       }
       return false;
     };
-    return visit(roots);
+    return visit(plainRoots);
   });
 }
 
@@ -197,18 +277,19 @@ function updateAuthoredIdentity(id: string): void {
     index.claims.set(after, claims);
   }
   index.byNode.set(id, after);
-  index.changed();
+  if (before !== null) index.changes.advance(before);
+  if (after !== null) index.changes.advance(after);
 }
 
 /** All reachable authored claimants, including duplicates. Reactive to ID and
  * structural changes; ordinary body edits update just one index entry. */
 export function authoredBlockClaims(page: string, identity: string): ReadonlySet<string> | undefined {
   identityStructureRevision();
+  void pageStructureRevisions[page];
   let index = authoredIdentityPages.get(page);
   if (!index) {
     index = untrack(() => {
-      const [revision, setRevision] = createSignal(0);
-      const next: AuthoredIdentityPage = { byNode: new Map(), claims: new Map(), revision, changed: () => setRevision(v => v + 1) };
+      const next: AuthoredIdentityPage = { byNode: new Map(), claims: new Map(), changes: new ChangeKeyRegistry() };
       const stack = [...(pageByName(page)?.roots ?? [])];
       while (stack.length) {
         const id = stack.pop()!;
@@ -228,7 +309,7 @@ export function authoredBlockClaims(page: string, identity: string): ReadonlySet
       return next;
     });
   }
-  index.revision();
+  index.changes.read(identity);
   return index.claims.get(identity);
 }
 
@@ -282,71 +363,131 @@ export function docHasBlockIdentity(id: string): boolean {
 
 // name → index into `doc.pages`, rebuilt only when the working set's membership
 // changes (add / remove / rename / evict), NOT on a keystroke. Turns the O(pages)
-// linear `find` in `pageByName`/`formatForPage`/`mainPages` — which run in the
-// per-block render hot path and ~7×/page render — into an O(1) lookup. We map to
-// the index (not the proxy) and read `doc.pages[idx]` live, so a property change
-// (roots/preBlock/format) stays fine-grained-reactive and the index never goes
-// stale: the index re-derives whenever any page's `name` or the array length moves.
-// Publish positions by name: a source load must not invalidate every retained
-// property link just because its target is absent from the working set (GH #886).
+// linear `find` in `pageByName`/`formatForPage`/`mainPages` (per-block render hot
+// path, ~7×/page render) into an O(1) lookup. Readers subscribe per name to a
+// token naming that page's record, not to its position: evicting the oldest page
+// shifts every later page's position, and position subscribers would all re-run,
+// once per mounted reference group, on every eviction while scrolling (GH #886).
+// Field reads (roots/preBlock/format) stay fine-grained on the record itself.
 // Prefix keys so Solid's reserved property keys remain ordinary page names.
-const [pageIndexByName, setPageIndexByName] = createStore<Record<string, number | undefined>>({});
-const updatePageIndex = createRoot(() => createMemo(() => {
-  const next: Record<string, number> = {};
-  doc.pages.forEach((page, i) => { next[`page:${page.name}`] = i; });
-  untrack(() => setPageIndexByName(reconcile(next)));
-  return next;
-}));
+const recordTokens = new WeakMap<object, { token: number; name: string; key: string | null }>();
+let nextRecordToken = 0;
+const recordIdentity = (page: FeedPage) => {
+  const raw = unwrap(page);
+  let record = recordTokens.get(raw);
+  if (!record || record.name !== page.name) {
+    record = { token: record?.token ?? ++nextRecordToken, name: page.name, key: null };
+    recordTokens.set(raw, record);
+  }
+  return record;
+};
+const [pageRecordByName, setPageRecordByName] = createStore<Record<string, number | undefined>>({});
+let pagePositions: Record<string, number> = {};
+let pageNamesByKey = new Map<string, string>();
+let pageNamesByPath = new Map<string, string>();
+let nativePageKeysReady = false;
+/** Republish names, positions and record tokens. `setDoc` calls this inside the
+ *  write's own batch, so a reader learns of a replaced or removed record in the
+ *  same update as the rest of the write (a lagging memo let a block's memo run
+ *  against its deleted node before the owning list disposed it). */
+function publishPageIndex(): void {
+  const positions: Record<string, number> = {};
+  const tokens: Record<string, number> = {};
+  const names = new Map<string, string>();
+  const paths = new Map<string, string>();
+  const nativeReady = parserReady();
+  doc.pages.forEach((page, i) => {
+    const key = `page:${page.name}`;
+    const record = recordIdentity(page);
+    positions[key] = i;
+    tokens[key] = record.token;
+    if (nativeReady) {
+      record.key ??= pageIdentityKey(page.name);
+      names.set(record.key, page.name);
+    }
+    if (page.id) paths.set(page.id, page.name);
+  });
+  pagePositions = positions;
+  pageNamesByKey = names;
+  pageNamesByPath = paths;
+  nativePageKeysReady = nativeReady;
+  setPageRecordByName(reconcile(tokens));
+}
+
+/** The loaded record named by `key`, subscribing only to that name's record. */
+function keyedPage(key: string): FeedPage | undefined {
+  void pageRecordByName[key];
+  const i = pagePositions[key];
+  return i === undefined ? undefined : untrack(() => doc.pages[i]);
+}
 
 /** The pages shown in the main content area, in feed order. Memoized: the O(feed)
  *  resolve runs once per structural change, not on each of its ~7 calls per render. */
 export const mainPages = createRoot(() =>
   createMemo((): readonly ReadonlyFeedPage[] => {
-    untrack(updatePageIndex);
-    const idx = pageIndexByName;
     return doc.feed
-      .map((n) => {
-        const i = idx[`page:${n}`];
-        return i === undefined ? undefined : doc.pages[i];
-      })
+      .map((n) => keyedPage(`page:${n}`))
       .filter(Boolean) as FeedPage[];
   })
 );
 
 /** A loaded page record by name (anywhere in the working set), or undefined. */
 export function pageByName(name: string): ReadonlyFeedPage | undefined {
-  // Refresh a stale index even inside an enclosing batch, without subscribing
-  // the caller to its other names. The keyed position below owns that dependency.
-  untrack(updatePageIndex);
-  const i = pageIndexByName[`page:${name}`];
-  return i === undefined ? undefined : doc.pages[i];
+  return keyedPage(`page:${name}`);
+}
+
+/** Loaded targets of native publication keys, O(keys), with no page I/O.
+ * Cold Capture can seed text before wasm: its first lookup awaits the parser
+ * and derives those loaded names' keys once, O(loaded names). Warm membership
+ * writes carry the cached native keys. Initialization failures reject. */
+export async function readLoadedPublicationPages(keys: readonly string[]): Promise<ReadonlyFeedPage[]> {
+  if (!keys.length || !doc.pages.length) return [];
+  if (!nativePageKeysReady) {
+    await initParser();
+    publishPageIndex();
+  }
+  return keys.flatMap(key => {
+    const name = pageNamesByKey.get(key);
+    const page = name === undefined ? undefined : pageByName(name);
+    return page ? [page] : [];
+  });
+}
+
+/** Resolve a physical owner in the same loaded membership index, O(1). */
+export function loadedPageByPath(path: string): ReadonlyFeedPage | undefined {
+  const name = pageNamesByPath.get(path);
+  return name === undefined ? undefined : pageByName(name);
 }
 
 /** Record the identity chosen for a new page after its first successful save. */
 export function setPageId(name: string, id: string): void {
-  untrack(updatePageIndex);
-  const i = pageIndexByName[`page:${name}`];
+  const i = pagePositions[`page:${name}`];
   if (i !== undefined) setDoc("pages", i, "id", id);
 }
 
 /** Set loaded page `name`'s kind when it holds file `id` and differs. O(1). */
 export function setPageKind(name: string, id: string, kind: PageKind): void {
-  untrack(updatePageIndex);
-  const i = pageIndexByName[`page:${name}`];
+  const i = pagePositions[`page:${name}`];
   if (i !== undefined && doc.pages[i].id === id && doc.pages[i].kind !== kind) setDoc("pages", i, "kind", kind);
 }
 
 /** Source format for a loaded page or its physical owner in the shared inventory.
  *  Only an unknown/new page falls back to the graph's preferred format. */
-export function formatForPage(name: string | undefined): Format {
+export function formatForPage(name: string | undefined, kind?: PageKind, path?: string): Format {
+  return sourceFormatForPage(name, kind, path) ?? graphMeta()?.preferred_format ?? "md";
+}
+
+/** Read the supplied result format or resolve it in O(1) from a path or name.
+ * A name without a loaded page or inventory owner has no source format yet. */
+export function sourceFormatForPage(name: string | undefined, kind?: PageKind, path?: string, format?: Format): Format | undefined {
+  if (format) return format;
+  if (path) return page_file_format(path) as Format;
   if (name) {
     const p = pageByName(name);
-    if (p?.format) return p.format;
-    const target = resolvedTarget(name) ?? resolvedTarget(name, "journal");
-    const path = target?.kind === "existing" ? target.id : target?.kind === "alias" ? target.owners[0] : undefined;
-    if (path) return page_file_format(path) as Format;
+    if (p?.format && (!kind || p.kind === kind)) return p.format;
+    const owner = ownerPath(kind ? resolvedTarget(name, kind) : resolvedTarget(name) ?? resolvedTarget(name, "journal"));
+    if (owner) return page_file_format(owner) as Format;
   }
-  return graphMeta()?.preferred_format ?? "md";
 }
 
 /** Like {@link formatForPage} but keyed by a block id (→ its page). */

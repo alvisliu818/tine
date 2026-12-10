@@ -9,9 +9,10 @@ const source = (file: string) => process.env.QBG_TEST_BASE
   : readFileSync(new URL(file, import.meta.url), "utf8");
 
 describe("table layout onboarding", () => {
-  it("explains when tables bleed and when they scroll", () => {
-    const guide = source("../../crates/tine-core/src/templates/sheets.md");
-    expect(guide).toContain("scroll horizontally only when wider than the pane");
+  it("explains expansion before wrapping and local overflow (GH #802)", () => {
+    const guide = source("../../crates/tine-guide/src/templates/sheets.md");
+    expect(guide).toContain("then wrap cell text to fit the pane");
+    expect(guide).toContain("Only content that cannot wrap");
     expect(guide).toContain("tables inside a sheet cell stay within that cell");
     expect(guide).toContain("A table in a query box or a sidebar item never leaves its box");
   });
@@ -19,10 +20,10 @@ describe("table layout onboarding", () => {
 
 describe("UI-LP-FIX onboarding", () => {
   it("the Guide explains journals-off home and comma-separated property links", () => {
-    const tips = source("../../crates/tine-core/src/templates/tips.md");
+    const tips = source("../../crates/tine-guide/src/templates/tips.md");
     expect(tips).toContain("`:feature/enable-journals? false`");
     expect(tips).toContain("in place of **Journals**");
-    const queries = source("../../crates/tine-core/src/templates/queries.md");
+    const queries = source("../../crates/tine-guide/src/templates/queries.md");
     expect(queries).toContain("Each comma item of those properties is also its own page link");
   });
 });

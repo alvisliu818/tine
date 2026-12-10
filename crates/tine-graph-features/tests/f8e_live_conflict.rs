@@ -7,31 +7,27 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::test_host_writer::{HostWriter, SaveRefused};
+use std::sync::Arc;
 use tine_core::model::PageDto;
 use tine_core::sync_diff::{DiffRow, RowKind};
 use tine_graph_features::live_conflict::{live_conflict_diff, merge_live_conflict, ABSENT};
-use tine_store::{EditKind, FileRev, PageId, SaveBase, SaveOutcome, Store};
+use tine_store::{ApplyRefusal, EditKind, FileRev, PageId, SaveBase, Store, Why};
 
 const PAGE: &str = "pages/Desk.md";
 const BASE: &str = "- the shared intro line\n- the plan for today\n";
 
 fn scratch(label: &str) -> PathBuf {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-f8e-{label}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir(&format!("tine-f8e-{label}-"));
     for dir in ["pages", "journals", "assets", "logseq"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     root
 }
 
-fn open(root: &Path) -> Store {
-    Store::open(root, Default::default()).unwrap().0
+fn open(root: &Path) -> Arc<Store> {
+    Arc::new(Store::open(root, Default::default()).unwrap().0)
 }
 
 /// The editor's draft: the page as loaded, with block `index` retyped.
@@ -51,7 +47,7 @@ fn draft(store: &Store, index: usize, text: &str) -> (PageDto, String) {
 /// new revision.
 #[allow(clippy::too_many_arguments)]
 fn apply(
-    store: &Store,
+    store: &Arc<Store>,
     path: &str,
     draft: &PageDto,
     conflict_rev: &str,
@@ -78,16 +74,17 @@ fn apply(
             SaveBase::Existing(FileRev::from(conflict_rev.to_owned())),
         )
     };
-    match store.save(kind, &PageId::from(path), base, &merged) {
-        SaveOutcome::Saved(rev) | SaveOutcome::Unchanged(rev) => {
+    match HostWriter::for_store(store).save(kind, &PageId::from(path), base, &merged) {
+        Ok(rev) => {
             merged.rev = Some(rev.into());
             Ok(merged)
         }
-        SaveOutcome::Conflict { .. } | SaveOutcome::Deleted => Err(std::io::Error::new(
+        Err(SaveRefused::Planned(Why::Conflict { .. }))
+        | Err(SaveRefused::Host(ApplyRefusal::Changed)) => Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "live conflict changed on disk",
         )),
-        other => Err(std::io::Error::other(format!("{other:?}"))),
+        Err(other) => Err(std::io::Error::other(format!("{other:?}"))),
     }
 }
 
@@ -418,6 +415,7 @@ fn an_absent_file_review_is_read_only_and_apply_recreates_only_if_still_absent()
 /// block's text twice, losing the other.
 #[test]
 fn keep_both_never_hands_the_window_two_blocks_under_one_key() {
+    let _integration_guard = crate::integration_lock();
     let root = scratch("unique-keys");
     fs::write(root.join(PAGE), "- alpha\n- beta\n- gamma\n").unwrap();
     let store = open(&root);

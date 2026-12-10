@@ -4,21 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tine_core::config::{Config, FileNameFormat};
-use tine_core::guide::{
+use tine_graph_features::guide;
+use tine_guide::{
     bundled_guide_pages, guide_copy_page_name, rewrite_bundled_guide_links, GUIDE_TEMPLATES,
 };
-use tine_graph_features::guide;
 use tine_store::{PageId, Resolved, Store};
 
 const TARGET_ID: &str = "7a1c0f5e-0000-4000-8000-000000000001";
 
 fn scratch(label: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "tine-onboard-port-{label}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = crate::test_support::fresh_dir(&format!("tine-onboard-port-{label}-"));
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -66,7 +61,7 @@ fn demo_graph_scaffolds_and_resolves() {
     }
     let view = store.whole_graph().unwrap();
     assert!(
-        view.blocks(&[TARGET_ID.to_string()]).unwrap()[0].is_some(),
+        view.blocks(&[TARGET_ID.to_string()], true).unwrap()[0].is_some(),
         "block-ref target missing"
     );
     assert_eq!(
@@ -140,6 +135,32 @@ fn guide_explains_page_title_identity_and_files_outside_page_directory() {
 }
 
 #[test]
+fn guide_explains_grid_edit_first() {
+    let _integration_guard = crate::integration_lock();
+    let sheets = bundled_guide_pages()
+        .into_iter()
+        .find(|p| p.title == "Features/Sheets")
+        .expect("sheets guide is bundled");
+    for instruction in [
+        "Editing a grid",
+        "Single-click",
+        "reading order",
+        "first child",
+        "Tab",
+        "Shift+Tab",
+        "removes that empty child",
+        "Esc",
+        "keeps your text",
+        "ruling",
+    ] {
+        assert!(
+            sheets.markdown.contains(instruction),
+            "missing {instruction}"
+        );
+    }
+}
+
+#[test]
 fn guide_explains_favorites_groups_nesting_and_page_storage() {
     let _integration_guard = crate::integration_lock();
     let tips = bundled_guide_pages()
@@ -188,6 +209,7 @@ fn guide_explains_following_the_link_at_the_caret() {
 
 #[test]
 fn guide_explains_margin_comments() {
+    let _integration_guard = crate::integration_lock();
     // Margin dialogue slice 1 (vision 2026-10 §3.7): Ctrl/Cmd+R comments on a
     // selection as a `tine.quote::` child; a stale quote is kept, never dropped.
     let tips = bundled_guide_pages()
@@ -200,7 +222,7 @@ fn guide_explains_margin_comments() {
         "Comment and reply editors hide every `tine.*` property",
         "speech bubble at the right edge",
         "click its **Reply…** box at the bottom",
-        "**Shift+Enter** adds a line",
+        "**Enter** and **Shift+Enter** insert a line break",
         "**Escape** or **Cancel** discards the draft",
         "empty reply creates no block and does not save the page",
         "short quote inside that same thread",
@@ -245,16 +267,42 @@ fn guide_explains_margin_comments() {
     assert!(tips
         .markdown
         .contains("Right-click the name chip (long-press on a phone) for the block menu"));
-    // Slice 2: the margin column on wide windows, and where it does not apply.
+    // D-20261107-MC3 §§5–7: width tiers and live annotation entry points.
     assert!(tips
         .markdown
         .contains("shows threads in a column on the right"));
     assert!(tips
         .markdown
-        .contains("**Enter** in a comment's text adds a reply under the thread root"));
+        .contains("**Enter** and **Shift+Enter** insert a line break"));
+    // D-20261108-MC7/MC8: hover opens the popover; no rail and no counts; only
+    // an unhighlightable thread keeps a marker; the In a popup display choice.
+    assert!(!tips.markdown.contains("slim passage rail"));
     assert!(tips
         .markdown
-        .contains("in the sidebar or in an embed, comments stay in the outline"));
+        .contains("hover the highlighted words to open their thread in a live popover"));
+    assert!(tips
+        .markdown
+        .contains("a click on the words still places the caret"));
+    assert!(tips
+        .markdown
+        .contains("its block shows a small comment marker that opens it"));
+    assert!(tips
+        .markdown
+        .contains("A block shows no count of its own comments."));
+    assert!(tips
+        .markdown
+        .contains("**In a popup** works the same at every width, including Wide mode"));
+    // DESIGN §12: the open-threads review is a sidebar query; unread is the change mark.
+    assert!(tips.markdown.contains("**Review all open comments.**"));
+    assert!(tips.markdown.contains("Review open comments on this page"));
+    assert!(tips
+        .markdown
+        .contains("(and (property tine.quote) (not (property tine.resolved true)))"));
+    assert!(tips.markdown.contains("**N below, M changed**"));
+    assert!(tips.markdown.contains("Graphs without git show no marks."));
+    assert!(tips.markdown.contains("live popover"));
+    assert!(tips.markdown.contains("bottom sheet"));
+    assert!(tips.markdown.contains("swipe between passages"));
 }
 
 #[test]
@@ -493,6 +541,19 @@ fn guide_explains_missing_links_and_old_web_engines() {
 }
 
 #[test]
+fn guide_explains_phone_drawer_motion() {
+    let _integration_guard = crate::integration_lock();
+    let pages = bundled_guide_pages();
+    for title in ["Reference/Platforms and mobile", "Start/Where things are"] {
+        let page = pages.iter().find(|page| page.title == title).unwrap();
+        assert!(page.markdown.contains("slide in and out"));
+        assert!(page.markdown.contains("Reduce Motion"));
+        assert!(page.markdown.contains("instant"));
+        assert!(page.markdown.contains("immediately"));
+    }
+}
+
+#[test]
 fn guide_explains_query_sort_search_retry_and_print_refusal() {
     let _integration_guard = crate::integration_lock();
     let pages = bundled_guide_pages();
@@ -529,6 +590,9 @@ fn guide_says_the_launch_backup_waits_for_a_quiet_start() {
         files.contains("once opening has gone quiet") && files.contains("at most three minutes")
     );
     assert!(!files.contains("about a second after opening"));
+    assert!(files.contains("Even while you keep editing"));
+    assert!(files.contains("only a successful commit does"));
+    assert!(files.contains("this device's status below each explanation"));
 }
 
 #[test]

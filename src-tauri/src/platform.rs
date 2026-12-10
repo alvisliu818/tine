@@ -446,18 +446,74 @@ fn kill_and_reap(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// Write all of `bytes` without blocking, giving up once the reader has taken
+/// nothing for `stall`. A full pipe is waited on with `poll`, so a reader that
+/// keeps up is fed as fast as it reads. The flag is on this end of the pipe
+/// only, so the tool's own reads are unaffected.
+#[cfg(target_os = "linux")]
+fn write_until_stalled(
+    stdin: &mut std::process::ChildStdin,
+    mut bytes: &[u8],
+    stall: std::time::Duration,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let fd = stdin.as_raw_fd();
+    // SAFETY: `fd` is the open pipe `stdin` owns for this whole call.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut last_progress = std::time::Instant::now();
+    while !bytes.is_empty() {
+        match stdin.write(bytes) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(written) => {
+                bytes = &bytes[written..];
+                last_progress = std::time::Instant::now();
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                let idle = last_progress.elapsed();
+                if idle >= stall {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the tool stopped reading",
+                    ));
+                }
+                // The pipe is full: sleep until the tool reads some (the kernel
+                // wakes us then) or the rest of the stall passes. Whatever ends
+                // the wait (room, the stall, a signal), the loop writes again and
+                // judges the stall itself; a closed reader also ends it, and the
+                // write then fails.
+                let mut waiting = libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let millis = (stall - idle).as_micros().div_ceil(1000);
+                // SAFETY: `waiting` is one valid pollfd, and the count says one.
+                unsafe { libc::poll(&mut waiting, 1, millis.min(i32::MAX as u128) as i32) };
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// Feed `bytes` to each clipboard tool in turn. A tool counts as having taken
 /// the image only when it exits successfully, or is still serving it after
 /// `verdict`; a tool that fails to start, cannot be written to, or exits with a
 /// failure status falls through to the next one, and every child is reaped on
-/// every path. The error names the last tool's failure.
+/// every path. The error names the last tool's failure. A live tool that stops
+/// reading for `verdict` counts as a failure too (a hung display server, audit
+/// L7s5-03): the write never outlasts it, however large the image.
 #[cfg(target_os = "linux")]
 fn copy_with_tools(
     tools: &[(String, Vec<String>)],
     bytes: &[u8],
     verdict: std::time::Duration,
 ) -> Result<(), String> {
-    use std::io::Write;
     use std::process::{Command, Stdio};
     let mut last_err = String::from("no clipboard tool found (install wl-clipboard or xclip)");
     for (prog, args) in tools {
@@ -475,7 +531,7 @@ fn copy_with_tools(
             }
         };
         if let Some(mut stdin) = child.stdin.take() {
-            let written = stdin.write_all(bytes);
+            let written = write_until_stalled(&mut stdin, bytes, verdict);
             drop(stdin); // EOF: the tool now owns the whole image
             if let Err(e) = written {
                 kill_and_reap(&mut child);
@@ -895,21 +951,19 @@ pub(crate) fn file_url_to_path(url: &str) -> Option<std::path::PathBuf> {
     (path.as_os_str().len() > 0).then_some(path)
 }
 
-/// The OS path of `relative` (a `/`-separated graph-relative path that a file
-/// link resolved to as OG does, GH #457, src/render/relativeFileLink.ts) inside
-/// the graph at `root`. Refusal scenario (in scope: malformed or imported
-/// Markdown, a synced note): a link in a note is untrusted content, so a path
-/// that leaves the graph folder, lexically (`..` above the root, an absolute or
-/// drive component) or through a symlink, is refused rather than handed to the
-/// OS opener. That is an intentional difference from OG, which opens absolute
-/// paths and lets its path join climb out of the graph. A missing target
-/// is reported instead of opening an unrelated window. Read-only; Cost
-/// O(path components) plus two canonicalizations.
-pub(crate) fn graph_relative_target(
-    root: &std::path::Path,
-    relative: &str,
-) -> Result<std::path::PathBuf, String> {
-    const OUTSIDE: &str = "that link points outside the graph folder";
+const GRAPH_RELATIVE_OUTSIDE: &str = "that link points outside the graph folder";
+
+/// The lexical half of a graph-relative file link (a `/`-separated path that a
+/// file link resolved to as OG does, GH #457, src/render/relativeFileLink.ts):
+/// its clean relative path, with no filesystem access. Refusal scenario (in
+/// scope: malformed or imported Markdown, a synced note): a link in a note is
+/// untrusted content, so a path that leaves the graph folder lexically (`..`
+/// above the root, an absolute or drive component) is refused rather than
+/// handed to the OS opener. That is an intentional difference from OG, which
+/// opens absolute paths and lets its path join climb out of the graph.
+/// Cost O(path components).
+pub(crate) fn graph_relative_path(relative: &str) -> Result<std::path::PathBuf, String> {
+    const OUTSIDE: &str = GRAPH_RELATIVE_OUTSIDE;
     if relative.starts_with(['/', '\\']) {
         return Err(OUTSIDE.into());
     }
@@ -931,15 +985,27 @@ pub(crate) fn graph_relative_target(
             }
         }
     }
+    Ok(clean)
+}
+
+/// The physical half, run on the admitted path after `outside_file::admit`
+/// (tine#985): a target whose final location leaves the graph folder through
+/// a symlink is refused, a missing one is reported instead of opening an
+/// unrelated window. `clean` names the link in the error. Read-only; cost two
+/// canonicalizations.
+pub(crate) fn graph_relative_target(
+    root: &std::path::Path,
+    admitted: &std::path::Path,
+    clean: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
     let graph = root
         .canonicalize()
         .map_err(|error| format!("the graph folder could not be read: {error}"))?;
-    let target = root
-        .join(&clean)
+    let target = admitted
         .canonicalize()
         .map_err(|_| format!("{} could not be found", clean.display()))?;
     if !target.starts_with(&graph) {
-        return Err(OUTSIDE.into());
+        return Err(GRAPH_RELATIVE_OUTSIDE.into());
     }
     Ok(target)
 }
@@ -958,11 +1024,6 @@ pub(crate) enum ExternalOpen {
     CustomScheme,
 }
 
-/// Schemes no outbound link ever opens, confirmed or not: they run code or
-/// carry inline content in whatever receives them (I-22). `file:` and `tine:`
-/// have their own routes and are not custom schemes either.
-const NEVER_OPENED_SCHEMES: &[&str] = &["javascript", "vbscript", "data", "blob", "about"];
-
 /// The RFC 3986 scheme of `url`, lowercased, or `None` when it has none. A
 /// single letter is a Windows drive (`C:\notes`), not a scheme.
 pub(crate) fn url_scheme(url: &str) -> Option<String> {
@@ -975,14 +1036,13 @@ pub(crate) fn url_scheme(url: &str) -> Option<String> {
     .then(|| scheme.to_ascii_lowercase())
 }
 
-/// OG parity for `file:` (og-1.0.0 `electron/window.cljs` `open-default-app!`):
-/// Logseq sends http(s)/mailto to `shell.openExternal` and hands EVERY other
-/// scheme, `file:` included, to the OS default application with no confirmation
-/// and no extension filtering. Tine matches that for `file:`: a graph is the
-/// user's own content, and a link that silently does nothing (GH #444, where
-/// this gate rejected `file:` outright and the frontend then discarded the
-/// rejection) is worse for the honest case than the parity behaviour is for the
-/// hostile one.
+/// `file:` (og-1.0.0 `electron/window.cljs` `open-default-app!` hands it to
+/// the OS default application with no confirmation): a `file:` URL becomes its
+/// local path here and is never refused (GH #444, where this gate rejected
+/// `file:` outright and a link silently did nothing). The caller then admits
+/// the path through `outside_file::open_local` (tine#985), an intentional
+/// difference from Logseq: a target inside the graph opens directly, one
+/// outside it opens only after the user agrees in a prompt naming the file.
 ///
 /// Any other scheme (GH #503: `zotero://`, `obsidian://`, `shortcuts://` …) OG
 /// also hands to the OS silently. Tine opens it only when `confirmed_scheme`
@@ -1001,13 +1061,20 @@ pub(crate) fn external_open_plan(
             .ok_or_else(|| "that file link does not name a local file".to_string())?;
         return Ok(ExternalOpen::LocalPath(path));
     }
+    // `FILE:` (any case but the literal) never reaches the URL opener, even
+    // when confirmed: it would bypass the outside-file consent (tine#985).
+    if url_scheme(url).as_deref() == Some("file") {
+        return Err("that file link does not name a local file".into());
+    }
     if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
         return Ok(ExternalOpen::Url);
     }
     let Some(scheme) = url_scheme(url) else {
         return Err("unsupported url scheme".into());
     };
-    if NEVER_OPENED_SCHEMES.contains(&scheme.as_str()) || scheme == "tine" {
+    // The refused schemes (external-link-schemes.json) run code or carry
+    // inline content in whatever receives them (I-22); core answers membership.
+    if tine_core::link_scheme::refused_scheme(&scheme) || scheme == "tine" {
         return Err(format!("{scheme}: links are never opened"));
     }
     if confirmed_scheme.map(str::to_ascii_lowercase).as_deref() != Some(scheme.as_str()) {
@@ -1018,7 +1085,9 @@ pub(crate) fn external_open_plan(
 
 /// Open a web/mail URL, a local `file:` link, or a user-confirmed custom-scheme
 /// link (GH #503) in the user's default external application. The URL is passed as a single argument (no shell), so it can't
-/// inject commands.
+/// inject commands. A `file:` target goes through `outside_file::open_local`
+/// (tine#985): `purpose` says who asks, and an agreed Quick Capture call's
+/// `show` is the one its Ask named.
 /// Starting the opener (PATH search, exec) runs on the blocking pool, off the
 /// UI thread (GH #623, I-21).
 #[tauri::command]
@@ -1026,29 +1095,38 @@ pub(crate) async fn open_external(
     app: tauri::AppHandle,
     url: String,
     confirmed_scheme: Option<String>,
+    purpose: Option<String>,
+    show: Option<u64>,
+    state: GraphContext<'_>,
 ) -> Result<(), String> {
     if url.starts_with("tine:") {
         crate::deep_links::receive_url(&app, url);
         return Ok(());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        if let ExternalOpen::LocalPath(path) =
-            external_open_plan(&url, confirmed_scheme.as_deref())?
+    if let ExternalOpen::LocalPath(path) = external_open_plan(&url, confirmed_scheme.as_deref())? {
+        #[cfg(not(desktop))]
         {
-            // Every OS opener accepts a path that is not there — `explorer.exe` even
-            // opens an unrelated window for one — so without this check a stale link
-            // reproduces the reported "clicking does nothing" from the other side.
-            if !path.exists() {
-                return Err(format!("{} could not be found", path.display()));
-            }
-            #[cfg(desktop)]
-            return open_page_source(&path);
-            #[cfg(not(desktop))]
-            {
-                let _ = (path, &app);
-                return Err("opening local files is available on desktop only".into());
-            }
+            let _ = (path, purpose, show, state);
+            return Err("opening local files is available on desktop only".into());
         }
+        #[cfg(desktop)]
+        {
+            let purpose = crate::outside_file::Purpose::parse(purpose.as_deref())?;
+            let caller = crate::outside_file::Caller::of(&state, purpose, show)?;
+            return crate::state::off_ui(move || {
+                crate::outside_file::open_local(
+                    &caller.binding(),
+                    &path,
+                    purpose,
+                    &mut crate::outside_file::Fs,
+                    open_page_source,
+                )
+            })
+            .await;
+        }
+    }
+    let _ = (purpose, show, state);
+    tauri::async_runtime::spawn_blocking(move || {
         // Linux/macOS: spawn the desktop-session URL opener directly (Linux needs
         // the env-scrubbed browser policy; see opener_command_env).
         #[cfg(all(desktop, not(target_os = "windows")))]
@@ -1673,6 +1751,8 @@ mod file_url_tests {
             ("obsidian://open?vault=v&file=f", "obsidian"),
             ("Zotero://select/items/ABC", "ZOTERO"),
             ("tel:+420123456", "tel"),
+            // The shared list's key name is no refused scheme.
+            ("refused://item", "refused"),
         ] {
             assert_eq!(
                 external_open_plan(url, Some(scheme)),
@@ -1790,6 +1870,67 @@ mod clipboard_tool_tests {
             script(dir.path(), "good", "cat >/dev/null"),
         ];
         assert!(copy_with_tools(&tools, b"png", QUICK).is_ok());
+    }
+
+    // L7s5-03: alive and not reading, as under a hung display server. The copy
+    // must not wait on the pipe; the next tool gets its turn.
+    #[test]
+    fn a_live_tool_that_never_reads_cannot_hold_the_copy_past_its_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let tools = vec![
+            script(
+                dir.path(),
+                "hung",
+                &format!("echo $$ > {}; exec sleep 30", pidfile.display()),
+            ),
+            script(dir.path(), "good", "cat >/dev/null"),
+        ];
+        let image = vec![0u8; 4 << 20];
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(copy_with_tools(&tools, &image, QUICK)));
+        let result = finished
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the copy must not block on a tool that never reads");
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!lingers(pid_of(dir.path(), "pid")));
+    }
+
+    // R-F1: a full pipe is waited on with `poll`, so a tool that reads promptly is
+    // fed at its own pace. Sleeping 5 ms per full pipe capped the copy near 13 MB/s
+    // (64 MiB took about 5 s). The yardstick is a blocking write of the same bytes
+    // to the same kind of reader, so the bound moves with the load on this host.
+    #[test]
+    fn a_prompt_reader_is_fed_at_its_own_pace() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, args) = script(dir.path(), "sink", "cat >/dev/null");
+        let image = vec![0u8; 16 << 20];
+        let feed = |polling: bool| {
+            let mut child = Command::new(&sink)
+                .args(&args)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let started = Instant::now();
+            if polling {
+                write_until_stalled(&mut stdin, &image, Duration::from_secs(5)).unwrap();
+            } else {
+                stdin.write_all(&image).unwrap();
+            }
+            drop(stdin);
+            let took = started.elapsed();
+            assert!(child.wait().unwrap().success());
+            took
+        };
+        let blocking = feed(false);
+        let polling = feed(true);
+        assert!(
+            polling < blocking * 4 + Duration::from_millis(250),
+            "16 MiB took {polling:?} to a prompt reader; a blocking write took {blocking:?}"
+        );
     }
 
     #[test]
@@ -1910,7 +2051,28 @@ mod reveal_platform_arms {
 
 #[cfg(test)]
 mod graph_relative_target_tests {
-    use super::graph_relative_target;
+    /// The P3 route after the user agreed (tine#985: the first call asks for
+    /// a symlink out; outside_file_tests.rs pins that), returning what the OS
+    /// opener would receive.
+    fn graph_relative_target(
+        graph: &std::path::Path,
+        relative: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        let root = graph.canonicalize().unwrap();
+        let mut opened = None;
+        crate::outside_file::open_graph_relative(
+            &root,
+            &std::sync::atomic::AtomicBool::new(false),
+            relative,
+            crate::outside_file::Purpose::LinkAgreed,
+            &mut crate::outside_file::Fs,
+            |path| {
+                opened = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .map(|()| opened.unwrap())
+    }
 
     /// GH #457: a resolved file link opens the file inside the graph, and a
     /// path that leaves the graph folder, lexically or through a symlink, is

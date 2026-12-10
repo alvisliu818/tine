@@ -196,7 +196,7 @@ crossing-notice-warning =
        *[other] This query now uses Tine features Logseq can't read. Logseq will show the block as plain text.
     }
 crossing-notice-changed-block = The block now reads: <code>{ $text }</code>
-query-export-dialog-summary = { $results } results on { $pages } complete pages
+query-export-dialog-summary = The query found { $results } results in this graph. The export shares { $pages } complete pages.
 query-export-dialog-existing = An export named <code>{ $folder }</code> already exists.
 query-export-dialog-separate = Create a separate export as <code>{ $folder }</code>
 query-export-dialog-path = Destination: <code>{ $path }</code>. This exports these pages as a static site and read-only app. It is not uploaded. Unsaved edits are not included.
@@ -238,31 +238,7 @@ query-query-sheet-parts-click-to-edit-this-query = Click to edit this query
 
 query-query-sheet-parts-edit-query-filter = Edit query filter
 
-query-query-sheet-parts-page-tag-reference = Page / tag reference
-
 query-query-sheet-parts-task-marker = Task marker
-
-query-query-sheet-parts-priority = Priority
-
-query-query-sheet-parts-property = Property
-
-query-query-sheet-parts-scheduled = Scheduled
-
-query-query-sheet-parts-deadline = Deadline
-
-query-query-sheet-parts-in-a-journal-page = In a journal page
-
-query-query-sheet-parts-between-dates = Between dates
-
-query-query-sheet-parts-full-text-search = Full-text search
-
-query-query-sheet-parts-on-page = On page
-
-query-query-sheet-parts-in-namespace = In namespace
-
-query-query-sheet-parts-page-property = Page property
-
-query-query-sheet-parts-page-tags = Page tags
 
 query-query-sheet-parts-drag-to-reorder-or-into-another-group-or-use-the = Drag to reorder or into another group, or use the up and down arrow keys
 
@@ -475,6 +451,7 @@ query-query-display-block-display = Block display
 query-query-display-view = View
 
 query-query-display-query-view = Query view
+query-display-show-breadcrumbs = Show breadcrumbs
 
 query-query-display-group-by = Group by
 
@@ -893,3 +870,6 @@ query-export-dialog-left-out-private = marked public:: false
 query-export-dialog-left-out-exports-page = the exports page is never exported
 query-export-dialog-selects-host-page = This includes the page the query is written on.
 query-export-dialog-include-query-text = Include the query text (readers see the query, not only the pages)
+query-export-dialog-live-query = The query runs live on the export’s home page.
+query-export-dialog-live-current-page = The query runs live on the export’s home page, where “this page” means that home.
+macro-query-published-limit = This share can run queries at up to 256 locations. This query has reached the limit.

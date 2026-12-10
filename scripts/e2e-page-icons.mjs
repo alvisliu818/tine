@@ -3,8 +3,10 @@ import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { remote } from "webdriverio";
+import { editorSelector, pasteEditorText } from "./lib/e2e-block-editor.mjs";
 import { openPageByName } from "./lib/e2e-navigation.mjs";
 import { ensureMainWindow } from "./lib/e2e-main-window.mjs";
+import { saveJourneyScreenshot } from "./lib/e2e-screenshot.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const out = path.join(root, "artifacts/gh346", `native-${Date.now()}`);
@@ -69,15 +71,10 @@ try {
   console.log(journey);
   await openPageByName(browser, "Live");
   await browser.$(".page-section .block-content-wrapper").click();
-  const editor = await browser.$("textarea.block-editor");
+  const editor = await browser.$(editorSelector());
   await editor.waitForExist();
-  // WebKitWebDriver drops this supplementary-plane emoji from sendKeys. Send
-  // the Unicode editor input event, through the app's ordinary typing handler.
-  await browser.execute(() => {
-    const editor = document.querySelector("textarea.block-editor");
-    editor.value = "icon:: 🚩";
-    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "🚩" }));
-  });
+  // WebKitWebDriver drops supplementary-plane emoji from sendKeys.
+  await pasteEditorText(browser, "icon:: 🚩");
   await expectIcon("Live", "🚩");
   await browser.keys("Escape");
   const file = path.join(graph, "pages/Live.md");
@@ -105,11 +102,11 @@ try {
   await browser.$('[data-page-action-id="remove-page-icon"]').click();
   await browser.waitUntil(() => !fs.readFileSync(file, "utf8").includes("icon::"), { timeout: 10000 });
   proof.steps.push(journey);
-  await browser.saveScreenshot(path.join(out, "page-icons.png"));
+  await saveJourneyScreenshot(browser, path.join(out, "page-icons.png"));
 } catch (error) {
   proof.failure = { journey, expected: "sidebar icons follow the page property and guarded disk save", observed: String(error), classification: "ambiguous" };
   try { proof.failure.labels = await labels(".nav-page-label, .rs-item-title"); proof.failure.body = await browser?.execute(() => document.body.innerText.slice(0, 2400)); } catch {}
-  try { await browser?.saveScreenshot(path.join(out, "failure.png")); } catch {}
+  try { if (browser) await saveJourneyScreenshot(browser, path.join(out, "failure.png")); } catch {}
   throw error;
 } finally {
   fs.writeFileSync(path.join(out, "proof.json"), JSON.stringify(proof, null, 2));

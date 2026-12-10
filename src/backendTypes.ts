@@ -1,7 +1,7 @@
 /** Plain data shapes carried by `Backend` (diagnostics, backups, graph change
  *  events). Split from `backend.ts` along the type/implementation seam; import
  *  them from `./backend`, which re-exports every one. */
-import type { GraphMeta } from "./types";
+import type { GraphMeta, PageInventoryDelta } from "./types";
 
 export interface DebugInfo {
   enabled: boolean;
@@ -138,6 +138,16 @@ export interface GitRemote {
 /** Paths index roots, then each child list, in the exact currentText snapshot.
  * They are structural addresses, not runtime document ids or persisted id::. */
 export type SeenBlockPath = number[];
+/** A git-derived body change, or an explicit reason that it has no date. */
+export type BlockLastChanged =
+  | { kind: "committed"; time: number }
+  | { kind: "uncommitted" | "history_limit" | "unknown" };
+/** One fact addressed into the unsaved-inclusive snapshot sent by the caller. */
+export interface PageBlockLastChanged {
+  block_path: number[];
+  changed: BlockLastChanged;
+}
+
 export interface SeenPageChanges {
   available: boolean;
   /** Why the page is unavailable; on an available result, a note on how the
@@ -236,7 +246,10 @@ export interface AssetChangedBatch {
   binding_generation?: number;
 }
 
+export interface ConfigProblem { kind: "config-read"; message: string }
+
 export interface GraphConfigChange {
+  config_problem?: ConfigProblem | null;
   binding_generation: number;
   meta: GraphMeta;
 }
@@ -310,9 +323,13 @@ export type PluginRegistryCacheLoad =
   | { kind: "unsafe"; reason: string };
 
 export type LoadGraphResult =
-  | { kind: "loaded" | "already_current"; meta: GraphMeta; binding_generation: number; config_problem?: { kind: "config-read"; message: string } | null;
+  | { kind: "loaded" | "already_current"; meta: GraphMeta; binding_generation: number; config_problem?: ConfigProblem | null;
       /** Crash-draft storage status (STEP3 §4); null with no page host. */
-      draft_status?: import("./document").DraftStatus | null }
+      draft_status?: import("./document").DraftStatus | null;
+      /** The last publication whose events the host had already sent this
+       *  window; every later change summary follows. The change-summary
+       *  baseline at open (`changeSummary.ts`). Absent: older or mock host. */
+      published_rev?: string | null }
   | { kind: "focused_existing"; window_label: string };
 
 export interface CaptureGraphBindingResult {
@@ -337,7 +354,15 @@ export type TrashAssetOutcome = "trashed" | "referenced";
 export interface GraphAnswersChange {
   rev: string;
   inventoryChanged: boolean;
+  /** With `inventoryChanged`: the entries that moved, for the page index to
+   *  patch instead of refetching. Absent: refetch (a claim changed, or an
+   *  older host). */
+  inventoryDelta?: PageInventoryDelta;
   blockRefCounts: Record<string, number>;
+  /** Final metric rows; null removes a row. A null count delta means a cold
+   *  seed raced publication and must read a current snapshot. */
+  pageModified?: [string, number | null][];
+  pageBacklinkCounts?: [string, number | null][] | null;
   /** Absent with older hosts and synthetic legacy notifications. */
   summary?: ChangeSummary;
 }
@@ -355,6 +380,7 @@ export interface ChangeSummary {
   textTo?: string[];
   tagsTo?: string[];
   tagTableTo?: string[];
+  tagTableMembershipTo?: string[];
   refsTo?: string[];
   /** Mounted query subscription identities affected by this publication. */
   queryTo?: string[];

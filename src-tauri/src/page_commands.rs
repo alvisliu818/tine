@@ -207,6 +207,44 @@ pub(crate) async fn page_delete(
     .await
 }
 
+/// Delete exactly the page file `path`, loaded at `base_rev` (GH #978,
+/// `pages::delete_page_file`): one of several files claiming one name. The
+/// name survives in the other files, so only this path's seen record goes.
+#[tauri::command]
+pub(crate) async fn page_delete_file(
+    session: u64,
+    path: String,
+    base_rev: String,
+    app: tauri::AppHandle,
+    ctx: GraphContext<'_>,
+) -> Result<PageOperation, String> {
+    let slot = slot_for_context(&ctx)?;
+    off_ui(move || {
+        crate::git_settings::around(
+            &slot.root_key,
+            || format!("Delete file \"{path}\""),
+            || {
+                with_host(&slot, |host| {
+                    tine_graph_features::pages::delete_page_file(
+                        &slot.store,
+                        host,
+                        session,
+                        &path,
+                        &base_rev,
+                    )
+                    .map_err(|error| error.to_string())
+                })?
+            },
+        )
+        .inspect(|operation| {
+            if !matches!(operation, PageOperation::Refused | PageOperation::Waiting) {
+                crate::seen::page_gone(&app, &slot, None, &[path.as_str()]);
+            }
+        })
+    })
+    .await
+}
+
 /// One `page_wait` entry (`protocol.ts` `PublishedNeed`).
 #[derive(serde::Deserialize)]
 pub(crate) struct PublishedNeed {
@@ -215,35 +253,48 @@ pub(crate) struct PublishedNeed {
     witness: Option<String>,
 }
 
-/// The longest one `page_wait` holds the slot's host read lock (REVIEW-3b-P1
-/// F1): a restore or a retirement of this binding waits at most this long
-/// for it. The window asks again while its barrier still waits.
+/// The bound of each wait inside one `page_wait` (REVIEW-3b-P1 F1). The call
+/// holds the slot's host read lock for up to two of them, plus the witness
+/// parse and the driver's ask grace (`wait_published`), and a restore or a
+/// retirement of this binding waits that long. The window asks again while
+/// its barrier still waits.
 const PAGE_WAIT_BOUND: Duration = Duration::from_secs(5);
 
-/// For the window `session` (F1): true once every need is published; false
-/// on a terminal notice for a needed key, or when the session is no longer
-/// current; null at `bound_ms` (at most 5 s), never success there (S1).
+/// For the window `session` (F1): witnessed own revisions once every need is published;
+/// `{ refused: files }` on a terminal notice for needed keys, naming their current
+/// files; false (a refusal naming none) when the session is no longer current or the host is down; null at
+/// `bound_ms` (at most 5 s), never success there (S1). With `departure` (the
+/// window is leaving this graph for another, tine#1041) the wait is
+/// `wait_departure`: an answer of revisions then lists only the needs that
+/// published, not the ones left to their exact drafts.
 #[tauri::command]
 pub(crate) async fn page_wait(
     session: u64,
     needs: Vec<PublishedNeed>,
     bound_ms: u64,
+    departure: bool,
     ctx: GraphContext<'_>,
-) -> Result<Option<bool>, String> {
+) -> Result<Option<serde_json::Value>, String> {
     let needs: Vec<_> = needs
         .into_iter()
         .map(|need| (need.key, need.version, need.witness))
         .collect();
     let bound = Duration::from_millis(bound_ms).min(PAGE_WAIT_BOUND);
     hosted(ctx, move |host| {
-        match host.wait_published(session, &needs, bound) {
-            PageOperation::Applied => Some(true),
+        let (outcome, revisions, stuck) = if departure {
+            host.wait_departure(session, &needs, bound)
+        } else {
+            host.wait_published(session, &needs, bound)
+        };
+        match outcome {
+            PageOperation::Applied => Some(serde_json::json!(revisions)),
             // `wait_published` answers only Applied, Pending or Refused.
             PageOperation::Pending
             | PageOperation::Waiting
             | PageOperation::Uncertain
             | PageOperation::Superseded => None,
-            PageOperation::Refused => Some(false),
+            PageOperation::Refused if stuck.is_empty() => Some(serde_json::json!(false)),
+            PageOperation::Refused => Some(serde_json::json!({ "refused": stuck })),
         }
     })
     .await
@@ -317,6 +368,21 @@ pub(crate) fn owner_flush_answer(
     let slot = crate::state::slot_for_context(&state)?;
     if let Some(window) = slot.window.get() {
         window.answer_flush(id, saved, binding_generation);
+    }
+    Ok(())
+}
+
+/// Answer the owner's one route question using the existing graph binding.
+#[tauri::command]
+pub(crate) fn owner_current_page_answer(
+    id: u64,
+    page: crate::owner::window::CurrentPage,
+    binding_generation: u64,
+    state: crate::state::GraphContext<'_>,
+) -> Result<(), String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    if let Some(window) = slot.window.get() {
+        window.answer_current_page(id, page, binding_generation);
     }
     Ok(())
 }

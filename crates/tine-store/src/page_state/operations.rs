@@ -1,5 +1,5 @@
 //! Quint s3 page operations; pure rules, no storage wiring.
-use super::order::touches;
+use super::order::{gate_obligations, touches};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -78,12 +78,13 @@ pub(super) fn op_rename(
     };
     let all3: BTreeSet<_> = named.union(refs).copied().collect();
     if !x.s.alive
+        || !can_draft(&x.s)
         || src == dst
         || !op_free(x, &all3)
         || !op_held(x, &all3.union(&BTreeSet::from([src])).copied().collect())
         || !refs.iter().all(|r| *r != src && *r != dst)
         || touches(
-            &x.s,
+            x,
             &refs.union(&BTreeSet::from([src, dst])).copied().collect(),
         )
         || (full && !op_clean(&x.s, src))
@@ -120,8 +121,7 @@ pub(super) fn op_rename(
         // s3.2: the order over the pages this rename changes, and the
         // obligations the ghost holds it to.
         s.gates.push(Gate {
-            dst,
-            src,
+            moves: BTreeSet::from([(dst, src)]),
             vers: (0..versions.len())
                 .map(|p| if all3.contains(&p) { versions[p] } else { NONE })
                 .collect(),
@@ -186,17 +186,21 @@ pub(super) fn op_rename(
     if full && op_cur(&x.s, dst) != ABSENT {
         g.bad.insert("rename-clobbered-target".into());
     }
+    if full {
+        install_pairs(&mut s, &BTreeMap::from([(dst, src)]), &all3, versions[0]);
+    }
     commit(x, s, g, if full { "opRename" } else { "opRenameRefs" })
 }
 /// Quint: opDelete
 pub(super) fn op_delete(x: &State, p: usize) -> Option<State> {
     let pg = &x.s.pages[p];
     if !x.s.alive
+        || !can_draft(&x.s)
         || !op_free(x, &BTreeSet::from([p]))
         || !op_held(x, &BTreeSet::from([p]))
         || !op_clean(&x.s, p)
         || op_cur(&x.s, p) == ABSENT
-        || touches(&x.s, &BTreeSet::from([p]))
+        || touches(x, &BTreeSet::from([p]))
     {
         return None;
     }
@@ -227,31 +231,42 @@ pub(super) fn op_apply(
     dst: i64,
     src: i64,
 ) -> Option<State> {
+    let moves = match (dst, src) {
+        (NONE, NONE) => BTreeMap::new(),
+        (NONE, _) | (_, NONE) => return None,
+        (dst, src) => BTreeMap::from([(dst as usize, src as usize)]),
+    };
+    op_apply_moves(x, eff, plan, &moves)
+}
+
+pub(super) fn op_apply_moves(
+    x: &State,
+    eff: &BTreeMap<usize, Text>,
+    plan: &BTreeMap<usize, Text>,
+    moves: &BTreeMap<usize, usize>,
+) -> Option<State> {
     let ps: BTreeSet<usize> = eff.keys().copied().collect();
-    let mv = dst != NONE;
+    let sources: BTreeSet<_> = moves.values().copied().collect();
     let stale = ps
         .iter()
         .any(|p| plan.get(p).is_none_or(|t| op_cur(&x.s, *p) != *t));
     let claimed_creates = ps
         .iter()
         .any(|p| plan.get(p) == Some(&ABSENT) && eff[p] != ABSENT && x.s.claimed.contains(p));
-    let shape = if mv {
-        let (d, s) = (dst as usize, src as usize);
-        src != NONE
-            && dst != src
-            && ps.contains(&d)
-            && ps.contains(&s)
-            && eff[&s] == ABSENT
-            && eff[&d] != ABSENT
-            && plan.get(&s).is_some_and(|t| *t != ABSENT)
-    } else {
-        src == NONE
-    };
+    let disjoint = sources.len() == moves.len() && moves.keys().all(|dst| !sources.contains(dst));
+    let shape = (disjoint || x.config.mutant("MOverlapMoves"))
+        && moves
+            .keys()
+            .all(|dst| eff.get(dst).is_some_and(|t| *t != ABSENT))
+        && sources.iter().all(|src| {
+            eff.get(src) == Some(&ABSENT) && plan.get(src).is_some_and(|t| *t != ABSENT)
+        });
     if !x.s.alive
+        || !can_draft(&x.s)
         || ps.is_empty()
         || !op_free(x, &ps)
         || !op_held(x, &ps)
-        || touches(&x.s, &ps)
+        || touches(x, &ps)
         || !ps
             .iter()
             .all(|p| op_clean(&x.s, *p) || x.config.mutant("MAC"))
@@ -277,23 +292,19 @@ pub(super) fn op_apply(
         }
         s.pages[p] = np;
     }
-    if mv {
-        let (d, sr) = (dst as usize, src as usize);
+    if !moves.is_empty() {
+        install_pairs(&mut s, moves, &ps, versions[0]);
+        let gate = Gate {
+            moves: moves.iter().map(|(&dst, &src)| (dst, src)).collect(),
+            vers: (0..versions.len())
+                .map(|p| if ps.contains(&p) { versions[p] } else { NONE })
+                .collect(),
+            open: ps.clone(),
+        };
+        g.obl.extend(gate_obligations(&gate));
         if !x.config.mutant("MAM") {
-            s.gates.push(Gate {
-                dst: d,
-                src: sr,
-                vers: (0..versions.len())
-                    .map(|p| if ps.contains(&p) { versions[p] } else { NONE })
-                    .collect(),
-                open: ps.clone(),
-            });
+            s.gates.push(gate);
         }
-        for &r in ps.iter().filter(|r| **r != d && **r != sr) {
-            g.obl.insert((r, d, versions[d], d));
-            g.obl.insert((sr, r, versions[r], d));
-        }
-        g.obl.insert((sr, d, versions[d], d));
     }
     g.vc = *versions.last().unwrap();
     g.mine = ps.iter().copied().filter(|p| op_clean(&x.s, *p)).collect();
@@ -304,9 +315,11 @@ pub(super) fn op_apply(
         }
     }
     unrename(&mut g.renamed, &ps.iter().copied().collect::<Vec<_>>());
-    if mv && x.s.disk[src as usize] != ABSENT {
-        g.renamed.insert((src as usize, dst as usize));
-    }
+    g.renamed.extend(
+        moves
+            .iter()
+            .filter_map(|(&dst, &src)| (x.s.disk[src] != ABSENT).then_some((src, dst))),
+    );
     for (&p, &t) in eff {
         g.wrote[p].insert((t, versions[p]));
         g.promise[p] = ack(&g.promise[p], t, versions[p], false, 0);
@@ -325,6 +338,7 @@ pub(super) fn op_apply(
 /// Quint: flushDel
 pub(super) fn flush_del(x: &State, p: usize) -> Option<State> {
     let pg = &x.s.pages[p];
+    let pair = x.s.pairs.iter().rfind(|pair| pair.source(p));
     if !x.s.alive
         || x.s.job.on
         || !pg.held
@@ -332,12 +346,16 @@ pub(super) fn flush_del(x: &State, p: usize) -> Option<State> {
         || pg.buf != ABSENT
         || !dirty(pg)
         || (!x.config.mutant("MDF") && gated(x, p))
+        || pair.is_some_and(|pair| {
+            pair.phase != Phase::Armed || (!can_draft(&x.s) && !x.config.mutant("MUnownedDelete"))
+        })
     {
         return None;
     }
     let mut s = x.s.clone();
     let mut g = x.g.clone();
     started(&mut g, p);
+    g.order_ok &= pair.is_none() || can_draft(&x.s);
     s.job = Job {
         on: true,
         p,

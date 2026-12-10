@@ -1,6 +1,41 @@
 /* @ts-self-types="./lsdoc_wasm.d.ts" */
 
 /**
+ * The kind of a link target nothing claims: `JournalFormat::absent_link_is_journal`.
+ * @param {string} name
+ * @param {string} file_format
+ * @param {string} title_format
+ * @returns {boolean}
+ */
+function __tine_raw_absent_link_is_journal(name, file_format, title_format) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(file_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passStringToWasm0(title_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.absent_link_is_journal(ptr0, len0, ptr1, len1, ptr2, len2);
+    return ret !== 0;
+}
+
+/**
+ * Assets-relative link target; O(URL bytes), no parse or filesystem I/O.
+ * @param {string} url
+ * @returns {string | undefined}
+ */
+function __tine_raw_asset_rel_path(url) {
+    const ptr0 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.asset_rel_path(ptr0, len0);
+    let v2;
+    if (ret[0] !== 0) {
+        v2 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v2;
+}
+
+/**
  * Parser-boundary negative-only prefilter; true still needs drawer ownership.
  * @param {string} raw
  * @returns {boolean}
@@ -10,6 +45,44 @@ function __tine_raw_block_may_have_logbook(raw) {
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.block_may_have_logbook(ptr0, len0);
     return ret !== 0;
+}
+
+/**
+ * Every page name one block's source references, in source order (may
+ * repeat): the reference evidence's own walk (`reference_evidence/walk.rs`)
+ * over the same block parse, under the default parse config. O(block bytes)
+ * plus one inline parse per property value or macro argument; no I/O.
+ * @param {string} raw
+ * @param {boolean} is_org
+ * @returns {string[]}
+ */
+function __tine_raw_block_reference_names(raw, is_org) {
+    const ptr0 = passStringToWasm0(raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.block_reference_names(ptr0, len0, is_org);
+    var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v2;
+}
+
+/**
+ * Renderer dispatch for a parser-tokenized macro name, O(name bytes).
+ * @param {string} name
+ * @returns {string}
+ */
+function __tine_raw_builtin_macro(name) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.builtin_macro(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
 }
 
 /**
@@ -27,6 +100,36 @@ function __tine_raw_canonical_group_field(value) {
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     }
     return v2;
+}
+
+/**
+ * The colour declarations each note `style` keeps in rendered output ("" if
+ * none): the export sanitizer's rule, so app and export agree. One call per
+ * sanitized fragment: `values` concatenated with their UTF-16 `lengths` in;
+ * the kept declarations concatenated out, their UTF-16 lengths written to
+ * `kept_lengths` (the same count as `lengths`). O(total bytes).
+ * @param {string} values
+ * @param {Uint32Array} lengths
+ * @param {Uint32Array} kept_lengths
+ * @returns {string}
+ */
+function __tine_raw_color_only_styles(values, lengths, kept_lengths) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(values, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray32ToWasm0(lengths, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        var ptr2 = passArray32ToWasm0(kept_lengths, wasm.__wbindgen_malloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.color_only_styles(ptr0, len0, ptr1, len1, ptr2, len2, kept_lengths);
+        deferred4_0 = ret[0];
+        deferred4_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
 }
 
 /**
@@ -259,6 +362,20 @@ function __tine_raw_header_tokens_json(raw, is_org) {
 }
 
 /**
+ * Whether All pages leaves this name out (a UUID, a drawing, an OG built-in
+ * page; I-12: the one answerer, `tine_core::reference_evidence::hidden_from_all_pages`, shared
+ * with tine-core).
+ * @param {string} name
+ * @returns {boolean}
+ */
+function __tine_raw_hidden_from_all_pages(name) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.hidden_from_all_pages(ptr0, len0);
+    return ret !== 0;
+}
+
+/**
  * Whether hide `policy` hides property `key` (`HidePolicy::hides`).
  * @param {string} policy
  * @param {string} key
@@ -281,6 +398,20 @@ function __tine_raw_hide_policy_hides(policy, key, properties) {
 
 function __tine_raw_install_panic_hook() {
     wasm.install_panic_hook();
+}
+
+/**
+ * OG's built-in reference-valued keys (`alias`, `aliases`, `tags`), any case:
+ * `tine_core::query::atom::is_editable_linkable_built_in` (census Q7). The
+ * frontend's fallback when the graph's `linkable_property_keys` is absent.
+ * @param {string} key
+ * @returns {boolean}
+ */
+function __tine_raw_is_editable_linkable_built_in(key) {
+    const ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.is_editable_linkable_built_in(ptr0, len0);
+    return ret !== 0;
 }
 
 /**
@@ -325,6 +456,33 @@ function __tine_raw_is_render_hidden_prop(key, user_hidden, pre_block) {
 }
 
 /**
+ * Is `name` a journal date, and which day: `tine_core::date::JournalFormat::parse`
+ * (the one list, D-20261102-JDL). `{"y","m","d"}` or null. O(name) warm.
+ * @param {string} name
+ * @param {string} file_format
+ * @param {string} title_format
+ * @returns {string}
+ */
+function __tine_raw_journal_day_json(name, file_format, title_format) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(file_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(title_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.journal_day_json(ptr0, len0, ptr1, len1, ptr2, len2);
+        deferred4_0 = ret[0];
+        deferred4_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
  * The message of the most recent panic in this instance ("" if none). A trapped
  * instance still answers small calls; the glue reads this before reinstantiating.
  * @returns {string}
@@ -343,6 +501,59 @@ function __tine_raw_last_panic() {
 }
 
 /**
+ * The anchor route of a destination (relative, web, mail, file, drive,
+ * defer, drop as 0–6). A number: no allocation back. O(prefix bytes).
+ * @param {string} dest
+ * @returns {number}
+ */
+function __tine_raw_link_anchor_route(dest) {
+    const ptr0 = passStringToWasm0(dest, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.link_anchor_route(ptr0, len0);
+    return ret >>> 0;
+}
+
+/**
+ * The browser-resource route of a raw HTML resource (local candidate,
+ * browser, drop as 0–2). O(prefix bytes).
+ * @param {string} dest
+ * @returns {number}
+ */
+function __tine_raw_link_preview_route(dest) {
+    const ptr0 = passStringToWasm0(dest, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.link_preview_route(ptr0, len0);
+    return ret >>> 0;
+}
+
+/**
+ * The lowercased URL scheme, or none (no scheme, or a drive letter). O(prefix bytes).
+ * @param {string} dest
+ * @returns {string | undefined}
+ */
+function __tine_raw_link_scheme(dest) {
+    const ptr0 = passStringToWasm0(dest, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.link_scheme(ptr0, len0);
+    let v2;
+    if (ret[0] !== 0) {
+        v2 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v2;
+}
+
+/**
+ * The one scheme-route rule's bound (`tine_core::link_scheme`): callers pass
+ * at most this many leading bytes, as every answer depends only on them.
+ * @returns {number}
+ */
+function __tine_raw_link_scheme_prefix_bytes() {
+    const ret = wasm.link_scheme_prefix_bytes();
+    return ret >>> 0;
+}
+
+/**
  * OG property tokens, shared with native property atomization. O(value bytes).
  * @param {string} value
  * @param {boolean} is_org
@@ -355,6 +566,41 @@ function __tine_raw_linkable_property_names(value, is_org) {
     var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
     return v2;
+}
+
+/**
+ * The one owner of "which local target does this destination name". A parser
+ * link node arrives as its `url` fields. `url_type` is 0 for a plain text
+ * destination in `v`, else the Url tag (1 page_ref, 2 block_ref, 3 search,
+ * 4 file, 5 embed_data, 6 complex); `origin` indexes the list below. Both
+ * orders are `src/localTarget.ts`'s. The answer is the `LocalTarget` JSON, or
+ * `null` for a number out of range. O(destination bytes), no parse or
+ * filesystem I/O. Numbers, not names or JSON: both modules have a size
+ * ceiling, and matching names cost the app module about 0.5k.
+ * @param {number} url_type
+ * @param {string} v
+ * @param {string | null | undefined} protocol
+ * @param {string | null | undefined} link
+ * @param {number} origin
+ * @returns {string}
+ */
+function __tine_raw_local_target_json(url_type, v, protocol, link, origin) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(v, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = isLikeNone(protocol) ? 0 : passStringToWasm0(protocol, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len1 = WASM_VECTOR_LEN;
+        var ptr2 = isLikeNone(link) ? 0 : passStringToWasm0(link, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.local_target_json(url_type, ptr0, len0, ptr1, len1, ptr2, len2, origin);
+        deferred4_0 = ret[0];
+        deferred4_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
 }
 
 /**
@@ -580,6 +826,28 @@ function __tine_raw_outline_reads_json(verb) {
 }
 
 /**
+ * The alias spellings a page declares (census Q7): the store's own answer,
+ * `tine_core::page_header::page_alias_spellings` (the pre-block, else a
+ * properties-only first root; keys `alias`/`aliases`; quoted values skipped;
+ * one spelling per page identity). The page header's alias list shows this.
+ * O(header bytes).
+ * @param {string | null | undefined} pre_block
+ * @param {string | null | undefined} first_root
+ * @param {boolean} is_org
+ * @returns {string[]}
+ */
+function __tine_raw_page_alias_spellings(pre_block, first_root, is_org) {
+    var ptr0 = isLikeNone(pre_block) ? 0 : passStringToWasm0(pre_block, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(first_root) ? 0 : passStringToWasm0(first_root, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    const ret = wasm.page_alias_spellings(ptr0, len0, ptr1, len1, is_org);
+    var v3 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v3;
+}
+
+/**
  * The native file-format answer, including mixed-case Org extensions.
  * @param {string} path
  * @returns {string}
@@ -600,7 +868,8 @@ function __tine_raw_page_file_format(path) {
 }
 
 /**
- * Markdown page header (leading accepted properties, see `block_regions::page_header`).
+ * Markdown page header (the parser's page properties, whether they are the
+ * whole text and its first stray line; see `block_regions::page_header`).
  * O(preamble bytes); no I/O.
  * @param {string} raw
  * @returns {string}
@@ -641,6 +910,85 @@ function __tine_raw_page_identity_key(name) {
 }
 
 /**
+ * Opening text's property nodes as UTF-8 byte ranges `[[start, end], ...]`
+ * in source order (I-12: the one answerer, `page_preamble::opening_groups`).
+ * @param {string} text
+ * @param {boolean} is_org
+ * @returns {string}
+ */
+function __tine_raw_page_opening_groups_json(text, is_org) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.page_opening_groups_json(ptr0, len0, is_org);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * The same page-property edit used by the native owner and the page form.
+ * @param {string} parts_json
+ * @param {boolean} is_org
+ * @param {string} key
+ * @param {string | null} [value]
+ * @returns {string}
+ */
+function __tine_raw_page_parts_with_property(parts_json, is_org, key, value) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const ptr0 = passStringToWasm0(parts_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        var ptr2 = isLikeNone(value) ? 0 : passStringToWasm0(value, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.page_parts_with_property(ptr0, len0, is_org, ptr1, len1, ptr2, len2);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
+}
+
+/**
+ * The prose of a page preamble after its page header, as UTF-8 byte
+ * offsets `[start, end]`, or `null` (I-12: the one answerer,
+ * `page_properties::preamble_content_range`, which the store's reference answer
+ * reads too).
+ * @param {string} raw
+ * @param {boolean} is_org
+ * @returns {string}
+ */
+function __tine_raw_page_preamble_content_json(raw, is_org) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.page_preamble_content_json(ptr0, len0, is_org);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * Whole-preamble property ownership, with parser-owned literals excluded.
  * O(preamble bytes); no block wrapper or I/O.
  * @param {string} raw
@@ -665,15 +1013,16 @@ function __tine_raw_page_regions_json(raw, is_org) {
 /**
  * @param {string} raw
  * @param {boolean} is_org
+ * @param {boolean} untitled
  * @returns {string}
  */
-function __tine_raw_parse_block_bundle_json(raw, is_org) {
+function __tine_raw_parse_block_bundle_json(raw, is_org, untitled) {
     let deferred2_0;
     let deferred2_1;
     try {
         const ptr0 = passStringToWasm0(raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.parse_block_bundle_json(ptr0, len0, is_org);
+        const ret = wasm.parse_block_bundle_json(ptr0, len0, is_org, untitled);
         deferred2_0 = ret[0];
         deferred2_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
@@ -775,6 +1124,26 @@ function __tine_raw_parse_journal_format_json(text, pattern) {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * PDF reader/writer asset identity. O(path bytes), no parse or filesystem I/O.
+ * @param {string} path
+ * @returns {string}
+ */
+function __tine_raw_pdf_asset_file(path) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.pdf_asset_file(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -904,21 +1273,25 @@ function __tine_raw_raw_byte_of_editor(raw, is_org, regions, policy, editor_utf1
 
 /**
  * Shared native target classification on an accepted AST link. O(target).
+ * `legacy_file_names`: the graph's `:file/name-format` is legacy (GraphMeta
+ * `file_name_format`); only read with `filename_candidates`, where omitting it
+ * means legacy, the graph default (`Config::default`).
  * @param {string} kind
  * @param {string} value
  * @param {string} label
  * @param {boolean} org
  * @param {boolean} filename_candidates
+ * @param {boolean | null} [legacy_file_names]
  * @returns {string | undefined}
  */
-function __tine_raw_reference_target_name(kind, value, label, org, filename_candidates) {
+function __tine_raw_reference_target_name(kind, value, label, org, filename_candidates, legacy_file_names) {
     const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passStringToWasm0(value, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len1 = WASM_VECTOR_LEN;
     const ptr2 = passStringToWasm0(label, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len2 = WASM_VECTOR_LEN;
-    const ret = wasm.reference_target_name(ptr0, len0, ptr1, len1, ptr2, len2, org, filename_candidates);
+    const ret = wasm.reference_target_name(ptr0, len0, ptr1, len1, ptr2, len2, org, filename_candidates, isLikeNone(legacy_file_names) ? 0xFFFFFF : legacy_file_names ? 1 : 0);
     let v4;
     if (ret[0] !== 0) {
         v4 = getStringFromWasm0(ret[0], ret[1]).slice();
@@ -1151,26 +1524,29 @@ function __tine_raw_tine_key_aliases() {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg___wbindgen_boolean_get_fa956cfa2d1bd751: function(arg0) {
+        __wbg___wbindgen_boolean_get_edaed31a367ce1bd: function(arg0) {
             const v = arg0;
             const ret = typeof(v) === 'boolean' ? v : undefined;
             return isLikeNone(ret) ? 0xFFFFFF : ret ? 1 : 0;
         },
-        __wbg___wbindgen_is_null_ea9085d691f535d3: function(arg0) {
+        __wbg___wbindgen_copy_to_typed_array_c5728021fabd0236: function(arg0, arg1, arg2) {
+            new Uint8Array(arg2.buffer, arg2.byteOffset, arg2.byteLength).set(getArrayU8FromWasm0(arg0, arg1));
+        },
+        __wbg___wbindgen_is_null_6d937fbfb6478470: function(arg0) {
             const ret = arg0 === null;
             return ret;
         },
-        __wbg___wbindgen_is_undefined_c05833b95a3cf397: function(arg0) {
+        __wbg___wbindgen_is_undefined_721f8decd50c87a3: function(arg0) {
             const ret = arg0 === undefined;
             return ret;
         },
-        __wbg___wbindgen_number_get_394265ed1e1b84ee: function(arg0, arg1) {
+        __wbg___wbindgen_number_get_1cc01dd708740256: function(arg0, arg1) {
             const obj = arg1;
             const ret = typeof(obj) === 'number' ? obj : undefined;
             getDataViewMemory0().setFloat64(arg0 + 8 * 1, isLikeNone(ret) ? 0 : ret, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, !isLikeNone(ret), true);
         },
-        __wbg___wbindgen_string_get_b0ca35b86a603356: function(arg0, arg1) {
+        __wbg___wbindgen_string_get_71bb4348194e31f0: function(arg0, arg1) {
             const obj = arg1;
             const ret = typeof(obj) === 'string' ? obj : undefined;
             var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -1178,61 +1554,61 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg___wbindgen_throw_344f42d3211c4765: function(arg0, arg1) {
+        __wbg___wbindgen_throw_ea4887a5f8f9a9db: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_error_93e15b0debaf64cc: function(arg0, arg1) {
             console.error(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_from_13e323c65fc8f464: function(arg0) {
+        __wbg_from_50138b2ca136f50c: function(arg0) {
             const ret = Array.from(arg0);
             return ret;
         },
-        __wbg_getDate_a1a40c1c5f40fe3b: function(arg0) {
+        __wbg_getDate_795f99292eeb17f7: function(arg0) {
             const ret = arg0.getDate();
             return ret;
         },
-        __wbg_getDay_aa318cce5da74c49: function(arg0) {
+        __wbg_getDay_093e6d9a69f591a6: function(arg0) {
             const ret = arg0.getDay();
             return ret;
         },
-        __wbg_getFullYear_6af8b229792ae254: function(arg0) {
+        __wbg_getFullYear_466c1afffb9c36de: function(arg0) {
             const ret = arg0.getFullYear();
             return ret;
         },
-        __wbg_getHours_9f6561095682ce51: function(arg0) {
+        __wbg_getHours_0235f4d9164c7ccf: function(arg0) {
             const ret = arg0.getHours();
             return ret;
         },
-        __wbg_getMinutes_b0d5cd90bf9b8f22: function(arg0) {
+        __wbg_getMinutes_1a0d1599d12a8527: function(arg0) {
             const ret = arg0.getMinutes();
             return ret;
         },
-        __wbg_getMonth_fffe29d654d5eb69: function(arg0) {
+        __wbg_getMonth_66646d569c4d60f1: function(arg0) {
             const ret = arg0.getMonth();
             return ret;
         },
-        __wbg_getSeconds_40c565b3a6cb05fe: function(arg0) {
+        __wbg_getSeconds_1ba1e4708a2a825f: function(arg0) {
             const ret = arg0.getSeconds();
             return ret;
         },
-        __wbg_get_507a50627bffa49b: function(arg0, arg1) {
+        __wbg_get_197a3fe98f169e38: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
-        __wbg_get_78f252d074a84d0b: function() { return handleError(function (arg0, arg1) {
+        __wbg_get_dddb90ff5d27a080: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
         }, arguments); },
-        __wbg_get_unchecked_6e0ad6d2a41b06f6: function(arg0, arg1) {
+        __wbg_get_unchecked_54a4374c38e08460: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
-        __wbg_length_370319915dc99107: function(arg0) {
+        __wbg_length_c6054974c0a6cdb9: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
-        __wbg_new_0_3da9e97f24fc69be: function() {
+        __wbg_new_0_1b32bedde98fef4b: function() {
             const ret = new Date();
             return ret;
         },
@@ -1274,6 +1650,11 @@ function getArrayJsValueFromWasm0(ptr, len) {
     return result;
 }
 
+function getArrayU8FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
 let cachedDataViewMemory0 = null;
 function getDataViewMemory0() {
     if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
@@ -1284,6 +1665,14 @@ function getDataViewMemory0() {
 
 function getStringFromWasm0(ptr, len) {
     return decodeText(ptr >>> 0, len);
+}
+
+let cachedUint32ArrayMemory0 = null;
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
 }
 
 let cachedUint8ArrayMemory0 = null;
@@ -1305,6 +1694,13 @@ function handleError(f, args) {
 
 function isLikeNone(x) {
     return x === undefined || x === null;
+}
+
+function passArray32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getUint32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passArrayJsValueToWasm0(array, malloc) {
@@ -1395,6 +1791,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;
@@ -1468,7 +1865,7 @@ async function __wbg_init(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        throw new Error('lsdoc-wasm: init() must be called with explicit bytes (see src/render/parse.ts); default fetch path is disabled.');
+        throw new Error('lsdoc-wasm: init() must be called with explicit bytes; default fetch path is disabled.');
     }
     const imports = __wbg_get_imports();
 
@@ -1487,30 +1884,85 @@ export { initSync, __wbg_init as default };
 // bypassing the init()/initSync() `wasm !== undefined` early-return. Used by
 // src/render/parse.ts to recover from a parser trap (poisoned instance). Same-module
 // scope gives it access to wasmModule / __wbg_get_imports / __wbg_finalize_init.
+// Every fresh instance starts a new generation: a class handle (pointer into one instance's
+// memory) belongs to the generation it was made in, and is refused afterwards.
+let __tineGeneration = 0;
 export function __tineReinstantiate() {
   if (wasmModule === undefined) throw new Error('lsdoc-wasm: reinit before init');
   const instance = new WebAssembly.Instance(wasmModule, __wbg_get_imports());
+  __tineGeneration++;
   return __wbg_finalize_init(instance, wasmModule);
 }
 
+let __tineCalls = 0; // calls on the current instance
+let __tineResets = 0; // fresh instances this session (traps and unwound exceptions)
+function __tineReset() {
+  __tineReinstantiate();
+  __tineCalls = 0;
+  __tineResets++;
+}
+// The shape of a trapping call, for its error message: types and lengths only (I-5: no page text).
+function __tineArgShape(args) {
+  return args.map((a) => (typeof a === 'string' ? 'string:' + a.length : a === null ? 'null' : typeof a)).join(', ');
+}
 function __tineGuard(name, raw) { // Tine trap isolation: one guarded export per wasm-bindgen export.
   return function (...args) {
+    __tineCalls++;
     try {
       return raw.apply(this, args);
     } catch (e) {
-      const trapped =
-        (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) ||
-        (e instanceof RangeError && /call stack/i.test(String(e.message)));
-      if (!trapped) throw e;
-      let panic = '';
-      try { panic = __tine_raw_last_panic(); } catch (_) { /* the instance is too far gone to answer */ }
-      __tineReinstantiate();
-      throw new Error('lsdoc-wasm trap in ' + name + ': ' + (panic || e.message), { cause: e });
+      throw __tineFail(name, e, args);
     }
   };
 }
+// The error a call that threw `e` surfaces, after starting a fresh instance when it needs one.
+function __tineFail(name, e, args) {
+      // A Rust `Err` is a string the glue throws after the call returned: the instance is intact.
+      if (typeof e === 'string') return e;
+      const trapped =
+        (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) ||
+        (e instanceof RangeError && /call stack/i.test(String(e.message)));
+      if (!trapped) {
+        // Any other exception may have been thrown from inside the call (an import that threw), which
+        // skips the Rust epilogues: the shadow stack and externref slots it unwound stay leaked, and
+        // enough of them make a later, ordinary call trap. Start fresh; the caller keeps its error.
+        __tineReset();
+        return e;
+      }
+      let panic = '';
+      try { panic = __tine_raw_last_panic(); } catch (_) { /* the instance is too far gone to answer */ }
+      const state = ' [instance: ' + (__tineCalls - 1) + ' calls, ' + __tineResets + ' resets, ' +
+        (wasm.memory.buffer.byteLength >>> 16) + ' pages; args ' + __tineArgShape(args) + ']';
+      __tineReset();
+      return new Error('lsdoc-wasm trap in ' + name + ': ' + (panic || e.message) + state, { cause: e });
+}
+// A class handle's methods: guarded, and refused unless the handle is live (one
+// answer: not freed, and made by the current instance). Freeing a handle that is
+// not live only unregisters it; a second free is a no-op.
+function __tineHandleMethods(Handle, Raw, name) {
+  for (const method of Object.getOwnPropertyNames(Raw.prototype)) {
+    if (method === 'constructor' || method === '__destroy_into_raw') continue;
+    const raw = Object.getOwnPropertyDescriptor(Raw.prototype, method).value;
+    if (typeof raw !== 'function') throw new Error('lsdoc-wasm: ' + name + '.' + method + ' is not a method');
+    const guarded = __tineGuard(name + '.' + method, raw);
+    Handle.prototype[method] = function (...args) {
+      if (this.__wbg_ptr === 0 || this.__tineGeneration !== __tineGeneration) {
+        if (method === 'free') return void this.__destroy_into_raw();
+        const why = this.__wbg_ptr === 0 ? 'a freed handle' : 'a handle from a replaced instance';
+        throw new Error('lsdoc-wasm: ' + name + '.' + method + ' on ' + why + '; open it again');
+      }
+      return guarded.apply(this, args);
+    };
+  }
+  if (Symbol.dispose) Handle.prototype[Symbol.dispose] = Handle.prototype.free;
+}
+export const absent_link_is_journal = __tineGuard("absent_link_is_journal", __tine_raw_absent_link_is_journal);
+export const asset_rel_path = __tineGuard("asset_rel_path", __tine_raw_asset_rel_path);
 export const block_may_have_logbook = __tineGuard("block_may_have_logbook", __tine_raw_block_may_have_logbook);
+export const block_reference_names = __tineGuard("block_reference_names", __tine_raw_block_reference_names);
+export const builtin_macro = __tineGuard("builtin_macro", __tine_raw_builtin_macro);
 export const canonical_group_field = __tineGuard("canonical_group_field", __tine_raw_canonical_group_field);
+export const color_only_styles = __tineGuard("color_only_styles", __tine_raw_color_only_styles);
 export const comment_quote = __tineGuard("comment_quote", __tine_raw_comment_quote);
 export const decode_page_name = __tineGuard("decode_page_name", __tine_raw_decode_page_name);
 export const edit_block_regions_json = __tineGuard("edit_block_regions_json", __tine_raw_edit_block_regions_json);
@@ -1520,13 +1972,21 @@ export const editor_text_json = __tineGuard("editor_text_json", __tine_raw_edito
 export const encode_page_name = __tineGuard("encode_page_name", __tine_raw_encode_page_name);
 export const format_journal_date = __tineGuard("format_journal_date", __tine_raw_format_journal_date);
 export const header_tokens_json = __tineGuard("header_tokens_json", __tine_raw_header_tokens_json);
+export const hidden_from_all_pages = __tineGuard("hidden_from_all_pages", __tine_raw_hidden_from_all_pages);
 export const hide_policy_hides = __tineGuard("hide_policy_hides", __tine_raw_hide_policy_hides);
 export const install_panic_hook = __tineGuard("install_panic_hook", __tine_raw_install_panic_hook);
+export const is_editable_linkable_built_in = __tineGuard("is_editable_linkable_built_in", __tine_raw_is_editable_linkable_built_in);
 export const is_og_built_in_property = __tineGuard("is_og_built_in_property", __tine_raw_is_og_built_in_property);
 export const is_query_macro_name = __tineGuard("is_query_macro_name", __tine_raw_is_query_macro_name);
 export const is_render_hidden_prop = __tineGuard("is_render_hidden_prop", __tine_raw_is_render_hidden_prop);
+export const journal_day_json = __tineGuard("journal_day_json", __tine_raw_journal_day_json);
 export const last_panic = __tineGuard("last_panic", __tine_raw_last_panic);
+export const link_anchor_route = __tineGuard("link_anchor_route", __tine_raw_link_anchor_route);
+export const link_preview_route = __tineGuard("link_preview_route", __tine_raw_link_preview_route);
+export const link_scheme = __tineGuard("link_scheme", __tine_raw_link_scheme);
+export const link_scheme_prefix_bytes = __tineGuard("link_scheme_prefix_bytes", __tine_raw_link_scheme_prefix_bytes);
 export const linkable_property_names = __tineGuard("linkable_property_names", __tine_raw_linkable_property_names);
+export const local_target_json = __tineGuard("local_target_json", __tine_raw_local_target_json);
 export const logbook_apply_marker_transition = __tineGuard("logbook_apply_marker_transition", __tine_raw_logbook_apply_marker_transition);
 export const logbook_clock_in = __tineGuard("logbook_clock_in", __tine_raw_logbook_clock_in);
 export const logbook_clock_out = __tineGuard("logbook_clock_out", __tine_raw_logbook_clock_out);
@@ -1538,15 +1998,20 @@ export const ordered_list_glyph = __tineGuard("ordered_list_glyph", __tine_raw_o
 export const outline_apply_json = __tineGuard("outline_apply_json", __tine_raw_outline_apply_json);
 export const outline_max_depth = __tineGuard("outline_max_depth", __tine_raw_outline_max_depth);
 export const outline_reads_json = __tineGuard("outline_reads_json", __tine_raw_outline_reads_json);
+export const page_alias_spellings = __tineGuard("page_alias_spellings", __tine_raw_page_alias_spellings);
 export const page_file_format = __tineGuard("page_file_format", __tine_raw_page_file_format);
 export const page_header_json = __tineGuard("page_header_json", __tine_raw_page_header_json);
 export const page_identity_key = __tineGuard("page_identity_key", __tine_raw_page_identity_key);
+export const page_opening_groups_json = __tineGuard("page_opening_groups_json", __tine_raw_page_opening_groups_json);
+export const page_parts_with_property = __tineGuard("page_parts_with_property", __tine_raw_page_parts_with_property);
+export const page_preamble_content_json = __tineGuard("page_preamble_content_json", __tine_raw_page_preamble_content_json);
 export const page_regions_json = __tineGuard("page_regions_json", __tine_raw_page_regions_json);
 export const parse_block_bundle_json = __tineGuard("parse_block_bundle_json", __tine_raw_parse_block_bundle_json);
 export const parse_block_json = __tineGuard("parse_block_json", __tine_raw_parse_block_json);
 export const parse_document_json = __tineGuard("parse_document_json", __tine_raw_parse_document_json);
 export const parse_inline_json = __tineGuard("parse_inline_json", __tine_raw_parse_inline_json);
 export const parse_journal_format_json = __tineGuard("parse_journal_format_json", __tine_raw_parse_journal_format_json);
+export const pdf_asset_file = __tineGuard("pdf_asset_file", __tine_raw_pdf_asset_file);
 export const pdf_asset_key = __tineGuard("pdf_asset_key", __tine_raw_pdf_asset_key);
 export const property_line_json = __tineGuard("property_line_json", __tine_raw_property_line_json);
 export const query_edn_json = __tineGuard("query_edn_json", __tine_raw_query_edn_json);

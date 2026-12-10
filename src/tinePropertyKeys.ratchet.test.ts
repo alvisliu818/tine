@@ -23,6 +23,8 @@ const OG_OWNED: Record<string, string> = {
   id: "OG block identity, graph-parser block.cljs (`id::` uuid)",
   collapsed: "OG fold state, handler/editor.cljs set-blocks-collapsed!",
   title: "OG page title, graph-parser property.cljs (page rename rewrites it)",
+  alias: "OG page aliases, graph-parser extract.cljc (:alias properties)",
+  aliases: "OG built-in property, graph-parser property.cljs; accepted alias variant in Tine (D-20261018-M2, K-Q1)",
   public: "OG publishing flag, publishing/html.cljs (`public:: false`)",
   filters: "OG linked-reference filters, page property `filters`",
   template: "OG templates, handler/editor.cljs (`template::` names a template)",
@@ -42,8 +44,8 @@ const OG_OWNED: Record<string, string> = {
 /** Reviewed pass-through sites: `file` -> how many, and why each key is not Tine's choice. */
 const PASS_THROUGH: Record<string, [number, string]> = {
   "crates/lsdoc-wasm/src/lib.rs": [1, "the wasm bridge of the one property writer: the window's key"],
-  "src-tauri/src/owner/write.rs": [1, "`tine prop set BLOCK key value`: the key the CLI user names"],
-  "src/components/Block.tsx": [1, "property autocomplete inserts the key the user picked"],
+  "src-tauri/src/owner/properties.rs": [1, "`tine prop set BLOCK key value`: the key the CLI user names"],
+  "crates/tine-outline/src/page_property_edit.rs": [1, "the shared page-property form/owner writer: the user's key"],
   "src/components/ContextMenu.tsx": [2, "page icon: clears/sets `tine.icon` or OG `icon` (PAGE_ICON_PROPERTIES, D-20261018-IC1)"],
   "src/components/FormulaEditor.tsx": [2, "`tine.formula.<name>` for the user's formula name"],
   "src/components/Macro.tsx": [3, "query view keys from its `tine.*` writes table and displayPropertyPatch"],
@@ -54,10 +56,11 @@ const PASS_THROUGH: Record<string, [number, string]> = {
   "src/document/convert.ts": [1, "queryBlockRaw: keys from appendQueryBlock callers (checked there)"],
   "src/document/edits/identity.ts": [1, "Org identity writer: `id`/`custom-id` from its caller"],
   "src/document/edits/paste.ts": [2, "paste keeps the pasted block's own properties"],
-  "src/document/edits/properties.ts": [5, "the generic writers themselves (setBlockProperty, setPageProperty, toggle)"],
+  "src/document/edits/properties.ts": [6, "the generic writers themselves (setBlockProperty, setCellProperty, setPageProperty, toggle)"],
   "src/document/edits/propertyDeclaration.ts": [1, "property declaration page: the user's key"],
-  // Beta line: the property line rewrite still has its pre-CM6-completion helpers (2 more sites).
-  "src/editor/properties.ts": [7, "the editor's property line rewrite: the user's key"],
+  "src/editor/editorCompletions.ts": [1, "both editors' property autocomplete inserts the key the user picked"],
+  "src/editor/exportProjection.ts": [1, "source export restores only parser-owned comment presentation keys when Remove properties is selected"],
+  "src/renameHelpers.ts": [2, "rename helpers rewrite the OG alias:: or tags:: line the backend's rename offer named, and put back its old value (D-20261115-HELP, D-20261116-TAGH)"],
   "src/render/renderedText.ts": [1, "copy-as-text prints the block's own properties"],
   "src/sheet/conversions.ts": [1, "clears TINE_SHEET_PROPS, all `tine.*`"],
   "src/sheet/fields.ts": [1, "a sheet cell edit writes the column's user property"],
@@ -112,6 +115,7 @@ function tsSites(): { sites: Site[]; consts: Map<string, string> } {
   const consts = new Map<string, string>();
   const patterns: [RegExp, string][] = [
     [/setBlockProperty\(\s*[^,()]+(?:\([^()]*\))?,\s*([^,]+?)\s*,/g, "setBlockProperty"],
+    [/setCellProperty\(\s*[^,()]+(?:\([^()]*\))?,\s*([^,]+?)\s*,/g, "setCellProperty"],
     [/setPageProperty\(\s*[^,()]+(?:\([^()]*\))?,\s*([^,]+?)\s*,/g, "setPageProperty"],
     [/kind:\s*"property",\s*key(?:\s*:\s*([^,}]+))?/g, "property edit"],
     [/appendQueryBlock\([^;]*?\[\[\s*([^,\]]+)\s*,/g, "appendQueryBlock"],
@@ -142,6 +146,7 @@ function rustSites(): { sites: Site[]; consts: Map<string, string> } {
   const consts = new Map<string, string>();
   const patterns: [RegExp, string][] = [
     [/Edit::Property\s*\{\s*key:\s*([^,]+?)(?:\.into\(\)|\.to_string\(\)|\.to_owned\(\))?\s*,/g, "Edit::Property"],
+    [/pub fn set\([^)]*\b(key):\s*&str/g, "page property writer"],
     [/\bproperty_line\(\s*("[^"]*")\s*,/g, "pdf property_line"],
     [new RegExp(String.raw`(?:"|\\n)(${KEY}):: `, "g"), "md literal"],
     [new RegExp(String.raw`(?:"|\\n)(?:#\+|:)(${KEY}): `, "g"), "org literal"],
@@ -209,7 +214,7 @@ describe("Tine writes only tine.* keys or OG-owned keys (D-20261102-PNS)", () =>
       ...rs.map((s) => resolve(s.expr, rsConsts)),
     ]);
     for (const key of ["tine.quote", "tine.quote-prefix", "tine.quote-suffix", "tine.author", "tine.export",
-      "tine.exports", "tine.favorites", "tine.journal-sections", "tine.share", "tine.view", "public", "collapsed", "id", "hl-page"]) {
+      "tine.exports", "tine.comments", "tine.favorites", "tine.journal-sections", "tine.share", "tine.view", "public", "collapsed", "id", "hl-page"]) {
       expect(keys, key).toContain(key);
     }
     for (const old of ["quote", "author", "export", "tine/exports", "tine/favorites", "tine/journal-sections"]) {

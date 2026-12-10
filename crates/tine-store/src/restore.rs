@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ASSET_RECOVERY: &str = ".tine-restore-recovery";
+use crate::asset_watch::{in_restore_recovery, ASSET_RECOVERY};
 static RECOVERY_SEQ: AtomicU64 = AtomicU64::new(0);
 static COPY_SEQ: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "test-faults")]
@@ -207,7 +207,7 @@ impl Store {
                 }),
                 Area::Assets => {
                     crate::file_kind::is_asset_sidecar_path(Path::new(&file.rel))
-                        && !file.rel.split('/').any(|part| part == ASSET_RECOVERY)
+                        && !in_restore_recovery(Path::new(&file.rel))
                 }
                 Area::Meta => file.rel == "config.edn",
                 Area::Trash => false,
@@ -300,7 +300,7 @@ impl Store {
         }
         let recovery_id = format!(
             "{}-pre-restore-extras-{}-{}",
-            tine_core::date::utc_backup_stamp(),
+            tine_core::clock::utc_backup_stamp(),
             std::process::id(),
             RECOVERY_SEQ.fetch_add(1, Ordering::Relaxed)
         );
@@ -493,11 +493,7 @@ mod config_directory_tests {
 
     #[test]
     fn restore_refuses_directory_switch_and_accepts_current_layout() {
-        let root = std::env::temp_dir().join(format!(
-            "tine-restore-layout-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = crate::test_support::fresh_dir("tine-restore-layout-");
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         fs::create_dir_all(root.join("assets")).unwrap();
@@ -542,11 +538,7 @@ mod config_directory_tests {
 
     #[test]
     fn restore_refuses_unloadable_config_before_retiring_pages() {
-        let root = std::env::temp_dir().join(format!(
-            "tine-restore-invalid-config-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let root = crate::test_support::fresh_dir("tine-restore-invalid-config-");
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("assets")).unwrap();
         fs::write(root.join("pages/A.md"), b"- keep me\n").unwrap();
@@ -618,8 +610,7 @@ mod destination_tests {
     }
 
     fn graph(tag: &str) -> (PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("tine-restore-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = crate::test_support::fresh_dir(&format!("tine-restore-{tag}-"));
         let root = base.join("graph");
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::write(root.join("pages/A.md"), "- keep me\n").unwrap();
@@ -737,8 +728,7 @@ mod destination_tests {
     /// volumes fold it. A directory with nothing to probe counts as folding.
     #[test]
     fn the_probe_measures_a_directory_without_writing() {
-        let dir = std::env::temp_dir().join(format!("tine-restore-probe-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-restore-probe-");
         fs::create_dir_all(&dir).unwrap();
         assert!(folds_case(&dir), "nothing to probe: the refusing side");
         fs::create_dir(dir.join("pages")).unwrap();
@@ -1067,7 +1057,7 @@ fn move_if_present(recovery: &Recovery, live: &Path, recover: &Path) -> io::Resu
                 .open_with(recovery_name, &options)?
                 .into_std();
             io::copy(&mut source, &mut copy)?;
-            copy.sync_all()?;
+            crate::atomic_file::sync_file_handle(&copy)?;
             crate::directory_durability::sync_directory_entry(&recovery_parent_path)?;
             Err(io::Error::new(rename_error.kind(), format!(
                 "live file copied to recovery but could not be atomically detached: {rename_error}")))
@@ -1087,10 +1077,19 @@ fn copy_new(recovery: &Recovery, live: &Path, bytes: &[u8]) -> io::Result<()> {
         live.parent().unwrap_or(Path::new("")),
         Some(&recovery.root_path),
     )?;
-    let temp = format!(
-        ".tine-restore-{}-{}.tmp",
-        std::process::id(),
-        COPY_SEQ.fetch_add(1, Ordering::Relaxed)
+    // Its own copy of the recipe, on the capability handles (`real_parent`
+    // rejected every symlinked or non-directory component; the create, the
+    // rename and the cleanup are all relative to `parent`, never a path
+    // reopened from the root). The shared `PreparedWrite` is path-based, so
+    // folding this in would reopen by path. The fsync and the directory sync
+    // are the shared, counted ones.
+    let temp = crate::atomic_file::fixed_temp_name(
+        crate::atomic_file::FixedTempKind::Restore,
+        &format!(
+            "{}-{}",
+            std::process::id(),
+            COPY_SEQ.fetch_add(1, Ordering::Relaxed)
+        ),
     );
     let result = (|| {
         let mut options = OpenOptions::new();
@@ -1104,7 +1103,7 @@ fn copy_new(recovery: &Recovery, live: &Path, bytes: &[u8]) -> io::Result<()> {
         );
         let mut output = parent.open_with(&temp, &options)?.into_std();
         io::Write::write_all(&mut output, bytes)?;
-        output.sync_all()?;
+        crate::atomic_file::sync_file_handle(&output)?;
         drop(output);
         publish_temp(
             &parent,
@@ -1115,7 +1114,7 @@ fn copy_new(recovery: &Recovery, live: &Path, bytes: &[u8]) -> io::Result<()> {
         )?;
         #[cfg(feature = "test-faults")]
         restore_abort_boundary();
-        crate::directory_durability::sync_directory_entry(
+        crate::atomic_file::sync_target_directory(
             &recovery
                 .root_path
                 .join(live.parent().unwrap_or(Path::new(""))),
@@ -1184,7 +1183,7 @@ fn retire_extras(
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if area == Area::Assets {
-                    if name == ASSET_RECOVERY {
+                    if in_restore_recovery(&child) {
                         continue;
                     }
                 } else if name.to_str().is_none_or(|s| s.starts_with('.'))

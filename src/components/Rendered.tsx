@@ -3,7 +3,10 @@ import { Show, Switch, Match, useContext, type JSX } from "solid-js";
 import { pageByName, blockPageReadOnly, blockExternalId, type OutlineScope, type Node as ReadonlyNode } from "../document";
 import { visibleBody } from "../render/block";
 import { renderedProperties, type Facets } from "../render/facets";
+import { blockDirAttr } from "../render/textDirection";
 import { AstBody } from "../render/body";
+import { codeSourceCaret } from "../editor/codeFence";
+import { startEditing } from "../editorController";
 import { DeferredStandaloneMacro } from "./DeferredStandaloneMacro";
 import { QueryMacro, EmbedMacro } from "./Macro";
 import { timetrackingEnabled, openDatePicker } from "../ui";
@@ -15,13 +18,13 @@ import { markerLabelClickable } from "../editor/repeat";
 import { logbookInfo, type LogbookInfo } from "../logbook";
 import { annotationInfo } from "../editor/annotation";
 import { AnnotationBody } from "./AnnotationBody";
-import { forbidsEditEntry } from "../editor/editTargets";
+import { forbidsEditEntry, pressBelongsToQueryResults } from "../editor/editTargets";
 import { blockBackgroundColor } from "../blockColors";
 import { queryMacroExtent, type MacroExtent } from "../editor/queryMacro";
 import { isQuarantined, parseBlock, parserReady, soleBlockMacro } from "../render/parse";
 import { isQueryMacroName } from "../editor/queryMacro";
 import { beginEditGesture, renderedClickOffset } from "./blockGestures";
-import { HIDE_ALL, splitProps } from "../editor/properties";
+import { HIDE_ALL, splitProps, BUILTIN_HIDE, rawOffsetToVisibleOffset } from "../editor/properties";
 import { CalGlyph, ClockBadge, toggleBlockMarkerLabel, toggleBlockCheckbox } from "./blockParts";
 import { OccurrenceHostContext } from "../refOccurrence";
 import type { Span } from "../render/ast";
@@ -126,6 +129,8 @@ function RenderedContent(props: {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (readOnly()) return; // read-only org page — never enter the editor
     if (forbidsEditEntry(e)) return;
+    // GH #1000: a press in a query's results opens nothing and stays here, without the default (no text range forms)
+    if (pressBelongsToQueryResults(e)) { e.preventDefault(); e.stopPropagation(); return; }
     e.stopPropagation(); // keep the row wrapper from arming a second gesture
     beginEditGesture(
       e,
@@ -142,7 +147,12 @@ function RenderedContent(props: {
   };
 
   const body = () => (
-    <Show when={annotation()} fallback={<AstBody raw={node().raw} blockId={props.id} format={fmt()} headingLevel={headingLevel()} />}>
+    <Show when={annotation()} fallback={<AstBody raw={node().raw} blockId={props.id} format={fmt()} headingLevel={headingLevel()} codeEditAction={() => readOnly() || props.inertBody ? undefined : byte => {
+      if (readOnly()) return;
+      const raw = node().raw;
+      const caret = codeSourceCaret(raw, fmt(), byte);
+      if (caret !== null) startEditing(props.id, rawOffsetToVisibleOffset(raw, caret, BUILTIN_HIDE, fmt()), props.owner ?? null);
+    }} />}>
       <AnnotationBody
         highlightId={blockExternalId(props.id) ?? props.id}
         color={annotation()!.color}
@@ -176,6 +186,7 @@ function RenderedContent(props: {
     <div
       ref={contentRef}
       class="block-content"
+      dir={blockDirAttr(node().raw, fmt())}
       // GH #375: the rendered-selection toolbar formats text selected here
       // (RenderedSelectionToolbar; the name is RENDERED_BLOCK_ATTR). An
       // annotation swatch edits through HIDE_ALL, which the BUILTIN_HIDE span

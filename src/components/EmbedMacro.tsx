@@ -1,7 +1,7 @@
 // Block and page embeds ({{embed ((uuid))}} / {{embed [[page]]}}), split out of Macro.tsx (size ratchet).
 import { For, Show, createSignal, useContext, type JSX } from "solid-js";
 import { backend } from "../backend";
-import { pageIdentityKey } from "../ui";
+import { pageIdentityKey } from "../pageIdentity";
 import { blocksContainEdit, createMembershipResource } from "../resultMembership";
 import { graphOwner, readOwned } from "../owned";
 import { blockHasPageEmbed, blockRef, formatForBlock, pageByName, resolveBlockRef, resolveGuidePageDto, node as docNode } from "../document";
@@ -9,8 +9,10 @@ import { blockDtoExternalId } from "../blockIdentity";
 import { nearestAncestors } from "../render/blockTrail";
 import { visibleBody } from "../render/block";
 import { CollapseSurfaceContext } from "./Block";
+import { bindOutlineSelection, createOutlineOwner } from "../outlineSelectionTarget";
 import { hostFolded } from "./macroFold";
 import { resolveBlockBatched } from "../resolveBatch";
+import { embedBlockTarget, embedMacroArg, embedPageTarget } from "../embedTarget";
 import { changed, pageChangeKey } from "../changeKeys";
 import { LiveRefGroup } from "./LiveRefGroup";
 import { PageEmbedHeader } from "./PageEmbedHeader";
@@ -39,9 +41,9 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
   const owner = useOccurrenceOwner(() => props.blockId);
   if (linkDepth > MAX_DEPTH_OF_LINKS) return <LinkDepthWarning />;
 
-  const target = () => props.body.replace(/^embed\s*/i, "").trim();
-  const pageTarget = () => /^\[\[([^\]]+)\]\]$/.exec(target())?.[1];
-  const blockTarget = () => /^\(\(([^)]+)\)\)$/.exec(target())?.[1];
+  const target = () => embedMacroArg(props.body);
+  const pageTarget = () => embedPageTarget(target()) ?? undefined;
+  const blockTarget = () => embedBlockTarget(target()) ?? undefined;
   const selfPageEmbed = () => {
     const sourcePage = props.blockId ? docNode(props.blockId)?.page : undefined;
     const targetPage = pageTarget();
@@ -69,7 +71,7 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
       const g = await resolveBlockBatched(uuid);
       // embedId = the embedded block's own id, so its ref-count badge is hidden
       // inside the embed (OG hide-block-refs-count?); its children keep theirs.
-      return g ? { page: g.page, kind: g.kind, path: g.path, blocks: g.blocks, embedId: g.blocks[0]?.id } : null;
+      return g ? { page: g.page, kind: g.kind, path: g.path, format: g.format, blocks: g.blocks, embedId: g.blocks[0]?.id } : null;
     }
     const pageName = pageTarget();
     if (pageName) {
@@ -79,7 +81,7 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
       if (result.kind === "stale") return null;
       const p = result.value ?? resolveGuidePageDto(pageName);
       setAnsweredPage(p?.name);
-      return p ? { page: p.name, kind: "page" as PageKind, path: result.value?.id, blocks: p.blocks, embedId: undefined } : null;
+      return p ? { page: p.name, kind: "page" as PageKind, path: result.value?.id, format: p.format, blocks: p.blocks, embedId: undefined } : null;
     }
     return null;
   }, (value, id) => !!value && blocksContainEdit(value.blocks, id), () => true, false,
@@ -107,8 +109,10 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
     const id = e && dto ? resolveBlockRef({ uuid: blockDtoExternalId(dto), page: e.page, pageKind: e.kind, ...(e.path ? { path: e.path } : {}) }) : null;
     return id && docNode(id) ? nearestAncestors(id) : null;
   };
+  const outlineOwner = createOutlineOwner();
   return (
-    <div class="embed-block" data-foreign-source="embed" classList={{ "embed-page": !!pageTarget() }}>
+    <div class="embed-block" ref={el => bindOutlineSelection(el, outlineOwner)} data-foreign-source="embed" classList={{ "embed-page": !!pageTarget() }}
+      data-find-host={props.blockId} data-find-answered={!!embedded() && !foldedPageBody() && !selfPageEmbed()}>
       <Show when={!insidePeek && (editable() || source())}>
         {/* mousedown: not the host's edit gesture, and keep a touch editor's focus.
             click: an embed rendered inside a block reference must not also run
@@ -118,16 +122,31 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
           onClick={(e) => e.stopPropagation()}>
           {/* keyed: each shown host text gets fresh buttons bound to it. */}
           <Show when={editable()} keyed>
-            {(o) => <button type="button" class="embed-action-edit" title={t("ref-occurrence-edit-title")}
-              onClick={() => editOccurrence(o, owner())}>{t("ref-occurrence-edit")}</button>}
+            {(o) => <button type="button" class="embed-action-edit" title={t("ref-occurrence-edit")} aria-label={t("ref-occurrence-edit")}
+              onClick={() => editOccurrence(o, owner())}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M9 15l6-6M10 6l1-1a4 4 0 015.7 5.7l-1 1M14 18l-1 1a4 4 0 01-5.7-5.7l1-1" />
+              </svg>
+              <span class="embed-action-label">{t("ref-occurrence-edit")}</span>
+            </button>}
           </Show>
           <Show when={source()}>
-            <button type="button" class="embed-action-source"
-              onClick={(e) => openRefTarget(source()!, internalLinkDest(e), pane?.paneId ?? focusedPaneId())}>{t("preview-open-source")}</button>
+            <button type="button" class="embed-action-source" title={t("preview-open-source")} aria-label={t("preview-open-source")}
+              onClick={(e) => openRefTarget(source()!, internalLinkDest(e), pane?.paneId ?? focusedPaneId())}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 3h7v7M21 3l-9 9M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
+              </svg>
+              <span class="embed-action-label">{t("preview-open-source")}</span>
+            </button>
           </Show>
           <Show when={editable()} keyed>
             {(o) => <button type="button" class="embed-action-remove" title={t("ref-occurrence-remove-embed-title")}
-              onClick={() => removeOccurrence(o)}>{t("ref-occurrence-remove")}</button>}
+              onClick={() => removeOccurrence(o)}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              </svg>
+              {t("ref-occurrence-remove")}
+            </button>}
           </Show>
         </div>
       </Show>
@@ -168,10 +187,11 @@ export function EmbedMacro(props: { body: string; blockId?: string; span?: Span 
           </Show>
           <Show when={!insidePeek} fallback={
             <LinkDepthContext.Provider value={linkDepth + 1}>
-              <RefBlocks page={embedded()!.page} pageKind={embedded()!.kind} path={embedded()!.path} blocks={embedded()!.blocks} readOnly pageBody localFolds />
+              <RefBlocks page={embedded()!.page} pageKind={embedded()!.kind} path={embedded()!.path}
+                sourceFormat={embedded()!.format} blocks={embedded()!.blocks} readOnly pageBody localFolds />
             </LinkDepthContext.Provider>
           }>
-            <LiveRefGroup page={embedded()!.page} kind={embedded()!.kind} path={embedded()!.path} blocks={embedded()!.blocks} embedId={embedded()!.embedId} wholePage={!!pageTarget()} hostBlockId={props.blockId} surface="embed" />
+            <LiveRefGroup selectionOwner={outlineOwner} page={embedded()!.page} kind={embedded()!.kind} path={embedded()!.path} format={embedded()!.format} blocks={embedded()!.blocks} embedId={embedded()!.embedId} wholePage={!!pageTarget()} hostBlockId={props.blockId} surface="embed" />
           </Show>
         </Show>
       </Show>

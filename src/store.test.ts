@@ -5,7 +5,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { initParser } from "./render/parse";
 import { clearSeededFacets } from "./render/facets";
-import { resetStore, loadFeed, restoreTodayJournalInFeed, markDirty, flushPage, flushAll, captureToPage, appendQueryBlock, reloadHlsIfLoaded, isDirty, deletePage, splitBlock, insertOutlineAfter, replaceEmptyBlockWithOutline, indentBlock, outdentBlock, mergeWithPrev, mergeWithNext, deleteBlock, ensureEmptyBlock, toggleCollapse, collapsibleDescendantIds, setCollapsedDescendants, visibleOrder, setRaw, undo, redo, selectBlock, selectedIds, moveSelection, deleteSelection, cycleSelectionTasks, moveSelectionItems, moveBlockFeed, moveBlock, indentSelection, pageByName, carryUnfinished, ensurePageLoaded, loadGuidePages, exportNodesFor, prevVisible, nextVisible, orderedListMarker, blockProperty, setBlockProperty, setSchedule, blockSubtreeMarkdown, selectionMarkdown, toggleListItemAtIndex, withUndoUnit, readSchedule, readPageProperty, setPageProperty, beginPageHeaderEdit, finishPageHeaderEdit, ensureBlockId, blockRef, blockPositionRef, settleBlockRef, persistBlockRefTarget, resolveBlockRef } from "./document";
+import { resetStore, loadFeed, restoreTodayJournalInFeed, markDirty, flushPage, flushAll, captureToPage, appendQueryBlock, isDirty, deletePage, splitBlock, insertOutlineAfter, indentBlock, outdentBlock, mergeWithPrev, mergeWithNext, deleteBlock, ensureEmptyBlock, toggleCollapse, collapsibleDescendantIds, setCollapsedDescendants, visibleOrder, setRaw, undo, redo, selectBlock, selectedIds, moveSelection, deleteSelection, cycleSelectionTasks, moveSelectionItems, moveBlockFeed, moveBlock, indentSelection, pageByName, carryUnfinished, ensurePageLoaded, loadGuidePages, exportNodesFor, prevVisible, nextVisible, orderedListMarker, blockProperty, setBlockProperty, setSchedule, blockSubtreeMarkdown, selectionMarkdown, toggleListItemAtIndex, withUndoUnit, readSchedule, readPageProperty, setPageProperty, beginPageHeaderEdit, finishPageHeaderEdit, ensureBlockId, blockRef, blockPositionRef, settleBlockRef, persistBlockRefTarget, resolveBlockRef } from "./document";
+import { publishOwnPage } from "./document/ownPublication.test.support";
+import { pasteOutlineInto } from "./tests/pasteOutline";
 import { reloadPage, forgetPage } from "./document/workingSet";
 import { setBlockMoving, isBlockMoving } from "./document/edits/moves";
 import { loadSingle, reloadDisposition, installPageContent } from "./document/workingSet";
@@ -15,7 +17,7 @@ import { doc, setDoc } from "./document/model";
 import { editingId, startEditing, takeCaretFor } from "./editorController";
 import { exportOutline, DEFAULT_EXPORT_OPTIONS } from "./editor/exportText";
 import { splitProps, joinProps, BUILTIN_HIDE, HIDE_ALL } from "./editor/properties";
-import { setCopyIncludeSubtree, setCopyStripCollapsed } from "./copySettings";
+import { setCopyStripCollapsed } from "./copySettings";
 import { backend } from "./backend";
 import { isConflicted, installAliasDraftRouteHandler, unsavedDrafts } from "./document";
 import { baseRevFor, resolveConflict, unpublishedPages } from "./document/host/wiring";
@@ -24,7 +26,7 @@ import { bindTestHost, submittedPages } from "./document/host/wiring.test.suppor
 import { installDiskHost } from "./diskHost.test.support";
 import { favorites, recentPages, setFavorites, setRecentPages, rightSidebar, setRightSidebar, seedFavorites, renamePageInNavigation, setWorkflow } from "./ui";
 import { pageInventoryRev, setGraphMeta } from "./graphSession";
-import { dataRev } from "./dataRevision";
+import { fullChangeKeyFlushCount } from "./changeKeys";
 import { toasts, setToasts } from "./toasts";
 import { journalTitle } from "./journal";
 import type { BlockDto, PageDto, PageRead } from "./types";
@@ -193,13 +195,15 @@ describe("properties-only first block", () => {
     });
     const id = beginPageHeaderEdit("Test");
     expect(id).not.toBeNull();
+    // OG reads only the first property node: the property after the blank line is opening text,
+    // so it stays in the pre-block, and the fold restores the file's bytes.
     expect(doc.byId[id!]).toMatchObject({
-      raw: "alias:: book\n\nklíč:: hodnota",
+      raw: "alias:: book",
       originatedFromPageHeader: true,
       children: [],
     });
     expect(doc.pages[0].roots).toEqual([id, body.id]);
-    expect(doc.pages[0].preBlock).toBe("\n\nIntro");
+    expect(doc.pages[0].preBlock).toBe("\n\nklíč:: hodnota\n\nIntro");
     expect(isDirty("Test")).toBe(false);
     expect(pageToDto("Test")).toMatchObject({
       pre_block: "alias:: book\n\nklíč:: hodnota\n\nIntro",
@@ -259,7 +263,7 @@ describe("properties-only first block", () => {
     installPageContent("Test", structuredClone(dto));
     expect(editingId()).toBe(id);
     expect(doc.pages[0].roots[0]).toBe(id);
-    expect(doc.byId[id].raw).toBe("alias:: book\n\nklíč:: hodnota");
+    expect(doc.byId[id].raw).toBe("alias:: book"); // OG: the first property node only
   });
 
   it("does not synthesize page-header editors for Org, Guide, read-only, prose or fenced preambles", () => {
@@ -294,7 +298,9 @@ describe("properties-only first block", () => {
   });
 });
 
-beforeAll(() => initParser());
+// Open the browser core before any test: its first answer waits for the core to
+// load (ADR 0081), and an answer a test leaves pending must not land in a later one.
+beforeAll(async () => { await initParser(); await backend().resolvePage("Tine", "page"); });
 
 beforeEach(() => {
   counter = 0;
@@ -308,7 +314,6 @@ beforeEach(() => {
   setFavorites([]);
   setRecentPages([]);
   setRightSidebar([]);
-  setCopyIncludeSubtree(false); // copy prefs default OFF; reset so tests don't leak
   setCopyStripCollapsed(false);
 });
 
@@ -381,7 +386,7 @@ describe("ordered list (logseq.order-list-type)", () => {
     const [target, untouched] = dto.blocks.map((block) => block.id);
     const untouchedBefore = doc.byId[untouched].raw;
 
-    const last = replaceEmptyBlockWithOutline(target, [
+    const last = pasteOutlineInto(target, [
       { raw: "first", children: [] },
       { raw: "second", children: [] },
     ])!;
@@ -818,8 +823,7 @@ describe("clipboard copy strips id:: (OG parity)", () => {
     expect(copied).not.toContain("id:: 5462a76e"); // the real property is gone
   });
 
-  it("selectionMarkdown: default copies ONLY the selected block (not unselected children)", () => {
-    setCopyIncludeSubtree(false); // Tine default
+  it("selectionMarkdown: copying a parent includes its children and strips every id (GH #941)", () => {
     const parent = blk("parent\nid:: 11111111-1111-1111-1111-111111111111", [
       blk("child\nid:: 22222222-2222-2222-2222-222222222222"),
     ]);
@@ -828,18 +832,16 @@ describe("clipboard copy strips id:: (OG parity)", () => {
     const md = selectionMarkdown();
     expect(md).not.toContain("id::");
     expect(md).toContain("- parent");
-    expect(md).not.toContain("child"); // child wasn't selected → excluded
+    expect(md).toContain("\t- child");
   });
 
-  it("selectionMarkdown: include-subtree mode (OG) copies the whole sub-tree", () => {
-    setCopyIncludeSubtree(true); // = Logseq behavior
+  it("selectionMarkdown: a selected parent copies the whole subtree", () => {
     const parent = blk("parent", [blk("child")]);
     load([parent]);
     selectBlock(parent.id);
     const md = selectionMarkdown();
     expect(md).toContain("- parent");
     expect(md).toContain("\t- child");
-    setCopyIncludeSubtree(false); // restore default for other tests
   });
 
   it("collapsed:: kept by default (OG), stripped when the option is on", () => {
@@ -1052,6 +1054,14 @@ describe("reloadDisposition (watcher reload guard)", () => {
 });
 
 describe("page-scoped structural undo", () => {
+  // The fake page host resolves a path-less Open through `resolvePage`. These
+  // undo/redo checks are sensitive to how many microtasks that answer takes
+  // (2 or 4 extra hops make flushAll report true over a failed write; see the
+  // 5b receipt), so it answers at once, as the pre-core mock did.
+  beforeEach(() => {
+    vi.spyOn(backend(), "resolvePage").mockImplementation(async (name, kind) =>
+      ({ kind: "absent", id: `${kind === "journal" ? "journals" : "pages"}/${name}.md` }));
+  });
   const journal = (name: string, blocks: BlockDto[]): PageDto => ({
     name, kind: "journal", title: name, pre_block: null, blocks,
   });
@@ -1971,7 +1981,7 @@ describe("save engine (persistence)", () => {
 
   it("does not delete a same-name page in a new graph after draining the old save (I-20)", async () => {
     const release = holdNextSubmit();
-    const remove = vi.spyOn(backend(), "pageDelete");
+    const remove = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
     load([blk("old graph")]);
     markDirty("Test", "save-block");
     const first = flushPage("Test");
@@ -2047,9 +2057,9 @@ describe("save engine (persistence)", () => {
 
   it("drops an hls reload that resolves after a graph switch (I-20)", async () => {
     let finish!: (dto: PageRead | null) => void;
-    const read = vi.spyOn(backend(), "getPage").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const read = vi.spyOn(backend(), "getPageByPath").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     loadSingle({ name: "hls__paper", kind: "page", title: "hls__paper", id: "pages/hls__paper.md", pre_block: null, blocks: [blk("old notes")] });
-    const reload = reloadHlsIfLoaded("hls__paper");
+    const reload = publishOwnPage("hls__paper");
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     resetStore();
     loadSingle({ name: "hls__paper", kind: "page", title: "hls__paper", id: "pages/hls__paper.md", pre_block: null, blocks: [blk("new graph notes")] });
@@ -2061,9 +2071,9 @@ describe("save engine (persistence)", () => {
 
   it("keeps a highlight note edit typed during its disk fetch", async () => {
     let finish!: (dto: PageRead | null) => void;
-    const read = vi.spyOn(backend(), "getPage").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const read = vi.spyOn(backend(), "getPageByPath").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     loadSingle({ name: "hls__paper", kind: "page", title: "hls__paper", id: "pages/hls__paper.md", pre_block: null, blocks: [blk("old notes")] });
-    const reload = reloadHlsIfLoaded("hls__paper");
+    const reload = publishOwnPage("hls__paper");
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     const id = pageByName("hls__paper")!.roots[0];
     setRaw(id, "typed during fetch", { timetracking: false });
@@ -2498,7 +2508,10 @@ describe("save engine (persistence)", () => {
     expect(rightSidebar()).toEqual([{ kind: "page", name: "Pinned", pageKind: "page" }]);
   });
 
-  it("a successful rename re-keys favorites and collapses old/new recent duplicates", () => {
+  // Favorites are not re-keyed here (CM step 2 batch 4, I-12): the backend's
+  // config step answers them (model r6 O8; home_rename.rs
+  // `a_favorite_renamed_onto_another_favorite_keeps_both_entries`, cm_settings.rs).
+  it("a successful rename leaves favorites to the backend and collapses old/new recent duplicates", () => {
     setFavorites([
       { name: "Old", kind: "page" },
       { name: "New", kind: "page" },
@@ -2517,6 +2530,7 @@ describe("save engine (persistence)", () => {
     renamePageInNavigation("Old", "New");
 
     expect(favorites()).toEqual([
+      { name: "Old", kind: "page" },
       { name: "New", kind: "page" },
       { name: "Pinned", kind: "page" },
     ]);
@@ -2626,13 +2640,16 @@ describe("save engine (persistence)", () => {
     expect(pageByName("Test")).toBeUndefined();
   });
 
-  it("bumps dataRev on delete so live queries drop the deleted page's rows", async () => {
+  it("leaves live readers to the delete's precise publication summary, with no full refresh", async () => {
     load([blk("x")]);
-    const before = dataRev();
-    // Necessity: without the bumpDataRev() in deletePage, open {{query}} panels keep
-    // their stale cached result and the deleted page's rows linger.
+    const [full, inventory] = [fullChangeKeyFlushCount(), pageInventoryRev()];
+    // D-20261102-PERF row 3: the delete's publication names the mounted
+    // queries that showed the page (the store's change summary, proven by
+    // `page_lifecycle_summary.rs`); a forced full refresh would rerun every
+    // other reader too. The name inventory still moves at once.
     expect(await deletePage("Test", "page")).toBe(true);
-    expect(dataRev()).toBeGreaterThan(before);
+    expect(fullChangeKeyFlushCount()).toBe(full);
+    expect(pageInventoryRev()).toBeGreaterThan(inventory);
   });
 });
 

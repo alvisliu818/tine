@@ -52,9 +52,10 @@ fn load_plugin_registry_cache_at(path: &Path) -> PluginRegistryCacheLoad {
             return unsafe_cache(format!("registry cache settings are unreadable: {error}"))
         }
     };
-    let root: serde_json::Value = match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(value) if value.is_object() => value,
-        Ok(_) => return unsafe_cache("registry cache settings root is not an object"),
+    let root = match crate::settings::decode_settings(&text) {
+        Ok(Some(value)) if value.is_object() => value,
+        Ok(Some(_)) => return unsafe_cache("registry cache settings root is not an object"),
+        Ok(None) => return unsafe_cache("registry cache settings are blank"),
         Err(error) => {
             return unsafe_cache(format!("registry cache settings are malformed: {error}"))
         }
@@ -198,7 +199,10 @@ pub(crate) enum PackagePublishOutcome {
 
 /// Serializes this process's package-store mutations (publish, retire,
 /// recovery) so concurrent Tauri commands cannot interleave inside one store.
-/// Other processes are handled by the no-replace moves themselves.
+/// It does not reach other processes: the no-replace moves keep a published
+/// version safe, but a second process's first-use recovery can remove this
+/// one's staging and fail its install (retried by the user). Single-instance
+/// per identifier makes two writers on one store rare (audit L7s5-04).
 fn lock_plugin_store() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -299,8 +303,9 @@ static RECOVERED_PLUGIN_STORES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mute
 /// Reclaim residue once per process per store root, at first use (master
 /// 3f9dcdbdb). Recovering on every command would let one honest instance's
 /// plugin listing delete another live instance's in-flight `.install-*`
-/// staging (in-scope: honest concurrent instances). A previous process's
-/// crash residue is still reclaimed at the next first use.
+/// staging; once per process narrows that window for honest concurrent
+/// instances, it does not close it (see `lock_plugin_store`). A previous
+/// process's crash residue is still reclaimed at the next first use.
 fn recover_plugin_store_once(root: &Path) -> Result<(), String> {
     let mut recovered = RECOVERED_PLUGIN_STORES
         .lock()
@@ -654,15 +659,15 @@ fn plugin_states_at(path: &Path) -> Result<std::collections::HashMap<String, Plu
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(error) => return Err(format!("device settings could not be read: {error}")),
     };
-    if text.trim().is_empty() {
-        return Ok(Default::default());
-    }
-    let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+    let Some(json) = crate::settings::decode_settings(&text).map_err(|error| {
         format!(
             "device settings file {} is not valid JSON ({error}); plugin states are unavailable until it is repaired or removed",
             path.display()
         )
-    })?;
+    })?
+    else {
+        return Ok(Default::default());
+    };
     Ok(json
         .get("plugin_states")
         .and_then(serde_json::Value::as_object)

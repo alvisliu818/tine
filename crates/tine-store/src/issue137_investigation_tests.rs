@@ -2,13 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tine_core::model::ReferenceKind;
 use tine_core::{PageKind, RefGroup};
 use tine_graph_features::pages;
-use tine_store::{PageId, Resolved, SaveBase, SaveOutcome, Store};
-
-static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+use tine_store::{PageId, Resolved, SaveBase, Store};
 
 struct Fixture {
     root: PathBuf,
@@ -16,12 +13,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(label: &str) -> Self {
-        let ordinal = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "tine-issue137-{label}-{}-{ordinal}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let root = crate::test_support::fresh_dir(&format!("tine-issue137-{label}-"));
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         fs::create_dir_all(root.join("logseq/bak")).unwrap();
@@ -40,13 +32,13 @@ impl Fixture {
 
     fn graph(&self) -> FixtureGraph {
         FixtureGraph {
-            store: Store::open(&self.root, Default::default()).unwrap().0,
+            store: std::sync::Arc::new(Store::open(&self.root, Default::default()).unwrap().0),
         }
     }
 }
 
 struct FixtureGraph {
-    store: Store,
+    store: std::sync::Arc<Store>,
 }
 
 impl FixtureGraph {
@@ -90,7 +82,7 @@ impl FixtureGraph {
         self.store
             .whole_graph()
             .unwrap()
-            .blocks(&[uuid.to_owned()])
+            .blocks(&[uuid.to_owned()], true)
             .unwrap()
             .into_iter()
             .next()
@@ -353,19 +345,20 @@ fn issue232_runtime_ids_never_serialize_as_synthetic_id_properties() {
     let original = "- first\n\t- child\n- second\n";
     fixture.page("Roundtrip", original);
     let graph = fixture.graph();
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&graph.store);
     let entry = graph.find_entry("Roundtrip", PageKind::Page).unwrap();
     let read = graph.store.page(&entry).unwrap();
     let dto = read.doc;
     assert!(dto.blocks.iter().all(|block| !block.id.is_empty()));
 
     assert!(matches!(
-        graph.store.save(
+        host_writer.save(
             tine_store::EditKind::ReplacePage,
             &entry,
             SaveBase::Existing(read.rev),
             &dto
         ),
-        SaveOutcome::Unchanged(_) | SaveOutcome::Saved(_)
+        Ok(_)
     ));
     let persisted = fs::read_to_string(fixture.root.join("pages/Roundtrip.md")).unwrap();
     assert_eq!(persisted, original);
@@ -484,7 +477,7 @@ fn issue137_distinct_blocks_and_nested_directories_remain_distinct_rows() {
 }
 
 #[test]
-fn issue137_core_preserves_same_basename_source_groups_before_ui() {
+fn issue137_core_masks_inactive_same_basename_sources_before_ui() {
     let fixture = Fixture::new("same-basename-groups");
     fixture.page("Target", "- target\n");
     fixture.nested_page("a", "Duplicate", "- [[Target]] from A\n");
@@ -492,14 +485,14 @@ fn issue137_core_preserves_same_basename_source_groups_before_ui() {
     let graph = fixture.graph();
     let groups = graph.backlinks("Target");
     assert_eq!(groups.len(), 1);
-    assert_eq!(row_count(groups.as_ref()), 2);
+    assert_eq!(row_count(groups.as_ref()), 1);
     assert!(groups.iter().all(|group| group.page == "Duplicate"));
     let raws = groups
         .iter()
         .flat_map(|group| group.blocks.iter().map(|block| block.raw.as_str()))
         .collect::<Vec<_>>();
     assert!(raws.iter().any(|raw| raw.contains("from A")));
-    assert!(raws.iter().any(|raw| raw.contains("from B")));
+    assert!(!raws.iter().any(|raw| raw.contains("from B")));
 }
 
 #[test]

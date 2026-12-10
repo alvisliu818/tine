@@ -11,6 +11,10 @@ impl WholeGraph {
         let journal_prefix = format!("{}/", self.config.config.journals_dir);
         self.graph
             .explicit_reference_names()
+            .inspect(|_| {
+                #[cfg(feature = "test-faults")]
+                crate::cost_counters::journal_reference_visit();
+            })
             .filter_map(|name| {
                 let date = self.journal_format.parse(name)?;
                 let title = self.journal_format.title(date);
@@ -22,7 +26,7 @@ impl WholeGraph {
                         .any(|entry| entry.kind == PageKind::Page)
                         || self
                             .graph
-                            .alias_owner_paths(&tine_core::refs::page_key(spelling))
+                            .alias_owner_paths(&tine_core::refs::page_key(spelling), None)
                             .is_some_and(|owners| {
                                 owners
                                     .iter()
@@ -61,8 +65,8 @@ impl WholeGraph {
 
     /// `[[` completion over pages, journals, aliases and referenced names.
     /// A first call can traverse all page blocks and reference text to build
-    /// indexes; later calls scan page, alias, and referenced-name candidates
-    /// and rank or sort matches, returning at most `limit` entries. Once an
+    /// indexes. Query extensions rank only the previous query's full matching
+    /// set (not its top `limit`); replacements rebuild the candidate set. Once an
     /// index has been built, a later publication carries it forward by updating
     /// changed pages; the first completion after every save does not rescan B.
     /// An inline editor can supply its (page, block, pre-completion text) to
@@ -86,6 +90,10 @@ impl WholeGraph {
                 .unwrap_or_else(|| format!("{page}\0{block}\0{original}"))
         });
         if limit == 0 {
+            self.graph.completion_rank.release(
+                &editor.map(|(p, b, r)| (p.to_owned(), b.to_owned(), r.to_owned())),
+                session,
+            );
             if let Some(identity) = identity {
                 self.graph
                     .completion_name_keys
@@ -117,18 +125,18 @@ impl WholeGraph {
                             .iter()
                             .find(|(entry, _)| entry.name == page)
                         {
-                            reference
-                                .set_org(crate::query::page_properties::page_document_is_org(doc));
+                            reference.set_org(doc.org);
                         }
-                        let projection = reference.projection();
-                        let names = projection.refs_page().iter().map(String::as_str).chain(
-                            tine_core::reference_evidence::linkable_property_names(
-                                projection.reference_source(),
-                                &projection.regions,
-                            ),
+                        // The editor block's names by the collector's own
+                        // per-block rule (`visit_block_referenced_names`).
+                        let mut names: Vec<String> = Vec::new();
+                        crate::model::visit_block_referenced_names(
+                            &reference,
+                            self.graph.config(),
+                            &mut |name| names.push(name.to_owned()),
                         );
                         let mut keys = crate::model::NameKeyMap::new();
-                        for name in names {
+                        for name in &names {
                             if let Some(key) = crate::transliteration::cache_identity(name) {
                                 let value = self
                                     .graph
@@ -151,24 +159,12 @@ impl WholeGraph {
                 plan.name_keys = Some(Arc::new(keys));
             }
         }
-        plan.execute(&self.graph, || false)
-            .hits
-            .into_iter()
-            .filter_map(|hit| match hit {
-                tine_core::query_plan::QueryHit::Page {
-                    mut page,
-                    matched_alias,
-                    match_class,
-                    ..
-                } => {
-                    if let Some(alias) = matched_alias {
-                        page.name = alias;
-                    }
-                    Some((page, match_class))
-                }
-                _ => None,
-            })
-            .collect()
+        if transliteration && plan.name_keys.is_none() {
+            plan.name_keys = Some(Arc::clone(&self.graph.transliteration_names));
+        }
+        self.graph
+            .completion_rank
+            .execute(&plan, &self.graph, session)
     }
 }
 
@@ -186,21 +182,34 @@ mod tests {
         for n in 0..pages {
             fs::write(root.path().join(format!("pages/北京{n}.md")), "- body\n").unwrap();
         }
+        // The mutant arms for this page's publication alone.
+        let edited = if rewalk {
+            format!("pages/北京{}.md", crate::model::REWALK_NAME_OWNERS_PAGE)
+        } else {
+            "pages/北京0.md".to_owned()
+        };
+        if rewalk {
+            fs::rename(
+                root.path().join("pages/北京0.md"),
+                root.path().join(&edited),
+            )
+            .unwrap();
+        }
         let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let before = store.whole_graph().unwrap();
-        let id = PageId::from("pages/北京0.md");
+        let id = PageId::from(edited);
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
         doc.blocks[0].raw = "changed body".into();
-        crate::model::REWALK_NAME_OWNERS.with(|armed| armed.set(rewalk));
-        let saved = store.save(
+        let saved = host_writer.save(
             EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
             &doc,
         );
-        crate::model::REWALK_NAME_OWNERS.with(|armed| armed.set(false));
-        assert!(matches!(saved, SaveOutcome::Saved(_)));
+        assert!(matches!(saved, Ok(_)));
         let after = store.whole_graph().unwrap();
         let shared = Arc::ptr_eq(
             &before.graph.transliteration_names,
@@ -254,6 +263,8 @@ mod tests {
         fs::create_dir(root.path().join("pages")).unwrap();
         fs::write(root.path().join("pages/Owner.md"), "- [[北京]]\n").unwrap();
         let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let id = PageId::from("pages/Owner.md");
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
@@ -272,15 +283,14 @@ mod tests {
             "北京"
         );
         doc.blocks[0].raw = "[[b".into();
-        assert!(matches!(
-            store.save(
+        host_writer
+            .save(
                 EditKind::ReplacePage,
                 &id,
                 SaveBase::Existing(read.rev),
-                &doc
-            ),
-            SaveOutcome::Saved(_)
-        ));
+                &doc,
+            )
+            .unwrap();
         let after = store.whole_graph().unwrap();
         assert!(after
             .complete_page_names("bj", 8, editor, true, None)
@@ -377,6 +387,8 @@ mod tests {
         fs::write(root.path().join("pages/A.md"), "alias:: 北京\n- [[北京]]\n").unwrap();
         fs::write(root.path().join("pages/B.md"), "- [[北京]]\n").unwrap();
         let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let before = store.whole_graph().unwrap();
         let keys = Arc::clone(before.graph.transliteration_names.get("北京").unwrap());
         for page in ["A", "B"] {
@@ -385,15 +397,14 @@ mod tests {
             let mut doc = read.doc;
             doc.pre_block = None;
             doc.blocks[0].raw = "body".into();
-            assert!(matches!(
-                store.save(
+            host_writer
+                .save(
                     EditKind::ReplacePage,
                     &id,
                     SaveBase::Existing(read.rev),
-                    &doc
-                ),
-                SaveOutcome::Saved(_)
-            ));
+                    &doc,
+                )
+                .unwrap();
             let view = store.whole_graph().unwrap();
             if page == "A" {
                 assert!(Arc::ptr_eq(
@@ -481,21 +492,22 @@ mod tests {
         fs::create_dir(root.path().join("pages")).unwrap();
         fs::write(root.path().join("pages/Notes.md"), "- 北京 body only\n").unwrap();
         let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let before = store.whole_graph().unwrap();
         assert!(before.graph.transliteration_names.is_empty());
         let id = PageId::from("pages/Notes.md");
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
         doc.blocks[0].raw = "new body".into();
-        assert!(matches!(
-            store.save(
+        host_writer
+            .save(
                 EditKind::ReplacePage,
                 &id,
                 SaveBase::Existing(read.rev),
-                &doc
-            ),
-            SaveOutcome::Saved(_)
-        ));
+                &doc,
+            )
+            .unwrap();
         let after = store.whole_graph().unwrap();
         assert!(Arc::ptr_eq(
             &before.graph.transliteration_names,
@@ -504,15 +516,14 @@ mod tests {
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
         doc.pre_block = Some("alias:: 北京".into());
-        assert!(matches!(
-            store.save(
+        host_writer
+            .save(
                 EditKind::ReplacePage,
                 &id,
                 SaveBase::Existing(read.rev),
-                &doc
-            ),
-            SaveOutcome::Saved(_)
-        ));
+                &doc,
+            )
+            .unwrap();
         let changed = store.whole_graph().unwrap();
         assert_eq!(
             changed
@@ -533,6 +544,8 @@ mod tests {
         fs::create_dir(root.path().join("pages")).unwrap();
         fs::write(root.path().join("pages/北京.md"), "alias:: 南京\n- body\n").unwrap();
         let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let before = store.whole_graph().unwrap();
         assert_eq!(
             before
@@ -554,15 +567,14 @@ mod tests {
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
         doc.pre_block = Some("alias:: 上海".into());
-        assert!(matches!(
-            store.save(
+        host_writer
+            .save(
                 EditKind::ReplacePage,
                 &id,
                 SaveBase::Existing(read.rev),
-                &doc
-            ),
-            SaveOutcome::Saved(_)
-        ));
+                &doc,
+            )
+            .unwrap();
         let after = store.whole_graph().unwrap();
         assert!(after
             .complete_page_names("nanjing", 8, None, true, None)

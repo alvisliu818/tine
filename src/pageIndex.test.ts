@@ -192,6 +192,32 @@ describe("page index: the one frontend name answerer", () => {
     await vi.waitFor(() => expect(navigationName("shared")).toBe("Alpha"));
   });
 
+  // R13-C4 retires live EMPTY-ALIAS. A stale compatibility flag cannot
+  // redirect a real named route in either the main pane or right sidebar.
+  it("keeps a real page's named route even if a retired empty-alias flag arrives", async () => {
+    backendMock.pageInventory.mockResolvedValue(inventory(1,
+      file("Machine Learning"),
+      { ...file("ML"), link: { name: "Machine Learning", kind: "page" }, empty_alias: true },
+      { ...file("2026-10-26"), link: { name: "Oct 26th, 2026", kind: "journal" } },
+    ));
+    const { installPageIndex, linkTarget, navigationTarget, navigationName, resolvedTarget, ownerPath } = await load();
+    installPageIndex();
+    await vi.waitFor(() => expect(linkTarget("ML")).toEqual({ name: "Machine Learning", kind: "page" }));
+    expect(navigationTarget("ml")).toEqual({ name: "ML", kind: "page" });
+    expect(navigationName("ML")).toBe("ML");
+    expect(ownerPath(resolvedTarget("ML"))).toBe("pages/ML.md");
+    const router = await import("./router");
+    router.openPage("ML", "page");
+    expect(router.route()).toMatchObject({ kind: "page", name: "ML", pageKind: "page" });
+    const ui = await import("./ui");
+    ui.openPageInSidebar("ML", "page");
+    expect(ui.rightSidebar()[0]).toMatchObject({ kind: "page", name: "ML", pageKind: "page" });
+    ui.setRightSidebar([]);
+    // A date-named page with content keeps its named route (its link moves
+    // for the day, not for an alias).
+    expect(navigationTarget("2026-10-26")).toEqual({ name: "2026-10-26", kind: "page" });
+  });
+
   // The frontend half of the Rust `page_inventory_wire_matches_legacy_fixture`
   // (formerly the list_pages / page_aliases / referenced_page_names adapters):
   // All Pages lists every physical file (a duplicate-day journal only its
@@ -271,4 +297,209 @@ it("keeps readable names and reports unreadable files once when a file name can'
   // GH #727: the toast itself names the file, and does not point at the opt-in debug log.
   expect(errors[0].message).toContain("pages/Bad.md");
   expect(errors[0].message).not.toContain("debug log");
+});
+
+// Cost-model audit 2026-11-02 row 1: typing `[[Existing Page]]` (or editing
+// `alias::`) moves only alias and reference-only names. The publication
+// carries them; the index patches itself with no `page_inventory` IPC and
+// answers exactly as a fresh read would.
+describe("page index: name-only inventory deltas", () => {
+  it("refreshes mounted alternate-date readers when their canonical journal row changes", async () => {
+    const { createRoot, createComputed } = await import("solid-js");
+    const day = (owner: string): PageInventoryEntry => ({ ...alias("Oct 23rd, 2026", `pages/${owner}.md`),
+      is_journal: true, day: 20261023, link: { name: owner, kind: "page" } });
+    const index = await answers(inventory(1, file("Alpha"), file("Beta"), day("Alpha")));
+    const links: string[] = [];
+    const routes: string[] = [];
+    const namespaces: string[] = [];
+    const navigationNames: string[] = [];
+    let unrelated = 0;
+    const dispose = createRoot(dispose => {
+      createComputed(() => links.push(index.linkTarget("2026-10-23").name));
+      createComputed(() => routes.push(index.navigationTarget("2026-10-23").name));
+      createComputed(() => namespaces.push(index.namespaceTarget("2026-10-23")!.name));
+      createComputed(() => navigationNames.push(index.navigationName("2026-10-23")));
+      createComputed(() => { index.linkTarget("Unrelated"); unrelated++; });
+      return dispose;
+    });
+    expect(links).toEqual(["Alpha"]);
+    index.patchPageIndex(2n, { keys: ["oct 23rd, 2026"], entries: [day("Beta")] });
+    expect(index.linkTarget("2026-10-23").name).toBe("Beta");
+    expect(links).toEqual(["Alpha", "Beta"]);
+    expect(routes).toEqual(["Alpha", "Beta"]);
+    expect(namespaces).toEqual(["Oct 23rd, 2026", "Oct 23rd, 2026"]);
+    expect(navigationNames).toEqual(["Alpha", "Beta"]);
+    index.patchPageIndex(3n, { keys: ["oct 23rd, 2026"], entries: [] });
+    expect(links.at(-1)).toBe("2026-10-23");
+    index.patchPageIndex(4n, { keys: ["oct 23rd, 2026"], entries: [day("Alpha")] });
+    expect(links.at(-1)).toBe("Alpha");
+    expect(backendMock.pageInventory).not.toHaveBeenCalled();
+    backendMock.pageInventory.mockResolvedValue(inventory(5, file("Alpha"), file("Beta"), day("Alpha"), file("2026-10-23")));
+    await index.refreshPageIndex();
+    expect(links.at(-1)).toBe("2026-10-23");
+    const runs = links.length;
+    index.patchPageIndex(6n, { keys: ["oct 23rd, 2026"], entries: [day("Beta")] });
+    expect(links.length).toBe(runs);
+    expect(unrelated).toBe(1);
+    expect(backendMock.pageInventory).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it.each([8, 32])("patches one name without visiting or notifying %i unrelated names", async (size) => {
+    const { createRoot, createComputed } = await import("solid-js");
+    let visits = 0;
+    const entries = Array.from({ length: size }, (_, i) => {
+      const row = absent(`Name${i}`);
+      const target = row.target;
+      Object.defineProperty(row, "target", { get: () => { visits++; return target; } });
+      return row;
+    });
+    const index = await answers(inventory(1, ...entries));
+    let runs = 0;
+    const dispose = createRoot(dispose => {
+      for (const row of entries) createComputed(() => { index.resolvedTarget(row.name); runs++; });
+      return dispose;
+    });
+    visits = runs = 0;
+    expect(index.patchPageIndex(2n, { keys: ["fresh"], entries: [absent("Fresh")] })).toEqual({ aliases: false });
+    expect({ runs, visits }).toEqual({ runs: 0, visits: 0 });
+    expect(index.resolvedTarget("Fresh")?.kind).toBe("absent");
+    expect(index.allPageNames()).toContain("Fresh");
+    runs = 0;
+    backendMock.pageInventory.mockResolvedValue(inventory(3, ...entries, absent("Fresh")));
+    await index.refreshPageIndex();
+    expect(runs).toBe(0);
+    dispose();
+  });
+
+  it("keeps spelling twins, kind-qualified names and owner-path dependencies through patches and refresh", async () => {
+    const twins = [file("Foo", "pages/Foo.md", ["pages/foo.md"]), file("foo", "pages/Foo.md", ["pages/foo.md"])];
+    const journal = { ...absent("Same"), is_journal: true, day: 20261107 };
+    const shortcut = alias("Shortcut", "pages/Foo.md");
+    const index = await answers(inventory(1, ...twins, absent("Same"), journal, shortcut));
+    const files = index.allPages();
+    index.patchPageIndex(2n, { keys: ["typed"], entries: [absent("Typed")] });
+    expect(index.allPages()).toBe(files);
+    expect(index.navigationName("FOO")).toBe("Foo");
+    expect(index.resolvedTarget("Same", "journal")).toEqual(journal.target);
+    const { createRoot, createComputed } = await import("solid-js");
+    const names: string[] = [];
+    const dispose = createRoot(dispose => {
+      createComputed(() => names.push(index.navigationName("Shortcut")));
+      return dispose;
+    });
+    backendMock.pageInventory.mockResolvedValue(inventory(3, file("Renamed", "pages/Foo.md"), shortcut));
+    await index.refreshPageIndex();
+    expect(names).toEqual(["Foo", "Renamed"]);
+    index.resetPageIndex();
+    expect(names.at(-1)).toBe("Shortcut");
+    backendMock.pageInventory.mockResolvedValue(inventory(4, file("Again", "pages/Foo.md"), shortcut));
+    await index.refreshPageIndex();
+    expect(names.at(-1)).toBe("Again");
+    dispose();
+  });
+
+  it("keeps the backend order through growing, shrinking and replacing name buckets", async () => {
+    const index = await answers(inventory(1, file("Physical")));
+    const names = Array.from({ length: 96 }, (_, i) => `Name${String(i).padStart(3, "0")}`);
+    const expected = new Set<string>();
+    let rev = 1n;
+    const check = () => expect(index.allPageNames()).toEqual(["Physical", ...[...expected].sort()]);
+    for (const name of names.toReversed()) {
+      index.patchPageIndex(++rev, { keys: [name.toLowerCase()], entries: [absent(name)] });
+      expected.add(name); check();
+    }
+    for (const name of names.filter((_, i) => i % 2 === 0)) {
+      index.patchPageIndex(++rev, { keys: [name.toLowerCase()], entries: [] });
+      expected.delete(name); check();
+    }
+    for (const name of names) {
+      index.patchPageIndex(++rev, { keys: [name.toLowerCase()], entries: [alias(name, "pages/Physical.md")] });
+      expected.add(name); check();
+    }
+    for (const name of names.toReversed()) {
+      index.patchPageIndex(++rev, { keys: [name.toLowerCase()], entries: [] });
+      expected.delete(name); check();
+    }
+  });
+  const sorted = (...entries: PageInventoryEntry[]) =>
+    [...entries].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const change = (rev: number, keys: string[], entries: PageInventoryEntry[]) =>
+    ({ rev: String(rev), inventoryChanged: true, blockRefCounts: {}, inventoryDelta: { keys, entries } });
+
+  async function answers(fresh: PageInventory) {
+    const index = await load();
+    const graphAnswers = await import("./graphAnswers");
+    backendMock.pageInventory.mockResolvedValue(fresh);
+    index.installPageIndex();
+    await vi.waitFor(() => expect(index.allPages()).toBeDefined());
+    backendMock.pageInventory.mockClear();
+    return { ...index, ...graphAnswers };
+  }
+
+  /** What the index answers, for comparing a patched index with a fresh one. */
+  function snapshot(index: Awaited<ReturnType<typeof answers>>, names: string[]) {
+    return {
+      names: [...index.allPageNames()],
+      pages: index.allPages(),
+      targets: names.map((name) => [index.resolvedTarget(name), index.resolvedTarget(name, "journal"), index.navigationName(name)]),
+    };
+  }
+
+  it("patches typed link names in place: no page_inventory call, the same answers as a fresh read", async () => {
+    const base = [file("Existing Page"), file("b"), alias("Nick", "pages/b.md"), absent("Ex"), absent("Team/Child")];
+    const index = await answers(inventory(1, ...sorted(...base)));
+    const aliasRev = index.pageAliasRev();
+    // `[[E]]`, `[[Ex]]` (already referenced elsewhere), `[[Exi]]`, ... `[[Existing Page]]`.
+    index.applyGraphAnswers(change(2, ["e"], [absent("E")]));
+    index.applyGraphAnswers(change(3, ["e"], []));
+    index.applyGraphAnswers(change(4, ["exi"], [absent("Exi")]));
+    index.applyGraphAnswers(change(5, ["exi", "zz/ns"], [absent("ZZ/ns")]));
+    index.applyGraphAnswers(change(6, ["zz/ns", "😀", "￿"], [absent("😀"), absent("￿")]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(backendMock.pageInventory).not.toHaveBeenCalled();
+    expect(index.pageAliasRev()).toBe(aliasRev);
+    const names = ["Existing Page", "b", "Nick", "Ex", "E", "Exi", "ZZ/ns", "😀", "￿"];
+    const patched = snapshot(index, names);
+    // Rust orders keys by code point: U+FFFF before U+1F600 (JS `<` would not).
+    const fresh = await answers(inventory(6, ...sorted(...base), absent("￿"), absent("😀")));
+    expect(patched).toEqual(snapshot(fresh, names));
+  });
+
+  it("an alias edit patches the alias entry and re-asks alias groups, still with no inventory IPC", async () => {
+    const base = [file("a"), file("b"), absent("Later Alias")];
+    const index = await answers(inventory(1, ...base));
+    const aliasRev = index.pageAliasRev();
+    index.applyGraphAnswers(change(2, ["later alias"], [alias("Later Alias", "pages/a.md")]));
+    index.applyGraphAnswers(change(3, ["nick"], [alias("nick", "pages/a.md", "pages/b.md")]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(backendMock.pageInventory).not.toHaveBeenCalled();
+    expect(index.pageAliasRev()).toBe(aliasRev + 2);
+    expect(index.navigationName("LATER ALIAS")).toBe("a");
+    expect(index.resolvedTarget("Nick")).toEqual({ kind: "alias", owners: ["pages/a.md", "pages/b.md"] });
+  });
+
+  it("refetches when the change cannot be patched in order", async () => {
+    const index = await answers(inventory(1, file("a")));
+    // No delta (a page file claimed or released a name): refetch.
+    backendMock.pageInventory.mockResolvedValue(inventory(2, file("a"), file("new")));
+    index.applyGraphAnswers({ rev: "2", inventoryChanged: true, blockRefCounts: {} });
+    await vi.waitFor(() => expect(index.resolvedTarget("new")?.kind).toBe("existing"));
+    expect(backendMock.pageInventory).toHaveBeenCalledTimes(1);
+    // A delta while a read is in flight: the trailing read answers instead.
+    let release: (value: PageInventory) => void = () => {};
+    backendMock.pageInventory.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    index.applyGraphAnswers({ rev: "3", inventoryChanged: true, blockRefCounts: {} });
+    await vi.waitFor(() => expect(backendMock.pageInventory).toHaveBeenCalledTimes(2));
+    backendMock.pageInventory.mockResolvedValue(inventory(4, file("a"), file("new"), absent("typed")));
+    index.applyGraphAnswers(change(4, ["typed"], [absent("typed")]));
+    release(inventory(3, file("a"), file("new")));
+    await vi.waitFor(() => expect(index.resolvedTarget("typed")?.kind).toBe("absent"));
+    expect(backendMock.pageInventory).toHaveBeenCalledTimes(3);
+    // A rebind forgets the held answer: the next delta refetches.
+    index.resetPageIndex();
+    backendMock.pageInventory.mockResolvedValue(inventory(5, file("a")));
+    index.applyGraphAnswers(change(5, ["typed"], []));
+    await vi.waitFor(() => expect(backendMock.pageInventory).toHaveBeenCalledTimes(4));
+  });
 });

@@ -21,6 +21,9 @@ use crate::model::RefGroup;
 
 #[allow(missing_docs)]
 mod advanced_patterns;
+pub mod advanced_sort;
+#[cfg(test)]
+mod advanced_sort_tests;
 #[allow(missing_docs)]
 pub mod atom;
 #[cfg(test)]
@@ -28,7 +31,7 @@ mod columns_resolution_tests;
 #[cfg(test)]
 mod conformance;
 #[allow(missing_docs)]
-mod date_token;
+pub(crate) mod date_token;
 #[cfg(test)]
 mod grouping_resolution_tests;
 #[allow(missing_docs)]
@@ -36,6 +39,7 @@ pub mod ir;
 #[cfg(test)]
 mod ir_wire_tests;
 mod macro_extent;
+pub use macro_extent::{is_query_macro_name, query_macro_extents, FormFamily};
 #[cfg(test)]
 mod macro_extents_tests;
 mod macro_names;
@@ -43,6 +47,7 @@ mod macro_names;
 pub mod macro_text;
 #[allow(missing_docs)]
 pub mod og;
+pub(crate) mod page_names;
 #[allow(missing_docs)]
 mod parse;
 #[cfg(test)]

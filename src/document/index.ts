@@ -16,10 +16,22 @@
  * replacement leaves the current edit intact. Satellite/scratch loads use
  * `ensurePageLoaded` and cannot enable persistence.
  *
- * `selectionMarkdown(includeSubtree?)` returns public clipboard Markdown in
- * selected-root order, honoring the copy preference unless overridden. Cuts
- * pass true to include every removed descendant. O(visible-order resolution + selected subtree bytes);
+ * `selectedIds()` returns the complete subtree closure of the selection in
+ * display order, including folded descendants. O(1) cached read, O(selected
+ * blocks) to materialize after endpoint/tree changes. `singleSelectedId()`
+ * returns the sole selected subtree root, or null for several roots.
+ * `topSelected()` returns those selected roots, O(1) cached read; operations
+ * that move/delete subtrees or enter an editor use it to address each unit once.
+ * `selectionMarkdown()` returns public clipboard Markdown in selected-root
+ * order, always including descendants. O(selected subtree bytes);
  * an empty selection returns an empty string; no save or undo side effects.
+ * `ownSelectionSurface(key, route?, parent?)` attaches selection to a rendered
+ * lifetime under a Solid owner. Route change/unmount retires only its selection
+ * and nested surfaces. O(1) registration/retirement plus selection notifications,
+ * no I/O. `selectBlock`/`selectBlockSubtree` carry O(nesting) ancestry once; their optional
+ * surface key defaults to the initiating editor's active surface.
+ * `blankOutlineSelection()` identifies the short-lived blank-space selection
+ * in O(1). It lets gesture dispatch retire it without changing ordinary ranges.
  *
  * Editing. Change a page only through an intent exported here (`setRaw`,
  * `splitBlock`, `moveBlock`, `setBlockProperty`, ...). An intent updates the
@@ -49,7 +61,9 @@
  * the `page_*` commands (I-1). Pages are sent as whole-page snapshots, never
  * as operations. `markDirty` requires an edit kind; the client sends the page
  * after a short debounce on the version its text was installed at, and the
- * host saves it, keeps a crash-recovery draft until it is saved, and answers.
+ * host saves it and answers. A crash-recovery draft exists only while the page
+ * is conflicted, its save failed, or a host operation holds it; an ordinary edit
+ * that a whole-app crash beats its save is not recovered (storage contract).
  * Input on a page whose file changed meanwhile becomes a conflict the host
  * reports; `resolveConflict` sends Keep mine on the disk state the conflict
  * showed, or takes the host's text for Use disk. A block entering editing
@@ -84,38 +98,48 @@
  * `applyGraphChangesBulk` applies a checkout-sized batch with one revision
  * bump, at most one feed restart and one summary toast. With "always ask"
  * (conflictPolicy.ts) the one silent case, a loaded clean page, is held for its
- * bar instead; `replayDeferredExternalReloads` is the focus-return sweep. */
-export { blockIsGridView, collapseEpochOf, node, onBlockRawChanged, someBlockInTrees, childIds, pageRoots, loadedPage, feedNames, isLoaded, formatForBlock, formatForPage, mainPages, pageByName } from "./model";
+ * bar instead; `replayDeferredExternalReloads` is the focus-return sweep.
+ * Own publication summaries refresh loaded unheld physical owners through
+ * the same safe-reload gate, bypassing the outside-change policy. Working-set
+ * read admission uses local generations, with one bounded reread; see
+ * `docs/storage-contract.md`. */
+export { blockIsGridView, blockIsOpaqueSheetView, collapseEpochOf, node, onBlockRawChanged, onPageRawChanged, someBlockInTrees, childIds, pageRoots, loadedPage, feedNames, isLoaded, formatForBlock, formatForPage, mainPages, pageByName, pageReadOnly, sourceFormatForPage } from "./model";
 export type { ReadonlyFeedPage as FeedPage, ReadonlyNode as Node } from "./model";
 export { trackAssetWrite } from "./assetWrites";
-export { applyLiveResolution, bindHost, conflictReason, conflicts, consumedAnswer, createPage, CreatePageRefusal, flushAll, flushPage, installAliasDraftRouteHandler, isConflicted, liveConflictDraft, isDirty, isSaving, markDirty, refuseConflictedMove, resolveConflict, sameLiveDraft, subscribeOwnerFlush, unsavedDrafts, unsavedPageCount, type UnsavedState } from "./host/wiring";
+export { applyLiveResolution, bindHost, conflictReason, conflicts, consumedAnswer, createPage, CreatePageRefusal, flushAll, flushAllUnsettled, flushPage, installAliasDraftRouteHandler, isConflicted, liveConflictDraft, isDirty, isSaving, markDirty, refuseConflictedMove, resolveConflict, sameLiveDraft, subscribeOwnerFlush, unsavedDrafts, unsavedPageCount, watchCapture, type UnsavedState } from "./host/wiring";
 export { pendingDataRevision } from "./host/wiring";
-export type { DiskToken, DraftStatus, OwedPage, PageMail, PageOperation, PageRefusal, PublishedNeed } from "./host/protocol";
+export type { Unsettled } from "./host/settle";
+export type { DiskToken, DraftStatus, OwedPage, PageMail, PageOperation, PageRefusal, PublicationRefused, PublishedNeed, PublishedRevision } from "./host/protocol";
 export { applyGraphChange, applyGraphChangesBulk, installExternalChangeUiHandler } from "./external";
+export { admitRead } from "./readAdmission";
 export { replayDeferredExternalReloads, whenPageReplaceable } from "./deferredReload";
-export { admitPageFile, appendFeed, deletePage, ensurePageLoaded, loadFeed, loadGuidePages, loadRoutedPage, pageLoadRefusalMessage, pinPageNearViewport, pinPageWhileDrafting, registerPaneRouteProvider, reloadHlsIfLoaded, reportPageLoadRefusal, resetStore, restoreTodayJournalInFeed, type PageLoadRefusal } from "./workingSet";
-export { installRenameRefreshHandler, renamePageOnDisk } from "./graphRewrite";
+export { evictIfNeeded } from "./workingSet";
+export { admitPageFile, appendFeed, deletePage, ensurePageLoaded, loadFeed, loadGuidePages, loadRoutedPage, pageLoadRefusalMessage, pinPageNearViewport, pinPageWhileDrafting, registerPaneRouteProvider, reportPageLoadRefusal, resetStore, restoreTodayJournalInFeed, type PageLoadRefusal } from "./workingSet";
+export { followPageIdentity, installRenameRefreshHandler, renamePageOnDisk } from "./graphRewrite";
 export { graphRewriteFrozen, tryFreezeGraphRewrite } from "./graphRewriteState";
-export { emptyPage, captureEmptyPage, favoritesArrangementPage, favoritesArrangementBlocks, journalSectionsPage, exportsPage, queryBlockRaw, resolveGuideBlockRef, resolveGuidePageDto, withToday, toLoadablePage, carryTodayPage, captureScratchPage, journalTemplatePage, demoJournalPage, switcherPage, queryWorkspacePage } from "./convert";
-export { depthOf, nextVisible, pageVisibleOrder, prevVisible, visibleOrder } from "./tree";
+export { emptyPage, formatOfFile, captureEmptyPage, favoritesArrangementPage, favoritesArrangementBlocks, journalSectionsPage, exportsPage, queryBlockRaw, resolveGuideBlockRef, resolveGuidePageDto, withToday, toLoadablePage, carryTodayPage, captureScratchPage, journalTemplatePage, demoJournalPage, switcherPage, queryWorkspacePage } from "./convert";
+export { depthOf, nextVisible, pageVisibleOrder, prevVisible, visibleNeighbor, visibleOrder } from "./tree";
+export { defaultPageTemplateBlocks, expandTemplateBlocks, newPageWith } from "./pageTemplate";
 export { commentsFirst } from "./commentOrder";
 export { bodyNeighbor } from "./bodyNavigation";
-export { isCommentId, threadRootOf } from "./commentThreads";
+export { bodyScopeOf, commentMessageIds, commentThreadVisibleOrder, datedThreadRoot, hasMessageDate, isCommentId, threadRootOf } from "./commentThreads";
 export type { OutlineScope } from "./tree";
-export { installHistoryRouteContextAdapter, redo, toggleUndoRedoMode, undo, undoTopTag, withUndoUnit } from "./history";
+export type { OutlineSelectionTarget } from "./edits/selection";
+export { historyReplaying, installHistoryRouteContextAdapter, redo, toggleUndoRedoMode, undo, undoTopTag, withUndoUnit } from "./history";
 export type { HistoryRouteContext } from "./history";
-export { blockHasFoldableBody, blockHasPageEmbed, blockHasQueryBody, canIndentBlock, deleteBlock, ensureEmptyBlock, indentBlock, insertEmptyChildBlock, insertOutlineAfter, insertOutlineBefore, insertOutlineChildren, mergeWithNext, mergeWithPrev, outdentBlock, outlineFits, replaceChildOrders, replaceEmptyBlockWithOutline, revealNode, setCollapsed, setRaw, splitBlock, toggleCollapse } from "./edits/blocks";
+export { blockHasFoldableBody, blockHasPageEmbed, blockHasQueryBody, canIndentBlock, deleteBlock, ensureEmptyBlock, exitMultilineBlock, indentBlock, insertEmptyChildBlock, insertOutlineAfter, insertOutlineBefore, insertSiblingAfterSubtree, insertOutlineChildren, insertEditorOutline, mergeWithNext, mergeWithPrev, outdentBlock, outlineFits, replaceChildOrders, rawToWrite, revealNode, setCollapsed, setRaw, splitBlock, toggleCollapse } from "./edits/blocks";
+export type { PendingEdit } from "./edits/blocks";
 export { reportQueryFoldOption, storedFold } from "./edits/queryFoldOption";
 export { seenPageSnapshot } from "./seenSnapshot";
 export { pasteClipboardPayload, sanitizeOutlineIdsForPaste } from "./edits/paste";
 export { appendToTodayJournal, appendToJournalDay, appendQueryBlock, captureToPage } from "./edits/capture";
-export { beginPageHeaderEdit, blockPageReadOnly, blockProperty, blockWritable, collapsibleDescendantIds, expandAncestors, finishPageHeaderEdit, makeOwnNumberedList, orderedListMarker, pageHeaderProperties, promotePagePreamble, readPageProperties, readPageProperty, readSchedule, removeOwnNumberedList, setBlockProperty, setCollapsedBlocks, setCollapsedDeep, setCollapsedTrees, setCollapsedDescendants, setHeading, setPageProperty, setSchedule, stopOwnNumberedListOnEmptyEnter, toggleBlockProperty, toggleListItemAtIndex, toggleOwnNumberedList } from "./edits/properties";
+export { beginPageHeaderEdit, blockPageReadOnly, blockProperty, blockWritable, collapsibleDescendantIds, expandAncestors, finishPageHeaderEdit, makeOwnNumberedList, orderedListMarker, pageAliasNames, pageHeaderProperties, pageOpening, promotePagePreamble, readPageProperties, readPageProperty, readSchedule, removeOwnNumberedList, setBlockProperty, setBlockViewProperty, setCellProperty, setCollapsedBlocks, setCollapsedDeep, setCollapsedTrees, setCollapsedDescendants, setHeading, setPageProperty, setPageViewProperty, setSchedule, stopOwnNumberedListOnEmptyEnter, toggleBlockProperty, toggleListItemAtIndex, toggleOwnNumberedList } from "./edits/properties";
 export { ensurePagePropertyOnKeyPage } from "./edits/propertyDeclaration";
-export { blockExternalId, blockPositionRef, blockRef, ensureBlockId, existingBlockId, isBlockRefUuid, persistBlockRefTarget, resolveBlockRef, settleBlockRef } from "./edits/identity";
+export { authoredBlockId, blockExternalId, blockPositionRef, blockRef, ensureBlockId, existingBlockId, isBlockRefUuid, liveDtoBlock, persistBlockRefTarget, resolveBlockRef, settleBlockRef } from "./edits/identity";
 export { blockSubtreeMarkdown, buildClipboardPayload, dtoSubtreeMarkdown, exportNodesFor } from "./edits/serialize";
-export { clearSelection, cycleSelectionTasks, deleteSelection, expandBlockSelection, extendSelectionTo, hasSelection, indentSelection, isSelected, moveSelection, outdentSelection, selectBlock, selectBlockSubtree, selectedIds, selectionMarkdown, selectionScope, setSelectionHeading } from "./edits/selection";
+export { clearSelection, cycleSelectionTasks, deleteSelection, expandBlockSelection, extendSelectionTo, blankOutlineSelection, hasSelection, indentSelection, isSelected, mergeSelection, moveSelection, outdentSelection, ownSelectionSurface, selectBlock, selectBlockSubtree, selectedIds, selectionClaim, selectionMarkdown, selectionScope, setSelectionHeading, singleSelectedId, topSelected } from "./edits/selection";
 export { extendFeedForScroll, isBlockMoving, moveBlock, moveBlocksRelative, moveBlockFeed, moveItem, moveSelectionItems, nextVisibleOrExtend, setFeedExtender, withBlockMoving } from "./edits/moves";
 export { installPageIdentityNavigation, rekeyPageIdentityByPath } from "./workingSet";
 export { pageInstanceGeneration } from "./instance";
 export { retireFeedPages } from "./workingSet";
-export { carryUnfinished } from "./edits/carry";
+export { carryUnfinished, dayMovePlan, moveDayBlocks } from "./edits/carry";

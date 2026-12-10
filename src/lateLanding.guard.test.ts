@@ -12,8 +12,8 @@ function productionSources(dir: string): string[] {
 
 // Named rule exemptions are pinned to exact backend method counts below.
 const EXEMPT: Record<string, string> = {
-  "src/components/Block.tsx#Editor.capturePhotoCmd": "asset editor token checks binding before insertion; an import failure is always reported",
-  "src/components/Block.tsx#Editor.voiceMemoToggle": "native recorder must be cancelled from a stale start result; the app-wide start token guards insertion; a stop or import failure is always reported",
+  "src/editor/editorAssets.ts#editorAssets.capturePhotoCmd": "asset editor token checks binding before insertion; an import failure is always reported",
+  "src/editor/editorAssets.ts#editorAssets.voiceMemoToggle": "native recorder must be cancelled from a stale start result; the app-wide start token guards insertion; a stop or import failure is always reported",
   "src/debug.ts#initDebug": "one-time device debug probe has no graph or route landing",
   "src/graph.ts#loadGraphPath": "the graph transition changes its own binding; its transition lock owns publication; the open-waiting subscription lives only inside its try/finally around loadGraph",
   "src/plugins/manager.ts#uninstall": "device-local plugin removal completes in the process-wide manager across graph navigation",
@@ -60,8 +60,8 @@ const EXEMPT: Record<string, string> = {
 // Exact backend methods and occurrence counts inside each exempt function.
 // A new call to the same method or any new method must fail the guard.
 const EXEMPT_CALLS: Record<string, string[]> = {
-  "src/components/Block.tsx#Editor.capturePhotoCmd": ["capturePhoto"],
-  "src/components/Block.tsx#Editor.voiceMemoToggle": ["stopRecording", "startRecording"],
+  "src/editor/editorAssets.ts#editorAssets.capturePhotoCmd": ["capturePhoto"],
+  "src/editor/editorAssets.ts#editorAssets.voiceMemoToggle": ["stopRecording", "startRecording"],
   "src/debug.ts#initDebug": ["debugInfo"],
   "src/graph.ts#loadGraphPath": ["loadGraph", "onGraphOpenWaiting", "onGraphOpenOwnerWaiting"],
   "src/plugins/manager.ts#uninstall": ["uninstallPlugin", "setAppString"],
@@ -70,7 +70,7 @@ const EXEMPT_CALLS: Record<string, string[]> = {
   "src/backgroundFlush.ts#installBackgroundFlush.flush": ["flushAll", "flushAll"],
   "src/clipboard.ts#copyBlockOutline": ["writeRich"],
   "src/components/primitives.ts#openExternal": ["openExternal"],
-  "src/copySettings.ts#initCopySettings": ["getAppBool", "getAppBool", "getAppBool"],
+  "src/copySettings.ts#initCopySettings": ["getAppBool", "getAppBool"],
   "src/debug.ts#dbg": ["debugLog"],
   "src/editor/linkDefault.ts#initLinkDefault": ["setAppString"],
   "src/launcherRanking.ts#initLauncherRankingSetting": ["getAppBool"],
@@ -110,20 +110,22 @@ const EXEMPT_CALLS: Record<string, string[]> = {
 // below pins that it really does start from graphOwner. `bindingOwner` is the
 // write-side owner (graph binding without the display epoch, R4) from src/owned.ts.
 const OWNERS = new Set(["graphOwner", "bindingOwner", "ownedWhen", "latestOwner", "revisionOwner", "focusedSurfaceOwner"]);
-const BOUNDARIES = new Set(["readOwned", "readOwnedResource", "writeOwned", "serializeOwned", "serializeDurable"]);
+// `withFileConsent` (src/fileConsent.ts, tine#985) takes its owner first and
+// lands each of its two calls and its prompt through readOwned.
+const BOUNDARIES = new Set(["readOwned", "admitRead", "readOwnedResource", "writeOwned", "serializeOwned", "serializeDurable", "withFileConsent"]);
 // Durable backend operations are classified by interface verb, including names
 // such as rename and paste that a write-prefix expression cannot recognize.
 const DURABLE_BACKEND_METHODS = new Set([
   "gitCloneGraph", "gitInitGraph", "gitSetupSignIn", "gitFinishSetup",
-  "markPageSeen", "markGraphSeen", "forgetSeenPage", "forgetSeenState",
+  "markPageSeen", "markGraphSeen", "forgetSeenState",
   "retryOwnerProtection",
   "approveExternalAssets", "forgetKnownGraph", "installPlugin", "uninstallPlugin", "setPluginEnabled",
   "storePluginRegistryCache", "setSystemBarAppearance", "createGraph", "copyGuideIntoGraph",
   // The page host's writes: each takes or drops page text, a delete, or makes a save due.
-  "pageSubmit", "pageMove", "pageDiscard", "pageClose", "pageDelete", "pageSaveNow",
-  "setGuideAnnounced", "renamePage", "publishHtml", "publishQuery", "publishLive", "setFavorites",
-  "setPreferredWorkflow", "setDefaultHome", "setTimetrackingEnabled", "setShowBrackets", "setDocModeEnterForNewBlock",
-  "setLogicalOutdenting", "setPreferredFormat", "setJournalTitleFormat", "setDefaultJournalTemplate",
+  "pageSubmit", "pageMove", "pageDiscard", "pageClose", "pageDelete", "pageDeleteFile", "pageSaveNow",
+  "setGuideAnnounced", "renamePage", "followPageIdentity", "publishQuery", "publishLive", "setFavorites",
+  "setPreferredWorkflow", "setDefaultHome", "setTimetrackingEnabled", "setShowBrackets", "setEnableTooltip", "setDocModeEnterForNewBlock",
+  "setLogicalOutdenting", "setPreferredFormat", "setJournalTitleFormat", "setDefaultJournalTemplate", "setDefaultPageTemplate",
   "setStartOfWeek", "editAssetExternal", "editCustomCss", "editGlobalCss", "trashAsset", "emptyAssetTrash", "trashJournalFile",
   "applyJournalFilenameMigrations",
   "mergePages", "renameFileToPage", "resolveSyncConflict", "resolveVcsMarkerConflict", "resolveDuplicateJournalDay", "trashSyncConflict", "saveAsset",
@@ -143,6 +145,7 @@ const DURABLE_BACKEND_METHODS = new Set([
 // transient OS controls, or graph-binding controls. Adding a method requires
 // an explicit durable/non-durable decision in the census test below.
 const NON_DURABLE_BACKEND_METHODS = new Set([
+  "getPageLastChanged",
   "getPageChanges",
   "ownerProtectionStatus",
   "onOwnerPageRenamed",
@@ -151,7 +154,7 @@ const NON_DURABLE_BACKEND_METHODS = new Set([
   "captureTarget", "bindCaptureGraph", "captureReceipt", "listKnownGraphs", "revealKnownGraph", "appPlatform", "listInstalledPlugins",
   "readPluginEntry", "verifyPluginRegistry", "loadPluginRegistryCache", "defaultGraphParent", "suggestGraphName",
   "closeGraphWindow", "trayApply", "openDevtools", "pageInventory", "pageModified", "pageBacklinkCounts", "journalFeedPage", "journalContentDays",
-  "getPage", "resolvePage", "pageAliasGroup",
+  "getPage", "resolvePage", "pageAliasGroup", "renameWouldChange", "renameOffer",
   // The page host's reads and controls: opening a page takes custody and writes
   // nothing; the mail and graph-open events, the publication barrier and debt
   // queries, the draft I/O re-probe, the v1 drafts path, the read-only merge.
@@ -159,11 +162,11 @@ const NON_DURABLE_BACKEND_METHODS = new Set([
   "legacyDraftsFile", "mergeLiveConflict", "guidePages", "getBacklinks",
   "getBacklinkFilterContext", "getUnlinkedRefs", "registerUnlinkedReference", "registerQuerySubscription", "warmDone", "getBlockRefCounts", "getBlockReferrers",
   "pagePrintHtml", "sheetExportInputs", "exportQuerySubtrees", "parseQuery", "printQuery", "queryOgExpressible", "queryRegistry",
-  "queryRun", "taggedPages", "queryExplainEmpty", "queryFacets", "publishQueryPlan", "pageIcons",
+  "queryRun", "taggedPages", "tagTableAvailable", "queryExplainEmpty", "queryFacets", "publishQueryPlan", "pageIcons",
   "readCustomCss", "openExternal", "openAsset", "openGraphFile", "openPageFile", "detectMediaEditor", "listOrphanAssets",
-  "assetTrashStats", "listJournalConflicts", "listJournalFilenameMigrations", "readJournalFile", "getPageByPath", "listSyncConflicts",
+  "assetTrashStats", "listJournalConflicts", "listJournalFilenameMigrations", "readJournalFile", "getPageByPath",
   "syncConflictDiff", "duplicateJournalDiff", "conflictInventory", "vcsMarkerConflictDiff", "liveConflictDiff", "onConflictsChanged", "search", "runGraphSearch", "quickSwitch", "captureQuickSwitch",
-  "listTemplates", "resolveBlock", "resolveBlocks", "previewBlock", "readAsset", "pdfAssetSource", "streamAsset",
+  "listTemplates", "listTemplateNames", "resolveBlock", "resolveBlocks", "previewBlock", "readAsset", "pdfAssetSource", "readExternalPdf", "streamAsset",
   "readLocalImage", "readClipboardImage", "clipboardFiles", "readTextFile", "confirm", "pickFolder", "readCssFile", "saveCssFile", "revealExport",
   // prepareGraphFolder: iOS container check + iCloud download before a graph
   // bind; it writes no graph data (master 027b5ae15).
@@ -184,8 +187,10 @@ const OWNER_PARAM_HELPERS = new Set([
   "src/carry.ts#ensureLoaded",
   "src/capture.tsx#Capture.refreshCaptureConfig", // both callers pass their latestOwner show/submit token
   "src/components/ExportModal.tsx#warmMacro",
+  "src/components/queryResultsCopy.ts#readSourcePage", // its caller passes graphOwner(current)
   "src/components/ExportModal.tsx#warmQueryMacros",
   "src/document/workingSet.ts#admitPageFile",
+  "src/journalFeedRead.ts#readJournalFeedWindow",
   "src/guide.ts#markGuideAnnounced",
   "src/queryTwin.ts#bothFamilies",
 ]);
@@ -344,7 +349,7 @@ function durableReadViolations(file: string, source: string): string[] {
     file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const violations: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "readOwned") {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["readOwned", "admitRead"].includes(node.expression.text)) {
       const work = node.arguments[1];
       const walk = (candidate: ts.Node): void => {
         if (ts.isCallExpression(candidate) && ts.isPropertyAccessExpression(candidate.expression) &&
@@ -401,6 +406,8 @@ describe("I-20 owned backend completion syntax", () => {
     expect(durableReadViolations("src/planted.ts", "readOwned(graphOwner(), backend().importAsset('a.png', undefined, 1))")).toHaveLength(1);
     expect(durableReadViolations("src/planted.ts", "readOwned(graphOwner(), backend().writeHighlights('a.pdf', 'A', [], [], 'replace-page', 1))")).toHaveLength(1);
     expect(durableReadViolations("src/planted.ts", "readOwned(graphOwner(), backend().openPdf('a.pdf', 'A', 1))")).toHaveLength(0);
+    expect(durableReadViolations("src/planted.ts", "admitRead(graphOwner(), () => backend().renamePage('A', 'B', 'rename-page'), names, install)")).toHaveLength(1);
+    expect(durableReadViolations("src/planted.ts", "admitRead(graphOwner(), () => backend().getPage('A', 'page'), names, install)")).toHaveLength(0);
   });
   it("fails a planted old graph completion", () => {
     expect(() => assertLateLandings("src/planted.ts", "async function stale() { const dto = await backend().getPage('P', 'page'); reloadPage(dto); }")).toThrow(/I-20.*exemplar src\/components\/Page\.tsx/s);
@@ -410,6 +417,8 @@ describe("I-20 owned backend completion syntax", () => {
     expect(lateLandingViolations("src/planted.ts", "function outer() { return items.map(async () => { const dto = await backend().getPage('a', 'page'); setPage(dto); }); }")).toHaveLength(1);
     expect(lateLandingViolations("src/planted.ts", "async function alias() { const api = backend(); const dto = await api.getPage('a', 'page'); setPage(dto); }")).toHaveLength(1);
     expect(lateLandingViolations("src/planted.ts", "import { graphOwner } from './owned'; async function safe() { const result = await readOwned(graphOwner(), backend().getPage('a', 'page')); if (result.kind === 'stale') return; setPage(result.value); }")).toHaveLength(0);
+    expect(lateLandingViolations("src/planted.ts", "import { graphOwner } from './owned'; async function safe() { await admitRead(graphOwner(), () => backend().getPage('a', 'page'), names, install); }")).toHaveLength(0);
+    expect(lateLandingViolations("src/planted.ts", "await admitRead(() => true, () => backend().getPage('a', 'page'), names, install);")).not.toHaveLength(0);
     expect(lateLandingViolations("src/planted.ts", "async function alias() { const p = backend().getPage('a', 'page'); const dto = await p; setPage(dto); }")).toHaveLength(1);
     expect(lateLandingViolations("src/planted.ts", "backend().getPage('a', 'page').catch((e) => setError(e));")).toHaveLength(1);
     expect(lateLandingViolations("src/planted.ts", "backend().getPage('a', 'page').finally(() => setDone(true));")).toHaveLength(1);

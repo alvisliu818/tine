@@ -21,6 +21,8 @@ context-menu-delete-page-label =
         [journal] Delete journal
        *[page] Delete page
     }
+# GH #978: the page's file shares its name with other files; the item deletes this one file.
+context-menu-delete-file-label = Delete file “{ $path }”
 context-menu-ui-couldn-t-copy-clipboard-write-failed = Couldn't copy: clipboard write failed.
 context-menu-ui-page-actions = Page actions
 context-menu-ui-show-children-as = Show children as →
@@ -76,11 +78,10 @@ context-menu-ui-remove-from-favorites = Remove from favorites
 context-menu-ui-add-to-favorites = Add to favorites
 context-menu-ui-copy-page-ref = Copy page ref
 context-menu-ui-copied-page-ref = Copied page ref
+context-menu-ui-copy-page-embed = Copy page embed
+context-menu-ui-copied-page-embed = Copied page embed
 context-menu-ui-copy-export-as = Copy / export as…
 context-menu-ui-share = Share…
-context-menu-ui-copy-page-as-markdown = Copy page as Markdown
-context-menu-ui-copied-page-as-markdown = Copied page as Markdown
-context-menu-ui-couldn-t-copy-page-as-markdown = Couldn't copy page as Markdown.
 context-menu-ui-export-to-pdf = Export to PDF…
 context-menu-ui-show-in-folder = Show in folder
 context-menu-ui-open-with-default-app = Open with default app
@@ -126,6 +127,8 @@ context-menu-ui-collapse-all = Collapse all
 context-menu-ui-expand-all = Expand all
 context-menu-ui-used-for-new-journals = ✓ Used for new journals
 context-menu-ui-use-for-new-journals = Use for new journals
+context-menu-ui-used-for-new-pages = ✓ Used for new pages
+context-menu-ui-use-for-new-pages = Use for new pages
 context-menu-ui-delete =
     { $count ->
         [one] Delete block

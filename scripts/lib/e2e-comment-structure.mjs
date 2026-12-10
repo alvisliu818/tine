@@ -1,7 +1,8 @@
 // GH #891 / #110, DESIGN §1. A routed synthetic page, literal native keys and
 // pointer gestures, and saved outline semantics. No application test hooks.
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import { editorState, withEditor } from "./e2e-block-editor.mjs";
+import { saveJourneyScreenshot } from "./e2e-screenshot.mjs";
 import { openPageByName } from "./e2e-navigation.mjs";
 import { waitForFileText } from "../e2e-file-poll.mjs";
 
@@ -21,15 +22,8 @@ export const STRUCTURE_INITIAL = `- Merge parent
     tine.quote:: Drag target
 `;
 
-// WebKitWebDriver can stall on a second screenshot after a resize. As in the
-// existing native editor journeys, capture Xvfb directly; images are artifacts.
-export async function saveJourneyScreenshot(browser, file) {
-  if (process.platform === "linux") execFileSync("import", ["-window", "root", file], { timeout: 10_000 });
-  else await browser.saveScreenshot(file);
-}
-
 export async function checkCommentStructure(browser, pageFile, artifacts) {
-  await browser.setWindowSize(1000, 1000); // inline annotations expose the drag bug
+  await browser.setWindowSize(1600, 1000); // visible margin cards expose thread drag/drop guards
   await openPageByName(browser, STRUCTURE_PAGE);
   const clearPaneMode = async () => {
     if (await browser.$(".pane-select-hint").isExisting()) await browser.keys(["Escape"]);
@@ -48,11 +42,8 @@ export async function checkCommentStructure(browser, pageFile, artifacts) {
     await clearPaneMode();
     const id = await rowId(text);
     await browser.$(`[data-block-id="${id}"] > .block-main .block-content`).click();
-    await browser.waitUntil(() => browser.execute(id => document.querySelector("textarea.block-editor")?.closest(".ls-block")?.dataset.blockId === id, id), { timeout: 5_000 });
-    await browser.execute(() => {
-      const ta = document.querySelector("textarea.block-editor");
-      ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
-    });
+    await browser.waitUntil(async () => (await editorState(browser))?.blockId === id, { timeout: 5_000 });
+    await withEditor(browser, "", editor => editor.select(editor.value.length));
   };
   const threadBytes = "  - Thread remark\n    tine.quote:: Merge parent\n    - Reply stays\n      - Deep stays\n";
   await editEnd("Merge parent");

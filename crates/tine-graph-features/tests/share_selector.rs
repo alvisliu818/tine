@@ -2,10 +2,9 @@
 //! R2/R3): the TQL page row `{{tine-query @page and name = '<page>'}}` selects
 //! the page itself, so a page with no blocks is exported, and a rename carries
 //! it along inside export definition blocks (`tine.export::` / `tine.share::`)
-//! while ordinary query blocks keep OG's behaviour.
+//! and, since D-20261031-CMQ, inside ordinary query blocks too.
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tine_core::query::macro_text::query_macro_extent;
 use tine_core::query::wire_parse::QueryTextDialect;
@@ -14,13 +13,7 @@ use tine_graph_features::publish_query::{plan_query, publish_query, QueryExportR
 use tine_store::Store;
 
 fn graph(files: &[(&str, &str)]) -> (PathBuf, Arc<Store>) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-share-selector-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-share-selector-");
     for dir in ["pages", "journals", "logseq"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
@@ -43,12 +36,14 @@ fn request(argument: &str, dialect: QueryTextDialect) -> QueryExportRequest {
         dialect,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: "Share".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     }
 }
 
@@ -98,7 +93,7 @@ fn the_selector_exports_a_page_with_no_blocks_and_page_keeps_its_block_meaning()
 }
 
 #[test]
-fn a_rename_carries_export_definitions_and_leaves_ordinary_queries() {
+fn a_rename_carries_export_definitions_and_ordinary_queries() {
     let _integration_guard = crate::integration_lock();
     let exports = "tine/exports:: true\npublic:: false\n\n\
                    - {{tine-query @page and name = 'Project'}}\n  tine.export:: project-site\n\
@@ -136,8 +131,8 @@ fn a_rename_carries_export_definitions_and_leaves_ordinary_queries() {
     );
     assert_eq!(
         fs::read_to_string(root.join("pages/Dashboard.md")).unwrap(),
-        dashboard,
-        "an ordinary query block keeps OG's rename behaviour"
+        "- {{tine-query @page and name = 'Project archive'}}\n",
+        "an ordinary query's page names follow too (D-20261031-CMQ)"
     );
     // A new page under the old name is not what the definition shares.
     fs::write(root.join("pages/Project.md"), "- someone else's notes\n").unwrap();

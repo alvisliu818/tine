@@ -1,3 +1,5 @@
+import { createSignal } from "solid-js";
+
 /** Session-only section and group disclosure state for reference panels.
  * Reads and writes cost O(1) per page; reset on graph switch so identical page
  * names in different graphs cannot share a choice. */
@@ -16,18 +18,35 @@ export function setSectionOverride(section: ReferenceSection, page: string, open
   sections.set(key(section, page), open);
 }
 
-/** Return the current group collapse set; callers replace rather than mutate it. */
+/** Snapshot of the current group choices (an intentional whole-set read). */
 export function collapsedGroupsFor(section: ReferenceSection, page: string): Set<string> {
-  return groups.get(key(section, page)) ?? new Set<string>();
+  return new Set(groups.get(key(section, page)));
 }
 
-/** Replace a page section's group collapse set. */
+/** Adopt the last writing panel's snapshot. Readers copy on read, so the panel
+ * can update its own set without changing another panel's local snapshot. */
 export function setCollapsedGroupsFor(section: ReferenceSection, page: string, value: Set<string>): void {
   groups.set(key(section, page), value);
+}
+
+/** Find hands a query to the reference panels it does not count (GH #935). A
+ * panel for one of `pages` opens, expands and searches its own groups, which
+ * cover the unmounted ones too. A fresh object per request, so repeating a
+ * query re-fires. */
+export interface ReferenceSearchRequest {
+  section: "linked" | "unlinked";
+  pages: readonly string[];
+  query: string;
+}
+const [searchRequest, setSearchRequest] = createSignal<ReferenceSearchRequest | null>(null);
+export const referenceSearchRequest = searchRequest;
+export function requestReferenceSearch(request: ReferenceSearchRequest): void {
+  setSearchRequest({ ...request });
 }
 
 /** Retire all reference disclosure choices after a graph switch. */
 export function resetReferenceSectionState(): void {
   sections.clear();
   groups.clear();
+  setSearchRequest(null);
 }

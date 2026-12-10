@@ -1,7 +1,8 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, normalizePath, type Plugin, type UserConfig } from "vite";
 import solid from "vite-plugin-solid";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -74,16 +75,92 @@ function twemojiAssets(): Plugin {
   };
 }
 
+/** Builds that carry the browser mock (`src/browserMock.ts`, BROWSER_MOCK_BUILD). */
+const MOCK_MODES = new Set(["development", "test", "mock"]);
+
+/** The loading rule for the browser core and the browser mock (ADR 0081).
+ * `src/browserCore.ts` is the one module that imports the core chunk, and it
+ * has exactly two importers: the publication worker and, in a build that
+ * carries the mock, the mock's graph (`src/mockGraph.ts`). Each build has at
+ * most one core chunk under assets/, reached only by that loader's dynamic
+ * import. A build without the mock (the desktop app, the quick-share viewer)
+ * contains neither the mock nor the core in its main bundle. */
+function browserCoreAssets(inWorker: boolean, mode: string): Plugin {
+  const src = normalizePath(fileURLToPath(new URL("./src/", import.meta.url)));
+  const coreDir = `${src}render/wasm-core/`;
+  const loader = `${src}browserCore.ts`;
+  const mockEntry = `${src}mock.ts`;
+  const importer = inWorker ? `${src}publishedGraph.worker.ts` : MOCK_MODES.has(mode) ? `${src}mockGraph.ts` : null;
+  const isMock = (id: string) => id.startsWith(`${src}mock`);
+  return {
+    name: "browser-core-assets",
+    apply: "build",
+    generateBundle(_, bundle) {
+      const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
+      const coreChunks = chunks.filter((chunk) => chunk.moduleIds.some((id) => id.startsWith(coreDir)));
+      if (!inWorker && !importer && chunks.some((chunk) => chunk.moduleIds.some(isMock))) {
+        this.error(`A ${mode} build must not contain the browser mock (src/mock*)`);
+      }
+      // Modules the bundle emits (rollup's graph also lists tree-shaken ones).
+      const emitted = new Set(chunks.flatMap((chunk) => chunk.moduleIds));
+      const importers = (this.getModuleInfo(loader)?.importers ?? []).filter((id) => emitted.has(id));
+      if (importers.some((id) => id !== importer)) {
+        this.error(`src/browserCore.ts may only be imported by ${importer ? importer.slice(src.length) : "nothing"} here, not by `
+          + importers.filter((id) => id !== importer).map((id) => id.slice(src.length)).join(", "));
+      }
+      const owner = chunks.find((chunk) => chunk.moduleIds.includes(loader));
+      if (!owner || !importer) {
+        if (coreChunks.length) this.error(`A ${mode} ${inWorker ? "worker" : "main"} bundle must not contain the browser core`);
+        return;
+      }
+      const [core] = coreChunks;
+      if (coreChunks.length !== 1 ||
+          !["lsdoc_wasm.js", "lsdoc_wasm_bytes.ts"].every((name) => core.moduleIds.includes(coreDir + name)) ||
+          !core.fileName.startsWith("assets/") ||
+          !owner.dynamicImports.includes(core.fileName) ||
+          chunks.some((chunk) => chunk.imports.includes(core.fileName)) ||
+          chunks.some((chunk) => chunk !== owner && chunk.dynamicImports.includes(core.fileName))) {
+        this.error(`Expected one lazy browser core chunk under assets/, loaded only by src/browserCore.ts for ${importer.slice(src.length)}`);
+      }
+      if (!inWorker) {
+        // The mock itself loads lazily too: no entry and no static import reaches it.
+        const mock = chunks.find((chunk) => chunk.moduleIds.includes(mockEntry));
+        if (!mock || mock.isEntry || chunks.some((chunk) => chunk.imports.includes(mock.fileName))) {
+          this.error("Expected the browser mock (src/mock.ts) in a chunk reached only by a dynamic import");
+        }
+      }
+    },
+  };
+}
+
+// Pages serves the viewer entry as its site-wide 404. Keep Vite's app assets
+// inert until the document's own route check, without a bootstrap request.
+function quickShareRoute(): Plugin {
+  return {
+    name: "quick-share-route",
+    apply: "build",
+    transformIndexHtml: { order: "post", handler(html) {
+      const assets = /^  (?:<script type="module"[^>]*><\/script>|<link rel="(?:stylesheet|modulepreload)"[^>]*>)\n/gm;
+      const tags = Array.from(html.matchAll(assets), match => match[0]).join("");
+      const script = html.match(/<script id="viewer-route">([\s\S]*?)<\/script>/)![1].replace(/\r\n?/g, "\n");
+      return html.replace(assets, "").replace("</head>", `<template id="viewer-assets">\n${tags}</template>\n</head>`)
+        .replace("sha256-viewer-route", `sha256-${createHash("sha256").update(script).digest("base64")}`);
+    } },
+  };
+}
+
 // Tauri expects a fixed port and serves the built assets from dist/.
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode }): UserConfig => {
 const viewer = mode === "quick-share";
 const outDir = viewer ? "artifacts/quick-share-viewer/build" : "dist";
 return {
   publicDir: viewer ? false : "public",
-  base: "./",
+  base: viewer ? "/s/2/" : "./",
   // Published readers use native emoji (editableEmoji.ts); the viewer needs
   // neither the desktop SVG bundle nor its root-relative development server.
-  plugins: [solid(), ...(!viewer ? [twemojiAssets(), pdfjsAssets()] : [])],
+  plugins: [solid(), browserCoreAssets(false, mode),
+    ...(viewer ? [quickShareRoute()] : [twemojiAssets(), pdfjsAssets()])],
+  worker: { format: "es", plugins: () => [browserCoreAssets(true, mode)] },
   // Upstream's legacy build supplies recent JS API polyfills to existing
   // WebKitGTK/Android WebViews. Main and worker use the same shared policy.
   resolve: { alias: [{ find: /^pdfjs-dist$/, replacement: fileURLToPath(new URL("./node_modules/pdfjs-dist/legacy/build/pdf.mjs", import.meta.url)) }] },
@@ -105,14 +182,17 @@ return {
     // (ENOSPC) and kills the dev server / vite-node. Guard:
     // src/viteWatchIgnore.guard.test.ts.
     watch: {
-      ignored: ["**/target/**", "**/.toolchain/**", "**/.cargo/**", "**/dist/**"],
+      ignored: ["**/target/**", "**/artifacts/**", "**/.toolchain/**", "**/.cargo/**", "**/dist/**"],
     },
   },
   build: {
     target: "esnext",
+    // pdf.js 6 ships nested CSS without transpiling it. Keep glyph positioning
+    // and selection styles usable on Tine's iOS 15.4 / macOS 12.3 WebViews.
+    cssTarget: "safari15.4",
     outDir,
     emptyOutDir: true,
-    // Keep even small KaTeX fonts as hashed files: g1's font-src is self-only.
+    // Keep even small KaTeX fonts as hashed files: the viewer's font-src is self-only.
     assetsInlineLimit: viewer ? 0 : 4096,
     rollupOptions: {
       // Two HTML entries: the main app and the standalone quick-capture window.

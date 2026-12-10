@@ -1,16 +1,6 @@
 //! Full and path-hinted graph-text reconciliation, ordered with store publication.
 use super::*;
 
-/// Storage spec §5.4 at Stamps depth, shared by the watcher and held opens:
-/// a racy stamp never matches; otherwise time, size, identity and change time
-/// match (a semantic scan deliberately ignores the last two).
-pub(crate) fn unchanged(old: &Stamp, new: &Stamp, racy: bool, scan_semantics: bool) -> bool {
-    !racy
-        && old.modified == new.modified
-        && old.len == new.len
-        && (scan_semantics || (old.identity == new.identity && old.changed == new.changed))
-}
-
 /// An ephemeral directory observation, never a cache or persisted record.
 struct PreparedWalk {
     began: Instant,
@@ -18,6 +8,61 @@ struct PreparedWalk {
     files: HashMap<PathBuf, Stamp>,
     errors: HashMap<PathBuf, String>,
     times: CollectTimes,
+}
+
+fn retain_unreadable_stamps<'a>(
+    previous: impl Iterator<Item = (&'a PathBuf, &'a Stamp)>,
+    now: &mut HashMap<PathBuf, Stamp>,
+    errors: &HashMap<PathBuf, String>,
+    incremental: bool,
+) {
+    if errors.is_empty() {
+        return;
+    }
+    for (path, value) in previous {
+        if path
+            .ancestors()
+            // An incremental self-error must not restore an exact removal.
+            .skip(usize::from(incremental))
+            .any(|ancestor| errors.contains_key(ancestor))
+        {
+            now.entry(path.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
+/// Storage spec §5.4 at Stamps depth, the one rule for "unchanged since its
+/// last observation": `new` has `old`'s time and size and, outside a semantic
+/// scan, its identity and change time, and `old` was not `racy` when observed
+/// (a same-size write in its time granule could hide behind it). A retry
+/// baseline (`retry_baseline`) never matches. The full diff decides by it, and
+/// so does a read of a held page (`Store::page`, A-H1).
+pub(crate) fn unchanged(old: &Stamp, new: &Stamp, racy: bool, scan_semantics: bool) -> bool {
+    !racy
+        && old.modified == new.modified
+        && old.len == new.len
+        && (scan_semantics || (old.identity == new.identity && old.changed == new.changed))
+}
+
+#[test]
+fn empty_errors_do_not_visit_prior_stamps() {
+    for size in [100, 1000] {
+        let visits = std::cell::Cell::new(0);
+        let path = PathBuf::from("pages/Page.md");
+        let stamp = Stamp {
+            modified: None,
+            len: 0,
+            identity: 0,
+            changed: 0,
+            rev: None,
+        };
+        let previous = (0..size).map(|_| {
+            visits.set(visits.get() + 1);
+            (&path, &stamp)
+        });
+        retain_unreadable_stamps(previous, &mut HashMap::new(), &HashMap::new(), true);
+        assert_eq!(visits.get(), 0, "prior stamp visits at N={size}");
+    }
 }
 
 impl Core {
@@ -29,7 +74,7 @@ impl Core {
         trigger: DiffTrigger,
     ) -> Result<(), LoadError> {
         if paths.is_none() {
-            return self.reconcile_full(include_config, scan_semantics, None, trigger);
+            return self.reconcile_full(include_config, scan_semantics, None, trigger, None);
         }
         let _writer = self.writer.lock().unwrap();
         self.reconcile_locked(paths, include_config, scan_semantics, trigger)
@@ -48,7 +93,7 @@ impl Core {
             DiffTrigger::WatchEvent
         };
         if paths.is_none() {
-            return self.reconcile_full(include_config, false, Some(batch), trigger);
+            return self.reconcile_full(include_config, false, Some(batch), trigger, None);
         }
         let _writer = self.writer.lock().unwrap();
         self.reconcile_inner(paths, include_config, false, Some(batch), trigger)
@@ -59,18 +104,25 @@ impl Core {
     /// recovery uses the separate writer-ordered reconciliation entry point. A
     /// publication or cache change while collecting invalidates the observation:
     /// retry rather than replacing a newer own-write baseline with older metadata.
-    fn reconcile_full(
+    pub(super) fn reconcile_full(
         &self,
         include_config: bool,
         scan_semantics: bool,
         batch: Option<WatchBatch>,
         trigger: DiffTrigger,
+        completion: Option<&mut Observations>,
     ) -> Result<(), LoadError> {
         if include_config {
             let _writer = self.writer.lock().unwrap();
+            #[cfg(test)]
+            let locked_at = Instant::now();
             // An actual config change retains its existing full reparse protocol.
             // Otherwise this bounded check visits no page paths.
             self.reconcile_inner(Some(&HashSet::new()), true, scan_semantics, batch, trigger)?;
+            #[cfg(test)]
+            if matches!(trigger, DiffTrigger::Rebuild) {
+                super::REBUILD_WRITER_TIME.with(|time| time.set(time.get() + locked_at.elapsed()));
+            }
         }
         loop {
             if self.closed.load(Ordering::Acquire) {
@@ -80,7 +132,7 @@ impl Core {
             let revision = self.changes.rev();
             let config = self.graph.current_config();
             let began = Instant::now();
-            let observed = SystemTime::now();
+            let observed = tine_core::clock::system_now();
             let (files, errors, times) = self.collect_full(&config);
             let prepared = PreparedWalk {
                 began,
@@ -90,10 +142,12 @@ impl Core {
                 times,
             };
             let _writer = self.writer.lock().unwrap();
+            #[cfg(test)]
+            let locked_at = Instant::now();
             if generation != self.graph.cache_generation() || revision != self.changes.rev() {
                 continue;
             }
-            return self.reconcile_prepared(
+            let result = self.reconcile_prepared(
                 None,
                 false,
                 scan_semantics,
@@ -101,7 +155,13 @@ impl Core {
                 trigger,
                 None,
                 Some(prepared),
+                completion,
             );
+            #[cfg(test)]
+            if matches!(trigger, DiffTrigger::Rebuild) {
+                super::REBUILD_WRITER_TIME.with(|time| time.set(time.get() + locked_at.elapsed()));
+            }
+            return result;
         }
     }
 
@@ -127,7 +187,15 @@ impl Core {
         batch: Option<WatchBatch>,
         trigger: DiffTrigger,
     ) -> Result<(), LoadError> {
-        self.reconcile_timed(paths, include_config, scan_semantics, batch, trigger, None)
+        self.reconcile_timed(
+            paths,
+            include_config,
+            scan_semantics,
+            batch,
+            trigger,
+            None,
+            None,
+        )
     }
 
     pub(super) fn reconcile_timed(
@@ -138,6 +206,7 @@ impl Core {
         batch: Option<WatchBatch>,
         trigger: DiffTrigger,
         deferred: Option<&mut Deferred>,
+        completion: Option<&mut Observations>,
     ) -> Result<(), LoadError> {
         self.reconcile_prepared(
             paths,
@@ -147,6 +216,7 @@ impl Core {
             trigger,
             deferred,
             None,
+            completion,
         )
     }
 
@@ -159,6 +229,7 @@ impl Core {
         trigger: DiffTrigger,
         deferred: Option<&mut Deferred>,
         prepared: Option<PreparedWalk>,
+        completion: Option<&mut Observations>,
     ) -> Result<(), LoadError> {
         let began = prepared
             .as_ref()
@@ -167,6 +238,8 @@ impl Core {
         // A rebuild or a bytes refresh ignores the stamp shortcut: every
         // file is hashed.
         let force = matches!(trigger, DiffTrigger::Rebuild | DiffTrigger::Bytes);
+        #[cfg(feature = "test-faults")]
+        let _cycle = crate::cost_counters::watcher_cycle(trigger.token(), paths.is_none());
         let result = self.reconcile_walk(
             paths,
             include_config,
@@ -176,6 +249,7 @@ impl Core {
             &mut walk,
             deferred,
             prepared,
+            completion,
         );
         if walk.full {
             self.graph
@@ -195,11 +269,12 @@ impl Core {
         walk: &mut CollectTimes,
         deferred: Option<&mut Deferred>,
         prepared: Option<PreparedWalk>,
+        completion: Option<&mut Observations>,
     ) -> Result<(), LoadError> {
         // §5.4: observation time of this cycle's stamps, taken before any is.
         let observed = prepared
             .as_ref()
-            .map_or_else(SystemTime::now, |walk| walk.observed);
+            .map_or_else(tine_core::clock::system_now, |walk| walk.observed);
         if self.closed.load(Ordering::Acquire) {
             return Err(LoadError::Closed);
         }
@@ -209,6 +284,9 @@ impl Core {
             });
         }
         let mut config_changed = false;
+        // Whether the reload moved the settings that decide which files are
+        // graph text and how they are named (`checkpoint::config_key`).
+        let mut build_changed = false;
         let mut config_file = None;
         if include_config {
             let path = self.graph.root.join("logseq/config.edn");
@@ -228,10 +306,13 @@ impl Core {
             // and publication (build-key changes also discard parsed pages).
             let moved = previous.as_ref().and_then(|value| value.rev.as_ref())
                 != current.as_ref().and_then(|value| value.rev.as_ref());
+            let key = || crate::store::checkpoint::config_key(&self.graph.current_config());
+            let before = moved.then(key);
             match moved.then(|| self.read_config(&path)) {
                 None => *previous = current,
                 Some(Ok(())) => {
                     config_changed = true;
+                    build_changed = before != Some(key());
                     let kind = match (previous.as_ref(), current.as_ref()) {
                         (None, Some(_)) => ChangeKind::Created,
                         (Some(_), None) => ChangeKind::Removed,
@@ -254,9 +335,9 @@ impl Core {
                 Some(Err(_)) => {}
             }
         }
-        // A changed config can change which files are graph text (`:hidden`,
-        // page and journal directories), so it takes a full scan.
-        let paths = if config_changed { None } else { paths };
+        // A changed build key can change which files are graph text
+        // (`:hidden`, page and journal directories), so it takes a full scan.
+        let paths = if build_changed { None } else { paths };
         let mut snapshot = self.snapshot.lock().unwrap();
         let (mut now, mut unreadable) = if let Some(paths) = paths {
             (
@@ -287,19 +368,7 @@ impl Core {
             crate::store::pause_at_hook(&self.after_collect_pause);
         }
         if let Some(errors) = unreadable.as_ref() {
-            for (path, value) in &*snapshot {
-                if path
-                    .ancestors()
-                    // Full-walk errors include failed file_type/lstat calls
-                    // on the file itself. Incremental errors are cloned from
-                    // the previous cycle: a stale self-error must not restore
-                    // a file that an exact removal notification just removed.
-                    .skip(usize::from(paths.is_some()))
-                    .any(|ancestor| errors.contains_key(ancestor))
-                {
-                    now.entry(path.clone()).or_insert_with(|| value.clone());
-                }
-            }
+            retain_unreadable_stamps(snapshot.iter(), &mut now, errors, paths.is_some());
         }
         let mut racy = self.racy.lock().unwrap();
         let mut refusals = self.read_refusals.lock().unwrap();
@@ -363,7 +432,13 @@ impl Core {
             files.push(config_file);
         }
         let mut pages = Vec::new();
-        let mut forwarded = Vec::new();
+        // A recovery hold can retire a row without changing the file. Its
+        // owner's first publication is owed even on an unchanged disk stamp.
+        let mut forwarded = if paths.is_none() {
+            self.graph.unindexed_held_keys()
+        } else {
+            Vec::new()
+        };
         let mut retired_errors = false;
         // One identity pass for the cycle (REVIEW-3a4 #6).
         let mut identities = crate::model::entry_identity::Memo::default();
@@ -388,7 +463,7 @@ impl Core {
                 continue;
             }
             if !force
-                && !config_changed
+                && !build_changed
                 && refusals.get(&path).is_some_and(|refusal| {
                     now.get(&path)
                         .is_some_and(|new| refusal.stamp.same_metadata(new))
@@ -411,7 +486,17 @@ impl Core {
                         new.rev = old.rev.clone();
                         continue;
                     }
-                    let hashed = racy::hash_settled(&path, new);
+                    let hashed = {
+                        #[cfg(feature = "test-faults")]
+                        let _cause = crate::cost_counters::watcher_read_cause(
+                            if same && racy.contains(&path) {
+                                crate::cost_counters::WatcherReadCause::RacyRehash
+                            } else {
+                                crate::cost_counters::WatcherReadCause::InitialHash
+                            },
+                        );
+                        racy::hash_settled(&path, new)
+                    };
                     if same && matches!(hashed, Ok(false)) && !refused {
                         // §5.4: a racy stamp cannot vouch for the bytes, so
                         // they were reread; it stops being racy once observed
@@ -430,9 +515,17 @@ impl Core {
                     }
                     hash_error = hashed.err();
                 } else if let Some(new) = now.get_mut(&path) {
+                    #[cfg(feature = "test-faults")]
+                    let _cause = crate::cost_counters::watcher_read_cause(
+                        crate::cost_counters::WatcherReadCause::InitialHash,
+                    );
                     hash_error = racy::hash_settled(&path, new).err();
                 }
             } else if let Some(new) = now.get_mut(&path) {
+                #[cfg(feature = "test-faults")]
+                let _cause = crate::cost_counters::watcher_read_cause(
+                    crate::cost_counters::WatcherReadCause::InitialHash,
+                );
                 // Keep exact notifications on their existing one-stamp path:
                 // sync_file_internal compares this hash with the bounded read.
                 // Only a failed read needs the extra metadata observation below.
@@ -616,7 +709,11 @@ impl Core {
         drop(snapshot);
         if !forwarded.is_empty() {
             if let Some(forward) = self.forward.lock().unwrap().as_ref() {
-                forward(forwarded, None);
+                let done = completion.map(|wait| {
+                    wait.count += forwarded.len();
+                    wait.done.clone()
+                });
+                forward(forwarded, done);
             }
         }
         walk.changed = files.len() as u64;
@@ -796,7 +893,7 @@ mod tests {
                 .write(true)
                 .open(&path)
                 .unwrap()
-                .set_modified(SystemTime::now() - Duration::from_secs(3600))
+                .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
                 .unwrap();
         }
         let store = Arc::new(
@@ -815,7 +912,7 @@ mod tests {
         let path = dir.path().join("pages/P0.md");
         let file = fs::File::options().write(true).open(&path).unwrap();
         break_file(&path);
-        file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        file.set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         racy::HASH_ATTEMPTS.with(|count| count.set(0));
         core.reconcile(None, false, false, DiffTrigger::Test)
@@ -850,7 +947,7 @@ mod tests {
         }
         // A metadata-only touch must retry even if the bytes/revision still
         // match the previous refused observation (including denied opens).
-        file.set_modified(SystemTime::now() - Duration::from_secs(7200))
+        file.set_modified(tine_core::clock::system_now() - Duration::from_secs(7200))
             .unwrap();
         core.reconcile(None, false, true, DiffTrigger::Test)
             .unwrap();
@@ -944,7 +1041,7 @@ mod tests {
             .write(true)
             .open(path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
     }
 
@@ -1122,26 +1219,33 @@ mod tests {
 
     #[test]
     fn a_panicking_promoted_journal_leaves_other_pages_usable() {
-        let (dir, store) = open();
-        store.watch.stop_background_for_test();
+        // The watcher hints below must name the store's canonical paths, as its
+        // own events do: see `open`.
+        let dir = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+        fs::create_dir(dir.path().join("pages")).unwrap();
+        fs::write(dir.path().join("pages/P1.md"), "- original\n").unwrap();
         fs::create_dir(dir.path().join("journals")).unwrap();
-        let winner = dir.path().join("journals/2026_10_02.md");
-        let loser = dir.path().join("journals/2026-10-02.md");
+        let winner = dir.path().join("journals/2026-10-02.md");
+        let loser = dir.path().join("journals/2026_10_02.md");
         fs::write(&winner, "- winning journal [[P1]]\n").unwrap();
         fs::write(
             &loser,
-            format!("- {}\n", crate::model::TEST_PAGE_PARSE_PANIC_SENTINEL),
+            format!(
+                "- {}\n",
+                crate::model::TEST_EXTERNAL_SYNC_PARSE_PANIC_SENTINEL
+            ),
         )
         .unwrap();
-        store.refresh(crate::Depth::Bytes).unwrap();
-        assert!(store.whole_graph().unwrap().unreadable_files().is_empty());
+        let store = crate::Store::open(dir.path(), Default::default())
+            .unwrap()
+            .0;
+        store.whole_graph_reconciled().unwrap();
+        store.watch.stop_background_for_test();
+        // Losing files are parsed for physical safety now. Their parse errors
+        // remain isolated when the file later becomes the opening claimant.
+        assert_eq!(store.whole_graph().unwrap().unreadable_files().len(), 1);
         fs::remove_file(&winner).unwrap();
-        store
-            .graph
-            .fail_sync_parse_once
-            .store(true, Ordering::Release);
         store.refresh(crate::Depth::Bytes).unwrap();
-        assert!(!store.graph.fail_sync_parse_once.load(Ordering::Acquire));
         let view = store.whole_graph().unwrap();
         let unreadable: Vec<_> = view
             .unreadable_files()
@@ -1150,7 +1254,7 @@ mod tests {
             .collect();
         assert_eq!(
             unreadable,
-            [crate::FileId::from("journals/2026-10-02.md".to_owned())]
+            [crate::FileId::from("journals/2026_10_02.md".to_owned())]
         );
         assert!(view.explicit_referrers(&["P1".into()]).is_empty());
         assert_eq!(
@@ -1263,11 +1367,12 @@ mod tests {
                 None,
                 Some(PreparedWalk {
                     began: Instant::now(),
-                    observed: SystemTime::now(),
+                    observed: tine_core::clock::system_now(),
                     files,
                     errors,
                     times,
                 }),
+                None,
             )
             .unwrap();
         }
@@ -1288,6 +1393,7 @@ mod tests {
     fn gh543_r1_save_racing_append_or_truncation_remains_a_conflict() {
         for external in ["- original\n- external append\n", "- cut\n"] {
             let (dir, store) = open();
+            let host_writer = crate::test_host_writer::HostWriter::start(&store);
             store.watch.stop_background_for_test();
             let path = dir.path().join("pages/P0.md");
             let id = PageId::from("pages/P0.md");
@@ -1298,14 +1404,19 @@ mod tests {
                 *hook.borrow_mut() =
                     Some(Box::new(move || fs::write(delivering, external).unwrap()));
             });
-            let outcome = store.save(
+            let outcome = host_writer.save(
                 crate::EditKind::SaveBlock,
                 &id,
                 crate::SaveBase::Existing(read.rev),
                 &read.doc,
             );
             assert!(
-                matches!(outcome, crate::SaveOutcome::Conflict { .. }),
+                matches!(
+                    outcome,
+                    Err(crate::test_host_writer::SaveRefused::Planned(
+                        crate::Why::Conflict { disk: Some(_), .. }
+                    ))
+                ),
                 "external delivery during save staging must use the conflict flow: {outcome:?}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), external);
@@ -1325,7 +1436,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         let delivering = path.clone();
         crate::model::READ_PARSE_BYTES_HOOK.with(|hook| {
@@ -1395,7 +1506,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         core.reconcile(None, false, false, DiffTrigger::Test)
             .unwrap();
@@ -1404,7 +1515,7 @@ mod tests {
             .unwrap()
             .unreadable_files()
             .iter()
-            .any(|(id, reason)| id.as_str() == "pages/P0.md" && reason.contains("utf-8")));
+            .any(|(id, reason)| id.as_str() == "pages/P0.md" && reason.contains("UTF-8")));
         fs::write(&path, "- complete 🐈\n").unwrap();
         core.reconcile(None, false, false, DiffTrigger::Test)
             .unwrap();
@@ -1475,7 +1586,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         core.reconcile(None, false, false, DiffTrigger::Test)
             .unwrap();
@@ -1505,7 +1616,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         core.reconcile(None, false, false, DiffTrigger::Test)
             .unwrap();
@@ -1627,6 +1738,7 @@ mod tests {
     #[test]
     fn focus_observation_retries_an_intervening_save_and_keeps_external_changes() {
         let (dir, store) = open();
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         let core = store.watch.core_for_load();
         // REG-LOAD-FLAKY-FOCUS-WRITER: only the refresh may reach the walk
         // pause, and only this test may hold the writer while it waits there.
@@ -1664,13 +1776,13 @@ mod tests {
         let mut read = store.page(&id).unwrap();
         read.doc.blocks[0].raw = "saved during observation".into();
         assert!(matches!(
-            store.save(
+            host_writer.save(
                 crate::EditKind::SaveBlock,
                 &id,
                 crate::SaveBase::Existing(read.rev),
                 &read.doc
             ),
-            crate::SaveOutcome::Saved(_)
+            Ok(_)
         ));
         // A concurrent config publication changes eligibility as well as the
         // generation. Its writer must not wait for a directory-read guard.

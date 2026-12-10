@@ -61,9 +61,9 @@ fn files(root: &Path, area: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Run `write` while another reservation holds `held`: the writer plans
+/// Run `write` while another test pause holds `held`: the writer plans
 /// from `held`'s current bytes and waits at the host's admission. Then an
-/// external editor rewrites `held` to `edited`, and the reservation ends.
+/// external editor rewrites `held` to `edited`, and the pause ends.
 /// The writer's result.
 fn edited_between_plan_and_admission(
     f: &Hosted,
@@ -80,7 +80,7 @@ fn edited_between_plan_and_admission(
         });
         assert!(
             finished.recv_timeout(Duration::from_millis(500)).is_err(),
-            "the writer finished while another reservation holds {held}"
+            "the writer finished while another test pause holds {held}"
         );
         fs::write(f.root.join(held), edited).unwrap();
         drop(reservation);
@@ -139,6 +139,7 @@ fn a_non_page_rescue_is_published_by_the_host() {
         &f.store,
         &f._dir.path().join("app"),
         "test-graph",
+        tine_store::DraftOwnership::Owned,
         move |page, kinds| {
             sent.send((page.to_owned(), kinds.to_vec())).unwrap();
         },
@@ -173,6 +174,27 @@ fn a_non_page_rescue_preserves_invalid_utf8() {
     pages::rename_file_to_page(&f.store, &f.host, src, "Rescued").unwrap();
     assert_eq!(fs::read(f.root.join("pages/Rescued.md")).unwrap(), bytes);
     assert!(!f.root.join(src).exists());
+}
+
+/// R6: rescue preserves imported bytes even when their source exceeds the
+/// page parser's depth limit. Ordinary page creation still refuses this input.
+#[test]
+fn a_non_page_rescue_preserves_excessive_depth_bytes() {
+    let _guard = crate::integration_lock();
+    let f = hosted(&[]);
+    let source = "pages/Deep.sync-conflict-20261012-000000-DEVICE.md";
+    let hostile = format!("- {}x{}\n", "[".repeat(513), "]".repeat(513));
+    fs::write(f.root.join(source), hostile.as_bytes()).unwrap();
+    f.store.refresh(tine_store::Depth::Bytes).unwrap();
+    pages::rename_file_to_page(&f.store, &f.host, source, "Deep").unwrap();
+    assert!(!f.root.join(source).exists());
+    assert_eq!(
+        fs::read(f.root.join("pages/Deep.md")).unwrap(),
+        hostile.as_bytes()
+    );
+    assert!(f.host.quiesce_for_tests(Duration::from_secs(10)));
+    let live = f.store.whole_graph().unwrap().unreadable_files().to_vec();
+    assert!(live.iter().any(|(id, _)| id.as_str() == "pages/Deep.md"));
 }
 
 #[test]

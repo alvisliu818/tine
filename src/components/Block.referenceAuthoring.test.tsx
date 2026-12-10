@@ -1,5 +1,6 @@
-import { maybeEditorIn, type EditorDriver } from "../tests/editorDriver";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { maybeEditorIn, type EditorDriver, type EditorKind } from "../tests/editorDriver";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { setCm6EditorEnabled } from "../editor/cm6Setting";
 import { For, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
@@ -11,13 +12,15 @@ import { initParser } from "../render/parse";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { BlockDto, PageDto, PageEntry, PageRead } from "../types";
 import { Block } from "./Block";
+import { preloadCm6Editor } from "./EditorGate";
 import { isConflicted } from "../document/host/wiring";
 import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { openAsLoaded } from "./hostConflict.test.support";
 import { setPinyinMatchingEnabled } from "../launcherRanking";
 import { setActiveLocale } from "../i18n";
+import { expectOrderedIn } from "../testOrder.test.support";
 
-beforeAll(() => initParser());
+beforeAll(async () => { await initParser(); await preloadCm6Editor(); });
 
 const V4_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -47,9 +50,7 @@ function update(textarea: EditorDriver) {
 
 function inputAt(textarea: EditorDriver, value: string, caret: number) {
   textarea.element.focus();
-  textarea.replaceText(value);
-  textarea.select(caret, caret);
-  textarea.reportInput({ bubbles: true, inputType: "insertText", data: value[caret - 1] ?? null });
+  textarea.input(value, caret, { inputType: "insertText", data: value[caret - 1] ?? null });
 }
 
 function entry(name: string): PageEntry {
@@ -60,7 +61,18 @@ function accept(textarea: EditorDriver, key: "Enter" | "Tab" = "Enter") {
   textarea.keydown(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
 }
 
-describe("reference authoring", () => {
+// Both block editors share the completion contract (CM6 stage 1, D-20261025-BW):
+// the CM6 (( picker once inserted the runtime key while the target was stamped
+// with a fresh UUID, a dangling reference.
+describe.each<EditorKind>(["textarea", "cm6"])("reference authoring (%s editor)", (kind) => {
+  beforeEach(async () => {
+    // jsdom has no layout; CM6 measures ranges (empty geometry, as setup.cm6.ts).
+    if (!Range.prototype.getClientRects) Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+    if (!Range.prototype.getBoundingClientRect) Range.prototype.getBoundingClientRect = () => new DOMRect();
+    setCm6EditorEnabled(kind === "cm6"); await Promise.resolve();
+  });
+  afterEach(() => setCm6EditorEnabled(false));
+
   it("keeps native rows ahead of Pinyin at the rendered completion boundary and refreshes when disabled", async () => {
     const lookup = vi.spyOn(backend(), "quickSwitch").mockImplementation(async (_query, limit, _editor, enabled) => limit === 0 ? [] : [
       { ...entry("x beijing"), match_class: "substring" },
@@ -75,7 +87,7 @@ describe("reference authoring", () => {
       inputAt(textarea, "[[beijing", 9);
       const labels = () => [...document.querySelectorAll(".autocomplete .ac-label")].map(row => row.textContent);
       await vi.waitFor(() => expect(labels()).toContain("北京"));
-      expect(labels().indexOf("x beijing")).toBeLessThan(labels().indexOf("北京"));
+      expectOrderedIn(labels(), "x beijing", "北京");
       const editor = lookup.mock.calls.find(call => call[0] === "beijing")![2]!;
       expect(editor.session).toBeTypeOf("string");
       setPinyinMatchingEnabled(false);
@@ -85,13 +97,13 @@ describe("reference authoring", () => {
     } finally { setPinyinMatchingEnabled(false); dispose(); }
   });
 
-  it("releases baseline keys again when an obsolete native request replies after completion closes", async () => {
+  it.each([false, true])("releases baseline keys again when an obsolete native request replies after completion closes (Pinyin=%s)", async enabled => {
     let finish: ((pages: PageEntry[]) => void) | undefined;
     const lookup = vi.spyOn(backend(), "quickSwitch").mockImplementation(async (_query, limit) => {
       if (limit === 0) return [];
       return new Promise<PageEntry[]>(resolve => { finish = resolve; });
     });
-    setPinyinMatchingEnabled(true);
+    setPinyinMatchingEnabled(enabled);
     loadSingle(page(""));
     startEditing("reference-authoring", 0);
     const { root, dispose } = mount(() => <For each={pageByName("Reference authoring")?.roots ?? []}>{id => <Block id={id} />}</For>);
@@ -123,7 +135,7 @@ describe("reference authoring", () => {
       inputAt(textarea, kind === "page" ? "[[Fz]]" : "#Fz", kind === "page" ? 4 : 3);
       const expected = kind === "page" ? 'Create "Fz"' : "Create #Fz";
       await vi.waitFor(() => expect(document.body.querySelector(".autocomplete .ac-label")?.textContent).toBe(expected));
-      expect(quickSwitch).toHaveBeenLastCalledWith("Fz", 100, { pageName: "Reference authoring", blockId: "reference-authoring", originalRaw: "" }, false);
+      expect(quickSwitch).toHaveBeenLastCalledWith("Fz", 100, { pageName: "Reference authoring", blockId: "reference-authoring", originalRaw: "", session: expect.any(String) }, false);
       accept(textarea);
       expect(textarea.value().trim()).toBe(kind === "page" ? "[[Fz]]" : "#Fz");
     } finally { dispose(); }
@@ -234,7 +246,7 @@ describe("reference authoring", () => {
       const textarea = maybeEditorIn(root) as EditorDriver;
       inputAt(textarea, "[[P]]", 3);
       await vi.waitFor(() => expect(document.body.querySelector(".autocomplete .ac-label")?.textContent).toBe("Parity Target"));
-      expect(quickSwitch).toHaveBeenLastCalledWith("P", 100, { pageName: "Reference authoring", blockId: "reference-authoring", originalRaw: "[[P]]" }, false);
+      expect(quickSwitch).toHaveBeenLastCalledWith("P", 100, { pageName: "Reference authoring", blockId: "reference-authoring", originalRaw: "[[P]]", session: expect.any(String) }, false);
 
       // Type the rest and accept immediately, before the 90 ms backend debounce.
       // The visible row is still legitimate, but replacement must use the live
@@ -505,7 +517,7 @@ describe("reference authoring", () => {
     } finally { dispose(); }
   });
 
-  it("does not let an older same-location page lookup overwrite newer results", async () => {
+  it("does not show a superseded same-location page reply while the newest lookup is queued", async () => {
     const pending: { query: string; resolve: (pages: PageEntry[]) => void }[] = [];
     vi.spyOn(backend(), "quickSwitch").mockImplementation((query) =>
       new Promise<PageEntry[]>((resolve) => pending.push({ query, resolve }))
@@ -521,14 +533,14 @@ describe("reference authoring", () => {
       await vi.waitFor(() => expect(pending.map((request) => request.query)).toEqual(["P"]));
 
       inputAt(textarea, "[[Parity]]", 8);
+      // GH #899 bounds page reads to one active request. The old reply must
+      // never appear, including while its successor is waiting to start.
+      pending[0].resolve([entry("Parity Old")]);
       await vi.waitFor(() => expect(pending.map((request) => request.query)).toEqual(["P", "Parity"]));
+      expect([...document.body.querySelectorAll(".autocomplete .ac-label")].map(row => row.textContent)).not.toContain("Parity Old");
 
       pending[1].resolve([entry("Parity New")]);
       await vi.waitFor(() => expect(document.body.querySelector(".autocomplete .ac-label")?.textContent).toBe("Parity New"));
-      pending[0].resolve([entry("Parity Old")]);
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(document.body.querySelector(".autocomplete .ac-label")?.textContent).toBe("Parity New");
     } finally {
       dispose();
     }

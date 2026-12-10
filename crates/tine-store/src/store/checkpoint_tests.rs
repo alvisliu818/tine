@@ -91,7 +91,7 @@ fn a_moved_block_keeps_its_exact_owner_across_warm_launch() {
         .whole_graph_reconciled()
         .unwrap()
         .graph
-        .block_owner_page(id);
+        .block_owner_page(id, true);
     // External move: the destination arrives before the source removal.
     fs::write(
         root.path().join("pages/B.md"),
@@ -116,13 +116,13 @@ fn a_moved_block_keeps_its_exact_owner_across_warm_launch() {
     assert_eq!(parse_passes(&loaded), 0);
     assert_eq!(
         view.graph
-            .block_owner_page(id)
+            .block_owner_page(id, true)
             .map(|(_, (entry, _))| entry.name.as_str()),
         Some("B")
     );
     assert_eq!(view.graph.block_index_full_builds(), 0);
     assert_eq!(
-        view.blocks(&[id.to_owned()]).unwrap()[0]
+        view.blocks(&[id.to_owned()], true).unwrap()[0]
             .as_ref()
             .unwrap()
             .page,
@@ -144,6 +144,342 @@ fn write_checkpoint(root: &Path, cp: &Path) {
 }
 
 #[test]
+fn pre_ecmascript_editor_trim_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/Trim.md"),
+        "- \u{feff}TODO bom\n- \u{85}TODO nel\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 20 can retain marker/planning projections and query indexes built
+    // with Rust whitespace rather than OG's ECMAScript left trim.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&20_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old derived state must rebuild");
+    let read = store.page(&PageId::from("pages/Trim.md")).unwrap();
+    assert_eq!(read.doc.blocks[0].marker.as_deref(), Some("TODO"));
+    assert_eq!(read.doc.blocks[1].marker, None);
+    store.close();
+}
+
+#[test]
+fn pre_native_header_checkpoints_rebuild_once_then_load() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("pages")).unwrap();
+    let path = root.path().join("pages/Empty.org");
+    let text = ":PROPERTIES:\n:END:\n";
+    fs::write(&path, text).unwrap();
+    set_mtime(&path, old());
+    let dir = tempfile::tempdir().unwrap();
+    let cp = dir.path().join("graph.bin");
+    write_checkpoint(root.path(), &cp);
+    // The unchanged envelope/body schema lets us stamp a valid checkpoint as
+    // generation 31. Rejection must happen before its derived state is served.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&31_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+
+    let rebuilt = open_cp(root.path(), &cp);
+    rebuilt.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&rebuilt), "format");
+    assert_eq!(
+        parse_passes(&rebuilt),
+        1,
+        "rebuild parses the one page once"
+    );
+    let check_header = |store: &Store| {
+        let view = store.whole_graph_reconciled().unwrap();
+        let (_, doc) = view
+            .graph
+            .pages
+            .slots()
+            .map(|(_, page)| page)
+            .find(|(entry, _)| entry.rel_path_str() == "pages/Empty.org")
+            .unwrap();
+        let pre = doc.pre_block.as_deref().unwrap();
+        let rows = tine_core::page_properties::pre_block_projections(pre, true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].0,
+            tine_core::page_properties::PreBlockKind::Properties
+        );
+        assert_eq!(rows[0].1.raw(), ":PROPERTIES:\n:END:");
+        assert!(doc.roots.is_empty());
+    };
+    check_header(&rebuilt);
+    warm(&rebuilt);
+    let image = captured(&rebuilt);
+    let fresh = Store::open(root.path(), Default::default()).unwrap().0;
+    warm(&fresh);
+    check_header(&fresh);
+    assert_eq!(
+        image,
+        captured(&fresh),
+        "rebuilt indexes equal a cold build"
+    );
+    assert_eq!(
+        rebuilt
+            .whole_graph_reconciled()
+            .unwrap()
+            .graph
+            .block_index_image(),
+        fresh
+            .whole_graph_reconciled()
+            .unwrap()
+            .graph
+            .block_index_image()
+    );
+    fresh.close();
+    assert!(matches!(
+        rebuilt.write_checkpoint_now(),
+        Some(CheckpointWrite::Written { .. })
+    ));
+    rebuilt.close();
+
+    let loaded = open_cp(root.path(), &cp);
+    loaded.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&loaded), "loaded");
+    assert_eq!(parse_passes(&loaded), 0, "the rebuild happens only once");
+    check_header(&loaded);
+    warm(&loaded);
+    assert_eq!(image, captured(&loaded));
+    loaded.close();
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
+fn pre_shared_planning_line_checkpoints_are_rebuilt() {
+    let root = graph();
+    let page = root.path().join("pages/Planning.md");
+    let id = "83897d40-79d2-438d-b60e-11a116c2b57e";
+    fs::write(
+        &page,
+        format!(
+            "- Review\n  SCHEDULED: <2026-11-19\n   Thu> DEADLINE: <2026-11-20 Fri>\n  id:: {id}\n"
+        ),
+    )
+    .unwrap();
+    set_mtime(&page, old());
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&39_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0);
+    let blocks = graph.blocks(&[id.to_owned()], true).unwrap();
+    let block = &blocks[0].as_ref().unwrap().blocks[0];
+    assert!(block
+        .scheduled
+        .as_deref()
+        .unwrap()
+        .starts_with("2026-11-19"));
+    assert_eq!(block.deadline.as_deref(), Some("2026-11-20 Fri"));
+    store.close();
+}
+
+/// FORMAT 22 (D-20261102-CM4 CM-REFONLY): a format-21 referenced-name index
+/// lacks property-key and task-marker (and priority) pages; it must rebuild, so the
+/// reference-only pages appear on a warm launch over unchanged files.
+#[test]
+fn pre_reference_only_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/Refs.md"),
+        "- TODO task\n- LATER plan\n- note\n  rating:: 5\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&21_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    let absent: Vec<String> = graph
+        .inventory(crate::InventoryScope::All)
+        .0
+        .iter()
+        .filter(|entry| matches!(entry.target, crate::Resolved::Absent { .. }))
+        .map(|entry| entry.name.to_lowercase())
+        .collect();
+    for key in ["todo", "later", "rating"] {
+        assert!(
+            absent.iter().any(|k| k == key),
+            "{key} missing from {absent:?}"
+        );
+    }
+    store.close();
+}
+
+/// FORMAT 23 (CM step 2 batch 8): a format-22 checkpoint's reference indexes
+/// never read the prose before a page's first block; it must rebuild, so a
+/// warm launch over unchanged files lists that prose in Linked References.
+#[test]
+fn pre_preamble_reference_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(root.path().join("pages/Prose.md"), "[[Target]] in prose\n").unwrap();
+    fs::write(root.path().join("pages/Target.md"), "- target\n").unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&22_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old derived state must rebuild");
+    let linked = graph.backlinks("Target").unwrap();
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert_eq!(linked[0].page, "Prose");
+    store.close();
+}
+
+/// FORMAT 24 (CM step 2 batch 9, D-20261019-Q8): a format-23 checkpoint's
+/// memoized reference-query answers matched the literal name only; it must
+/// rebuild, so a warm launch over unchanged files answers `[[ML]]` with the
+/// blocks that link the page by its other name.
+#[test]
+fn literal_reference_query_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/Machine Learning.md"),
+        "alias:: ML\n\n- intro\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("pages/Notes.md"),
+        "- also [[Machine Learning]]\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    let written = open_cp(root.path(), &cp);
+    written
+        .whole_graph_reconciled()
+        .unwrap()
+        .query("[[ML]]", crate::QueryDialect::Simple)
+        .unwrap();
+    assert!(matches!(
+        written.write_checkpoint_now(),
+        Some(CheckpointWrite::Written { .. })
+    ));
+    written.close();
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&23_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old derived state must rebuild");
+    let crate::QueryResult::Simple(groups) =
+        graph.query("[[ML]]", crate::QueryDialect::Simple).unwrap()
+    else {
+        panic!("simple rows")
+    };
+    let pages: Vec<&str> = groups.iter().map(|g| g.page.as_str()).collect();
+    assert!(pages.contains(&"Notes"), "{pages:?}");
+    store.close();
+}
+
+/// FORMAT 25 (CM step 2 batch 11, D-20261103-CMA CM-NAMES (1)): a format-24
+/// checkpoint holds the names the old file-name decoder gave (`___lead.md` was
+/// "/lead", `%E9.md` was U+FFFD) in its claimants and `name_by_path`; it must
+/// rebuild, so a warm launch over unchanged files names them as OG does.
+#[test]
+fn old_file_name_decoder_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("logseq/config.edn"),
+        "{:preferred-format :markdown :file/name-format :triple-lowbar}\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("pages/___lead.md"), "- lead\n").unwrap();
+    fs::write(root.path().join("pages/%E9.md"), "- escape\n").unwrap();
+    let cp = root.path().join("launch.bin");
+    let written = open_cp(root.path(), &cp);
+    written.whole_graph_reconciled().unwrap();
+    assert!(matches!(
+        written.write_checkpoint_now(),
+        Some(CheckpointWrite::Written { .. })
+    ));
+    written.close();
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&24_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old derived state must rebuild");
+    for (name, path) in [("lead", "pages/___lead.md"), ("%E9", "pages/%E9.md")] {
+        match graph.resolve(name, false) {
+            crate::Resolved::Existing { id, .. } => assert_eq!(id.as_str(), path),
+            _ => panic!("{name} does not name {path}"),
+        }
+    }
+    store.close();
+}
+
+#[test]
+fn format25_preamble_query_checkpoints_rebuild_once_then_load() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/A.md"),
+        "Prose [[One]]\n\n- ordinary\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    let written = open_cp(root.path(), &cp);
+    let rows = |store: &Store| {
+        let crate::QueryResult::Simple(groups) = store
+            .whole_graph()
+            .unwrap()
+            .query("[[One]]", crate::QueryDialect::Simple)
+            .unwrap()
+        else {
+            panic!("simple rows")
+        };
+        groups
+            .iter()
+            .flat_map(|g| &g.blocks)
+            .filter(|b| b.page_preamble)
+            .count()
+    };
+    assert_eq!(rows(&written), 1);
+    assert!(matches!(
+        written.write_checkpoint_now(),
+        Some(CheckpointWrite::Written { .. })
+    ));
+    written.close();
+    // The envelope rejects the old format before attempting its body decode.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&25_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let rebuilt = open_cp(root.path(), &cp);
+    assert_eq!(rows(&rebuilt), 1);
+    assert_eq!(load_outcome(&rebuilt), "format");
+    assert!(parse_passes(&rebuilt) > 0);
+    assert!(matches!(
+        rebuilt.write_checkpoint_now(),
+        Some(CheckpointWrite::Written { .. })
+    ));
+    rebuilt.close();
+    let loaded = open_cp(root.path(), &cp);
+    assert_eq!(rows(&loaded), 1);
+    assert_eq!(load_outcome(&loaded), "loaded");
+    loaded.close();
+}
+
+#[test]
 fn gh699_old_property_extraction_checkpoints_are_rebuilt() {
     let root = graph();
     fs::write(
@@ -161,7 +497,11 @@ fn gh699_old_property_extraction_checkpoints_are_rebuilt() {
     let view = store.whole_graph_reconciled().unwrap();
     assert_eq!(load_outcome(&store), "format");
     assert!(parse_passes(&store) > 0, "old derived state must rebuild");
-    assert!(!view.graph.alias_owner_paths("buzz").unwrap().is_empty());
+    assert!(!view
+        .graph
+        .alias_owner_paths("buzz", None)
+        .unwrap()
+        .is_empty());
     let crate::QueryResult::Simple(groups) = view
         .query("(page-tags eng)", crate::QueryDialect::Simple)
         .unwrap()
@@ -169,6 +509,175 @@ fn gh699_old_property_extraction_checkpoints_are_rebuilt() {
         panic!("simple rows")
     };
     assert_eq!(groups.len(), 1);
+    store.close();
+}
+
+#[test]
+fn pre_escaped_plain_property_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/D.md"),
+        "tags:: \\#x, a\\[b\n- body\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&33_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(
+        parse_passes(&store) > 0,
+        "old reference evidence must rebuild"
+    );
+    assert_eq!(graph.backlinks("#x").unwrap().len(), 1);
+    store.close();
+}
+
+#[test]
+fn pre_document_grammar_property_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/D.md"),
+        "alias:: {{embed [[Embedded]]}}\n\n- body\n  tags:: # x\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 34 can retain the heading member `# x` and the alias relation
+    // built by the value-only alias reader.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&34_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(
+        parse_passes(&store) > 0,
+        "old reference evidence must rebuild"
+    );
+    assert!(graph.backlinks("# x").unwrap().is_empty());
+    assert!(!graph
+        .graph
+        .alias_owner_paths("embedded", None)
+        .unwrap()
+        .is_empty());
+    store.close();
+}
+
+#[test]
+fn pre_top_level_property_member_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/D.md"),
+        "alias:: **[[Bold]]**\n\n- body\n  tags:: [[Outer [[Inner]]]]\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 35 can retain `Inner` (a nested link's inner page) as a property
+    // reference and `Bold` (a link inside emphasis) as an alias.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&35_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(
+        parse_passes(&store) > 0,
+        "old reference evidence must rebuild"
+    );
+    assert!(graph.backlinks("Inner").unwrap().is_empty());
+    assert_eq!(graph.backlinks("Outer [[Inner]]").unwrap().len(), 1);
+    assert!(graph
+        .graph
+        .alias_owner_paths("bold", None)
+        .is_none_or(|owners| owners.is_empty()));
+    store.close();
+}
+
+#[test]
+fn pre_header_boundary_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/D.md"),
+        "alias:: One\n\nalias:: Two\n- body\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 37 read both property nodes of a Markdown preamble as page
+    // properties. OG reads only the first node, so `Two` is no alias.
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&37_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old page properties must rebuild");
+    assert!(graph
+        .graph
+        .alias_owner_paths("one", None)
+        .is_some_and(|owners| !owners.is_empty()));
+    assert!(graph
+        .graph
+        .alias_owner_paths("two", None)
+        .is_none_or(|owners| owners.is_empty()));
+    store.close();
+}
+
+#[test]
+fn pre_opening_text_checkpoints_are_rebuilt() {
+    let root = graph();
+    let pages = root.path().join("pages");
+    let o = "#+TITLE: O\n[[Opening X]]\n#+ALIAS: y\n* Head\n";
+    fs::write(pages.join("O.org"), o).unwrap();
+    fs::write(pages.join("M.md"), "k:: x\n#+b: [[Opening Y]]\n- b\n").unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 38 read neither link: the Org text sat inside the header, and a
+    // Markdown `#+b:` line was no property OG-style (REG-CM-ORG-TEXT-BETWEEN-
+    // DIRECTIVES, REG-CM-MD-DIRECTIVE-LINK).
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&38_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(parse_passes(&store) > 0, "old references must rebuild");
+    assert_eq!(graph.backlinks("Opening X").unwrap().len(), 1);
+    assert_eq!(graph.backlinks("Opening Y").unwrap().len(), 1);
+    store.close();
+}
+
+#[test]
+fn pre_whole_value_property_parse_checkpoints_are_rebuilt() {
+    let root = graph();
+    fs::write(
+        root.path().join("pages/D.md"),
+        "- body\n  foo:: {{x **[[Inside]]}} [[Value]]**\n",
+    )
+    .unwrap();
+    let cp = root.path().join("launch.bin");
+    write_checkpoint(root.path(), &cp);
+    // Format 36 read the macro's bytes in place and referenced both pages.
+    // mldoc's macro-disabled parse keeps no member, so OG keeps the value as a
+    // string and references only its ordinary parse's top-level `[[Value]]`
+    // (fixture row `foo` / `{{x **[[a]]}} [[b]]**`: `b`).
+    let mut bytes = fs::read(&cp).unwrap();
+    bytes[8..12].copy_from_slice(&36_u32.to_le_bytes());
+    fs::write(&cp, bytes).unwrap();
+    let store = open_cp(root.path(), &cp);
+    let graph = store.whole_graph_reconciled().unwrap();
+    assert_eq!(load_outcome(&store), "format");
+    assert!(
+        parse_passes(&store) > 0,
+        "old reference evidence must rebuild"
+    );
+    assert!(graph.backlinks("Inside").unwrap().is_empty());
+    assert_eq!(graph.backlinks("Value").unwrap().len(), 1);
     store.close();
 }
 
@@ -385,10 +894,11 @@ fn a_loaded_checkpoint_equals_a_fresh_build() {
 fn warm(store: &Store) {
     let view = store.whole_graph_reconciled().unwrap();
     let graph = &view.graph;
-    graph.block_owner_page("x");
+    graph.block_owner_page("x", true);
     graph.referenced_page_names();
+    graph.referenced_names_for_completion(Some(("B", "checkpoint-warm", "")));
     graph.page_aliases_with_owners();
-    graph.alias_owner_paths("bee");
+    graph.alias_owner_paths("bee", None);
     graph.query_index().registry(&graph.pages);
     answers(store);
 }
@@ -534,6 +1044,10 @@ fn a_served_checkpoint_is_readable_before_ready_and_destructive_reads_wait() {
     let rev = waiter.join().unwrap().unwrap();
     assert!(rev > view.rev());
     assert!(matches!(store.is_graph_ready(), Ok(true)));
+    let launch = store.diagnostics()["launch"].clone();
+    assert_eq!(launch["status"], "ready");
+    assert!(launch["readyMs"].is_number());
+    assert!(launch["publishMs"].is_number());
 }
 
 fn rewrite_header(cp: &Path, edit: impl FnOnce(&mut Header)) {
@@ -874,7 +1388,7 @@ fn a_killed_write_leaves_the_previous_checkpoint_usable() {
     let cp = dir.path().join("graph.bin");
     write_checkpoint(root.path(), &cp);
     // A crash mid-write leaves only a temp sibling (atomic_file's temp name).
-    let temp = crate::atomic_file::temp_path(&cp, 1, "crash");
+    let temp = crate::atomic_file::temp_path(&cp, 1, crate::atomic_file::TempTag::Replace);
     fs::write(&temp, b"TINECKPT partial").unwrap();
     let store = open_cp(root.path(), &cp);
     store.whole_graph_reconciled().unwrap();
@@ -1003,7 +1517,7 @@ fn the_golden_body_is_pinned_to_format() {
     // irrelevant; `a_loaded_checkpoint_equals_a_fresh_build` covers many files).
     for (rel, text) in [(
         "pages/A.md",
-        "alias:: Ay\nicon:: x\n\n- TODO [#A] [[B]] #t ((x)) `c` [[Ay]]\n  - child SCHEDULED: <2026-01-03 Sat>\n",
+        "alias:: Ay\nicon:: x\n\n- TODO [#A] [[B]] #t ((x)) `c` [[Ay]]\n  - child\n    SCHEDULED: <2026-01-03\n     Sat> DEADLINE: <2026-01-04 Sun>\n",
     )] {
         fs::write(root.join(rel), text).unwrap();
         set_mtime(&root.join(rel), fixed);
@@ -1029,13 +1543,13 @@ fn the_golden_body_is_pinned_to_format() {
     let digest: String = sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (FORMAT, digest.as_str()),
-        (22, GOLDEN),
+        (42, GOLDEN),
         "ADR 0070: the checkpoint body changed; bump FORMAT and re-pin GOLDEN"
     );
 }
 
 #[cfg(unix)]
-const GOLDEN: &str = "b42ce891ae449e43b055d7305ecbbf23f2947fef6dcb1d9c1c65c3c1b6b9e4b9";
+const GOLDEN: &str = "b281bb1faa8d24888a19bd0007a1cc724b877222c1490b947809c82bf84badaa";
 
 /// GH #623 (FORMAT 6): which cached pages carried a VCS anchor line travels
 /// in the checkpoint, so a warm launch answers the conflict inventory with no
@@ -1092,7 +1606,7 @@ fn a_config_edit_while_closed_rebuilds_only_for_a_setting_the_build_reads() {
     use tine_core::config::Config;
     const BASE: &str = ":preferred-format :markdown";
     // (field, the edited config's entries, keyed)
-    let cases: [(&str, String, bool); 38] = [
+    let cases: [(&str, String, bool); 43] = [
         (
             "default_journal_queries",
             format!("{BASE} :default-queries {{:journals [{{:query (task TODO)}}]}}"),
@@ -1206,6 +1720,11 @@ fn a_config_edit_while_closed_rebuilds_only_for_a_setting_the_build_reads() {
             false,
         ),
         (
+            "ref_default_open_blocks_level",
+            format!("{BASE} :ref/default-open-blocks-level 5"),
+            false,
+        ),
+        (
             "default_journal_template",
             format!("{BASE} :default-templates {{:journals \"Daily\"}}"),
             false,
@@ -1232,6 +1751,21 @@ fn a_config_edit_while_closed_rebuilds_only_for_a_setting_the_build_reads() {
             false,
         ),
         (
+            "quick_capture_default_page",
+            format!("{BASE} :quick-capture-options {{:default-page \"Inbox\"}}"),
+            false,
+        ),
+        (
+            "quick_capture_insert_today",
+            format!("{BASE} :quick-capture-options {{:insert-today? true}}"),
+            false,
+        ),
+        (
+            "quick_capture_redirect_page",
+            format!("{BASE} :quick-capture-options {{:redirect-page? true}}"),
+            false,
+        ),
+        (
             "macros",
             format!("{BASE} :macros {{\"m\" \"[[A]] $1\"}}"),
             false,
@@ -1244,6 +1778,11 @@ fn a_config_edit_while_closed_rebuilds_only_for_a_setting_the_build_reads() {
         (
             "show_brackets",
             format!("{BASE} :ui/show-brackets? false"),
+            false,
+        ),
+        (
+            "enable_tooltip",
+            format!("{BASE} :ui/enable-tooltip? false"),
             false,
         ),
         (
@@ -1480,7 +2019,7 @@ fn a_read_only_session_that_builds_a_lazy_index_is_checkpointed() {
     let root = graph();
     let dir = tempfile::tempdir().unwrap();
     let cp = dir.path().join("graph.bin");
-    // Cold build, checkpointed before anything lazy was built.
+    // Cold build, checkpointed before query indexes or memos were built.
     write_checkpoint(root.path(), &cp);
 
     let session = open_cp(root.path(), &cp);
@@ -1650,6 +2189,8 @@ fn a_warm_launch_resolves_every_runtime_block_id_of_the_loaded_pages() {
     set_mtime(&root.path().join("pages/C.org"), old());
     let cp = root.path().join("launch.bin");
     let store = open_cp(root.path(), &cp);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     store.whole_graph_reconciled().unwrap();
     let id = PageId::from("pages/A.md".to_owned());
     let mut read = store.page(&id).unwrap();
@@ -1661,15 +2202,14 @@ fn a_warm_launch_resolves_every_runtime_block_id_of_the_loaded_pages() {
     child.raw = "nested typed child\nid:: nested-persisted-id".into();
     typed.children.push(child);
     read.doc.blocks.insert(0, typed);
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             crate::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
-            &read.doc
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &read.doc,
+        )
+        .unwrap();
     warm(&store);
     assert!(matches!(
         store.write_checkpoint_now(),
@@ -1684,7 +2224,7 @@ fn a_warm_launch_resolves_every_runtime_block_id_of_the_loaded_pages() {
     assert_eq!(view.graph.block_index_full_builds(), 0);
     assert!(view
         .graph
-        .block_owner_page("11111111-2222-4333-8444-555555555555")
+        .block_owner_page("11111111-2222-4333-8444-555555555555", true)
         .is_none());
     let held: Vec<(String, String)> = view.graph.with_pages(|pages| {
         pages
@@ -1696,7 +2236,7 @@ fn a_warm_launch_resolves_every_runtime_block_id_of_the_loaded_pages() {
                     out: &mut Vec<(String, String)>,
                 ) {
                     for block in blocks {
-                        out.push((block.uuid.clone(), page.to_owned()));
+                        out.push((block.uuid.to_string(), page.to_owned()));
                         if let Some(id) = block.property("id") {
                             out.push((id, page.to_owned()));
                         }
@@ -1711,7 +2251,7 @@ fn a_warm_launch_resolves_every_runtime_block_id_of_the_loaded_pages() {
     });
     let ids: Vec<String> = held.iter().map(|(id, _)| id.clone()).collect();
     let pages: Vec<Option<String>> = view
-        .blocks(&ids)
+        .blocks(&ids, true)
         .unwrap()
         .into_iter()
         .map(|group| group.map(|group| group.page))

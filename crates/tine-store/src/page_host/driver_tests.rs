@@ -39,7 +39,12 @@ impl Sink for Channel {
             let _ = self.0.send(Delivered::Mail(page, mail));
         }
         let indexed = delivery.publications.into_iter();
-        Ok(indexed.map(|p| (p, Indexing::Indexed)).collect())
+        Ok(indexed
+            .map(|p| {
+                let rev = p.bytes.as_deref().map(crate::store::FileRev::from_bytes);
+                (p, Indexing::Indexed(rev))
+            })
+            .collect())
     }
 }
 
@@ -342,6 +347,51 @@ fn an_answer_given_across_the_deadline_reaches_the_caller() {
     assert_eq!(ask_across_the_deadline(|| Wait::Ready(7)), Ok(7));
 }
 
+/// L2-06: a `Moving` deadline bounds a stall, not the whole wait. A step that
+/// moves the instant later on each ask keeps its caller waiting past the
+/// instant the wait began with, and the wait ends only when the step stops
+/// moving it (the claim `OPERATION_WAIT` makes for `settle`). The control is
+/// the same step under a fixed `At` deadline, which gives up at that instant.
+#[test]
+fn a_moving_deadline_keeps_the_caller_waiting_only_while_the_step_moves_it() {
+    let bound = Duration::from_millis(1_000);
+    let ask_every = Duration::from_millis(200);
+    // Moves the instant for its first six asks (about 1 s of progress), then
+    // answers on the eighth, well inside the last instant it set.
+    let progressing = |deadline: Deadline, moving: Option<Arc<Mutex<Instant>>>| {
+        let (mut d, ..) = spawn(host());
+        let mut asks = 0u32;
+        let answer = d.shared.locked_wait(deadline, move |_| {
+            asks += 1;
+            if let Some(moving) = &moving {
+                if asks <= 6 {
+                    *moving.lock().unwrap() = Instant::now() + bound;
+                }
+            }
+            if asks >= 8 {
+                return Wait::Ready(asks);
+            }
+            Wait::Until(Some(Instant::now() + ask_every))
+        });
+        d.join();
+        answer
+    };
+    let started = Instant::now();
+    let moving = Arc::new(Mutex::new(started + bound));
+    let moved = progressing(Deadline::Moving(moving.clone()), Some(moving));
+    assert_eq!(moved, Ok(8), "a moving deadline outlives its first instant");
+    assert!(
+        started.elapsed() > bound,
+        "the answer came after the first bound"
+    );
+    let fixed = progressing(Deadline::At(Instant::now() + bound), None);
+    assert_eq!(
+        fixed,
+        Err(super::driver::Unanswered::Withdrawn),
+        "the same step under a fixed deadline gives up at it"
+    );
+}
+
 #[test]
 fn a_lock_retry_that_passes_while_the_driver_plans_its_sleep_still_wakes_it() {
     let mut h = host();
@@ -457,8 +507,8 @@ fn a_spelling_move_while_the_driver_waits_replans_on_the_new_lock() {
         std::thread::yield_now();
     }
     std::thread::sleep(Duration::from_millis(50));
-    // Under its reservation the writer moves the entry and respells the key,
-    // then releases the reservation and the old spelling's lock.
+    // Holding the page, the writer moves the entry and respells the key,
+    // then releases the page and the old spelling's lock.
     d.shared.with_state_for_tests(|s| {
         s.progress.host.fs.spell("a.md", "A.md");
         s.progress.host.locks.insert("a.md".into(), lock_b.clone());

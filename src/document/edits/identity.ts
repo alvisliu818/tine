@@ -1,7 +1,8 @@
-import { type Format, type PageKind } from "../../types";
+import { type BlockDto, type Format, type PageKind } from "../../types";
 import { authoredBlockClaims, doc, formatForBlock, pageByName, setDoc } from "../model";
 import { captureBinding, bindingCurrent } from "../../binding";
-import { readOwned, bindingOwner } from "../../owned";
+import { bindingOwner } from "../../owned";
+import { admitRead } from "../readAdmission";
 import { blockWritable } from "./properties";
 import { isConflicted, markDirty, settleWithWitness } from "../host/wiring";
 import { backend } from "../../backend";
@@ -9,7 +10,7 @@ import { ensurePageLoaded } from "../workingSet";
 import { editBlock, type BlockIdentityFacts } from "../../render/parse";
 
 export { existingBlockId } from "../../blockIdentity";
-import { existingBlockId } from "../../blockIdentity";
+import { blockDtoExternalId, existingBlockId } from "../../blockIdentity";
 
 /** The identity other blocks and persisted UI state must use for a loaded node.
  * A freshly-created node keeps its transient `b…` store key for the whole live
@@ -18,7 +19,15 @@ import { existingBlockId } from "../../blockIdentity";
 export function blockExternalId(id: string, facts?: BlockIdentityFacts): string | null {
   const node = doc.byId[id];
   if (!node) return null;
-  return existingBlockId(node.raw, formatForBlock(id), facts) ?? node.id;
+  return authoredBlockId(id, facts) ?? node.id;
+}
+
+/** The `id::` the loaded node's text carries, or null: a block with none has only
+ * the runtime key, which changes at the next load and is no durable address.
+ * No I/O; O(block bytes) when the parser facts are not already cached. */
+export function authoredBlockId(id: string, facts?: BlockIdentityFacts): string | null {
+  const node = doc.byId[id];
+  return node ? existingBlockId(node.raw, formatForBlock(id), facts) : null;
 }
 
 export interface LoadedBlockRef {
@@ -100,6 +109,16 @@ export function resolveBlockRef(ref: LoadedBlockRef, opts: { navigation?: boolea
   const runtime = doc.byId[ref.uuid];
   if (!runtime || runtime.page !== ref.page) return null;
   return opts.navigation || existingBlockId(runtime.raw, formatForBlock(ref.uuid)) === null ? ref.uuid : null;
+}
+
+/** The live block a backend row from `source` stands for: the row's live key
+ * when its durable id still resolves to that same block on that exact page
+ * (kind and path included), else null. The one source identity check of a
+ * reference or embed row (GH #748), shared by the mounted row and the fold
+ * commands (GH #1032). */
+export function liveDtoBlock(dto: Pick<BlockDto, "id" | "properties">, source: { page: string; kind: PageKind; path?: string }): string | null {
+  const id = resolveBlockRef({ uuid: blockDtoExternalId(dto), page: source.page, pageKind: source.kind, ...(source.path ? { path: source.path } : {}) }, { navigation: true });
+  return id === dto.id ? id : null;
 }
 
 /** `raw` with a durable `id` property added in the page's on-disk format.
@@ -257,12 +276,12 @@ export async function persistBlockRefTarget(
   // A pick whose only id is its runtime key names the block under that key.
   const locator = !!insertReference && externalId === uuid;
   if (!resolveBlockRef(ref, { locator })) {
-    const result = await readOwned(owner, path
+    const result = await admitRead(owner, () => path
       ? backend().getPageByPath(path)
-      : backend().getPage(page, kind));
+      : backend().getPage(page, kind), dto => [page, ...(dto ? [dto.name] : [])], dto => dto && ensurePageLoaded(dto));
     if (result.kind === "stale") return false;
     // A refused load leaves another file in the slot: nothing safe to stamp.
-    if (result.value && ensurePageLoaded(result.value)) return false;
+    if (result.value) return false;
   }
   // Re-check: a concurrent navigation may have loaded the page meanwhile, or the
   // cache may have been rebuilt (external change) and reassigned the block a new

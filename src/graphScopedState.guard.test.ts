@@ -35,8 +35,10 @@ const CLASSIFIED: Record<string, string> = {
   "src/components/TabBar.tsx#currentTabDropTarget": "tab drop target (pane/tab ids, not graph content)",
   "src/document/model.ts#collapseEpochState": "a counter compared for equality by embed folds, never written back to a graph; cleared by resetStore (clearCollapseEpochs)",
   "src/components/block/readOnlyFold.ts#view": "presentation-only folds of read-only pages, never written to a graph; the accessor checks graphEpoch and clearOnBindingInvalidated drops them",
+  "src/linkSchemePrompt.ts#request": "the pending link prompt (a URL or, tine#985, an outside file's display name; never written to a graph); clearOnBindingInvalidated cancels it, its `live` owner turns a late answer into cancel, and an outside file's agreed call carries the click's binding generation, which native refuses after a switch",
   "src/document/edits/selection.ts#selAnchor": "cleared by clearOnBindingInvalidated",
   "src/document/edits/selection.ts#selFocus": "cleared by clearOnBindingInvalidated",
+  "src/document/edits/selection.ts#selectionView": "clearSelection, registered with clearOnBindingInvalidated, releases the scope, topology and keyboard history on reset",
   "src/editorController.ts#editingId": "resetStore ends the edit (endEdit \"graph-switch\")",
   "src/editorController.ts#editingOwner": "resetStore ends the edit",
   "src/editorController.ts#editingSurface": "resetStore ends the edit",
@@ -60,7 +62,8 @@ const CLASSIFIED: Record<string, string> = {
   "src/ui.ts#shortcutOverrides": "device preference",
   // Found once named types were expanded (og 15a follow-up):
   "src/document/model.ts#doc": "the document store itself; resetStore replaces it on every switch",
-  "src/document/model.ts#pageIndexByName": "derived page positions; the index memo reconciles removals when resetStore replaces doc.pages on a graph switch",
+  "src/document/model.ts#pageRecordByName": "derived record tokens by page name; the index memo reconciles removals when resetStore replaces doc.pages on a graph switch",
+  "src/document/model.ts#pageStructureRevisions": "dependency counters keyed by page name, no content; a name reused in another graph only re-runs a reader once",
   "src/editorCommandBridge.ts#focusedEditorBridge": "the focused editor's command bridge; unregistered when that editor unmounts, and resetStore ends the edit",
   "src/editorController.ts#pendingHistoryEditorRestore": "caret selection hint consumed by the mounting editor; never written back",
   "src/favorites.ts#layout": "graph preference reseeded on open; its writes capture bindingOwner (writeGraphSignal)",
@@ -140,6 +143,9 @@ const COLLECTION_RULE = "I-21: module Map/Set state must end with its graph or h
   + "exemplar src/lazyObserve.ts renderedBlocks and src/binding.ts clearOnBindingInvalidated. "
   + "The existing collection baseline may only shrink";
 const BOUNDED_COLLECTIONS: Record<string, string> = {
+  "src/document/model.ts#pageNamesByKey": "one entry per loaded page identity, rebuilt with the existing membership index; eviction and resetStore remove the same rows, bounded by doc.pages rather than session history",
+  "src/document/model.ts#pageNamesByPath": "one entry per loaded physical owner, rebuilt with the existing membership index; eviction and resetStore remove the same rows, bounded by doc.pages rather than session history",
+  "src/document/edits/selection.ts#selectionSurfaces": "one token per live rendered surface key; ownSelectionSurface's Solid cleanup deletes it on unmount, with route replacement renewing the same key; selectionSurface.test.ts pins replacement/unmount bounds; no graph payload",
   "src/document/workingSet.ts#viewportPins": "one accessor per mounted live reference row; MountedRefGroup registers on mount and its Solid cleanup removes it, so a graph switch empties it with its surfaces",
   "src/editorController.ts#editEntryGuards": "one guard per mounted native property input; FieldCell registers on mount and its Solid cleanup removes it on commit, cancel or unmount; captureResultDraft still guards the write's binding",
   "src/themes/fontAvailability.ts#memo": "one answer per leading font family of an installed theme row (at most 3 per theme, 32 themes), cleared at MEMO_LIMIT=256; device-level font presence, no graph state",
@@ -151,6 +157,8 @@ const BOUNDED_COLLECTIONS: Record<string, string> = {
   "src/render/seededFacets.ts#seeded": "one reference-counted entry per loaded-node raw; resetStore releases owners and clears",
   "src/render/seededFacets.ts#owners": "one observer per loaded node; releases on raw change, replacement, deletion and resetStore",
   "src/document/model.ts#rawListeners": "one raw-change listener per mounted outline window geometry (BIGLOAD-090b); its Solid owner's cleanup removes it on rebuild or unmount; holds no graph payload",
+  "src/document/model.ts#pageRawListeners": "one raw-change listener per page per live comment index (GH #891 review round 3); the index's Solid owner's cleanup removes it on rescan or unmount; holds no graph payload",
+  "src/commentIndex.ts#shared": "one comment index per top-level tree read by a mounted block outside every resolution scope (quick capture); leased by those readers, disposed and deleted with the last lease, so a graph switch empties it with its surfaces",
   "src/seen/displayed.ts#displayed": "one entry per routed page showing seen marks (keyed by page identity; dropped on leave, rename, merge and delete); a leaf module so backend.ts can drop entries without an import cycle, so the binding clear lives in src/seen/seenState.ts (clearOnBindingInvalidated -> clearDisplayed) and each entry holds only the binding owner",
   "src/changeKeys.ts#invalidators": "one permanent callback per importing cache module, no graph payload",
   "src/i18n/index.ts#bundles": "one Fluent bundle per shipped UI locale (the generated LOCALES registry), app-lifetime; not graph state",
@@ -260,7 +268,6 @@ const LEGACY_COLLECTIONS = new Set([
   "src/reloadOnFocus.ts#waiters",
   "src/reloadOnFocus.ts#applications",
   "src/resourceRead.ts#recorded",
-  "src/sheet/matrix.ts#dimensionEntries",
   "src/sheet/queryHydration.ts#runningHydrationItems",
   "src/sheet/queryHydration.ts#pageHydrations",
   "src/sheet/queryHydration.ts#hydrationClaims",
@@ -271,7 +278,7 @@ const LEGACY_COLLECTIONS = new Set([
   "src/transientLayers.ts#layers",
   "src/themes/manager.ts#[revokedThemeVersions, setRevokedThemeVersions]",
 ]);
-const LEGACY_COLLECTION_COUNT = 41;
+const LEGACY_COLLECTION_COUNT = 40;
 function unownedCollections(sources: Sources): string[] {
   return moduleCollections(sources).filter((c) => !c.scoped && !c.fixed && !BOUNDED_COLLECTIONS[c.key]).map((c) => c.key);
 }
@@ -295,10 +302,13 @@ export function unprovenPopupConsumers(sources: Sources = repoSources()): string
 // Readers of a graph-scoped target that do not prove a binding check, and why
 // each cannot write into another graph. Shrink-only.
 const CLASSIFIED_CONSUMERS: Record<string, string> = {
+  "src/components/CommentEntry.tsx#replyFocusRequest": "reveals the mounted block's thread only; no graph write or delayed action. The entry unmounts with its source block and graphScopedSignal clears the request on binding invalidation",
   "src/changeSummary.ts#latest": "read-only publication evidence; graphScopedSignal clears it at binding invalidation, the accessor checks graphEpoch, and it never writes graph content",
   "src/queryResultDrafts.ts#drafts": "read-only result retention leases, not a popup writer; graphScopedSignal clears them at binding invalidation, release checks its captured binding, and captureResultDraft guards the actual cell write",
   "src/components/Page.tsx#upcomingFeed": "reads graph-bound feed metadata for rendering only; the owned feed restart publishes it after its graph/surface admission checks",
   "src/components/RightSidebar.tsx#rightSidebarFocusRequest": "scrolls and focuses the mounted card only; no graph write. The queued callback rechecks request identity, and graphScopedSignal clears the request on a graph switch",
+  "src/components/CommentParts.tsx#replyFocusRequest": "focuses the mounted reply draft after editor teardown and consumes the request; no graph write. The graphScopedSignal reads null after binding invalidation, and the composer checks its own thread id, surface, request identity and connected input before focusing",
+  "src/components/CommentResolutionScope.tsx#replyFocusRequest": "reveals resolved cards only in the mounted page that owns the requested root; no graph write. The graphScopedSignal reads null on binding invalidation, and this component's state dies with its page",
   "src/components/ContextMenu.tsx#contextMenu": "menu actions run synchronously on a click while the menu is mounted, and it is mounted only "
     + "while its target is bound (reads null after a switch). Every action that awaits before writing captures bindingOwner() first "
     + "and applies nothing when stale (make template, rename, delete, open file, copy as Markdown)",
@@ -320,14 +330,24 @@ describe("graph-scoped UI state (I-20)", () => {
     expect(route).toMatch(/function openPageAtBlock[\s\S]*?const current = \(\) => stillBound\(binding\)[\s\S]*?routeIntentRevision\(\) === intent/);
     expect(route).toMatch(/const scroller = mainScroller\(\);[\s\S]*?scroller\?\.querySelector/);
     const calendar = readFileSync("src/components/CalendarJump.tsx", "utf8");
-    expect(calendar).toMatch(/rev: changed\("journals"\), epoch: graphEpoch\(\)/);
+    // createGraphResource keys on graphEpoch itself (src/graphResource.ts).
+    expect(calendar).toMatch(/createGraphResource\(\s*\(\) => \(open\(\) \? changed\("journals"\) : null\)/);
     expect(calendar).toMatch(/readOwned\(owner, backend\(\)\.journalContentDays\(\)\)/);
     const session = readFileSync("src/session.ts", "utf8");
     expect(session).toMatch(/function sessionSnapshotToken\(\): string \{\s*return JSON\.stringify\(buildPersistedSession\(\),/);
     expect(session).toMatch(/const initialSession = sessionSnapshotToken\(\)/);
     expect(session).toMatch(/const mayApply = \(\) => owner\(\) && sessionSnapshotToken\(\) === initialSession && intentToken\(\) === initialIntent/);
     const block = readFileSync("src/components/Block.tsx", "utf8");
-    expect(block).toMatch(/persistBlockRefTarget\([\s\S]*?\(stampedId\) => \{\s*if \(!bindingCurrent\(binding\) \|\| ac\(\) !== trigger/);
+    expect(block).toMatch(/editorCompletions\(\{/);
+    expect(block).toMatch(/refOwner: \(\) => \{ const binding = captureBinding\(\); return \(\) => bindingCurrent\(binding\); \}/);
+    // Both editors accept a block pick through one path, which rechecks the
+    // caller's intent before it inserts the stamped id (GH #798).
+    const pick = readFileSync("src/editor/blockRefPick.ts", "utf8");
+    expect(pick).toMatch(/persistBlockRefTarget\([\s\S]*?\(stampedId\) => \{\s*if \(!editor\.intended\(\)\) return null;[\s\S]*?editor\.insert\(`\(\(\$\{stampedId\}\)\)`\)/);
+    const completion = readFileSync("src/editor/editorCompletions.ts", "utf8");
+    expect(completion).toMatch(/const owner = props\.refOwner\?\.\(\) \?\? graphOwner\(current\)/);
+    expect(completion).toMatch(/acceptBlockRefPick\(item\.blockRef, \{\s*intended: \(\) => owner\(\) && ac\(\) === trigger/);
+    expect(readFileSync("src/editor/cm6Completions.tsx", "utf8")).toMatch(/editorCompletions\(\{/);
   });
 
   it("every module-level signal that can name graph content is graph-scoped or classified", () => {
@@ -343,13 +363,15 @@ describe("graph-scoped UI state (I-20)", () => {
     for (const key of Object.keys(CLASSIFIED_CONSUMERS)) expect(keys, `stale CLASSIFIED_CONSUMERS entry ${key}; remove it`).toContain(key);
     expect(consumers.filter((c) => c.proven).map((c) => c.key).sort(), "the proven writers").toEqual([
       "src/commentActions.ts#paletteSelection",
+      "src/components/AssetsSettings.tsx#orphanScan",
       "src/components/CommentNamePrompt.tsx#commentNameRequest",
       "src/components/DatePicker.tsx#datePicker",
       "src/components/FormulaEditor.tsx#formulaEditor",
       "src/components/GraphNamePrompt.tsx#graphNameRequest",
       "src/components/QuickShareAll.tsx#batchOwner",
+      "src/components/RenameAliasDialog.tsx#aliasDialogRequest",
+      "src/components/RenameHelperDialog.tsx#renameHelperRequest",
       "src/components/RootRecoveryNotice.tsx#rootRecoveryOffers",
-      "src/components/Settings.tsx#orphanScan",
     ]);
     const picker = readFileSync("src/components/DatePicker.tsx", "utf8");
     expect(picker.match(/if \(!bound\(\)\) return/g)?.length, `${RULE}: both DatePicker write paths check bound()`).toBe(2);

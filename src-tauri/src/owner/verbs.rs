@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tine_core::date::{JournalDate, JournalFormat};
+use tine_core::date::JournalDate;
 use tine_core::query::wire_parse::QueryTextDialect;
 use tine_store::{Day, HostReadError, InventoryScope, PageId, Resolved, StoreError, WholeGraph};
 
@@ -66,16 +66,34 @@ impl Diag {
 pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, ErrorBody> {
     let args = &request.args;
     match request.verb.as_str() {
+        #[cfg(desktop)]
+        "query.export" => {
+            let args: super::query_export::Args = parse(args)?;
+            let receipt = super::query_export::publish(&slot.store, args, &crate::cli::bundle())
+                .map_err(|message| ErrorBody::new("refused", message, true))?;
+            to_value(&receipt)
+        }
+        "page.current" => slot.window.get().map_or_else(
+            || Ok(super::window::CurrentPage::absent().payload()),
+            |window| window.current_page(),
+        ),
         "page.show" => {
             let PageArgs { name } = parse(args)?;
             let graph = whole_graph(slot)?;
-            page_answer(slot, resolve_page(&graph, &name)?, "page")
+            let id = resolve_read_page(&graph, &name)?;
+            let names = graph.inventory(InventoryScope::File(&id));
+            page_answer(
+                slot,
+                id,
+                "page",
+                names.0.first().map(|entry| entry.name.as_str()),
+            )
         }
         "journal" => {
             let JournalArgs { date } = parse(args)?;
             let day = journal_day(slot, date.as_deref())?;
-            let id = slot.store.journal_id(Day(day.ordinal_key()));
-            page_answer(slot, id, "journal")
+            let id = slot.store.journal_id(Day(day.ordinal_key()), true);
+            page_answer(slot, id, "journal", None)
         }
         "block.show" => {
             let BlockArgs { uuid, max_nodes } = parse(args)?;
@@ -83,14 +101,17 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
             let graph = whole_graph(slot)?;
             let max_nodes = max_nodes.unwrap_or(PREVIEW_NODES).clamp(1, PREVIEW_NODES);
             match graph.preview_block(&uuid, max_nodes) {
-                Ok(Some(preview)) => {
-                    let page = resolve_page(&graph, &preview.group.page)?;
+                Ok(Some(mut preview)) => {
+                    let page = resolve_read_page(&graph, &preview.group.page)?;
                     // One host read gives the content, positions and
                     // fingerprints together (review 6); the store preview is
                     // the fallback, positions only, when the page is busy.
                     let block = match host_preview(slot, &page, &preview.group, &uuid, max_nodes)? {
                         Some(block) => block,
-                        None => to_value(&preview)?,
+                        None => {
+                            preview.group.format = None;
+                            to_value(&preview)?
+                        }
                     };
                     Ok(ok("block", json!({ "block": block })))
                 }
@@ -116,10 +137,9 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
                     crate::commands::query_error_wire::reference_error(e),
                 )
             })?;
-            Ok(ok(
-                "refs",
-                json!({ "target": target, "block": block, "groups": &*groups }),
-            ))
+            let mut payload = json!({ "target": target, "block": block, "groups": &*groups });
+            omit_result_formats(&mut payload);
+            Ok(ok("refs", payload))
         }
         "search" => {
             let SearchArgs {
@@ -127,20 +147,30 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
                 pages,
                 blocks,
             } = parse(args)?;
-            let execution = tine_graph_features::search::run_graph_search(
-                &slot.store,
+            let view = slot.store.whole_graph_reconciled().map_err(|error| {
+                read_failed(Diag::ReadFailed, format!("graph load failed: {error:?}"))
+            })?;
+            let execution = tine_graph_features::search::run_graph_search_sequenced(
+                &view,
                 &slot.block_search_lanes,
                 text,
                 pages.unwrap_or(20).min(500),
                 blocks.unwrap_or(50).min(5000),
+                None,
                 None,
                 false,
                 None,
                 None,
                 None,
                 None,
+                false,
             )
-            .map_err(|e| read_failed(Diag::ReadFailed, crate::commands::feature_search_error(e)))?;
+            .map_err(|e| {
+                read_failed(
+                    Diag::ReadFailed,
+                    tine_graph_features::query_error_wire::query_error(e),
+                )
+            })?;
             Ok(ok("search", to_value(&execution)?))
         }
         "query" => {
@@ -153,7 +183,7 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
             } else {
                 QueryTextDialect::MacroQuery
             };
-            let parsed = crate::query_ir::parse(&graph, &text, dialect, &[])
+            let parsed = tine_graph_features::query_wire::parse(&graph, &text, dialect, &[])
                 .map_err(|e| ErrorBody::new("bad-args", e, false))?;
             // An advanced (datalog) form carries a provisional parse-time
             // diagnostic that execution-time resolution replaces by its own
@@ -173,7 +203,7 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
                 return Err(body);
             }
             let run = slot.begin_query_run();
-            let result = crate::query_ir::run(
+            let result = tine_graph_features::query_wire::run(
                 &graph,
                 &parsed.query,
                 &parsed.view,
@@ -182,6 +212,7 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
             )
             .map_err(|e| read_failed(Diag::QueryFailed, e))?;
             let mut payload = to_value(&result)?;
+            omit_result_formats(&mut payload);
             // D-18: the cue for a Logseq form that adds no condition travels
             // with the answer, in both outputs.
             if let (Some(hint), Some(fields)) = (&parsed.og_hint, payload.as_object_mut()) {
@@ -219,7 +250,10 @@ pub(crate) fn answer_verb(slot: &GraphSlot, request: &Request) -> Result<Value, 
             super::write::edit_block(slot, args)
         }),
         "block.prop" => in_run(slot, args, "tine prop", || {
-            super::write::prop_block(slot, args)
+            super::properties::prop_block(slot, args)
+        }),
+        "page.prop" => in_run(slot, args, "tine prop --page", || {
+            super::properties::prop_page(slot, args)
         }),
         "block.move" => in_run(slot, args, "tine move", || {
             super::write::move_block(slot, args)
@@ -260,11 +294,29 @@ fn in_run(
     let Some(run) = super::git_run::run_of(args)? else {
         return verb();
     };
+    // Before the lock too: the exit flush keeps it, so a later write would wait
+    // out the process instead of being told.
+    refuse_while_quitting(super::git_autocommit::exiting())?;
     // The save and its commits as one step, in save order (CL1).
     super::git_run::serialized(|| {
+        refuse_while_quitting(super::git_autocommit::exiting())?;
         super::git_run::check_repository(slot)?;
         super::write::in_run(Some(run), subject, verb)
     })
+}
+
+/// A run write that starts once the app is exiting could be cut between its save
+/// and its commit, and `tine run revert` would then miss it: `refused:quitting`,
+/// nothing saved (threat: quit or crash between the two, audit L9-11).
+fn refuse_while_quitting(exiting: bool) -> Result<(), ErrorBody> {
+    if exiting {
+        return Err(super::write::refused(
+            "quitting",
+            None,
+            "Tine is quitting; nothing was saved. Retry once it has restarted.",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -322,6 +374,15 @@ fn to_value(value: &impl serde::Serialize) -> Result<Value, ErrorBody> {
     serde_json::to_value(value).map_err(|e| internal(Diag::Encode, e.to_string()))
 }
 
+// Keep desktop rendering metadata out of the CLI's existing result payloads.
+fn omit_result_formats(payload: &mut Value) {
+    if let Some(groups) = payload.get_mut("groups").and_then(Value::as_array_mut) {
+        for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+            group.remove("format");
+        }
+    }
+}
+
 /// `ParsedQuery.og_hint` as the payload carries it: the DTO verbatim, plus
 /// each rewrite's `text`, the explicit OG form the existing printer writes
 /// for it (`null` when the OG syntax cannot say it). The command line prints
@@ -370,6 +431,7 @@ fn read_failed(diag: Diag, message: String) -> ErrorBody {
 }
 
 pub(super) fn whole_graph(slot: &GraphSlot) -> Result<WholeGraph, ErrorBody> {
+    super::op_counts::count(&slot.root_key, super::op_counts::Op::View);
     slot.store
         .whole_graph()
         .map_err(|e| internal(Diag::GraphLoad, format!("graph load failed: {e:?}")))
@@ -393,13 +455,17 @@ pub(super) fn check_uuid(uuid: &str) -> Result<(), ErrorBody> {
     }
 }
 
-/// The page a name names for a read, as the app resolves it: the owning file
-/// claimant (twins answer their owner), else a sole alias owner, else a
-/// journal title. Writes use [`resolve_write_page`].
-pub(super) fn resolve_page(graph: &WholeGraph, name: &str) -> Result<PageId, ErrorBody> {
+/// The page a name names: a file claimant (the claimant order's winner, as the
+/// app opens it), else a journal title. An alias-only name resolves only when
+/// one page declares it: the app opens the first declarer (AL2/CI4), but a CLI
+/// write must not guess among several, so several owners refuse `ambiguous`
+/// (contracted in docs/contracts/cli-output.md; in-scope threat: ambiguous
+/// input from an agent or script landing a write on a page it did not mean).
+/// Writes use [`resolve_write_page`] (CLI-DUPNAME: never choose among twins).
+pub(super) fn resolve_read_page(graph: &WholeGraph, name: &str) -> Result<PageId, ErrorBody> {
     match graph.resolve(name, false) {
         Resolved::Existing { id, .. } => return Ok(id),
-        Resolved::Alias { mut owners } if owners.len() == 1 => return Ok(owners.remove(0)),
+        Resolved::Alias { mut owners } if owners.len() == 1 => return Ok(owners.swap_remove(0)),
         Resolved::Alias { owners } => {
             let mut body = ErrorBody::new(
                 "ambiguous",
@@ -429,28 +495,137 @@ pub(super) fn resolve_page(graph: &WholeGraph, name: &str) -> Result<PageId, Err
 /// owner silently edits one twin while the agent never learns of the other.
 /// `None`: nothing claims the name. The claimants are the store's answer
 /// (`Resolved::Existing { id, others }`), never a second computation.
-pub(super) fn write_claimant(graph: &WholeGraph, name: &str) -> Result<Option<PageId>, ErrorBody> {
-    let claimants = |resolved| match resolved {
+pub(super) fn write_claimant(
+    slot: &GraphSlot,
+    graph: &WholeGraph,
+    name: &str,
+) -> Result<Option<PageId>, ErrorBody> {
+    let Ok((candidates, alias)) = claimed(slot, graph, name) else {
+        return Ok(None);
+    };
+    Named::Claimed { candidates, alias }.page(name).map(Some)
+}
+
+/// A rename's source file ([`write_claimant`]'s rule for files): `None` for
+/// a name no file claims, and for an alias, which a rename renames itself,
+/// not its owner (model r6 O0: "A is renamable if it is a page ... or an
+/// alias").
+pub(super) fn rename_source(
+    slot: &GraphSlot,
+    graph: &WholeGraph,
+    name: &str,
+) -> Result<Option<PageId>, ErrorBody> {
+    match claimed(slot, graph, name) {
+        Ok((candidates, false)) => Named::Claimed {
+            candidates,
+            alias: false,
+        }
+        .page(name)
+        .map(Some),
+        Ok((_, true)) | Err(_) => Ok(None),
+    }
+}
+
+/// The claimants of `name` for a write: as a page, else as a journal day.
+fn claimed(
+    slot: &GraphSlot,
+    graph: &WholeGraph,
+    name: &str,
+) -> Result<(Vec<PageId>, bool), PageId> {
+    match claimants(lookup(slot, graph, name, false)) {
+        Err(_) => claimants(lookup(slot, graph, name, true)),
+        found => found,
+    }
+}
+
+/// One lookup of `name` in `graph` for a write, counted (`op_counts`).
+fn lookup(slot: &GraphSlot, graph: &WholeGraph, name: &str, journal: bool) -> Resolved {
+    super::op_counts::count(&slot.root_key, super::op_counts::Op::Lookup);
+    graph.resolve(name, journal)
+}
+
+/// The files or alias owners that claim a name, and whether they are alias
+/// owners; `Err` with the id a new page would get when nothing does.
+fn claimants(resolved: Resolved) -> Result<(Vec<PageId>, bool), PageId> {
+    match resolved {
         Resolved::Existing { id, mut others } => {
             others.insert(0, id);
-            (others, false)
+            Ok((others, false))
         }
-        Resolved::Alias { owners } => (owners, true),
-        Resolved::Absent { .. } => (Vec::new(), false),
+        Resolved::Alias { owners } => Ok((owners, true)),
+        Resolved::Absent { id } => Err(id),
+    }
+}
+
+/// What a name means to a command that creates its page when nothing claims
+/// it (`add --page`, `page create`): [`named_page`].
+pub(super) enum Named {
+    /// The files, or alias owners, that claim the name ([`write_claimant`]'s).
+    Claimed {
+        candidates: Vec<PageId>,
+        alias: bool,
+    },
+    /// Nothing claims it: the id the page created by this name gets.
+    New(PageId),
+}
+
+impl Named {
+    /// The page a write to this name lands in; several claimants refuse
+    /// `ambiguous` (CLI-DUPNAME).
+    pub(super) fn page(self, name: &str) -> Result<PageId, ErrorBody> {
+        match self {
+            Named::New(id) => Ok(id),
+            Named::Claimed {
+                mut candidates,
+                alias,
+            } => {
+                if candidates.len() > 1 {
+                    return Err(several_claimants(name, &candidates, alias));
+                }
+                Ok(candidates.pop().expect("a claimed name has a claimant"))
+            }
+        }
+    }
+}
+
+/// What `name` names for a command that creates its page when nothing claims
+/// it: the claimants [`write_claimant`] finds, or the id the new page gets. A
+/// name that is a date in the graph's journal format, claimed by nothing,
+/// creates that day's journal, as the app opens `[[name]]`
+/// (`JournalFormat::absent_link_is_journal`, the rule `WholeGraph::link_target`
+/// uses; OG files such a name under `journals/`: `transact-file-tx-if-not-exists!`).
+/// Any other name creates an ordinary page. A name claimed by an ordinary page
+/// of exactly that spelling keeps that page (D-20261107-KD), as `resolve`
+/// answers it. Cost: one lookup when a page, file or alias claims the name;
+/// else the journal format's date check, and for a date one more lookup, of
+/// the day's journal.
+pub(super) fn named_page(slot: &GraphSlot, graph: &WholeGraph, name: &str) -> Named {
+    let id = match claimants(lookup(slot, graph, name, false)) {
+        Ok((candidates, alias)) => return Named::Claimed { candidates, alias },
+        Err(id) => id,
     };
-    let (mut candidates, mut alias) = claimants(graph.resolve(name, false));
-    if candidates.is_empty() {
-        (candidates, alias) = claimants(graph.resolve(name, true));
+    if !slot
+        .store
+        .config()
+        .journal_format()
+        .absent_link_is_journal(name)
+    {
+        return Named::New(id);
     }
-    if candidates.len() > 1 {
-        return Err(several_claimants(name, &candidates, alias));
+    match claimants(lookup(slot, graph, name, true)) {
+        Ok((candidates, alias)) => Named::Claimed { candidates, alias },
+        Err(day) => Named::New(day),
     }
-    Ok(candidates.pop())
 }
 
 /// [`write_claimant`] for a write that needs an existing page.
-pub(super) fn resolve_write_page(graph: &WholeGraph, name: &str) -> Result<PageId, ErrorBody> {
-    write_claimant(graph, name)?.ok_or_else(|| not_found(format!("no page is named `{name}`")))
+pub(super) fn resolve_write_page(
+    slot: &GraphSlot,
+    graph: &WholeGraph,
+    name: &str,
+) -> Result<PageId, ErrorBody> {
+    write_claimant(slot, graph, name)?
+        .ok_or_else(|| not_found(format!("no page is named `{name}`")))
 }
 
 /// The journal file a write to `day` lands in; a day several files claim
@@ -461,19 +636,20 @@ pub(super) fn journal_write_page(
     graph: &WholeGraph,
     day: JournalDate,
 ) -> Result<PageId, ErrorBody> {
-    let config = slot.store.config();
-    let title = JournalFormat::new(
-        config.journal_file_name_format.as_deref(),
-        config.journal_page_title_format.as_deref(),
-    )
-    .title(day);
-    if let Resolved::Existing { id, mut others } = graph.resolve(&title, true) {
+    // Looked up by a spelling that names this day alone: under a year-less
+    // title format the title is a label several days share (K SPEC §2.1).
+    let title = slot
+        .store
+        .config()
+        .journal_format()
+        .identifying_spelling(day);
+    if let Resolved::Existing { id, mut others } = lookup(slot, graph, &title, true) {
         if !others.is_empty() {
             others.insert(0, id);
             return Err(several_claimants(&title, &others, false));
         }
     }
-    Ok(slot.store.journal_id(Day(day.ordinal_key())))
+    Ok(slot.store.journal_id(Day(day.ordinal_key()), false))
 }
 
 /// The refusal of a write whose page name several files (or alias owners)
@@ -482,13 +658,13 @@ fn several_claimants(name: &str, candidates: &[PageId], alias: bool) -> ErrorBod
     let files = candidates.iter().map(PageId::as_str).collect::<Vec<_>>();
     let message = if alias {
         format!(
-            "`{name}` is an alias of {} pages ({}); name one of them; nothing changed",
+            "`{name}` is an alias of {} pages ({}); name one of them and try again",
             files.len(),
             files.join(", ")
         )
     } else {
         format!(
-            "{} files claim the page `{name}` ({}); resolve the duplicate in the app (merge them, or rename or remove one file), then retry; nothing changed",
+            "{} files claim the page `{name}` ({}); resolve the duplicate in the app (merge them, or rename or remove one file), then retry",
             files.len(),
             files.join(", ")
         )
@@ -511,12 +687,7 @@ pub(super) fn journal_day(slot: &GraphSlot, date: Option<&str>) -> Result<Journa
         return Ok(day);
     }
     let config = slot.store.config();
-    JournalFormat::new(
-        config.journal_file_name_format.as_deref(),
-        config.journal_page_title_format.as_deref(),
-    )
-    .parse(date)
-    .ok_or_else(|| {
+    config.journal_format().parse(date).ok_or_else(|| {
         ErrorBody::new(
             "bad-args",
             format!("`{date}` is not a date (use YYYY-MM-DD)"),
@@ -570,6 +741,7 @@ fn host_preview(
         group: tine_core::model::RefGroup {
             page: indexed.page.clone(),
             kind: indexed.kind,
+            format: None,
             blocks,
             evidence: Vec::new(),
         },
@@ -626,7 +798,12 @@ fn bounded(
     Some(kept)
 }
 
-fn page_answer(slot: &GraphSlot, id: PageId, kind: &str) -> Result<Value, ErrorBody> {
+fn page_answer(
+    slot: &GraphSlot,
+    id: PageId,
+    kind: &str,
+    indexed_name: Option<&str>,
+) -> Result<Value, ErrorBody> {
     // The host lock is held for the read only (A-K3: nothing under it takes it again).
     let read = crate::page_commands::with_host(slot, |host| host.read(&id))
         .map_err(|_| busy())?
@@ -653,6 +830,11 @@ fn page_answer(slot: &GraphSlot, id: PageId, kind: &str) -> Result<Value, ErrorB
     let mut doc = to_value(&parsed.doc)?;
     if let Some(fields) = doc.as_object_mut() {
         fields.insert("blocks".into(), blocks);
+        // Handles must use the name that resolved to this file, even when
+        // current title bytes already claim another file's indexed name.
+        if let Some(name) = indexed_name {
+            fields.insert("name".into(), json!(name));
+        }
     }
     Ok(ok(
         kind,
@@ -677,5 +859,19 @@ fn store_failed(error: StoreError) -> ErrorBody {
         StoreError::NotFound(_) => not_found("the page does not exist"),
         StoreError::Closed => busy(),
         other => internal(Diag::StoreFailed, format!("{other:?}")),
+    }
+}
+
+#[cfg(test)]
+mod quitting_tests {
+    use super::*;
+
+    // L9-11: the verb is what saves, so a refusal here means no save and no
+    // missing commit. Flipping the real EXITING flag would poison this process.
+    #[test]
+    fn a_run_write_is_refused_as_quitting_only_once_the_app_exits() {
+        assert!(refuse_while_quitting(false).is_ok());
+        let error = refuse_while_quitting(true).unwrap_err();
+        assert_eq!(super::super::git_run::reason_of(&error), "refused:quitting");
     }
 }

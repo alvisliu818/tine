@@ -1,12 +1,5 @@
-# Flatpak build test — validates the Flathub no-network manifest by actually
-# building it (offline vendored cargo + npm sources) in a privileged flatpak
-# container, and uploads an installable .flatpak bundle. This is the build-test we
-# can't run locally (the dev sandbox can't nest bwrap / mount proc).
-#
-# It does NOT submit to Flathub. It builds the CURRENTLY CHECKED-OUT tree by
-# deriving a `dir`-source manifest from the committed Flathub manifest, so
-# flatpak/page.tine.Tine.yml stays the single source of truth (its git source stays
-# pinned for the real Flathub submission). The committed files carry the released
+# Builds our installable .flatpak bundle from the checked-out tree.
+# The committed files carry the released
 # identity; for any other identity scripts/derive-flatpak-identity.mjs derives the
 # app id, name and release list at build time. The `identity` input must name the
 # identity the tree ships (src-tauri/app-identity.json); a mismatch is refused,
@@ -28,9 +21,8 @@ on:
         options: [release, experiment]
         default: release
 
-# The real offline build is expensive. Release calls it as a hard gate; focused
-# Flatpak work can dispatch it manually. Source-manifest drift is covered by the
-# lightweight PR/full-CI scripts, so master pushes do not start another build.
+# Release calls this expensive build as a hard gate; focused Flatpak work can
+# dispatch it manually.
 
 # One in-flight build per ref; a newer manual/called run cancels the older run.
 concurrency:
@@ -44,12 +36,25 @@ jobs:
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
       options: --privileged
+      # Updating a runtime that ships inside the image renames directories across
+      # overlayfs layers and fails with "Invalid cross-device link" (11/17, on both
+      # 24.04 and 26.04 hosts; flatpak/flatpak-github-actions#267). An anonymous
+      # volume is a plain directory that Docker fills from the image, so the
+      # update renames within one filesystem.
+      volumes:
+        - /var/lib/flatpak
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64]
     steps:
       - uses: actions/checkout@v5
+
+      - name: Show where the image's runtimes live
+        run: |
+          findmnt -T /var/lib/flatpak || true
+          flatpak --installations
+          flatpak list --runtime --columns=application,branch,installation
 
       # The container image carries python but no node; the derivation script is
       # node because it shares scripts/lib/app-identity.mjs with the release layout.

@@ -1,5 +1,14 @@
 //! Read-dependent safety checks at the Store writer boundary.
 use super::*;
+
+/// The refusal of every page write while `config`'s read has a problem
+/// (`ConfigUnreadable`): the graph's settings are unknown, so no write may
+/// assume the defaults. The desktop transaction's admission and a memory
+/// graph's submit ([`crate::WholeGraph::submit_page`]) both ask here.
+pub(crate) fn config_write_failure(config: &crate::ConfigState) -> Option<Why> {
+    (config.problem.clone()).map(|problem| Why::Refused(Refusal::ConfigUnreadable(problem)))
+}
+
 impl PagePlan<'_> {
     // Initial parsing can need the writer; wait before commit acquires it.
     pub(super) fn await_reference_publication(&self) {
@@ -12,20 +21,19 @@ impl PagePlan<'_> {
                 }
             )
         }) {
-            let _ = self.store.whole_graph_reconciled();
+            // Build the view's asset index before the writer is held, so
+            // the check under it is a lookup (cost-model audit row 9a).
+            self.store.warm_asset_refs();
         }
     }
     pub(super) fn config_write_failure(&self) -> Option<TxOutcome> {
-        self.store
-            .config()
-            .problem
-            .map(|problem| TxOutcome::NotCommitted {
-                step: 0,
-                why: Why::Failed(problem),
-                rollback: Rollback::default(),
-                publication_errors: Vec::new(),
-                graph_rev: self.store.changes.rev(),
-            })
+        config_write_failure(&self.store.config()).map(|why| TxOutcome::NotCommitted {
+            step: 0,
+            why,
+            rollback: Rollback::default(),
+            publication_errors: Vec::new(),
+            graph_rev: self.store.changes.rev(),
+        })
     }
     /// The [`Transaction::expect_view`] precondition, under the writer: a
     /// publication or a config delivery since the plan's view is a conflict
@@ -65,11 +73,10 @@ impl PagePlan<'_> {
                     .into(),
             )
         })?;
-        let referenced = self
-            .store
-            .referenced_assets_in(&view)
-            .map_err(|error| Why::Failed(error.into()))?;
-        if referenced.contains(name) {
+        let check = || self.store.asset_referenced_in(&view, name);
+        #[cfg(feature = "test-faults")]
+        let check = || crate::cost_counters::orphan_check(check);
+        if check().map_err(|error| Why::Failed(error.into()))? {
             return Err(Why::Refused(Refusal::AssetReferenced));
         }
         Ok(())
@@ -139,37 +146,6 @@ impl PagePlan<'_> {
                 disk: None,
             }),
             Err(error) => Err(Why::Failed(error.into())),
-        }
-    }
-
-    /// Whether `apply` may skip the separate stage-2 read. A reference rewrite that
-    /// changes an existing page skips the separate read: `apply` writes it
-    /// with `atomic_write_with_check`, whose final pre-rename guard reads the
-    /// same file through the same `read_parse_bytes` and compares it with the
-    /// same `old` bytes before the rename, refusing a mismatch or absence as
-    /// the same `Why::Conflict` (via `collision`). The external-editor/sync
-    /// race this check defends against is therefore caught later in the same
-    /// step, before anything becomes visible; only a temp file is written
-    /// and withdrawn first (GH #623: one fewer open per referrer). Saves and
-    /// replacements keep both checks: an unchanged or new file has no final
-    /// guard, and their callers' contracts are not narrowed here.
-    pub(super) fn final_guard_covers(step: &Step, old: Option<&[u8]>, new: &[u8]) -> bool {
-        matches!(step, Step::Rewrite { .. }) && old.is_some_and(|old| old != new)
-    }
-
-    pub(super) fn verify_opaque(&self, file: &FileId, expected: &FileRev) -> Result<(), Why> {
-        let path = self.path(file)?;
-        match FileRev::from_file(&path) {
-            Ok(rev) if rev == *expected => Ok(()),
-            Ok(rev) => Err(Why::Conflict {
-                file: file.clone(),
-                disk: Some(rev),
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Why::Conflict {
-                file: file.clone(),
-                disk: None,
-            }),
-            Err(error) => Err(failed(error)),
         }
     }
 }

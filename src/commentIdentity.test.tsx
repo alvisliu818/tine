@@ -1,23 +1,27 @@
 // "Your name" (D-20261017-LD1): comments and replies the user writes carry
 // `tine.author:: <name>` when a name is set; unset keeps today's behaviour (no author
 // written, rendered "you"); an author equal to the name renders as "you".
+import { openCommentThread, showThread } from "./tests/commentEntry";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { For, type JSX } from "solid-js";
+import { readFileSync } from "node:fs";
 import { render } from "solid-js/web";
 import { Block } from "./components/Block";
+import { RefBlocks } from "./components/RefBlocks";
 import { CommentNameSetting } from "./components/CommentNameSetting";
 import { backend } from "./backend";
 import { commentRaw, replyRaw } from "./comments";
-import { createComment, replyOnEnter } from "./commentActions";
+import { createComment, submitReply } from "./commentActions";
 import { AUTHOR_TINTS, authorTint, commentAuthorName, isOwnAuthor, normalizeAuthorName, resetCommentAuthorNameForTests, initCommentIdentity } from "./commentIdentity";
-import { blockRegions, initParser } from "./render/parse";
+import { blockRegions, initParser, editBlock } from "./render/parse";
 import { loadSingle } from "./document/workingSet";
 import { doc } from "./document/model";
-import { pageByName, resetStore, undo } from "./document";
+import { pageByName, resetStore, setBlockProperty, undo } from "./document";
 import { setGraphMeta } from "./graphSession";
 import { endEdit } from "./editorController";
 import type { BlockDto } from "./types";
 import { bindTestHost } from "./document/host/wiring.test.support";
+import { setAuthorMarksHidden } from "./authorMarksPref";
 
 const PAGE = "CommentIdentity";
 let dispose: (() => void) | undefined;
@@ -27,8 +31,8 @@ function block(id: string, raw: string, children: BlockDto[] = []): BlockDto {
   return { id, raw, collapsed: false, children, ...(properties.length ? { properties } : {}) };
 }
 
-function mount(blocks: BlockDto[], extra?: () => JSX.Element): HTMLDivElement {
-  loadSingle({ name: PAGE, kind: "page", title: PAGE, format: "md", pre_block: null, blocks });
+function mount(blocks: BlockDto[], extra?: () => JSX.Element, format: "md" | "org" = "md"): HTMLElement {
+  loadSingle({ name: PAGE, kind: "page", title: PAGE, format, pre_block: null, blocks });
   setGraphMeta({ root: "/fixture" } as any);
   const root = document.createElement("div");
   document.body.append(root);
@@ -38,7 +42,8 @@ function mount(blocks: BlockDto[], extra?: () => JSX.Element): HTMLDivElement {
       {extra?.()}
     </>
   ), root);
-  return root;
+  openCommentThread(root);
+  return document.body;
 }
 
 beforeAll(() => initParser());
@@ -46,6 +51,7 @@ beforeEach(async () => {
   await bindTestHost();
   vi.spyOn(backend(), "resolveBlocks").mockImplementation(async (ids) => ids.map(() => null));
   resetCommentAuthorNameForTests("");
+  setAuthorMarksHidden(false);
 });
 afterEach(() => {
   dispose?.(); dispose = undefined;
@@ -90,27 +96,76 @@ describe("what is written", () => {
     mount([block("p", "An agent wrote a phrase worth disputing here.")]);
     resetCommentAuthorNameForTests("Ada");
     const comment = createComment("p", "An agent wrote a phrase worth disputing here.", 15, 39)!;
-    expect(doc.byId[comment].raw).toBe("\ntine.quote:: a phrase worth disputing\ntine.quote-prefix:: An agent wrote\ntine.quote-suffix:: here.\ntine.author:: Ada");
-    expect(replyOnEnter(comment, doc.byId[comment].raw, 0)).toBe(true);
-    const reply = doc.byId[comment].children[0];
-    expect(doc.byId[reply].raw).toBe("\ntine.author:: Ada");
+    expect(editBlock(doc.byId[comment].raw, "md", { kind: "property", key: "tine.date", value: null })).toBe("\ntine.quote:: a phrase worth disputing\ntine.quote-prefix:: An agent wrote\ntine.quote-suffix:: here.\ntine.author:: Ada");
+    const reply = submitReply(comment, "Response")!;
+    expect(editBlock(doc.byId[reply].raw, "md", { kind: "property", key: "tine.date", value: null })).toBe("Response\ntine.author:: Ada");
     undo();
     expect(doc.byId[comment].children).toHaveLength(0);
     undo();
     expect(doc.byId["p"].children).toHaveLength(0);
   });
 
-  it("without a name nothing changes: no tine.author:: on the comment or the reply", () => {
+  it("without a name neither the comment nor the reply carries tine.author::", () => {
     mount([block("p", "An agent wrote a phrase worth disputing here.")]);
     const comment = createComment("p", "An agent wrote a phrase worth disputing here.", 15, 39)!;
-    expect(doc.byId[comment].raw).toBe("\ntine.quote:: a phrase worth disputing\ntine.quote-prefix:: An agent wrote\ntine.quote-suffix:: here.");
-    expect(replyOnEnter(comment, doc.byId[comment].raw, 0)).toBe(true);
-    expect(doc.byId[doc.byId[comment].children[0]].raw).toBe("");
+    expect(editBlock(doc.byId[comment].raw, "md", { kind: "property", key: "tine.date", value: null })).toBe("\ntine.quote:: a phrase worth disputing\ntine.quote-prefix:: An agent wrote\ntine.quote-suffix:: here.");
+    const reply = submitReply(comment, "Response")!;
+    expect(editBlock(doc.byId[reply].raw, "md", { kind: "property", key: "tine.date", value: null })).toBe("Response");
   });
 });
 
 describe("what is shown", () => {
-  const chips = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".author-chip")].map((c) => ({ text: c.textContent, agent: c.classList.contains("agent") }));
+  it("exposes the exact stored facet value with author marks hidden", () => {
+    setAuthorMarksHidden(true);
+    const root = mount([{ id: "p", raw: "Words\nTiNe.Author:: Ada  ", collapsed: false, children: [], properties: [["TiNe.Author", "Ada  "]] }]);
+    expect(root.querySelector('[data-block-id="p"]')?.getAttribute("data-author")).toBe("Ada  ");
+  });
+  it.each(["md", "org"] as const)("keeps data-author current through property edits in %s, including empty values", format => {
+    const raw = format === "md" ? "Words\ntine.author:: Ada" : "Words\n:PROPERTIES:\n:tine.author: Ada\n:END:";
+    const root = mount([{ id: "p", raw, collapsed: false, children: [], properties: [["tine.author", "Ada"]] }], undefined, format);
+    const row = root.querySelector('[data-block-id="p"]')!;
+    expect(row.getAttribute("data-author")).toBe("Ada");
+    setBlockProperty("p", "tine.author", "Bo");
+    expect(row.getAttribute("data-author")).toBe("Bo");
+    setBlockProperty("p", "tine.author", "");
+    expect(row.getAttribute("data-author")).toBe("");
+    setBlockProperty("p", "tine.author", null);
+    expect(row.hasAttribute("data-author")).toBe(false);
+  });
+  it("exposes the stored author to custom.css, including your own name, and omits absent authors", () => {
+    resetCommentAuthorNameForTests("ada");
+    const root = mount([block("p", "A passage\ntine.author:: Ada", [
+      block("c", "Mine\ntine.quote:: passage\ntine.author:: Ada"),
+      block("d", "Agent\ntine.quote:: A\ntine.author:: claude"),
+    ]), block("plain", "Unsigned")]);
+    expect(root.querySelector('[data-block-id="p"]')?.getAttribute("data-author")).toBe("Ada");
+    expect(showThread("c")?.getAttribute("data-author")).toBe("Ada");
+    expect(showThread("d")?.getAttribute("data-author")).toBe("claude");
+    expect(root.querySelector('[data-block-id="plain"]')?.hasAttribute("data-author")).toBe(false);
+  });
+
+  // Review hold f4d4b3971: an authored block shown through RefBlocks (embed inside a
+  // hover preview, reference and query rows) is styled by the same custom.css hook.
+  it("exposes the stored author on reference and embed rows too", () => {
+    const host = document.createElement("div");
+    const stop = render(() => <RefBlocks page={PAGE} blocks={[
+      block("ra", "Agent note\ntine.author:: claude"), block("rp", "Unsigned"),
+    ]} />, host);
+    try {
+      expect(host.querySelector('[data-block-id="ra"]')?.getAttribute("data-author")).toBe("claude");
+      expect(host.querySelector('[data-block-id="rp"]')?.hasAttribute("data-author")).toBe(false);
+    } finally { stop(); }
+  });
+
+  it("renders every public comment class promised to custom.css", () => {
+    const root = mount([block("p", "A passage", [block("c", "Discuss\ntine.quote:: passage\ntine.author:: claude\ntine.date:: 2026-11-07T13:37Z")])]);
+    const section = readFileSync("docs/contracts/theme-tokens.md", "utf8").split("## 7. Comment styling")[1]?.split("## 8. Authorship styling")[0] ?? "";
+    const selectors = [...section.matchAll(/^\| `([^`]+)`/gm)].map(match => match[1]);
+    expect(selectors.length).toBeGreaterThanOrEqual(9);
+    for (const selector of selectors) expect(root.querySelector(selector), `${selector} is a public styling hook`).not.toBeNull();
+  });
+  // Each passage has one thread; only the shown passage is mounted (review round 3).
+  const chips = (_root: HTMLElement) => ["c", "d", "e"].map(id => showThread(id)!.querySelector<HTMLElement>(":scope > .comment-header .author-chip")!).map((c) => ({ text: c.textContent, agent: c.classList.contains("agent") }));
   const fixture = () => [block("p", "A passage to discuss.", [
     block("c", "Mine.\ntine.quote:: passage\ntine.author:: Ada"),
     block("d", "Theirs.\ntine.quote:: discuss\ntine.author:: claude"),

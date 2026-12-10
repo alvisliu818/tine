@@ -69,7 +69,8 @@ it.each([
     ],
     feed: ["Host"], loaded: true,
   });
-  if (!altKey) await bindTestHost(); // moving the result between pages needs a host (L2-14)
+  // A move between pages runs through the page host, which the app binds at startup.
+  await bindTestHost();
   const host = document.createElement("div");
   document.body.append(host);
   const dispose = render(() => <><For each={pageByName("Host")?.roots ?? []}>{(id) => <Block id={id} />}</For>{"ordinary" in scenario && <Block id="hit" />}</>, host);

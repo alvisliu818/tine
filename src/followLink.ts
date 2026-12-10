@@ -21,6 +21,7 @@ import { blockRefTarget, resolveBlockBatched } from "./resolveBatch";
 import { readOwned } from "./owned";
 import { focusedSurfaceOwner } from "./focusedSurface";
 import { activeElement, isElementTag } from "./windowRealm";
+import { focusedEditorCommandBridge } from "./editorCommandBridge";
 
 type CaretContext = { text: string; caret: number; format: Format };
 
@@ -30,15 +31,17 @@ type CaretContext = { text: string; caret: number; format: Format };
 function caretContext(): CaretContext | null {
   if (typeof document === "undefined") return null;
   const active = activeElement();
-  if (!isElementTag(active, "textarea")) return null;
   const id = editingId();
   const node = id ? docNode(id) : undefined;
   const format: Format = node && pageByName(node.page)?.format === "org" ? "org" : "md";
-  return { text: active.value, caret: active.selectionStart ?? 0, format };
+  if (isElementTag(active, "textarea")) return { text: active.value, caret: active.selectionStart ?? 0, format };
+  const bridge = focusedEditorCommandBridge();
+  const caret = bridge?.blockId === id ? bridge.textCaret?.() : null;
+  return caret ? { ...caret, format } : null;
 }
 
 export interface FollowLinkDeps {
-  /** Source of the editor text, caret and format; defaults to the focused textarea. */
+  /** Source of the editor text, caret and format; defaults to the focused block editor. */
   read?(): CaretContext | null;
 }
 
@@ -83,7 +86,8 @@ function dispatch(link: NearestLink, where: "here" | "sidebar"): boolean {
     // The key press acts on the surface in front of the user; if they move to
     // another pane, tab or route before the resolver answers, the answer must
     // not navigate them back (I-20). `undefined` is a FAILED read that the
-    // resolver already reported (I-9); only `null` means the block is absent.
+    // resolver already reported (I-9), or a window granted no graph read
+    // (Quick Capture); only `null` means the block is absent.
     const owner = focusedSurfaceOwner();
     void readOwned(owner, resolveBlockBatched(uuid)).then((result) => {
       if (result.kind === "stale") return;

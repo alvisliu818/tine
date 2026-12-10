@@ -5,6 +5,7 @@
 //! earlier version; a page hold or an edit during the parse keeps the
 //! launch's own install.
 use super::*;
+use crate::test_host_writer::HostWriter;
 use std::time::Duration;
 use tine_core::model::{BlockDto, PageDto};
 
@@ -77,6 +78,35 @@ fn release_hook(pause: &TestPause) {
     ready.notify_all();
 }
 
+#[test]
+fn ready_diagnostics_include_timings_before_deferred_publication() {
+    let root = graph();
+    let store = held_open(root.path());
+    let hook = pause();
+    *store.changes.publish_hooks.pause.lock().unwrap() = Some(Arc::clone(&hook));
+    let subscription = store.subscribe();
+    go(root.path());
+    wait_hook(&hook);
+    // Park the worker after its Ready publication, before end_deferral can
+    // finish. On the old ordering the timings were recorded only after that.
+    let deferred = store.changes.deferred.lock().unwrap();
+    release_hook(&hook);
+    let (sent, received) = std::sync::mpsc::channel();
+    let receiver = std::thread::spawn(move || sent.send(subscription.recv()).unwrap());
+    let change = received.recv_timeout(Duration::from_secs(10));
+    let launch = store.diagnostics()["launch"].clone();
+    drop(deferred);
+    store.close();
+    receiver.join().unwrap();
+    change.expect("Ready publication arrived").unwrap();
+    assert_eq!(launch["status"], "ready");
+    assert!(
+        launch["readyMs"].is_number(),
+        "ready time recorded: {launch}"
+    );
+    assert!(launch["publishMs"].is_number(), "publish time recorded");
+}
+
 fn doc(name: &str, text: &str) -> PageDto {
     PageDto {
         name: name.into(),
@@ -94,30 +124,28 @@ fn doc(name: &str, text: &str) -> PageDto {
     }
 }
 
-fn create(store: &Store, name: &str, text: &str) -> FileRev {
+fn create(writer: &HostWriter, name: &str, text: &str) -> FileRev {
     let id = PageId::from(format!("pages/{name}.md").as_str());
-    match store.save(
-        crate::EditKind::ReplacePage,
-        &id,
-        SaveBase::CreateNew,
-        &doc(name, text),
-    ) {
-        SaveOutcome::Saved(rev) => rev,
-        other => panic!("create refused: {other:?}"),
-    }
+    writer
+        .save(
+            crate::EditKind::ReplacePage,
+            &id,
+            SaveBase::CreateNew,
+            &doc(name, text),
+        )
+        .unwrap_or_else(|refused| panic!("create refused: {refused:?}"))
 }
 
-fn edit(store: &Store, name: &str, base: FileRev, text: &str) -> FileRev {
+fn edit(writer: &HostWriter, name: &str, base: FileRev, text: &str) -> FileRev {
     let id = PageId::from(format!("pages/{name}.md").as_str());
-    match store.save(
-        crate::EditKind::ReplacePage,
-        &id,
-        SaveBase::Existing(base),
-        &doc(name, text),
-    ) {
-        SaveOutcome::Saved(rev) => rev,
-        other => panic!("edit refused: {other:?}"),
-    }
+    writer
+        .save(
+            crate::EditKind::ReplacePage,
+            &id,
+            SaveBase::Existing(base),
+            &doc(name, text),
+        )
+        .unwrap_or_else(|refused| panic!("edit refused: {refused:?}"))
 }
 
 /// No whole-graph build ran outside the launch pass.
@@ -136,7 +164,7 @@ fn declined_passes(store: &Store) -> Vec<String> {
 /// The first complete view holds `name` once, with `text`.
 fn assert_once(store: &Store, name: &str, text: &str) {
     let view = store.whole_graph().unwrap();
-    let corpus = view.corpus();
+    let corpus = view.corpus(None, false);
     let found: Vec<_> = (corpus.pages.iter())
         .filter(|page| page.name == name)
         .collect();
@@ -164,8 +192,9 @@ fn assert_once(store: &Store, name: &str, text: &str) {
 fn a_page_created_while_loading_saves_without_building_the_graph() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let feed = store.subscribe();
-    let rev = create(&store, "New", "fresh text");
+    let rev = create(&writer, "New", "fresh text");
     assert!(
         !store.graph.cache_built() && on_demand_builds(&store) == 0,
         "BqbeQ: a create during loading built the whole graph cache on the saving thread \
@@ -174,6 +203,8 @@ fn a_page_created_while_loading_saves_without_building_the_graph() {
     // The page reads at once, before the graph is ready.
     let read = store.page(&PageId::from("pages/New.md")).unwrap();
     assert_eq!(read.rev, rev);
+    // The host's release moves the held epoch: settled before the install.
+    writer.settle();
     go(root.path());
     assert_once(&store, "New", "fresh text");
     assert_eq!(declined_passes(&store), Vec::<String>::new());
@@ -200,12 +231,15 @@ fn a_page_created_while_loading_saves_without_building_the_graph() {
 fn a_page_created_after_the_parse_listed_the_files_is_in_the_first_view() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
     wait_hook(&listed);
-    create(&store, "New", "made mid-parse");
+    create(&writer, "New", "made mid-parse");
     assert_eq!(on_demand_builds(&store), 0, "the save built the graph");
+    // The host's release moves the held epoch: settled before the install.
+    writer.settle();
     release_hook(&listed);
     assert_once(&store, "New", "made mid-parse");
     assert_eq!(
@@ -221,6 +255,7 @@ fn a_page_created_after_the_parse_listed_the_files_is_in_the_first_view() {
 fn a_page_saved_after_the_parse_read_it_holds_the_last_save() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
@@ -230,9 +265,11 @@ fn a_page_saved_after_the_parse_read_it_holds_the_last_save() {
         let read = store
             .page(&PageId::from(format!("pages/{name}.md").as_str()))
             .unwrap();
-        edit(&store, name, read.rev, &format!("new {name}"));
+        edit(&writer, name, read.rev, &format!("new {name}"));
     }
     assert_eq!(on_demand_builds(&store), 0, "the save built the graph");
+    // The host's release moves the held epoch: settled before the install.
+    writer.settle();
     release_hook(&listed);
     for name in ["A", "B", "C", "D", "E"] {
         assert_once(&store, name, &format!("new {name}"));
@@ -246,10 +283,13 @@ fn a_page_saved_after_the_parse_read_it_holds_the_last_save() {
 fn a_page_created_then_edited_before_loading_ends_holds_the_edit() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let feed = store.subscribe();
-    let first = create(&store, "New", "first");
-    let second = edit(&store, "New", first, "second");
+    let first = create(&writer, "New", "first");
+    let second = edit(&writer, "New", first, "second");
     assert_eq!(on_demand_builds(&store), 0, "the saves built the graph");
+    // The host's release moves the held epoch: settled before the install.
+    writer.settle();
     go(root.path());
     assert_once(&store, "New", "second");
     assert_eq!(on_demand_builds(&store), 0);
@@ -271,20 +311,7 @@ fn a_page_created_then_edited_before_loading_ends_holds_the_edit() {
         "each deferred save is its own change, in save order"
     );
     // After loading, an edit publishes as for any page.
-    let mut tx = store.page_plan(Some(crate::EditKind::ReplacePage));
-    tx.save_page(
-        &[crate::EditKind::ReplacePage],
-        &PageId::from("pages/New.md"),
-        SaveBase::Existing(second),
-        &doc("New", "third"),
-    );
-    assert!(matches!(
-        tx.commit_internal(),
-        crate::TxOutcome::Committed {
-            change: Some(_),
-            ..
-        }
-    ));
+    edit(&writer, "New", second, "third");
     assert_once(&store, "New", "third");
     store.close();
 }
@@ -314,15 +341,317 @@ fn a_page_hold_during_the_parse_keeps_the_launch_install() {
     store.close();
 }
 
+/// Run `during` while the launch pass's install is between its unlocked work
+/// and its race checks: `pages/A.md` is held from mid-parse until then.
+fn race_the_launch_install(during: impl FnOnce(&Arc<Store>)) -> (tempfile::TempDir, Arc<Store>) {
+    let root = graph();
+    let store = held_open(root.path());
+    let listed = pause();
+    let installing = pause();
+    *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
+    *store.graph.install_lock_pause.lock().unwrap() = Some(Arc::clone(&installing));
+    store
+        .graph
+        .held
+        .spellings()
+        .spell("pages/A.md", "pages/A.md");
+    go(root.path());
+    wait_hook(&listed);
+    {
+        let _writer = store.writer.lock().unwrap();
+        store.watch.hold_current("pages/A.md".into());
+        store.publish_retired();
+    }
+    release_hook(&listed);
+    wait_hook(&installing);
+    during(&store);
+    release_hook(&installing);
+    (root, store)
+}
+
+#[test]
+fn a_hold_released_while_the_launch_pass_installs_keeps_the_install() {
+    // A page host's close (card hB0p3s), landing in the install's window.
+    let (_root, store) = race_the_launch_install(|store| {
+        let _writer = store.writer.lock().unwrap();
+        store.watch.release_hold("pages/A.md");
+        store.publish_retired();
+    });
+    assert_once(&store, "A", "old A");
+    assert_eq!(
+        declined_passes(&store),
+        Vec::<String>::new(),
+        "a hold released while the launch pass installed discarded the pass: the app then \
+         built the graph a second time before Ready (16.9 s instead of 9.6 s on the \
+         realistic 10k graph); the pass patches the released page in instead"
+    );
+    assert_eq!(on_demand_builds(&store), 0);
+    store.close();
+}
+
+#[test]
+fn an_own_save_while_the_launch_pass_installs_keeps_the_install() {
+    let (_root, store) = race_the_launch_install(|store| {
+        create(&HostWriter::start(store), "New", "made mid-install");
+    });
+    assert_once(&store, "New", "made mid-install");
+    assert_once(&store, "A", "old A");
+    assert_eq!(declined_passes(&store), Vec::<String>::new());
+    assert_eq!(on_demand_builds(&store), 0);
+    store.close();
+}
+
+/// The day answers B1 is about, for the launch-patch case below.
+fn day_answers(store: &Store) -> Vec<String> {
+    let view = store.whole_graph().unwrap();
+    let mut days = store.journal_days();
+    days.sort();
+    let mut out = vec![format!("indexed days {days:?}")];
+    for day in [Day(20261102), Day(20261103)] {
+        out.push(format!(
+            "{day:?}: active {}, index {}",
+            store.journal_id(day, true).as_str(),
+            store.journal_id(day, false).as_str()
+        ));
+    }
+    for name in ["Nov 2nd, 2026", "Nov 3rd, 2026"] {
+        for is_journal in [false, true] {
+            out.push(format!(
+                "{name} ({is_journal}): {:?}",
+                view.resolve(name, is_journal)
+            ));
+        }
+    }
+    out
+}
+
+/// CM SPEC §2.1 on the launch patch (BqbeQ): a pages file named by one date
+/// and titled by another, held from mid-parse through the install, so the
+/// pass re-derives it from its path without reading it ("listed, never
+/// read"). Pinned: what the day answers say while it is held, and that they
+/// equal a cold open once the hold is released and the file is read. Nothing
+/// is written to the file at any point.
+#[test]
+fn a_date_titled_pages_file_held_through_the_launch_install_reads_its_title_day() {
+    let root = tempfile::tempdir().unwrap();
+    for dir in ["pages", "journals", "logseq"] {
+        fs::create_dir_all(root.path().join(dir)).unwrap();
+    }
+    fs::write(
+        root.path().join("logseq/config.edn"),
+        "{:preferred-format :markdown}\n",
+    )
+    .unwrap();
+    let rel = "pages/2026-11-02.md";
+    let file = root.path().join(rel);
+    fs::write(&file, "title:: 2026-11-03\n\n- notes\n").unwrap();
+    File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(old())
+        .unwrap();
+    let before = fs::read(&file).unwrap();
+    let cold = {
+        let store = Store::open(root.path(), Default::default()).unwrap().0;
+        let answers = day_answers(&store);
+        store.close();
+        answers
+    };
+    let store = held_open(root.path());
+    let listed = pause();
+    let installing = pause();
+    *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
+    *store.graph.install_lock_pause.lock().unwrap() = Some(Arc::clone(&installing));
+    store.graph.held.spellings().spell(rel, rel);
+    go(root.path());
+    wait_hook(&listed);
+    {
+        let _writer = store.writer.lock().unwrap();
+        store.watch.hold_current(rel.into());
+        store.publish_retired();
+    }
+    release_hook(&listed);
+    wait_hook(&installing);
+    release_hook(&installing);
+    let held = day_answers(&store);
+    assert_eq!(fs::read(&file).unwrap(), before, "held: nothing written");
+    {
+        let _writer = store.writer.lock().unwrap();
+        store.watch.release_hold(rel);
+        store.publish_retired();
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while day_answers(&store) != cold && Instant::now() < deadline {
+        store.refresh(Depth::Stamps).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let released = day_answers(&store);
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        before,
+        "released: nothing written"
+    );
+    store.close();
+    assert_eq!(released, cold, "once read, the file holds its title's day");
+    // OPEN (pinned as observed, receipt round 2): a bare hold has no owner to
+    // supply the page's row, so while held the file holds no day (as any
+    // held page here is absent, `pages/A.md` in the helper above included),
+    // Nov 3 names the journals path a new file would take, and the name
+    // resolves to nothing. Creating that file in this window is refused as a
+    // twin (`a_page_held_unindexed_through_the_launch_install_still_refuses_a_twin`);
+    // the held file itself is never written.
+    let absent = |day: &str| format!("Absent {{ id: PageId(\"journals/{day}.md\") }}");
+    let expected_held = vec![
+        "indexed days []".to_owned(),
+        "Day(20261102): active journals/2026_11_02.md, index journals/2026_11_02.md".to_owned(),
+        "Day(20261103): active journals/2026_11_03.md, index journals/2026_11_03.md".to_owned(),
+        format!("Nov 2nd, 2026 (false): {}", absent("2026_11_02")),
+        format!("Nov 2nd, 2026 (true): {}", absent("2026_11_02")),
+        format!("Nov 3rd, 2026 (false): {}", absent("2026_11_03")),
+        format!("Nov 3rd, 2026 (true): {}", absent("2026_11_03")),
+    ];
+    assert_eq!(held, expected_held, "while held through the install");
+}
+
+/// R-CREATE-TWIN while a held page has no owner publication yet (the
+/// launch install): the held file is in no name index, but its file still
+/// claims its name, so a new file of that name or day is a twin.
+#[test]
+fn a_page_held_unindexed_through_the_launch_install_still_refuses_a_twin() {
+    let mut unexpected = Vec::new();
+    for (rel, text, id, name, kind) in [
+        (
+            "pages/2026-11-02.md",
+            "title:: 2026-11-03\n\n- notes\n",
+            "journals/2026_11_03.md",
+            "Nov 3rd, 2026",
+            PageKind::Journal,
+        ),
+        (
+            "pages/X.md",
+            "title:: Foo\n\n- notes\n",
+            "pages/Foo.md",
+            "Foo",
+            PageKind::Page,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["pages", "journals", "logseq"] {
+            fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        fs::write(
+            root.path().join("logseq/config.edn"),
+            "{:preferred-format :markdown}\n",
+        )
+        .unwrap();
+        let store = held_open(root.path());
+        let writer = HostWriter::start(&store);
+        let (send, mail) = std::sync::mpsc::channel::<crate::PageMail>();
+        writer.retarget(move |message| {
+            let _ = send.send(message);
+        });
+        let session = writer.session();
+        let id = PageId::from(id);
+        let key = writer.open(session, 1, &id, name).unwrap().key;
+        let wait = |matches: &dyn Fn(&crate::PageMail) -> bool| loop {
+            let message = mail.recv_timeout(Duration::from_secs(10)).unwrap();
+            if message.key == key && matches(&message) {
+                break message;
+            }
+        };
+        let opened = wait(&|mail| mail.answer.as_ref().is_some_and(|answer| answer.id == 1));
+        let opened = opened.page.unwrap();
+        assert_eq!(opened.disk, Some(crate::DiskToken::NoFile));
+
+        let file = root.path().join(rel);
+        fs::write(&file, text).unwrap();
+        File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(old())
+            .unwrap();
+        let listed = pause();
+        let installing = pause();
+        *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
+        *store.graph.install_lock_pause.lock().unwrap() = Some(Arc::clone(&installing));
+        store.graph.held.spellings().spell(rel, rel);
+        go(root.path());
+        wait_hook(&listed);
+        {
+            let _writer = store.writer.lock().unwrap();
+            store.watch.hold_current(rel.into());
+            store.publish_retired();
+        }
+        release_hook(&listed);
+        wait_hook(&installing);
+        release_hook(&installing);
+        let mut page = doc(name, "second");
+        page.kind = kind;
+        let refused = writer
+            .save(
+                crate::EditKind::ReplacePage,
+                &id,
+                SaveBase::CreateNew,
+                &page,
+            )
+            .expect_err("a twin of a held page was created");
+        let why = format!("{refused:?}");
+        assert!(why.contains("Twin") && why.contains(rel), "{rel}: {why}");
+        let destination = root.path().join(id.as_str());
+        assert!(
+            !destination.exists(),
+            "{rel}: no second file after CreateNew"
+        );
+
+        writer
+            .submit(
+                session,
+                2,
+                &key,
+                &page,
+                opened.version,
+                None,
+                &[crate::EditKind::SaveBlock],
+            )
+            .unwrap();
+        let answer = wait(&|mail| mail.answer.as_ref().is_some_and(|answer| answer.id == 2));
+        let answer = answer.answer.unwrap();
+        assert!(answer.took, "{rel}: typing accepted by host");
+        writer.save_now(session, std::slice::from_ref(&key));
+        let (outcome, ..) = writer.wait_published(
+            session,
+            &[(key.clone(), answer.version, None)],
+            Duration::from_secs(10),
+        );
+        let twin = if outcome == crate::PageOperation::Refused {
+            wait(&|mail| mail.notice.save_error).notice.twin
+        } else {
+            None
+        };
+        let created = destination.exists();
+        if (outcome, twin.as_deref(), created) != (crate::PageOperation::Refused, Some(rel), false)
+        {
+            unexpected.push((rel, outcome, twin, created));
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), text, "{rel}: untouched");
+        drop(writer);
+        store.close();
+    }
+    assert!(unexpected.is_empty(), "typing saves: {unexpected:?}");
+}
+
 #[test]
 fn an_unexplained_cache_move_during_the_parse_still_rebuilds_correctly() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
     wait_hook(&listed);
-    create(&store, "New", "kept");
+    create(&writer, "New", "kept");
     // A move the pass cannot account for path by path (a discarded cache).
     store.graph.invalidate_cache();
     release_hook(&listed);
@@ -350,8 +679,9 @@ fn a_save_deferred_before_a_launch_checkpoint_loads_declines_the_checkpoint() {
     store.close();
     drop(store);
     fs::write(root.path().join(".tine-test-pause-load"), "").unwrap();
-    let store = Store::open(root.path(), options()).unwrap().0;
-    create(&store, "New", "before the checkpoint");
+    let store = Arc::new(Store::open(root.path(), options()).unwrap().0);
+    let writer = HostWriter::start(&store);
+    create(&writer, "New", "before the checkpoint");
     go(root.path());
     // The checkpoint lacks the page and the watcher's baseline carries the
     // save's own stamp, so serving it would hide the page until restart.
@@ -435,26 +765,24 @@ fn names_c(changes: &[(Origin, Vec<(String, ChangeKind)>)]) -> Vec<Origin> {
 fn a_config_write_during_loading_keeps_own_changes_in_save_order() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let feed = store.subscribe();
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
     wait_hook(&listed);
     let read = store.page(&PageId::from("pages/C.md")).unwrap();
-    let first = edit(&store, "C", read.rev, "own C");
+    let first = edit(&writer, "C", read.rev, "own C");
     let cfg = FileId::from("logseq/config.edn".to_owned());
     let (_, config_rev) = store.read(&cfg, None).unwrap();
-    let mut tx = store.page_plan(None);
+    let mut tx = store.transaction(None);
     tx.replace(
         &cfg,
         config_rev,
         b"{:preferred-format :markdown :x 1}\n".to_vec(),
     );
-    assert!(matches!(
-        tx.commit_internal(),
-        crate::TxOutcome::Committed { .. }
-    ));
-    let second = edit(&store, "C", first.clone(), "own C two");
+    assert!(matches!(tx.commit(), crate::TxOutcome::Committed { .. }));
+    let second = edit(&writer, "C", first.clone(), "own C two");
     release_hook(&listed);
     assert_once(&store, "C", "own C two");
     std::thread::sleep(Duration::from_millis(200));
@@ -480,6 +808,7 @@ fn a_config_write_during_loading_keeps_own_changes_in_save_order() {
 fn a_trash_after_the_parse_read_the_page_is_gone_from_the_first_view() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let feed = store.subscribe();
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
@@ -495,14 +824,16 @@ fn a_trash_after_the_parse_read_the_page_is_gone_from_the_first_view() {
             read.rev,
             crate::TrashIf::Any,
         );
-        assert!(matches!(
-            tx.commit_internal(),
-            crate::TxOutcome::Committed { .. }
-        ));
+        writer.apply(tx.plan().unwrap()).unwrap();
     }
     release_hook(&listed);
     let view = store.whole_graph().unwrap();
-    let names: Vec<_> = view.corpus().pages.iter().map(|p| p.name.clone()).collect();
+    let names: Vec<_> = view
+        .corpus(None, false)
+        .pages
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
     for name in ["A", "B", "C", "D", "E"] {
         assert!(
             !names.iter().any(|n| n.eq_ignore_ascii_case(name)),
@@ -525,6 +856,7 @@ fn a_trash_after_the_parse_read_the_page_is_gone_from_the_first_view() {
 fn a_rename_after_the_parse_read_the_page_holds_the_new_name_once() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
@@ -540,15 +872,12 @@ fn a_rename_after_the_parse_read_the_page_holds_the_new_name_once() {
             &FileId::from(format!("pages/{name}2.md")),
             None,
         );
-        assert!(matches!(
-            tx.commit_internal(),
-            crate::TxOutcome::Committed { .. }
-        ));
+        writer.apply(tx.plan().unwrap()).unwrap();
     }
     release_hook(&listed);
     let view = store.whole_graph().unwrap();
     let names: Vec<_> = view
-        .corpus()
+        .corpus(None, false)
         .pages
         .iter()
         .map(|p| p.name.to_lowercase())
@@ -573,13 +902,14 @@ fn a_rename_after_the_parse_read_the_page_holds_the_new_name_once() {
 fn an_outside_write_after_a_deferred_save_is_kept_and_announced() {
     let root = graph();
     let store = held_open(root.path());
+    let writer = HostWriter::start(&store);
     let feed = store.subscribe();
     let listed = pause();
     *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
     go(root.path());
     wait_hook(&listed);
     let read = store.page(&PageId::from("pages/C.md")).unwrap();
-    edit(&store, "C", read.rev, "own C");
+    edit(&writer, "C", read.rev, "own C");
     std::thread::sleep(Duration::from_millis(30));
     fs::write(root.path().join("pages/C.md"), "- outside C longer bytes\n").unwrap();
     release_hook(&listed);
@@ -599,7 +929,8 @@ fn an_outside_write_after_a_deferred_save_is_kept_and_announced() {
 fn closing_with_deferred_saves_then_reopening_keeps_them() {
     let root = graph();
     let store = held_open(root.path());
-    create(&store, "New", "durable");
+    let writer = HostWriter::start(&store);
+    create(&writer, "New", "durable");
     store.close();
     drop(store);
     let _ = fs::remove_file(root.path().join(".tine-test-pause-load"));
@@ -692,5 +1023,51 @@ fn a_page_opened_and_closed_before_a_launch_checkpoint_loads_costs_no_decode() {
     assert_eq!(on_demand_builds(&store), 0);
     assert_eq!(declined_passes(&store), Vec::<String>::new());
     assert_eq!(store.graph.warm_passes.load(Ordering::Relaxed), 1);
+    store.close();
+}
+
+/// A config write during loading publishes at once. With no snapshot yet and
+/// a full index build that panics, the publication is contained and leaves no
+/// snapshot: the write's answer must not need one (it unwrapped, poisoning
+/// the writer).
+#[test]
+fn a_config_write_during_loading_whose_index_build_panics_keeps_the_writer() {
+    let root = graph();
+    let store = held_open(root.path());
+    let listed = pause();
+    *store.graph.warm_after_first_page_pause.lock().unwrap() = Some(Arc::clone(&listed));
+    go(root.path());
+    wait_hook(&listed);
+    let canonical = fs::canonicalize(root.path()).unwrap();
+    crate::model::TEST_FULL_INDEX_PANIC_ROOTS
+        .lock()
+        .unwrap()
+        .push(canonical.clone());
+    let config = FileId::from("logseq/config.edn".to_owned());
+    let (_, config_rev) = store.read(&config, None).unwrap();
+    let committed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut tx = store.transaction(None);
+        tx.replace(
+            &config,
+            config_rev,
+            b"{:preferred-format :markdown :x 1}\n".to_vec(),
+        );
+        tx.commit()
+    }));
+    (crate::model::TEST_FULL_INDEX_PANIC_ROOTS.lock().unwrap()).retain(|r| *r != canonical);
+    let poisoned = store.writer.is_poisoned();
+    release_hook(&listed);
+    if poisoned {
+        std::mem::forget(store); // Dropping a poisoned store aborts the run.
+        panic!("the panic poisoned the writer");
+    }
+    assert!(committed.is_ok(), "the write's answer must not unwind");
+    assert_eq!(
+        fs::read(root.path().join("logseq/config.edn")).unwrap(),
+        b"{:preferred-format :markdown :x 1}\n",
+        "the guarded write landed"
+    );
+    assert!(store.refresh(Depth::Stamps).is_ok(), "a retry recovers it");
+    assert!(store.whole_graph().is_ok());
     store.close();
 }

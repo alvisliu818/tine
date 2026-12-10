@@ -1,8 +1,12 @@
 import { t } from "../i18n";
+import { graphOwner } from "../owned";
+import { ownSelectionSurface } from "../document";
+import { rootIsRtl } from "../render/textDirection";
 import { BlockList } from "./BlockList";
+import { CommentSurface } from "./CommentSurface";
 import { resizeSidebar, commitSidebarWidth, setLeftSidebarReserve } from "../sidebarSizing";
-import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
-import { rightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, closeOtherRightSidebarItems, collapseOtherRightSidebarItems, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem } from "../ui";
+import { For, Match, Show, Switch, createEffect, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
+import { rightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, closeOtherRightSidebarItems, collapseOtherRightSidebarItems, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem, type SidebarQuery } from "../ui";
 import { replaceSidebarItem } from "../sidebarReplace";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
 import "../styles/rightSidebarReorder.css";
@@ -13,7 +17,7 @@ import { FloatingPortal } from "./FloatingPortal";
 import { MobileDrawerPanel, dismissDrawerAndRestore } from "./MobileDrawerShell";
 import { openPageTarget, openPageAtBlock, openPageTargetInNewTab, openInNewTab } from "../router";
 import { InlineText } from "../render/inline";
-import { aliasNamesOf, visibleBody } from "../render/block";
+import { visibleBody } from "../render/block";
 import { nearestAncestors } from "../render/blockTrail";
 import { openRouteInOtherPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
@@ -21,7 +25,7 @@ import { EmojiText } from "../render/emoji";
 import { pageIcon } from "../pageIconBatch";
 import { PageIcon } from "./PageIcon";
 import { backend } from "../backend";
-import { emptyPage, ensurePageLoaded, pageByName, readPageProperties, pageLoadRefusalMessage, resolveBlockRef, settleBlockRef, whenPageReplaceable, formatForBlock, blockRef, blockPositionRef, node as docNode } from "../document";
+import { admitRead, emptyPage, ensurePageLoaded, pageByName, pageAliasNames, pageLoadRefusalMessage, resolveBlockRef, settleBlockRef, whenPageReplaceable, formatForBlock, blockRef, blockPositionRef, node as docNode } from "../document";
 import { Block, OutlineScopeContext, SurfaceContext } from "./Block";
 import { TaggedPages } from "./TaggedPages";
 import { AliasGroupHeader } from "./AliasGroup";
@@ -32,6 +36,8 @@ import { endEditForSurface } from "../editorController";
 import { FailureBoundary } from "./FailureBoundary";
 import { isHTMLElementNode, mainWindow } from "../windowRealm";
 import { rightSidebarFocusRequest } from "../ui";
+import { QueryMacro } from "./Macro";
+import { openThreadsMacroBody, setCommentReviewAuthor } from "../commentReviewQuery";
 
 function surfaceKey(item: SidebarItem): string {
   return `sidebar:${sidebarItemKey(item)}`;
@@ -139,8 +145,8 @@ export function RightSidebar(): JSX.Element {
     buttons[next]?.focus();
   };
   return (
-    <Show when={rightSidebarOpen()}>
       <MobileDrawerPanel
+        open={rightSidebarOpen()}
         side="right"
         label={t("right-sidebar-reference-sidebar")}
         class="right-sidebar"
@@ -155,7 +161,7 @@ export function RightSidebar(): JSX.Element {
           onMouseDown={(e) => {
             e.preventDefault();
             const onMove = (ev: MouseEvent) =>
-              resizeSidebar("right", mainWindow.innerWidth - ev.clientX);
+              resizeSidebar("right", rootIsRtl() ? ev.clientX : mainWindow.innerWidth - ev.clientX);
             const onUp = () => {
               mainWindow.removeEventListener("mousemove", onMove);
               mainWindow.removeEventListener("mouseup", onUp);
@@ -202,6 +208,7 @@ export function RightSidebar(): JSX.Element {
             <For each={rightSidebar()}>
               {(item, i) => {
                 const key = surfaceKey(item);
+                ownSelectionSurface(key);
                 const collapse = (control: HTMLButtonElement) => {
                   const keepFocus = mainWindow.document.activeElement === control;
                   const next = !item.collapsed;
@@ -225,7 +232,6 @@ export function RightSidebar(): JSX.Element {
           </Show>
         </div>
       </MobileDrawerPanel>
-    </Show>
   );
 }
 
@@ -257,9 +263,7 @@ function useEnsurePage(
       let active = true;
       let stopWaiting: (() => void) | undefined;
       onCleanup(() => { active = false; stopWaiting?.(); });
-      const request = p ? backend().getPageByPath(p) : backend().getPage(n, k);
-      void request
-        .then((dto) => {
+      void admitRead(graphOwner(() => active && epoch === graphEpoch()), () => p ? backend().getPageByPath(p) : backend().getPage(n, k), dto => [n, ...(dto ? [dto.name] : [])], (dto) => {
           // Drop a load that resolved after a graph switch — otherwise it would
           // insert an old-graph page into the new graph's working set.
           if (!active || epoch !== graphEpoch()) return;
@@ -293,13 +297,19 @@ function SidebarItemView(props: {
   onClose: () => void;
   row: Row;
 }): JSX.Element {
+  const shared = () => ({ surfaceKey: props.surfaceKey, collapsed: props.collapsed, onToggle: props.onToggle, onClose: props.onClose, row: props.row });
   return (
-    <Show
-      when={props.item.kind === "page"}
-      fallback={<BlockItem item={props.item as Extract<SidebarItem, { kind: "block" }>} surfaceKey={props.surfaceKey} collapsed={props.collapsed} onToggle={props.onToggle} onClose={props.onClose} row={props.row} />}
-    >
-      <PageItem item={props.item as Extract<SidebarItem, { kind: "page" }>} surfaceKey={props.surfaceKey} collapsed={props.collapsed} onToggle={props.onToggle} onClose={props.onClose} row={props.row} />
-    </Show>
+    <Switch>
+      <Match when={props.item.kind === "page"}>
+        <PageItem item={props.item as Extract<SidebarItem, { kind: "page" }>} {...shared()} />
+      </Match>
+      <Match when={props.item.kind === "query"}>
+        <QueryItem item={props.item as SidebarQuery} {...shared()} />
+      </Match>
+      <Match when={props.item.kind === "block"}>
+        <BlockItem item={props.item as Extract<SidebarItem, { kind: "block" }>} {...shared()} />
+      </Match>
+    </Switch>
   );
 }
 
@@ -440,10 +450,10 @@ function PageItem(props: {
                 sidebar keeps its properties block, so a click here edits nothing. */}
             <AliasGroupHeader
               name={page()!.name}
-              declared={aliasNamesOf(readPageProperties(page()!.name), page()!.format)}
+              declared={pageAliasNames(page()!)}
               inGraph={!page()!.guide}
             />
-            <BlockList ids={page()!.roots} />
+            <CommentSurface page={page()}><BlockList ids={page()!.roots} /></CommentSurface>
             {/* The same producer the main pane uses: a page opened only here still
                 gets its phantom empty bullet and a trailing target (GH #483). */}
             <PageTypingTarget page={page} surface={props.surfaceKey} />
@@ -577,11 +587,56 @@ function BlockItem(props: {
                   outline's collapsed flag (collapsed:: is not mutated), while
                   descendants keep their own collapse state. */}
               <OutlineScopeContext.Provider value={{ roots: [n().id], forceExpandedRoot: n().id }}>
-                <Block id={n().id} forceExpanded />
+                <CommentSurface page={pageByName(n().page)} roots={[n().id]}><Block id={n().id} forceExpanded /></CommentSurface>
               </OutlineScopeContext.Provider>
             </div>
           )}
         </Show>
+      </Show>
+    </div>
+  );
+}
+
+/** The open-threads review (DESIGN §12): an unsaved query run without a block. Its rows are the
+ * ordinary live result blocks (edits, replies and Resolve write the real comment blocks through
+ * the usual door). The head carries the author filter; the scope is the item's identity. */
+function QueryItem(props: {
+  item: SidebarQuery;
+  surfaceKey: string;
+  collapsed: boolean;
+  onToggle: (control: HTMLButtonElement) => void;
+  onClose: () => void;
+  row: Row;
+}): JSX.Element {
+  const bodyId = `rs-item-body-${createUniqueId()}`;
+  const title = () => props.item.scope === "graph"
+    ? t("comment-review-title-graph")
+    : t("comment-review-title-page", { page: props.item.page });
+  const commit = (input: HTMLInputElement) => setCommentReviewAuthor(props.item, input.value);
+  return (
+    <div class="rs-item rs-query-item" data-sidebar-surface={props.surfaceKey} data-row-index={props.row.index} data-comment-review={props.item.scope}
+      classList={{ collapsed: props.collapsed, "row-drop-before": props.row.before(), "row-drop-after": props.row.after() }}>
+      <div class="rs-item-head" onPointerDown={(event) => startRowDrag(props.row.index, event)}>
+        <button class="rs-item-toggle" type="button" aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")} aria-expanded={!props.collapsed} aria-controls={bodyId} data-right-sidebar-item-toggle onClick={(event) => props.onToggle(event.currentTarget)}>
+          <span aria-hidden="true">▸</span>
+        </button>
+        <span class="rs-item-title" title={title()}>{title()}</span>
+        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collapsed={props.collapsed} onClose={props.onClose} />
+      </div>
+      <Show when={!props.collapsed}>
+        <div id={bodyId} class="rs-item-body">
+          <label class="rs-review-author">
+            <span>{t("comment-review-author-label")}</span>
+            <input type="text" value={props.item.author ?? ""} placeholder={t("comment-review-author-placeholder")}
+              data-comment-review-author
+              onChange={(event) => commit(event.currentTarget)}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget); } }} />
+          </label>
+          {/* Keyed by the query text: a new scope or author is a new question. */}
+          <Show when={openThreadsMacroBody(props.item)} keyed>
+            {(body) => <QueryMacro body={body} currentPage={props.item.scope === "page" ? props.item.page : undefined} />}
+          </Show>
+        </div>
       </Show>
     </div>
   );

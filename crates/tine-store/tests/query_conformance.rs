@@ -25,11 +25,7 @@ struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new() -> TempDir {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("tine-query-conformance-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let path = crate::test_support::fresh_dir("tine-query-conformance-");
         std::fs::create_dir_all(&path).expect("temp dir");
         TempDir(path)
     }
@@ -682,7 +678,12 @@ fn the_page_anchor_returns_page_rows() {
         "@page and name like 'proj%'",
         QueryDialect::Tql,
     );
-    assert_eq!(page_names(&result).len(), 1, "{:?}", result.rows);
+    // `Proj` is the namespace parent of `Proj/Sub`: a page (conceptual model
+    // rule 1, CM3-3; OG creates its page entity), so page queries see it
+    // (CM step 2 batch 10, CM-REFONLY).
+    let mut names = page_names(&result);
+    names.sort();
+    assert_eq!(names, vec!["Proj", "Proj/Sub"], "{:?}", result.rows);
 }
 
 /// GH #619 c6: a `page` hop read from a page row is that row (the OG parser's
@@ -789,6 +790,8 @@ fn all_page_tags_answer_follows_an_edit_of_another_pages_tags() {
         "- a block on an unrelated page\n",
     );
     let (store, _, _) = Store::open(dir.path(), OpenOptions::default()).expect("open");
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let names = |store: &Store| {
         let (query, view) =
             parse_query_text("(all-page-tags)", QueryDialect::Og, JournalDate::today());
@@ -812,13 +815,13 @@ fn all_page_tags_answer_follows_an_edit_of_another_pages_tags() {
     let mut doc = read.doc;
     doc.pre_block = Some("tags:: Other".to_string());
     assert!(matches!(
-        store.save(
+        host_writer.save(
             tine_store::EditKind::ReplacePage,
             &id,
             tine_store::SaveBase::Existing(read.rev),
             &doc
         ),
-        tine_store::SaveOutcome::Saved(_)
+        Ok(_)
     ));
     assert_eq!(
         names(&store),
@@ -855,8 +858,17 @@ fn all_page_tags_round_trips_through_tql() {
     let today = JournalDate::today();
 
     for (source, expected) in [
-        ("(all-page-tags)", set(&["alpha"])),
-        ("(not (all-page-tags))", set(&["absent", "blank", "tagged"])),
+        // `beta` has no file: a reference-only page (D-20261102-CM4
+        // CM-REFONLY), and OG's `:all-page-tags` rule (deps/db rules.cljc,
+        // `[_ :block/tags ?p]`) lists it too.
+        ("(all-page-tags)", set(&["alpha", "beta"])),
+        // The reference-only pages `TODO` (a task marker) and `block-only`
+        // (a block's tag) are pages that are no page's tag; OG has both as
+        // page entities, so `(not (all-page-tags))` lists them too.
+        (
+            "(not (all-page-tags))",
+            set(&["TODO", "absent", "blank", "block-only", "tagged"]),
+        ),
     ] {
         let (query, view) = parse_query_text(source, QueryDialect::Og, today);
         assert!(!query.is_invalid(), "{source}: {:?}", query.diagnostics);
@@ -946,12 +958,12 @@ fn property_atoms_compare_by_their_keys_effective_type() {
     );
 }
 
-/// Master's journal-first tie: two groups of the same name order journal
-/// first. og classifies a page by its directory (v0.6.5), so unlike master's
-/// Direct Files the pair IS reachable from disk and the rule is exercised
-/// end to end.
+/// R13 OWN2/G1, under CM-ORDER (D-20261110-CM): the one active claimant
+/// alone supplies query blocks when two files claim a day, and the journals
+/// file is that claimant. (Superseded: the ordinary file won before CM step
+/// 2; a date-named page file is now the day, CM-DAYFILE.)
 #[test]
-fn two_groups_of_the_same_name_are_ordered_journal_first() {
+fn a_cross_kind_name_has_only_its_active_journal_query_group() {
     let _integration_guard = crate::integration_lock();
     let fixture = open(&[
         ("journals/2026_07_29.md", "- TODO from the journal\n"),
@@ -967,12 +979,21 @@ fn two_groups_of_the_same_name_are_ordered_journal_first() {
     assert_eq!(
         groups
             .iter()
-            .map(|group| (group.page.as_str(), group.kind))
+            .map(|group| (
+                group.page.as_str(),
+                group.kind,
+                group
+                    .blocks
+                    .iter()
+                    .map(|b| b.raw.as_str())
+                    .collect::<Vec<_>>()
+            ))
             .collect::<Vec<_>>(),
-        vec![
-            ("Jul 29th, 2026", PageKind::Journal),
-            ("Jul 29th, 2026", PageKind::Page),
-        ]
+        vec![(
+            "Jul 29th, 2026",
+            PageKind::Journal,
+            vec!["TODO from the journal"]
+        )]
     );
 }
 
@@ -1092,6 +1113,8 @@ fn advanced_page_property_refreshes_after_save_and_reopen() {
         "type:: Program\n\n- alpha body\n",
     );
     let (store, _, _) = Store::open(dir.path(), OpenOptions::default()).unwrap();
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let query = advanced_query("[:find (pull ?p [*]) :where (page-property ?p :type \"Program\")]");
     let answer = |store: &Store| {
         run_ir(
@@ -1107,13 +1130,13 @@ fn advanced_page_property_refreshes_after_save_and_reopen() {
     let mut doc = read.doc;
     doc.pre_block = Some("type:: Book".into());
     assert!(matches!(
-        store.save(
+        host_writer.save(
             tine_store::EditKind::SaveBlock,
             &id,
             tine_store::SaveBase::Existing(read.rev),
             &doc
         ),
-        tine_store::SaveOutcome::Saved(_)
+        Ok(_)
     ));
     assert!(page_names(&answer(&store)).is_empty());
     drop(store);
@@ -1164,7 +1187,7 @@ fn a_missing_runtime_input_is_strict_no_results_with_a_report() {
 #[test]
 fn a_relative_date_query_answers_for_the_execution_day_across_a_rollover() {
     let _integration_guard = crate::integration_lock();
-    let query = advanced_query("[:find (pull ?b [*]) :where (between ?b -7d today)]");
+    let query = advanced_query("[:find (pull ?b [*]) :where (between ?b :-7d :today)]");
     let context = ExecutionContext::none();
     let thursday = JournalDate {
         year: 2026,
@@ -1223,6 +1246,8 @@ fn an_edit_moves_the_answer_and_an_unrelated_edit_keeps_it() {
     write(dir.path(), "pages/A.md", "- TODO first\n");
     write(dir.path(), "pages/B.md", "- unrelated\n");
     let (store, _, _) = Store::open(dir.path(), OpenOptions::default()).expect("open");
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let (query, view) = parse_query_text("(task TODO)", QueryDialect::Og, JournalDate::today());
     let answer = |store: &Store| {
         block_lines(&run_ir(
@@ -1240,13 +1265,13 @@ fn an_edit_moves_the_answer_and_an_unrelated_edit_keeps_it() {
         let mut doc = read.doc;
         doc.blocks[0].raw = raw.to_string();
         assert!(matches!(
-            store.save(
+            host_writer.save(
                 tine_store::EditKind::SaveBlock,
                 &id,
                 tine_store::SaveBase::Existing(read.rev),
                 &doc
             ),
-            tine_store::SaveOutcome::Saved(_)
+            Ok(_)
         ));
     };
     save("pages/B.md", "still unrelated");
@@ -1418,6 +1443,8 @@ fn hierarchy_rows_use_their_own_refs_and_refresh_after_an_edit() {
         "title:: Outline\n- project [[Top]]\n\t- middle [[Middle]]\n\t\t- needle\n",
     );
     let (store, _, _) = Store::open(dir.path(), OpenOptions::default()).unwrap();
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let source = "content match 'needle' and any(parent, [[Middle]] and [[Top]]) and none(ancestors, [[Middle]] and content match 'project')";
     assert_eq!(
         block_lines(&run_text(
@@ -1441,13 +1468,13 @@ fn hierarchy_rows_use_their_own_refs_and_refresh_after_an_edit() {
     let mut doc = read.doc;
     doc.blocks[0].children[0].raw = "changed [[Middle]]".into();
     assert!(matches!(
-        store.save(
+        host_writer.save(
             tine_store::EditKind::SaveBlock,
             &id,
             tine_store::SaveBase::Existing(read.rev),
             &doc
         ),
-        tine_store::SaveOutcome::Saved(_)
+        Ok(_)
     ));
     assert_eq!(
         block_lines(&run_text(

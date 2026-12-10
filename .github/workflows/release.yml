@@ -41,6 +41,8 @@ jobs:
   # (a manual-update download; the updater manifest never references it).
   preflight:
     runs-on: ubuntu-22.04
+    outputs:
+      windows_scenarios: ${{ steps.windows-scenarios.outputs.list }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -57,7 +59,7 @@ jobs:
         # A development-purpose CI run (no release metadata check) only
         # satisfies a build that publishes nothing.
         run: node scripts/check-ci-evidence.mjs ${{ (github.event_name == 'workflow_dispatch' && inputs.publish == false) && '--allow-development' || '' }}
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@d86e0fa8f147d6539442c26a61ebba8becc19489 # 1.96.0
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
@@ -67,6 +69,12 @@ jobs:
         # Every build offers quick share links (D-20261117-QSG); a release whose
         # links the deployed viewer cannot render must not ship.
         run: node scripts/check-release-readiness.mjs --quick-share-only
+      - name: Read the advisory Windows scenario list from the E2E registry
+        id: windows-scenarios
+        # scripts/run-e2e.mjs owns which scenarios the windows-smoke job fans out to.
+        run: |
+          list=$(node scripts/run-e2e.mjs windows-smoke --fan-out)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Require updater signing key
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -84,8 +92,6 @@ jobs:
         run: node scripts/check-release-preflight.mjs
       - name: lsdoc WASM pin is current
         run: node scripts/check-wasm-pin.mjs
-      - name: lsdoc oracle bytes and cross-platform EOL policy are current
-        run: node scripts/check-lsdoc-oracle-sync.mjs
       - name: Release pipeline contract fixtures
         run: |
           node scripts/test-release-pipeline.mjs
@@ -157,18 +163,14 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev patchelf \
             build-essential curl wget file libssl-dev libxdo-dev \
-            webkit2gtk-driver xvfb xauth xdotool openbox x11-utils weston zsync faketime
-
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
+            webkit2gtk-driver xvfb xauth xdotool openbox x11-utils weston zsync faketime rpm
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@d86e0fa8f147d6539442c26a61ebba8becc19489 # 1.96.0
         with:
           targets: ${{ matrix.rust-targets }}
 
@@ -396,9 +398,17 @@ jobs:
             exit 1
           fi
 
+      # Tine Beta installs next to Tine: its packages share no file with the
+      # latest stable release's and declare no package relation (tine#1011).
+      - name: Verify the Linux packages install next to stable's
+        if: startsWith(matrix.platform, 'ubuntu-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-linux-package-paths.mjs ./target/release/bundle/deb ./target/release/bundle/rpm
+
       - name: Write Linux E2E candidate receipt
         if: matrix.lane == 'linux-x64'
-        run: node scripts/build-e2e-receipt.mjs after --snapshot target/release/tine.build.before.json --app target/release/tine
+        run: node scripts/build-e2e-receipt.mjs after --snapshot target/release/tine.build.before.json --app "target/release/$RELEASE_LINUX_BINARY"
 
       - name: Write Windows E2E candidate receipt
         if: matrix.lane == 'windows-x64'
@@ -446,6 +456,8 @@ jobs:
         env:
           E2E_ALLOW_SYNTHETIC_FOCUS: "1"
           TINE_E2E_MODE: release
+          # The packaging step names the built binary after the identity.
+          TINE_APP: target/release/${{ env.RELEASE_LINUX_BINARY }}
         run: npm run e2e:linux:release
 
       - name: Gate Linux x64 on the signed plugin catalogue lifecycle
@@ -520,16 +532,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario:
-          # og-parity-references stays a hard Linux gate; dropped from the advisory
-          # Windows suite only (unclassified WebView2 trailing-space, AGENTS.md §2b
-          # E2E stop-loss). See scripts/run-e2e.mjs windows-smoke suite for rationale.
-          - windows-core
-          - page-properties
-          - page-trailing-block
-          - pdf-logseq
-          - print-security
-          - tab-overflow
+        # The registry (scripts/run-e2e.mjs windows-smoke suite) owns this list, and
+        # the rationale for what it leaves out (og-parity-references, AGENTS.md §2b
+        # E2E stop-loss); preflight prints it.
+        scenario: ${{ fromJSON(needs.preflight.outputs.windows_scenarios) }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -537,7 +543,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@d86e0fa8f147d6539442c26a61ebba8becc19489 # 1.96.0
       - run: npm ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -572,6 +578,10 @@ jobs:
           $exe = Get-ChildItem "$env:RUNNER_TEMP\tine-portable" -Filter '*.exe' | Select-Object -First 1
           if (-not $exe) { throw "portable Tine executable is missing" }
           "TINE_APP=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # The staged ZIP is portable: it reads settings beside the executable,
+          # rather than the scratch APPDATA that individual journeys provide.
+          $appId = node --input-type=module -e 'import { APP_ID } from "./scripts/lib/app-identity.mjs"; console.log(APP_ID)'
+          "E2E_CLASSIC_SETTINGS_DIR=$($exe.DirectoryName)\tine-data\$appId\roaming" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TINE_E2E_BUILD_RECEIPT=$env:RUNNER_TEMP\tine-receipt\tine.exe.build.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install Edge WebDriver matching the hosted browser
         shell: pwsh
@@ -599,8 +609,8 @@ jobs:
           retention-days: 14
 
   # The Flatpak bundle builds concurrently from the same offline manifest the
-  # dedicated "Flatpak build test" workflow uses, packaged under the identity
-  # the tree ships (a Beta installs beside a stable Tine Flatpak). A build failure fails
+  # dedicated "Flatpak build test" workflow uses, packaged under the Beta
+  # identity so it installs beside a stable Tine Flatpak. A build failure fails
   # this job, which blocks assembly like any other platform. The identity is the
   # one the tree ships (src-tauri/app-identity.json); flipping the switch to the
   # released identity makes the derivation refuse until this line follows it
@@ -609,7 +619,7 @@ jobs:
     needs: preflight
     uses: ./.github/workflows/flatpak.yml
     with:
-      identity: release
+      identity: experiment
 
   # Name the bundle by the release layout and stage it as an immutable lane,
   # exactly like the other platforms.
@@ -676,10 +686,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.sign.outputs.enabled == 'true'
@@ -866,12 +872,12 @@ jobs:
         run: |
           export VIEWER_BUILT_FROM="v$(node -p 'require("./package.json").version')"
           node scripts/build-quick-share-viewer.mjs
-          cp artifacts/quick-share-viewer/quick-share-viewer-g1.zip .
-          node scripts/stage-release-lane.mjs quick-share-viewer-g1 release-candidate "${{ github.sha }}"
+          cp artifacts/quick-share-viewer/quick-share-viewer-g2.zip .
+          node scripts/stage-release-lane.mjs quick-share-viewer-g2 release-candidate "${{ github.sha }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-quick-share-viewer-g1
-          path: release-candidate/quick-share-viewer-g1
+          name: release-quick-share-viewer-g2
+          path: release-candidate/quick-share-viewer-g2
           if-no-files-found: error
           retention-days: 3
           compression-level: 0

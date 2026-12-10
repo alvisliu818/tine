@@ -7,9 +7,14 @@ const UTF8_DECODER = new TextDecoder();
 
 /** Marks an element that draws a DIFFERENT source inside a block's rendered
  *  content: a user macro's expansion, a block reference's target text, an
- *  embed. Span attributes below it are offsets into that other text, never into
- *  the host block's raw, so exact host mapping stops there (GH #375 review). */
+ *  embed, a query's output, one of the app's own notices. Span attributes below
+ *  it are offsets into that other text, never into the host block's raw, so
+ *  exact host mapping stops there (GH #375 review). */
 export const FOREIGN_SOURCE_ATTR = "data-foreign-source";
+/** Text the app generated, which no block authored: a query's output (results,
+ *  its empty message, its controls) and a notice drawn in place of content (a
+ *  region that failed to render, the embed-depth warning). */
+const GENERATED_OUTPUT = `[${FOREIGN_SOURCE_ATTR}="query"], [${FOREIGN_SOURCE_ATTR}="notice"]`;
 
 export interface SpanDomAttrs {
   "data-so": string;
@@ -208,6 +213,17 @@ function closestSpanElement(root: Element, node: Node): Element | null {
   return null;
 }
 
+/** Whether mapping a range end at `node` onto the text of the block `root`
+ *  renders would depend on generated output drawn in it: the end lies in that
+ *  output, or the construct the click mapper snaps it to holds some (the snap
+ *  picks an edge by rendered length, which then counts generated text). Such
+ *  an end names no authored text. O(depth + elements in that construct). */
+export function rangeEndDependsOnGeneratedOutput(root: Element, node: Node): boolean {
+  const output = elementFromNode(node)?.closest(GENERATED_OUTPUT);
+  if (output && root.contains(output)) return true;
+  return !!closestSpanElement(root, node)?.querySelector(GENERATED_OUTPUT);
+}
+
 /** DOM-text walk used for click mapping. It treats <br> as "\n" and Twemoji
  *  <img alt="…"> as its alt text, matching the logical rendered plain string. */
 export function renderedTextCaret(
@@ -268,7 +284,7 @@ export function codeCardOffsetFromRange(
   root: Element,
   range: Pick<Range, "startContainer" | "startOffset">,
 ): number | null {
-  const code = root.querySelector("pre.code-block > code");
+  const code = root.querySelector("pre.code-block > code > .code-text");
   if (!code) return null;
   const container = range.startContainer;
   if (code !== container && !code.contains(container)) return null;
@@ -493,6 +509,7 @@ export interface LineBox {
   readonly top: number;
   readonly bottom: number;
   readonly right: number;
+  readonly left?: number;
 }
 
 /** True when (x, y) lies horizontally past the last glyph of the FINAL visual
@@ -510,7 +527,7 @@ export interface LineBox {
  *  Only the final line qualifies: a click past the right edge of an earlier
  *  wrapped line belongs at that line's end, which the ordinary span mapping
  *  already gets right. */
-export function beyondFinalGlyph(boxes: ArrayLike<LineBox>, x: number, y: number): boolean {
+export function beyondFinalGlyph(boxes: ArrayLike<LineBox>, x: number, y: number, rtl = false): boolean {
   if (boxes.length === 0) return false;
   // Line boxes arrive in DOM order, which is visual order for text but need not
   // be once floats or inline-blocks are involved, so find the bottom band by
@@ -519,6 +536,7 @@ export function beyondFinalGlyph(boxes: ArrayLike<LineBox>, x: number, y: number
   for (let i = 0; i < boxes.length; i++) bottom = Math.max(bottom, boxes[i].bottom);
   let top = Infinity;
   let right = -Infinity;
+  let left = Infinity;
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i];
     // Half a pixel of slack: sub-pixel line heights otherwise split one visual
@@ -526,8 +544,9 @@ export function beyondFinalGlyph(boxes: ArrayLike<LineBox>, x: number, y: number
     if (box.bottom < bottom - 0.5) continue;
     top = Math.min(top, box.top);
     right = Math.max(right, box.right);
+    left = Math.min(left, box.left ?? Infinity);
   }
-  return y >= top && y <= bottom && x > right;
+  return y >= top && y <= bottom && (rtl ? x < left : x > right);
 }
 
 /** {@link beyondFinalGlyph} against a live element's rendered line boxes.
@@ -546,7 +565,8 @@ export function clickBeyondRenderedEnd(root: Element, x: number, y: number): boo
   const boxes: LineBox[] = [];
   for (const child of Array.from(root.childNodes)) collectInFlowRects(child, view, range, boxes);
   range.detach?.();
-  return beyondFinalGlyph(boxes, x, y);
+  // GH #823: a right-to-left block's text ends at its left edge.
+  return beyondFinalGlyph(boxes, x, y, root.closest("[dir]")?.getAttribute("dir") === "rtl");
 }
 
 /** Line boxes of the IN-FLOW content of `node`, appended to `out`.

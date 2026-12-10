@@ -13,6 +13,12 @@ export interface BlockDto {
   breadcrumb?: string[];
   /** Synthetic read-only backlink row sourced from page-level properties. */
   page_property?: boolean;
+  /** Synthetic read-only reference row: the source page's prose before its
+   *  first block (CM step 2 batch 8). No outline id; it opens its page. */
+  page_preamble?: boolean;
+  /** Source thread membership of a detached root: native export hydration,
+   *  native reference rows, and published-reader previews. */
+  comment?: boolean;
   // M1 block-header facets, computed once off the Rust lsdoc projection and shipped
   // so the frontend reads them off the DTO (no parse on load) instead of re-deriving
   // with its own scanner. Omitted by the backend when empty (see model.rs BlockDto).
@@ -59,10 +65,12 @@ export interface QueryExportBatch {
  * to `parseQuery`. Publication writes a graph query leaf, preserves replaced
  * output in recovery and refuses a changed source fingerprint. */
 export interface QueryPublicationRequest {
+  includeComments?: boolean;
   argument: string;
   dialect: import("./editor/queryIr").QueryTextDialect;
   properties: [string, string][];
   currentPage?: string | null;
+  textualCurrentPage?: string;
   hostBlockId?: string | null;
   folder?: string | null;
   replace?: boolean;
@@ -73,6 +81,8 @@ export interface QueryPublicationRequest {
 }
 
 export interface QueryPublicationPlan {
+  includeComments?: boolean;
+  usesCurrentPage?: boolean;
   anchor: "block" | "page";
   rowCount: number;
   pages: { name: string; path: string; journal: boolean }[];
@@ -134,12 +144,56 @@ export type PageReadSource = "disk" | "held-bytes" | "held-absent" | "held-unind
 export interface RenameDone {
   outcome: "renamed" | "merged" | "unchanged";
   touched: RenameTouchedPage[];
+  /** Every page identity the rename moved, old name → the name it wrote: the
+   *  renamed page, each file-backed namespace descendant, and each
+   *  reference-only namespace member whose references the rewrite renamed
+   *  (`path: null`; `RenameReport::renamed`). Navigation follows exactly this
+   *  map (`followRename`). Empty when `unchanged`. */
+  renamed: RenamedPage[];
   /** Referrers left byte-identical because they carry VCS conflict markers
    *  (og 21a, master a8fd4230d): their references still name the old page. */
   skipped_conflicted_referrers?: string[];
+  /** Model r6 O7 (`RenameReport::site_exceptions`): every site the rename
+   *  left as it was because it cannot spell the new name there
+   *  (`unspellable`), and every property key it wrote in key spelling
+   *  (`normalizedKey`), at its typed location. */
+  site_exceptions?: RenameSiteException[];
   /** The new `:default-home` page when the rename moved the home page with it
    *  (og 22b, OG `rename-page-aux`); null otherwise. */
   home_page?: string | null;
+  /** config.edn's favorites after the rename's config step (one answerer:
+   *  `pages::commit_config` in Rust). Absent when the step changed none. */
+  favorites?: FavoritesAfter;
+  /** Why the config step left config.edn alone (malformed or unreadable
+   *  config); the page operation itself is complete. */
+  config_skipped?: string;
+}
+
+/** One O7 site exception (`pages::SiteException`): byte span in `path`'s
+ *  text before the rename. */
+export interface RenameSiteException {
+  path: string;
+  start: number;
+  end: number;
+  kind: "link" | "tag" | "embed" | "propertyKey" | "propertyValue" | "query" | "macroArg";
+  disposition: "unspellable" | "normalizedKey";
+}
+
+/** Favorites membership and arrangement page as the backend computed them. */
+export interface FavoritesAfter {
+  names: string[];
+  page: string | null;
+}
+
+/** What `follow_page_identity` did after a title:: change renamed a page:
+ *  config.edn's home and favorites follow the new name (Rust answerer). */
+export interface IdentityFollow {
+  /** The page's new name; null when nothing followed (same page, or the old
+   *  name still names a page). */
+  name?: string | null;
+  home_page?: string | null;
+  favorites?: FavoritesAfter;
+  config_skipped?: string;
 }
 
 /** An owner-side rename uses the same refresh as the window's own rename. */
@@ -153,6 +207,15 @@ export interface OwnerPageRename {
   binding_generation: number;
 }
 
+/** One page identity a rename or merge moved. */
+export interface RenamedPage {
+  from: string;
+  to: string;
+  /** Graph-relative path of its file before the rename; null for a renamed
+   *  page with no file (reference-only). */
+  path: string | null;
+}
+
 /** One page file a rename or merge wrote. */
 export interface RenameTouchedPage {
   /** Graph-relative path before the rename: the loaded page's `id`. */
@@ -160,6 +223,15 @@ export interface RenameTouchedPage {
   /** The file left this path (moved, or trashed by a merge); otherwise it was
    *  rewritten in place. */
   moved: boolean;
+}
+
+/** One text an unsaved page holds (its pre-block, or one block's raw body),
+ *  asked of `rename_would_change`. */
+export interface RenameProbeText {
+  raw: string;
+  org: boolean;
+  /** The page's pre-block (page properties), rewritten as a pre-block is. */
+  preBlock: boolean;
 }
 
 /** `page_alias_group`: the other members of one page's alias group
@@ -170,6 +242,96 @@ export interface AliasGroup {
   /** Names a file claims; a link opens that file. */
   pages: string[];
 }
+
+/** Why the backend refused a rename the user can act on
+ *  (`pages::RenameBlocked`, model r6): the new name is inside the page's own
+ *  namespace and used (CM-OWN-CHILD, M-Q6), its file belongs to another page
+ *  (R14), the source is no page and no alias (O0) or a day (O2), the new name
+ *  is another page's alias and opens `page` (O3), a moved file with
+ *  conflict markers would need a rewrite (O4), a touched name would become
+ *  `image`, which the page `page` already holds (O4 capture), or several
+ *  files claim a touched name (O4 contested). */
+export type RenameRefusal =
+  | { kind: "taken"; into: string }
+  | { kind: "checkRefused"; guarantee: "P2" | "P3"; file: string }
+  | { kind: "headerChildren" | "hiddenOccurrence" | "survivorIdentity" | "titleIdentity" | "bodyLayout" | "indentedBody" | "directiveEscape"; file: string }
+  | { kind: "aliasSpelling"; file: string; alias: string }
+  | { kind: "ownChild"; old: string; new: string }
+  | { kind: "fileTaken"; file: string; page: string }
+  | { kind: "notAPage"; name: string }
+  | { kind: "day"; name: string }
+  | { kind: "aliasHeld"; alias: string; page: string; path: string }
+  | { kind: "conflictMarkers"; file: string }
+  | { kind: "capture"; name: string; image: string; page: string }
+  | { kind: "contested"; name: string; files: string[] }
+  | { kind: "staleMerge" | "unindexed" | "readOnlyOrg" | "mergeConflictMarkers" | "sameFile" | "staleSource"; file: string }
+  | { kind: "duplicateFiles"; files: string[] }
+  | { kind: "differentFormats"; source: string; target: string };
+
+/** What renaming a page asks of the user, answered by the rename's own planner
+ *  (`pages::rename_offer`; the window never re-derives it). `merge`: the new
+ *  name is one other page's (its file `into`, display `name`), confirmed or
+ *  cancelled (model r6 O3: the only answers). */
+/** The merge's tag union (D-20261116-TAGH, `pages::TagUnion`): the kept page's
+ *  `tags::` value becomes `united` and the source's line goes, both as ordinary
+ *  edits before the merge. `survivor`/`source` are the values the backend read. */
+export type TagUnion = { survivor: string; source: string; united: string };
+
+/** What one request changes (`pages::Effect`): the pages whose text changes
+ *  (listed up to a few, `pageCount` all) and the links that open another page
+ *  with their text unchanged. */
+export type RenameEffect = {
+  pages: string[]; pageCount: number;
+  retargeted: { name: string; before: string; after: string; pages: string[]; pageCount: number }[];
+};
+
+export type AliasDialogPage = { name: string; path: string | null; journal: boolean; aliases: string[] };
+
+/** One merge the alias dialog offers (`pages::MergeChoice`): the ordinary
+ *  request "rename the source to `name`", merging into `into`. */
+export type AliasMergeChoice = { into: string; name: string; journal: boolean; tags: TagUnion | null; effect: RenameEffect };
+
+/** One alias line edit of "use the name for this page" (`pages::AliasEdit`). */
+export type AliasEdit = { page: string; path: string; journal: boolean; key: string; before: string; after: string | null };
+
+/** The alias dialog (`pages::AliasDialog`, D-20261115-HELP): the model refused
+ *  the typed name (`reason`, O3); the component and the requests it allows. */
+export type AliasDialogOffer = {
+  kind: "alias";
+  reason: RenameRefusal; message: string;
+  opens: AliasDialogPage; component: AliasDialogPage[]; source: AliasDialogPage;
+  merges: AliasMergeChoice[];
+  mergesRefused: { name: string; path: string; reason: RenameRefusal }[];
+  own: { edits: AliasEdit[]; effect: RenameEffect } | null;
+  ownRefused: { kind: "plan"; reason: RenameRefusal } | { kind: "aliasLine"; page: string; path: string } | { kind: "other" } | null;
+};
+
+/** The day move (`pages::DayMove`, D-20261111-CMDF, D-20261115-HELP): a day
+ *  keeps its date; its blocks can move to the page `name` (`into` an existing
+ *  page, else a new one). `references`: pages whose links keep opening the
+ *  day. `release`/`retargeted`: the day's own alias becomes the page (MOA). */
+export type DayMoveOffer = {
+  kind: "dayMove";
+  reason: RenameRefusal; message: string;
+  day: AliasDialogPage; name: string; journal: boolean; into: AliasDialogPage | null;
+  /** The file the notes go to: `into`'s, or the file the new page is created as. */
+  path: string;
+  references: string[]; referenceCount: number;
+  release: AliasEdit | null;
+  retargeted: RenameEffect["retargeted"][number] | null;
+};
+
+/** Several files claim `name` (`RenameOffer::Contested`): the file merge into
+ *  the one the user keeps is offered. `opens`: the file the name opens now. */
+export type ContestedOffer = { kind: "contested"; reason: RenameRefusal; message: string; name: string; files: string[]; opens: string | null };
+
+export type RenameOffer =
+  | { kind: "rename" }
+  | DayMoveOffer
+  | ContestedOffer
+  | { kind: "merge"; into: string; name: string; journal: boolean; tags?: TagUnion | null }
+  | { kind: "refused"; reason: RenameRefusal; message: string }
+  | AliasDialogOffer;
 
 export type ResolvedPage =
   | { kind: "existing"; id: string; others: string[] }
@@ -184,6 +346,41 @@ export interface PageInventoryEntry {
   is_journal: boolean;
   day: number | null;
   target: ResolvedPage;
+  /** What a `[[name]]` link opens, when that is not this entry itself: the
+   *  store's `WholeGraph::link_target` (an alias's owner, a date spelling's
+   *  journal). Absent means the entry itself. */
+  link?: { name: string; kind: PageKind };
+  /** Set when the entry exists only as the namespace parent of a listed name
+   *  (`n` for `n/y`; conceptual model rule 1, `InventoryEntry::namespace_parent`).
+   *  Absent means false. */
+  namespace_parent?: boolean;
+  /** The namespace tree parent candidate (the store's `InventoryEntry::parent`),
+   *  before alias opening: the tree attaches the row below it when that typed
+   *  row is listed. Absent means no candidate; no view derives one from the
+   *  name's prefix. */
+  parent?: { name: string; kind: PageKind };
+  /** A day shown at the top of the namespace tree when it has no parent, even
+   *  with nothing below it (the store's `InventoryEntry::namespace_day`: its
+   *  title has a nonempty namespace prefix). Absent means false. */
+  namespace_day?: boolean;
+  /** Frozen published v1 compatibility. Live inventories never set it. */
+  empty_alias?: boolean;
+  /** Set when the name contains `/` but is not a namespace name (Logseq's
+   *  `namespace-page?`: `./x`, `../x/y`, a URL with an origin), so the namespace
+   *  views give it no parent, no children and no node. The store's one answer,
+   *  `refs::is_namespace_name` (model round 10, S15); the views never test the
+   *  spelling themselves. Absent means false. */
+  not_namespace?: boolean;
+  namespace_excluded?: boolean;
+}
+
+/** What one publication changed in the `page_inventory` answer when no page
+ *  file claimed or released a name (cost-model audit 2026-11-02, row 1): drop
+ *  the alias and reference-only entries of `keys`, then add `entries` (only
+ *  alias and reference-only entries; `existing` ones never travel here). */
+export interface PageInventoryDelta {
+  keys: string[];
+  entries: PageInventoryEntry[];
 }
 
 /** `page_inventory` result; `rev` is the graph revision it was read at. */
@@ -194,6 +391,15 @@ export interface PageInventory {
    *  names but never failing the inventory. */
   unreadable?: string[];
 }
+
+/** `page_backlink_counts` result (D-20261102-CM4 CM-COUNT): how many blocks
+ *  each page's unfiltered Linked References panel lists, as `[files,
+ *  references]`. `files` holds one row per file that owns its name, by
+ *  graph-relative path (a non-owner twin has none: All pages shows a dash);
+ *  `references` one row per reference-only page, by the name its inventory
+ *  entry carries. */
+/** The final tuple member orders this snapshot against publication deltas. */
+export type PageBacklinkCounts = [files: [string, number][], references: [string, number][], rev: string];
 
 /** `page_modified` result: `[graph-relative path, Unix seconds]` for each page
  *  file whose last-modified time the store holds. A file with no time is absent. */
@@ -275,7 +481,7 @@ export interface JournalFile {
    *  when it shares a date with the canonical one (#21). */
   path: string;
   preview: string;
-  canonical: boolean; // name is the date stem (yyyy_MM_dd) — the one to keep
+  canonical: boolean; // the file the day opens (claimant order) — the one to keep; exactly one per day
   /** Why the preview could not be read; the file stays listed. */
   preview_error?: string;
 }
@@ -366,7 +572,7 @@ export type MergeDecision = "mine" | "theirs" | "both" | "merged";
 /** Where a conflict object came from: a sync tool's copy, VCS markers, an
  *  editor draft whose save was refused because the file changed (og 8e), or a
  *  journal day with more than one file (master 9dc54e4a7). */
-export type ConflictSource = "sync-copy" | "vcs-markers" | "live-save" | "duplicate-journal";
+export type ConflictSource = "sync-copy" | "vcs-markers" | "live-save" | "duplicate-journal" | "duplicate-name";
 
 /** The editor draft of a `live-save` conflict object. */
 export interface LiveConflictDraft {
@@ -380,6 +586,8 @@ export interface ConflictSide {
   label: string;
   /** Graph-root-relative path, when the side is a file of its own. */
   path?: string | null;
+  /** Physical kind for an exact-file name conflict link. */
+  kind?: PageKind | null;
 }
 
 /** One item of the conflict queue: DERIVED from disk on every refresh and never
@@ -429,7 +637,9 @@ export interface MarkerConflictDiff {
 export interface RefGroup {
   page: string;
   kind: PageKind;
-  /** Exact owner for path-bearing search presentations; absent for legacy DSL results. */
+  /** Format of the source file for native result groups. */
+  format?: Format;
+  /** Exact owner for path-bearing search presentations; absent for native groups. */
   path?: string;
   blocks: BlockDto[];
   evidence?: ReferenceBlockEvidence[];
@@ -505,6 +715,8 @@ export type QueryHit =
       page: PageEntry;
       /** Native-hydrated authored page facts for display columns; absent for references. */
       row?: import("./editor/queryIr").PageRow;
+      /** The matched content excerpt belongs to a margin-comment thread. */
+      is_comment?: boolean;
       display_text: string;
       evidence: MatchEvidence[];
       score: number;
@@ -518,6 +730,8 @@ export type QueryHit =
       /** Exact graph-root-relative file that physically owns this block hit. */
       path?: string;
       block: BlockDto;
+      /** Rust-owned thread membership, including replies. */
+      is_comment?: boolean;
       display_text: string;
       evidence: MatchEvidence[];
       score?: number;
@@ -544,15 +758,6 @@ export interface QueryPageScope {
   path?: string;
 }
 
-/** Result of an advanced (datalog) query: matched groups + which clause heads
- *  ran vs were ignored (`supported` is false only when nothing in the subset matched). */
-export interface AdvancedQueryResult {
-  groups: RefGroup[];
-  ran: string[];
-  ignored: string[];
-  supported: boolean;
-}
-
 export interface GraphMeta {
   default_journal_queries?: { title: string | null; body: string; error: string | null; seed?: string | null }[];
   disable_scheduled_and_deadline_query?: boolean;
@@ -564,14 +769,20 @@ export interface GraphMeta {
   journals_dir: string;
   pages_dir: string;
   preferred_workflow: string; // "now" | "todo"
-  shortcuts: Record<string, string>;
+  shortcuts: Record<string, import("./shortcutBindings").ShortcutBinding>;
   start_of_week: number; // Logseq :start-of-week, 0=Monday … 6=Sunday (default 6)
   block_hidden_properties: string[];
   /** `:property-pages/enabled?`; absent means enabled, as in OG. */
   property_pages_enabled?: boolean;
   /** config.edn `:ref/linked-references-collapsed-threshold` (OG default 100; 0 = always collapsed). */
   linked_references_collapsed_threshold: number;
+  /** config.edn `:ref/default-open-blocks-level` (OG default 2, any integer): references and
+   *  query results fold a block at this level or deeper that has children; level 1 is the hit. */
+  ref_default_open_blocks_level: number;
   default_journal_template: string | null;
+  /** config.edn `:default-templates {:pages "Name"}`: template inserted into a
+   *  newly created ordinary page; null/absent = no template. */
+  default_page_template?: string | null;
   /** `:feature/enable-journals?`; absent means enabled, as in OG. False swaps the
    *  sidebar's Journals entry for the configured home page. */
   enable_journals?: boolean;
@@ -586,21 +797,31 @@ export interface GraphMeta {
   /** OG `:mobile {:gestures/disabled-in-block-with-tags [..]}`: tags that turn the
    *  block swipe gestures off inside a block carrying them. */
   mobile_gestures_disabled_in_block_with_tags: string[];
-  /** OG `:quick-capture-templates {:text "…"}`; null/absent = OG default (shareShape.ts). */
-  quick_capture_template_text?: string | null;
-  /** OG `:quick-capture-templates {:media "…"}`; null/absent = OG default (shareShape.ts). */
-  quick_capture_template_media?: string | null;
+  /** OG `:quick-capture-templates {:text "…"}`; null = OG default (shareShape.ts). */
+  quick_capture_template_text: string | null;
+  /** OG `:quick-capture-templates {:media "…"}`; null = OG default (shareShape.ts). */
+  quick_capture_template_media: string | null;
+  /** OG `:quick-capture-options {:default-page "…"}`: where a Quick Capture without a title goes. */
+  quick_capture_default_page: string | null;
+  /** OG `:quick-capture-options {:insert-today? true}`: untitled captures go to today's journal, ahead of the default page. */
+  quick_capture_insert_today: boolean;
+  /** OG `:quick-capture-options {:redirect-page? true}`: open the page a capture landed on. */
+  quick_capture_redirect_page: boolean;
   journal_page_title_format: string; // :journal/page-title-format (default "MMM do, yyyy")
   journal_file_name_format: string; // :journal/file-name-format (default "yyyy_MM_dd")
+  /** Effective :file/name-format, resolved by Rust. */
+  file_name_format: "legacy" | "triple-lowbar";
   preferred_format: Format; // :preferred-format — new pages/journals ("md" | "org")
   macros: Record<string, string>; // :macros — user text-substitution macros ($1..$N)
   enable_timetracking: boolean; // :feature/enable-timetracking?, default true
-  enable_search_remove_accents?: boolean; // :feature/enable-search-remove-accents?, default true
+  enable_search_remove_accents: boolean; // :feature/enable-search-remove-accents?, default true
   show_brackets: boolean; // :ui/show-brackets?, default true
-  /** :shortcut/doc-mode-enter-for-new-block?, false when absent / older backend. */
-  doc_mode_enter_for_new_block?: boolean;
-  /** :editor/logical-outdenting?, false when absent / older backend. */
-  logical_outdenting?: boolean;
+  /** Effective :ui/enable-tooltip? (page, tag and block-reference previews), resolved by Rust. */
+  enable_tooltip: boolean;
+  /** Effective :shortcut/doc-mode-enter-for-new-block?, resolved by Rust. */
+  doc_mode_enter_for_new_block: boolean;
+  /** Effective :editor/logical-outdenting?, resolved by Rust. */
+  logical_outdenting: boolean;
   logbook_with_second_support: boolean; // :logbook/settings :with-second-support?, default true
   logbook_enabled_in_timestamped_blocks: boolean;
   logbook_enabled_in_all_blocks: boolean;
@@ -636,6 +857,7 @@ export interface PdfState {
 /** Options for the print-to-PDF export (chosen in the pre-export dialog). Field
  *  names are snake_case to match the Rust `PrintOpts` serde deserialization. */
 export interface PrintOpts {
+  include_comments?: boolean;
   /** Expand `collapsed:: true` blocks (true = print the whole page). */
   expand_collapsed: boolean;
   /** Base body font size, px. */

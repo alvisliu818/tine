@@ -4,6 +4,7 @@
 import type { Backend } from "./backendInterface";
 
 export const mockGitCommands = {
+  async getPageLastChanged() { return []; },
   gitCloneGraph: () => Promise.reject(new Error("Git is not available in the browser mock.")),
   gitSetupSignIn: () => Promise.reject(new Error("Git is not available in the browser mock.")),
   gitInitGraph: () => Promise.reject(new Error("Git is not available in the browser mock.")),
@@ -17,7 +18,6 @@ export const mockGitCommands = {
   },
   async markPageSeen(): Promise<never> { throw new Error("Git is not available in the browser mock."); },
   async markGraphSeen(): Promise<never> { throw new Error("Git is not available in the browser mock."); },
-  async forgetSeenPage(): Promise<void> {},
   async forgetSeenState(): Promise<void> {},
   async setGitAutocommit(): Promise<never> {
     throw new Error("git is not available in the browser mock");

@@ -1,5 +1,8 @@
 import { maybeEditorIn, type EditorDriver } from "../tests/editorDriver";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { openCommentThread } from "../tests/commentEntry";
+import { OPENING_CONTROL_CASES, OPENING_DRAWER_CASES, OPENING_SHAPE_SURFACE_CASES, expectOpeningShape, pointerClick, shownLines } from "../tests/openingClickCases";
+import { resetNearObserverForTests } from "../lazyObserve";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Show, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
@@ -44,6 +47,8 @@ afterEach(() => {
   vi.useRealTimers();
   resyncCurrentDayForTest();
   vi.restoreAllMocks();
+  // A stubbed IntersectionObserver left by one test kept later bodies deferred.
+  vi.unstubAllGlobals();
   endEdit("blur");
   closeContextMenu();
   resetStore();
@@ -245,8 +250,7 @@ describe("Journals feed generation lifecycle", () => {
       const editor = maybeEditorIn(mounted.root)!;
       expect(editor).not.toBeNull();
       if (dirty) {
-        editor.replaceText("Existing notes with unsaved overnight text");
-        editor.reportInput({ bubbles: true, inputType: "insertText", data: "text" });
+        editor.input("Existing notes with unsaved overnight text", undefined, { inputType: "insertText", data: "text" });
       }
       editor.element.focus();
       editor.select(3, 12, "backward");
@@ -825,17 +829,17 @@ describe("Journals feed generation lifecycle", () => {
       .mockResolvedValueOnce(feedResponse([journalDto("day-two")], { as_of_day: 20300716 }));
     const mounted = mount(() => <PageView />);
     try {
-      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
       expect(api).toHaveBeenCalledTimes(1);
       vi.setSystemTime(new Date(2030, 6, 16, 12));
       window.dispatchEvent(new Event("focus"));
-      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
       expect(api).toHaveBeenCalledTimes(3);
-      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
       expect(api).toHaveBeenCalledTimes(3);
       Object.defineProperty(document, "hidden", { configurable: true, value: false });
       document.dispatchEvent(new Event("visibilitychange"));
-      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
       expect(api).toHaveBeenCalledTimes(4);
       expect(doc.feed).toContain("day-two");
     } finally {
@@ -925,6 +929,7 @@ describe("tag-page table", () => {
         ],
       },
     ];
+    vi.spyOn(backend(), "tagTableAvailable").mockResolvedValue(true);
     vi.spyOn(backend(), "parseQuery").mockResolvedValue({
       query: { anchor: "block", filter: { kind: "true" }, source: { kind: "og", original: '(tag "Tag")', og_options: "" } },
       view: {},
@@ -979,12 +984,14 @@ describe("tag-page table", () => {
     try {
       const parse = vi.spyOn(backend(), "parseQuery");
       const run = vi.spyOn(backend(), "queryRun");
+      const availability = vi.spyOn(backend(), "tagTableAvailable");
       const { root, dispose } = mount(() => <TagTableToggle page={page("Tag", "page", [])} />);
       await new Promise((resolve) => setTimeout(resolve, 50));
       await tick();
       expect(root.querySelector(".tag-table-toggle")).toBeNull();
       expect(parse).not.toHaveBeenCalled();
       expect(run).not.toHaveBeenCalled();
+      expect(availability).not.toHaveBeenCalled();
       dispose();
     } finally {
       meta.remove();
@@ -1127,7 +1134,7 @@ describe("zoomed block view", () => {
     }
   });
 
-  it("zooming into a commented block keeps its thread and replies inline", async () => {
+  it("zooming into a commented block keeps its thread and replies reachable through its chip", async () => {
     const dto = {
       name: "Comment zoom", kind: "page" as const, title: "Comment zoom", pre_block: null,
       blocks: [{
@@ -1142,13 +1149,23 @@ describe("zoomed block view", () => {
     loadSingle(dto);
     vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
     focusBlock("passage");
+    // Highlights render with the block body; an earlier test's near-viewport
+    // observer must not leave this body deferred.
+    resetNearObserverForTests();
     const { root, dispose } = mount(() => <PageView />);
     try {
       await vi.waitFor(() => expect(root.querySelector(".zoomed-page")).not.toBeNull());
       const zoom = root.querySelector(".zoomed-block")!;
-      expect(zoom.querySelector('[data-block-id="comment"].comment-card')).not.toBeNull();
-      expect(zoom.querySelector('[data-block-id="reply"]')?.textContent).toContain("A reply.");
+      expect(zoom.querySelector('[data-block-id="comment"].comment-card')).toBeNull();
+      // The zoom re-renders once its page load answers: tap the live highlight.
+      await vi.waitFor(() => {
+        openCommentThread(root.querySelector(".zoomed-block")!);
+        expect(document.querySelector(".comment-thread-popup")).not.toBeNull();
+      });
+      expect(document.querySelector('.comment-thread-popup [data-block-id="comment"].comment-card')).not.toBeNull();
+      expect(document.querySelector('.comment-thread-popup [data-block-id="reply"]')?.textContent).toContain("A reply.");
       expect(root.querySelector(".margin-column")).toBeNull();
+      // D-20261108-MC8: the highlight is the entry point; no count on the block.
       expect(root.querySelector(".margin-marker")).toBeNull();
     } finally {
       dispose();
@@ -1232,11 +1249,9 @@ describe("trailing page block target", () => {
       expect(document.activeElement).toBe(textarea?.element);
       expect(textarea?.selection()[0]).toBe(0);
       expect(textarea?.selection()[1]).toBe(0);
-      textarea!.replaceText("typed immediately");
-      textarea!.reportInput({ bubbles: true }, "plain");
+      textarea!.input("typed immediately", undefined, { eventKind: "plain" });
       expect(doc.byId[created].raw).toBe("typed immediately");
-      textarea!.replaceText("");
-      textarea!.reportInput({ bubbles: true }, "plain");
+      textarea!.input("", undefined, { eventKind: "plain" });
       endEdit("blur");
       target.click();
       await tick();
@@ -1344,6 +1359,9 @@ describe("trailing page block target", () => {
 });
 
 describe("page actions entry point", () => {
+  // The browser mock refuses the rename probe (ADR 0081): these title renames
+  // fake the plain-rename offer the old mock gave.
+  beforeEach(() => { vi.spyOn(backend(), "renameOffer").mockResolvedValue({ kind: "rename" }); });
   it("discards the first A read after navigating A to B to A", async () => {
     let finishOld!: (page: PageRead | null) => void;
     let finishNew!: (page: PageRead | null) => void;
@@ -1396,7 +1414,7 @@ describe("page actions entry point", () => {
     vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
     vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
     let finish!: () => void;
-    const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ outcome: "renamed", touched: [] }); }));
+    const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ outcome: "renamed", renamed: [{ from: "Rename away", to: "Renamed away", path: "pages/Rename away.md" }], touched: [] }); }));
     mainPaneRouter.openFile(dto.id, dto.name, "page", { inPlace: true });
     const { root, dispose } = mount(() => <PageView />);
     try {
@@ -1430,7 +1448,7 @@ describe("page actions entry point", () => {
     const feed = vi.spyOn(backend(), "journalFeedPage").mockResolvedValue(feedResponse([]));
     vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
     vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
-    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome: "renamed", touched: [] });
+    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome: "renamed", renamed: [{ from: "Reached rename", to: "Reached renamed", path: "pages/Reached rename.md" }], touched: [] });
     if (previous === "journals") resetTabsToJournals();
     else mainPaneRouter.openPage(previous, "page", { inPlace: true });
     mainPaneRouter.openFile(dto.id, dto.name, "page");
@@ -1461,7 +1479,7 @@ describe("page actions entry point", () => {
     };
     vi.spyOn(backend(), "getPageByPath").mockResolvedValue(dto);
     const resolve = vi.spyOn(backend(), "resolvePage");
-    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome: "unchanged", touched: [] });
+    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome: "unchanged", renamed: [], touched: [] });
     mainPaneRouter.openFile(dto.id, dto.name, "page", { inPlace: true });
     setToasts([]);
     const { root, dispose } = mount(() => <PageView />);
@@ -1529,8 +1547,8 @@ describe("page actions entry point", () => {
     vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
     let finishFirstRename!: () => void;
     const rename = vi.spyOn(backend(), "renamePage")
-      .mockImplementationOnce(() => new Promise((resolve) => { finishFirstRename = () => resolve({ outcome: "renamed", touched: [] }); }))
-      .mockResolvedValue({ outcome: "renamed", touched: [] });
+      .mockImplementationOnce((from, to) => new Promise((resolve) => { finishFirstRename = () => resolve({ outcome: "renamed", touched: [], renamed: [{ from, to, path: dto.id }] }); }))
+      .mockImplementation(async (from, to) => ({ outcome: "renamed", touched: [], renamed: [{ from, to, path: dto.id }] }));
     mainPaneRouter.openFile(dto.id, dto.name, "page", { inPlace: true });
 
     const { root, dispose } = mount(() => <PageView />);
@@ -1746,6 +1764,10 @@ describe("page actions entry point", () => {
       expect(trigger?.getAttribute("aria-label")).toBe("Page actions");
       expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
       expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+      // GH #1025: the title's actions are one group and the menu is its last button, after Share and the star.
+      const group = root.querySelector<HTMLElement>(".page-title-actions")!;
+      expect(group.lastElementChild).toBe(trigger);
+      expect([...group.children].map(el => el.className)).toEqual(["page-share-btn", "fav-star", "page-actions-trigger"]);
       trigger!.click();
       await tick();
       expect(trigger?.getAttribute("aria-expanded")).toBe("true");
@@ -1775,14 +1797,11 @@ describe("page actions entry point", () => {
     mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
     const { root, dispose } = mount(() => <PageView />);
     try {
-      await tick();
-      await tick();
-      expect(root.querySelector("[data-page-actions-trigger]")).not.toBeNull();
+      await vi.waitFor(() => expect(root.querySelector("[data-page-actions-trigger]")).not.toBeNull());
 
       setDoc("pages", 0, "kind", "journal");
       mainPaneRouter.openPage(dto.name, "journal", { inPlace: true });
-      await tick();
-      expect(root.querySelector("[data-page-actions-trigger]")).not.toBeNull();
+      await vi.waitFor(() => expect(root.querySelector("[data-page-actions-trigger]")).not.toBeNull());
 
       setDoc("pages", 0, "guide", true);
       await tick();
@@ -2296,7 +2315,7 @@ describe("page properties", () => {
 
     const { root, dispose } = mount(() => <PageView />);
     try {
-      await tick();
+      await vi.waitFor(() => expect([...root.querySelectorAll(".prop-key")].map(key => key.textContent)).toContain("tags"));
       const rows = [...root.querySelectorAll<HTMLElement>(".prop-row")];
       const row = (key: string) => rows.find((candidate) => candidate.querySelector(".prop-key")?.textContent === key)!;
       expect([...row("tags").querySelectorAll(".prop-value .page-ref")].map((link) => link.textContent)).toEqual(["books", "Knowledge work"]);
@@ -2452,7 +2471,8 @@ describe("Markdown preamble content", () => {
       name: "Header",
       kind: "page" as const,
       title: "Header",
-      pre_block: "klíč:: hodnota\n\nalias:: Book",
+      // One property node: OG reads a property after a blank line as opening text.
+      pre_block: "klíč:: hodnota\nalias:: Book",
       blocks: [{ id: bodyId, raw: "First body", collapsed: false, children: [] }],
     };
     setDoc({
@@ -2474,10 +2494,9 @@ describe("Markdown preamble content", () => {
       expect(isDirty(dto.name)).toBe(false);
       expect(pageToDto(dto.name)?.pre_block).toBe(dto.pre_block);
 
-      editor.replaceText("klíč:: změněno\n\nalias:: Book");
-      editor.reportInput({ bubbles: true }, "plain");
+      editor.input("klíč:: změněno\nalias:: Book", undefined, { eventKind: "plain" });
       expect(isDirty(dto.name)).toBe(true);
-      expect(pageToDto(dto.name)?.pre_block).toBe("klíč:: změněno\n\nalias:: Book");
+      expect(pageToDto(dto.name)?.pre_block).toBe("klíč:: změněno\nalias:: Book");
       expect(pageToDto(dto.name)?.blocks.map((block) => block.raw)).toEqual(["First body"]);
       endEdit("blur");
       await tick();
@@ -2525,6 +2544,293 @@ describe("Markdown preamble content", () => {
       dispose();
     }
   });
+
+  // REG-CM-HEADER-TEXT-HIDDEN (review F1): every line of a Markdown pre-block is shown, either
+  // as a page property or in the opening-text row, and the properties stay editable.
+  for (const [preBlock, header, prose] of [
+    ["Intro [[X]]\nalias:: y", null, "Intro [[X]]\nalias:: y"],
+    ["k:: x\n#+b: [[X]]", "k:: x", "#+b: [[X]]"],
+    // REG-CM-MD-DIRECTIVE-LINK, REG-CM-MD-PAGE-READ-AS-ORG: a `#+` line is opening text.
+    ["#+b: [[X]]", null, "#+b: [[X]]"],
+    ["[[X]]\n#+b: y", null, "[[X]]\n#+b: y"],
+  ] as const) {
+    it(`shows every line of ${JSON.stringify(preBlock)} as header or opening text`, async () => {
+      const bodyId = "44444444-4444-4444-8444-444444444444";
+      const dto = {
+        name: "Opening",
+        kind: "page" as const,
+        title: "Opening",
+        pre_block: preBlock,
+        blocks: [{ id: bodyId, raw: "b", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "b", dto.name) },
+        pages: [page(dto.name, "page", [bodyId], dto.pre_block)],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const shown = root.querySelector(".preamble-block .block-content-wrapper")?.textContent ?? "";
+        // The opening-text row renders the prose as a block (its property lines as block properties).
+        expect(shown).toContain(prose.split("\n")[0]);
+        const row = root.querySelector(".page-properties .prop-row") as HTMLElement | null;
+        if (header === null) {
+          expect(row).toBeNull();
+          return;
+        }
+        row!.click();
+        await tick();
+        const headerId = pageByName(dto.name)!.roots[0];
+        const editor = maybeEditorIn(root.querySelector<HTMLElement>(`[data-block-id="${headerId}"]`)!) as EditorDriver;
+        expect(editor.value()).toBe(header);
+        expect(pageToDto(dto.name)?.pre_block).toBe(preBlock);
+      } finally {
+        dispose();
+      }
+    });
+  }
+
+  // REG-CM-OPENING-PROPERTY-GROUPS (D-20261119-PG): a Markdown page's header is its first property
+  // group; later groups are opening text, shown as written, and a header edit neither re-reads
+  // them as a header nor changes a byte of them on save.
+  it("shows later property groups as opening text, also while the header is edited", async () => {
+    const bodyId = "55555555-5555-4555-8555-555555555555";
+    const header = "alias:: Record\nai-prompt:: [[Prompt-Test]]";
+    const opening = "page-level:: [[Level-Two]]\nlayout:: wide\n\ntimestamp:: 2025\n--:: --\nmethods:: [[Method-A]]";
+    const preBlock = `${header}\n\n${opening}`;
+    const dto = {
+      name: "Groups",
+      kind: "page" as const,
+      title: "Groups",
+      pre_block: preBlock,
+      blocks: [{ id: bodyId, raw: "b", collapsed: false, children: [] }],
+    };
+    setDoc({
+      byId: { [bodyId]: node(bodyId, "b", dto.name) },
+      pages: [page(dto.name, "page", [bodyId], dto.pre_block)],
+      feed: [], loaded: true,
+    });
+    vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+    mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+    const { root, dispose } = mount(() => <PageView />);
+    const shownOpening = () => root.querySelector(".preamble-block .block-content-wrapper")?.textContent ?? "";
+    const propertyKeys = () => [...root.querySelectorAll(".page-properties .prop-key")].map((k) => k.textContent?.trim());
+    try {
+      await tick(); await tick();
+      for (const line of opening.split("\n")) expect(shownOpening()).toContain(line);
+      expect(propertyKeys()).toContain("ai-prompt");
+      expect(propertyKeys()).not.toContain("page-level");
+      expect(propertyKeys()).not.toContain("timestamp");
+
+      ([...root.querySelectorAll<HTMLElement>(".page-properties .prop-row")]
+        .find((row) => row.querySelector(".prop-key")?.textContent?.trim() === "ai-prompt"))!.click();
+      await tick();
+      const headerId = pageByName(dto.name)!.roots[0];
+      const editor = maybeEditorIn(root.querySelector<HTMLElement>(`[data-block-id="${headerId}"]`)!) as EditorDriver;
+      expect(editor.value()).toBe(header);
+      for (const line of opening.split("\n")) expect(shownOpening()).toContain(line);
+      // The header editor stays above the opening text, as the file has them.
+      const headerRow = root.querySelector(`[data-block-id="${headerId}"]`)!;
+      expect(headerRow.compareDocumentPosition(root.querySelector(".preamble-block")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(propertyKeys()).not.toContain("page-level");
+      expect(propertyKeys()).not.toContain("timestamp");
+
+      editor.input(header.replace("Prompt-Test", "Prompt-Edited"), undefined, { eventKind: "plain" });
+      await tick();
+      expect(pageToDto(dto.name)?.pre_block).toBe(preBlock.replace("Prompt-Test", "Prompt-Edited"));
+      for (const line of opening.split("\n")) expect(shownOpening()).toContain(line);
+    } finally {
+      dispose();
+    }
+  });
+
+  // REG-CM-ORG-TEXT-BETWEEN-DIRECTIVES: Org text between opening directives is shown as the
+  // opening-text row, and editing it promotes exactly that text, keeping the directives on
+  // both sides of it in the header.
+  for (const [preBlock, prose, header] of [
+    ["#+TITLE: Direct\n[[X]] text\n#+ALIAS: y", "[[X]] text", "#+TITLE: Direct\n#+ALIAS: y"],
+    ["Intro [[X]]\n#+ALIAS: y", "Intro [[X]]", "#+ALIAS: y"],
+    ["#+ALIAS: y\n\nIntro [[X]]", "Intro [[X]]", "#+ALIAS: y\n\n"],
+  ] as const) {
+    it(`shows and promotes the Org opening text of ${JSON.stringify(preBlock)}`, async () => {
+      const bodyId = "55555555-5555-4555-8555-555555555555";
+      const dto = {
+        name: "Direct",
+        kind: "page" as const,
+        title: "Direct",
+        pre_block: preBlock,
+        format: "org" as const,
+        blocks: [{ id: bodyId, raw: "Head", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "Head", dto.name) },
+        pages: [{ ...page(dto.name, "page", [bodyId], dto.pre_block), format: "org" }],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const preamble = root.querySelector(".preamble-block .block-content-wrapper") as HTMLElement | null;
+        expect(preamble?.textContent).toContain(prose);
+        preamble!.click();
+        await tick();
+        const promoted = pageByName(dto.name)!.roots[0];
+        expect(doc.byId[promoted].raw).toBe(prose);
+        expect(pageByName(dto.name)?.preBlock).toBe(header);
+        expect(editingId()).toBe(promoted);
+      } finally {
+        dispose();
+      }
+    });
+  }
+
+  // UI-CM-OPENING-PROPERTY-GROUPS, review fe3946dc9 F1: the opening row enters editing by the
+  // ordinary block predicate, so a link, disclosure or media control keeps its click and the
+  // page is untouched; a click on the text itself still opens the editor.
+  for (const [opening, format, target] of OPENING_CONTROL_CASES) {
+    it(`keeps a ${target} click in the ${format} opening text ${JSON.stringify(opening)} its own`, async () => {
+      const bodyId = "77777777-7777-4777-8777-777777777777";
+      const dto = {
+        name: "Controls", kind: "page" as const, title: "Controls", pre_block: opening, format,
+        blocks: [{ id: bodyId, raw: "Head", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "Head", dto.name) },
+        pages: [{ ...page(dto.name, "page", [bodyId], dto.pre_block), format }],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      vi.spyOn(window, "open").mockImplementation(() => null);
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const control = root.querySelector<HTMLElement>(`.preamble-block .block-content ${target}`);
+        expect(control).not.toBeNull();
+        control!.addEventListener("click", (e) => e.preventDefault());
+        pointerClick(control!);
+        await tick();
+        expect(pageByName(dto.name)!.roots).toEqual([bodyId]);
+        expect(pageByName(dto.name)!.preBlock).toBe(opening);
+        expect(isDirty(dto.name)).toBe(false);
+        expect(editingId()).toBeNull();
+
+        pointerClick(root.querySelector(".preamble-block .block-content")!);
+        await tick();
+        const promoted = pageByName(dto.name)!.roots[0];
+        expect(promoted).not.toBe(bodyId);
+        expect(doc.byId[promoted].raw).toBe(opening);
+        expect(editingId()).toBe(promoted);
+      } finally {
+        dispose();
+      }
+    });
+  }
+
+  // Review 0e6bd6530 F1: groups and pieces from one untitled parse, on the page row.
+  for (const c of OPENING_SHAPE_SURFACE_CASES) {
+    it(`shows the groups of the ${c[1]} opening text ${JSON.stringify(c[0])} on the page`, async () => {
+      const bodyId = "77777777-7777-4777-8777-777777777779";
+      const dto = {
+        name: "Shapes", kind: "page" as const, title: "Shapes", pre_block: c[0], format: c[1],
+        blocks: [{ id: bodyId, raw: "Head", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "Head", dto.name) },
+        pages: [{ ...page(dto.name, "page", [bodyId], dto.pre_block), format: c[1] }],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const row = root.querySelector(".preamble-block .block-content");
+        expect(row).not.toBeNull();
+        expectOpeningShape(row!, c, expect);
+      } finally {
+        dispose();
+      }
+    });
+  }
+
+  // Review e852e1b58 F2: opening text has no block header, so a task word or
+  // priority line, a drawer and the next line show as the two lines written.
+  for (const [opening, format, lines] of OPENING_DRAWER_CASES) {
+    it(`shows the ${format} opening text ${JSON.stringify(opening)} line for line`, async () => {
+      const bodyId = "77777777-7777-4777-8777-777777777778";
+      const dto = {
+        name: "Drawers", kind: "page" as const, title: "Drawers", pre_block: opening, format,
+        blocks: [{ id: bodyId, raw: "Head", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "Head", dto.name) },
+        pages: [{ ...page(dto.name, "page", [bodyId], dto.pre_block), format }],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const row = root.querySelector(".preamble-block .block-content");
+        expect(row).not.toBeNull();
+        expect(shownLines(row!)).toEqual(lines);
+        expect(row!.querySelector(".block-marker, .block-priority, input[type=checkbox]")).toBeNull();
+      } finally {
+        dispose();
+      }
+    });
+  }
+
+  // UI-CM-OPENING-PROPERTY-GROUPS, review 28d081755 F3: a checklist in opening text has no
+  // block to tick, so its checkbox is inert and a click on it opens the opening row's editor,
+  // leaving the text exactly as written. Markdown and Org list kinds, also inside quote and note.
+  for (const [opening, format] of [
+    ["Intro\n\n1. [ ] item", "md"], ["Intro\n\n1. [x] item", "md"],
+    ["Intro\n\n+ [ ] item", "md"], ["Intro\n\n* [ ] item", "md"],
+    ["Intro\n\n> 1. [ ] quoted", "md"], ["Intro\n\n#+BEGIN_NOTE\n+ [x] noted\n#+END_NOTE", "md"],
+    ["Intro\n\n1. [ ] item", "org"], ["Intro\n\n+ [X] item", "org"], ["Intro\n\n- [ ] item", "org"],
+    ["Intro\n\n#+BEGIN_QUOTE\n1. [ ] quoted\n#+END_QUOTE", "org"], ["Intro\n\n#+BEGIN_NOTE\n- [X] noted\n#+END_NOTE", "org"],
+  ] as const) {
+    it(`opens the editor on a checkbox click in the ${format} opening text ${JSON.stringify(opening)}`, async () => {
+      const bodyId = "66666666-6666-4666-8666-666666666666";
+      const dto = {
+        name: "Checklist",
+        kind: "page" as const,
+        title: "Checklist",
+        pre_block: opening,
+        format,
+        blocks: [{ id: bodyId, raw: "Head", collapsed: false, children: [] }],
+      };
+      setDoc({
+        byId: { [bodyId]: node(bodyId, "Head", dto.name) },
+        pages: [{ ...page(dto.name, "page", [bodyId], dto.pre_block), format }],
+        feed: [], loaded: true,
+      });
+      vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+      mainPaneRouter.openPage(dto.name, "page", { inPlace: true });
+      const { root, dispose } = mount(() => <PageView />);
+      try {
+        await tick(); await tick();
+        const box = root.querySelector<HTMLElement>(".preamble-block .block-checkbox");
+        expect(box?.getAttribute("aria-disabled")).toBe("true");
+        box!.click();
+        await tick();
+        const promoted = pageByName(dto.name)!.roots[0];
+        expect(promoted).not.toBe(bodyId);
+        expect(doc.byId[promoted].raw).toBe(opening);
+        expect(editingId()).toBe(promoted);
+      } finally {
+        dispose();
+      }
+    });
+  }
 });
 
 describe("theme API 0.2 presentation on the journal title row", () => {

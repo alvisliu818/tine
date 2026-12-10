@@ -25,6 +25,7 @@ pub(crate) struct GraphSlot {
     pub(crate) store: Arc<Store>,
     /// Latest `((` request per transport lane for this window binding.
     pub(crate) block_search_lanes: tine_graph_features::search::SearchLanes,
+    pub(crate) block_dates: Mutex<crate::owner::seen::last_changed::Cache>,
     /// One cancellation flag per in-flight IR query run (`query_run`,
     /// `query_explain_empty`, the owner's `query` verb). Revoking the binding
     /// sets every one, so a graph switch or close stops a running query
@@ -36,6 +37,10 @@ pub(crate) struct GraphSlot {
     /// it so an IPC queued before an in-place graph switch cannot execute against
     /// the replacement graph after the window label is rebound.
     pub(crate) binding_generation: u64,
+    /// The user allowed this graph's links to open files outside its folder
+    /// (tine#985). Memory only: a graph switch, another window, a fresh bind
+    /// and a restart each start a new slot that asks again.
+    pub(crate) outside_files_granted: AtomicBool,
     /// How long an owner write waits for its turn (`owner::write`); tests shorten it.
     pub(crate) turn_wait: std::time::Duration,
     startup_idle: Mutex<Option<Instant>>,
@@ -52,8 +57,8 @@ pub(crate) struct GraphSlot {
     pub(crate) concord_ledger: std::sync::OnceLock<crate::concord_ledger::ConcordLedger>,
     /// Focus rescans waiting for this binding's dispatch thread (family 10).
     pub(crate) rescan: crate::watcher::RescanCursor,
-    /// The binding's page host (STEP3 §6–7). Census writers run under its
-    /// reservations while one runs (`running`). Its write lock is the
+    /// The binding's page host (STEP3 §6–7). Page writers hand it their
+    /// operations while one runs (`running`). Its write lock is the
     /// binding's host transition gate (plan v3 S8): a backup restore holds
     /// it across stop, file restore and relaunch, and retirement and
     /// adoption take it, so each waits for the others' outcome.
@@ -185,9 +190,11 @@ impl GraphSlot {
         Self {
             store: store.into(),
             block_search_lanes: tine_graph_features::search::SearchLanes::default(),
+            block_dates: Default::default(),
             query_runs: QueryRuns::default(),
             root_key,
             binding_generation: NEXT_BINDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            outside_files_granted: AtomicBool::new(false),
             turn_wait: crate::owner::write::TURN_WAIT,
             startup_idle: Mutex::new(None),
             startup_changed: Condvar::new(),
@@ -205,8 +212,8 @@ impl GraphSlot {
         }
     }
 
-    /// The host slot, read for a census writer's whole call: a restore
-    /// cannot take the host out from under the writer's reservation, and a
+    /// The host slot, read for a page writer's whole call: a restore
+    /// cannot take the host out from under the writer, and a
     /// writer waits for a restore's outcome (S8). A revoked slot refuses
     /// here, under the gate, before the writer starts (B1).
     pub(crate) fn host_slot(&self) -> Result<std::sync::RwLockReadGuard<'_, PageHostSlot>, String> {
@@ -290,15 +297,9 @@ impl GraphSlot {
 }
 
 pub(crate) fn graph_meta(slot: &GraphSlot) -> tine_core::model::GraphMeta {
-    let config = slot.store.config();
-    let format = tine_core::date::JournalFormat::new(
-        config.journal_file_name_format.as_deref(),
-        config.journal_page_title_format.as_deref(),
-    );
-    tine_core::model::GraphMeta::from_config(
+    tine_graph_features::graph_read_wire::graph_meta_wire(
         slot.root_key.display().to_string(),
-        &config.config,
-        &format,
+        &slot.store.config(),
     )
 }
 

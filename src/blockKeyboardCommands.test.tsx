@@ -8,20 +8,22 @@ import { backend } from "./backend";
 import { initParser } from "./render/parse";
 import { loadSingle } from "./document/workingSet";
 import { doc } from "./document/model";
-import { extendSelectionTo, pageByName, resetStore, selectBlock, undo } from "./document";
-import { clearClipboardSlot } from "./clipboard";
+import { extendSelectionTo, loadFeed, pageByName, resetStore, selectBlock, undo } from "./document";
+import { clearClipboardPayload } from "./clipboard";
 import { BUILTIN_KEYS, commandDefaults, installKeybindings, paletteCommands } from "./keybindings";
 import { closeSwitcher, switcherOpen, switcherPrefill } from "./ui";
 import { editingId, endEdit, startEditing } from "./editorController";
-import { pasteAsLinkEdit } from "./blockRefActions";
+import { pasteAsLinkEdit, removeAuthorTarget } from "./blockRefActions";
 import { setGraphMeta } from "./graphSession";
 import { openPage, resetTabsToJournals } from "./router";
-import { setToasts } from "./toasts";
+import { setToasts, toasts } from "./toasts";
 import { bindTestHost } from "./document/host/wiring.test.support";
 import type { BlockDto } from "./types";
 import { For } from "solid-js";
 import { render } from "solid-js/web";
 import { Block } from "./components/Block";
+import * as wiring from "./document/host/wiring";
+import * as model from "./document/model";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -48,7 +50,7 @@ afterEach(() => {
   resetTabsToJournals(); // a route left on page "P" would reload it over the next fixture
   endEdit("blur");
   closeSwitcher();
-  clearClipboardSlot();
+  clearClipboardPayload();
   resetStore();
   setGraphMeta(null);
   setToasts([]);
@@ -74,7 +76,8 @@ describe("default bindings (R2 B1)", () => {
   it("adds no default binding and leaves every mod+digit chord on pane focus", () => {
     const defaults = Object.fromEntries(commandDefaults().map((c) => [c.id, c.binding]));
     for (const id of ["select/copy-block-ref", "editor/duplicate-block", "editor/insert-child-block",
-      "editor/collapse-children", "editor/expand-children", "editor/paste-as-link", "go/search-selection"]) {
+      "editor/collapse-children", "editor/expand-children", "editor/paste-as-link", "go/search-selection",
+      ...Array.from({ length: 10 }, (_, n) => `editor/set-depth-${n}`)]) {
       expect(defaults[id], id).toBe("");
     }
     for (let n = 1; n <= 9; n++) expect(defaults[`pane/focus-${n}`]).toBe(`mod+${n}`);
@@ -371,6 +374,114 @@ describe("collapse / expand one level (GH #525)", () => {
   });
 });
 
+// GH #794: Set depth N shows the block down to level N: levels 0..N-1 open, level N
+// folded, deeper levels untouched (hidden by the fold above them).
+describe("Set depth 0 to 9 (GH #794)", () => {
+  const D = "66666666-6666-4666-8666-666666666666";
+  const E = "77777777-7777-4777-8777-777777777777";
+  // A (0) > C1 (1) > G1 (2) > D (3) > E (4, leaf);  A > C2 (1, leaf).
+  // Everything with children starts as `fold` says; D is open on purpose.
+  const deepTree = (format: "md" | "org", fold: { a: boolean; c1: boolean; g1: boolean; d: boolean }) =>
+    loadSingle({ name: "P", kind: "page", title: "P", format, pre_block: null,
+      blocks: [block(A, "Alpha", [
+        block(C1, "One", [block(G1, "Grand", [block(D, "Deep", [block(E, "Leaf")], fold.d)], fold.g1)], fold.c1),
+        block(C2, "Two"),
+      ], fold.a), block(B, "Beta")] });
+  const states = () => [A, C1, G1, D].map((id) => doc.byId[id].collapsed);
+  const rawOf = (id: string) => doc.byId[id].raw;
+
+  it("registers ten palette commands and no default chord", () => {
+    for (let n = 0; n <= 9; n++) {
+      const command = paletteCommands().find((c) => c.id === `editor/set-depth-${n}`);
+      expect(command?.label, `set depth ${n}`).toBe(`Set depth ${n}`);
+    }
+  });
+
+  it.each(["md", "org"] as const)("Set depth 2 matches the issue's test case in %s: opens the block and its children, folds the grandchildren, leaves deeper blocks alone", (format) => {
+    deepTree(format, { a: true, c1: true, g1: false, d: false });
+    const deepBefore = [rawOf(D), rawOf(E)];
+    selectBlock(A);
+    run("editor/set-depth-2");
+    expect(states()).toEqual([false, false, true, false]);
+    expect(rawOf(A)).not.toContain("collapsed");
+    expect(rawOf(C1)).not.toContain("collapsed");
+    expect(rawOf(G1)).toContain("collapsed");
+    expect([rawOf(D), rawOf(E)]).toEqual(deepBefore); // hidden descendants are not written
+  });
+
+  it("Set depth 2 leaves a deep folded block folded, and deeper expanded ones expanded", () => {
+    deepTree("md", { a: false, c1: false, g1: true, d: true });
+    const deepBefore = [rawOf(D), rawOf(E)];
+    selectBlock(A);
+    run("editor/set-depth-2");
+    expect(states()).toEqual([false, false, true, true]);
+    expect([rawOf(D), rawOf(E)]).toEqual(deepBefore); // D was folded and hidden: no write
+  });
+
+  it("Set depth 0 folds the block, Set depth 1 opens it and folds its children, Set depth 9 opens every level", () => {
+    deepTree("md", { a: false, c1: false, g1: false, d: false });
+    selectBlock(A);
+    run("editor/set-depth-0");
+    expect(states()).toEqual([true, false, false, false]);
+    run("editor/set-depth-1");
+    expect(states()).toEqual([false, true, false, false]);
+    run("editor/set-depth-9");
+    expect(states()).toEqual([false, false, false, false]);
+    run("editor/set-depth-3");
+    expect(states()).toEqual([false, false, false, true]);
+    run("editor/set-depth-4"); // E is a leaf: nothing at level 4 can fold
+    expect(states()).toEqual([false, false, false, false]);
+    expect(doc.byId[E].collapsed).toBe(false);
+  });
+
+  it("writes nothing for blocks already in the right state, and leaves one undo step per change", () => {
+    deepTree("md", { a: false, c1: false, g1: false, d: false });
+    selectBlock(A);
+    run("editor/set-depth-2");
+    expect(states()).toEqual([false, false, true, false]);
+    const dirty = vi.spyOn(backend(), "writeRich");
+    run("editor/set-depth-2"); // already there: no write and no undo entry
+    expect(dirty).not.toHaveBeenCalled();
+    undo(); // reverts the first press as ONE step, not the no-op
+    expect(states()).toEqual([false, false, false, false]);
+  });
+
+  it("leaves a block with no children alone", () => {
+    deepTree("md", { a: false, c1: false, g1: false, d: false });
+    selectBlock(B);
+    run("editor/set-depth-0");
+    run("editor/set-depth-3");
+    expect(doc.byId[B].collapsed).toBe(false);
+    expect(rawOf(B)).not.toContain("collapsed");
+  });
+
+  it("acts on each selected block, measured from the topmost ones", () => {
+    deepTree("md", { a: false, c1: false, g1: false, d: false });
+    selectBlock(A);
+    extendSelectionTo(C2); // A, C1, G1, D, E, C2 are selected: only A is a root
+    run("editor/set-depth-1");
+    expect(states()).toEqual([false, true, false, false]); // G1 and D are not roots of their own
+    selectBlock(C1);
+    extendSelectionTo(B); // C1 is folded now: A > C1, C2, B are visible; roots C1, C2, B
+    run("editor/set-depth-2");
+    expect(states()).toEqual([false, false, false, true]); // from C1: C1 and G1 open, D folded
+  });
+
+  it("works on the block being edited", () => {
+    deepTree("md", { a: true, c1: true, g1: true, d: false });
+    startEditing(A, 0);
+    run("editor/set-depth-2");
+    expect(states()).toEqual([false, false, true, false]);
+  });
+
+  it("with nothing selected or edited, says so and changes nothing", () => {
+    deepTree("md", { a: true, c1: true, g1: true, d: false });
+    run("editor/set-depth-2");
+    expect(states()).toEqual([true, true, true, false]);
+    expect(toasts().map((t) => t.kind)).toContain("warn");
+  });
+});
+
 describe("search for the selected text (GH #633)", () => {
   it("opens search with the editor's selected text filled in", () => {
     const area: HTMLTextAreaElement = document.createElement("textarea");
@@ -399,5 +510,170 @@ describe("paste as link (GH #448)", () => {
     const bare = pasteAsLinkEdit("see ", 4, 4, "https://x.org/a", "md");
     expect(bare).toMatchObject({ text: "see https://x.org/a", start: 19, end: 19 });
     expect(pasteAsLinkEdit("see context", 4, 11, "just words", "md")).toBeNull();
+  });
+});
+
+describe("Remove author (GH #918)", () => {
+  const authorBlock = (id: string, raw: string, children: BlockDto[] = [], collapsed = false): BlockDto => ({
+    ...block(id, raw, children, collapsed), properties: [["tine.author", "Ada Test"]],
+  });
+  const authored = `Agent words\ntine.author:: Ada Test\nid:: ${A}`;
+  const loadAuthored = () => loadSingle({
+    name: "P", kind: "page", title: "P", format: "md", pre_block: null,
+    // Loaded blocks carry the backend's parsed properties, as in the app.
+    blocks: [{ ...block(A, authored), properties: [["tine.author", "Ada Test"], ["id", A]] },
+      { ...block(B, `Mine\nid:: ${B}`), properties: [["id", B]] }],
+  });
+  const offered = () => paletteCommands().some((c) => c.id === "editor/remove-author");
+
+  it("checks availability without revisiting an unchanged 1,000-block outline", () => {
+    const blocks = Array.from({ length: 1000 }, (_, i) => ({
+      ...block(`cost-${i}`, `Words ${i}\ntine.author:: Ada Test`),
+      properties: [["tine.author", "Ada Test"]] as [string, string][],
+    }));
+    loadSingle({ name: "P", kind: "page", title: "P", format: "md", pre_block: null, blocks });
+    let visits = 0;
+    selectBlock("cost-0", { roots: blocks.map(b => b.id), collapsed: (_id, stored) => { visits++; return stored; } });
+    expect(removeAuthorTarget()).toBe("cost-0"); // warm the selection memo
+    visits = 0;
+    expect(removeAuthorTarget()).toBe("cost-0");
+    expect(removeAuthorTarget()).toBe("cost-0");
+    expect(visits).toBe(0);
+    extendSelectionTo("cost-1");
+    expect(removeAuthorTarget()).toBe("cost-0");
+    selectBlock("cost-1");
+    expect(removeAuthorTarget()).toBe("cost-1");
+  });
+
+  it("ships without a key, like the other block commands", () => {
+    expect(commandDefaults().find((c) => c.id === "editor/remove-author")).toMatchObject({ binding: "", label: "Remove author" });
+  });
+
+  it("removes the selected block's author from the palette, one undo step", () => {
+    loadAuthored();
+    selectBlock(A);
+    run("editor/remove-author");
+    expect(doc.byId[A].raw).toBe(`Agent words\nid:: ${A}`);
+    expect(doc.byId[B].raw).toBe(`Mine\nid:: ${B}`);
+    undo();
+    expect(doc.byId[A].raw).toBe(authored);
+  });
+
+  // GH #918: the palette used to list it only while a target existed, so users
+  // could bind it in Settings but never find it in the palette. It is now always
+  // listed, like its sibling block commands, and says so when it cannot act.
+  it("is always offered in the palette, with or without a block in play", () => {
+    loadAuthored();
+    expect(offered(), "no block in play").toBe(true);
+    selectBlock(B);
+    expect(offered(), "a block without an author").toBe(true);
+    selectBlock(A);
+    extendSelectionTo(B);
+    expect(offered(), "mixed selected blocks").toBe(true);
+    selectBlock(A);
+    expect(offered(), "one authored block").toBe(true);
+  });
+
+  it("with no authored block, writes nothing, keeps the editor and says so", () => {
+    loadAuthored();
+    const dirty = vi.spyOn(wiring, "markDirty");
+    run("editor/remove-author");
+    expect(toasts().map((t) => t.kind)).toEqual(["warn"]);
+    setToasts([]);
+    startEditing(B, 2);
+    run("editor/remove-author");
+    expect(editingId(), "the edit is not ended").toBe(B);
+    expect(toasts().map((t) => t.kind)).toEqual(["warn"]);
+    expect(dirty).not.toHaveBeenCalled();
+    expect(doc.byId[A].raw).toBe(authored);
+    expect(doc.byId[B].raw).toBe(`Mine\nid:: ${B}`);
+  });
+
+  it("works from a chord the user binds, while the authored block is being edited", () => {
+    loadAuthored();
+    startEditing(A, 0);
+    const dispose = installKeybindings({ "editor/remove-author": "alt+shift+u" });
+    try {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "U", code: "KeyU", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      expect(doc.byId[A].raw).toBe(`Agent words\nid:: ${A}`);
+      expect(editingId()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(["palette", "bound key"])("removes authored descendants from a routed page via %s, with one undo", (entry) => {
+    const raw = (id: string) => `Words ${id}\ntine.author:: Ada Test\nkeep:: value`;
+    loadSingle({ name: "P", kind: "page", title: "P", format: "md", pre_block: null,
+      blocks: [authorBlock(A, raw(A), [authorBlock(C1, raw(C1), [authorBlock(G1, raw(G1))]), block(C2, "Unauthored\nkeep:: child")], true),
+        { ...block(B, "Outside\ntine.author:: Other"), properties: [["tine.author", "Other"]] }] });
+    openPage("P", "page");
+    selectBlock(A);
+    const dispose = installKeybindings({ "editor/remove-author": "alt+shift+u" });
+    try {
+      if (entry === "palette") run("editor/remove-author");
+      else window.dispatchEvent(new KeyboardEvent("keydown", { key: "U", code: "KeyU", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      for (const id of [A, C1, G1]) expect(doc.byId[id].raw).toBe(`Words ${id}\nkeep:: value`);
+      expect(doc.byId[C2].raw).toBe("Unauthored\nkeep:: child");
+      expect(doc.byId[B].raw).toBe("Outside\ntine.author:: Other");
+      undo();
+      for (const id of [A, C1, G1]) expect(doc.byId[id].raw).toBe(raw(id));
+    } finally { dispose(); }
+  });
+
+  it.each([1, 200])("submits one batched page edit for %i authored blocks", async (count) => {
+    const blocks = Array.from({ length: count }, (_, i) => authorBlock(`bulk-${i}`, `Words ${i}\ntine.author:: Ada Test`));
+    loadSingle({ name: "P", kind: "page", title: "P", format: "md", pre_block: null, blocks });
+    selectBlock(blocks[0].id); extendSelectionTo(blocks.at(-1)!.id);
+    const dirty = vi.spyOn(wiring, "markDirty");
+    const submit = vi.spyOn(backend(), "pageSubmit");
+    const structure = model.structureRevision();
+    const started = performance.now();
+    run("editor/remove-author");
+    expect(performance.now() - started).toBeLessThan(500);
+    // Raw edits only: no structural publication that would make unrelated
+    // mounted outlines rescan (merge review F1).
+    expect(model.structureRevision()).toBe(structure);
+    expect(dirty).toHaveBeenCalledTimes(1);
+    expect(dirty).toHaveBeenCalledWith("P", "save-block");
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    for (const b of blocks) expect(doc.byId[b.id].raw).toBe(b.raw.replace("\ntine.author:: Ada Test", ""));
+    undo();
+    for (const b of blocks) expect(doc.byId[b.id].raw).toBe(b.raw);
+  });
+
+  // GH #918: the palette now lists the command always, so "actionable" is the
+  // answer the block context menu uses to offer it (removeAuthorTarget).
+  it("acts on a parent without attribution when a descendant has it, but skips read-only pages", () => {
+    const actionable = () => removeAuthorTarget() !== null;
+    loadSingle({ name: "P", kind: "page", title: "P", format: "md", pre_block: null,
+      blocks: [block(A, "Parent", [authorBlock(C1, "Child\ntine.author:: Ada Test")])] });
+    selectBlock(A);
+    expect(actionable()).toBe(true);
+    run("editor/remove-author");
+    expect(doc.byId[C1].raw).toBe("Child");
+    expect(actionable()).toBe(false);
+    loadSingle({ name: "Read only", kind: "page", title: "Read only", format: "md", pre_block: null, read_only: true,
+      blocks: [authorBlock(B, authored)] });
+    selectBlock(B);
+    expect(actionable()).toBe(false);
+    run("editor/remove-author");
+    expect(doc.byId[B].raw).toBe(authored);
+    expect(toasts().map((t) => t.kind)).toEqual(["warn"]);
+  });
+
+  it("skips a read-only page in a mixed selection and batches each writable page", () => {
+    const page = (name: string, id: string, read_only = false) => ({ name, kind: "page" as const, title: name, format: "md" as const,
+      pre_block: null, read_only, blocks: [authorBlock(id, authored)] });
+    loadFeed([page("P", A), page("Q", B, true), page("R", C1)]);
+    selectBlock(A); extendSelectionTo(C1);
+    const dirty = vi.spyOn(wiring, "markDirty");
+    run("editor/remove-author");
+    expect(doc.byId[A].raw).toBe(`Agent words\nid:: ${A}`);
+    expect(doc.byId[C1].raw).toBe(`Agent words\nid:: ${A}`);
+    expect(doc.byId[B].raw).toBe(authored);
+    expect(dirty.mock.calls).toEqual([["P", "save-block"], ["R", "save-block"]]);
+    undo();
+    for (const id of [A, B, C1]) expect(doc.byId[id].raw).toBe(authored);
   });
 });

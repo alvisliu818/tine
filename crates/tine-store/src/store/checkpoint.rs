@@ -33,7 +33,8 @@ use super::*;
 use crate::model::{GraphState, LazyMarks, NotCaptured, PagesIn, PagesOut};
 use crate::watch::Stamp;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tine_core::clock::Instant;
 
 const MAGIC: &[u8; 8] = b"TINECKPT";
 /// Bump whenever anything a checkpoint holds changes meaning or shape: a
@@ -71,15 +72,102 @@ const MAGIC: &[u8; 8] = b"TINECKPT";
 /// 20 (GH #741 F2): a bare marker title followed by a LOGBOOK drawer now parses
 /// as a task, so its projection, task facets and task query answers change for
 /// unchanged graph files; older disposable caches rebuild.
-/// 21 (REG-BARE-TASK-HIDDEN-ROWS): a bare marker title followed only by
-/// property, planning or LOGBOOK rows parses as a task, so task facets and task
-/// query answers change for unchanged graph files; older caches rebuild.
-/// 22 (REG-BARE-TASK-HIDDEN-ROWS review r6): block regions carry lsdoc's
-/// headline end where it is not the first line's end (`headline_end`).
-pub(crate) const FORMAT: u32 = 22;
+/// 21 (arrival L3-03): editor blocks use OG's ECMAScript leading whitespace,
+/// changing marker/planning projections and derived indexes for NEL/BOM input.
+/// Invalidate older disposable results; serialized layout and graph files stay
+/// unchanged.
+/// 22 (D-20261102-CM4 CM-REFONLY): the referenced-name index also holds
+/// property-key pages (unless `:property-pages/enabled?` is off or the key is
+/// excluded) and referenced task-marker and priority pages, so reference-only
+/// pages and page-anchored query rows change for unchanged graph files. The
+/// serialized layout stays unchanged; older indexes rebuild.
+/// 23 (CM step 2 batch 8): prose before a page's first block is a referencing
+/// block, so the explicit reference-name index, the reference candidate
+/// signatures (slot 0 now covers that prose) and cached backlink answers
+/// change for unchanged graph files. The serialized layout stays unchanged;
+/// older indexes rebuild.
+/// 24 (CM step 2 batch 9, D-20261019-Q8): a reference query (`[[A]]`, `#A`,
+/// `refs`, TQL `ref`/`direct_ref`) matches A's whole alias group and a date
+/// spelling names its journal, so memoized query answers change for unchanged
+/// graph files, and a memo entry's retained-byte charge now counts the plan's
+/// reference classes. The serialized layout stays unchanged; older memos
+/// rebuild.
+/// 25 (CM step 2 batch 11, D-20261103-CMA CM-NAMES (1)): the file-name
+/// decoder gives OG's name for malformed escapes and empty triple-lowbar
+/// namespace parts (`___lead` is "lead", `%E9` is "%E9"), so the persisted
+/// claimants, `name_by_path` and name-derived indexes change for unchanged
+/// graph files. The serialized layout stays unchanged; older ones rebuild.
+/// 26 (CM step 2 batch 20): query facts retain the header AND prose pre-blocks
+/// instead of only the optional header. Block queries now return matching
+/// preambles, so both old query indexes and memoized answers must rebuild.
+// 27 (R13 G1 / OWN2): only active claimants supply semantic indexes and
+// answers; every physical file is retained. Older answers rebuild once.
+// 28 (R13 G11): configured date-alias classes change retained reference and
+// query answers. The body schema and graph files are unchanged.
+// 29 (D-20261102-PERF F1): the query index's key -> pages table also holds the
+// `tine.*` keys, which `(property k)` now narrows by; an older table lacks
+// them and would hide export definitions. The body schema is unchanged.
+// 30 (REG-BARE-TASK-HIDDEN-ROWS; release/0.9 shipped it as 21): a bare marker
+// title followed only by property, planning or LOGBOOK rows parses as a task,
+// so task facets and task query answers change for unchanged graph files;
+// older caches rebuild.
+// 31 (REG-BARE-TASK-HIDDEN-ROWS review r6; release/0.9 shipped it as 22):
+// block regions carry lsdoc's headline end where it is not the first line's
+// end (`headline_end`); the body gains that one optional field.
+// 32 (CM B5): empty Org page drawers are native headers, and native Ctrl-Z
+// delimiter mapping changes derived ownership for unchanged graph files.
+// Older indexes rebuild; the serialized body schema is unchanged.
+// 33 (CM step 2 day files, D-20261111-CMR14 CM-DAYFILE): a file outside the
+// journals directory whose effective name is a date is that day's journal,
+// and claimants rank the journals directory first, so the persisted list,
+// claimants, `name_by_path` and real-name owners change for unchanged graph
+// files. The serialized body schema is unchanged; older ones rebuild.
+// 34 (CM merge header allocation): parser-classified Plain property members
+// retain escaped # and bracket characters, changing cached reference evidence
+// for unchanged files. The body schema is unchanged; older caches rebuild.
+// 35 (CM reader slice): property members follow OG's value grammar (comma
+// members from the value's document parse, so `# x` names nothing) and file,
+// search and URL links in property values name no page; page aliases come
+// from that reader. Cached reference evidence and alias relations change for
+// unchanged files; the body schema is unchanged and older caches rebuild.
+// 36 (CM property members): a property value's members are its top-level
+// references with macros read in place (OG `parse-property-refs`), from one
+// owner: a link inside emphasis or a nested link's inner page is no longer a
+// member, a macro's link is, and a comma member's range is its native bytes.
+// Cached reference evidence and alias relations change for unchanged files;
+// the body schema is unchanged and older caches rebuild.
+// 37 (CM property parse): a property value's references come from lsdoc's
+// whole-value, macro-disabled parse (mldoc `Property.property_references`), so
+// a link crossing a macro's end (`{{x [[a}} b]]`) is a member, a value whose
+// parse keeps no member reads its ordinary parse (`{{x **[[a]]}} [[b]]**`
+// names `b`), and a block's page references take property values from that
+// owner alone. Cached reference evidence, page references and alias relations
+// change for unchanged files; the body schema is unchanged and older caches
+// rebuild.
+// 38 (CM header boundary): a Markdown page's properties are its first
+// top-level property node before the first block (OG `extract-blocks`); an
+// Org page's directives are those at the top level
+// before the first headline. A later node is prose, so its references become
+// the preamble block's and a key there stops being a page property. Cached
+// page properties, aliases and references change for unchanged files; the
+// body schema is unchanged and older caches rebuild.
+// 39 (CM opening text): Org text between opening directives is prose (a
+// directive between two text lines too), a Markdown `#+key: value` line's
+// references count (OG hoists it into the page's properties), and a page's
+// format is its file's, never read from its text. Cached references, page
+// properties and aliases change for unchanged files; older caches rebuild.
+// 40 (shared planning lines): the cached date projection includes both
+// SCHEDULED and DEADLINE in a line-leading run, including when the first
+// timestamp crosses a newline. Rebuild older projections from the files.
+// 41 (Org result rows): cached reference and query results carry their
+// source file's format before the page loads. Older caches rebuild.
+// 42 (drawer delimiters): each block's cached regions carry its opaque
+// property regions, and a drawer's delimiter lines are no longer property
+// rows. Older caches rebuild.
+pub(crate) const FORMAT: u32 = 42;
 /// The lsdoc release tine-core parses with (`crates/tine-core/Cargo.toml`;
 /// `checkpoint_tests::the_parser_tag_matches_the_lsdoc_pin` keeps them equal).
-pub(crate) const PARSER: &str = "lsdoc v0.5.11";
+pub(crate) const PARSER: &str = "lsdoc v0.5.13";
 /// Quiet time after the last dirtying publication before a checkpoint.
 pub(crate) const IDLE: Duration = Duration::from_secs(60);
 /// Least time between two checkpoint writes (Martin, 2026-10-02): at most 12
@@ -239,6 +327,7 @@ pub(crate) fn config_key(config: &tine_core::config::Config) -> [u8; 32] {
         all_pages_public: _,
         start_of_week: _,
         linked_references_collapsed_threshold: _,
+        ref_default_open_blocks_level: _,
         default_journal_template: _,
         default_journal_queries: _,
         disable_scheduled_and_deadline_query: _,
@@ -249,14 +338,19 @@ pub(crate) fn config_key(config: &tine_core::config::Config) -> [u8; 32] {
         mobile_gestures_disabled_in_block_with_tags: _,
         quick_capture_template_text: _,
         quick_capture_template_media: _,
+        quick_capture_default_page: _,
+        quick_capture_insert_today: _,
+        quick_capture_redirect_page: _,
         macros: _,
         enable_timetracking: _,
         show_brackets: _,
+        enable_tooltip: _,
         enable_journals: _,
         doc_mode_enter_for_new_block: _,
         logical_outdenting: _,
         logbook: _,
         guide_announced: _,
+        default_page_template: _,
     } = config;
     let fields: [(&str, String); 15] = [
         ("journals_dir", format!("{journals_dir:?}")),
@@ -310,8 +404,16 @@ pub(crate) fn config_key(config: &tine_core::config::Config) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// The browser build (wasm32) opens no `Store`, so it neither writes nor reads
+/// a checkpoint and links no zstd (a C library).
+#[cfg(target_arch = "wasm32")]
+fn encode(_: &Path, _: [u8; 32], _: &Body<PagesOut>) -> Result<(Vec<u8>, u64), String> {
+    Err("no launch checkpoint on wasm32".to_owned())
+}
+
 /// Encode a captured body. Postcard streams into the zstd encoder, so the raw
 /// body is never held in memory; its length is counted as it passes.
+#[cfg(not(target_arch = "wasm32"))]
 fn encode(
     root: &Path,
     config_key: [u8; 32],
@@ -349,6 +451,17 @@ fn encode(
     file.extend_from_slice(&header);
     file.extend_from_slice(&payload);
     Ok((file, raw_len))
+}
+
+/// The frame's zstd payload; none on wasm32 (see the wasm32 [`encode`]).
+fn decompress(payload: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return zstd::bulk::decompress(payload, raw_len).ok();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (payload, raw_len);
+        None
+    }
 }
 
 /// Body bytes decoded between two looks at whether the launch still wants
@@ -458,8 +571,7 @@ fn decode(
     if sha256(payload) != header.payload_sha256 {
         return Err(Fallback::Checksum);
     }
-    let raw =
-        zstd::bulk::decompress(payload, header.raw_len as usize).map_err(|_| Fallback::Decode)?;
+    let raw = decompress(payload, header.raw_len as usize).ok_or(Fallback::Decode)?;
     if raw.len() as u64 != header.raw_len {
         return Err(Fallback::Length);
     }
@@ -593,7 +705,7 @@ impl ChangeFeed {
             .graph
             .checkpoint_install(graph, (*config.config).clone())?;
         *self.journal_ids.lock().unwrap() =
-            journal_ids_from_entries(&self.graph, self.graph.list_pages_shared().as_ref());
+            journal_ids_from_entries(&config.config.journals_dir, list.iter());
         let mut state = self.state.lock().unwrap();
         state.rev += 1;
         let mut snapshot = Snapshot {
@@ -608,11 +720,13 @@ impl ChangeFeed {
             unreadable: Arc::new(Vec::new()),
             answers: Default::default(),
             folds_only: false,
+            unparsed: std::sync::OnceLock::new(),
         };
         // The first publication carries every answer, as a cold one does.
-        let (inventory, counts) = snapshot.answer_changes(None, &[], true);
-        let summary = snapshot.change_summary(None, &[], true, inventory, None, &[], &[]);
-        snapshot.answers = (inventory, counts, summary);
+        let (inventory, delta, counts, _) = snapshot.answer_changes(None, &[], true);
+        let summary = snapshot.change_summary(None, &[], true, inventory, None, None, &[], &[]);
+        let metrics = snapshot.metric_changes(None, &[], &[]);
+        snapshot.answers = (inventory, counts, summary, delta, metrics);
         let change = Change {
             graph_rev: snapshot.rev,
             origin: Origin::External,
@@ -765,6 +879,7 @@ impl Signal {
     }
 
     /// Ask for a checkpoint now and wait for its outcome.
+    #[cfg(any(test, feature = "test-faults"))]
     pub(crate) fn request_and_wait(&self) -> CheckpointWrite {
         let ticket = self.ticket();
         let mut state = self.state.lock().unwrap();
@@ -918,7 +1033,7 @@ pub(crate) fn launch_from(
     let found = watch.launch_diff().unwrap_or_default();
     let publish_began = Instant::now();
     // The cold load's containment backstop (`first_view`).
-    let published = super::first_view::contain_index_publication(graph, load, || {
+    super::first_view::contain_index_publication(graph, load, || {
         changes.publish_with(
             Origin::External,
             found.files,
@@ -927,14 +1042,11 @@ pub(crate) fn launch_from(
             || {
                 let mut status = load.status.lock().unwrap();
                 if matches!(*status, LoadStatus::Loading) {
-                    *status = LoadStatus::Ready;
+                    status.record_ready(graph, publish_began);
                 }
             },
         );
     });
-    if published {
-        graph.diag.ready(publish_began);
-    }
     load.ready.notify_all();
     let _ = wake.send(());
     true
@@ -1117,14 +1229,10 @@ impl Publisher {
                 return CheckpointWrite::Failed(error.to_string());
             }
         }
-        match crate::atomic_file::atomic_write_with_check(
-            &self.path,
-            &bytes,
-            || Ok(()),
-            || {},
-            || {},
-            || {},
-        ) {
+        // App data on its own thread: off the process-wide cost counters.
+        match crate::atomic_file::uncounted(|| {
+            crate::atomic_file::atomic_write_with_check(&self.path, &bytes, || Ok(()))
+        }) {
             Ok(()) => CheckpointWrite::Written {
                 raw_bytes,
                 file_bytes: bytes.len() as u64,

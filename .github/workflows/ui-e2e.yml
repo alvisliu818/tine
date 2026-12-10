@@ -30,15 +30,11 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev build-essential libssl-dev \
             webkit2gtk-driver xvfb xauth xdotool openbox x11-utils weston faketime
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
@@ -72,8 +68,29 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The scenario registry (scripts/run-e2e.mjs) owns what "all" means for Windows;
+  # this job only reads it, so a new scenario cannot be missing from a copy here.
+  windows-scenarios:
+    name: Windows scenario list
+    if: ${{ inputs.linux_scenario == '' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.registry.outputs.all }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read the default Windows fan-out from the registry
+        id: registry
+        run: |
+          list=$(node scripts/run-e2e.mjs windows-smoke --fan-out)
+          echo "all=$list" >> "$GITHUB_OUTPUT"
+
   windows-smoke:
     name: Windows x64 ${{ matrix.scenario }} real-app smoke
+    needs: windows-scenarios
     if: ${{ inputs.linux_scenario == '' }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -82,18 +99,14 @@ jobs:
       matrix:
         # og-parity-references stays a hard Linux gate; dropped from the advisory Windows
         # suite only (unclassified WebView2 trailing-space, AGENTS.md §2b E2E stop-loss).
-        scenario: ${{ fromJSON((inputs.windows_scenario == '' || inputs.windows_scenario == 'all') && '["windows-core","page-properties","page-trailing-block","pdf-logseq","print-security","tab-overflow"]' || format('["{0}"]', inputs.windows_scenario)) }}
+        scenario: ${{ fromJSON((inputs.windows_scenario == '' || inputs.windows_scenario == 'all') && needs.windows-scenarios.outputs.all || format('["{0}"]', inputs.windows_scenario)) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"

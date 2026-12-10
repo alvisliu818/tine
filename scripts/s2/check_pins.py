@@ -5,23 +5,21 @@
 The Rust conformance tests check the committed fixtures against
 `page_state::MODEL_SHA`, and the generators check the canonical model
 against their own pins, but only when they run. A change to the canonical
-model alone (`og/merged/storage-s35.qnt` or its scenarios) passes every test
+model alone (`docs/storage-model/quint/storage-s35.qnt` or its scenarios) passes every test
 on the old fixtures. This check closes that gap: run it after regenerating
 and before integrating a storage packet.
 
-Usage: check_pins.py [MERGED_DIR]   (default: $TINE_AGENTS/og/merged, else the nearest
-sibling tine-agents/og/merged)
+Usage: check_pins.py [MODEL_DIR]   (default: docs/storage-model/quint)
 """
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
-from generate import SCENARIO_SHA, SHA  # noqa: E402
+from generate import SCENARIO_SHA, SHA, VEHICLE_SCENARIO_SHA  # noqa: E402
 
 
 def digest(path: Path) -> str:
@@ -29,25 +27,26 @@ def digest(path: Path) -> str:
 
 
 def main() -> int:
-    # The sibling `tine-agents` of the checkout, or of a worktree's container.
-    found = [d / "tine-agents" for d in ROOT.parents if (d / "tine-agents" / "AGENTS.md").is_file()]
-    agents = Path(os.environ.get("TINE_AGENTS") or (found[0] if found else ROOT.parent / "tine-agents"))
-    merged = Path(sys.argv[1]) if len(sys.argv) > 1 else agents / "og" / "merged"
+    model_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/storage-model/quint"
     rust = (ROOT / "crates/tine-store/src/page_state/mod.rs").read_text()
     rust_sha = re.search(r'const MODEL_SHA: &str = "([0-9a-f]{64})";', rust).group(1)
     fixtures = ROOT / "crates/tine-store/tests/fixtures/s2"
     pins = {
-        "canonical storage-s35.qnt": digest(merged / "storage-s35.qnt"),
+        "canonical storage-s35.qnt": digest(model_dir / "storage-s35.qnt"),
         "page_state::MODEL_SHA": rust_sha,
     }
     for name in ("scenarios.json", "traces.json", "witnesses.json"):
         pins[f"fixture {name}"] = json.loads((fixtures / name).read_text())["model_sha256"]
     failures = [f"{name}: {sha}" for name, sha in pins.items() if sha != SHA]
+    scenario_fixture = json.loads((fixtures / "scenarios.json").read_text())
     scenarios = {
-        "canonical scenarios-s35.inc": digest(merged / "scenarios-s35.inc"),
-        "fixture scenarios.json": json.loads((fixtures / "scenarios.json").read_text())["scenario_sha256"],
+        "canonical scenarios-s35.inc": digest(model_dir / "scenarios-s35.inc"),
+        "fixture scenarios.json": scenario_fixture["scenario_sha256"],
     }
     failures += [f"{name}: {sha}" for name, sha in scenarios.items() if sha != SCENARIO_SHA]
+    vehicle = digest(model_dir / "scenarios-vehicle-recovery.inc")
+    if vehicle != VEHICLE_SCENARIO_SHA or scenario_fixture["vehicle_scenario_sha256"] != VEHICLE_SCENARIO_SHA:
+        failures.append(f"vehicle scenarios: {vehicle}")
     if failures:
         print(f"model pins disagree (generate.py pins model {SHA}, scenarios {SCENARIO_SHA}):")
         for failure in failures:

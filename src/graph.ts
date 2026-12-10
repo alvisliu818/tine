@@ -2,28 +2,32 @@
 // persisting the choice so it reopens next launch.
 
 import { closeAllWorkspaceWindows } from "./workspaceWindows";
+import { renameRefusalMessage, showRenameNotice, showRewriteRefusal } from "./renameRefusal";
+import { askAliasDialog } from "./renameAliasDialog";
+import { applyHelperEdits, mergeContested, moveDayNotes, type AppliedEdits, type HelperEdit } from "./renameHelpers";
 import { refreshRootRecovery } from "./rootRecoveryState";
 import { backend, type CustomCssChange, type GraphConfigChange } from "./backend";
 import { captureBinding, bindingCurrent } from "./binding";
-import { bindingOwner, graphOwner, readOwned, writeOwned, type Owner } from "./owned";
-import { setGraphMeta, bumpGraphEpoch, bumpDataRev, graphMeta, graphEpoch } from "./graphSession";
-import { applyTaskWorkflow, setRightSidebar, seedFavorites, favorites, pruneSidebarBlocks, refreshJournalConflicts, refreshSyncConflicts, clearRecent, graphTransitioning, setGraphTransitioning, renamePageInNavigation, resetLeftSidebarSections, closePageProps, setAudioPlayer } from "./ui";
-import { createSignal } from "solid-js";
+import { bindingOwner, graphOwner, readOwned, writeOwned, type Owned, type Owner } from "./owned";
+import { setGraphMeta, bumpGraphEpoch, bumpPageInventoryRev, graphMeta, graphEpoch } from "./graphSession";
+import { applyTaskWorkflow, setRightSidebar, seedFavorites, favorites, pruneSidebarBlocks, refreshJournalConflicts, refreshSyncConflicts, clearRecent, graphTransitioning, setGraphTransitioning, followPagesInNavigation, resetLeftSidebarSections, closePageProps, setAudioPlayer } from "./ui";
 import { dismissToast, pushToast } from "./toasts";
 import { restartTine } from "./update";
-import { bindHost, resetStore, flushAll, createPage, journalTemplatePage, demoJournalPage, installRenameRefreshHandler, renamePageOnDisk, favoritesArrangementPage, favoritesArrangementBlocks, reloadHlsIfLoaded, tryFreezeGraphRewrite } from "./document";
+import { bindHost, resetStore, flushAllUnsettled, createPage, journalTemplatePage, demoJournalPage, installRenameRefreshHandler, renamePageOnDisk, favoritesArrangementPage, favoritesArrangementBlocks, tryFreezeGraphRewrite } from "./document";
 import { installFavoritesPageDoor } from "./favorites";
 import { clearAssetBlobCache } from "./assetCache";
-import { resetTabsToJournals, openPage, restoreSession, flushSession, type PageTarget } from "./router";
-import { resetPaneLayoutToSingle, removePageTargetAcrossPanes, rewritePageTargetAcrossPanes } from "./panes";
-import { journalTitle, localDayKey, setJournalTitleFormat, appNow } from "./journal";
+import { resetTabsToJournals, openPage, restoreSession, flushSession, type PageFollower, type PageTarget } from "./router";
+import { resetPaneLayoutToSingle, removePageTargetAcrossPanes, rewritePagesAcrossPanes } from "./panes";
+import { journalTitle, localDayKey, setJournalFormats, appNow } from "./journal";
+import { setFileNameFormat } from "./render/pageRefs";
 import { applyTemplateVars, prepareTemplateVars } from "./editor/templateVars";
 import { resetPageIndex } from "./pageIndex";
+import { setChangeSummaryBaseline } from "./changeSummary";
 import { applyCustomCss, customCssVersion } from "./customCss";
 import { flushCssEditor, loadGlobalCss, checkCssEditorDisk, retireGraphCssEditor } from "./cssEditor";
 import { isMobile, platformKind } from "./platform";
-import type { BlockDto, GraphMeta } from "./types";
-import type { DraftStatus } from "./document";
+import type { BlockDto, GraphMeta, PageKind, RenameOffer, RenameRefusal, TagUnion } from "./types";
+import type { DraftStatus, Unsettled } from "./document";
 import { maybeShowGuideAnnouncement } from "./guide";
 import { endEdit } from "./editorController";
 import { journalHasContent } from "./journalContent";
@@ -36,10 +40,10 @@ import { reportUiFailure } from "./uiFailure";
 import { reportGraphOpenFailure } from "./graphOpenFailure";
 import { activeElement, isHTMLElementNode } from "./windowRealm";
 import { askGraphName } from "./graphNamePrompt";
-import { msg, t } from "./i18n";
+import { msg, t, type Msg } from "./i18n";
 import { APP_IOS_DISPLAY_NAME } from "./appIdentity";
 import { primeQuickShareGate } from "./quickShareGate";
-export const [graphConfigProblem, setGraphConfigProblem] = createSignal<unknown>(null);
+import { setGraphConfigProblem } from "./graphConfig";
 
 const GRAPH_KEY = "tine.graphPath";
 
@@ -50,14 +54,15 @@ const GRAPH_KEY = "tine.graphPath";
  * observers use the new format and in-flight results dated under the old one
  * are dropped (master: same ordering rule as graph bind). Cost: O(favorites),
  * plus one arrangement page read only when membership changes. No write or
- * observable error here. */
+ * data refresh: readers of settings read
+ * `graphMeta` reactively, and the store's publication of the same change
+ * carries the change summary (full when a build-relevant setting moved). */
 export function applyGraphConfigChange(change: GraphConfigChange): void {
   const previous = graphMeta();
   if (!previous || previous.root !== change.meta.root
       || captureBinding().backendGeneration !== change.binding_generation) return;
-  const meta = change.meta;
-  applyConfigDerivedState(meta, previous);
-  bumpDataRev();
+  applyConfigDerivedState(change.meta, previous);
+  setGraphConfigProblem(change.config_problem ?? null);
 }
 
 /** `logseq/custom.css` changed on disk (an editor, Syncthing, another window):
@@ -77,7 +82,8 @@ export function applyCustomCssChange(change: CustomCssChange): void {
 /** Publish one config snapshot and its derived state (I-12). The journal
  *  title format lands before meta or epoch can wake journal observers; the
  *  epoch invalidates older reads before favorites start their arrangement
- *  read. Task workflow, title format, meta publication and favorites have
+ *  read. Task workflow, title format, file-name format (Org file links,
+ *  render/pageRefs.ts), meta publication and favorites have
  *  this one producer. Graph open passes `previous = null` (apply everything); a live
  *  config change passes the meta it replaces, so only what moved is applied,
  *  and favorites the user is already shown are not re-seeded (Tine's own
@@ -87,11 +93,13 @@ export function applyCustomCssChange(change: CustomCssChange): void {
 export function applyConfigDerivedState(meta: GraphMeta, previous: GraphMeta | null): void {
   if (!previous || previous.preferred_workflow !== meta.preferred_workflow)
     applyTaskWorkflow(meta);
-  if (!previous || previous.journal_page_title_format !== meta.journal_page_title_format)
-    setJournalTitleFormat(meta.journal_page_title_format);
+  const journalFormatsMoved = !previous || previous.journal_page_title_format !== meta.journal_page_title_format
+    || previous.journal_file_name_format !== meta.journal_file_name_format;
+  if (journalFormatsMoved) setJournalFormats(meta.journal_page_title_format, meta.journal_file_name_format);
+  const fileNameFormatMoved = !previous || previous.file_name_format !== meta.file_name_format;
+  if (fileNameFormatMoved) setFileNameFormat(meta.file_name_format);
   setGraphMeta(meta);
-  if (!previous || previous.journal_page_title_format !== meta.journal_page_title_format
-      || previous.preferred_format !== meta.preferred_format) bumpGraphEpoch();
+  if (!previous || journalFormatsMoved || fileNameFormatMoved || previous.preferred_format !== meta.preferred_format) bumpGraphEpoch();
   const incoming = meta.favorites ?? [];
   const alreadyShown = previous !== null && previous.favorites_page === meta.favorites_page
     && sameNames(favorites().map((item) => item.name), incoming);
@@ -181,11 +189,16 @@ export async function loadGraphPath(
   // discard that edit — gated on whether a graph is actually loaded now, NOT on
   // the persisted path (which is empty on a TINE_GRAPH/CLI launch).
   const hadGraph = !!graphMeta();
-  const flushed = await flushAll();
+  // Leaving for another graph (tine#1041): a page no window has worked on, kept by its
+  // exact draft, does not hold the switch. A refresh of the same graph keeps
+  // the full publication barrier. The target is compared as the string given;
+  // the late barrier below compares it again after the iOS rebase.
+  const from = graphMeta()?.root;
+  const unflushed = await flushAllUnsettled(!!from && requestedPath !== from);
   const cssFlushed = await flushCssEditor();
   if (!bindingCurrent(startingBinding)) return { kind: "aborted" };
-  if (hadGraph && (!flushed || !cssFlushed)) {
-    pushToast(msg("graph-some-pages-couldn-t-be-saved-resolve"), "error");
+  if (hadGraph && (unflushed || !cssFlushed)) {
+    switchRefused(unflushed);
     return { kind: "aborted" };
   }
   if (hadGraph) {
@@ -264,9 +277,10 @@ export async function loadGraphPath(
   // An edit can land during the awaits since the first flush (session save,
   // access prompt, PDF drain); resetStore would discard it with the old
   // working set. Flush once more as the last await before the binding moves.
-  if (hadGraph && !(await flushAll())) {
+  const lateUnflushed = hadGraph ? await flushAllUnsettled(switching) : null;
+  if (lateUnflushed) {
     if (rebindsPdfOwner && prev) activatePdfOwnership(prev);
-    pushToast(msg("graph-some-pages-couldn-t-be-saved-resolve"), "error");
+    switchRefused(lateUnflushed);
     return { kind: "aborted" };
   }
   if (hadGraph && !(await flushCssEditor())) {
@@ -338,10 +352,11 @@ export async function loadGraphPath(
   // The shared config door publishes the title format before meta/epoch,
   // then starts derived reads in that epoch (including force refresh).
   applyConfigDerivedState(meta, null);
+  // In the epoch just set, before any reader of this binding fetches.
+  setChangeSummaryBaseline(result.published_rev);
   void refreshRootRecovery();
-  const configProblem = "config_problem" in result ? result.config_problem : null;
+  const configProblem = ("config_problem" in result ? result.config_problem : null) ?? null;
   setGraphConfigProblem(configProblem);
-  if (configProblem) reportUiFailure("config-read", configProblem);
   void refreshJournalConflicts(); // duplicate days surface through the conflict queue, not a toast
   void refreshSyncConflicts(); // conflict copies + VCS markers feed the sidebar badge
   if (path) {
@@ -359,7 +374,7 @@ export async function loadGraphPath(
   void loadGlobalCss();
   void primeQuickShareGate();
   if (!switching) void pruneSidebarBlocks();
-  maybeShowGuideAnnouncement();
+  if (!isPublishedExport()) maybeShowGuideAnnouncement();
   // On a genuine graph SWITCH, close ALL the old graph's tabs (their histories
   // point at pages that don't exist in the new graph) and land on a single fresh
   // Journals tab. On the initial startup load of the same graph, `restoreSession()`
@@ -386,6 +401,19 @@ export async function loadGraphPath(
     unfreeze?.();
     if (ownsTransition) setGraphTransitioning(false);
   }
+}
+
+/** A switch refused by its barrier (tine#1041). Pages the host would not
+ * publish are named by the files the host gave, as given: the first three and
+ * then a count. The notice has no action. Every other reason (no answer, still
+ * busy, unbound, the CSS editor) keeps the fixed text. */
+function switchRefused(reason: Unsettled | null): void {
+  if (reason?.kind !== "stuck") {
+    pushToast(msg("graph-some-pages-couldn-t-be-saved-resolve"), "error");
+    return;
+  }
+  const shown = reason.files.slice(0, 3);
+  pushToast(msg("graph-switch-refused-pages", { pages: shown.join(", "), more: reason.files.length - shown.length }), "error");
 }
 
 /** Crash-draft storage the new host could not use (STEP3 §4): saves keep
@@ -447,79 +475,197 @@ async function reportLegacyDrafts(): Promise<void> {
 /** Refresh frontend state after a successful page rename. The backend rename
  *  rewrites `[[refs]]` across many files through the self-write guard. The
  *  document intent refreshes the loaded pages it touched (GH #535). Refresh the
- *  app's navigation and graph-derived views, then navigate to the new name. */
-export function refreshAfterRename(from: string, to: string, exactTarget?: PageTarget, preserveRoutes = false): void {
-  if (exactTarget) {
-    if (preserveRoutes) {
-      // A CLI rename has no initiating control to reopen the destination.
-      // Keep every pane on the renamed page, including name-only routes.
-      const destination = { name: to, pageKind: exactTarget.pageKind };
-      rewritePageTargetAcrossPanes(exactTarget, destination);
-      rewritePageTargetAcrossPanes({ name: from, pageKind: exactTarget.pageKind }, destination);
-    } else removePageTargetAcrossPanes(exactTarget);
-    renamePageInNavigation(exactTarget, { name: to, pageKind: exactTarget.pageKind });
-  } else {
-    renamePageInNavigation(from, to);
-  }
-  // The epoch bump refreshes the page index (`pageIndex.ts`).
+ *  app's navigation and graph-derived views. `follow` is the rename's one map
+ *  (`followRename`: the renamed page, file-backed descendants and rewritten
+ *  reference-only members): every pane (main, split,
+ *  sidebar) history, closed tabs included, Recent and sidebar entry showing a
+ *  moved page follows it, once, whoever started the rename (OG
+ *  `rename-page-aux` re-keys Recent for each moved child; its sidebar holds the
+ *  page entity, which survives the move). `reopened`: the page the initiating
+ *  dialog reopens under its new name itself, so its routes leave the panes. */
+export function refreshAfterRename(follow: PageFollower, reopened?: PageTarget): void {
+  if (reopened) removePageTargetAcrossPanes(reopened);
+  rewritePagesAcrossPanes(follow);
+  followPagesInNavigation(follow);
+  // Refetch the page index (`pageIndex.ts`). Every other reader follows the
+  // rename's precise publication summary (its old and new names, the moved
+  // page's blocks, the rewritten referrers), so no display-epoch bump: that
+  // would rerun every mounted query and reference panel (D-20261102-PERF row 3).
   resetPageIndex();
-  bumpGraphEpoch();
+  bumpPageInventoryRev();
 }
 
 installRenameRefreshHandler(refreshAfterRename);
-installFavoritesPageDoor({ createPage, favoritesArrangementPage, favoritesArrangementBlocks, reloadHlsIfLoaded });
+installFavoritesPageDoor({ createPage, favoritesArrangementPage, favoritesArrangementBlocks });
 
-export type RenameOutcome = Exclude<Awaited<ReturnType<typeof renamePageOnDisk>>, "stale"> | "cancelled";
+export type RenameOutcome = Exclude<Awaited<ReturnType<typeof renamePageOnDisk>>, "stale"> | "cancelled" | { refused: RenameRefusal }
+  | { moved: string; kind: PageKind };
 
-/** Rename a page; when `to` reaches one other page (its file, or the owner of
- *  that alias), ask to merge into it as OG Logseq does (GH #327,
- *  `merge-pages!`): the backend appends the source's blocks, unites aliases,
- *  rewrites references and trashes the source in one transaction; a `from`
- *  with no file only has its references repointed. `cancelled`: the user
- *  declined or the graph changed before anything was written. The other
- *  outcomes are `renamePageOnDisk`'s; `renameOutcomeMessage` words them.
- *  `onRefreshed` receives the graph owner captured after the rename's refresh.
- *  The merge target is not re-resolved after the confirm: the backend re-checks
- *  it. A `to` reaching several pages is not offered as a merge; the backend
- *  refuses that rename. Backend errors reject. Cost: one or two name resolutions, a confirm dialog
- *  when merging, plus the rename. */
+/** Rename a page, asking first what the backend's rename planner says the
+ *  rename needs (`rename_offer`; the window never re-derives it, M-Q6):
+ *  - `to` is one other page's (its file, or a journal day under any date
+ *    spelling, M-Q7): confirm a merge into it as OG Logseq does (GH #327,
+ *    `merge-pages!`): the backend appends the source's blocks, unites aliases,
+ *    rewrites references and trashes the source in one transaction; a `from`
+ *    with no file only has its references repointed. When both pages have a
+ *    `tags::` line, the confirm names the united tags, and the merge's helper
+ *    first writes them (D-20261116-TAGH, `renameHelpers.ts`).
+ *  - `to` is only other pages' alias (r6 O3): the alias dialog shows the
+ *    component and the requests the model allows, each with its effect
+ *    (D-20261115-HELP); each merge choice (one per component page the model
+ *    allows) is that merge's confirm, its "use the name for this page"
+ *    removes the alias from the declaring pages first.
+ *  - `from` is a day (O0/O2): the day-move dialog offers to move its notes to
+ *    `to` instead (`moveDayNotes`, D-20261111-CMDF): `{ moved }` names the
+ *    page that received them; when the receiving file changed while the
+ *    dialog was open, this same rename is asked again.
+ *  - several files claim a touched name: the contested dialog offers the file
+ *    merge into the file the user keeps (`mergeContested`, D-20261019-M2(6)),
+ *    then this same rename is asked again.
+ *  - refused otherwise (O0 to O4): `{ refused }`, worded by
+ *    `renameOutcomeMessage`; nothing is written.
+ *  A helper's edits are ordinary page edits through the guarded save; when the
+ *  request after them does not happen (refused, busy, an unsaved page, an
+ *  error), each helper property that still holds the helper's value gets its
+ *  old value back and is saved again (other typing stays), so no half-done
+ *  helper is left (an `uncertain` rename keeps them: it may have committed; a
+ *  graph switch leaves the old graph's files as the saves left them). `cancelled`: the user declined, the graph changed, or a typed
+ *  refusal was already shown with its recovery action. The other outcomes are
+ *  `renamePageOnDisk`'s. `onRefreshed` receives the graph owner captured after
+ *  the rename's refresh. The answer is not re-asked after the dialog: the
+ *  helper checks each page still reads what the backend read, and the rename
+ *  re-plans and refuses if the graph changed. Other backend errors reject.
+ *  `onRecovered` finishes the initiating surface after a later recovery click
+ *  succeeds. Cost: one rename plan for the question (plus the dialog's plans),
+ *  a dialog when merging, the helper's edits, plus the rename; a recovery
+ *  click adds one ordinary exact-file save before repeating that same request
+ *  (helper edits included). */
 export async function renameOrMergePage(
   from: string, to: string, target?: PageTarget, onRefreshed?: (owner: Owner) => void,
+  onRecovered?: (outcome: "renamed" | "merged") => void,
 ): Promise<RenameOutcome> {
   const owner = bindingOwner();
-  const found = await readOwned(owner, backend().resolvePage(to, "page"));
-  if (found.kind === "stale") return "cancelled";
-  const reached = found.value.kind === "existing" ? (found.value.others.length ? [] : [found.value.id])
-    : found.value.kind === "alias" ? found.value.owners : [];
+  let asked: Owned<RenameOffer>;
+  try {
+    asked = await readOwned(owner, backend().renameOffer(from, to, target?.path));
+  } catch (error) {
+    if (!owner() || showRewriteRefusal(error)) return "cancelled";
+    throw error;
+  }
+  if (asked.kind === "stale") return "cancelled";
+  const offer = asked.value;
   let into: string | undefined;
-  if (reached.length === 1) {
-    const source = target?.path ?? await readOwned(owner, backend().resolvePage(from, target?.pageKind ?? "page"))
-      .then((own) => own.kind !== "stale" && own.value.kind === "existing" ? own.value.id : undefined);
-    if (source !== reached[0]) into = reached[0];
+  let name = to;
+  let edits: HelperEdit[] = [];
+  const tagEdits = (tags: TagUnion | null | undefined, survivor: string, journal: boolean): HelperEdit[] => tags ? [
+    { page: survivor, journal, key: "tags", before: tags.survivor, after: tags.united },
+    { page: from, journal: target?.pageKind === "journal", key: "tags", before: tags.source, after: null },
+  ] : [];
+  switch (offer.kind) {
+    case "refused": return { refused: offer.reason };
+    case "dayMove": {
+      const moved = await moveDayNotes(from, offer);
+      // The destination changed while the dialog was open: ask with the new facts.
+      return moved === "again" ? renameOrMergePage(from, to, target, onRefreshed, onRecovered) : moved ?? "cancelled";
+    }
+    case "contested": {
+      const merged = await mergeContested(from, to, offer);
+      if (!merged || "refused" in merged || !owner()) return "cancelled";
+      const kept = merged.kept;
+      // The renamed file may be one merged into the kept one.
+      const next = target?.path && target.path !== kept && offer.files.includes(target.path) ? { ...target, path: kept } : target;
+      return renameOrMergePage(from, to, next, onRefreshed, onRecovered);
+    }
+    case "merge": {
+      const question = t("graph-page-already-exists-merge-into", { to: offer.name, from: from });
+      const text = offer.tags ? `${question}\n\n${t("graph-merge-unites-tags", { tags: offer.tags.united })}` : question;
+      const confirmed = await readOwned(owner, backend().confirm(text, { okLabel: t("confirm-merge-pages"), cancelLabel: t("confirm-cancel") }));
+      if (confirmed.kind === "stale" || !confirmed.value) return "cancelled";
+      into = offer.into;
+      edits = tagEdits(offer.tags, offer.name, offer.journal);
+      break;
+    }
+    case "alias": {
+      const answer = await askAliasDialog(from, to, offer);
+      if (!owner() || !answer) return "cancelled";
+      const merge = answer === "own" ? undefined : offer.merges.find((choice) => choice.into === answer.merge);
+      if (merge) {
+        into = merge.into;
+        name = merge.name;
+        edits = tagEdits(merge.tags, merge.name, merge.journal);
+      } else if (answer === "own" && offer.own) {
+        edits = offer.own.edits.map(({ page, journal, key, before, after }) => ({ page, journal, key, before, after }));
+      }
+      break;
+    }
+    case "rename": break;
   }
-  if (into) {
-    const confirmed = await readOwned(owner, backend().confirm(t("graph-page-already-exists-merge-into", { to: to, from: from }), { okLabel: t("confirm-merge-pages"), cancelLabel: t("confirm-cancel") }));
-    if (confirmed.kind === "stale" || !confirmed.value) return "cancelled";
+  // One request with its helper edits; a recovery click repeats both.
+  const perform = async (saveFirst?: string): Promise<Awaited<ReturnType<typeof renamePageOnDisk>> | "cancelled"> => {
+    let applied: AppliedEdits | null = null;
+    if (edits.length) {
+      const made = await applyHelperEdits(edits);
+      if ("refused" in made) {
+        if (owner() && made.refused === "unrestored") pushToast(msg("rename-helper-not-restored", { pages: edits.map((edit) => edit.page).join(", ") }), "error");
+        else if (owner()) pushToast(msg(made.refused === "changed" ? "rename-helper-page-changed" : "rename-helper-unsaved", { page: made.page }), "error");
+        return "cancelled";
+      }
+      applied = made;
+    }
+    const putBack = async () => {
+      if (applied && !(await applied.undo()) && owner()) pushToast(msg("rename-helper-not-restored", { pages: edits.map((edit) => edit.page).join(", ") }), "error");
+    };
+    try {
+      // The graph may have changed during the saves: no rename in another graph.
+      if (!owner()) return "cancelled";
+      const done = await renamePageOnDisk(from, name, target, into, onRefreshed, saveFirst);
+      if (done !== "renamed" && done !== "merged" && done !== "uncertain") await putBack();
+      return done;
+    } catch (error) {
+      await putBack();
+      throw error;
+    } finally {
+      applied?.release(); // the helper's pages stay loaded through the request and its put-back
+    }
+  };
+  const retry = async (file: string) => {
+    if (!owner()) return;
+    try {
+      const done = await perform(file);
+      if (done === "stale" || done === "cancelled") return;
+      const message = renameOutcomeMessage(done, from, name);
+      if (message) showRenameNotice(message, done === "unchanged" ? "info" : "error");
+      else if (done === "renamed" || done === "merged") onRecovered?.(done);
+    } catch (error) { if (owner()) throw error; }
+  };
+  try {
+    const done = await perform();
+    return done === "stale" ? "cancelled" : done;
+  } catch (error) {
+    if (owner() && showRewriteRefusal(error, retry)) return "cancelled";
+    throw error;
   }
-  const done = await renamePageOnDisk(from, to, target, into, onRefreshed);
-  return done === "stale" ? "cancelled" : done;
 }
 
 /** The user-facing message for a rename that did not rename, or null (for
  *  `renamed`, `merged` and `cancelled`). `unchanged` is worded by its cause: a
  *  spelling already in use, or a name no file and no reference uses. */
-export function renameOutcomeMessage(outcome: RenameOutcome, from: string, to: string): string | null {
+export function renameOutcomeMessage(outcome: RenameOutcome, from: string, to: string): Msg | null {
+  if (typeof outcome === "object" && "refused" in outcome) {
+    return renameRefusalMessage(outcome.refused);
+  }
+  if (typeof outcome === "object" && "moved" in outcome) return null;
   if (typeof outcome === "object") {
     return outcome.mentions
-      ? `Couldn't rename: “${outcome.unsaved}” has changes Tine could not save, and they mention “${from}”, so the rename could not update them. Save or discard those changes, then rename again. Your pending edits are still here.`
-      : `Couldn't rename: “${outcome.unsaved}” has changes Tine could not save. Save or discard them, then rename again. Your pending edits are still here.`;
+      ? msg("rename-refused-unsaved-mention", { page: outcome.unsaved, from })
+      : msg("rename-refused-unsaved", { page: outcome.unsaved });
   }
   switch (outcome) {
     case "unchanged": return from.trim() === to.trim()
-      ? `Nothing renamed: “${to}” already has that spelling.`
-      : `Nothing renamed: no page file or reference uses “${from}” yet.`;
-    case "busy": return "Another rename is still rewriting the graph. Try again when it finishes.";
-    case "uncertain": return `The graph changed while renaming “${from}”. Check whether “${to}” exists before trying again.`;
+      ? msg("rename-unchanged-spelling", { to })
+      : msg("rename-unchanged-unused", { from });
+    case "busy": return msg("rename-refused-busy");
+    case "uncertain": return msg("rename-uncertain", { from, to });
     default: return null;
   }
 }

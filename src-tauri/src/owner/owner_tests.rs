@@ -1,6 +1,4 @@
 //! The owner endpoint end to end, in process: a real Store and page host,
-//! a real socket, the client's handshake and calls (CLI PROTOCOL §2–5),
-//! and the app lease through retirement and adoption (§3.1–3.2).
 // Shared protocol and lifecycle tests run on all three desktop transports.
 
 use std::path::{Path, PathBuf};
@@ -31,11 +29,32 @@ mod lifecycle;
 #[path = "owner_tests/proof.rs"]
 mod proof;
 
+#[path = "owner_tests/comment_message_tests.rs"]
+mod comment_messages;
+mod page_prop_tests;
 #[path = "owner_tests/page_tests.rs"]
 mod page_tests;
 
+#[path = "owner_tests/rename_date_tests.rs"]
+mod rename_dates;
+
+#[path = "owner_tests/cm_rename_cli_tests.rs"]
+mod cm_rename_cli;
+
+#[path = "owner_tests/cm_favorites_tests.rs"]
+mod cm_favorites;
+
 #[path = "owner_tests/parallel_write_tests.rs"]
 mod parallel_writes;
+
+#[path = "owner_tests/spelling_tests.rs"]
+mod spelling;
+
+#[path = "owner_tests/write_cost_tests.rs"]
+mod write_cost;
+
+#[path = "owner_tests/query_export_tests.rs"]
+mod query_export;
 
 #[cfg(desktop)]
 #[path = "owner_tests/git_run_tests.rs"]
@@ -59,6 +78,25 @@ struct Graph {
 
 impl Graph {
     fn new() -> Self {
+        Self::watching(Default::default())
+    }
+
+    /// Host-read fixtures refresh explicitly, then change the file behind the
+    /// index. Join the watcher so neither startup reconciliation nor a poll
+    /// can invalidate that stale-index premise between show and edit.
+    fn lagging() -> Self {
+        let graph = Self::watching(tine_store::WatchMode::Poll);
+        graph.store.stop_watcher_for_tests();
+        graph
+    }
+
+    fn watching(watch: tine_store::WatchMode) -> Self {
+        Self::seeded(watch, &[])
+    }
+
+    /// The standard graph plus `extra` files (graph-relative path, text),
+    /// written before the store opens so its first walk sees them.
+    fn seeded(watch: tine_store::WatchMode, extra: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let graph = dir.path().join("graph");
         std::fs::create_dir_all(graph.join("pages")).unwrap();
@@ -80,11 +118,20 @@ impl Graph {
         .unwrap();
         std::fs::write(graph.join("pages/ns___child.md"), "- in a namespace\n").unwrap();
         std::fs::write(graph.join("pages/dup.md"), "- same\n- same\n").unwrap();
+        for (relative, text) in extra {
+            let path = graph.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
         let app_data = dir.path().join("app");
         let owners = dir.path().join("owners");
         std::fs::create_dir_all(&app_data).unwrap();
         std::fs::create_dir_all(&owners).unwrap();
-        let store = Arc::new(Store::open(&graph, Default::default()).unwrap().0);
+        let opts = tine_store::OpenOptions {
+            watch,
+            ..Default::default()
+        };
+        let store = Arc::new(Store::open(&graph, opts).unwrap().0);
         store.whole_graph().unwrap();
         let root = Store::canonical_root(&graph).unwrap();
         Self {
@@ -186,6 +233,8 @@ fn the_read_verbs_answer_over_the_socket() {
 
     let refs = conn.call("refs", json!({ "target": "a" })).unwrap();
     assert_eq!(refs["groups"][0]["page"], "b");
+    assert!(refs["groups"][0].get("path").is_none());
+    assert!(refs["groups"][0].get("format").is_none());
     let block_refs = conn
         .call("refs", json!({ "target": UUID, "block": true }))
         .unwrap();
@@ -205,7 +254,11 @@ fn the_read_verbs_answer_over_the_socket() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|group| &group["page"])
+        .map(|group| {
+            assert!(group.get("path").is_none());
+            assert!(group.get("format").is_none());
+            &group["page"]
+        })
         .collect();
     assert!(matched.contains(&&json!("b")), "{matched:?}");
 
@@ -320,6 +373,27 @@ fn an_oversized_or_malformed_line_is_answered_and_closed() {
     big.push(b'\n');
     assert!(raw(&graph.paths().socket, &big).contains("frame-too-large"));
     assert!(raw(&graph.paths().socket, b"[1,2]\n").contains("malformed"));
+}
+
+#[test]
+fn non_text_requests_keep_the_one_mebibyte_limit() {
+    let graph = Graph::new();
+    let (_endpoint, _gate) = endpoint(&graph, Arc::new(graph.slot()));
+    for verb in ["owner.status", "pages", "page.show", "run.begin"] {
+        let mut conn = graph.connect();
+        let args = json!({"name":"a", "unused": "x".repeat(super::wire::REQUEST_CAP)});
+        match conn.call(verb, args) {
+            Err(Failure::Owner(body)) => {
+                assert_eq!(body.code, "frame-too-large", "{verb}");
+                assert_eq!(body.detail.unwrap()["admitted"], false);
+            }
+            other => panic!("{verb}: oversized non-text request reached dispatch: {other:?}"),
+        }
+        assert!(
+            conn.call("owner.status", Value::Null).is_err(),
+            "oversized frames close the connection"
+        );
+    }
 }
 
 /// Write `bytes`, half-close, and read whatever comes back.
@@ -624,15 +698,22 @@ fn the_endpoint_has_no_webview_or_plugin_door() {
         ("add", include_str!("add.rs")),
         ("arena", include_str!("arena.rs")),
         ("client", include_str!("client.rs")),
+        ("command_name", include_str!("command_name.rs")),
         ("endpoint", include_str!("endpoint.rs")),
         ("git_autocommit", include_str!("git_autocommit.rs")),
         (
             "git_autocommit_tests",
             include_str!("git_autocommit_tests.rs"),
         ),
+        ("git_commit_cadence", include_str!("git_commit_cadence.rs")),
         ("git_identity", include_str!("git_identity.rs")),
         ("git_ignore_setup", include_str!("git_ignore_setup.rs")),
         ("git_lifecycle", include_str!("git_lifecycle.rs")),
+        ("git_pack_index", include_str!("git_pack_index.rs")),
+        (
+            "git_repack_hook_tests",
+            include_str!("git_repack_hook_tests.rs"),
+        ),
         ("git_mobile_tests", include_str!("git_mobile_tests.rs")),
         (
             "git_separate_dir_tests",
@@ -663,7 +744,10 @@ fn the_endpoint_has_no_webview_or_plugin_door() {
         ("lock", include_str!("lock.rs")),
         ("mod", include_str!("mod.rs")),
         ("namespace", include_str!("namespace.rs")),
+        ("op_counts", include_str!("op_counts.rs")),
         ("pages", include_str!("pages.rs")),
+        ("properties", include_str!("properties.rs")),
+        ("query_export", include_str!("query_export.rs")),
         ("seen", include_str!("seen.rs")),
         ("seen_tests", include_str!("seen_tests.rs")),
         ("serve", include_str!("serve.rs")),
@@ -689,7 +773,7 @@ fn the_endpoint_has_no_webview_or_plugin_door() {
             name.ends_with(".rs") && name != "owner_tests.rs"
         })
         .count();
-    assert_eq!(files, 32, "scan every owner/*.rs file");
+    assert_eq!(files, 39, "scan every owner/*.rs file");
     let lib = include_str!("../lib.rs");
     let start = lib.find("generate_handler![").expect("the invoke handler");
     let handlers = &lib[start..start + lib[start..].find("])").unwrap()];
@@ -1802,6 +1886,72 @@ fn add_to_org_uses_page_grammar_and_property_drawers() {
 }
 
 #[test]
+fn gh930_no_author_add_writes_plain_blocks() {
+    let graph = Graph::new();
+    let slot = graph.slot();
+    for (name, no_author) in [("plain", true), ("attributed", false)] {
+        verb(
+            &slot,
+            "block.add",
+            json!({"page":name, "content":"- root\n  - child", "no_author":no_author}),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(graph.root.join(format!("pages/{name}.md"))).unwrap();
+        assert_eq!(text.contains("tine.author::"), !no_author, "{text}");
+    }
+}
+
+#[test]
+fn gh930_no_author_preserves_supplied_and_existing_properties() {
+    for (path, content, edited, org) in [
+        (
+            "pages/plain.md",
+            "- supplied\n  tine.author:: Ada\n  - child",
+            "edited\ntine.author:: Grace",
+            false,
+        ),
+        (
+            "pages/plain.org",
+            "* supplied\n:PROPERTIES:\n:tine.author: Ada\n:END:\n** child",
+            "edited\n:PROPERTIES:\n:tine.author: Grace\n:END:",
+            true,
+        ),
+    ] {
+        let graph = Graph::seeded(Default::default(), &[(path, "")]);
+        let slot = graph.slot();
+        let added = verb(
+            &slot,
+            "block.add",
+            json!({"page":"plain", "content":content, "no_author":true}),
+        )
+        .unwrap();
+        let handle = added["blocks"][0].as_str().unwrap();
+        let raw = || {
+            graph.store.page(&PageId::from(path)).unwrap().doc.blocks[0]
+                .raw
+                .clone()
+        };
+        assert_eq!(gh840_values(&raw(), org, "tine.author"), ["Ada"]);
+        verb(
+            &slot,
+            "block.edit",
+            json!({"handle":handle, "text":edited, "no_author":true}),
+        )
+        .unwrap();
+        assert_eq!(gh840_values(&raw(), org, "tine.author"), ["Grace"]);
+        let read = verb(&slot, "page.show", json!({"name":"plain"})).unwrap();
+        let handle = format!("plain/{}", block_handle(&read, 0));
+        verb(
+            &slot,
+            "block.edit",
+            json!({"handle":handle, "text":"edited again", "no_author":true}),
+        )
+        .unwrap();
+        assert_eq!(gh840_values(&raw(), org, "tine.author"), ["Grace"]);
+    }
+}
+
+#[test]
 fn gh930_add_refuses_blank_authors_without_writing() {
     let graph = Graph::new();
     let slot = graph.slot();
@@ -1874,16 +2024,18 @@ fn add_resolves_author_environment_and_explicit_override() {
             ("", "agent"),
             (" \t\u{2003}", "agent"),
         ] {
-            assert!(std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "owner::owner_tests::add_resolves_author_environment_and_explicit_override"
-                ])
-                .env("TINE_ADD_AUTHOR_TEST_CHILD", expected)
-                .env("TINE_AUTHOR", environment)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                std::process::Command::new(tine_store::test_binary::own_test_binary())
+                    .args([
+                        "--exact",
+                        "owner::owner_tests::add_resolves_author_environment_and_explicit_override"
+                    ])
+                    .env("TINE_ADD_AUTHOR_TEST_CHILD", expected)
+                    .env("TINE_AUTHOR", environment)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         return;
     }
@@ -1908,6 +2060,14 @@ fn add_resolves_author_environment_and_explicit_override() {
         "{text}"
     );
     assert!(text.contains("tine.author:: Ada"), "{text}");
+    verb(
+        &slot,
+        "block.add",
+        json!({"page": "personal", "content": "- personal\n  - child", "no_author": true}),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(graph.root.join("pages/personal.md")).unwrap();
+    assert!(!text.contains("tine.author::"), "{text}");
 }
 
 #[test]
@@ -2363,7 +2523,7 @@ fn block_show_prints_page_absolute_handles_a_write_accepts() {
 /// must name `U`, never the other block.
 #[test]
 fn block_show_fingerprints_the_text_the_host_holds() {
-    let graph = Graph::new();
+    let graph = Graph::lagging();
     let u = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
     let path = graph.root.join("pages/lag.md");
     std::fs::write(&path, format!("- old\n  id:: {u}\n")).unwrap();
@@ -2393,7 +2553,7 @@ fn block_show_fingerprints_the_text_the_host_holds() {
 /// `b.md`.
 #[test]
 fn block_show_names_the_page_it_read_not_its_new_title() {
-    let graph = Graph::new();
+    let graph = Graph::lagging();
     let u = "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e";
     let a = graph.root.join("pages/a.md");
     let b = graph.root.join("pages/b.md");

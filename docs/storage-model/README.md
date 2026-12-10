@@ -67,6 +67,24 @@ publication. The s3.5 files, invariants, bounds, mutants, full-state replay and
 Lean theorem retain their original hashes and scope; no s3.6 Lean proof is
 claimed.
 
+s3.6 also takes a pair source's **witness result** as an input to the paired
+phase rules (Use Disk's choice, launch's decided pairs, a source's newer-text
+or restoring publication). `witnessFault(p, on)` is an environment action: a
+faulted path's witness fails whatever its bytes, so its source anchors
+nothing. A strong witness of the admitted text makes those bytes durable
+(`stable`) before the phase is read; a weak one proves the bytes only. Two
+scenarios pin the traces: `ownFailedWitnessRetains` (a durable matching
+source, a failing witness and a divergent receiver stay retained at the
+choice and at every launch, then cancel once the fault clears) and
+`ownUnstableWitnessCancels` (a matching source not yet durable is made
+durable by the witness and cancels). Mutants `MTrustFailedWitness` (trust the
+bytes of a failed witness) and `MSkipWitnessDurability` (no durability
+transition) are caught by their scenarios, not by the invariants: the model's
+`stable` map is ground truth that the host itself cannot see.
+`native_conformance_tests.rs::s36_source_witness_traces_native_and_ledger`
+replays both traces on real files against the physical ledger. The Rust
+oracle `page_state` remains the s3.5 transcription and does not model it.
+
 `replay/replay36.py` exports 36 semantic endpoints from actual Quint ITF tests
 (nine scenarios in four profiles). It hash-links both the model and scenarios
 to `s36-policy.json`. The new native binding tests use its base-profile
@@ -99,8 +117,9 @@ flushes. Detailed ITF, comparison and mutant logs live in `artifacts/sb1-model/`
   portable OS mechanism closes this window.
 - R3: a weak filesystem that reverts a save it acknowledged, on a power cut.
 - An external write after Tine's published save (it wins).
-- Text Tine never acknowledged: unsent input lost by a window reload, and text the backend accepted but had
-  not yet saved or drafted when the whole app crashed. Also three narrow cases of text the user saw but Tine
+- Text Tine never acknowledged: unsent input lost by a window reload, a renderer crash or an OS kill of a
+  foreground window (the client sends within 1 s of typing, `client.ts` `SEND_MAX_WAIT_MS`; hiding a window
+  flushes first), and text the backend accepted but had not yet saved or drafted when the whole app crashed. Also three narrow cases of text the user saw but Tine
   never acknowledged as durable, reverted by a power cut (SPEC-s2 §5 lists them).
 - A duplicate left by an interrupted move: the moved text may end up in both places, never in neither.
 - A refused discard still drops the unsent input it was asked to drop.
@@ -135,6 +154,25 @@ answers Applied after staging and checking recovery, without `delete_checked`
 | s3.3 | 2026-10-11 | `storage-s33.qnt` (`353162e9`) | `scenarios-s33.inc` (`033fc5b7`), 177 | `opApply`: one general host operation that later features reuse. |
 | s3.4 | 2026-10-13 | `storage-s34.qnt` (`ddcc4332`) | `scenarios-s34.inc` (`b322d41b`), 191 | Name-slot admission: a new page cannot take a name another file already claims. |
 | s3.5 | 2026-10-14 | `storage-s35.qnt` (`7ebed877`) | `scenarios-s35.inc` (`9200a284`), 194 | A cancelling Discard of a rename's destination restores the source's text only when the source is still held (s3.4 also rewrote a retired, unheld source's buffer; no disk, draft or trash effect, all targets held). Three lines changed, one mutant (`MRH`) and three scenarios added. |
+
+The current s3.5, s3.6 and s3.7-gitpull Quint models include durable paired
+recovery. The models keep the source preimage and the certified receiver image
+in the operation vehicle. Launch reinstalls unresolved pairs, while a durable
+Use Disk decision suppresses the original deletion. An exact receiver gates
+source removal and settles it after the directory barrier. The settled pair
+leaves the vehicle at the private rewrite barrier. A crash or a failed rewrite
+before that barrier leaves the original pair for launch to re-witness. With
+strong durability and no intervening outside write, replay sees the exact
+bytes, so the recovery itself creates no conflict. The existing owner lock is
+the sole draft namespace claim. An unowned host can save pages and refuses
+draft changes and paired removals.
+
+`quint/scenarios-paired-recovery.inc` checks recovery, settlement and owner
+claims directly in all three revisions. The page-host trace driver covers one
+move per operation and one local owner. The Lean
+`PairedRecovery` and `CompositionPairedRecovery` packages state the batch and
+composition properties. The historical s3.5 replay against `Storage35` uses
+the model and scenarios from revision `8f50fd330`.
 
 Every s3.x model behaves exactly like s2.1 on runs that use none of the page operations (checked by
 `cons.py` for each version, and proved in Lean for s3, s3.1, s3.3, s3.4 and s3.5). s3.3 adds to s3.2 and
@@ -184,6 +222,60 @@ reachable from the initial state through enabled actions. Its input texts are ne
 page deletion is fully modelled (the deletion path writes the absent value through the normal guarded save,
 and the proof covers it). What the abstract model takes as given is unchanged: the filesystem assumptions
 above, finding every referrer and computing its rewrite, and the one-designated-move shape of `opApply`.
+
+## Durable recovery for paired operations
+
+`PairedRecovery` starts at a durable admission of one Stage 6 batch with
+disjoint source and receiver slots. The admitted plan supplies the exact
+source preimages and the exact receiver images. Process stops and launches
+discard the driver's observations and permits. A power cut can select an old
+or new graph entry and trash image independently. The admitted draft and
+acknowledged choices survive these cuts.
+
+Receivers are witnessed before the remaining non-source effects. The source
+preflight requires settled dependencies, exact durable receiver bytes and the
+declared source base. The trash move changes one source path. Its post-check
+witnesses the exact receiver again after the source and trash barriers. An
+outside replacement can intervene between these steps. The source
+guard-to-syscall race can be enabled independently. Trash custody records the
+bytes actually moved.
+
+Use Disk on the receiver permanently disarms its paired removal. A reviewed
+receiver permits removal only if its selected result is the exact admitted
+image and the pair has never been disarmed. A resolved divergent referrer can
+release the dependency and contributes a Conflict outcome. If a disarmed
+source is known to have moved, a guarded create can restore its preimage at a
+free source path when the receiver diverges. An occupied source path leaves
+the original bytes in the recoverable draft. Evidence of the move can itself
+be uncertain after a cut. The retained draft also covers that case.
+
+`renameResolves_reachable` gives exact coverage for every undeleted pair
+whose operation record is retained. This includes terminal conflicts that
+still owe custody. `retirement_witness` requires each released pair to have a
+durably observed original source, a certified receiver, or an explicit
+deletion. That observation is the pair's settlement boundary for later
+outside writes. `cancellation_survives` and `orderHolds_reachable` cover
+relaunch and `stable_trash_survives` covers witnessed trash custody.
+
+One operation has at most one terminal disposition. Applied witnesses every
+planned effect. Cancelled requires every pair to have been abandoned by
+receiver Use Disk before a durable trash move or explicit source deletion,
+with the remaining rewrites witnessed and custody settled. A resolved
+divergence that meets neither rule is Conflict. Unresolved effects stay
+pending. The model observes one terminal retirement event and permits a
+terminal Conflict to retain recoverable custody. It uses a history value for
+a retired disposition and leaves post-retirement queries by operation ID
+outside the protocol.
+
+`PairedRecoveryProgress` constructs a finite successful replay queue when
+each live entry at a written slot is still the before-image or already the
+exact after-image, and there are no superseding choices. Fair service of that
+queue reaches Applied with the exact durable written footprint. Concurrent
+writers can replace a previously witnessed file before private retirement.
+The stronger simultaneous end-state equality uses the quiet replay premise.
+General progress from pending conflicts and native filesystem conformance are
+separate obligations. The guarantee assumes a durable private store and
+ordinary per-file durability. Weak providers retain best-effort behavior.
 
 ## The trust gaps
 
@@ -296,11 +388,11 @@ These four kinds of durability evidence have different boundaries:
 | OS process abort/reopen | Bytes already visible to the OS survive termination of the writing process, remain live/recoverable, and can be reopened/retried. | `tests/i02_crash_gaps.rs`, including `generated_restore_abort_every_cut_conserves_payloads_and_external_arrivals`, plus the existing transaction, rewritten-move, undo and feature abort journeys. On Unix the generated worker must terminate with SIGABRT; a panic does not count. The OS and its page cache keep running. |
 | Filesystem/platform power-survival assumptions | No native test here certifies device/controller cache behavior or actual power survival on every shipped filesystem. | [ASSUMPTIONS.md](ASSUMPTIONS.md), platform directory-sync/no-replace implementations and their directed tests state the premises. Neither a successful sync API nor process abort discharges those premises. |
 
-F3 adds a separate semantic oracle, rather than forcing retained transactions
+F3 adds a separate semantic oracle, rather than forcing store transactions
 or restore into the host model. `crates/tine-store/tests/conformance_f3.rs`
 generates Markdown/Org fixtures and constructs exact expected rename/merge
 bytes from typed pieces. It calls the actual graph-feature entry points:
-single-page host rename, retained namespace rename/rename-merge, and the
+single-page host rename, host namespace rename/rename-merge, and the
 distinct host `merge_pages` operation (which preserves inbound references). It
 covers explicit titles/aliases, ambiguous title twins, namespace descendants,
 journal referrers, a clean held referrer, block references, Unicode/space
@@ -403,7 +495,6 @@ cd docs/storage-model/quint
 npm ci                                                     # installs Quint 0.33.0 into ./node_modules
 QNT=storage-s35.qnt SCEN=scenarios-s35.inc python3 sweep.py # all scenarios x 4 profiles, every mutant (s3.5)
 python3 cons.py storage-s2x.qnt storage-s35.qnt scenarios-s2.inc --two-pages   # s3.5 vs s2.1 on old runs
-python3 cons.py storage-s34.qnt storage-s35.qnt scenarios-s34.inc --full       # s3.5 vs s3.4, every mutant/profile
 QNT=storage-s35.qnt SCEN=scenarios-s35.inc INV='guarantee and orderHolds and renameResolves' \
   python3 run.py base none 4000 60                         # random simulation (s3.2+: three invariants)
 ```

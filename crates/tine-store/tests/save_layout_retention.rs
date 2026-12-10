@@ -1,12 +1,11 @@
 //! G6 (og 13a): a save rewrites only the physical lines of blocks it changed.
-//! Every case goes through the real `Store::save` entry point and asserts the
+//! Every case goes through the page plan and the page host and asserts the
 //! exact bytes on disk.
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tine_core::model::{BlockDto, PageDto};
-use tine_store::{EditKind, PageId, SaveBase, SaveOutcome, Store};
+use tine_store::{Depth, EditKind, PageId, SaveBase, Store};
 
 /// Layout the DTO cannot express: every root under a base tab, a depth jump
 /// (a child three tabs deep), a whitespace-only continuation line, trailing
@@ -15,27 +14,31 @@ const SOURCE: &str = "title:: Fix\ntags:: a\n\n\t- one\n\t  cont  \n\t  \n\t\t\t
 
 struct Page {
     root: PathBuf,
-    store: Store,
+    writer: crate::test_host_writer::HostWriter,
+    store: std::sync::Arc<Store>,
     id: PageId,
 }
 
 impl Page {
     fn new(source: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "tine-layout-retention-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = crate::test_support::fresh_dir("tine-layout-retention-");
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         fs::write(root.join("pages/p.md"), source).unwrap();
-        let store = Store::open(&root, Default::default()).unwrap().0;
+        let store = std::sync::Arc::new(Store::open(&root, Default::default()).unwrap().0);
         Page {
+            writer: crate::test_host_writer::HostWriter::start(&store),
             root,
             store,
             id: PageId::from("pages/p.md"),
         }
+    }
+
+    /// Replace the file's bytes behind the store, as an external editor does,
+    /// and reload it.
+    fn reset(&self, source: &str) {
+        fs::write(self.root.join("pages/p.md"), source).unwrap();
+        self.store.refresh(Depth::Bytes).unwrap();
     }
 
     /// Apply `edit` to the loaded DTO, save it, and return the disk bytes.
@@ -44,12 +47,9 @@ impl Page {
         let mut doc = read.doc;
         edit(&mut doc);
         let outcome = self
-            .store
+            .writer
             .save(kind, &self.id, SaveBase::Existing(read.rev), &doc);
-        assert!(
-            matches!(outcome, SaveOutcome::Saved(_) | SaveOutcome::Unchanged(_)),
-            "{outcome:?}"
-        );
+        assert!(matches!(outcome, Ok(_)), "{outcome:?}");
         fs::read_to_string(self.root.join("pages/p.md")).unwrap()
     }
 }
@@ -68,8 +68,21 @@ fn block(raw: &str) -> BlockDto {
     }
 }
 
+/// One save of `source`. A test's many cases share one open store and host (a
+/// fresh pair costs 0.2 s); each case rewrites the file first, so nothing a
+/// case saved reaches the next. Tests that need a fresh store use `Page::new`.
 fn saved(source: &str, kind: EditKind, edit: impl FnOnce(&mut PageDto)) -> String {
-    Page::new(source).save(kind, edit)
+    thread_local! {
+        static SHARED: std::cell::RefCell<crate::test_host_writer::ThreadSlot<Page>> = const { std::cell::RefCell::new(crate::test_host_writer::ThreadSlot(None)) };
+    }
+    SHARED.with(|shared| {
+        let shared = &mut shared.borrow_mut().0;
+        match shared.as_ref() {
+            Some(page) => page.reset(source),
+            None => *shared = Some(Page::new(source)),
+        }
+        shared.as_ref().unwrap().save(kind, edit)
+    })
 }
 
 #[test]

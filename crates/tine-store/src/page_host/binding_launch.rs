@@ -20,11 +20,13 @@ impl PageHost {
     /// `load_graph_for_label` → `route_bound_root`, step 3b P2b). Draft I/O
     /// failures leave the host up with draft I/O down; the error is only
     /// the defensive "did not launch", when the host is not alive after
-    /// its launch.
+    /// its launch. `drafts` is the caller's owner claim's answer to whether this host
+    /// owns its draft namespace (`DraftOwnership`, call 21).
     pub fn start(
         store: &Arc<Store>,
         app_data: &Path,
         graph_id: &str,
+        drafts: DraftOwnership,
         kinds: impl FnMut(&str, &[EditKind]) + Send + 'static,
         mail: impl FnMut(PageMail) + Send + 'static,
     ) -> Result<Self, String> {
@@ -32,17 +34,45 @@ impl PageHost {
             store: store.clone(),
             app_data: app_data.to_path_buf(),
             graph_id: graph_id.into(),
+            drafts,
             mail: Arc::new(Mutex::new(Box::new(mail))),
             kinds: Arc::new(Mutex::new(Box::new(kinds))),
         })
     }
 
-    /// A host for tests outside this crate (retained writers in
+    /// A host for tests outside this crate (host operations in
     /// tine-graph-features, the app's slot fixtures) under `app_data`, mail
     /// discarded.
     #[cfg(any(test, feature = "test-faults"))]
     pub fn start_for_tests(store: &Arc<Store>, app_data: &Path) -> Result<Self, String> {
-        Self::start(store, app_data, "test-graph", |_, _| {}, |_| {})
+        Self::start(
+            store,
+            app_data,
+            "test-graph",
+            DraftOwnership::Owned,
+            |_, _| {},
+            |_| {},
+        )
+    }
+
+    /// Fixture-only spelling setup after the test physically moved an entry.
+    /// No rewrite, refusal policy or filesystem write is performed here.
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn respell_for_tests(&self, key: &str, from: &PageId, to: &PageId) {
+        let (key, from, to) = (key.to_owned(), from.clone(), to.clone());
+        let store = self.store.clone();
+        self.driver
+            .shared
+            .call_writer(&self.store.writer, move |state| {
+                state.progress.host.fs.spell(&key, to.as_str());
+                let lock = store.graph.page_lock(&store.graph.root.join(to.as_str()));
+                state.progress.host.locks.insert(key.clone(), lock);
+                store
+                    .graph
+                    .respelled(&key, &store.graph.root.join(from.as_str()));
+                store.publish_retired();
+            })
+            .expect("live test host");
     }
 
     /// A host bug: the driver panics in its next step, holding the host
@@ -52,10 +82,10 @@ impl PageHost {
         self.driver
             .shared
             .notify(|_| panic!("test fault: a host bug ends the page host driver"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = tine_core::clock::Instant::now() + std::time::Duration::from_secs(20);
         while !self.driver.shared.ended() {
             assert!(
-                std::time::Instant::now() < deadline,
+                tine_core::clock::Instant::now() < deadline,
                 "the driver never ended"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -123,8 +153,8 @@ impl PageHost {
     /// open). False at `timeout`.
     #[cfg(feature = "test-faults")]
     pub fn quiesce_for_tests(&self, timeout: std::time::Duration) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
-        let left = || deadline.saturating_duration_since(std::time::Instant::now());
+        let deadline = tine_core::clock::Instant::now() + timeout;
+        let left = || deadline.saturating_duration_since(tine_core::clock::Instant::now());
         let mut last = None;
         loop {
             if !self.store.watcher_drained_for_tests(left()) {
@@ -151,6 +181,7 @@ impl PageHost {
             store,
             app_data,
             graph_id,
+            drafts,
             ..
         } = &launch;
         let (app_data, graph_id) = (app_data.as_path(), graph_id.as_str());
@@ -168,6 +199,7 @@ impl PageHost {
             graph_id,
             &trash,
             graph.root_binding.clone(),
+            *drafts == DraftOwnership::Owned,
         );
         let spellings = io.spellings().clone();
         io.marks = Some(graph.clone());
@@ -321,11 +353,11 @@ impl PageHost {
     /// while I/O is down fails at once; this waits for it, 5 s at most. The
     /// error says why draft I/O is still down.
     pub fn drafts_retry(&self) -> Result<(), String> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tine_core::clock::Instant::now() + std::time::Duration::from_secs(5);
         // Probes at most every 100 ms, as the caller's pause did.
-        let mut next = std::time::Instant::now();
+        let mut next = tine_core::clock::Instant::now();
         let step = move |state: &mut State<ProductionIo, SystemClock>| {
-            let now = std::time::Instant::now();
+            let now = tine_core::clock::Instant::now();
             if now < next {
                 return Wait::Until(Some(next));
             }

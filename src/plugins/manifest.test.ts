@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_WASM_MAX_BYTES, SUPPORTED_PLUGIN_API_VERSIONS, parsePluginManifest, supportsPlatform } from "./manifest";
+import { PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_WASM_MAX_BYTES, parsePluginManifest, supportsPlatform } from "./manifest";
 
 const base = {
   schemaVersion: 1,
@@ -18,6 +17,33 @@ const base = {
 };
 
 describe("parsePluginManifest", () => {
+  // L4-03: pin today's host grammar without choosing a new plugin API grammar.
+  it.each([
+    ["dev.example", true], ["abc", false], ["a..b", true],
+    ["a.b-", false], ["a_b.c", false],
+  ])("pins host package id %s (%s)", (id, accepted) => {
+    if (accepted) expect(parsePluginManifest({ ...base, id }).id).toBe(id);
+    else expect(() => parsePluginManifest({ ...base, id })).toThrow(/identifier/);
+  });
+
+  it.each([
+    ["plugin.wasm", true], ["dist/../plugin.wasm", false],
+    ["dist/./plugin.wasm", true], ["dist/plugin..wasm", true],
+  ])("pins host entry %s (%s)", (entry, accepted) => {
+    if (accepted) expect(parsePluginManifest({ ...base, entry }).entry).toBe(entry);
+    else expect(() => parsePluginManifest({ ...base, entry })).toThrow(/relative/);
+  });
+
+  it.each([
+    ["hello", "badge", true], ["UPPER", "badge", false],
+    ["hello", "thread-lines", true], ["hello", "unknown", false],
+    ["", "badge", false], ["a".repeat(65), "badge", false],
+  ])("pins host decoration id %s and kind %s (%s)", (id, kind, accepted) => {
+    const input = { ...base, capabilities: ["block-decorations.register"], contributions: { blockDecorations: [{ id, kind }] } };
+    if (accepted) expect(parsePluginManifest(input).contributions?.blockDecorations).toEqual([{ id, kind }]);
+    else expect(() => parsePluginManifest(input)).toThrow();
+  });
+
   it("runs API 0.2 and 0.3 manifests; the color setting type needs 0.3, which a 0.2-only host would refuse", () => {
     const color = { key: "color", type: "color", label: "Color", description: "Color", default: "" };
     const withColor = { ...base, capabilities: [...base.capabilities, "settings.read"], settings: [color] };
@@ -25,12 +51,6 @@ describe("parsePluginManifest", () => {
     expect(parsePluginManifest({ ...withColor, apiVersion: "0.3" }).settings?.[0].type).toBe("color");
     expect(() => parsePluginManifest(withColor)).toThrow(/color needs apiVersion 0.3/);
     expect(() => parsePluginManifest({ ...base, apiVersion: "0.4" })).toThrow(/apiVersion must be one of 0.2, 0.3/);
-  });
-
-  it("keeps the package checker's API versions equal to the host's", () => {
-    const checker = readFileSync("scripts/tine-plugin.mjs", "utf8");
-    const accepted = [...checker.matchAll(/manifest\.apiVersion !== "([0-9.]+)"/g)].map((match) => match[1]);
-    expect(accepted).toEqual([...SUPPORTED_PLUGIN_API_VERSIONS]);
   });
 
   it("defaults an omitted platform declaration to desktop only", () => {

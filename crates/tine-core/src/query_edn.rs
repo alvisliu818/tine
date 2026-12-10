@@ -4,224 +4,26 @@
 //! `#_` discarded forms from collection membership. `options` reads only direct
 //! keyword entries; `edit_title` splices only the direct title value/pair. Every
 //! other byte (comments, whitespace, nested forms, discards) stays authored.
+//! A splice that would cut comments, discards or metadata is refused.
 //! Malformed, ambiguous duplicate-key, oversized or excessive-depth EDN refuses
 //! with `None`; callers retain the original source and surface a typed refusal.
-//! Cost O(source bytes), bounded to 1 MiB / 128 levels. No I/O or graph state.
+//! Cost O(source bytes), bounded to 1 MiB and a fixed depth. No I/O or graph state.
 //! `inspect_begin_query` supplies the live/export BEGIN_QUERY payload decision.
-//! Scalar decoding and string writing use `edn`, the existing EDN value owner.
+//! The shared EDN reader validates forms before the query layer selects fields.
 
-use crate::edn::{self, Edn};
+use crate::edn::{self, Edn, Mode};
 use serde::Serialize;
-use std::ops::Range;
 
-const MAX_BYTES: usize = 1024 * 1024;
-const MAX_DEPTH: usize = 128;
+pub(crate) use crate::edn::js_whitespace;
+pub use crate::edn::{string_end, Form, Kind};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Form {
-    pub span: Range<usize>,
-    pub kind: Kind,
-    pub children: Vec<Form>,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Map,
-    Vector,
-    List,
-    Set,
-    String,
-    Atom,
-    Tagged,
-}
-
-struct Reader<'a> {
-    source: &'a str,
-    at: usize,
-    page_refs: bool,
-}
-impl Reader<'_> {
-    fn byte(&self) -> Option<u8> {
-        self.source.as_bytes().get(self.at).copied()
-    }
-    fn trivia(&mut self, depth: usize) -> Option<()> {
-        loop {
-            match self.byte() {
-                Some(b',') => self.at += 1,
-                Some(c) if c.is_ascii_whitespace() => self.at += 1,
-                Some(b';') => {
-                    while !matches!(self.byte(), None | Some(b'\n' | b'\r')) {
-                        self.at += 1;
-                    }
-                }
-                Some(b'#') if self.source[self.at..].starts_with("#_") => {
-                    self.at += 2;
-                    self.form(depth + 1)?;
-                }
-                _ => return Some(()),
-            }
-        }
-    }
-    fn form(&mut self, depth: usize) -> Option<Form> {
-        if depth >= MAX_DEPTH {
-            return None;
-        }
-        self.trivia(depth)?;
-        let start = self.at;
-        let mut children = Vec::new();
-        let kind = match self.byte()? {
-            b'[' if self.page_refs && self.source[start..].starts_with("[[") => {
-                let end = self.source[start + 2..].find("]]")?;
-                self.at = start + 2 + end + 2;
-                Kind::Atom
-            }
-            b'{' | b'[' | b'(' => {
-                let (kind, close) = match self.byte()? {
-                    b'{' => (Kind::Map, b'}'),
-                    b'[' => (Kind::Vector, b']'),
-                    _ => (Kind::List, b')'),
-                };
-                self.at += 1;
-                loop {
-                    self.trivia(depth)?;
-                    if self.byte()? == close {
-                        self.at += 1;
-                        break;
-                    }
-                    children.push(self.form(depth + 1)?);
-                }
-                if kind == Kind::Map && children.len() % 2 != 0 {
-                    return None;
-                }
-                kind
-            }
-            b'"' => {
-                self.at = string_end(self.source, start)?;
-                if !matches!(
-                    edn::parse_strict(&self.source[start..self.at]),
-                    Some(Edn::Str(_))
-                ) {
-                    return None;
-                }
-                Kind::String
-            }
-            b'#' if self.source[start..].starts_with("#{") => {
-                self.at += 1;
-                self.at += 1;
-                loop {
-                    self.trivia(depth)?;
-                    if self.byte()? == b'}' {
-                        self.at += 1;
-                        break;
-                    }
-                    children.push(self.form(depth + 1)?);
-                }
-                Kind::Set
-            }
-            // Clojure reader macros an authored datalog query may carry: the
-            // anonymous-fn literal `#( .. )` reads as a list, a regex literal
-            // `#".."` as a string. Neither changes any key or value boundary.
-            b'#' if self.source[start..].starts_with("#(") => {
-                self.at += 1;
-                return self.form(depth).map(|mut form| {
-                    form.span.start = start;
-                    form
-                });
-            }
-            b'#' if self.source[start..].starts_with("#\"") => {
-                self.at = string_end(self.source, start + 1)?;
-                Kind::String
-            }
-            b'#' if !self.source[start..].starts_with("##")
-                && !self.source[start..].starts_with("#'") =>
-            {
-                self.token()?;
-                if self.at == start + 1 {
-                    return None;
-                }
-                children.push(self.form(depth + 1)?);
-                Kind::Tagged
-            }
-            b')' | b']' | b'}' => return None,
-            _ => {
-                self.token()?;
-                let token = &self.source[start..self.at];
-                if token == ":" {
-                    return None;
-                }
-                Kind::Atom
-            }
-        };
-        Some(Form {
-            span: start..self.at,
-            kind,
-            children,
-        })
-    }
-    fn token(&mut self) -> Option<()> {
-        let start = self.at;
-        if self.byte() == Some(b'\\') {
-            self.at += 1;
-            self.at += self.source.get(self.at..)?.chars().next()?.len_utf8();
-        }
-        while let Some(c) = self.byte() {
-            if c.is_ascii_whitespace()
-                || matches!(
-                    c,
-                    b',' | b';' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'"'
-                )
-            {
-                break;
-            }
-            self.at += 1;
-        }
-        (self.at > start).then_some(())
-    }
-}
-
-/// End of one EDN string; delimiter protection shares this with macro_text.
-/// Escape validity belongs to the scalar decoder, not this extent operation.
-pub fn string_end(source: &str, at: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut i = at + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'"' => return Some(i + 1),
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-/// Exactly one form, allowing trivia/discards before and after it.
+/// Exactly one form, allowing trivia and discards before and after it.
 pub fn read(source: &str) -> Option<Form> {
-    if source.len() > MAX_BYTES {
-        return None;
-    }
-    let mut reader = Reader {
-        source,
-        at: 0,
-        page_refs: false,
-    };
-    let form = reader.form(0)?;
-    reader.trivia(0)?;
-    (reader.at == source.len()).then_some(form)
+    edn::read(source, edn::QUERY_BYTES, Mode::SpanCodec)
 }
 
 fn map(source: &str) -> Option<Form> {
-    let form = read(source)?;
-    if form.kind != Kind::Map {
-        return None;
-    }
-    // Duplicate keys are ambiguous for mutation, even if EDN readers accept them.
-    let mut keys = std::collections::HashSet::new();
-    for pair in form.children.chunks_exact(2) {
-        if !keys.insert(source[pair[0].span.clone()].to_string()) {
-            return None;
-        }
-    }
-    Some(form)
+    edn::read(source, edn::QUERY_BYTES, Mode::Edn).filter(|form| form.kind == Kind::Map)
 }
 
 #[derive(Default, Serialize)]
@@ -238,15 +40,15 @@ pub fn options(source: &str) -> Option<Options> {
     let form = map(source)?;
     let mut options = Options::default();
     for pair in form.children.chunks_exact(2) {
-        let value = &source[pair[1].span.clone()];
-        match &source[pair[0].span.clone()] {
-            ":title" => {
-                if let Some(Edn::Str(title)) = edn::parse_strict(value) {
-                    options.title = Some(title);
+        let value = pair[1].leaf.as_ref();
+        match pair[0].keyword() {
+            Some("title") => {
+                if let Some(Edn::Str(title)) = value {
+                    options.title = Some(title.clone());
                 }
             }
-            ":collapsed?" => options.collapsed = value == "true",
-            ":table-view?" => options.table = value == "true",
+            Some("collapsed?") => options.collapsed = value == Some(&Edn::Bool(true)),
+            Some("table-view?") => options.table = value == Some(&Edn::Bool(true)),
             _ => (),
         }
     }
@@ -260,22 +62,26 @@ pub fn edit_title(source: &str, title: &str) -> Option<String> {
         return Some(if title.is_empty() {
             String::new()
         } else {
-            format!("{{:title {}}}", edn::to_string(&Edn::Str(title.into())))
+            format!("{{:title {}}}", edn::quote(title))
         });
     }
     let form = map(source)?;
     for pair in form.children.chunks_exact(2) {
-        if &source[pair[0].span.clone()] == ":title" {
-            if title.is_empty() {
-                return Some(format!(
-                    "{}{}{}",
-                    &source[..pair[0].span.start],
-                    &source[pair[0].span.end..pair[1].span.start],
-                    &source[pair[1].span.end..]
-                ));
+        if pair[0].keyword() == Some("title") {
+            if pair[1].protected_trivia {
+                return None;
             }
             let range = pair[1].span.clone();
-            let replacement = edn::to_string(&Edn::Str(title.into()));
+            if title.is_empty() {
+                let key = pair[0].span.clone();
+                return Some(format!(
+                    "{}{}{}",
+                    &source[..key.start],
+                    &source[key.end..range.start],
+                    &source[range.end..]
+                ));
+            }
+            let replacement = edn::quote(title);
             return Some(format!(
                 "{}{}{}",
                 &source[..range.start],
@@ -287,63 +93,125 @@ pub fn edit_title(source: &str, title: &str) -> Option<String> {
     if title.is_empty() {
         return Some(source.into());
     }
+    if source.as_bytes()[form.span.start] == b'#' {
+        let at = form.span.end - 1;
+        return Some(format!(
+            "{} :_/title {}{}",
+            &source[..at],
+            edn::quote(title),
+            &source[at..]
+        ));
+    }
     let at = form.span.start + 1;
     let separator = if at == form.span.end - 1 { "" } else { " " };
     Some(format!(
         "{}:title {}{}{}",
         &source[..at],
-        edn::to_string(&Edn::Str(title.into())),
+        edn::quote(title),
         separator,
         &source[at..]
     ))
 }
 
-/// Every top-level form of an authored query source, in order (the query
-/// vector, then any trailing `:inputs [..]`-style option pairs). Trivia and
-/// `#_` discards are skipped. Malformed, oversized or too-deep EDN yields
-/// `None`. O(source bytes).
-fn top_level_forms(source: &str) -> Option<Vec<Form>> {
-    if source.len() > MAX_BYTES {
-        return None;
-    }
-    let mut reader = Reader {
-        source,
-        at: 0,
-        page_refs: false,
-    };
-    let mut forms = Vec::new();
-    loop {
-        reader.trivia(0)?;
-        if reader.at == source.len() {
-            return Some(forms);
-        }
-        forms.push(reader.form(0)?);
+pub(crate) fn read_option<T>(
+    source: &str,
+    key: &str,
+    select: impl FnOnce(&Form) -> T,
+) -> Option<T> {
+    let forms = edn::forms(source, Mode::Query)?;
+    option_form(option_pairs(&forms), key.strip_prefix(':')?).map(select)
+}
+
+fn option_pairs(forms: &[Form]) -> &[Form] {
+    match forms {
+        [form] if form.kind == Kind::Map => &form.children,
+        [form, options @ ..] if form.kind == Kind::Vector => options,
+        _ => &[],
     }
 }
 
-/// One direct option value in an advanced map or vector-plus-options stream.
-/// Duplicate declarations refuse rather than choosing one arbitrarily.
-pub(crate) fn option_value<'a>(source: &'a str, key: &str) -> Option<&'a str> {
-    let forms = top_level_forms(source)?;
-    let mut found = None;
-    for (i, form) in forms.iter().enumerate() {
-        let pairs = if form.kind == Kind::Map {
-            form.children.chunks_exact(2).collect::<Vec<_>>()
-        } else if form.kind == Kind::Atom && &source[form.span.clone()] == key {
-            vec![forms.get(i..i + 2)?]
-        } else {
-            Vec::new()
-        };
-        for pair in pairs {
-            if &source[pair[0].span.clone()] == key {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(&source[pair[1].span.clone()]);
+fn option_form<'a>(options: &'a [Form], key: &str) -> Option<&'a Form> {
+    let mut values = options
+        .chunks_exact(2)
+        .filter(|pair| pair[0].keyword() == Some(key));
+    let first = &values.next()?[1];
+    values.next().is_none().then_some(first)
+}
+
+#[derive(PartialEq)]
+pub(crate) enum InputItem {
+    CurrentPage,
+    Other(Edn),
+}
+
+pub(crate) struct Advanced {
+    pub vector: Vec<Edn>,
+    pub inputs: Vec<InputItem>,
+    pub has_rules: bool,
+    pub has_result_transform: bool,
+    pub result_transform: Option<Form>,
+    pub keeps_block_children: bool,
+}
+
+/// Effective vector and positional inputs from one bounded EDN read.
+/// The map is Logseq syntax. The bare vector plus options is Tine syntax.
+pub(crate) fn advanced(source: &str) -> Option<Advanced> {
+    advanced_forms(edn::forms(source, Mode::Query)?)
+}
+
+pub(crate) fn advanced_forms(mut options: Vec<Form>) -> Option<Advanced> {
+    let head = options.first()?.kind;
+    let form = options.remove(0);
+    let vector = match head {
+        Kind::Vector => &form,
+        Kind::Map if options.is_empty() => {
+            options = form.children;
+            option_form(&options, "query")?
+        }
+        _ => return None,
+    };
+    if vector.kind != Kind::Vector || options.len() % 2 != 0 {
+        return None;
+    }
+    let input_items = option_form(&options, "inputs")
+        .filter(|form| matches!(form.kind, Kind::List | Kind::Vector))
+        .map_or(&[][..], |form| &form.children);
+    let vector = vector.children.iter().map(Form::value).collect();
+    let inputs = input_items
+        .iter()
+        .map(|item| match item.keyword() {
+            Some("current-page") => InputItem::CurrentPage,
+            _ => InputItem::Other(item.value()),
+        })
+        .collect();
+    let mut has_rules = false;
+    let mut transform = None;
+    let mut duplicate_transform = false;
+    let keeps_block_children = keeps_children(&options);
+    for (index, pair) in options.chunks_exact(2).enumerate() {
+        match pair[0].keyword() {
+            Some("rules") => has_rules = true,
+            Some("result-transform") => {
+                duplicate_transform |= transform.replace(index * 2 + 1).is_some()
             }
+            _ => (),
         }
     }
-    found
+    Some(Advanced {
+        vector,
+        inputs,
+        has_rules,
+        has_result_transform: transform.is_some(),
+        keeps_block_children,
+        result_transform: transform
+            .filter(|_| !duplicate_transform)
+            .map(|index| options.swap_remove(index)),
+    })
+}
+
+fn keeps_children(options: &[Form]) -> bool {
+    option_form(options, "remove-block-children?")
+        .is_some_and(|form| matches!(form.leaf, Some(Edn::Bool(false) | Edn::Nil)))
 }
 
 /// Whether OG's top-level-result rule applies to an advanced query's block rows:
@@ -353,10 +221,12 @@ pub(crate) fn option_value<'a>(source: &'a str, key: &str) -> Option<&'a str> {
 /// exactly the literals `false` and `nil` turn the rule off; any other value, an
 /// absent key and a duplicated key (unreadable as a map) keep it on. O(source bytes).
 pub fn removes_block_children(source: &str) -> bool {
-    !matches!(
-        option_value(source, ":remove-block-children?"),
-        Some("false" | "nil")
-    )
+    source.is_empty()
+        || edn::forms(source, Mode::Query).is_none_or(|forms| !keeps_children(option_pairs(&forms)))
+}
+
+pub(crate) fn display_keeps_children(source: &str) -> bool {
+    !source.is_empty() && map(source).is_some_and(|form| keeps_children(&form.children))
 }
 
 /// Whether an authored advanced-query source *declares* the option `key`
@@ -367,67 +237,53 @@ pub fn removes_block_children(source: &str) -> bool {
 /// not a declaration (I-12: the EDN owner decides, not a substring). Unreadable
 /// EDN declares nothing. O(source bytes).
 pub fn declares_option(source: &str, key: &str) -> bool {
-    let Some(forms) = top_level_forms(source) else {
+    let Some(forms) = edn::forms(source, Mode::QuerySyntax) else {
         return false;
     };
-    forms.iter().any(|form| match form.kind {
-        Kind::Atom => &source[form.span.clone()] == key,
-        Kind::Map => form
-            .children
-            .chunks_exact(2)
-            .any(|pair| &source[pair[0].span.clone()] == key),
-        _ => false,
-    })
+    let key = key.strip_prefix(':');
+    option_pairs(&forms)
+        .chunks(2)
+        .any(|pair| key.is_some() && pair[0].keyword() == key)
 }
 
 /// An EDN query stream's final map, only when another form precedes it.
 /// Logseq page references in the query form remain opaque authored atoms.
 pub fn split_trailing_map(source: &str) -> (String, String) {
-    let unchanged = || (source.trim().into(), String::new());
-    if source.len() > MAX_BYTES {
-        return unchanged();
-    }
-    let mut reader = Reader {
-        source,
-        at: 0,
-        page_refs: true,
+    let Some(forms) = edn::forms(source, Mode::Macro) else {
+        return (source.trim().into(), String::new());
     };
-    let mut forms = Vec::new();
-    loop {
-        if reader.trivia(0).is_none() {
+    let (body, options) = macro_spans(source, &forms);
+    (body.into(), options.into())
+}
+
+fn macro_spans<'a>(source: &'a str, forms: &[Form]) -> (&'a str, &'a str) {
+    let unchanged = || (source.trim(), "");
+    if let [vector, stream @ .., key, _] = forms {
+        // A vector followed by option pairs can have a map as its last
+        // value. Only a standalone final map is the macro's display options.
+        if vector.kind == Kind::Vector && stream.len() % 2 == 0 && key.keyword().is_some() {
             return unchanged();
-        }
-        if reader.at == source.len() {
-            break;
-        }
-        // Page refs are a query DSL extension, not EDN option-map syntax.
-        if source[reader.at..].starts_with("[[") {
-            let start = reader.at;
-            let Some(end) = source[start + 2..].find("]]") else {
-                return unchanged();
-            };
-            reader.at = start + 2 + end + 2;
-            forms.push(Form {
-                span: start..reader.at,
-                kind: Kind::Atom,
-                children: Vec::new(),
-            });
-        } else {
-            let Some(form) = reader.form(0) else {
-                return unchanged();
-            };
-            forms.push(form);
         }
     }
     if let Some(last) = forms.last().filter(|last| {
         forms.len() > 1 && last.kind == Kind::Map && last.span.end == source.trim_end().len()
     }) {
-        return (
-            source[..last.span.start].trim().into(),
-            source[last.span.clone()].into(),
-        );
+        let span = last.authored_span();
+        return (source[..span.start].trim(), &source[span]);
     }
     unchanged()
+}
+
+/// Read the macro once for both its wrapper options and its declaration.
+pub(crate) fn read_query_macro(source: &str) -> (&str, &str, Option<Advanced>) {
+    let Some(mut forms) = edn::query_macro_forms(source) else {
+        return (source.trim(), "", None);
+    };
+    let (body, options) = macro_spans(source, &forms);
+    if !options.is_empty() {
+        forms.pop();
+    }
+    (body, options, advanced_forms(forms))
 }
 
 /// BEGIN_QUERY payload inspection shared by live wasm and native export.
@@ -455,91 +311,83 @@ pub enum BeginQueryMatch {
 
 pub fn inspect_begin_query(payload: &str) -> BeginQueryMatch {
     use BeginQueryMatch::{Supported, Unsupported};
-    let source = payload.trim();
-    let Some(form) = read(source).filter(|form| form.kind == Kind::Map) else {
+    let source = payload.trim_matches(js_whitespace);
+    let form = match edn::read_query_map(source) {
+        Ok(form) => form,
+        Err(key) => {
+            return Unsupported {
+                reason: match key {
+                    Some(":query") => "duplicate :query entry",
+                    Some(":inputs") => "expected :inputs to be a vector or list",
+                    Some(":title") => "expected :title to be a string",
+                    _ => "malformed EDN query map",
+                },
+            };
+        }
+    };
+    if form.kind != Kind::Map {
         return Unsupported {
             reason: "malformed EDN query map",
         };
-    };
+    }
     let mut title = None;
     let mut query = None;
-    let mut inputs = None;
-    let mut result_transform = None;
-    let mut rules = None;
+    let mut execution_options = false;
     for pair in form.children.chunks_exact(2) {
-        let value = &source[pair[1].span.clone()];
-        match &source[pair[0].span.clone()] {
-            ":query" => {
-                if query.is_some() {
-                    return Unsupported {
-                        reason: "duplicate :query entry",
-                    };
-                }
-                query = Some(value);
+        match pair[0].keyword() {
+            Some("query") => {
+                query = Some(&pair[1]);
             }
-            ":inputs" => {
-                if inputs.is_some() || pair[1].kind != Kind::Vector {
+            Some("inputs") => {
+                if !matches!(pair[1].kind, Kind::Vector | Kind::List) {
                     return Unsupported {
-                        reason: "expected :inputs to be a vector",
+                        reason: "expected :inputs to be a vector or list",
                     };
                 }
-                inputs = Some(value);
+                execution_options = true;
             }
             // A Clojure function Tine never runs (ADR 0042). Carry it so the
             // advanced lowerer sees it and refuses the whole query visibly,
             // instead of running the bare vector as if the transform did not exist.
-            ":result-transform" => result_transform = Some(value),
-            ":rules" => rules = Some(value),
-            ":title" => {
-                if title.is_some() || pair[1].kind != Kind::String {
+            Some("result-transform" | "rules") => execution_options = true,
+            Some("title") => match pair[1].leaf.as_ref() {
+                Some(Edn::Str(text)) => title = Some(text.clone()),
+                Some(Edn::Utf16(_)) => (),
+                _ => {
                     return Unsupported {
                         reason: "expected :title to be a string",
-                    };
+                    }
                 }
-                if let Some(Edn::Str(text)) = edn::parse_strict(value) {
-                    title = Some(text);
-                }
-            }
+            },
             _ => (),
         }
     }
-    // Retain the live inspector's advanced-vector admission (JS word boundary).
-    let keyword = |text: &str, key: &str| {
-        text.match_indices(key).any(|(at, _)| {
-            text.as_bytes()
-                .get(at + key.len())
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
-        })
-    };
     // Docs example 17 embeds the existing simple DSL in the same EDN map.
     // Route it to that parser; inputs/rules/transforms have no simple meaning.
-    if query.is_some_and(|q| q.starts_with('('))
-        && (inputs.is_some() || rules.is_some() || result_transform.is_some())
-    {
+    if query.is_some_and(|q| q.kind == Kind::List) && execution_options {
         return Unsupported {
             reason: "simple query maps with inputs, rules or result-transform are unsupported",
         };
     }
     let Some(query) = query.filter(|q| {
-        q.starts_with('(') || (q.starts_with('[') && keyword(q, ":find") && keyword(q, ":where"))
+        q.kind == Kind::List
+            || (q.kind == Kind::Vector
+                && ["find", "where"]
+                    .into_iter()
+                    .all(|key| q.children.iter().any(|item| item.keyword() == Some(key))))
     }) else {
         return Unsupported {
             reason: "expected an advanced :query vector",
         };
     };
-    let mut query = match inputs {
-        Some(inputs) => format!("{query} :inputs {inputs}"),
-        None => query.into(),
+    let query = if query.kind == Kind::Vector {
+        source
+    } else {
+        &source[query.span.clone()]
     };
-    if let Some(transform) = result_transform {
-        query = format!("{query} :result-transform {transform}");
-    }
-    if let Some(rules) = rules {
-        query = format!("{query} :rules {rules}");
-    }
     Supported {
-        query,
+        query: query.into(),
         title,
-        keeps_block_children: !removes_block_children(source),
+        keeps_block_children: keeps_children(&form.children),
     }
 }

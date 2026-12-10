@@ -124,11 +124,6 @@ pub fn exact_text(value: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Lowercase plus NFC page identity, without compatibility or accent folding.
-pub fn identity_fold(value: &str) -> String {
-    value.to_lowercase().nfc().collect()
-}
-
 /// Fold with original UTF-16 spans for search evidence. Each output scalar
 /// points to its whole source grapheme, including discarded combining marks.
 pub fn canonical_fold_with_map(value: &str) -> (String, Vec<Range<usize>>) {
@@ -231,20 +226,6 @@ pub struct Term {
 
 /// A conjunction of terms (all must be satisfied). Groups are OR-ed together.
 pub type AndGroup = Vec<Term>;
-
-/// Mirrored behavioral examples displayed by Ctrl+K. Tests execute every row so
-/// visible help cannot describe syntax the Rust matcher does not implement.
-pub const SEARCH_SYNTAX_EXAMPLES: &[(&str, &str, &str)] = &[
-    ("foo bar", "bar then foo", "foo only"),
-    ("foo OR bar", "bar only", "neither"),
-    ("foo -draft", "foo ready", "foo draft"),
-    (
-        "\"exact phrase\"",
-        "an exact phrase here",
-        "exact other phrase",
-    ),
-    ("/[A-Z]{3}/", "ABC", "abc"),
-];
 
 /// A parsed query, ready to test blocks/page-names against.
 #[derive(Debug, Clone)]
@@ -685,6 +666,20 @@ mod tests {
         assert!(!hit("hello", "goodbye"));
     }
 
+    /// Mirrored behavioral examples displayed by Ctrl+K. Tests execute every row so
+    /// visible help cannot describe syntax the Rust matcher does not implement.
+    const SEARCH_SYNTAX_EXAMPLES: &[(&str, &str, &str)] = &[
+        ("foo bar", "bar then foo", "foo only"),
+        ("foo OR bar", "bar only", "neither"),
+        ("foo -draft", "foo ready", "foo draft"),
+        (
+            "\"exact phrase\"",
+            "an exact phrase here",
+            "exact other phrase",
+        ),
+        ("/[A-Z]{3}/", "ABC", "abc"),
+    ];
+
     #[test]
     fn visible_syntax_examples_match_the_documented_behavior() {
         for (query, matching, missing) in SEARCH_SYNTAX_EXAMPLES {
@@ -872,7 +867,6 @@ mod tests {
         assert!(Matcher::parse_with_policy("café", false)
             .matches(&literal_fold("cafe\u{301}"), "cafe\u{301}"));
         assert_eq!(literal_fold("Ｔｉｎｅ"), "tine");
-        assert_ne!(identity_fold("Ｔｉｎｅ"), identity_fold("Tine"));
         let (mapped, spans) = literal_fold_with_map("Ｔｉｎｅ");
         assert_eq!(mapped, "tine");
         assert_eq!(spans, vec![0..1, 1..2, 2..3, 3..4]);

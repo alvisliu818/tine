@@ -87,7 +87,8 @@ fn fixed_byte_prefixes_are_checked_throughout_core_and_store() {
     let _integration_guard = crate::integration_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut violations = Vec::new();
-    for source in ["tine-core/src", "tine-store/src"] {
+    // tine-guide holds code that moved out of tine-core and stays under its guard.
+    for source in ["tine-core/src", "tine-guide/src", "tine-store/src"] {
         scan(&root.join(source), &mut violations);
     }
     assert!(violations.is_empty(), "I-4/I-22: byte length does not prove a UTF-8 boundary; \
@@ -117,12 +118,15 @@ fn transaction_unchanged_path_checks_the_same_guard_as_changed_writes() {
     let _integration_guard = crate::integration_lock();
     let source = include_str!("../src/transaction.rs");
     let start = source
-        .find("Step::Save { .. } | Step::Replace { .. } | Step::Rewrite { .. } =>")
+        .find("Step::Replace { .. } => {\n                let new = plan.new")
         .unwrap();
     let apply = &source[start..];
-    assert!(apply.find("self.verify(&plan.src, old, index)?;").unwrap() < apply.find("if old == Some(new.as_slice())").unwrap(),
-        "I-2/I-12: all Save/Replace/Rewrite steps verify preflight bytes before returning Unchanged; \
-         exemplar Transaction::apply in tine-store/src/transaction.rs");
+    assert!(
+        apply.find("self.verify(&plan.src, old, index)?;").unwrap()
+            < apply.find("if old == Some(new.as_slice())").unwrap(),
+        "I-2/I-12: a Replace step verifies preflight bytes before returning Unchanged; \
+         exemplar Transaction::apply in tine-store/src/transaction.rs"
+    );
 }
 
 #[test]

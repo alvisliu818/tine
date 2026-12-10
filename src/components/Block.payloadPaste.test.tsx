@@ -3,8 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { For, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
-import { clearClipboardSlot, copyBlockOutline, peekClipboardSlot } from "../clipboard";
-import { setCopyIncludeSubtree } from "../copySettings";
+import { clearClipboardPayload, copyBlockOutline, peekClipboardPayload } from "../clipboard";
 import { startEditing } from "../editorController";
 import { initParser } from "../render/parse";
 import { AstBody } from "../render/body";
@@ -22,10 +21,9 @@ import { openAsLoaded } from "./hostConflict.test.support";
 beforeAll(() => initParser());
 
 afterEach(() => {
-  clearClipboardSlot();
+  clearClipboardPayload();
   resetStore();
   setGraphMeta(null);
-  setCopyIncludeSubtree(true);
   vi.restoreAllMocks();
   document.body.innerHTML = "";
   setToasts([]);
@@ -164,11 +162,10 @@ describe("private block payload paste necessity", () => {
     }
   });
 
-  it("replays the private full subtree for foreign equal text when subtree text-copy is disabled", async () => {
+  it("replays the private full subtree for foreign equal text", async () => {
     const host = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     seedHost(host);
     setGraphMeta({ root: "/graph" } as any);
-    setCopyIncludeSubtree(false);
     vi.spyOn(backend(), "writeRich").mockResolvedValue();
     await copyBlockOutline("copy", "- parent", {
       blocks: [{
@@ -212,7 +209,7 @@ describe("private block payload paste necessity", () => {
       }));
       paste(textarea, "- payload");
       expect(doc.byId[host].raw).toBe("- payload");
-      expect(peekClipboardSlot()?.op).toBe("cut");
+      expect(peekClipboardPayload()?.op).toBe("cut");
       expect(doc.byId["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]).toBeUndefined();
     } finally {
       dispose();
@@ -233,7 +230,7 @@ describe("private block payload paste necessity", () => {
     ));
     try {
       paste(maybeEditorIn(root)!, "foreign text");
-      expect(peekClipboardSlot()).toBeNull();
+      expect(peekClipboardPayload()).toBeNull();
     } finally {
       dispose();
     }
@@ -257,7 +254,7 @@ describe("private block payload paste necessity", () => {
       const textarea = maybeEditorIn(root)!;
       textarea.select(4, 4);
       paste(textarea, "- payload");
-      expect(peekClipboardSlot()?.op).toBe("cut");
+      expect(peekClipboardPayload()?.op).toBe("cut");
       expect(doc.byId["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]).toBeUndefined();
     } finally {
       dispose();
@@ -282,7 +279,7 @@ describe("private block payload paste necessity", () => {
       const textarea = maybeEditorIn(root)!;
       textarea.select(4, 4);
       paste(textarea, "foreign text");
-      expect(peekClipboardSlot()).toBeNull();
+      expect(peekClipboardPayload()).toBeNull();
     } finally {
       dispose();
     }

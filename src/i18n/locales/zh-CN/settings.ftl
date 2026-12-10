@@ -83,7 +83,6 @@ settings-appearance = 外观
 
 settings-could-not-read-the-system-tray-state = 无法读取系统托盘状态。
 
-settings-could-not-load-copy-subtree-preference = 无法加载复制子树偏好。
 
 settings-could-not-load-collapsed-copy-preference = 无法加载复制折叠属性偏好。
 
@@ -142,6 +141,24 @@ settings-shade-embedded-blocks-like-logseq-or-show = 像 Logseq 一样为嵌入�
 settings-shaded-box = 带背景的框
 
 settings-accent-line-and-dot-only = 仅强调线和圆点
+
+settings-outline = 大纲
+
+settings-color-indent-guides-by-level = 按层级为缩进线着色
+
+settings-color-indent-guides-by-level-hint = 让每一层嵌套的竖向缩进线使用各自的柔和颜色，便于在很长的页面中沿着某一层级向下阅读。不会额外绘制任何内容。颜色每六层循环一次。
+
+settings-guides-by-level = 每层一种柔和颜色
+
+settings-guides-one-color = 所有层级使用同一颜色
+
+settings-author-mark-style = 作者标记
+
+settings-author-mark-style-hint = 他人所写的块如何显示作者。“着色”为块背景上色；“线索”在右侧边缘画一条细线穿过作者名称，每段连续的同一作者的块只显示一次名称，不改变文字位置。仅在显示作者标记时生效。
+
+settings-author-mark-tint = 着色
+
+settings-author-mark-thread = 线索
 
 settings-links = 链接
 
@@ -311,6 +328,8 @@ settings-rescan = 重新扫描
 settings-scan-for-orphans = 扫描未引用文件
 
 settings-ui-appearance = 外观
+settings-back-to-list = 返回设置
+settings-close = 关闭设置
 
 settings-ui-editor = 编辑器
 
@@ -347,7 +366,7 @@ settings-ui-restore-settings-size = 还原设置窗口大小
 
 settings-ui-maximize-settings = 最大化设置窗口
 
-settings-ui-config-edn-could-not-be-read-this-graph-is = 无法读取 config.edn。此图谱为只读，请修复配置并重新打开图谱。
+settings-ui-config-edn-could-not-be-read-this-graph-is = { ui-failure-config-read }
 
 settings-ui-no-matching-settings = 没有匹配的设置
 
@@ -357,7 +376,6 @@ settings-ui-differs-from-logseq = 与 Logseq 不同
 
 settings-og-reference-spacing = Logseq：不加空格，光标停在右括号后。
 
-settings-og-copy-subtree = Logseq：始终复制所选块的整个子树。
 
 settings-og-copy-collapsed = Logseq：复制文本时保留 collapsed::（仅去除 id::）。
 
@@ -393,6 +411,10 @@ settings-ui-smaller-ctrl = 缩小（Ctrl −）
 settings-ui-larger-ctrl = 放大（Ctrl +）
 
 settings-ui-wide-mode = 宽屏模式
+settings-comments-display = 评论
+settings-comments-display-hint = “在页边显示”根据窗格宽度调整。“在弹窗中显示”让评论不占用版面：将指针悬停在高亮文字上即可打开讨论，宽屏模式下也一样；手机使用底部面板。保存在本设备上。
+settings-comments-in-margin = 在页边显示
+settings-comments-in-popup = 在弹窗中显示
 
 settings-ui-drops-the-reading-width-cap = 取消阅读宽度上限。
 
@@ -401,6 +423,9 @@ settings-ui-document-mode = 文档模式
 settings-ui-hides-bullets-and-indent-guides-for-a-cleaner-prose = 隐藏项目符号和缩进辅助线，使正文更简洁。
 
 settings-ui-comment-margin = 显示/隐藏评论
+settings-annotation-visibility = 评论与作者
+settings-author-marks = 显示/隐藏作者标记
+settings-author-marks-hint = 在项目符号与正文的间隙中显示作者线条。隐藏线条后仍可查看作者名字。与评论显示独立，默认显示。
 
 settings-ui-shows-the-comment-threads-beside-the-page-off-hides = 在页面旁显示评论串。关闭后，所有窗格中的评论串都会隐藏；评论仍保留在你的文件中。保存在此设备上。
 
@@ -414,9 +439,9 @@ settings-ui-show-the-around-page-references-saved-to-ui-show = 在页面引用�
 
 settings-ui-typographic-replacements = 排版替换
 
-settings-ui-show-arrows-and-dashes-as-glyphs-en-dash-em = 将箭头和短横线显示为字形：`->` → →，`-->` → ⟶，`--` → –（短破折号），`---` → —（长破折号）。“阅读时”保留 Markdown 中的 ASCII，仅更改渲染视图（类似 `\Delta` → Δ）；“输入时”会直接改写源文本。默认关闭，与 Logseq 一致：按输入原样显示。
+settings-ui-show-arrows-and-dashes-as-glyphs-en-dash-em = 将箭头和短横线显示为字形：`->` → →，`-->` → ⟶，`--` → –（短破折号），`---` → —（长破折号）。“仅显示”（默认）保留 Markdown 中的 ASCII，只改变显示效果，编辑器中也是如此，光标所在处显示原始字符（类似 `\Delta` → Δ）；“输入时”会直接改写源文本。关闭时按输入原样显示，与 Logseq 一致。
 
-settings-ui-on-while-reading = 开启（阅读时）
+settings-ui-on-while-reading = 开启（仅显示）
 
 settings-ui-on-while-typing = 开启（输入时）
 
@@ -477,6 +502,8 @@ settings-ui-spell-checker = 拼写检查
 settings-ui-underline-misspelled-words-while-editing-with-right-click-suggestions = 编辑时为拼写错误加下划线，右键可查看建议或“添加到词典”（使用系统拼写检查）。<strong>默认开启</strong>，与 Logseq 一致。立即生效，无需重启。
 
 settings-ui-logical-outdenting = 逻辑取消缩进
+settings-ui-right-to-left-note-layout = 从右到左的笔记布局
+settings-ui-mirror-bullets-indentation-and-guide-lines-in-note-panes = 在笔记窗格中镜像项目符号、缩进和引导线。无论是否开启，每个块的文字方向都会自动确定。
 
 settings-ui-move-an-outdented-block-after-its-parent-while-leaving = 将取消缩进的块移到父块后方，后续同级块留在原处。关闭时（默认），这些同级块会成为被移动块的子块。保存在 <code>config.edn</code> 的 <code>:editor/logical-outdenting?</code> 中。
 
@@ -512,9 +539,7 @@ settings-ui-ctrl-k-ranking-reset-for-this-graph = 已重置此图谱的 Ctrl+K �
 
 settings-ui-reset-ranking = 重置排序
 
-settings-ui-copy-a-parent-block-s-sub-blocks = 复制父块的子块
 
-settings-ui-when-you-copy-cut-a-selected-block-that-has = 复制或剪切有子块的所选块时：开启则复制整个子树；关闭则仅复制明确选择的块，以及已折叠块或表格视图所隐藏的子块。Tine 默认关闭，避免仅选中父块却复制整个子树。
 
 settings-ui-strip-collapsed-when-copying = 复制时去除 collapsed::
 
@@ -761,3 +786,80 @@ settings-prose-launch-with-the-main-window-hidden-open-it-from-the = 启动时�
 settings-prose-last-rescan = 上次重新扫描完成于 { $time }。
 settings-prose-file-size = { $value } { $unit }
 diagnostics-refresh-everything = 每次保存时刷新所有内容（调试）
+settings-cm6-label = 使用经典编辑器
+settings-cm6-description = CodeMirror 是默认编辑器。如果你因遇到问题而切换回来，请报告问题（{ settings-ui-about } → { about-report-an-issue }）；经典编辑器计划在未来停用。
+settings-reference-previews = 引用预览
+settings-reference-previews-preference = 引用预览偏好设置
+toast-reference-previews-save-failed = 无法保存{ settings-reference-previews-preference }。
+settings-reference-previews-hint = 鼠标停在页面、标签或块引用上时，或在触摸屏上长按页面链接或标签时，打开其预览。关闭后预览不再打扰你，此时长按页面链接或标签会打开它的菜单。保存在 <code>config.edn</code> 的 <code>:ui/enable-tooltip?</code> 中，与 Logseq 一致。
+settings-hover-preview-delay = 悬停预览延迟
+settings-hover-preview-delay-seconds = 悬停预览延迟（秒）
+settings-hover-preview-delay-hint = 鼠标悬停在页面或块引用上后，等待多少秒才打开预览。默认 1 秒。可设为较大的值（如 100），避免预览打扰。触摸长按不受影响。
+settings-auto-embed-video-links = 自动嵌入粘贴的视频链接
+settings-auto-embed-video-links-hint = 关闭后，粘贴的 YouTube、Vimeo、Loom 和 Bilibili 网址将保留为普通链接。默认开启。粘贴时不会获取视频标题。
+settings-show-workspaces = 显示工作区
+settings-show-workspaces-hint = 在此设备上显示已保存工作区的控件和命令。关闭后仍保留现有工作区。
+settings-show-help-button = 显示帮助按钮
+settings-show-help-button-hint = 在此设备上显示角落里的“?”按钮。关闭后，可在命令面板中用“切换帮助”或在 设置 → 帮助与诊断 中打开帮助。
+settings-breadcrumb-auto-expand = 悬停菜单项时自动展开下一级
+settings-breadcrumb-auto-expand-hint = 指针停在菜单项上时展开它的下一级。关闭后需点击 ▸ 手动展开；面包屑面板仍会照常显示。
+settings-breadcrumb-scroll-expanded-to-left = 展开分支时滚动到左侧
+settings-breadcrumb-scroll-expanded-to-left-hint = 点击 ▸ 展开分支时，平滑横向滚动，让该行贴到面包屑弹窗左侧。关闭后保持当前横向位置。
+settings-breadcrumb-headings-only = 只显示标题
+settings-breadcrumb-headings-only-hint = 面包屑菜单只列出标题块（`heading::` 或 # 开头），普通正文块不显示。
+settings-breadcrumb-panel-width = 面包屑面板宽度
+settings-breadcrumb-panel-width-hint = 宽度，单位像素；窗口更窄时自动收窄到窗口内。
+settings-breadcrumb-panel-height = 面包屑面板高度
+settings-breadcrumb-panel-height-hint = 最大高度，单位像素；内容较少时按内容收缩，窗口更矮时自动收窄。
+settings-breadcrumb-sticky = 滚动时固定面包屑
+settings-breadcrumb-sticky-hint = 页面内容向下滚动时，面包屑条固定在内容区顶部，各层级仍可点击跳转。
+settings-sidebar-breadcrumb-headings-only = 侧栏面包屑只显示标题
+settings-sidebar-breadcrumb-headings-only-hint = 开启后侧栏列出整页所有标题，形成标题大纲；关闭后只显示当前块路径。
+
+toast-save-time-tracking-failed = 无法保存{ settings-ui-time-tracking }。
+toast-save-brackets-failed = 无法保存{ settings-ui-show-brackets }。
+toast-save-document-enter-failed = 无法保存{ settings-ui-document-mode-enter-creates-a-new-block }。
+toast-save-outdenting-failed = 无法保存{ settings-ui-logical-outdenting }。
+toast-save-week-start-failed = 无法保存{ settings-ui-first-day-of-week }。
+toast-save-page-format-failed = 无法保存{ settings-ui-file-format }。
+toast-save-favorites-failed = 无法保存{ sidebar-favorites }。
+toast-save-workflow-failed = 无法保存{ settings-ui-task-workflow }。
+toast-save-asset-format-failed = 无法保存{ settings-ui-new-asset-filename }。
+toast-save-launcher-ranking-failed = 无法保存{ settings-ui-learn-ctrl-k-choices }。
+toast-save-media-editor-failed = 无法保存媒体编辑器命令。
+toast-save-reference-click-failed = 无法保存{ settings-ui-click-a-block-reference-to-zoom-in }。
+toast-save-copy-collapsed-failed = 无法保存{ settings-ui-strip-collapsed-when-copying }。
+toast-save-hover-delay-failed = 无法保存{ settings-hover-preview-delay }。
+toast-save-search-results-failed = 无法保存搜索结果偏好。
+toast-save-navigation-buttons-failed = 无法保存{ settings-mobile-navigation-label }。
+toast-save-query-text-failed = 无法保存查询文本偏好。
+toast-save-reuse-tabs-failed = 无法保存{ settings-ui-switch-to-an-already-open-tab-when-navigating }。
+toast-save-note-layout-failed = 无法保存{ settings-ui-right-to-left-note-layout }。
+toast-save-query-export-limit-failed = 无法保存{ query-export-limit-setting-query-export-size-limit }。
+toast-save-reference-completion-failed = 无法保存{ settings-ui-space-after-inserting-a-reference }。
+toast-save-local-images-failed = 无法保存{ settings-ui-load-local-file-images }。
+toast-save-smooth-scroll-failed = 无法保存{ settings-ui-smooth-scrolling-experimental }。
+toast-save-style-failed = 无法保存样式设置。
+toast-save-gallery-theme-failed = 无法保存主题库主题。
+toast-save-automatic-updates-failed = 无法保存{ about-check-for-updates-automatically }。
+toast-save-comment-author-failed = 无法保存{ comment-name-label }。
+toast-save-comment-prompt-failed = 无法保存评论名称提示。
+toast-save-codemirror-failed = 无法保存编辑器选择。
+toast-save-link-autocomplete-failed = 无法保存{ settings-ui-link-autocomplete-default }。
+toast-save-capture-enter-failed = 无法保存{ settings-ui-quick-capture-enter-key }。
+toast-save-file-watcher-failed = 无法保存{ settings-ui-watch-for-external-edits }。
+toast-save-spellcheck-failed = 无法保存{ settings-ui-spell-checker }。
+toast-save-spellcheck-languages-failed = 无法保存{ settings-ui-spellcheck-languages }。
+toast-save-workspaces-failed = 无法保存{ settings-show-workspaces }。
+toast-save-help-button-failed = 无法保存{ settings-show-help-button }。
+toast-save-breadcrumb-auto-expand-failed = 无法保存{ settings-breadcrumb-auto-expand }。
+toast-save-breadcrumb-scroll-expanded-to-left-failed = 无法保存{ settings-breadcrumb-scroll-expanded-to-left }。
+toast-save-breadcrumb-headings-only-failed = 无法保存{ settings-breadcrumb-headings-only }。
+toast-save-breadcrumb-panel-width-failed = 无法保存{ settings-breadcrumb-panel-width }。
+toast-save-breadcrumb-panel-height-failed = 无法保存{ settings-breadcrumb-panel-height }。
+toast-save-breadcrumb-sticky-failed = 无法保存{ settings-breadcrumb-sticky }。
+toast-save-sidebar-breadcrumb-headings-only-failed = 无法保存{ settings-sidebar-breadcrumb-headings-only }。
+toast-save-auto-embed-failed = 无法保存{ settings-auto-embed-video-links }。
+toast-save-tray-show-failed = 无法保存{ settings-prose-show-tine-in-the-system-tray }。
+toast-save-tray-minimize-failed = 无法保存{ settings-prose-minimize-to-tray }。
+toast-save-tray-start-failed = 无法保存{ settings-prose-start-minimized-to-tray }。

@@ -8,6 +8,10 @@ export interface PageTarget {
   path?: string;
 }
 
+/** Where a page now lives, for a view that showed `page`; null when it is not
+ *  the page that moved. A rename's one answer for views of a moved page. */
+export type PageFollower = (page: PageTarget) => PageTarget | null;
+
 export type QueryPresentation = ViewKind;
 
 export interface QueryRoute {
@@ -53,6 +57,8 @@ export type Route =
   | { kind: "conflicts" }
   /** The full All Pages list: a view of the page inventory, never a file. */
   | { kind: "all-pages" }
+  /** The full Namespaces tree: a view of the page-name inventory, never a file. */
+  | { kind: "namespaces" }
   | { kind: "all-graphs" }
   | QueryRoute
   | PdfRoute

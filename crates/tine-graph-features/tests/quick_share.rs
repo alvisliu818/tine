@@ -1,16 +1,11 @@
-//! Quick share generation 1, writer side (`docs/contracts/quick-share.md`):
-//! the envelope, closure of the shared slice, and the frozen fixtures the
-//! viewer decodes (`tests/fixtures/quick-share/g1/`, also read by
-//! `src/quickShare/quickShare.fixtures.test.ts`).
+//! Quick-share source closure, envelope integrity, and viewer fixtures.
 //!
 //! `TINE_QUICK_SHARE_FIXTURES=write` writes a fixture case that does not exist
 //! yet and refreshes every `writer.json`; a frozen `tine-share.bin`,
 //! `document.json` or `link.txt` is never rewritten.
 use serde_json::Value;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use tine_core::query::wire_parse::QueryTextDialect;
 use tine_graph_features::publish_query::QueryExportRequest;
 use tine_graph_features::quick_share::{
@@ -26,15 +21,7 @@ const LOGIN: &str = "tine-fixture";
 const GIST: &str = "0123456789abcdef0123";
 
 fn base() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-quick-share-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("scratch")).unwrap();
-    root
+    crate::test_support::fresh_dir("tine-quick-share-")
 }
 
 /// The fixture corpus: the cases the contract pins (aliases, two identical
@@ -50,7 +37,7 @@ fn corpus(root: &Path) -> Store {
     let files: &[(&str, &str)] = &[
         (
             "logseq/config.edn",
-            "{:file/name-format :triple-lowbar\n :hidden [\"hidden\"]}\n",
+            "{:file/name-format :triple-lowbar\n :hidden [\"hidden\"]\n :start-of-week 1\n :favorites [\"PRIVATE-FAVORITE\"]\n :macros {:greet ; preserve this gap\n \"Hello $1\" :unused \"UNUSED-MACRO-SECRET\"}}\n",
         ),
         (
             "pages/Project.md",
@@ -79,6 +66,8 @@ fn corpus(root: &Path) -> Store {
             "- OUTSIDE-MARKER links [[Project]]\n  outside-only-prop:: OUTSIDE-VALUE\n- TODO OUTSIDE-TASK\n",
         ),
         ("hidden/Hidden.md", "- HIDDEN-MARKER links [[Project]]\n"),
+        ("pages/Comments.md", "- public body sentinel\n  - private comment sentinel\n    tine.quote:: public body sentinel\n    - private reply sentinel\n"),
+        ("pages/Configured.md", "- {{greet reader}}\n- `{{unused}}` is example code\n"),
     ];
     for (rel, body) in files {
         fs::write(graph.join(rel), body).unwrap();
@@ -94,41 +83,183 @@ fn request(argument: &str, name: &str) -> QueryExportRequest {
         dialect: QueryTextDialect::MacroTql,
         properties: vec![],
         current_page: None,
+        textual_current_page: None,
         name: name.into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: true,
+        include_comments: None,
     }
 }
 
+/// The corpus's one macro written in page properties (`Dashboard`'s
+/// `description::`), and a selection that holds it and the page it finds.
+const PAGE_PROPERTY_QUERY: &str = "(page-property type note)";
+const PAGE_QUERIES: &str = "@page and name = 'Dashboard' or name = 'Notes ü'";
+
 const MANY: &str = "@page and name = 'Project' or name = 'Notes ü' or name = 'Dashboard' or name = 'Empty' or name = 'Org page' or name = 'Oct 17th, 2026' or name = 'Secret' or name = 'Hidden'";
 
-fn document(
-    store: &Store,
-    root: &Path,
-    argument: &str,
-    name: &str,
-) -> (quick_share::SharePreview, Vec<u8>) {
-    let prepared = quick_share::prepare(
-        store,
-        &request(argument, name),
-        CREATED_AT,
-        &root.join("scratch"),
-    )
-    .unwrap();
-    assert_eq!(
-        fs::read_dir(root.join("scratch")).unwrap().count(),
-        0,
-        "the private build graph is removed"
-    );
+fn document(store: &Store, argument: &str, name: &str) -> (quick_share::SharePreview, Vec<u8>) {
+    let prepared = quick_share::prepare(store, &request(argument, name), CREATED_AT).unwrap();
     let doc = gunzip_bounded(&prepared.payload, quick_share::MAX_DOCUMENT_BYTES).unwrap();
     (prepared.preview, doc)
 }
 
 #[test]
+fn both_writers_report_omitted_config_when_logseq_cannot_read_it() {
+    let _integration_guard = crate::integration_lock();
+    let root = base();
+    let graph = root.join("graph");
+    let exports = root.join("exports");
+    fs::create_dir_all(graph.join("logseq")).unwrap();
+    fs::create_dir_all(graph.join("pages")).unwrap();
+    fs::create_dir_all(&exports).unwrap();
+    let config_source =
+        r#"{:start-of-week 1 :property-pages/enabled? false :bad #unknown ["Private"]}"#;
+    fs::write(graph.join("logseq/config.edn"), config_source).unwrap();
+    fs::write(graph.join("pages/Selected.md"), "- TODO selected\n").unwrap();
+    let store = Store::open(&graph, Default::default()).unwrap().0;
+    store.whole_graph().unwrap();
+    assert_eq!(store.config().config.start_of_week, 1);
+    let (preview, bytes) = document(&store, "@page and name = 'Selected'", "Share");
+    assert!(preview.config_settings_omitted);
+    let share: Value = serde_json::from_slice(&bytes).unwrap();
+    let receipt = tine_graph_features::publish_query::publish_live(
+        &store,
+        &exports,
+        "Folder",
+        true,
+        true,
+        &[(
+            "index.html".into(),
+            b"<html><head><title>Tine</title></head></html>".to_vec(),
+        )],
+    )
+    .unwrap();
+    assert!(receipt
+        .warnings
+        .iter()
+        .any(|note| note.contains("config.edn")));
+    let folder: Value = serde_json::from_slice(
+        &fs::read(Path::new(&receipt.path).join("app/snapshot.json")).unwrap(),
+    )
+    .unwrap();
+    for snapshot in [&share["snapshot"], &folder] {
+        let config = snapshot["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["path"] == "logseq/config.edn")
+            .unwrap()["text"]
+            .as_str()
+            .unwrap();
+        assert!(!config.contains("Private"));
+        assert!(tine_core::Config::parse(config)
+            .publication_reading_values()
+            .is_empty());
+    }
+    assert_eq!(
+        fs::read_to_string(graph.join("logseq/config.edn")).unwrap(),
+        config_source
+    );
+}
+
+#[test]
+fn malformed_namespaced_hidden_stays_out_of_both_publication_selectors() {
+    let _integration_guard = crate::integration_lock();
+    let mut admissions = Vec::new();
+    for newline in ["\n", "\r\n"] {
+        for root_prefix in ["#:demo", "^:meta #:demo", "#^:meta #:demo"] {
+            for (damage, entries) in [
+                ("valid control", ":_/hidden [\"pages/Secret.md\"]}"),
+                ("torn vector", ":_/hidden [\"pages/Secret.md\""),
+                ("torn root", ":_/hidden [\"pages/Secret.md\"]"),
+                ("invalid escape", r#":_/hidden ["pages/Secret.md" "\q"]}"#),
+                (
+                    "unknown sibling tag",
+                    ":_/hidden [\"pages/Secret.md\"]\n :other #unknown []}",
+                ),
+                (
+                    "unknown tag before exclusion",
+                    ":other #unknown []\n :_/hidden [\"pages/Secret.md\"]}",
+                ),
+                (
+                    "invalid escape before exclusion",
+                    r#":other "bad\q" :_/hidden ["pages/Secret.md"]}"#,
+                ),
+                (
+                    "malformed character before exclusion",
+                    r#":other \malformed :_/hidden ["pages/Secret.md"]}"#,
+                ),
+                (
+                    "duplicate effective key",
+                    ":_/hidden [\"pages/Secret.md\"]\n :_/hidden []}",
+                ),
+            ] {
+                let root = base();
+                let graph = root.join("graph");
+                let exports = root.join("exports");
+                fs::create_dir_all(graph.join("logseq")).unwrap();
+                fs::create_dir_all(graph.join("pages")).unwrap();
+                fs::create_dir_all(&exports).unwrap();
+                let source = format!("{root_prefix}{{\n {entries}\n").replace('\n', newline);
+                fs::write(graph.join("logseq/config.edn"), &source).unwrap();
+                fs::write(graph.join("pages/Secret.md"), "- Synthetic secret\n").unwrap();
+                let store = Store::open(&graph, Default::default()).unwrap().0;
+                store.whole_graph().unwrap();
+
+                let share = quick_share::prepare(
+                    &store,
+                    &request("@page and name = 'Secret'", "Share"),
+                    CREATED_AT,
+                );
+                let folder = tine_graph_features::publish_query::publish_live_home(
+                    &store,
+                    &exports,
+                    "Folder",
+                    true,
+                    true,
+                    Some("Secret"),
+                    &[(
+                        "index.html".into(),
+                        b"<html><head><title>Tine</title></head></html>".to_vec(),
+                    )],
+                );
+                let label = format!("{root_prefix} / {newline:?} / {damage}");
+                for (selector, error, expected) in [
+                    (
+                        "quick share",
+                        share.err(),
+                        "query selects no pages to share",
+                    ),
+                    (
+                        "live folder",
+                        folder.err(),
+                        "requested home page is not among the exported pages",
+                    ),
+                ] {
+                    match error {
+                        Some(error) => {
+                            assert!(error.to_string().contains(expected), "{label}: {error}")
+                        }
+                        None => admissions.push(format!("{label} / {selector}")),
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        admissions.is_empty(),
+        "Secret admitted by:\n{}",
+        admissions.join("\n")
+    );
+}
+
+#[test]
 fn quick_share_envelope_round_trips_and_refuses_damage() {
+    let _integration_guard = crate::integration_lock();
     let payload = b"the share document";
     let envelope = seal(payload, &KEY, &SHARE_ID, &NONCE);
     assert_eq!(open(&envelope, &KEY).unwrap(), payload);
@@ -185,18 +316,39 @@ fn quick_share_envelope_round_trips_and_refuses_damage() {
     assert_eq!(open(&sealed.envelope, &sealed.key).unwrap(), payload);
 }
 
+pub(super) fn snapshot_graph(snapshot: &Value) -> tine_store::WholeGraph {
+    assert_eq!(snapshot["schema"], 2);
+    tine_store::WholeGraph::from_files(
+        snapshot["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                (
+                    file["path"].as_str().unwrap().to_owned(),
+                    file["text"].as_str().unwrap().as_bytes().to_vec(),
+                )
+            })
+            .collect(),
+        Vec::new(),
+        false,
+    )
+    .unwrap()
+    .0
+}
+
 #[test]
 fn quick_share_is_closed_to_the_shared_pages() {
     let _integration_guard = crate::integration_lock();
     let root = base();
     let store = corpus(&root);
-    let (preview, doc) = document(&store, &root, MANY, "Fixture share");
+    let (preview, doc) = document(&store, MANY, "Fixture share");
     let names: Vec<_> = preview.pages.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names.len(), 6, "{names:?}");
     assert!(!names.contains(&"Secret"));
     assert_eq!(preview.left_out.len(), 1);
     assert_eq!(preview.left_out[0].name, "Secret");
-    let text = String::from_utf8(doc.clone()).unwrap();
+    let text = std::str::from_utf8(&doc).unwrap();
     for leak in [
         "SECRET-MARKER",
         "secret-prop",
@@ -207,39 +359,52 @@ fn quick_share_is_closed_to_the_shared_pages() {
         "HIDDEN-MARKER",
         "Outside",
         "Secret",
+        "hidden",
         "tine-quick-share-",
         root.to_str().unwrap(),
-        "select-query",
+        "name = 'Project'",
     ] {
         assert!(!text.contains(leak), "the share carries {leak:?}");
     }
     let doc: Value = serde_json::from_slice(&doc).unwrap();
-    assert_eq!(doc["quick_share"], 1);
-    assert_eq!(doc["created_at"], CREATED_AT);
-    assert_eq!(doc["title"], "Fixture share");
+    assert_eq!(doc.as_object().unwrap().len(), 2);
+    assert_eq!(doc["quick_share"], 2);
     let snapshot = &doc["snapshot"];
-    assert_eq!(snapshot["schema"], 1);
+    assert_eq!(snapshot["name"], "Fixture share");
     assert_eq!(snapshot["exported_at"], CREATED_AT);
-    assert_eq!(snapshot["home"], "Fixture share");
-    // The selecting query never ships: the home only lists the pages.
-    assert!(!text.contains("name = 'Project'"));
-    // A baked query on a shared page answers from shared pages only.
-    let tasks = snapshot["queries"]
-        .as_array()
-        .unwrap()
+    assert_eq!(snapshot.as_object().unwrap().len(), 4);
+    let graph = snapshot_graph(snapshot);
+    assert_eq!(
+        graph.config().default_home.as_deref(),
+        Some("Fixture share")
+    );
+    let corpus = graph.corpus(None, true);
+    let home = corpus
+        .pages
         .iter()
-        .find(|q| q["host"] == "Project")
+        .find(|page| page.name == "Fixture share")
         .unwrap();
-    let rows = serde_json::to_string(&tasks["result"]).unwrap();
-    assert!(rows.contains("first task") && rows.contains("org task"));
-    // Backlinks and aliases come from the slice.
-    let backlinks = serde_json::to_string(&snapshot["backlinks"]["Project"]).unwrap();
-    assert!(backlinks.contains("journal note"));
-    assert!(snapshot["aliases"]
-        .as_array()
-        .unwrap()
+    let links: Vec<_> = home
+        .document
+        .roots
         .iter()
-        .any(|a| a[0] == "proj" || a[0] == "Proj"));
+        .map(|block| block.raw())
+        .collect();
+    assert_eq!(
+        links,
+        preview
+            .pages
+            .iter()
+            .map(|page| format!("[[{}]]", page.name))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(graph.link_target("Proj").name, "Project");
+    assert!(graph.backlinks("Project").unwrap().iter().any(|group| {
+        group
+            .blocks
+            .iter()
+            .any(|block| block.raw.contains("journal note"))
+    }));
 }
 
 #[test]
@@ -247,25 +412,24 @@ fn quick_share_of_one_page_is_that_page() {
     let _integration_guard = crate::integration_lock();
     let root = base();
     let store = corpus(&root);
-    let (preview, doc) = document(&store, &root, "@page and name = 'Empty'", "Ignored");
+    let (preview, doc) = document(&store, "@page and name = 'Empty'", "Ignored");
     assert_eq!(preview.title, "Empty");
     let doc: Value = serde_json::from_slice(&doc).unwrap();
-    assert_eq!(doc["snapshot"]["home"], "Empty");
-    assert_eq!(doc["snapshot"]["pages"].as_array().unwrap().len(), 1);
+    let graph = snapshot_graph(&doc["snapshot"]);
+    assert_eq!(graph.config().default_home.as_deref(), Some("Empty"));
+    assert_eq!(graph.corpus(None, true).pages.len(), 1);
     for name in ["Project", "proj", "/Project/"] {
-        let clash = quick_share::prepare(
+        let result = quick_share::prepare(
             &store,
             &request("@page and name = 'Project' or name = 'Empty'", name),
             CREATED_AT,
-            &root.join("scratch"),
         );
-        let message = clash.err().map(|e| e.to_string()).unwrap_or_default();
+        let message = result.err().map(|e| e.to_string()).unwrap_or_default();
         assert!(
             message.contains("give the share another name"),
             "{name}: {message}"
         );
     }
-    // Review g1 r2 B1: a BOM is not whitespace to page_key, so this name is no clash (the viewer agrees).
     let bom = quick_share::prepare(
         &store,
         &request(
@@ -273,169 +437,221 @@ fn quick_share_of_one_page_is_that_page() {
             "Project\u{feff}",
         ),
         CREATED_AT,
-        &root.join("scratch"),
     );
     assert!(bom.is_ok(), "{:?}", bom.err().map(|e| e.to_string()));
-    let refused = quick_share::prepare(
+    assert!(quick_share::prepare(
         &store,
         &request("@page and name = 'Secret'", "x"),
-        CREATED_AT,
-        &root.join("scratch"),
-    );
-    assert!(refused.is_err());
+        CREATED_AT
+    )
+    .is_err());
 }
 
-/// The share lists its pages in the order the review showed (by path), not in
-/// the directory order of the private build graph, which differs by
-/// filesystem: the same selection must make the same document on Linux, macOS
-/// and Windows.
+#[test]
+fn quick_share_of_the_deepest_page_the_app_opens() {
+    let _integration_guard = crate::integration_lock();
+    let root = base();
+    let graph = root.join("graph");
+    fs::create_dir_all(graph.join("pages")).unwrap();
+    let levels = tine_core::outline_kernel::OUTLINE_MAX_DEPTH;
+    let text: String = (0..levels)
+        .map(|level| format!("{}- level {level}\n", "  ".repeat(level)))
+        .collect();
+    fs::write(graph.join("pages/Deep.md"), &text).unwrap();
+    let store = Store::open(&graph, Default::default()).unwrap().0;
+    let (preview, doc) = document(&store, "@page and name = 'Deep'", "Ignored");
+    assert_eq!(preview.pages.len(), 1);
+    let doc: Value = serde_json::from_slice(&doc).unwrap();
+    let core = snapshot_graph(&doc["snapshot"]);
+    let corpus = core.corpus(None, true);
+    let mut depth = 0;
+    let mut roots = corpus.pages[0].document.roots.as_slice();
+    while let Some(block) = roots.first() {
+        depth += 1;
+        roots = &block.children;
+    }
+    assert_eq!(depth, levels);
+}
+
+#[test]
+fn quick_share_keeps_queries_in_page_properties_and_body() {
+    let _integration_guard = crate::integration_lock();
+    let store = corpus(&base());
+    let (_, doc) = document(&store, PAGE_QUERIES, "Fixture share");
+    let doc: Value = serde_json::from_slice(&doc).unwrap();
+    let graph = snapshot_graph(&doc["snapshot"]);
+    let corpus = graph.corpus(None, true);
+    let dashboard = corpus
+        .pages
+        .iter()
+        .find(|page| page.name == "Dashboard")
+        .unwrap();
+    assert!(dashboard
+        .document
+        .pre_block
+        .as_deref()
+        .unwrap()
+        .contains(&format!("{{{{query {PAGE_PROPERTY_QUERY}}}}}")));
+    assert!(dashboard.document.roots[0]
+        .raw()
+        .contains("{{query (task TODO)}}"));
+    let registry = graph
+        .query_ir(tine_store::IrRequest::Registry, &Default::default())
+        .unwrap()
+        .unwrap();
+    let tine_store::IrAnswer::Registry(registry) = registry else {
+        panic!("expected registry")
+    };
+    let query = tine_core::query::wire_parse::parse_query_pair(
+        PAGE_PROPERTY_QUERY,
+        QueryTextDialect::MacroQuery,
+        &[],
+        &registry,
+    );
+    let view = tine_core::query::wire_parse::anchored_view(&query, query.query.anchor);
+    let result = graph
+        .query_ir(
+            tine_store::IrRequest::Run {
+                query: &query.query,
+                view: &view,
+                context: &Default::default(),
+            },
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let tine_store::IrAnswer::Result(result) = result else {
+        panic!("expected query answer")
+    };
+    assert!(serde_json::to_string(&result.rows)
+        .unwrap()
+        .contains("Notes ü"));
+}
+
 #[test]
 fn quick_share_lists_pages_in_the_order_the_review_showed() {
     let _integration_guard = crate::integration_lock();
-    let root = base();
-    let store = corpus(&root);
-    let (preview, doc) = document(&store, &root, MANY, "Fixture share");
+    let store = corpus(&base());
+    let (preview, doc) = document(&store, MANY, "Fixture share");
     let doc: Value = serde_json::from_slice(&doc).unwrap();
     let reviewed: Vec<&str> = preview.pages.iter().map(|p| p.path.as_str()).collect();
     assert!(reviewed.len() > 3 && reviewed.windows(2).all(|w| w[0] < w[1]));
-    for key in ["pages", "entries"] {
-        let shared: Vec<&str> = doc["snapshot"][key]
-            .as_array()
+    let files = doc["snapshot"]["files"].as_array().unwrap();
+    let listed: Vec<_> = files[..reviewed.len()]
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, reviewed);
+}
+
+fn fixture_root(generation: u8) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tests/fixtures/quick-share/g{generation}"))
+}
+
+fn frozen_document(directory: &Path) -> Vec<u8> {
+    let opened = open(
+        fs::read_to_string(directory.join("tine-share.bin"))
             .unwrap()
-            .iter()
-            .filter_map(|p| p["path"].as_str())
-            .filter(|path| !path.is_empty())
-            .collect();
-        assert_eq!(shared, reviewed, "{key}");
-    }
+            .trim_end(),
+        &KEY,
+    )
+    .unwrap();
+    let actual = gunzip_bounded(&opened, quick_share::MAX_DOCUMENT_BYTES).unwrap();
+    assert_eq!(actual, fs::read(directory.join("document.json")).unwrap());
+    actual
 }
 
-/// Runtime block ids are fresh per parse; a golden compares them by position.
-fn normalize(doc: &mut Value) {
-    fn collect(v: &Value, ids: &mut HashMap<String, String>) {
-        match v {
-            Value::Object(map) => {
-                if map.get("has_id") == Some(&Value::Bool(false)) {
-                    if let Some(Value::String(id)) = map.get("id") {
-                        let next = format!("runtime-{}", ids.len());
-                        ids.entry(id.clone()).or_insert(next);
-                    }
-                }
-                map.values().for_each(|c| collect(c, ids));
-            }
-            Value::Array(items) => items.iter().for_each(|c| collect(c, ids)),
-            _ => {}
+#[test]
+fn quick_share_generation_1_frozen_fixtures_stay_readable() {
+    let _integration_guard = crate::integration_lock();
+    for case in ["pages", "one-page", "answers", "page-queries"] {
+        let directory = fixture_root(1).join(case);
+        let document = frozen_document(&directory);
+        for bytes in [document, fs::read(directory.join("writer.json")).unwrap()] {
+            quick_share::validate_legacy_document(&bytes).unwrap();
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(parsed["quick_share"], 1, "{case}");
+            assert_eq!(parsed["snapshot"]["schema"], 1, "{case}");
         }
-    }
-    fn replace(v: &mut Value, ids: &HashMap<String, String>) {
-        match v {
-            Value::String(s) => {
-                if let Some(to) = ids.get(s) {
-                    *s = to.clone();
-                }
-            }
-            Value::Object(map) => map.values_mut().for_each(|c| replace(c, ids)),
-            Value::Array(items) => items.iter_mut().for_each(|c| replace(c, ids)),
-            _ => {}
-        }
-    }
-    let mut ids = HashMap::new();
-    collect(doc, &mut ids);
-    replace(doc, &ids);
-}
-
-/// Put the page-ordered parts of a document in path order, so a document
-/// written before the writer listed pages by path (the frozen fixtures came
-/// out in the writing machine's directory order) compares with one written
-/// today. Only order is canonicalized: every page, entry, query and home link
-/// must still be equal, and `writer.json` (below) stays an exact byte golden.
-fn canonical_page_order(doc: &mut Value) {
-    fn path(v: &Value) -> String {
-        v["path"].as_str().unwrap_or_default().to_owned()
-    }
-    let snapshot = &mut doc["snapshot"];
-    for key in ["pages", "entries"] {
-        if let Some(items) = snapshot[key].as_array_mut() {
-            items.sort_by_key(path);
-        }
-    }
-    if let Some(queries) = snapshot["queries"].as_array_mut() {
-        queries.sort_by_key(|q| q["host"].as_str().unwrap_or_default().to_owned());
-    }
-    // The home page lists the pages in order, each link numbered by position.
-    if let Some(pages) = snapshot["pages"].as_array_mut() {
-        for page in pages.iter_mut().filter(|p| p["path"] == "") {
-            if let Some(blocks) = page["blocks"].as_array_mut() {
-                blocks.sort_by_key(|b| b["raw"].as_str().unwrap_or_default().to_owned());
-                for (index, block) in blocks.iter_mut().enumerate() {
-                    block["id"] = Value::String(format!("published-page:{index}"));
-                }
-            }
-        }
+        assert_eq!(
+            fs::read_to_string(directory.join("link.txt")).unwrap(),
+            format!("https://tine.page/s/1/#{LOGIN}/{GIST}/{}\n", b64u(&KEY)),
+        );
     }
 }
 
 #[test]
-fn quick_share_generation_1_fixtures_stay_readable() {
+fn quick_share_generation_2_fixtures_match_the_writer() {
     let _integration_guard = crate::integration_lock();
     let write = std::env::var("TINE_QUICK_SHARE_FIXTURES").as_deref() == Ok("write");
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/quick-share/g1");
-    let root = base();
-    let store = corpus(&root);
-    for (case, argument, name) in [
-        ("pages", MANY, "Fixture share"),
-        ("one-page", "@page and name = 'Project'", "Ignored"),
+    let store = corpus(&base());
+    for (case, argument) in [
+        ("pages", MANY),
+        ("page-queries", PAGE_QUERIES),
+        ("comments-excluded", "@page and name = 'Comments'"),
+        ("reduced-config", "@page and name = 'Configured'"),
     ] {
-        let (_, doc) = document(&store, &root, argument, name);
-        let mut fresh: Value = serde_json::from_slice(&doc).unwrap();
-        let mut fresh_canonical = fresh.clone();
-        normalize(&mut fresh);
-        let case_dir = dir.join(case);
-        let bin = case_dir.join("tine-share.bin");
-        if !bin.exists() {
+        let mut request = request(argument, "Fixture share");
+        request.include_comments = Some(case != "comments-excluded");
+        let prepared = quick_share::prepare(&store, &request, CREATED_AT).unwrap();
+        let doc = gunzip_bounded(&prepared.payload, quick_share::MAX_DOCUMENT_BYTES).unwrap();
+        let parsed: Value = serde_json::from_slice(&doc).unwrap();
+        let graph = snapshot_graph(&parsed["snapshot"]);
+        if case == "comments-excluded" {
+            let text = std::str::from_utf8(&doc).unwrap();
+            assert!(text.contains("public body sentinel"));
             assert!(
-                write,
-                "missing frozen fixture {case}; run with TINE_QUICK_SHARE_FIXTURES=write"
+                !text.contains("private comment sentinel")
+                    && !text.contains("private reply sentinel")
             );
-            fs::create_dir_all(&case_dir).unwrap();
-            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(9));
-            std::io::Write::write_all(&mut gz, &doc).unwrap();
-            fs::write(&bin, seal(&gz.finish().unwrap(), &KEY, &SHARE_ID, &NONCE)).unwrap();
-            fs::write(case_dir.join("document.json"), &doc).unwrap();
-            fs::write(
-                case_dir.join("link.txt"),
-                quick_share::link(LOGIN, GIST, &KEY) + "\n",
-            )
-            .unwrap();
         }
-        // The frozen bytes open to the frozen document, forever.
-        let frozen_doc = fs::read(case_dir.join("document.json")).unwrap();
-        let opened = open(fs::read_to_string(&bin).unwrap().trim_end(), &KEY).unwrap();
-        assert_eq!(
-            gunzip_bounded(&opened, 64 << 20).unwrap(),
-            frozen_doc,
-            "{case}"
-        );
-        // The writer still produces that document (runtime ids aside): an
-        // app-side DTO change that alters generation 1 fails here.
-        let golden = case_dir.join("writer.json");
-        let fresh_text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
+        if case == "reduced-config" {
+            let config = graph.config();
+            assert_eq!(config.start_of_week, 1);
+            assert_eq!(config.macros.len(), 1);
+            assert_eq!(
+                config.macros.get("greet").map(String::as_str),
+                Some("Hello $1")
+            );
+            assert!(config.favorites.is_empty());
+            let text = std::str::from_utf8(&doc).unwrap();
+            for private in [
+                "UNUSED-MACRO-SECRET",
+                "PRIVATE-FAVORITE",
+                "preserve this gap",
+            ] {
+                assert!(!text.contains(private));
+            }
+        }
+        let directory = fixture_root(2).join(case);
+        let link = quick_share::link(LOGIN, GIST, &KEY) + "\n";
+        let golden = serde_json::to_string_pretty(&parsed).unwrap() + "\n";
         if write {
-            fs::write(&golden, &fresh_text).unwrap();
+            fs::create_dir_all(&directory).unwrap();
+            let envelope = directory.join("tine-share.bin");
+            if !envelope.exists() {
+                fs::write(envelope, seal(&prepared.payload, &KEY, &SHARE_ID, &NONCE)).unwrap();
+                fs::write(directory.join("document.json"), &doc).unwrap();
+                fs::write(directory.join("link.txt"), &link).unwrap();
+            }
+            fs::write(directory.join("writer.json"), &golden).unwrap();
         }
-        let mut frozen: Value = serde_json::from_slice(&frozen_doc).unwrap();
-        canonical_page_order(&mut frozen);
-        canonical_page_order(&mut fresh_canonical);
-        normalize(&mut frozen);
-        normalize(&mut fresh_canonical);
+        let frozen = frozen_document(&directory);
+        if case == "reduced-config" {
+            assert!(std::str::from_utf8(&frozen)
+                .unwrap()
+                .contains("preserve this gap"));
+        } else {
+            assert_eq!(frozen, doc, "{case}: frozen bytes drifted");
+        }
         assert_eq!(
-            fs::read_to_string(&golden).unwrap(),
-            fresh_text,
-            "{case}: writer drifted"
+            fs::read_to_string(directory.join("link.txt")).unwrap(),
+            link
         );
         assert_eq!(
-            frozen, fresh_canonical,
-            "{case}: writer no longer writes the frozen document"
+            fs::read_to_string(directory.join("writer.json")).unwrap(),
+            golden
         );
     }
 }

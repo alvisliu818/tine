@@ -7,10 +7,12 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildInputState, normalizedBuildInputState } from "./build-e2e-inputs.mjs";
+import { allowsLocalDirtyBuild, buildInputState, normalizedBuildInputState } from "./build-e2e-inputs.mjs";
 import { windowsWebviewProfileSnapshot } from "./e2e-capabilities.mjs";
 import { privateSessionLaunch } from "./lib/e2e-session-bus.mjs";
 import { accountHomeFixture } from "./lib/e2e-account-home.mjs";
+import { defaultClassicEditorProfile } from "./lib/e2e-classic-profile.mjs";
+import { BY_NAME, selectScenarios } from "./lib/e2e-scenario-selection.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const contractsPath = path.join(root, "tests/ui-regressions/e2e-contracts.json");
@@ -70,6 +72,13 @@ if (portableX11Deps) {
   baseProcessEnv.PATH = `${path.join(portableX11Deps, "usr/bin")}${path.delimiter}${baseProcessEnv.PATH || ""}`;
 }
 
+// A scenario marked BY_NAME (a fourth element) is left out of the suite's
+// workflow fan-out (`--fan-out`) and CI whole-suite runs, so a workflow runs it
+// only when dispatched by its id. A local whole-suite run still includes it.
+
+// This table is the one owner of which scenarios exist and which of them a suite
+// fans out to. Workflows and tests ask it (`<suite> --fan-out`, `<suite> --scripts`)
+// instead of keeping a copy of the list.
 const suites = {
   "plugin-revocation": [
     ["plugin-revocation", "scripts/e2e-plugin-revocation.mjs", {}],
@@ -86,6 +95,75 @@ const suites = {
     ["sheets", "scripts/e2e-sheets.mjs", {}],
   ],
   "linux-release": [
+    // Feature journeys also run by name during the default-editor migration.
+    ["sw-preview-tabs", "scripts/e2e-sw-preview-tabs.mjs", {}, BY_NAME],
+    ["query-subscriptions", "scripts/e2e-query-subscriptions.mjs", {}, BY_NAME],
+    ["prop-hiding", "scripts/e2e-prop-hiding.mjs", {}, BY_NAME],
+    ["margin-polish", "scripts/e2e-margin-polish.mjs", {}, BY_NAME],
+    ["editor-bugs", "scripts/e2e-editor-bugs.mjs", { E2E_CLASSIC_PROFILE: "1" }, BY_NAME],
+    ["parity-09", "scripts/e2e-parity-09.mjs", {}, BY_NAME],
+    ["code-scrollbar", "scripts/e2e-code-scrollbar.mjs", {}, BY_NAME],
+    ["dup-id-row-resolve", "scripts/e2e-dup-id-row-resolve.mjs", {}, BY_NAME],
+    ["journal-fileless-days", "scripts/e2e-journal-fileless-days.mjs", {}, BY_NAME],
+    ["page-icons", "scripts/e2e-page-icons.mjs", {}, BY_NAME],
+    ["cm-ns-completion", "scripts/e2e-cm-ns-completion.mjs", {}, BY_NAME],
+    ["large-page", "scripts/e2e-large-page.mjs", {}, BY_NAME],
+    ["journal-sections", "scripts/e2e-journal-sections.mjs", {}, BY_NAME],
+    ["result-membership", "scripts/e2e-result-membership.mjs", {}, BY_NAME],
+    ["grid-edit-first", "scripts/e2e-grid-edit-first.mjs", {}, BY_NAME],
+    ["journal-keys", "scripts/e2e-journal-keys.mjs", {}, BY_NAME],
+    ["cm-file-names", "scripts/e2e-cm-file-names.mjs", {}, BY_NAME],
+    ["gh741-doing-clockin", "scripts/e2e-gh741-doing-clockin.mjs", {}, BY_NAME],
+    ["gh726-embeds", "scripts/e2e-gh726-embeds.mjs", {}, BY_NAME],
+    ["gh906-delete-rendered", "scripts/e2e-gh906-delete-rendered.mjs", {}, BY_NAME],
+    ["rn-cf-org-body", "scripts/e2e-rn-cf-org-body.mjs", {}, BY_NAME],
+    ["beta-conflict-875", "scripts/e2e-beta-conflict-875.mjs", {}, BY_NAME],
+    ["pinyin", "scripts/e2e-pinyin.mjs", {}, BY_NAME],
+    ["ref-body-bench", "scripts/e2e-ref-body-bench.mjs", {}, BY_NAME],
+    ["editor-context", "scripts/e2e-editor-context.mjs", { E2E_CLASSIC_PROFILE: "1" }, BY_NAME],
+    ["pdf-area-ref", "scripts/e2e-pdf-area-ref.mjs", {}, BY_NAME],
+    ["linux-inline-preedit", "scripts/e2e-linux-inline-preedit.mjs", { E2E_CLASSIC_PROFILE: "1" }, BY_NAME],
+    ["reference-keys", "scripts/e2e-reference-keys.mjs", {}, BY_NAME],
+    ["gh729-page-template", "scripts/e2e-gh729-page-template.mjs", {}, BY_NAME],
+    // scripts/e2e-journals-today.mjs is not a release scenario: it needs a tine-store/test-faults build and
+    // E2E_HOLD_LOAD=1 (its contract `setup`), which a release binary cannot give it. It runs on its own build.
+    ["textarea-numbered-fence", "scripts/e2e-textarea-numbered-fence.mjs", {}, BY_NAME],
+    ["ref-embed-actions", "scripts/e2e-ref-embed-actions.mjs", {}, BY_NAME],
+    ["embed-find", "scripts/e2e-embed-find.mjs", {}, BY_NAME],
+    ["inline-checkbox", "scripts/e2e-inline-checkbox.mjs", {}, BY_NAME],
+    ["shift-click-selection", "scripts/e2e-shift-click-selection.mjs", {}, BY_NAME],
+    ["beta-page-paths", "scripts/e2e-beta-page-paths.mjs", {}, BY_NAME],
+    ["embed-look", "scripts/e2e-embed-look.mjs", {}, BY_NAME],
+    ["gh741-render-isolation", "scripts/e2e-gh741-render-isolation.mjs", {}, BY_NAME],
+    ["clipboard-roundtrip", "scripts/e2e-clipboard-roundtrip.mjs", {}, BY_NAME],
+    ["calm-query", "scripts/e2e-calm-query.mjs", {}, BY_NAME],
+    ["gh800-save-then-copy", "scripts/e2e-gh800-save-then-copy.mjs", {}, BY_NAME],
+    ["gh524-new-page-sidebar", "scripts/e2e-gh524-new-page-sidebar.mjs", {}, BY_NAME],
+    ["sw-r2-residue", "scripts/e2e-sw-r2-residue.mjs", {}, BY_NAME],
+    ["org-created-format", "scripts/e2e-org-created-format.mjs", {}, BY_NAME],
+    ["gh745-structural-edit-viewport", "scripts/e2e-gh745-structural-edit-viewport.mjs", {}, BY_NAME],
+    ["sweep-bugs", "scripts/e2e-sweep-bugs.mjs", {}, BY_NAME],
+    ["merge-sibling", "scripts/e2e-merge-sibling.mjs", {}, BY_NAME],
+    ["template-collapse", "scripts/e2e-template-collapse.mjs", {}, BY_NAME],
+    ["quit-signal", "scripts/e2e-quit-signal.mjs", {}, BY_NAME],
+    ["gh868-embed-outline", "scripts/e2e-gh868-embed-outline.mjs", {}, BY_NAME],
+    ["arrival-fresh-differential", "scripts/e2e-arrival-fresh-differential.mjs", {}, BY_NAME],
+    ["alias-autocomplete", "scripts/e2e-alias-autocomplete.mjs", {}, BY_NAME],
+    ["conflict-review-scroll", "scripts/e2e-conflict-review-scroll.mjs", {}, BY_NAME],
+    ["margin-comment", "scripts/e2e-margin-comment.mjs", {}, BY_NAME],
+    ["margin-column", "scripts/e2e-margin-column.mjs", {}, BY_NAME],
+    ["all-graphs", "scripts/e2e-all-graphs.mjs", {}, BY_NAME],
+    ["gh1041-switch-draft", "scripts/e2e-gh1041-switch-draft.mjs", {}, BY_NAME],
+    ["cm-query-alias", "scripts/e2e-cm-query-alias.mjs", {}, BY_NAME],
+    ["keyed-refresh", "scripts/e2e-keyed-refresh.mjs", {}, BY_NAME],
+    ["panes-keys", "scripts/e2e-panes-keys.mjs", {}, BY_NAME],
+    ["beta-win-863-809", "scripts/e2e-beta-win-863-809.mjs", {}, BY_NAME],
+    ["gh745-outdent", "scripts/e2e-gh745-windows-probe.mjs", {}, BY_NAME],
+    ["empty-page-edit", "scripts/e2e-empty-page-edit.mjs", {}, BY_NAME],
+    ["editor-content-height", "scripts/e2e-editor-content-height.mjs", {}, BY_NAME],
+    ["cm6-setting-restart", "scripts/e2e-cm6-setting-restart.mjs", { E2E_CLASSIC_PROFILE: "0" }, BY_NAME],
+    ["cm6-native", "scripts/e2e-editor-native.mjs", { E2E_EDITOR: "cm6" }],
+    ["textarea-native", "scripts/e2e-editor-native.mjs", { E2E_EDITOR: "textarea" }],
     ["wayland-app-id", "scripts/e2e-wayland-app-id.mjs", {}],
     ["caret-agenda", "scripts/e2e-caret.mjs", { CARET_MODE: "agenda", CARET_LABEL: "runner" }],
     ["caret-page", "scripts/e2e-caret.mjs", { CARET_MODE: "page", CARET_LABEL: "runner" }],
@@ -107,7 +185,7 @@ const suites = {
     ["tray", "scripts/e2e-tray.mjs", { E2E_WINDOW_MANAGER: "openbox" }],
     ["sheets", "scripts/e2e-sheets.mjs", {}],
     ["formula-builder", "scripts/probe-formula-builder.mjs", {}],
-    ["selection-wrap", "scripts/e2e-selectwrap.mjs", {}],
+    ["selection-wrap", "scripts/e2e-selectwrap.mjs", { E2E_CLASSIC_PROFILE: "1" }],
     ["tag-autocomplete", "scripts/e2e-tag-autocomplete.mjs", {}],
     ["structured-paste", "scripts/e2e-structured-paste.mjs", {}],
     ["media", "scripts/e2e-media.mjs", {}],
@@ -119,6 +197,8 @@ const suites = {
     ["custom-css", "scripts/e2e-custom-css.mjs", {}],
     ["find-replace", "scripts/e2e-find-replace.mjs", {}],
     ["capture", "scripts/e2e-capture.mjs", { E2E_WINDOW_MANAGER: process.env.E2E_WINDOW_MANAGER || "openbox" }],
+    ["ime-blur-cm6", "scripts/e2e-ime-blur.mjs", { E2E_EDITOR: "cm6", E2E_WINDOW_MANAGER: process.env.E2E_WINDOW_MANAGER || "openbox" }],
+    ["ime-blur-textarea", "scripts/e2e-ime-blur.mjs", { E2E_EDITOR: "textarea", E2E_WINDOW_MANAGER: process.env.E2E_WINDOW_MANAGER || "openbox" }],
     ["native-titlebar", "scripts/e2e-native-titlebar.mjs", { E2E_WINDOW_MANAGER: "openbox" }],
     ["page-file-actions", "scripts/e2e-page-file-actions.mjs", {}],
     ["print-security", "scripts/e2e-print-security.mjs", {}],
@@ -141,8 +221,12 @@ const suites = {
     ["host-saves", "scripts/e2e-host-saves.mjs", {}],
   ],
   "windows-smoke": [
+    ["cm6-native", "scripts/e2e-editor-native.mjs", { E2E_EDITOR: "cm6" }],
+    ["textarea-native", "scripts/e2e-editor-native.mjs", { E2E_EDITOR: "textarea" }],
     // GH #745 reopened: opt-in hosted WebView2 proof, outside the default fan-out.
-    ["gh745-outdent", "scripts/e2e-gh745-windows-probe.mjs", { GH745_STRICT: "1" }],
+    ["gh745-outdent", "scripts/e2e-gh745-windows-probe.mjs", { GH745_STRICT: "1" }, BY_NAME],
+    // GH #944 comment 11: fold/unfold and task ticks on the Journals feed; dispatch by name.
+    ["gh944-fold-tick", "scripts/e2e-gh944-fold-tick.mjs", {}, BY_NAME],
     // og-parity-references is a HARD gate on Linux (linux-release + og-parity-pilot
     // suites), where adaptive page completion is byte-exact with OG. It is dropped
     // from the advisory Windows suite only: on WebView2 the completion yields a
@@ -157,12 +241,12 @@ const suites = {
     ["pdf-logseq", "scripts/e2e-pdf-logseq.mjs", { E2E_WINDOW_MANAGER: "openbox" }],
     ["print-security", "scripts/e2e-print-security.mjs", {}],
     ["windows-core", "scripts/e2e-windows-smoke.mjs", {}],
-    // GH #719: not in the default fan-out lists yet (burn-in); dispatch it by name.
-    ["windows-portable", "scripts/e2e-windows-portable.mjs", {}],
+    // GH #719: not in the default fan-out yet (burn-in); dispatch it by name.
+    ["windows-portable", "scripts/e2e-windows-portable.mjs", {}, BY_NAME],
     // GH #809: new-window stage diagnostics on WebView2; dispatch by name.
-    ["beta-win-809", "scripts/e2e-beta-win-863-809.mjs", { ONLY: "809" }],
+    ["beta-win-809", "scripts/e2e-beta-win-863-809.mjs", { ONLY: "809" }, BY_NAME],
     // GH #809: a popup on a profile whose clean quit saved window state; dispatch by name.
-    ["popup-relaunch-809", "scripts/e2e-popup-relaunch-809.mjs", {}],
+    ["popup-relaunch-809", "scripts/e2e-popup-relaunch-809.mjs", {}, BY_NAME],
     ["page-trailing-block", "scripts/e2e-page-trailing-block.mjs", {}],
     ["tab-overflow", "scripts/e2e-tab-overflow.mjs", {}],
   ],
@@ -171,6 +255,21 @@ const suites = {
 if (!suites[suiteName]) {
   console.error(`unknown suite ${suiteName}; choose ${Object.keys(suites).join(", ")}`);
   process.exit(2);
+}
+
+// Registry queries: print JSON and stop, before any build receipt or app is needed.
+const registryQuery = process.argv.find((arg) => arg === "--fan-out" || arg === "--scripts");
+if (registryQuery) {
+  const rows = suites[suiteName];
+  const answer = registryQuery === "--fan-out"
+    ? selectScenarios(rows, undefined, true).map(([id]) => id)
+    : [...new Set(rows.map(([, script]) => script))];
+  if (!answer.length) {
+    console.error(`suite ${suiteName} has nothing for ${registryQuery}`);
+    process.exit(1);
+  }
+  console.log(JSON.stringify(answer));
+  process.exit(0);
 }
 
 function loadSelectedContracts(scenarios) {
@@ -299,7 +398,7 @@ function validateBuildReceiptInputs() {
   if (receipt.sourceRevision !== checkoutRevision) {
     throw receiptRemediation(`build receipt ${receiptPath} was built from ${receipt.sourceRevision}, not checkout ${checkoutRevision}`);
   }
-  if (receipt.buildInputsDirty) {
+  if (receipt.buildInputsDirty && !allowsLocalDirtyBuild(e2eMode)) {
     throw receiptRemediation(`build receipt ${receiptPath} records dirty binary/frontend inputs`);
   }
   return receipt;
@@ -415,7 +514,8 @@ function privateTempAppLauncher(dir, binary) {
   fs.mkdirSync(appTmp, { recursive: true });
   const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
   const launcher = path.join(dir, "tine-app-launcher.sh");
-  fs.writeFileSync(launcher, `#!/bin/sh\nTMPDIR=${quote(appTmp)}\nexport TMPDIR\nexec ${quote(binary)} "$@"\n`, { mode: 0o755 });
+  const seed = path.join(root, "scripts/lib/e2e-classic-profile.mjs");
+  fs.writeFileSync(launcher, `#!/bin/sh\nTMPDIR=${quote(appTmp)}\nexport TMPDIR\n${quote(process.execPath)} ${quote(seed)} || exit $?\nexec ${quote(binary)} "$@"\n`, { mode: 0o755 });
   return launcher;
 }
 
@@ -431,8 +531,13 @@ async function runScenario([id, script, extraEnv], contractEntry) {
     const previewPort = await freePort();
     const env = {
       ...baseProcessEnv,
+      // The shared driver's import marks a migrated default-editor journey.
+      // Unmigrated harnesses and explicit classic coverage retain their pin.
+      E2E_CLASSIC_PROFILE: process.env.E2E_CLASSIC_PROFILE
+        ?? defaultClassicEditorProfile(fs.readFileSync(path.join(root, script), "utf8")),
       ...extraEnv,
       TINE_APP: app,
+      TINE_APP_BINARY: app,
       E2E_ARTIFACT_DIR: dir,
       E2E_DRIVER_PORT: String(driverPort),
       E2E_NATIVE_PORT: String(nativePort),
@@ -468,7 +573,7 @@ async function runScenario([id, script, extraEnv], contractEntry) {
     const nativeLinux = process.platform === "linux" && id !== "selection-wrap" && id !== "wayland-app-id";
     const owner = process.platform === "linux" && id !== "selection-wrap"
       ? accountHomeFixture(dir, dir, env) : undefined;
-    if (owner) Object.assign(env, owner.env);
+    if (owner) Object.assign(env, owner.env, { HOME: owner.env.TINE_E2E_ACCOUNT_HOME });
     // Tauri's Linux single-instance plugin owns a well-known session-bus name.
     // Give each native scenario a private bus so a slow WebKit/Tauri teardown
     // cannot forward the next scenario into the previous app. Processes spawned
@@ -479,7 +584,7 @@ async function runScenario([id, script, extraEnv], contractEntry) {
     const args = nativeLinux
       // Xvfb must wrap the private bus: D-Bus-activated GTK portal services need
       // DISPLAY in the activation environment for auxiliary-window behavior.
-      ? ["-a", session.command, ...session.args]
+      ? ["-a", "-s", "-screen 0 1920x1080x24", session.command, ...session.args]
       : [path.join(root, script)];
     const child = spawn(command, args, { cwd: root, env: session?.env ?? env, detached: process.platform !== "win32", stdio: ["ignore", stdout, stderr] });
     let timedOut = false;
@@ -568,9 +673,12 @@ async function runScenario([id, script, extraEnv], contractEntry) {
   throw new Error(`unreachable scenario retry state for ${id}`);
 }
 
-let scenarios = suites[suiteName];
-if (only) scenarios = scenarios.filter(([id]) => id === only);
+const scenarios = selectScenarios(suites[suiteName], only, process.env.CI === "true");
 if (!scenarios.length) throw new Error(`no scenario named ${only} in ${suiteName}`);
+if (!only && process.env.CI === "true") {
+  const byName = suites[suiteName].filter((row) => row[3] === BY_NAME).map(([id]) => id);
+  if (byName.length) console.log(`By-name journeys excluded from workflow whole-suite execution; dispatch with --scenario=<id>: ${byName.join(", ")}`);
+}
 
 const receipt = resolveBuildProvenanceInputs();
 if (!fs.existsSync(app)) {

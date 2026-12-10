@@ -9,12 +9,12 @@ use tine_core::concord_queue::{
     ConflictSource, MarkerConflictDiff, SideRole, VcsMarkerConflict,
 };
 use tine_core::model::{sync_conflict_base, PageKind, SyncConflict};
-use tine_store::{Area, FileId, Store};
+use tine_store::{Area, FileId, PageId, Store};
 
 use super::{
-    area_listing, duplicate_journal_diff, format, graph_text_title, id, sort_copies, store_failed,
-    sync_conflict_diff, sync_copies, sync_copy_entry, sync_copy_winner, vcs_marker_conflict_diff,
-    Unreadable,
+    area_listing, duplicate_journal_diff, format, graph_text_stem, id, marker_row_name,
+    page_answer_of, sort_copies, store_failed, sync_conflict_diff, sync_copies, sync_copy_entry,
+    sync_copy_winner, vcs_marker_conflict_diff, Unreadable,
 };
 
 /// Queue objects for every duplicate journal day: the keeper is Mine, each
@@ -25,7 +25,30 @@ use super::{
 fn journal_objects(store: &Store, bad: &mut Unreadable) -> io::Result<Vec<ConflictObject>> {
     let mut out = Vec::new();
     bad.journal_days.clear();
-    for day in crate::journals::journal_conflicts(store)? {
+    let journals = format!("{}/", store.config().config.journals_dir);
+    let mut view = None;
+    for (day_name, day) in crate::journals::journal_conflict_days(store)? {
+        // A file outside the journals directory can claim this day too
+        // (CM-DAYFILE). Its complete bucket is listed as a name conflict
+        // instead ([`name_objects`]); only all-journals days are folded here.
+        let view = match &view {
+            Some(view) => view,
+            None => view.insert(
+                store
+                    .whole_graph()
+                    .map_err(|error| io::Error::other(format!("{error:?}")))?,
+            ),
+        };
+        // By the day, never its title: a year-less title is a label several
+        // days share, which names none of them (CM SPEC §2.1).
+        if let tine_store::Resolved::Existing { id, others } = view.resolve(&day_name, true) {
+            if std::iter::once(&id)
+                .chain(&others)
+                .any(|id| !id.as_str().starts_with(&journals))
+            {
+                continue;
+            }
+        }
         for file in &day.files {
             if let Some(reason) = &file.preview_error {
                 bad.journal_days.insert(file.path.clone(), reason.clone());
@@ -41,6 +64,7 @@ fn journal_objects(store: &Store, bad: &mut Unreadable) -> io::Result<Vec<Confli
             role,
             label: file.name.clone(),
             path: Some(file.path.clone()),
+            kind: None,
         };
         // A day whose pair cannot be diffed stays queued without row choices
         // (as a cross-format pair does), and the unreadable file is reported.
@@ -81,7 +105,7 @@ fn journal_objects(store: &Store, bad: &mut Unreadable) -> io::Result<Vec<Confli
 /// bytes), where a byte prefilter skips the UTF-8 check and line scan for files
 /// without an anchor marker.
 fn marker_entry(store: &Store, file: &FileId) -> io::Result<Option<VcsMarkerConflict>> {
-    let Some((kind, stem, name)) = graph_text_title(store, file) else {
+    let Some((kind, stem)) = graph_text_stem(store, file) else {
         return Ok(None);
     };
     if sync_conflict_base(&stem).is_some() {
@@ -101,10 +125,17 @@ fn marker_entry(store: &Store, file: &FileId) -> io::Result<Option<VcsMarkerConf
     if !tine_core::concord_queue::has_vcs_anchor(&bytes) {
         return Ok(None);
     }
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| tine_store::not_utf8())?;
     let markers = vcs_conflict_markers(text, format(file));
-    Ok((!markers.is_empty()).then(|| VcsMarkerConflict {
+    if markers.is_empty() {
+        return Ok(None);
+    }
+    // The row names the page as the store does from the bytes just read (a
+    // day in pages/ is a journal, K SPEC §2.1; no further read). Bytes the
+    // store cannot name keep the file-name answer.
+    let (kind, name) = page_answer_of(store, &PageId::from(file.as_str()), &bytes)
+        .unwrap_or_else(|| (kind, marker_row_name(store, kind, &stem)));
+    Ok(Some(VcsMarkerConflict {
         path: file.as_str().to_owned(),
         name,
         kind,
@@ -151,6 +182,7 @@ fn copy_object(store: &Store, copy: &SyncConflict) -> io::Result<Option<Conflict
                 role: SideRole::Mine,
                 label: "This device".to_string(),
                 path: Some(winner),
+                kind: None,
             },
             ConflictSide {
                 role: SideRole::Theirs,
@@ -160,6 +192,7 @@ fn copy_object(store: &Store, copy: &SyncConflict) -> io::Result<Option<Conflict
                     copy.tag.clone()
                 },
                 path: Some(copy.path.clone()),
+                kind: None,
             },
         ],
         block_conflicts: diff.as_ref().map(|d| decidable_row_count(&d.rows)),
@@ -183,11 +216,13 @@ fn marker_object(store: &Store, marked: &VcsMarkerConflict) -> io::Result<Confli
             role: SideRole::Mine,
             label: label(|p| p.mine_label.as_str(), "Local side"),
             path: None,
+            kind: None,
         },
         ConflictSide {
             role: SideRole::Theirs,
             label: label(|p| p.theirs_label.as_str(), "Merged-in side"),
             path: None,
+            kind: None,
         },
     ];
     if parsed.as_ref().is_some_and(|p| p.diff.three_way) {
@@ -195,6 +230,7 @@ fn marker_object(store: &Store, marked: &VcsMarkerConflict) -> io::Result<Confli
             role: SideRole::Base,
             label: "Common ancestor".to_string(),
             path: None,
+            kind: None,
         });
     }
     Ok(ConflictObject {
@@ -214,6 +250,72 @@ const CONFIG: &str = "logseq/config.edn";
 
 fn sort_queue(queue: &mut [ConflictObject]) {
     queue.sort_by(|a, b| a.page_name.cmp(&b.page_name).then_with(|| a.id.cmp(&b.id)));
+}
+
+/// Ordinary and cross-directory twins use the same physical claimant answer
+/// as navigation. A day whose files all lie in the journals directory keeps
+/// its existing resolution journey ([`journal_objects`]); a day with a file
+/// elsewhere (`pages/2026-11-02.md` beside `journals/2026_11_02.md`,
+/// CM-DAYFILE) is listed here, every file kept, none merged.
+fn name_objects(store: &Store, names: Option<&[String]>) -> io::Result<Vec<ConflictObject>> {
+    let view = store
+        .whole_graph()
+        .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    let journals = format!("{}/", store.config().config.journals_dir);
+    let inventory = view.inventory(tine_store::InventoryScope::ConflictingFiles(names));
+    let mut buckets = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for entry in &inventory.0 {
+        buckets
+            .entry(tine_core::refs::page_key(&entry.name))
+            .or_default()
+            .push(entry);
+    }
+    let file = |entry: &tine_store::InventoryEntry| match &entry.target {
+        tine_store::Resolved::Existing { id, .. } => id.as_str().to_owned(),
+        _ => unreachable!("physical conflict inventory contains file targets"),
+    };
+    Ok(buckets
+        .into_values()
+        .into_iter()
+        .filter(|claims| {
+            !claims
+                .iter()
+                .all(|entry| entry.is_journal && file(entry).starts_with(&journals))
+        })
+        .map(|claims| {
+            let winner = &claims[0];
+            let kind = |entry: &tine_store::InventoryEntry| {
+                if entry.is_journal {
+                    PageKind::Journal
+                } else {
+                    PageKind::Page
+                }
+            };
+            ConflictObject {
+                id: format!("name:{}", tine_core::refs::page_key(&winner.name)),
+                source: ConflictSource::DuplicateName,
+                page_name: winner.name.clone(),
+                page_path: file(winner),
+                kind: kind(winner),
+                sides: claims
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| ConflictSide {
+                        role: if i == 0 {
+                            SideRole::Mine
+                        } else {
+                            SideRole::Theirs
+                        },
+                        label: file(entry),
+                        path: Some(file(entry)),
+                        kind: Some(kind(entry)),
+                    })
+                    .collect(),
+                block_conflicts: None,
+                markers: Vec::new(),
+            }
+        })
+        .collect())
 }
 
 /// The Concord conflict queue: ONE derived inventory of everything on disk
@@ -249,6 +351,7 @@ fn derive(store: &Store) -> io::Result<Derived> {
     let sync_conflicts = sync_copies(store, &mut bad)?;
     let vcs_markers = list_vcs_marker_pages(store, &mut bad)?;
     let mut queue = journal_objects(store, &mut bad)?;
+    queue.extend(name_objects(store, None)?);
     for copy in &sync_conflicts {
         queue.extend(bad.file(&copy.path, copy_object(store, copy))?.flatten());
     }
@@ -350,15 +453,19 @@ impl ConflictQueue {
                     })
                     || path == CONFIG
                     || inventory.queue.iter().any(|o| {
-                        o.source == ConflictSource::DuplicateJournal
-                            && o.sides.iter().any(|s| s.path.as_deref() == Some(path))
+                        matches!(
+                            o.source,
+                            ConflictSource::DuplicateJournal | ConflictSource::DuplicateName
+                        ) && o.sides.iter().any(|s| s.path.as_deref() == Some(path))
                     })
             };
             change
                 .files
                 .iter()
                 .filter(|(file, _, _)| {
-                    change.origin == tine_store::Origin::External || named(file.as_str())
+                    change.origin == tine_store::Origin::External
+                        || change.inventory_delta().0
+                        || named(file.as_str())
                 })
                 .map(|(file, _, _)| file.clone())
                 .collect()
@@ -405,7 +512,7 @@ impl ConflictQueue {
             // the duplicate days and can re-pick their keeper.
             let mut journals = files.iter().any(|f| f.as_str() == CONFIG);
             for file in files {
-                let Some((kind, ..)) = graph_text_title(store, file) else {
+                let Some((kind, _)) = graph_text_stem(store, file) else {
                     continue;
                 };
                 journals |= kind == PageKind::Journal;
@@ -442,6 +549,64 @@ impl ConflictQueue {
             }
             inventory.vcs_markers.sort_by(|a, b| a.path.cmp(&b.path));
             sort_copies(&mut inventory.sync_conflicts);
+            // Old keys come from affected conflict sides (a removed/retitled
+            // file may no longer have its old name); new keys come from exact
+            // physical inventory lookups. No whole-graph pass per edit.
+            let mut names: Vec<String> = inventory
+                .queue
+                .iter()
+                .filter(|o| {
+                    o.source == ConflictSource::DuplicateName
+                        && o.sides
+                            .iter()
+                            .any(|s| files.iter().any(|f| s.path.as_deref() == Some(f.as_str())))
+                })
+                .map(|o| o.page_name.clone())
+                .collect();
+            let view = store
+                .whole_graph()
+                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            for file in files {
+                names.extend(
+                    view.inventory(tine_store::InventoryScope::File(&tine_store::PageId::from(
+                        file.as_str(),
+                    )))
+                    .0
+                    .iter()
+                    .map(|e| e.name.clone()),
+                );
+            }
+            let config_changed = files.iter().any(|f| f.as_str() == CONFIG);
+            let fresh_names = name_objects(store, (!config_changed).then_some(names.as_slice()))?;
+            // An ordinary-only event can mask or restore a duplicated day.
+            // Stable ordinary ownership does not rewalk journal files.
+            journals |= inventory.queue.iter().any(|old| {
+                let affected = names
+                    .iter()
+                    .any(|name| tine_core::refs::same_page(name, &old.page_name));
+                let ordinary_owned = fresh_names
+                    .iter()
+                    .any(|new| tine_core::refs::same_page(&new.page_name, &old.page_name));
+                affected
+                    && match old.source {
+                        ConflictSource::DuplicateJournal => ordinary_owned,
+                        ConflictSource::DuplicateName => {
+                            !ordinary_owned
+                                && old
+                                    .sides
+                                    .iter()
+                                    .any(|side| side.kind == Some(PageKind::Journal))
+                        }
+                        _ => false,
+                    }
+            });
+            inventory.queue.retain(|o| {
+                o.source != ConflictSource::DuplicateName
+                    || (!config_changed
+                        && !names
+                            .iter()
+                            .any(|name| tine_core::refs::same_page(name, &o.page_name)))
+            });
             let touched = |object: &ConflictObject| match object.source {
                 ConflictSource::DuplicateJournal => journals,
                 ConflictSource::SyncCopy => object
@@ -451,6 +616,7 @@ impl ConflictQueue {
                 _ => files.iter().any(|f| f.as_str() == object.page_path),
             };
             inventory.queue.retain(|object| !touched(object));
+            inventory.queue.extend(fresh_names);
             for copy in inventory
                 .sync_conflicts
                 .iter()

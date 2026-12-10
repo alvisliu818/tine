@@ -4,21 +4,45 @@
 //! writes use guarded transactions or the Store's graph creation/publish paths.
 //! Callers need no graph path, lock, cache state, or write protocol.
 
+#[cfg(test)]
+#[path = "../../test-support/temp_dir.rs"]
+mod test_support;
+
+// The export and share writers (build graph, static and live export, quick
+// share) are native only: the browser build (wasm32) reads what they wrote.
 pub mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+mod build_graph;
 pub mod config;
+pub mod config_problem;
 pub mod conflicts;
 pub mod custom_css;
+pub mod graph_change_wire;
+pub mod graph_read_wire;
 pub mod graph_verification;
 pub mod guide;
+pub mod inventory_wire;
 pub mod journals;
 pub mod live_conflict;
 mod macro_budget;
+mod output_comments;
+pub mod page_read_wire;
 pub mod pages;
 mod parsed_text;
 pub mod pdf;
 pub mod print;
+#[cfg(not(target_arch = "wasm32"))]
+mod publication_options;
+#[cfg(not(target_arch = "wasm32"))]
+mod publication_snapshot;
+mod publication_source;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod publish;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod publish_query;
+pub mod query_error_wire;
+pub mod query_wire;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod quick_share;
 mod render;
 mod render_query_cache;
@@ -26,6 +50,7 @@ mod retained;
 pub mod run_revert;
 pub use render::{SheetExport, SheetInput};
 pub mod search;
+pub mod share_admission;
 pub mod templates;
 
 use std::io;
@@ -40,7 +65,7 @@ fn store_error(error: StoreError) -> io::Error {
             io::ErrorKind::InvalidInput,
             format!("symlink:{}", file.as_str()),
         ),
-        StoreError::Undecodable => io::Error::new(io::ErrorKind::InvalidData, "undecodable file"),
+        StoreError::Undecodable => tine_store::not_utf8(),
         StoreError::Unparseable(message) => io::Error::new(io::ErrorKind::InvalidData, message),
         StoreError::TooLarge { .. } => io::Error::new(io::ErrorKind::InvalidData, "file too large"),
         StoreError::Io(error) => error.into(),
@@ -66,6 +91,42 @@ impl std::fmt::Display for IncompleteTransaction {
     }
 }
 impl std::error::Error for IncompleteTransaction {}
+
+/// A write refused because `logseq/config.edn` could not be read, which keeps
+/// the graph read-only ([`Refusal::ConfigUnreadable`]). The
+/// refusal's type survives native adapters as the fixed wire family
+/// `config-unreadable`, and the read error follows it for logs and the CLI; the
+/// window shows its own catalog sentence for the family, never the detail.
+/// After a partial operation ([`after_partial`]) it also carries what was
+/// already saved, as `config-unreadable-after: <done>` and the detail on the
+/// next line, so the window can say both.
+/// Inspection/display costs O(1)/O(detail bytes), with no graph work.
+#[derive(Debug)]
+pub struct ConfigUnreadable {
+    pub after: Option<String>,
+    pub detail: String,
+}
+impl std::fmt::Display for ConfigUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.after {
+            None => write!(f, "config-unreadable: {}", self.detail),
+            Some(done) => write!(f, "config-unreadable-after: {done}\n{}", self.detail),
+        }
+    }
+}
+impl std::error::Error for ConfigUnreadable {}
+
+/// Preserve a config read problem at the transaction or Settings boundary.
+/// The typed family owns its display; conversion performs no I/O, O(1).
+fn config_unreadable(cause: tine_store::IoError) -> io::Error {
+    io::Error::new(
+        cause.kind,
+        ConfigUnreadable {
+            after: None,
+            detail: cause.message,
+        },
+    )
+}
 
 /// Preserve the original transaction refusal and every rollback/publication
 /// failure location so callers can inspect disk before retrying.
@@ -128,11 +189,16 @@ fn why_error(why: Why) -> io::Error {
         Why::Conflict { .. } => io::Error::new(io::ErrorKind::WouldBlock, "concurrent graph write"),
         Why::Failed(error) => io::Error::new(error.kind, error.message),
         Why::Refused(refusal) => match refusal {
+            Refusal::TextRealization(error) => io::Error::new(io::ErrorKind::InvalidData, error),
+            Refusal::FileTextRealization { reason, file } => {
+                pages::MergeRefused::trace(reason, file.as_str())
+            }
             Refusal::ReadOnly(message) | Refusal::InvalidTarget(message) => {
                 io::Error::new(io::ErrorKind::InvalidInput, message)
             }
             Refusal::Twin { .. } => io::Error::new(io::ErrorKind::AlreadyExists, "twin page"),
-            Refusal::Undecodable => io::Error::new(io::ErrorKind::InvalidData, "undecodable file"),
+            Refusal::Undecodable => tine_store::not_utf8(),
+            Refusal::ConfigUnreadable(cause) => config_unreadable(cause),
             Refusal::RepeatedFile(_) => {
                 io::Error::new(io::ErrorKind::InvalidInput, "repeated file")
             }
@@ -140,6 +206,13 @@ fn why_error(why: Why) -> io::Error {
             Refusal::AssetReferenced => {
                 io::Error::new(io::ErrorKind::InvalidInput, assets::AssetReferenced)
             }
+            // The rename's or merge's model check (R-RENAME-CHECK), before
+            // any write: the reason the rename reports.
+            Refusal::ModelCheck { guarantee, file } => pages::CheckRefused {
+                guarantee,
+                file: file.as_str().to_owned(),
+            }
+            .error(),
             Refusal::UnreadableOwner { file } => io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
@@ -155,6 +228,15 @@ fn why_error(why: Why) -> io::Error {
 /// its kind, which callers branch on, and its message leads with what was
 /// saved, so the user is not told the whole operation failed (P3 review #7).
 fn after_partial(done: &str, error: io::Error) -> io::Error {
+    // A config-unreadable refusal keeps its type: the window words it.
+    if let Some(refusal) = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<ConfigUnreadable>())
+    {
+        let detail = refusal.detail.clone();
+        let after = Some(done.to_owned());
+        return io::Error::new(error.kind(), ConfigUnreadable { after, detail });
+    }
     let text = error.to_string();
     let mut chars = text.chars();
     let rest: String = chars
@@ -211,21 +293,11 @@ fn trash_current(
         }
         Err(error) => return Err(store_error(error)),
     };
-    Ok(commit_retry(trash_transaction(store, id, rev).commit())?.then_some(()))
-}
-
-fn trash_transaction<'a>(
-    store: &'a Store,
-    id: &FileId,
-    rev: tine_store::FileRev,
-) -> tine_store::Transaction<'a> {
-    let mut tx = if store.as_page(id).is_some() {
-        store.transaction(Some(tine_store::EditKind::DeletePage))
-    } else {
-        store.transaction(None)
-    };
+    // Only called for a file that is not a page (`Store::as_page`); a page
+    // is trashed through a host operation.
+    let mut tx = store.transaction(None);
     tx.trash(id, rev, tine_store::TrashIf::Any);
-    tx
+    Ok(commit_retry(tx.commit())?.then_some(()))
 }
 
 #[cfg(test)]
@@ -233,6 +305,12 @@ mod error_tests;
 
 #[cfg(test)]
 use test_host::test_host;
+
+#[cfg(test)]
+use tine_store as store_crate;
+#[cfg(test)]
+#[path = "../../tine-store/src/test_host_writer.rs"]
+mod test_host_writer;
 
 #[cfg(test)]
 mod test_host {

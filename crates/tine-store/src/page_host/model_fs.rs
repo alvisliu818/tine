@@ -3,7 +3,10 @@
 //! persist independently at a power cut, constrained only by single-move
 //! atomicity and A4 rule 5. Each HostIo call is a sequence of system calls, and
 //! `Fault::Cut` lands between any two of them (REVIEW-2b-r2 R1).
-use super::io::{DraftStatus, ErrorKind, HostIo, IoFailure, IoResult, MoveResult, Phase, Witness};
+use super::io::{
+    DraftStatus, ErrorKind, HostIo, IoFailure, IoResult, MoveResult, Phase, SourceWitness, Witness,
+    WitnessStep,
+};
 use super::Text;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -70,6 +73,10 @@ pub(super) struct ModelFs {
     pub(super) owed_identities: BTreeMap<String, Vec<(String, u64)>>,
     pub(super) replan_directories: bool,
     pub(super) publication_epochs: BTreeMap<String, u64>,
+    /// `HostIo::durable_page`: each page's (external-write epoch, bytes)
+    /// when this host's own publication of them became stable. Adapter
+    /// memory, kept past the save and lost at a crash.
+    pub(super) witnessed: BTreeMap<String, (u64, Text)>,
     /// System calls left before an injected `Fault::Cut` fails the next one.
     pub budget: Option<usize>,
     pub budget_kind: Option<std::io::ErrorKind>,
@@ -88,6 +95,10 @@ pub(super) struct ModelFs {
     /// a `trash_sync` in this incarnation, so later ones sync only the trash
     /// directory (production `trash_chain`, GH3 step 2). Lost at a crash.
     pub chain_witnessed: bool,
+    /// Pages whose custody source witness fails at this step (a failing
+    /// directory sync up to the root, a denied flush open): the model's
+    /// witness input, until removed.
+    pub(super) witness_faults: BTreeMap<String, WitnessStep>,
 }
 
 /// One power outcome for readable trash names that are not yet durable.
@@ -237,6 +248,7 @@ impl ModelFs {
         self.budget_kind = None;
         self.publications.clear();
         self.publication_epochs.clear();
+        self.witnessed.clear();
         self.owed.clear();
         self.owed_identities.clear();
         self.replan_directories = false;
@@ -611,7 +623,11 @@ impl HostIo for ModelFs {
     /// latest namespace operation, and every existing trash chain entry,
     /// becomes durable where the witness is. Trash payload names are left
     /// alone: making them durable here would also claim their data.
-    fn graph_launch(&mut self, pages: &BTreeSet<String>) {
+    fn graph_launch(
+        &mut self,
+        pages: &BTreeSet<String>,
+        sources: &[(String, Text)],
+    ) -> Vec<SourceWitness> {
         if !self.weak_graph && self.env.root == RootState::Bound {
             self.sourced.extend(pages.iter().cloned());
             for dir in CHAIN {
@@ -620,6 +636,9 @@ impl HostIo for ModelFs {
                 }
             }
         }
+        (sources.iter())
+            .map(|(page, bytes)| self.source_witnessed(page, bytes))
+            .collect()
     }
 
     fn page_finish(&mut self, page: &str) {
@@ -751,10 +770,43 @@ impl HostIo for ModelFs {
             // already advanced stable in external().
             if fs.publications.get(page) == Some(&current) {
                 fs.record_mutation(&key);
-                set(&mut fs.stable, &key, current);
+                set(&mut fs.stable, &key, current.clone());
+                let epoch = fs.epochs.get(page).copied().unwrap_or(0);
+                fs.witnessed.insert(page.into(), (epoch, current));
             }
             Ok(Witness::Durable)
         })
+    }
+
+    fn durable_page(&mut self, page: &str) -> bool {
+        let current = self.files.get(&format!("graph/{page}")).cloned();
+        let epoch = self.epochs.get(page).copied().unwrap_or(0);
+        self.weak_graph || self.witnessed.get(page) == Some(&(epoch, current))
+    }
+
+    fn source_witnessed(&mut self, page: &str, bytes: &Text) -> SourceWitness {
+        // The model's witness input (`storage-s36.qnt` `witnessOf`): a
+        // planted failure (`witness_faults`, a failing directory or file
+        // sync), or bytes that are not the expected ones, fail it; a weak
+        // graph gives the weak witness (bytes certify, nothing becomes
+        // durable); otherwise the witness flushed the file and synced its
+        // chain, so its bytes become what a power cut keeps.
+        let key = format!("graph/{page}");
+        if self.files.get(&key).cloned() != *bytes || bytes.is_none() {
+            return SourceWitness::Failed(WitnessStep::Changed);
+        }
+        if self.env.root != RootState::Bound {
+            return SourceWitness::Failed(WitnessStep::Containment);
+        }
+        if let Some(step) = self.witness_faults.get(page) {
+            return SourceWitness::Failed(*step);
+        }
+        if self.weak_graph {
+            return SourceWitness::Weak;
+        }
+        set(&mut self.stable, &key, bytes.clone());
+        self.volatile.remove(&key);
+        SourceWitness::Durable
     }
 
     fn page_twin(&mut self, page: &str) -> IoResult<Option<String>> {
@@ -882,7 +934,11 @@ impl HostIo for ModelFs {
     fn custody_write(&mut self, name: &str, bytes: &[u8]) -> IoResult<()> {
         self.run(Phase::CustodyWrite, |fs| {
             // The production temp name, composed by the audited helper.
-            let temp = crate::atomic_file::temp_path(std::path::Path::new(name), 0, "");
+            let temp = crate::atomic_file::temp_path(
+                std::path::Path::new(name),
+                0,
+                crate::atomic_file::TempTag::Replace,
+            );
             let temp = format!("{CUSTODY}{}", temp.to_string_lossy());
             fs.call()?;
             fs.files.insert(temp.clone(), Arc::from(bytes));

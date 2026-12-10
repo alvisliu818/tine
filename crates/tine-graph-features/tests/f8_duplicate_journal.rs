@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tine_core::concord_queue::{ConflictObject, ConflictSource};
 use tine_core::model::PageKind;
@@ -17,13 +16,271 @@ use tine_store::{FileId, Store};
 const KEEPER: &str = "journals/2026_06_26.md";
 const STRAY: &str = "journals/Friday, 26-06-2026.md";
 
+/// CM-ORDER and CM-DAYFILE (D-20261110-CM, D-20261111-CMR14): a pages file
+/// titled by a date claims that day, the journals file wins it and shows in
+/// the feed, and the pages file is a visible conflict, both files untouched.
+/// (Superseded: before CM step 2 the titled pages file masked the journal.)
+#[test]
+fn f8_cross_kind_feed_shows_the_journal_over_a_date_titled_page() {
+    let _guard = crate::integration_lock();
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["pages", "journals"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    let ordinary = "title:: Nov 6th, 2026\n- ordinary opening file\n";
+    let journal = "- HIDDEN_JOURNAL_SENTINEL\n";
+    fs::write(dir.path().join("pages/A.md"), ordinary).unwrap();
+    fs::write(dir.path().join("journals/2026_11_06.md"), journal).unwrap();
+    // A referenced day as well as a file-backed one.
+    fs::write(dir.path().join("pages/Refs.md"), "- [[Nov 6th, 2026]]\n").unwrap();
+    let options = || tine_store::OpenOptions {
+        watch: tine_store::WatchMode::Poll,
+        ..Default::default()
+    };
+    let store = Store::open(dir.path(), options()).unwrap().0;
+    store.whole_graph().unwrap();
+    let check = |store: &Store, twin: bool| {
+        let visible = true;
+        let view = store.whole_graph().unwrap();
+        assert_eq!(view.corpus(None, false).pages.len(), 3);
+        assert_eq!(
+            view.corpus(None, true).pages.len(),
+            if twin { 2 } else { 3 },
+            "the losing pages file is not an active page"
+        );
+        let mut answers = Vec::new();
+        for include_references in [false, true] {
+            for before in [None, Some(20261107)] {
+                let feed = tine_graph_features::journals::feed_page_through(
+                    store,
+                    10,
+                    before,
+                    None,
+                    include_references,
+                )
+                .unwrap();
+                let bodies: Vec<_> = feed.pages.iter().map(|page| &page.doc.blocks).collect();
+                let has_journal = format!("{bodies:?}").contains("HIDDEN_JOURNAL_SENTINEL");
+                assert_eq!(
+                    has_journal, visible,
+                    "references={include_references}, before={before:?}"
+                );
+                assert!(feed
+                    .pages
+                    .iter()
+                    .all(|page| page.doc.kind == PageKind::Journal));
+                assert_eq!(feed.pages.len(), 1, "the day shows once");
+                assert!(!format!("{bodies:?}").contains("ordinary opening file"));
+                answers.push(
+                    serde_json::to_value(
+                        feed.pages
+                            .into_iter()
+                            .map(|page| page.doc)
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap(),
+                );
+            }
+        }
+        let physical = store
+            .page(&tine_store::PageId::from(
+                "journals/2026_11_06.md".to_owned(),
+            ))
+            .unwrap();
+        assert_eq!(physical.doc.blocks[0].raw, "HIDDEN_JOURNAL_SENTINEL");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("journals/2026_11_06.md")).unwrap(),
+            journal
+        );
+        answers
+    };
+    check(&store, true);
+    let conflict_files = |store: &Store| -> Vec<Vec<String>> {
+        let conflicts = ConflictQueue::default().inventory(store).unwrap();
+        conflicts
+            .queue
+            .iter()
+            .filter(|object| {
+                matches!(
+                    object.source,
+                    ConflictSource::DuplicateName | ConflictSource::DuplicateJournal
+                )
+            })
+            .map(|object| {
+                assert_eq!(object.source, ConflictSource::DuplicateName);
+                object.sides.iter().map(|side| side.label.clone()).collect()
+            })
+            .collect()
+    };
+    let both = vec![vec![
+        "journals/2026_11_06.md".to_owned(),
+        "pages/A.md".to_owned(),
+    ]];
+    assert_eq!(conflict_files(&store), both);
+    for (text, twin) in [
+        ("title:: Elsewhere\n- ordinary opening file\n", false),
+        (ordinary, true),
+    ] {
+        fs::write(dir.path().join("pages/A.md"), text).unwrap();
+        store.refresh(tine_store::Depth::Bytes).unwrap();
+        let incremental = check(&store, twin);
+        let fresh = Store::open(dir.path(), options()).unwrap().0;
+        fresh.whole_graph().unwrap();
+        assert_eq!(incremental, check(&fresh, twin));
+        assert_eq!(
+            conflict_files(&fresh),
+            if twin { both.clone() } else { Vec::new() }
+        );
+        fresh.close();
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("pages/A.md")).unwrap(),
+        ordinary
+    );
+    store.close();
+}
+
+/// Before Ready the journals file wins the day too (CM-ORDER). (Superseded:
+/// before CM step 2 the titled pages file masked it.)
+#[test]
+fn f8_cross_kind_loading_feed_shows_the_journal_over_a_date_titled_page() {
+    let _guard = crate::integration_lock();
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["pages", "journals"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    fs::write(
+        dir.path().join("pages/A.md"),
+        "title:: Nov 6th, 2026\n- ordinary\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("journals/2026_11_06.md"),
+        "- HIDDEN_JOURNAL_SENTINEL\n",
+    )
+    .unwrap();
+    let pause = dir.path().join(".tine-test-pause-load");
+    fs::write(&pause, "").unwrap();
+    let store = std::sync::Arc::new(Store::open(dir.path(), Default::default()).unwrap().0);
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::sync::Arc::clone(&store);
+    let thread = std::thread::spawn(move || {
+        send.send(tine_graph_features::journals::feed_page_through(
+            &reader, 10, None, None, false,
+        ))
+        .unwrap();
+    });
+    let early = receive.recv_timeout(std::time::Duration::from_secs(5));
+    let loading = !store.is_graph_ready().unwrap();
+    fs::remove_file(pause).unwrap();
+    thread.join().unwrap();
+    assert!(loading);
+    let feed = early
+        .expect("file-only feed must not wait for Ready")
+        .unwrap();
+    assert!(feed.references_pending);
+    assert_eq!(feed.pages.len(), 1);
+    assert_eq!(feed.pages[0].doc.blocks[0].raw, "HIDDEN_JOURNAL_SENTINEL");
+    store.close();
+}
+
+#[test]
+fn name_conflicts_list_ordinary_and_cross_kind_files_without_writing() {
+    let _guard = crate::integration_lock();
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["pages", "journals"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    let first = "#+title: Nov 6th, 2026\n* first\n";
+    let second = "title:: Nov 6th, 2026\n- second\n";
+    let journal = "- journal\n";
+    for (path, text) in [
+        ("pages/A.org", first),
+        ("pages/Z.md", second),
+        ("journals/2026_11_06.md", journal),
+        ("journals/2026-11-06.md", "- another journal\n"),
+    ] {
+        fs::write(dir.path().join(path), text).unwrap();
+    }
+    let store = Store::open(
+        dir.path(),
+        tine_store::OpenOptions {
+            watch: tine_store::WatchMode::Poll,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let queue = ConflictQueue::default();
+    let check = |count| {
+        let inventory = queue.inventory(&store).unwrap();
+        assert_eq!(inventory.queue.len(), 1);
+        let object = inventory
+            .queue
+            .iter()
+            .find(|o| o.source == ConflictSource::DuplicateName)
+            .unwrap();
+        assert_eq!(object.sides.len(), count);
+        // CM-ORDER: the journals directory first, then path; every file of
+        // the day is a side, as a journal (CM-DAYFILE). (Superseded: before
+        // CM step 2 the titled pages file `pages/A.org` won.)
+        assert_eq!(object.page_path, "journals/2026-11-06.md");
+        assert!(object
+            .sides
+            .iter()
+            .all(|side| side.kind == Some(PageKind::Journal)));
+        assert!(object
+            .sides
+            .iter()
+            .any(|side| side.path.as_deref() == Some("pages/A.org")));
+    };
+    check(4);
+    let days = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(
+        days[0]
+            .files
+            .iter()
+            .filter(|file| file.canonical)
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["journals/2026-11-06.md"]
+    );
+    fs::remove_file(dir.path().join("pages/Z.md")).unwrap();
+    store.refresh(tine_store::Depth::Stamps).unwrap();
+    queue
+        .refresh_files(&store, &[FileId::from("pages/Z.md".to_owned())])
+        .unwrap();
+    check(3);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("pages/A.org")).unwrap(),
+        first
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("journals/2026_11_06.md")).unwrap(),
+        journal
+    );
+    // Events outside the journals directory can restore or mask the
+    // all-journals conflict too.
+    fs::remove_file(dir.path().join("pages/A.org")).unwrap();
+    store.refresh(tine_store::Depth::Stamps).unwrap();
+    queue
+        .refresh_files(&store, &[FileId::from("pages/A.org".to_owned())])
+        .unwrap();
+    let promoted = queue.inventory(&store).unwrap();
+    assert_eq!(promoted.queue.len(), 1);
+    assert_eq!(promoted.queue[0].source, ConflictSource::DuplicateJournal);
+    assert_eq!(promoted.queue[0].page_path, "journals/2026-11-06.md");
+    fs::write(dir.path().join("pages/A.org"), first).unwrap();
+    store.refresh(tine_store::Depth::Stamps).unwrap();
+    queue
+        .refresh_files(&store, &[FileId::from("pages/A.org".to_owned())])
+        .unwrap();
+    check(3);
+    store.close();
+}
+
 fn graph(label: &str) -> PathBuf {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-f8dj-{label}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir(&format!("tine-f8dj-{label}-"));
     for dir in ["pages", "journals", "assets", "logseq"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
@@ -326,10 +583,298 @@ fn opening_the_day_by_title_reads_the_file_the_queue_object_names() {
     store.refresh(tine_store::Depth::Stamps).unwrap();
     let queue = conflicts::conflict_inventory(&store).unwrap().queue;
     let object = day(&queue).expect("queued");
-    let read = tine_graph_features::pages::get_page(&store, &object.page_name, PageKind::Journal)
-        .ok()
-        .flatten()
-        .expect("the day opens");
+    use tine_graph_features::page_read_wire::{get_page, PageSource};
+    let read = get_page(
+        PageSource::Live(&store),
+        &object.page_name,
+        PageKind::Journal,
+    )
+    .ok()
+    .flatten()
+    .expect("the day opens");
     assert_eq!(read.id.as_str(), object.page_path);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An Org graph whose day has a date-stem file and a title-named stray, the
+/// shape the store's former test-only copy of `journal_conflicts` was tested
+/// on; its assertions now run against the production listing.
+fn org_title_format_graph(label: &str) -> PathBuf {
+    let root = graph(label);
+    fs::write(
+        root.join("logseq/config.edn"),
+        "{:preferred-format \"Org\"\n :journal/page-title-format \"EEEE, dd-MM-yyyy\"}\n",
+    )
+    .unwrap();
+    root
+}
+
+/// Ported from `tine-store` model.rs `journal_conflicts_reports_duplicate_days`.
+#[test]
+fn journal_conflicts_reports_duplicate_days() {
+    let _integration_guard = crate::integration_lock();
+    let root = org_title_format_graph("dup-days");
+    fs::write(
+        root.join("journals/2026_06_26.org"),
+        "* canonical content\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("journals/Friday, 26-06-2026.org"),
+        "* stray content\n",
+    )
+    .unwrap();
+    // A clean day with one file: not a conflict.
+    fs::write(root.join("journals/2026_06_24.org"), "* fine\n").unwrap();
+    let store = open(&root);
+    store.whole_graph().unwrap();
+    let conflicts = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(
+        conflicts.len(),
+        1,
+        "exactly one conflicted day: {conflicts:?}"
+    );
+    let c = &conflicts[0];
+    assert_eq!(c.title, "Friday, 26-06-2026");
+    assert_eq!(c.files.len(), 2);
+    // The date-stem file sorts first and is flagged; preview is the body line.
+    assert_eq!(c.files[0].name, "2026_06_26.org");
+    assert!(c.files[0].canonical);
+    assert_eq!(c.files[0].preview, "canonical content");
+    assert!(!c.files[1].canonical);
+    assert_eq!(c.files[1].name, "Friday, 26-06-2026.org");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Ported from `tine-store` model.rs
+/// `journal_conflicts_reports_nested_duplicate_days`.
+#[test]
+fn journal_conflicts_reports_nested_duplicate_days() {
+    let _integration_guard = crate::integration_lock();
+    let root = org_title_format_graph("dup-days-nested");
+    fs::create_dir_all(root.join("journals/archive")).unwrap();
+    fs::write(
+        root.join("journals/archive/2026_06_26.org"),
+        "* canonical nested\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("journals/archive/Friday, 26-06-2026.org"),
+        "* stray nested\n",
+    )
+    .unwrap();
+    let store = open(&root);
+    store.whole_graph().unwrap();
+    let conflicts = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(
+        conflicts.len(),
+        1,
+        "nested duplicate day is surfaced: {conflicts:?}"
+    );
+    let files = &conflicts[0].files;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path, "journals/archive/2026_06_26.org");
+    assert_eq!(files[1].path, "journals/archive/Friday, 26-06-2026.org");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Ported from `tine-store` model.rs
+/// `journal_conflicts_expose_a_routable_path_per_file`.
+#[test]
+fn journal_conflicts_expose_a_routable_path_per_file() {
+    let _integration_guard = crate::integration_lock();
+    let root = org_title_format_graph("dup-days-path");
+    fs::write(root.join("journals/2026_06_26.org"), "* canonical body\n").unwrap();
+    fs::write(
+        root.join("journals/Friday, 26-06-2026.org"),
+        "* stray body\n",
+    )
+    .unwrap();
+    let store = open(&root);
+    store.whole_graph().unwrap();
+    let conflicts = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(conflicts.len(), 1, "one duplicated day");
+    let files = &conflicts[0].files;
+    assert_eq!(files.len(), 2);
+    assert!(files[0].canonical);
+    assert_eq!(files[0].path, "journals/2026_06_26.org");
+    assert_eq!(files[1].path, "journals/Friday, 26-06-2026.org");
+    for f in files {
+        assert!(
+            store
+                .page(&tine_store::PageId::from(f.path.clone()))
+                .is_ok(),
+            "conflict path resolves: {}",
+            f.path
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// CM step 2 OW-2 (UI-CM-DUPLICATE-DAY-KEEPER, PQ-1): with `2026_10_26.md`
+/// (the stem the default format writes) and `2026-10-26.md` (an ISO stem,
+/// also a date name), the day opens `2026_10_26.md`. The duplicate-day list
+/// must name that file as the one keeper, so Settings offers Merge for the
+/// other and the conflict-queue merge keeps the page the user sees.
+#[test]
+fn the_duplicate_day_keeper_is_the_file_the_day_opens() {
+    let _integration_guard = crate::integration_lock();
+    let root = crate::test_support::fresh_dir("tine-f8dj-ow2-");
+    for dir in ["pages", "journals", "assets"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let opened_file = "journals/2026-10-26.md";
+    let iso_file = "journals/2026_10_26.md";
+    fs::write(
+        root.join(opened_file),
+        "- shared line\n- only in underscore\n",
+    )
+    .unwrap();
+    fs::write(root.join(iso_file), "- shared line\n- only in iso\n").unwrap();
+    let store = open(&root);
+    let host = crate::test_host(&store);
+    store.whole_graph().unwrap();
+    let conflicts = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    let day = &conflicts[0];
+    let opened = store
+        .page_named(&day.title, PageKind::Journal)
+        .unwrap()
+        .expect("the day opens");
+    assert_eq!(opened.id.as_str(), opened_file, "claimant order");
+    let files: Vec<(&str, bool)> = day
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.canonical))
+        .collect();
+    assert_eq!(
+        files,
+        vec![(opened_file, true), (iso_file, false)],
+        "the keeper is the file the day opens, and the only canonical one"
+    );
+    // The merge keeps the opened file and folds the other into it.
+    let diff = conflicts::duplicate_journal_diff(&store, opened_file, iso_file)
+        .unwrap()
+        .expect("a same-format pair diffs");
+    let mut decisions = HashMap::new();
+    keep_both(&diff.rows, &mut decisions);
+    conflicts::resolve_duplicate_journal_day(
+        &store,
+        &host,
+        opened_file,
+        iso_file,
+        &decisions,
+        &diff.base_rev,
+        &diff.conflict_rev,
+        "union",
+    )
+    .unwrap();
+    let kept = fs::read_to_string(root.join(opened_file)).unwrap();
+    assert!(
+        kept.contains("only in underscore") && kept.contains("only in iso"),
+        "{kept:?}"
+    );
+    assert!(
+        !root.join(iso_file).exists(),
+        "the other file left the graph"
+    );
+    drop(host);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// CM leftovers item 1 (K SPEC §2.1, approved label limitation): under a
+/// year-less title format (`MM-dd`) the label `11-02` names no day, so the
+/// duplicate days of 2026-11-02 are found by the day, never by that label. A
+/// file of another year (`pages/2027-11-02.md`, also displayed `11-02`) and
+/// an earlier year's journal neither hide the conflict nor take the keeper.
+#[test]
+fn a_year_less_duplicate_day_is_queued_by_its_day_not_its_label() {
+    let _integration_guard = crate::integration_lock();
+    let root = crate::test_support::fresh_dir("tine-f8dj-year-less-");
+    for dir in ["pages", "journals", "logseq"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(
+        root.join("logseq/config.edn"),
+        "{:journal/page-title-format \"MM-dd\"}\n",
+    )
+    .unwrap();
+    fs::write(root.join("journals/2025_11_02.md"), "- last year\n").unwrap();
+    fs::write(root.join("journals/2026_11_02.md"), "- stray\n").unwrap();
+    fs::write(root.join("journals/2026-11-02.md"), "- keeper\n").unwrap();
+    fs::write(root.join("pages/2027-11-02.md"), "- next year\n").unwrap();
+    let store = open(&root);
+    store.whole_graph().unwrap();
+    let queue = conflicts::conflict_inventory(&store).unwrap().queue;
+    let object = day(&queue).expect("the 2026 duplicate day is queued");
+    assert_eq!(object.page_path, "journals/2026-11-02.md");
+    let days = tine_graph_features::journals::journal_conflicts(&store).unwrap();
+    assert_eq!(days.len(), 1, "{days:?}");
+    let canonical: Vec<_> = (days[0].files.iter())
+        .map(|file| (file.path.as_str(), file.canonical))
+        .collect();
+    assert_eq!(
+        canonical,
+        [
+            ("journals/2026-11-02.md", true),
+            ("journals/2026_11_02.md", false)
+        ],
+        "the claimant order's owner (unsigned UTF-8 paths) is the keeper"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// CM leftovers item 2 (CM-DAYFILE, K SPEC §2.1): a pages-directory file
+/// that is a day is labelled a journal wherever conflict data names its
+/// kind, as the store names it: the page handed back by a revert (and a
+/// conflict merge, which builds it the same way), its sync copy's row and
+/// its VCS-marker row. The directory decides nothing.
+#[test]
+fn a_pages_directory_day_is_labelled_a_journal_in_conflict_data() {
+    let _integration_guard = crate::integration_lock();
+    let root = crate::test_support::fresh_dir("tine-f8dj-pages-day-kind-");
+    for dir in ["pages", "journals", "logseq"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let day = "pages/2026-11-02.md";
+    let marked = "pages/2026-11-03.md";
+    fs::write(root.join(day), "- the day\n").unwrap();
+    fs::write(
+        root.join("pages/2026-11-02.sync-conflict-20261102-101010-ABCDEFG.md"),
+        "- the day, other device\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(marked),
+        "- a\n<<<<<<< HEAD\n- mine\n=======\n- theirs\n>>>>>>> other\n",
+    )
+    .unwrap();
+    let store = open(&root);
+    store.whole_graph().unwrap();
+    let reverted = tine_graph_features::run_revert::revert_page(
+        &store,
+        &tine_store::PageId::from(day),
+        "- the day\n",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        (reverted.doc.name.as_str(), reverted.doc.kind),
+        ("Nov 2nd, 2026", PageKind::Journal)
+    );
+    let copies = conflicts::list_sync_conflicts(&store).unwrap();
+    assert_eq!(
+        (copies.iter())
+            .map(|c| (c.base_name.as_str(), c.kind))
+            .collect::<Vec<_>>(),
+        [("Nov 2nd, 2026", PageKind::Journal)]
+    );
+    let inventory = conflicts::conflict_inventory(&store).unwrap();
+    assert_eq!(
+        (inventory.vcs_markers.iter())
+            .map(|m| (m.path.as_str(), m.name.as_str(), m.kind))
+            .collect::<Vec<_>>(),
+        [(marked, "Nov 3rd, 2026", PageKind::Journal)]
+    );
     let _ = fs::remove_dir_all(&root);
 }

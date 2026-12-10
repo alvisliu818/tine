@@ -3,14 +3,28 @@ import { render } from "solid-js/web";
 import { backend } from "../backend";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import { paneRouter, resetPaneLayoutToSingle } from "../panes";
-import { InlineText } from "./inline";
+import { InlineText, PageRef } from "./inline";
 import { itemKind } from "../favoritesLayout";
 import type { PageInventoryEntry } from "../types";
 import { PageView } from "../components/Page";
 import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
+import { setGraphMeta } from "../graphSession";
+import type { GraphMeta } from "../types";
 
-afterEach(() => { resetPageIndex(); resetStore(); vi.restoreAllMocks(); document.body.replaceChildren(); });
+afterEach(() => { setGraphMeta(null); resetPageIndex(); resetStore(); vi.restoreAllMocks(); document.body.replaceChildren(); });
+
+it("GH #959: inline and list page references share bracket visibility while aliases and tags keep their labels", () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const dispose = render(() => <><PageRef name="Target" /><PageRef name="Target" alias="Custom label" /><PageRef name="Target" tag /></>, host);
+  try {
+    const labels = () => [...host.querySelectorAll("a")].map(link => link.textContent);
+    setGraphMeta({ show_brackets: true } as GraphMeta);
+    expect(labels()).toEqual(["[[Target]]", "Custom label", "#Target"]);
+    setGraphMeta({ show_brackets: false } as GraphMeta);
+    expect(labels()).toEqual(["Target", "Custom label", "#Target"]);
+  } finally { dispose(); }
+});
 
 it.each([
   ["Oct 26th, 2026", false, "page"],
@@ -18,9 +32,13 @@ it.each([
   ["Oct 26th, 2026", true, "journal"],
   ["2026-10-26", true, "journal"],
 ] as const)("clicking [[%s]] on a routed page (journal exists: %s) opens %s", async (name, journal, expected) => {
+  // The backend's link answer (`WholeGraph::link_target`, CM step 2): a date
+  // spelling opens that day's journal when its file exists, even over an
+  // ordinary page claiming the same spelling; the window routes by it.
   const entries: PageInventoryEntry[] = [{
     key: name.toLowerCase(), name, is_journal: false, day: null,
     target: { kind: "existing", id: "pages/imported.md", others: [] },
+    ...(journal ? { link: { name: "Oct 26th, 2026", kind: "journal" as const } } : {}),
   }];
   if (journal) entries.push({
     key: "oct 26th, 2026", name: "Oct 26th, 2026", is_journal: true, day: 20261026,
@@ -34,7 +52,7 @@ it.each([
   const dispose = render(() => <InlineText text={`[[${name}]]`} />, host);
   try {
     host.querySelector<HTMLElement>(".page-ref")!.click();
-    expect(router.route()).toMatchObject({ kind: "page", name, pageKind: expected });
+    expect(router.route()).toMatchObject({ kind: "page", name: journal ? "Oct 26th, 2026" : name, pageKind: expected });
     expect(host.querySelector(".page-ref")!.hasAttribute("data-missing-page")).toBe(false);
     expect(itemKind(name)).toBe(expected);
   } finally { dispose(); }

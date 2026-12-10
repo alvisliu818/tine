@@ -12,8 +12,9 @@
 //! pathspec pattern (a folder named `Notes [work]` is a glob).
 //!
 //! When (G9): when nothing was published for [`IDLE`] and the interval
-//! (a setting, default 10 min) has passed since the last autocommit; at once
-//! when the binding ends, the app exits or mobile goes to the background;
+//! (a setting, default 10 min) has passed since the last autocommit;
+//! also after max(60 min, interval) with changes pending, even during edits;
+//! at once when the binding ends, the app exits or mobile goes to the background;
 //! and around a structural
 //! operation ([`around`]). One worker thread per graph root does the timed
 //! commits; libgit2 never runs on an async worker. Autocommits take the CLI
@@ -30,7 +31,7 @@
 //! Repacking deletes only loose objects contained in the pack it
 //! just wrote and fsynced (git's `prune-packed`), never unreachable ones.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -48,8 +49,10 @@ use super::git_sync::Credentials;
 use super::git_sync_cycle::SyncStatus;
 use crate::state::GraphSlot;
 
-/// No publication for this long before a timed autocommit (G9).
-pub(crate) const IDLE: Duration = Duration::from_secs(60);
+#[path = "git_commit_cadence.rs"]
+mod cadence;
+use cadence::CommitCadence;
+pub(crate) use cadence::IDLE;
 /// The default interval between timed autocommits (G9; a setting).
 pub(crate) const DEFAULT_INTERVAL_MINUTES: u32 = 10;
 const MIN_INTERVAL_MINUTES: u32 = 1;
@@ -358,24 +361,11 @@ pub(super) fn without_tine_own(
     repo.tree_with(Some(tree), &logseq, left, 0o040000)
 }
 
-/// One of Tine's own in-flight atomic-save temp files
-/// (`.{name}.{pid}.{seq}{tag}.tmp`, `tine_store::atomic_file::temp_path`).
+/// Whether the work-tree path `path` names one of Tine's own temp files; the
+/// file name is read by the one temp-name answer,
+/// [`crate::device_io::atomic_file::is_temp_name`].
 pub(super) fn tine_temp(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let Some(stem) = name.strip_suffix(".tmp") else {
-        return false;
-    };
-    let Some((before, seq)) = stem.rsplit_once('.') else {
-        return false;
-    };
-    let Some((target, pid)) = before.rsplit_once('.') else {
-        return false;
-    };
-    let digits = seq.bytes().take_while(u8::is_ascii_digit).count();
-    target.starts_with('.')
-        && !pid.is_empty()
-        && pid.bytes().all(|b| b.is_ascii_digit())
-        && digits > 0
+    crate::device_io::atomic_file::is_temp_name(path.rsplit('/').next().unwrap_or(path))
 }
 
 /// What an autocommit did.
@@ -414,7 +404,7 @@ pub(crate) fn commit_locked(root: &Path, message: &str) -> Result<Outcome, Unusa
         }
         let tip = repo.tip().map_err(|e| Unusable::Failed(e.message))?;
         let tip_tree = tip.as_ref().map(|c| c.tree()).transpose().map_err(failed)?;
-        stage(&repo, &prefix, &mut lock.index)?;
+        stage(&repo, &prefix, tip_tree.as_ref(), &mut lock.index)?;
         repo.guard
             .check_git(&repo.repo, &repo.branch)
             .map_err(failed)?;
@@ -423,7 +413,9 @@ pub(crate) fn commit_locked(root: &Path, message: &str) -> Result<Outcome, Unusa
             staged
         } else {
             let staged = repo.repo.find_tree(staged).map_err(failed)?;
-            let sub = staged.get_path(Path::new(&prefix)).ok().map(|e| e.id());
+            let sub = entry_at(&staged, Path::new(&prefix))
+                .map_err(|e| Unusable::Failed(format!("{prefix}: {}", e.message())))?
+                .map(|e| e.id());
             match sub {
                 Some(sub) => repo.tree_with(tip_tree.as_ref(), &prefix, Some(sub), 0o040000),
                 None => repo.tree_with(tip_tree.as_ref(), &prefix, None, 0o040000),
@@ -490,22 +482,30 @@ pub(crate) fn commit_locked(root: &Path, message: &str) -> Result<Outcome, Unusa
 
 /// Stage every change git sees under the graph root into `index` (a copy):
 /// new and modified regular files with their exact bytes, deletions removed.
-/// Ignored files, untracked nested repositories, symlinks, Tine's own temp
-/// files, Tine's own `logseq/.tine-*` files and Syncthing's in-flight copies
-/// are left out (tracked ones are removed from the index copy). A file `.gitattributes`
+/// Ignored files, untracked nested repositories, symlinks, Tine's own
+/// `logseq/.tine-*` files and Syncthing's in-flight copies are left out
+/// (tracked ones are removed from the index copy). Tine's temp files keep
+/// `tip`'s entry, or its absence, whatever the index holds
+/// ([`keep_tip_for_scratch`]). A file `.gitattributes`
 /// filters or re-encodes refuses the whole commit (git-lfs, git-crypt: its raw bytes must not be
 /// committed). A file the user untracked with `git rm --cached` but did not
 /// ignore is added back: G5 commits every change git sees, and `.gitignore`
 /// is how a file stays out.
-fn stage(repo: &Repo, prefix: &str, index: &mut git2::Index) -> Result<(), Unusable> {
+fn stage(
+    repo: &Repo,
+    prefix: &str,
+    tip: Option<&git2::Tree<'_>>,
+    index: &mut git2::Index,
+) -> Result<(), Unusable> {
     let graph_start = if prefix.is_empty() {
         0
     } else {
         prefix.len() + 1
     };
-    // A copied index can already contain a temp or one of Tine's own files
-    // staged by another git program, or tracked from before they were left
-    // out. Removing them here untracks them without touching disk.
+    // A copied index can already contain one of Tine's own files staged by
+    // another git program, or tracked from before they were left out.
+    // Removing them here untracks them without touching disk. (Tine's temps
+    // are not removed here: see `keep_tip_for_scratch`.)
     let left_out: Vec<Vec<u8>> = index
         .iter()
         .filter(|e| {
@@ -542,6 +542,7 @@ fn stage(repo: &Repo, prefix: &str, index: &mut git2::Index) -> Result<(), Unusa
         .ok()
         .and_then(|c| c.get_bool("core.filemode").ok())
         .unwrap_or(cfg!(unix));
+    let mut scratch = Vec::new();
     for entry in statuses.iter() {
         let path = entry.path_bytes();
         if !under(path, prefix) || path.ends_with(b"/") {
@@ -551,7 +552,15 @@ fn stage(repo: &Repo, prefix: &str, index: &mut git2::Index) -> Result<(), Unusa
             continue;
         };
         let in_graph = &path.as_bytes()[graph_start..];
-        if tine_temp(path) || syncthing_temp(in_graph) || tine_own(in_graph) {
+        // The device-file rule comes first (`logseq/.tine-*`, ADR 0078 §2).
+        if syncthing_temp(in_graph) || tine_own(in_graph) {
+            continue;
+        }
+        // Status lists every path whose index entry differs from `tip` or
+        // from disk, so these are all the temps the candidate tree could
+        // get wrong.
+        if tine_temp(path) {
+            scratch.push(path.to_owned());
             continue;
         }
         if EXITING.load(Ordering::Acquire) {
@@ -568,13 +577,12 @@ fn stage(repo: &Repo, prefix: &str, index: &mut git2::Index) -> Result<(), Unusa
             continue;
         }
         let full = workdir.join(path);
-        match std::fs::symlink_metadata(&full) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let _ = index.remove_path(Path::new(path));
-            }
-            Err(e) => return Err(Unusable::Failed(format!("{path}: {e}"))),
-            Ok(meta) if !meta.is_file() => {}
-            Ok(meta) => {
+        match worktree_entry(&full).map_err(|e| Unusable::Failed(format!("{path}: {e}")))? {
+            None => index
+                .remove_path(Path::new(path))
+                .map_err(|e| Unusable::Failed(format!("{path}: {}", e.message())))?,
+            Some(meta) if !meta.is_file() => {}
+            Some(meta) => {
                 if let Some(attr) = converting(&repo.repo, Path::new(path)).map_err(failed)? {
                     return Err(Unusable::Conversion(format!("{attr} for {path}")));
                 }
@@ -601,7 +609,98 @@ fn stage(repo: &Repo, prefix: &str, index: &mut git2::Index) -> Result<(), Unusa
             }
         }
     }
+    for path in scratch {
+        keep_tip_for_scratch(&workdir, tip, index, &path)?;
+    }
     Ok(())
+}
+
+/// `tree`'s entry at `path`: `None` only when git says the path is not there
+/// (`NotFound`, also when a parent is a file). An unreadable object is an
+/// error, never an absent entry: read as absent, it would commit the path, or
+/// the whole graph folder, as deleted.
+fn entry_at(
+    tree: &git2::Tree<'_>,
+    path: &Path,
+) -> Result<Option<git2::TreeEntry<'static>>, git2::Error> {
+    match tree.get_path(path) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What the worktree holds at a path git status lists: `None` when nothing is
+/// there, including when a parent folder became a file (`ENOTDIR`: the tracked
+/// file is gone). The one reading of that answer for ordinary and scratch
+/// staging (review of a7de52a73, B2). One `lstat`.
+fn worktree_entry(full: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(full) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The candidate tree's entry for `path`, a Tine temp file (ADR 0078 §2):
+/// while the file is on disk, `tip`'s entry, or its absence, whatever the
+/// index holds (a staged addition, modification or removal of scratch is
+/// dropped); once the file is confirmed gone, no entry, committed like any
+/// deletion. A temp left on disk therefore never changes the tree: a clean
+/// checkout stays clean and a fast-forward pull stays one (review of
+/// c897398d8, B1). Only git's not-found is an absent entry: any other error
+/// reading `tip` or removing the index entry fails the round. Costs one
+/// `lstat`, and runs only for a temp git status lists.
+fn keep_tip_for_scratch(
+    workdir: &Path,
+    tip: Option<&git2::Tree<'_>>,
+    index: &mut git2::Index,
+    path: &str,
+) -> Result<(), Unusable> {
+    let on_disk = worktree_entry(&workdir.join(path))
+        .map_err(|e| Unusable::Failed(format!("{path}: {e}")))?
+        // A folder where the temp was: the file is gone.
+        .is_some_and(|meta| !meta.is_dir());
+    let entry = tip
+        .filter(|_| on_disk)
+        .map(|t| entry_at(t, Path::new(path)))
+        .transpose()
+        .map_err(|e| Unusable::Failed(format!("{path}: {}", e.message())))?
+        .flatten();
+    let kept = entry
+        .filter(|e| e.kind() == Some(git2::ObjectType::Blob))
+        .map(|e| (e.id(), e.filemode() as u32));
+    let Some((id, mode)) = kept else {
+        return index
+            .remove_path(Path::new(path))
+            .map_err(|e| Unusable::Failed(format!("{path}: {}", e.message())));
+    };
+    if index.get_path(Path::new(path), 0).map(|e| (e.id, e.mode)) == Some((id, mode)) {
+        return Ok(());
+    }
+    index
+        .add(&git2::IndexEntry {
+            ctime: git2::IndexTime::new(0, 0),
+            mtime: git2::IndexTime::new(0, 0),
+            dev: 0,
+            ino: 0,
+            mode,
+            uid: 0,
+            gid: 0,
+            file_size: 0,
+            id,
+            flags: 0,
+            flags_extended: 0,
+            path: path.as_bytes().to_vec(),
+        })
+        .map_err(failed)
 }
 
 /// Copy `from` into `into` in 1 MiB chunks, stopping with `Interrupted` once
@@ -692,36 +791,9 @@ fn entry_for(
 
 // ---- repacking -------------------------------------------------------------
 
-fn loose_object_count(objects: &Path) -> usize {
-    let mut count = 0;
-    for byte in 0..=255u8 {
-        if let Ok(dir) = std::fs::read_dir(objects.join(format!("{byte:02x}"))) {
-            count += dir.count();
-        }
-    }
-    count
-}
-
-/// The ids of the loose objects under `objects`.
-fn loose_objects(objects: &Path) -> Vec<Oid> {
-    let mut out = Vec::new();
-    for byte in 0..=255u8 {
-        let hex = format!("{byte:02x}");
-        let Ok(entries) = std::fs::read_dir(objects.join(&hex)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(rest) = name.to_str().filter(|r| r.len() == 38) else {
-                continue;
-            };
-            if let Ok(oid) = Oid::from_str(&format!("{hex}{rest}")) {
-                out.push(oid);
-            }
-        }
-    }
-    out
-}
+#[path = "git_pack_index.rs"]
+mod pack_index;
+use pack_index::{idx_oids, loose_object_count, loose_objects};
 
 /// Pack the loose objects into one new pack, then delete only the loose
 /// objects that pack holds (git's `repack -d` without `-a`, then
@@ -753,6 +825,8 @@ fn repack_guarded(checked: &Repo) -> Result<Option<usize>, String> {
     }
     let objects = gitdir.join("objects");
     let pack_dir = objects.join("pack");
+    #[cfg(test)]
+    repack_test_hook::at("pack-create");
     guard.check_path(&pack_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&pack_dir).map_err(|e| e.to_string())?;
     let loose = loose_objects(&objects);
@@ -769,6 +843,8 @@ fn repack_guarded(checked: &Repo) -> Result<Option<usize>, String> {
             .insert_object(*oid, None)
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(test)]
+    repack_test_hook::at("pack-write");
     guard.check_path(&pack_dir).map_err(|e| e.to_string())?;
     builder.write(&pack_dir, 0o444).map_err(|e| e.to_string())?;
     let name = builder
@@ -780,23 +856,33 @@ fn repack_guarded(checked: &Repo) -> Result<Option<usize>, String> {
     // Do not reopen the final read-only files for sync_all: on Windows
     // FlushFileBuffers requires GENERIC_WRITE and fails with Access denied.
     // builder.write already made their contents durable before publishing.
+    #[cfg(test)]
+    repack_test_hook::at("pack-sync");
     sync_dir(&pack_dir, guard)?;
     let packed = idx_oids(&std::fs::read(&idx).map_err(|e| e.to_string())?)?;
     let mut removed = 0;
     for oid in loose.iter().filter(|oid| packed.contains(oid.as_bytes())) {
         let hex = oid.to_string();
         let file = objects.join(&hex[..2]).join(&hex[2..]);
+        #[cfg(test)]
+        repack_test_hook::at("object-unlink");
         if remove_object(&file, guard).is_ok() {
             removed += 1;
         }
     }
     for byte in 0..=255u8 {
         let dir = objects.join(format!("{byte:02x}"));
+        #[cfg(test)]
+        repack_test_hook::at("fanout-remove");
         guard.check_path(&dir).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_dir(dir);
     }
     Ok(Some(removed))
 }
+
+#[cfg(test)]
+#[path = "git_repack_hook_tests.rs"]
+mod repack_test_hook;
 
 /// Delete a loose object file. git writes them read-only, which on Windows
 /// refuses the unlink until the attribute is cleared (as git-for-windows
@@ -819,30 +905,6 @@ fn sync_dir(dir: &Path, guard: &super::git_run::GitMutationGuard) -> Result<(), 
     guard.check_path(dir).map_err(|e| e.to_string())?;
     tine_store::directory_durability::sync_directory_entry(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))
-}
-
-/// The object ids a version-2 SHA-1 pack index lists.
-fn idx_oids(idx: &[u8]) -> Result<HashSet<[u8; 20]>, String> {
-    const HEADER: &[u8] = b"\xfftOc\0\0\0\x02";
-    let bad = || "not a version-2 pack index".to_string();
-    if idx.len() < 8 + 1024 || &idx[..8] != HEADER {
-        return Err(bad());
-    }
-    let fanout = |i: usize| {
-        let at = 8 + i * 4;
-        u32::from_be_bytes([idx[at], idx[at + 1], idx[at + 2], idx[at + 3]]) as usize
-    };
-    let count = fanout(255);
-    let start = 8 + 1024;
-    let end = start + count * 20;
-    // Ids, CRCs, offsets, then two 20-byte trailers at least.
-    if idx.len() < end + count * 8 + 40 {
-        return Err(bad());
-    }
-    Ok(idx[start..end]
-        .chunks_exact(20)
-        .map(|c| c.try_into().expect("20 bytes"))
-        .collect())
 }
 
 // ---- structural operations ---------------------------------------------------
@@ -1160,7 +1222,7 @@ fn ended(slot: Option<&Arc<GraphSlot>>) -> bool {
 fn autocommit_worker(worker: Arc<registry::Worker>) {
     let root = worker.root.clone();
     let mut last_rev = None;
-    let mut changed_at: Option<Instant> = None;
+    let mut cadence = CommitCadence::default();
     let mut last_commit: Option<Instant> = None;
     let mut busy_since: Option<(Instant, u32)> = None;
     let mut checked_loose = false;
@@ -1209,26 +1271,25 @@ fn autocommit_worker(worker: Arc<registry::Worker>) {
         drop(slot);
         if rev.is_some() && rev != last_rev {
             if last_rev.is_some() {
-                changed_at = Some(Instant::now());
+                cadence.changed(Instant::now());
             }
             last_rev = rev;
         }
         let commit = settings.policy.commits() && !EXITING.load(Ordering::Acquire);
         // "Sync now" commits pending changes first, whatever the cadence.
         let sync_now = sync_now && settings.policy.syncs();
-        let due = changed_at.is_some_and(|at| at.elapsed() >= IDLE)
-            && last_commit.is_none_or(|at| at.elapsed() >= settings.interval);
+        let due = cadence.due(Instant::now(), last_commit, settings.interval);
         // At bind: changes made while Tine was closed are committed after
         // the first idle period too.
         let first = last_commit.is_none()
-            && changed_at.is_none()
+            && !cadence.has_changes()
             && rev.is_some()
             && started.elapsed() >= IDLE;
         // Backgrounded: commit what is pending (nothing committed yet this
         // binding counts as pending), without waiting for the interval
         // (D-20261101-GB). After a successful commit, an unchanged app switch
         // skips the commit attempt; commit_now also creates no empty commit.
-        let background_commit = background && (last_commit.is_none() || changed_at.is_some());
+        let background_commit = background && (last_commit.is_none() || cadence.has_changes());
         let mut committed = false;
         if commit && (flush || ending || due || first || sync_now || background_commit || retry) {
             let outcome = commit_now(&root, MESSAGE);
@@ -1244,7 +1305,7 @@ fn autocommit_worker(worker: Arc<registry::Worker>) {
                     busy_since = None;
                     state.last.refused = None;
                     state.last.stale_lock = None;
-                    changed_at = None;
+                    cadence.succeeded(matches!(done, Outcome::Committed(_)));
                     if let Outcome::Committed(oid) = done {
                         committed = true;
                         last_commit = Some(Instant::now());

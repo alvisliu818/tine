@@ -7,12 +7,14 @@
 //! undo or a failed apply reconciles them
 //! against the final disk file.
 //! Transactions are not crash atomic and cannot exclude external processes.
-//! Steps may mix page, journal, asset, and metadata files; changed final
-//! files share one publication after a successful initial load. A failed final
+//! Commit takes non-page files; the page host writes pages, from a plan built
+//! here. Changed final files share one publication after a successful initial
+//! load. A failed final
 //! read or revision check returns the affected file locations and makes the
 //! publication incomplete; callers inspect disk and refresh before retrying.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use faults::fault;
 #[cfg(any(test, feature = "test-faults"))]
@@ -24,10 +26,16 @@ pub(crate) use faults::FaultPoint;
 
 mod faults;
 mod io_helpers;
+mod model_check;
+pub use model_check::{CheckPlan, Guarantee, RenameCheck};
 mod move_file;
 mod plan;
 mod preflight;
+pub(crate) use preflight::{page_save_target, serialize_page_at};
+pub(crate) use read_checks::config_write_failure;
 mod prepared;
+#[cfg(test)]
+mod prepared_move_tests;
 use prepared::PreparedRewrite;
 #[cfg(test)]
 #[path = "transaction_environment_tests.rs"]
@@ -43,8 +51,8 @@ use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use validation::{
-    refuse_read_only_org, rewrite, rewrite_move, valid_utf8_file, validate_config_bytes,
-    validate_config_content, validate_page_content, validate_stream,
+    refuse_read_only_org, rewrite, rewrite_move, validate_config_bytes, validate_config_content,
+    validate_page_content, validate_stream,
 };
 
 use tine_core::doc::Document;
@@ -118,8 +126,57 @@ pub enum TrashIf {
 /// without being rewritten. Code spans are not rewritten. Bracketed references
 /// inside `alias::`, `title::`, and query arguments are rewritten because the
 /// raw-text rewriter scans those regions too.
-#[derive(Clone, Debug, Default)]
+///
+/// The page planner supplies the selected-member substitution, so every site
+/// follows the same destination.
+#[derive(Debug, Default)]
 pub struct RenameMap(pub Vec<(String, String)>);
+
+// Copying a map is O(entries), so a plan's steps share one through an `Arc`
+// (PC-3); the count lets a test pin that no step copies it.
+impl Clone for RenameMap {
+    fn clone(&self) -> Self {
+        #[cfg(feature = "test-faults")]
+        crate::cost_counters::rename_map_clone();
+        Self(self.0.clone())
+    }
+}
+
+/// What a page move does to the moved file's bytes: keep them, rewrite its
+/// references and own title for a [`RenameMap`], or the same rewrite with the
+/// reference proposal the caller already made from its planning read of
+/// `old` (so preflight does not walk the page again). An `Option<&RenameMap>`
+/// converts: `None` keeps the bytes, `Some` rewrites. The map is shared, not
+/// copied, per step: a namespace rename queues one move per child.
+#[derive(Debug)]
+pub enum MoveRewrite {
+    /// Move the bytes unchanged.
+    Verbatim,
+    /// Rewrite the moved file for this rename.
+    Rewrite(Arc<RenameMap>),
+    /// Rewrite for `renames`, reusing `proposal`, made from `old` under
+    /// `format`. Preflight reuses it only when the staged bytes equal `old`,
+    /// the configured format is `format`, the source and destination have
+    /// the same syntax and the certificate checks; otherwise it recomputes.
+    Prepared {
+        /// The rename the proposal was made for.
+        renames: Arc<RenameMap>,
+        /// The planning read's text.
+        old: String,
+        /// Its reference rewrite and certificate.
+        proposal: tine_core::refs::RenameProposal,
+        /// The filename format it was made under.
+        format: tine_core::config::FileNameFormat,
+    },
+}
+
+impl From<Option<&RenameMap>> for MoveRewrite {
+    fn from(renames: Option<&RenameMap>) -> Self {
+        renames.map_or(MoveRewrite::Verbatim, |map| {
+            MoveRewrite::Rewrite(Arc::new(map.clone()))
+        })
+    }
+}
 
 /// I/O error with a stable kind for handling and a message for display.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,37 +252,8 @@ pub enum StepResult {
     },
 }
 
-/// A transaction step rejected without authorization to overwrite user data.
-#[derive(Debug)]
-pub enum Refusal {
-    /// Source page cannot be round-tripped safely; reason is for display.
-    ReadOnly(String),
-    /// Invalid or unsafe destination or page content; reason is for display.
-    InvalidTarget(String),
-    /// Another page file claims the same name or journal day.
-    Twin {
-        /// Existing claimant.
-        existing: PageId,
-    },
-    /// Page bytes are not UTF-8.
-    Undecodable,
-    /// A name-only page creation was refused because a graph-text file Tine
-    /// cannot read (`file`) could already be that page
-    /// (R-CREATE-UNREADABLE-OWNER, docs/storage-contract.md).
-    UnreadableOwner {
-        /// The unreadable file or directory that could own the name.
-        file: FileId,
-    },
-    /// A transaction named the same file more than once. Editing a page and
-    /// moving that same file require separate transactions.
-    RepeatedFile(FileId),
-    /// The store was closed before commit.
-    Closed,
-    /// An orphan-only asset trash found the published graph still references
-    /// the asset. The asset is kept; callers report this as a normal outcome
-    /// (the block edit that dropped one reference stands), not as a failure.
-    AssetReferenced,
-}
+mod refusal;
+pub use refusal::Refusal;
 
 /// Reason a transaction did not commit.
 #[derive(Debug)]
@@ -360,15 +388,20 @@ enum Step {
     Rewrite {
         id: PageId,
         expected: FileRev,
-        renames: RenameMap,
+        renames: Arc<RenameMap>,
         rebind_title: bool,
         prepared: Option<Box<PreparedRewrite>>,
+        /// The model's check of the final bytes ([`PagePlan::check`]).
+        check: Option<Box<RenameCheck>>,
     },
     Move {
         file: FileId,
         expected: FileRev,
         to: FileId,
-        renames: Option<RenameMap>,
+        renames: Option<Arc<RenameMap>>,
+        prepared: Option<Box<PreparedRewrite>>,
+        /// The model's check of the final bytes ([`PagePlan::check`]).
+        check: Option<Box<RenameCheck>>,
     },
     Trash {
         file: FileId,
@@ -377,13 +410,35 @@ enum Step {
     },
 }
 
+impl Step {
+    /// A rewrite or move step's prepared rewrite and model check, taken out
+    /// for its preflight ([`PagePlan::prepare_steps`]), which frees them.
+    fn take_certified(&mut self) -> (Option<Box<PreparedRewrite>>, Option<Box<RenameCheck>>) {
+        match self {
+            Step::Rewrite {
+                prepared, check, ..
+            }
+            | Step::Move {
+                prepared, check, ..
+            } => (prepared.take(), check.take()),
+            _ => (None, None),
+        }
+    }
+}
+
+/// `Transaction` has no door to these steps: only `PagePlan::plan` takes them.
+const PLAN_ONLY: &str = "a page step reached the non-page commit";
+
 struct Prepared {
     src: FileId,
     dst: Option<FileId>,
     old: Option<Vec<u8>>,
     new: Option<Vec<u8>>,
-    saved_page: Option<Document>,
     opaque_rev: Option<FileRev>,
+    /// A page save's new bytes as the serializer parsed them (its round-trip
+    /// parse), with the path serialization validated, which `PagePlan::plan`
+    /// hands its caller (`HostOp::saved`) without resolving the path again.
+    parsed: Option<(PathBuf, tine_core::doc::Document)>,
 }
 
 enum Expected {
@@ -408,13 +463,14 @@ struct Undo {
     old: Option<Vec<u8>>,
     new: Option<Expected>,
     new_rev: Option<FileRev>,
-    opaque_rev: Option<FileRev>,
     created: bool,
     moved: bool,
 }
 
 /// Read-only builder for page changes admitted by [`crate::PageHost`].
-/// Its only public consuming operation is [`Self::plan`].
+/// Its only public consuming operation is [`Self::plan`]. "Commit" in its
+/// step docs means where the step runs: [`Transaction::commit`] for a non-page
+/// file, the page host for a page, which does not undo across pages.
 ///
 /// A feature crate can plan a page change, but cannot commit it:
 /// ```compile_fail,E0599
@@ -444,9 +500,9 @@ pub struct PagePlan<'a> {
     for_host: bool,
     steps: Vec<Step>,
     /// Declared intent for page-file steps other than `save_page` (which
-    /// carries its own). Debug builds assert at commit that a page-file step
-    /// has one; release builds do not refuse, because the kind is request
-    /// metadata and refusing would strand the user's write.
+    /// carries its own). [`Self::plan`] hands it to the host operation.
+    /// Nothing checks that a raw page-file step has one: the kind is request
+    /// metadata, and refusing would strand the user's write.
     kinds: Vec<crate::EditKind>,
     // Exact names sampled once per directory per commit phase.
     spelling_entries:
@@ -528,7 +584,7 @@ impl Transaction<'_> {
 
     /// Apply the non-page steps through the guarded save and undo path.
     pub fn commit(self) -> TxOutcome {
-        self.inner.commit_internal()
+        self.inner.commit_non_page()
     }
 
     /// Run commit's read-only preflight without writing or reserving paths.
@@ -571,6 +627,11 @@ pub(crate) fn alternate_extension_twin(path: &Path) -> io::Result<Option<PathBuf
     }
 }
 
+enum ClaimStage {
+    Transaction { absent: bool },
+    HostSave,
+}
+
 impl Store {
     /// Begin a read-only page plan using the transaction preflight. This Store
     /// does not lock other Store instances or external processes. Two stores
@@ -594,12 +655,13 @@ impl<'a> PagePlan<'a> {
     /// compares the current raw-byte revision. A Guide DTO is refused as
     /// ephemeral before disk access. `CreateNew` checks both the exact target
     /// and an alternate extension, and refuses an indexed name or day twin.
-    /// No disk I/O until commit. `ResolvingMarkers` is the one save allowed to
-    /// replace a file carrying VCS conflict markers (R-VCS-MARKERS): commit
-    /// first stages a byte-exact copy of the old file under
-    /// `logseq/.tine-trash/conflicts/<stamp>__markers__<name>` and withdraws it
-    /// if undo restores the original (one extra write + fsync of the old bytes).
-    /// Commit cost includes page bytes and O(P) graph metadata on publication.
+    /// No disk I/O until the page host runs the plan. `ResolvingMarkers` is the
+    /// one save allowed to replace a file carrying VCS conflict markers
+    /// (R-VCS-MARKERS): the host first stages a byte-exact copy of the old file
+    /// under `logseq/.tine-trash/conflicts/<stamp>__markers__<name>` (one extra
+    /// write + fsync of the old bytes). A refused operation leaves that copy.
+    /// The host's cost includes page bytes and O(P) graph metadata on
+    /// publication.
     pub fn save_page(
         &mut self,
         kinds: &[crate::EditKind],
@@ -607,12 +669,7 @@ impl<'a> PagePlan<'a> {
         base: SaveBase,
         doc: &PageDto,
     ) -> &mut Self {
-        assert!(!kinds.is_empty(), "OG-RULES Rule 8: page save needs a kind; exemplar crates/tine-graph-features/src/pages.rs");
-        for kind in kinds {
-            if !self.kinds.contains(kind) {
-                self.kinds.push(*kind);
-            }
-        }
+        self.record_kinds(kinds);
         let (base, markers) = match base {
             SaveBase::ResolvingMarkers(rev) => (SaveBase::Existing(rev), Markers::Resolve),
             other => (other, Markers::Refuse),
@@ -633,7 +690,7 @@ impl<'a> PagePlan<'a> {
     /// raw content, unlike `save_page`'s structured `PageDto` serialization.
     /// Queueing bytes copies O(input bytes); commit writes and syncs them and
     /// can spend O(P) on publication metadata.
-    /// It checks target safety, UTF-8, the 64 MiB input cap, and the 512-level
+    /// It checks target safety, UTF-8, the 64 MiB input cap, and the 128-level
     /// source depth cap for page files, but does not run the Org round-trip
     /// editability check because no prior page is rewritten.
     pub fn create(&mut self, file: &FileId, content: Content) -> &mut Self {
@@ -777,7 +834,7 @@ impl<'a> PagePlan<'a> {
         id: &PageId,
         expected: FileRev,
         read: Option<&str>,
-        renames: &RenameMap,
+        renames: &Arc<RenameMap>,
         title: TitleRebind,
     ) -> RewriteEffect {
         let file = id.file();
@@ -785,10 +842,38 @@ impl<'a> PagePlan<'a> {
         let effect = match read {
             None => RewriteEffect::Changes,
             Some(text) => {
-                let name_format = self.store.config().file_name_format;
+                let config = self.store.config();
+                let name_format = config.file_name_format;
+                let days = config.config.journal_format();
                 let is_org = tine_core::model::Format::from_path(Path::new(file.as_str()))
                     == tine_core::model::Format::Org;
-                let new = tine_core::refs::rename_rewrite(text, is_org, &renames.0, name_format);
+                let keyed = |pairs: &[(String, String)]| {
+                    pairs
+                        .iter()
+                        .map(|(a, b)| (tine_core::refs::page_key(a), b.clone()))
+                        .collect()
+                };
+                let proposal = tine_core::refs::rename_proposal(
+                    text,
+                    is_org,
+                    &keyed(&renames.0),
+                    tine_core::refs::RenameFormat {
+                        names: name_format,
+                        days: Some(&days),
+                    },
+                );
+                let Ok(proposal) = proposal else {
+                    self.steps.push(Step::Rewrite {
+                        id: id.clone(),
+                        expected,
+                        renames: Arc::clone(renames),
+                        rebind_title: title == TitleRebind::Own,
+                        prepared: None,
+                        check: None,
+                    });
+                    return RewriteEffect::Changes;
+                };
+                let new = proposal.text;
                 if new == text {
                     RewriteEffect::Unchanged
                 } else {
@@ -798,6 +883,8 @@ impl<'a> PagePlan<'a> {
                             text.to_owned(),
                             new,
                             name_format,
+                            proposal.trace,
+                            false,
                         )));
                     }
                     RewriteEffect::Changes
@@ -808,9 +895,10 @@ impl<'a> PagePlan<'a> {
             self.steps.push(Step::Rewrite {
                 id: id.clone(),
                 expected,
-                renames: renames.clone(),
+                renames: Arc::clone(renames),
                 rebind_title: title == TitleRebind::Own,
                 prepared,
+                check: None,
             });
         }
         effect
@@ -844,13 +932,35 @@ impl<'a> PagePlan<'a> {
         file: &FileId,
         expected: FileRev,
         to: &FileId,
-        renames: Option<&RenameMap>,
+        rewrite: impl Into<MoveRewrite>,
     ) -> &mut Self {
+        let (renames, prepared) = match rewrite.into() {
+            MoveRewrite::Verbatim => (None, None),
+            MoveRewrite::Rewrite(renames) => (Some(renames), None),
+            MoveRewrite::Prepared {
+                renames,
+                old,
+                proposal,
+                format,
+            } => (
+                Some(renames),
+                Some(Box::new(PreparedRewrite::new(
+                    file.clone(),
+                    old,
+                    proposal.text,
+                    format,
+                    proposal.trace,
+                    false,
+                ))),
+            ),
+        };
         self.steps.push(Step::Move {
             file: file.clone(),
             expected,
             to: to.clone(),
-            renames: renames.cloned(),
+            renames,
+            prepared,
+            check: None,
         });
         self
     }
@@ -872,73 +982,57 @@ impl<'a> PagePlan<'a> {
         self
     }
 
-    fn path(&self, file: &FileId) -> Result<PathBuf, Why> {
-        let path = self
-            .store
-            .path_for_os_handoff(file, false)
-            .map_err(|error| match error {
-                StoreError::InvalidTarget(message) => Why::Refused(Refusal::InvalidTarget(message)),
-                StoreError::Io(error)
-                    if file.as_str().starts_with("logseq/.tine-trash/")
-                        && error.kind() == io::ErrorKind::NotADirectory =>
-                {
-                    let target = self.store.graph.root.join(file.as_str());
-                    failed_trash_dir(error.into(), target.parent().unwrap_or(&target))
-                }
-                StoreError::Io(error) => Why::Failed(error.into()),
-                other => Why::Refused(Refusal::InvalidTarget(format!("{other:?}"))),
-            })?;
-        let checked = if file.as_str().starts_with("assets/") {
-            self.store.graph.ensure_asset_write_target(&path)
-        } else {
-            self.store.graph.ensure_write_target(&path)
-        };
-        checked.map_err(|error| match error.kind() {
-            io::ErrorKind::InvalidInput => Why::Refused(Refusal::InvalidTarget(error.to_string())),
-            // Uninspectable now (REG-WIN-WRITE-TARGET-TRANSIENT): a failure, not outside.
-            _ => Why::Failed(error.into()),
-        })?;
-        Ok(path)
-    }
-
     fn page(&self, file: &FileId) -> bool {
         self.store.as_page(file).is_some()
     }
 
-    /// `moving_from`: a move's source. It claims the same name or day as the
-    /// destination only because it is the file being moved, so it is no twin.
-    fn twin(&self, file: &FileId, moving_from: Option<&FileId>) -> Result<(), Why> {
-        let Some(id) = self.store.as_page(file) else {
+    fn twin(&self, file: &FileId, source: Option<&FileId>, absent: bool) -> Result<(), Why> {
+        self.disk_twin(file, source)?;
+        self.check_page_claim(file, None, source, ClaimStage::Transaction { absent })
+    }
+
+    /// The one name/day claim guard. An absent destination claims its filename; a move
+    /// exempts its source; a create also checks unreadable owners. Only a non-move
+    /// transaction create uses live discovery when its name memo is cold. At most one
+    /// preamble read per unindexed held key.
+    fn check_page_claim(
+        &self,
+        file: &FileId,
+        name: Option<&str>,
+        source: Option<&FileId>,
+        stage: ClaimStage,
+    ) -> Result<(), Why> {
+        if matches!(stage, ClaimStage::Transaction { .. }) && !self.page(file) {
             return Ok(());
-        };
+        }
         let path = self.path(file)?;
-        if let Some(existing) = self.disk_twin(file)? {
-            if moving_from != Some(&existing) {
-                return Err(Why::Refused(Refusal::Twin {
-                    existing: PageId::from(existing.as_str()),
-                }));
-            }
-        }
-        let Some(entry) = self.store.graph.entry_for_path(&path) else {
+        let graph = &self.store.graph;
+        let text = match stage {
+            ClaimStage::Transaction { absent: false } => None,
+            _ => Some(""),
+        };
+        let Some(entry) = graph.entry_for_path_in(&path, text) else {
             return Ok(());
         };
-        let claimant = if moving_from.is_some() {
-            self.store.move_claimant(&entry.name, entry.kind)
-        } else {
-            self.store.graph.find_entry(&entry.name, entry.kind)
-        };
-        if let Some(existing) = claimant {
-            let is_source = match moving_from {
-                Some(source) => existing.path == self.path(source)?,
-                None => false,
-            };
-            if existing.path != path && !is_source {
-                return Err(Why::Refused(Refusal::Twin {
-                    existing: PageId::from(self.store.graph.rel_path(&existing.path)),
-                }));
+        let source = source.map(|source| graph.root.join(source.as_str()));
+        let claimant = match stage {
+            ClaimStage::Transaction { .. } if source.is_none() => {
+                graph.find_entry(&entry.name, entry.kind)
             }
+            _ => self.store.move_claimant(&entry.name, entry.kind),
+        };
+        let twin = claimant
+            .map(|existing| existing.path)
+            .filter(|existing| *existing != path && source.as_ref() != Some(existing))
+            .or_else(|| graph.unindexed_held_claimant(&entry, source.as_deref()));
+        if let Some(twin) = twin {
+            return Err(Why::Refused(Refusal::Twin {
+                existing: PageId::from(graph.rel_path(&twin)),
+            }));
         }
-        let _ = id;
+        if source.is_none() && entry.kind == tine_core::model::PageKind::Page {
+            self.unreadable_owner(file, &entry.name, name)?;
+        }
         Ok(())
     }
 
@@ -949,26 +1043,21 @@ impl<'a> PagePlan<'a> {
     /// a name it could carry gives that name two files once the bad file is
     /// repaired. Only the names that file could be are refused
     /// (`Graph::unreadable_page_could_own`), and the refusal names the file;
-    /// every other creation proceeds. `names` are the names the new file
-    /// would claim: its file-name name and, for a page save, the DTO's name.
+    /// every other creation proceeds. Check the filename and, for a page
+    /// save, the proposed name.
     /// Cost: O(unreadable rows) metadata checks, each at most one bounded read.
-    fn unreadable_owner(&self, file: &FileId, names: &[&str]) -> Result<(), Why> {
-        if !self.page(file) {
-            return Ok(());
-        }
-        let path = self.path(file)?;
-        let Some(entry) = self.store.graph.entry_for_path(&path) else {
-            return Ok(());
-        };
-        if entry.kind != tine_core::model::PageKind::Page {
-            return Ok(());
-        }
+    fn unreadable_owner(
+        &self,
+        file: &FileId,
+        filename: &str,
+        name: Option<&str>,
+    ) -> Result<(), Why> {
         let unreadable = self.store.graph.unreadable_pages();
         if unreadable.is_empty() {
             return Ok(());
         }
-        let mut keys: Vec<String> = std::iter::once(entry.name.as_str())
-            .chain(names.iter().copied())
+        let mut keys: Vec<String> = std::iter::once(filename)
+            .chain(name)
             .map(tine_core::refs::page_key)
             .filter(|key| !key.is_empty())
             .collect();
@@ -989,18 +1078,27 @@ impl<'a> PagePlan<'a> {
         Ok(())
     }
 
-    fn disk_twin(&self, file: &FileId) -> Result<Option<FileId>, Why> {
+    fn disk_twin(&self, file: &FileId, source: Option<&FileId>) -> Result<(), Why> {
         if !self.page(file) {
-            return Ok(None);
+            return Ok(());
         }
         let path = self.path(file)?;
-        match alternate_extension_twin(&path) {
-            Ok(alt) => Ok(alt.map(|alt| FileId::from(self.store.graph.rel_path(&alt)))),
-            Err(error) if self.page(file) && error.kind() == io::ErrorKind::InvalidData => {
-                Err(content_refusal(error))
+        let alt = alternate_extension_twin(&path).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                content_refusal(error)
+            } else {
+                Why::Failed(error.into())
             }
-            Err(error) => Err(Why::Failed(error.into())),
+        })?;
+        if let Some(alt) = alt {
+            let existing = self.store.graph.rel_path(&alt);
+            if source.is_none_or(|source| source.as_str() != existing) {
+                return Err(Why::Refused(Refusal::Twin {
+                    existing: PageId::from(existing),
+                }));
+            }
         }
+        Ok(())
     }
 
     fn stage(&self, file: &FileId, expected: &FileRev) -> Result<Vec<u8>, Why> {
@@ -1217,19 +1315,6 @@ impl<'a> PagePlan<'a> {
         }
     }
 
-    fn fault_twin(&self, file: &FileId) {
-        if !self.page(file) || !fault(self.store, FaultPoint::TwinAfterPublish) {
-            return;
-        }
-        let path = self.store.graph.root.join(file.as_str());
-        let other = if path.extension().and_then(|s| s.to_str()) == Some("org") {
-            path.with_extension("md")
-        } else {
-            path.with_extension("org")
-        };
-        let _ = crate::atomic_file::atomic_write_new(&other, b"external twin");
-    }
-
     fn apply(
         &self,
         index: usize,
@@ -1254,14 +1339,11 @@ impl<'a> PagePlan<'a> {
                     rev: FileRev::from_bytes(plan.old.as_deref().expect("guard baseline")),
                 })
             }
-            Step::Save { .. } | Step::Replace { .. } | Step::Rewrite { .. } => {
+            Step::Save { .. } | Step::Rewrite { .. } => unreachable!("{PLAN_ONLY}"),
+            Step::Replace { .. } => {
                 let new = plan.new.as_ref().expect("prepared write");
                 let old = plan.old.as_deref();
-                if Self::final_guard_covers(step, old, new) {
-                    self.stage2_faults(&plan.src, old, index)?;
-                } else {
-                    self.verify(&plan.src, old, index)?;
-                }
+                self.verify(&plan.src, old, index)?;
                 if old == Some(new.as_slice()) {
                     // Equal bytes are reported as a success, so make them durable
                     // first: they may be another program's unsynced write.
@@ -1279,23 +1361,9 @@ impl<'a> PagePlan<'a> {
                     )
                     .map_err(failed)?;
                 }
-                if self.page(&plan.src) {
-                    self.store.graph.transaction_note_page(&src, new);
-                }
                 undo.new = Some(Expected::Bytes(new.clone()));
                 if old.is_none() {
                     self.fault_collision(&src);
-                }
-                if let (
-                    Step::Save {
-                        markers: Markers::Resolve,
-                        ..
-                    },
-                    Some(old),
-                ) = (&*step, old)
-                {
-                    undo.trash = Some(self.stage_marker_file(&plan.src, old)?);
-                    self.check_write_target(&src).map_err(failed)?;
                 }
                 self.arm_directory_sync_fault();
                 let result = if let Some(old) = old {
@@ -1303,11 +1371,7 @@ impl<'a> PagePlan<'a> {
                         if fault(self.store, FaultPoint::AfterTempSync) {
                             atomic_write(&src, b"external after temp sync")?;
                         }
-                        let unchanged = match if self.page(&plan.src) {
-                            crate::model::read_parse_bytes(&src)
-                        } else {
-                            fs::read(&src)
-                        } {
+                        let unchanged = match fs::read(&src) {
                             Ok(current) => current == old,
                             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
                             Err(error) => return Err(error),
@@ -1331,15 +1395,6 @@ impl<'a> PagePlan<'a> {
                 }
                 undo.created = true;
                 self.fault_mid_step(index)?;
-                if old.is_none() {
-                    self.fault_twin(&plan.src);
-                    if let Some(twin) = self.disk_twin(&plan.src)? {
-                        return Err(Why::Conflict {
-                            file: twin.clone(),
-                            disk: disk_rev(&self.path(&twin)?),
-                        });
-                    }
-                }
                 Ok(StepResult::Written {
                     file: plan.src.clone(),
                     rev: FileRev::from_bytes(new),
@@ -1366,7 +1421,7 @@ impl<'a> PagePlan<'a> {
                         return Err(Why::Refused(Refusal::RepeatedFile(file)));
                     }
                     if unique {
-                        self.twin(&file, None)?;
+                        self.twin(&file, None, false)?;
                     }
                     let path = self.path(&file)?;
                     if let Some(parent) = path.parent() {
@@ -1378,29 +1433,19 @@ impl<'a> PagePlan<'a> {
                         .map_err(failed)?;
                     }
                     let expected = match content {
-                        Content::Bytes(bytes) => {
-                            if self.page(&file) && std::str::from_utf8(bytes).is_err() {
-                                return Err(Why::Refused(Refusal::Undecodable));
-                            }
-                            if self.page(&file) {
-                                self.store.graph.transaction_note_page(&path, bytes);
-                            }
-                            Expected::Bytes(bytes.clone())
-                        }
+                        Content::Bytes(bytes) => Expected::Bytes(bytes.clone()),
                         Content::Stream { source, max_bytes } => {
                             source.seek(SeekFrom::Start(0)).map_err(failed)?;
-                            let stage =
-                                path.with_file_name(format!(".tine-tx-{}.tmp", trash_stamp()));
+                            let stage = path.with_file_name(crate::atomic_file::fixed_temp_name(
+                                crate::atomic_file::FixedTempKind::Tx,
+                                &trash_stamp(),
+                            ));
                             self.check_write_target(&stage).map_err(failed)?;
                             if let Err(error) = atomic_copy_file_new(source, &stage, *max_bytes) {
                                 if crate::directory_durability::is_directory_sync_failure(&error) {
                                     let _ = fs::remove_file(&stage);
                                 }
                                 return Err(failed(error));
-                            }
-                            if self.page(&file) && !valid_utf8_file(&stage).map_err(failed)? {
-                                let _ = fs::remove_file(&stage);
-                                return Err(Why::Refused(Refusal::Undecodable));
                             }
                             temps.push(stage.clone());
                             self.check_write_target(&path).map_err(failed)?;
@@ -1419,13 +1464,6 @@ impl<'a> PagePlan<'a> {
                         Ok(()) => {
                             undo.created = true;
                             self.fault_mid_step(index)?;
-                            self.fault_twin(&file);
-                            if let Some(twin) = self.disk_twin(&file)? {
-                                return Err(Why::Conflict {
-                                    file: twin.clone(),
-                                    disk: disk_rev(&self.path(&twin)?),
-                                });
-                            }
                             let rev = match undo.new.as_ref().unwrap() {
                                 Expected::Bytes(bytes) => FileRev::from_bytes(bytes),
                                 Expected::File(stage) => {
@@ -1455,32 +1493,6 @@ impl<'a> PagePlan<'a> {
             }
             Step::Move { .. } => self.apply_move(plan, undo, index),
             Step::Trash { .. } => {
-                if let Some(rev) = &plan.opaque_rev {
-                    self.verify_opaque(&plan.src, rev)?;
-                    let trash_id = self.trash_id(&plan.src);
-                    let trash = self.path(&trash_id)?;
-                    if let Some(parent) = trash.parent() {
-                        crate::directory_durability::create_dir_all_durable(
-                            parent,
-                            self.store.graph.creation_bound(parent),
-                            &self.store.graph.root_binding,
-                        )
-                        .map_err(|error| failed_trash_dir(error, parent))?;
-                    }
-                    undo.trash = Some(trash_id.clone());
-                    undo.opaque_rev = Some(rev.clone());
-                    self.store.graph.transaction_note_delete(&src);
-                    move_file_noreplace(&src, &trash)
-                        .map_err(|error| collision(&plan.src, error, &src))?;
-                    undo.moved = true;
-                    sync_move_dirs(self.store, &src, &trash).map_err(failed)?;
-                    self.fault_mid_step(index)?;
-                    self.verify_opaque(&trash_id, rev)?;
-                    return Ok(StepResult::Trashed {
-                        file: plan.src.clone(),
-                        trashed: trash_id,
-                    });
-                }
                 let old = plan.old.as_deref().expect("trash baseline");
                 self.verify(&plan.src, Some(old), index)?;
                 let trash_id = self.trash_id(&plan.src);
@@ -1494,9 +1506,6 @@ impl<'a> PagePlan<'a> {
                     .map_err(|error| failed_trash_dir(error, parent))?;
                 }
                 undo.trash = Some(trash_id.clone());
-                if self.page(&plan.src) {
-                    self.store.graph.transaction_note_delete(&src);
-                }
                 move_file_noreplace(&src, &trash).map_err(|e| collision(&plan.src, e, &src))?;
                 undo.moved = true;
                 sync_move_dirs(self.store, &src, &trash).map_err(failed)?;
@@ -1541,31 +1550,6 @@ impl<'a> PagePlan<'a> {
                 return;
             }
         };
-        if record.created && matches!(record.kind, UndoKind::Rename) {
-            if let (Some(dst_id), Some(expected)) = (&record.dst, &record.opaque_rev) {
-                let result = (|| -> io::Result<()> {
-                    let dst = self.path(dst_id).map_err(|error| {
-                        io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}"))
-                    })?;
-                    let current = FileRev::from_file(&dst)?;
-                    if current != *expected {
-                        return Err(io::Error::new(
-                            io::ErrorKind::AlreadyExists,
-                            "destination changed during undo",
-                        ));
-                    }
-                    self.undo_opaque_move(record, dst_id, &dst, &live)?;
-                    Ok(())
-                })();
-                match result {
-                    Ok(_) => {}
-                    Err(error) => rollback
-                        .undo_failed
-                        .push((record.src.clone(), error.into())),
-                }
-                return;
-            }
-        }
         if record.created {
             let (id, path) = match &record.dst {
                 Some(dst) => match self.path(dst) {
@@ -1753,10 +1737,11 @@ impl<'a> PagePlan<'a> {
     /// Undo stages live bytes in recoverable conflict trash and uses no-replace
     /// moves. Racing external bytes may remain live, enter recovery, or be
     /// overwritten by a later external write: inspect disk state and `rollback`.
-    /// Prior page bytes stay in memory through commit, so undo can require
+    /// Prior file bytes stay in memory through commit, so undo can require
     /// O(changed bytes) memory and extra file reads/writes. A clean undo publishes
     /// no change and leaves the graph revision unchanged.
-    pub(crate) fn commit_internal(self) -> TxOutcome {
+    fn commit_non_page(mut self) -> TxOutcome {
+        self.non_page = true;
         let store = self.store;
         let mut timing = crate::launch_diag::SaveTiming::start(self.steps.len());
         let outcome = self.commit_timed(&mut timing);
@@ -1770,30 +1755,6 @@ impl<'a> PagePlan<'a> {
     /// The body of `commit`; `timing` splits the wait for reference
     /// publication and for the writer lock from the work itself.
     fn commit_timed(mut self, timing: &mut crate::launch_diag::SaveTiming) -> TxOutcome {
-        // OG-RULES Rule 8: a raw step that touches a page file runs in a
-        // transaction that declared its edit kind (`save_page` asserts its own).
-        // A missing kind is a caller bug, not an in-scope storage threat, so it
-        // is a debug assertion, never a production refusal.
-        #[cfg(debug_assertions)]
-        if !self.non_page && self.kinds.is_empty() {
-            for step in &self.steps {
-                let touches_page = match step {
-                    Step::Save { .. } => false,
-                    Step::Expect { .. } => false,
-                    Step::Rewrite { .. } => true,
-                    Step::Create { file, .. }
-                    | Step::Replace { file, .. }
-                    | Step::Trash { file, .. } => self.store.as_page(file).is_some(),
-                    Step::Move { file, to, .. } => {
-                        self.store.as_page(file).is_some() || self.store.as_page(to).is_some()
-                    }
-                    Step::Unique { area, .. } => {
-                        matches!(area, crate::Area::Pages | crate::Area::Journals)
-                    }
-                };
-                assert!(!touches_page, "OG-RULES Rule 8: a page-file write needs an edit kind; exemplar crates/tine-graph-features/src/pages.rs");
-            }
-        }
         self.await_reference_publication();
         timing.publication_waited();
         let _writer = self.store.writer.lock().unwrap();
@@ -1853,9 +1814,8 @@ impl<'a> PagePlan<'a> {
         for index in 0..steps.len() {
             let plan = &plans[index];
             let kind = match &steps[index] {
-                Step::Save { .. } | Step::Replace { .. } | Step::Rewrite { .. } => {
-                    UndoKind::Replace
-                }
+                Step::Save { .. } | Step::Rewrite { .. } => unreachable!("{PLAN_ONLY}"),
+                Step::Replace { .. } => UndoKind::Replace,
                 Step::Expect { .. } => UndoKind::Expect,
                 Step::Create { .. } | Step::Unique { .. } => UndoKind::Create,
                 Step::Move { .. } => UndoKind::Move,
@@ -1869,7 +1829,6 @@ impl<'a> PagePlan<'a> {
                 old: plan.old.clone(),
                 new: None,
                 new_rev: None,
-                opaque_rev: plan.opaque_rev.clone(),
                 created: false,
                 moved: false,
             };
@@ -1982,7 +1941,6 @@ impl<'a> PagePlan<'a> {
             failure.is_some(),
             &mut rollback,
             &kept_old,
-            &steps,
         );
         if changed_any && self.store.graph.cache_generation() == starting_rev {
             let root = &self.store.graph.root;

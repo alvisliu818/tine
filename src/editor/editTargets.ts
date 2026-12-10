@@ -1,3 +1,4 @@
+import { BLOCK_SURFACE_ATTR } from "../contextMenuPolicy";
 import { isHTMLElementNode } from "../windowRealm";
 // Interactive targets that must NOT enter edit on mousedown (mirrors OG's
 // target-forbidden-edit?). Their own handlers run on click, so entering edit
@@ -7,6 +8,8 @@ export const FORBID_EDIT_SELECTOR = [
   "button",
   "input",
   "textarea",
+  // A mounted live editor owns presses within a query or reference host too.
+  '[data-block-editor="cm6"]',
   "select",
   "video",
   "audio",
@@ -21,8 +24,13 @@ export const FORBID_EDIT_SELECTOR = [
   // The embed owns its whole surface, including gaps between nested rows.
   // Nested editors remain allowed: their own host does not contain this ancestor.
   ".embed-block",
+  // DTO result rows own source actions (including preamble promotion on click).
+  // A query host must not replace them with its editor on the earlier press.
+  ".ref-block",
   ".block-marker",
-  ".block-checkbox",
+  // A checkbox with no block line to tick (opening text) is inert: a press on
+  // it is a press on the text.
+  '.block-checkbox:not([aria-disabled="true"])',
   // {{cloze}} reveals in place on click (GH #763).
   ".cloze",
   ".clock-badge",
@@ -75,4 +83,17 @@ export function forbidsEditEntry(e: MouseEvent): boolean {
   }
   const hit = target?.closest?.(FORBID_EDIT_SELECTOR);
   return !!hit && host.contains(hit);
+}
+
+// GH #1000: a plain press inside a query's results. The results draw other
+// blocks, so the block that holds the query does not start its edit gesture
+// there: opening the query replaced the results with its editor and the page
+// jumped. One caller, Rendered's press handler, which cancels the press (default
+// and propagation) and opens nothing. A Shift-press is not one: it still extends
+// the outline selection. The region must lie inside the handler's element, so a
+// result row's own handlers, inside the region, are not refused.
+export function pressBelongsToQueryResults(e: MouseEvent): boolean {
+  if (e.shiftKey) return false;
+  const region = (e.target as Element | null)?.closest?.(`[${BLOCK_SURFACE_ATTR}]`);
+  return !!region && (e.currentTarget as Element).contains(region);
 }

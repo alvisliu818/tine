@@ -2,13 +2,16 @@
 // with a comment card (three-level thread), a repeated-phrase quote, a stale quote
 // and an untouched block, in light and dark at wide, desktop and phone width.
 // Zooming into the passage must keep the same threads and replies inline.
-// Usage: npm run build && node scripts/shot-margin-comments.mjs [outDir]
+// Usage: npm run build:mock && node scripts/shot-margin-comments.mjs [outDir]
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bulletlessFacts, checkBulletless } from "./lib/margin-bulletless.mjs";
 
+if (process.argv.includes("--messages")) {
+  await import("./shot-comment-messages.mjs");
+} else {
 const PORT = 5217;
 const OUT = process.argv[2] ?? "scratch/margin-s1";
 const CASES = [
@@ -102,3 +105,5 @@ try {
   server.kill();
 }
 process.exit(failed ? 1 : 0);
+
+}

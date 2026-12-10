@@ -1,4 +1,6 @@
 command-go-search = 搜索 / 快速切换
+command-app-quit = 退出 Tine
+commands-couldn-t-request-quit = 无法请求退出。请尝试关闭窗口。
 
 navigation-sidebar-title = 切换侧边栏（t l）
 
@@ -21,6 +23,7 @@ command-command-palette-toggle = 命令面板
 command-ui-toggle-devtools = 切换开发者工具
 
 command-ui-toggle-custom-css = 切换自定义 CSS（安全模式，仅本次会话）
+command-ui-toggle-embed-breadcrumbs = 切换块嵌入面包屑的显示
 
 command-go-journals = 前往日记
 
@@ -106,6 +109,7 @@ command-pane-move-tab-down = 将标签页移到下方窗格
 command-ui-toggle-theme = 切换深色 / 浅色
 
 command-ui-reset-zoom = 重置界面缩放
+command-ui-reload-window = 重新加载窗口
 
 command-ui-toggle-brackets = 切换引用括号
 
@@ -123,6 +127,7 @@ command-ui-toggle-code-block-wrap = 切换代码块自动换行
 command-ui-toggle-document-mode = 切换文档模式
 
 command-ui-toggle-comment-margin = 显示/隐藏评论
+command-ui-toggle-author-marks = 显示/隐藏作者标记
 
 command-ui-toggle-focus-mode = 切换专注模式
 
@@ -204,19 +209,30 @@ command-editor-duplicate-block-above = 在上方复制块（含子块）
 
 command-editor-insert-child-block = 插入子块
 
+command-editor-merge-selected-blocks = 合并所选块
+
+command-editor-new-sibling-after-subtree = 在此块的子块之后新建块
+
 command-editor-select-embedding-block = 选择嵌入所在块
+command-editor-remove-author = 移除作者
 
 command-editor-collapse-children = 折叠（一层）
 
 command-editor-expand-children = 展开（一层）
 
+# $depth (number): how many levels stay open, 0 to 9.
+command-editor-set-depth-n = 设置展开深度 { $depth }
+
 command-editor-paste-as-link = 粘贴为链接
+command-editor-zoom-in = 放大到块
+command-editor-zoom-out = 缩小一级
 
 commands-open-a-page-first-to-export-it = 请先打开页面，再导出为 PDF
 
 commands-undo-redo-mode = 撤销/重做模式：{ $mode }
 
 commands-select-text-in-a-block-then-use = 请先选中块内文本，再使用“粘贴为链接”
+commands-select-a-block-or-edit-one-to-zoom-in = 请先选中一个块或编辑一个块，再放大到它
 
 command-builtin-global-escape = 关闭浮层或退出专注模式
 
@@ -291,3 +307,9 @@ command-seen-mark-page = 标记页面为已看
 command-seen-mark-graph = 标记整个图谱为已看
 command-seen-next-change = 下一处自上次查看以来的更改
 command-seen-previous-change = 上一处自上次查看以来的更改
+command-comment-next = 下一条评论
+command-comment-previous = 上一条评论
+command-comment-review = 查看此页面上未解决的评论
+command-comment-review-graph = 查看整个图谱中未解决的评论
+command-sidebar-open-today = 在右侧边栏打开今天的日记
+command-sidebar-open-current-page = 在右侧边栏打开当前页面

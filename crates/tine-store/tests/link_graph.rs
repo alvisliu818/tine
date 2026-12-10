@@ -51,6 +51,43 @@ fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| page_key(name)).collect()
 }
 
+/// A date-named pages file is its day (CM-DAYFILE, D-20261111-CMR14), so its
+/// own `[[2026-10-23]]` is a self link, which is not a link, and the day is
+/// linked by Notes alone. (Superseded: before CM step 2 the file was an
+/// ordinary page linking a separate virtual day.)
+#[test]
+fn a_date_named_pages_file_is_the_day_its_links_point_to() {
+    let _guard = crate::integration_lock();
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "logseq/config.edn",
+        "{:journal/page-title-format \"yyyy_MM_dd\"}\n",
+    );
+    write(dir.path(), "pages/2026_10_23.md", "- [[2026-10-23]]\n");
+    write(dir.path(), "pages/Notes.md", "- [[2026-10-23]]\n");
+    let (_store, graph) = open(dir.path());
+    assert_eq!(
+        pages(&graph, "@page and any(links, journal = true)"),
+        set(&["Notes"])
+    );
+    assert_eq!(
+        pages(
+            &graph,
+            "@page and journal = true and any(linked_by, name = 'Notes')"
+        ),
+        set(&["2026_10_23"])
+    );
+    assert!(pages(&graph, "@page and journal = false and name = '2026_10_23'").is_empty());
+    assert_eq!(
+        pages(
+            &graph,
+            "@page and journal = true and near(name = 'Notes', 1, 'out')"
+        ),
+        set(&["2026_10_23"])
+    );
+}
+
 /// The page keys of `target`'s Linked References panel (unfiltered).
 fn panel(graph: &WholeGraph, target: &str) -> BTreeSet<String> {
     graph
@@ -117,14 +154,21 @@ fn links_near_directions_on_a_hand_graph() {
     let (_store, graph) = open(dir.path());
     let q = |tql: &str| pages(&graph, tql);
 
-    // Cycle a→b→c→a.
+    // Cycle a→b→c→a; a also links to `idea`, a page without a file, which
+    // is a page row of its own (D-20261102-CM4 CM-REFONLY, conformance S13).
     assert_eq!(q("@page and near(name = 'a', 0)"), set(&["a"]));
-    assert_eq!(q("@page and near(name = 'a', 1, 'out')"), set(&["a", "b"]));
+    assert_eq!(
+        q("@page and near(name = 'a', 1, 'out')"),
+        set(&["a", "b", "idea"])
+    );
     assert_eq!(q("@page and near(name = 'a', 1, 'in')"), set(&["a", "c"]));
-    assert_eq!(q("@page and near(name = 'a', 1)"), set(&["a", "b", "c"]));
+    assert_eq!(
+        q("@page and near(name = 'a', 1)"),
+        set(&["a", "b", "c", "idea"])
+    );
     assert_eq!(
         q("@page and near(name = 'a', 2, 'out')"),
-        set(&["a", "b", "c"])
+        set(&["a", "b", "c", "idea"])
     );
     assert_eq!(
         q("@page and near(name = 'a', 99, 'in')"),
@@ -173,7 +217,12 @@ fn links_near_directions_on_a_hand_graph() {
 
     // links / linked_by and their quantifiers.
     assert_eq!(q("@page and any(links, name = 'b')"), set(&["a"]));
-    assert_eq!(q("@page and any(linked_by, name = 'a')"), set(&["b"]));
+    // `a` also links to the fileless `idea`, now a page row (D-20261102-CM4
+    // CM-REFONLY).
+    assert_eq!(
+        q("@page and any(linked_by, name = 'a')"),
+        set(&["b", "idea"])
+    );
     // A self link is not a link (the panel never lists a page under itself).
     assert!(!q("@page and any(links, name = 'a')").contains("a"));
     // An alias: a link to `tt` is a link to `target`.
@@ -214,11 +263,12 @@ fn links_near_pages_without_a_file_are_seeds_and_elements() {
     hand_graph(dir.path());
     let (_store, graph) = open(dir.path());
     let q = |tql: &str| pages(&graph, tql);
-    // `idea` has no file; its panel lists a and w.
+    // `idea` has no file; its panel lists a and w. It is a page row itself
+    // (D-20261102-CM4 CM-REFONLY), so a ball around it holds it.
     assert_eq!(panel(&graph, "idea"), set(&["a", "w"]));
     assert_eq!(
         q("@page and near(name = 'idea', 1, 'in')"),
-        set(&["a", "w"])
+        set(&["a", "idea", "w"])
     );
     assert_eq!(q("@page and any(links, name = 'idea')"), set(&["a", "w"]));
     // A fileless journal day is a journal with its day.
@@ -230,12 +280,8 @@ fn links_near_pages_without_a_file_are_seeds_and_elements() {
         q("@page and any(links, name = 'Oct 2nd, 2026')"),
         set(&["w"])
     );
-    // It never links anywhere: two steps in from `idea` stop at its sources'
-    // own sources, never through `idea` outwards.
-    assert_eq!(
-        q("@page and near(name = 'idea', 2, 'out')"),
-        BTreeSet::new()
-    );
+    // It never links anywhere: two steps out from `idea` reach only itself.
+    assert_eq!(q("@page and near(name = 'idea', 2, 'out')"), set(&["idea"]));
 }
 
 /// Review r1 blocker: a nested link condition evaluated ON a page without a
@@ -317,7 +363,7 @@ fn links_near_seeds_survive_a_rename_inside_a_definition() {
 /// claims — the pages without a file.
 fn parity(root: &Path) -> (usize, usize) {
     let (_store, graph) = open(root);
-    let corpus = graph.corpus();
+    let corpus = graph.corpus(None, false);
     let mut physical: BTreeSet<String> = BTreeSet::new();
     let mut fileless: BTreeSet<String> = BTreeSet::new();
     let format = tine_core::date::JournalFormat::new(None, None);
@@ -407,7 +453,7 @@ fn links_match_the_linked_references_panel_on_the_hand_graph_and_kitchen_sink() 
 #[test]
 #[ignore = "needs ~/research/tine-test and ~/research/logseq-anonymized"]
 fn links_match_the_panel_on_corpora() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let home = std::env::var("HOME").unwrap();
     for corpus in ["research/tine-test", "research/logseq-anonymized"] {
         let source = Path::new(&home).join(corpus);
@@ -438,11 +484,11 @@ fn rss_kib(field: &str) -> u64 {
 #[test]
 #[ignore = "needs TINE_LINKS_BENCH_GRAPH (scripts/generate-realistic-graph.mjs)"]
 fn links_near_k2_on_the_realistic_graph() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let root = std::env::var("TINE_LINKS_BENCH_GRAPH").expect("TINE_LINKS_BENCH_GRAPH");
     let (_store, graph) = open(Path::new(&root));
     let names: Vec<String> = graph
-        .corpus()
+        .corpus(None, false)
         .pages
         .iter()
         .filter(|page| page.kind == tine_core::model::PageKind::Page)
@@ -497,13 +543,13 @@ fn links_near_k2_on_the_realistic_graph() {
     // The table build alone, on a fresh view of an unchanged graph... the view
     // shares the snapshot, so time a rebuild through a new store instead.
     let (_store2, graph2) = open(Path::new(&root));
-    let _ = graph2.corpus();
+    let _ = graph2.corpus(None, false);
     let started = std::time::Instant::now();
     let _ = graph2.link_table_stats();
     eprintln!("link table build alone: {:?}", started.elapsed());
     eprintln!(
         "{} pages, VmHWM {} KiB",
-        graph.corpus().pages.len(),
+        graph.corpus(None, false).pages.len(),
         rss_kib("VmHWM:")
     );
 }
@@ -545,7 +591,7 @@ fn links_near_a_set_cancel_flag_answers_nothing() {
         panic!("page rows");
     };
     let names: BTreeSet<String> = pages.iter().map(|row| page_key(&row.name)).collect();
-    assert_eq!(names, set(&["a", "w"]));
+    assert_eq!(names, set(&["a", "idea", "w"]));
 }
 
 /// Peak extra heap of one link-table build: `owners` pages each declaring
@@ -565,7 +611,7 @@ fn alias_fanout_build_peak(owners: usize, repeats: usize) -> (i64, (usize, usize
         &format!("- {}\n", "[[shared]] ".repeat(repeats)),
     );
     let (_store, graph) = open(dir.path());
-    let _ = graph.corpus();
+    let _ = graph.corpus(None, false);
     let (stats, peak) = crate::query_unit_cost::peak_heap_of(|| graph.link_table_stats());
     (peak, stats)
 }

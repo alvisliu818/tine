@@ -6,6 +6,11 @@ graph-this-graph-s-assets-folder-points-outside-the = This graph's assets folder
 graph-allow-external-assets-directory = Allow external assets directory?
 graph-graph-not-opened-its-external-assets-directory = Graph not opened: its external assets directory was not approved ({ $assetsDirectory }).
 graph-some-pages-couldn-t-be-saved-resolve = Some pages couldn't be saved — resolve conflicts before switching graphs.
+# A refused graph switch names the pages whose changes are not saved. $pages is a comma-separated list of untranslated file paths; $more counts the ones not listed.
+graph-switch-refused-pages = { $more ->
+    [0] Changes to these pages aren't saved, so the graph was not switched: { $pages }.
+   *[other] Changes to these pages aren't saved, so the graph was not switched: { $pages }, and { $more } more.
+    }
 # $error is an untranslated diagnostic from the operating system or backend.
 graph-couldn-t-prepare-the-icloud-graph = Couldn't prepare the iCloud graph. ({ $error })
 graph-tineoutline-can-only-open-folders-inside-on = { $app } can only open folders inside On My iPhone → { $app } or iCloud Drive → { $app }.
@@ -87,3 +92,4 @@ root-recovery-lock-unavailable = Tine could not reserve this graph for recovery.
 root-recovery-moved-durability-unwitnessed = The unsaved edits were moved into this graph, but Tine could not confirm the move's durability. Keep this window open and check the recovered edits before closing Tine.
 graph-open-other-app = The graph is open in another Tine window.
 root-moved-draft-error = The graph folder was moved, replaced or disconnected, and its recovery copy could not be written. Keep this window open and copy your unsaved text until device storage is working again.
+graph-merge-unites-tags = Both pages have tags. Before the merge, the remaining page's tags become: { $tags }

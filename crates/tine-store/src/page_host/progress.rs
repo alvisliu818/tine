@@ -123,7 +123,7 @@ impl Timing {
         draft_errors: &BTreeMap<String, DraftFailure>,
         draft: Option<&Record>,
     ) -> bool {
-        self.notice.draft_error = draft_errors.values().any(|f| f.pages.contains(key));
+        self.notice.draft_error = names(draft_errors, key);
         // The core's model-mandated conflict mailbox push stays immediate.
         // This separate persistent progress indicator waits for a draft
         // application or a surfaced failure of that draft.
@@ -132,6 +132,11 @@ impl Timing {
         }
         page.conflict || self.notice.save_error
     }
+}
+
+/// Whether a surfaced draft failure names `key`.
+fn names(draft_errors: &BTreeMap<String, DraftFailure>, key: &str) -> bool {
+    draft_errors.values().any(|f| f.pages.contains(key))
 }
 
 impl Record {
@@ -271,7 +276,7 @@ pub(super) struct Progress<F: HostIo, C: Clock> {
     /// Every held page's save policy (M4: kept per visited key).
     times: BTreeMap<PageKey, Timing>,
     /// Held pages that are dirty and not in conflict: the save candidates,
-    /// whatever currently blocks them (busy, gated, reserved, not due).
+    /// whatever currently blocks them (busy, gated, not due).
     saves: BTreeSet<PageKey>,
     /// Keys, held or not, whose desired draft (a page at risk, else none)
     /// differs from the live logical draft: the draft candidates, whatever
@@ -382,6 +387,11 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
         }
     }
 
+    /// Whether a surfaced draft failure names `key`.
+    pub(super) fn draft_error_names(&self, key: &str) -> bool {
+        names(&self.draft_errors, key)
+    }
+
     /// Pages a surfaced draft failure names (§6 step 5).
     pub fn draft_error_pages(&self) -> BTreeSet<PageKey> {
         self.draft_errors
@@ -411,7 +421,7 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
 
     /// The earliest time an idle host has timed work: a save or draft
     /// refresh deadline, or a retry. A page whose save or draft is blocked
-    /// (conflict, reservation, a busy worker or job) contributes nothing:
+    /// (conflict, a busy worker or job) contributes nothing:
     /// whatever unblocks it wakes the driver, so an expired deadline is
     /// never spun on (STEP3 §1). Walks the save and draft candidates only.
     pub fn next_deadline(&self) -> Option<u64> {
@@ -445,7 +455,7 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
     /// progress tracker has read them (D-10: the vector does not grow).
     /// During a stop, a dirty page that can be saved is saved at once and
     /// before any draft of it; it is drafted only if that save fails, so a
-    /// page that cannot be saved (conflict, reserved) never waits (§6 step 3).
+    /// page that cannot be saved (conflict) never waits (§6 step 3).
     fn save_first(&self, key: &str, page: &Page) -> bool {
         self.stopping
             .as_ref()
@@ -609,7 +619,13 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
         let draft = host.draft_of(key);
         let differs = match host.pages.get(key).filter(|page| page.risk) {
             Some(page) => !draft.is_some_and(|r| r.holds(page)),
-            None => draft.is_some() && (stopping || !host.op_waits(key)),
+            // A resolved pair's source is a candidate for its settlement
+            // rewrite while its operation still waits for a sibling.
+            None => {
+                draft.is_some()
+                    && (host.rewritable(key)
+                        || !host.pair_retains(key) && (stopping || !host.op_waits(key)))
+            }
         };
         if differs {
             drafted.insert(key.into());
@@ -749,9 +765,16 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
             }
             work(Work::Candidates, 1);
             let t = &self.times[&key];
-            let due = self.save_first(&key, &self.host.pages[&key])
-                || t.deadline().is_some_and(|deadline| now >= deadline);
+            let stopping = self.save_first(&key, &self.host.pages[&key]);
+            let due = stopping || t.deadline().is_some_and(|deadline| now >= deadline);
+            #[cfg(feature = "test-faults")]
+            let debounced = !stopping && !t.urgent && t.retry.is_none();
             if due && self.host.start_save(&key) == Disposition::Pending {
+                #[cfg(feature = "test-faults")]
+                if debounced {
+                    crate::cost_counters::HOST_DEBOUNCED_SAVES
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.save_cursor = Some(key);
                 return Disposition::Pending;
             }
@@ -929,15 +952,19 @@ impl Reference {
             "RENAME-COST reference: live operation vehicles"
         );
         let op_waits = |key: &PageKey| {
-            live_ops
-                .values()
-                .any(|op| op.versions.contains_key(key) && !op.owed.is_empty())
+            (live_ops.iter()).any(|(name, op)| {
+                op.versions.contains_key(key) && logical::waits(&host.order, name, op)
+            })
         };
         let drafted: BTreeSet<_> = if host.alive {
             let candidates = self.pages.keys().chain(self.logical.keys());
             let differs = |key: &&PageKey| match self.pages.get(*key).filter(|page| page.risk) {
                 Some(page) => !self.logical.get(*key).is_some_and(|r| r.holds(page)),
-                None => self.logical.contains_key(*key) && (p.stopping.is_some() || !op_waits(key)),
+                None => {
+                    self.logical.contains_key(*key)
+                        && (host.rewritable(key)
+                            || !host.pair_retains(key) && (p.stopping.is_some() || !op_waits(key)))
+                }
             };
             candidates.filter(differs).cloned().collect()
         } else {

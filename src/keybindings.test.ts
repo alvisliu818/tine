@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The reload-chord tests flip this; every other test sees the real isTauri().
+const desktopApp = vi.hoisted(() => ({ on: null as boolean | null }));
 const mousePlatform = vi.hoisted(() => ({ mac: false, mobile: false }));
 const nativeHistory = vi.hoisted(() => ({ listener: undefined as undefined | ((event: { payload: { direction: string; target: string } }) => void), unlisten: vi.fn() }));
 vi.mock("./nativeChrome", async (importOriginal) => ({
@@ -12,13 +15,18 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async (name, listener) =
 }) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen: async () => () => {} }) }));
+vi.mock("./backend", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./backend")>();
+  return { ...real, isTauri: () => desktopApp.on ?? real.isTauri() };
+});
 import { MAIN_WINDOW_ID, registerWindow } from "./windowRealm";
 import { closeInPageFind, inPageFindOpen } from "./inpageFind";
 import { commandDefaults, eventToBindingString, installKeybindings, isPermittedTabGesture, paletteCommands, goAdjacentJournal, runGlobalCommand } from "./keybindings";
-import { closeSettings, settingsOpen, closeSwitcher, focusMode, openSwitcher, setFocusMode, setWorkflow, switcherEmbryo, switcherMode, switcherOpen, switcherPluginBlock } from "./ui";
+import { applySidebarSession, openPageInSidebar, rightSidebar, rightSidebarOpen, closeSettings, settingsOpen, closeSwitcher, focusMode, openSwitcher, setFocusMode, setWorkflow, switcherEmbryo, switcherMode, switcherOpen, switcherPluginBlock } from "./ui";
 import { makePdfRoute } from "./router";
 import { bumpGraphEpoch, setGraphMeta } from "./graphSession";
 import { closePane, focusedPaneId, focusPane, layoutPaneIds, layoutRoot, paneRouter, resetPaneLayoutToSingle, splitRootAtEdge } from "./panes";
+import { appNow, journalTitle } from "./journal";
 import { clearTransientLayersForTest, registerTransientLayer } from "./transientLayers";
 import { exitPaneSelect, paneSel } from "./paneSelect";
 import { clearSelection, hasSelection, moveSelection, resetStore, selectBlock, selectedIds, setRaw, undo } from "./document";
@@ -34,9 +42,9 @@ import { CLIPBOARD_PAYLOAD_MAX_RAW_BYTES, clearClipboardPayload, peekClipboardPa
 
 const pluginGraphMeta: GraphMeta = {
   root: "/plugin-test", journals_dir: "journals", pages_dir: "pages", preferred_workflow: "now",
-  shortcuts: {}, start_of_week: 6, block_hidden_properties: [], linked_references_collapsed_threshold: 100, default_journal_template: null,
+  shortcuts: {}, start_of_week: 6, block_hidden_properties: [], linked_references_collapsed_threshold: 100, ref_default_open_blocks_level: 2, default_journal_template: null,
   favorites: [], journal_page_title_format: "MMM do, yyyy", journal_file_name_format: "yyyy_MM_dd",
-  preferred_format: "md", macros: {}, enable_timetracking: true, show_brackets: true, logbook_with_second_support: true,
+  preferred_format: "md", macros: {}, enable_tooltip: true, file_name_format: "legacy", doc_mode_enter_for_new_block: false, logical_outdenting: false, enable_search_remove_accents: true, quick_capture_template_text: null, quick_capture_template_media: null, quick_capture_default_page: null, quick_capture_insert_today: false, quick_capture_redirect_page: false, enable_timetracking: true, show_brackets: true, logbook_with_second_support: true,
   logbook_enabled_in_timestamped_blocks: false, logbook_enabled_in_all_blocks: false, guide_announced: true, mobile_gestures_disabled_in_block_with_tags: [],
 };
 
@@ -110,8 +118,9 @@ function installFakeWindow() {
     querySelector: () => null,
     querySelectorAll: () => [],
   };
-  // A window owns its document and refers to itself, as a real one does.
-  Object.assign(fakeWindow, { document: fakeDocument, window: fakeWindow });
+  // A window owns its document and refers to itself, as a real one does. It
+  // has a clock too: the browser core (ADR 0081) reads `window.performance`.
+  Object.assign(fakeWindow, { document: fakeDocument, window: fakeWindow, performance: globalThis.performance });
 
   Object.defineProperty(globalThis, "window", { value: fakeWindow, configurable: true });
   Object.defineProperty(globalThis, "document", { value: fakeDocument, configurable: true });
@@ -254,6 +263,19 @@ it("GH #428 can remap Escape to editing a single selected block", () => {
   dispose();
 });
 
+it("editing a selected folded subtree returns to its root, not a hidden child (GH #941)", () => {
+  loadSingle({ name: "Selection", kind: "page", title: "Selection", pre_block: null, blocks: [
+    { id: "parent", raw: "Parent", collapsed: true, children: [
+      { id: "hidden", raw: "Child", collapsed: false, children: [] },
+    ] },
+  ] });
+  selectBlock("parent");
+  expect(selectedIds()).toEqual(["parent", "hidden"]);
+  paletteCommands().find(c => c.id === "editor/edit-selected-block")!.run();
+  expect(editingId()).toBe("parent");
+  expect(hasSelection()).toBe(false);
+});
+
 it("GH #587 activates visible tab slots in the focused pane, with slot nine meaning last", () => {
   const snapshot: PaneSnapshot = {
     tabs: Array.from({ length: 11 }, (_, i) => ({ history: [{ kind: "page" as const, name: `Tab ${i + 1}`, pageKind: "page" as const }], pos: 0, pinned: i === 0 })),
@@ -276,6 +298,7 @@ it("GH #587 activates visible tab slots in the focused pane, with slot nine mean
 });
 
 afterEach(() => {
+  desktopApp.on = null;
   vi.restoreAllMocks();
   clearClipboardPayload();
   endEdit("blur");
@@ -637,7 +660,7 @@ describe("keyboard binding strings", () => {
 
   it("records physical Control distinctly from Command on macOS (GH #378)", async () => {
     vi.resetModules();
-    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    vi.stubGlobal("navigator", { platform: "MacIntel", language: "en-US" });
     try {
       const macBindings = await import("./keybindings");
       expect(macBindings.eventToBindingString(keyEvent({ key: "k", code: "KeyK", ctrlKey: true }))).toBe("ctrl+k");
@@ -1013,6 +1036,22 @@ describe("pane-select Esc cascade", () => {
 
     expect(paneSel()).toBeNull();
     dispose();
+  });
+
+  it("a folded selected subtree survives the Escape round trip through pane-select (GH #941 review F3)", () => {
+    loadSingle({ name: "Fold", kind: "page", title: "Fold", pre_block: null, blocks: [
+      { id: "parent", raw: "Parent", collapsed: true, children: [{ id: "child", raw: "Child", collapsed: false, children: [] }] },
+    ] });
+    const fake = installFakeWindow();
+    const dispose = installKeybindings();
+    try {
+      selectBlock("parent");
+      fake.dispatchCaptureKeydown(trackedKeyEvent({ key: "Escape", code: "Escape" }).event);
+      expect(paneSel()).not.toBeNull();
+      fake.dispatchCaptureKeydown(trackedKeyEvent({ key: "Escape", code: "Escape" }).event);
+      expect(paneSel()).toBeNull();
+      expect(selectedIds()).toEqual(["parent", "child"]);
+    } finally { exitPaneSelect(); clearSelection(); dispose(); }
   });
 
   it("never intercepts keys while a text field has focus (stale mode)", () => {
@@ -1471,5 +1510,137 @@ describe("secondary default chords (aliases)", () => {
     // Exactly one Redo row — an alias must not become a second command.
     expect(commandDefaults().filter((c) => c.label === "Redo")).toHaveLength(1);
     expect(paletteCommands().filter((c) => c.id === "editor/redo")).toHaveLength(1);
+  });
+});
+
+// GH #797: WebView2 reloads the whole app on Ctrl+R / F5. A stray press while
+// using other hotkeys threw the UI state away, and Settings offered no way to
+// change it.
+describe("webview reload chords (GH #797)", () => {
+  const press = (init: Partial<KeyboardEvent>, tauri = true) => {
+    const fake = installFakeWindow();
+    desktopApp.on = tauri;
+    const dispose = installKeybindings();
+    const tracked = trackedKeyEvent(init);
+    fake.dispatchCaptureKeydown(tracked.event);
+    dispose();
+    return tracked.prevented();
+  };
+
+  it("consumes Ctrl/Cmd+R, Ctrl/Cmd+Shift+R and F5 in the desktop app, outside any editor", () => {
+    expect(press({ key: "r", code: "KeyR", ctrlKey: true })).toBe(true);
+    expect(press({ key: "r", code: "KeyR", metaKey: true })).toBe(true);
+    expect(press({ key: "R", code: "KeyR", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(press({ key: "F5", code: "F5" })).toBe(true);
+    expect(press({ key: "к", code: "KeyR", ctrlKey: true })).toBe(true); // Cyrillic layout
+  });
+
+  it("leaves other chords, and every chord in a plain browser, alone", () => {
+    expect(press({ key: "r", code: "KeyR" })).toBe(false);
+    expect(press({ key: "r", code: "KeyR", ctrlKey: true, altKey: true })).toBe(false);
+    expect(press({ key: "t", code: "KeyT", ctrlKey: true })).toBe(false);
+    expect(press({ key: "r", code: "KeyR", ctrlKey: true }, false)).toBe(false);
+  });
+
+  it("lists a bindable Reload window command, unbound by default, that reloads on its chord", () => {
+    const row = commandDefaults().find((c) => c.id === "ui/reload-window");
+    expect(row).toMatchObject({ english: "Reload window", binding: "", scope: "global" });
+    const reload = vi.fn();
+    const fake = installFakeWindow();
+    desktopApp.on = true;
+    Object.assign(window, { location: { reload } });
+    const dispose = installKeybindings({ "ui/reload-window": "mod+shift+u" });
+    fake.dispatchCaptureKeydown(trackedKeyEvent({ key: "u", code: "KeyU", ctrlKey: true, shiftKey: true }).event);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // The user may even give it the old chord; it then reloads on purpose.
+    dispose();
+    const again = installKeybindings({ "ui/reload-window": "mod+r" });
+    const tracked = trackedKeyEvent({ key: "r", code: "KeyR", ctrlKey: true });
+    fake.dispatchCaptureKeydown(tracked.event);
+    expect(reload).toHaveBeenCalledTimes(2);
+    again();
+  });
+});
+
+// GH #928: two remappable commands that park a page in the right sidebar, unbound by default.
+describe("open in right sidebar commands (GH #928)", () => {
+  const ids = ["sidebar/open-current-page", "sidebar/open-today"];
+  const reset = () => applySidebarSession({ right: false, items: [] });
+  afterEach(reset);
+
+  it("are listed with English labels, global scope and no default binding", () => {
+    const rows = commandDefaults();
+    expect(rows.find((c) => c.id === "sidebar/open-current-page")).toMatchObject({ english: "Open current page in right sidebar", binding: "", scope: "global" });
+    expect(rows.find((c) => c.id === "sidebar/open-today")).toMatchObject({ english: "Open today's journal in right sidebar", binding: "", scope: "global" });
+  });
+
+  it("open today's journal in the sidebar even though that day has no file or loaded page yet", () => {
+    reset();
+    paletteCommands().find((c) => c.id === "sidebar/open-today")!.run();
+    expect(rightSidebarOpen()).toBe(true);
+    expect(rightSidebar()).toEqual([{ kind: "page", name: journalTitle(appNow()), pageKind: "journal", path: undefined }]);
+    // Again: the same slot comes to the top, it is not duplicated.
+    paletteCommands().find((c) => c.id === "sidebar/open-today")!.run();
+    expect(rightSidebar()).toHaveLength(1);
+  });
+
+  it("open the focused pane's page exactly as the page menu's Open in sidebar does, file owner included", () => {
+    reset();
+    resetPaneLayoutToSingle({
+      tabs: [{ history: [{ kind: "page", name: "Notes", pageKind: "page", path: "pages/Notes.md" }], pos: 0, pinned: false }],
+      activeIndex: 0,
+    });
+    paletteCommands().find((c) => c.id === "sidebar/open-current-page")!.run();
+    const viaCommand = rightSidebar();
+    reset();
+    openPageInSidebar({ name: "Notes", pageKind: "page", path: "pages/Notes.md" }); // the menu's call
+    expect(viaCommand).toEqual(rightSidebar());
+    expect(viaCommand).toMatchObject([{ kind: "page", name: "Notes", pageKind: "page", path: "pages/Notes.md" }]);
+  });
+
+  it("open a journal page as a journal", () => {
+    reset();
+    resetPaneLayoutToSingle({ tabs: [{ history: [{ kind: "page", name: "Nov 3rd, 2026", pageKind: "journal" }], pos: 0, pinned: false }], activeIndex: 0 });
+    paletteCommands().find((c) => c.id === "sidebar/open-current-page")!.run();
+    expect(rightSidebar()).toMatchObject([{ kind: "page", name: "Nov 3rd, 2026", pageKind: "journal" }]);
+  });
+
+  it("offer Open current page only where a page is shown (not in the journals feed), and do nothing otherwise", () => {
+    reset();
+    expect(paletteCommands().some((c) => c.id === "sidebar/open-current-page")).toBe(false);
+    expect(paletteCommands().some((c) => c.id === "sidebar/open-today")).toBe(true);
+    expect(runGlobalCommand("sidebar/open-current-page")).toBe(true);
+    expect(rightSidebar()).toEqual([]);
+    expect(rightSidebarOpen()).toBe(false);
+    resetPaneLayoutToSingle(pageSnapshot("Notes"));
+    expect(paletteCommands().some((c) => c.id === "sidebar/open-current-page")).toBe(true);
+  });
+
+  it("can be bound to a key from config.edn and then fire on it, while editing too", () => {
+    reset();
+    resetPaneLayoutToSingle(pageSnapshot("Notes"));
+    const fake = installFakeWindow();
+    const dispose = installKeybindings({ "sidebar/open-current-page": "alt+shift+d", "sidebar/open-today": "alt+shift+j" });
+    const press = (key: string, code: string) => {
+      const tracked = trackedKeyEvent({ key, code, altKey: true, shiftKey: true });
+      fake.dispatchCaptureKeydown(tracked.event);
+      return tracked.prevented();
+    };
+    expect(press("D", "KeyD")).toBe(true);
+    expect(rightSidebar()).toMatchObject([{ name: "Notes", pageKind: "page" }]);
+    expect(press("J", "KeyJ")).toBe(true);
+    expect(rightSidebar()).toMatchObject([{ name: journalTitle(appNow()), pageKind: "journal" }, { name: "Notes" }]);
+    dispose();
+  });
+
+  it("do nothing on those keys when unbound (no default)", () => {
+    reset();
+    resetPaneLayoutToSingle(pageSnapshot("Notes"));
+    const fake = installFakeWindow();
+    const dispose = installKeybindings({});
+    fake.dispatchCaptureKeydown(trackedKeyEvent({ key: "J", code: "KeyJ", altKey: true, shiftKey: true }).event);
+    expect(rightSidebar()).toEqual([]);
+    dispose();
+    for (const id of ids) expect(commandDefaults().find((c) => c.id === id)!.binding).toBe("");
   });
 });

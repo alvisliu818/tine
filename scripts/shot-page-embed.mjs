@@ -1,7 +1,7 @@
 // Visual check for GH #439: a whole-page `{{embed [[Page]]}}` sits on the outline
 // grid of its host (embedded roots line up with the host's own children) and names
 // the embedded page.
-// Usage: npm run build && node scripts/shot-page-embed.mjs
+// Usage: npm run build:mock && node scripts/shot-page-embed.mjs
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -56,7 +56,8 @@ try {
       const indent = left(bullet(sibling)) - left(bullet(parent));
       return [...document.querySelectorAll(".embed-block.embed-page")].map((embed) => {
         const host = embed.closest(".ls-block");
-        const root = embed.querySelector(":scope > .live-ref-group > .ls-block");
+        // The embedded page's first root, whatever wraps the group's rows.
+        const root = embed.querySelector(":scope > .live-ref-group .ls-block");
         return {
           title: embed.querySelector(".embed-page-header")?.textContent ?? null,
           expectedRootBullet: left(bullet(host)) + indent,

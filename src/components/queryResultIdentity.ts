@@ -22,6 +22,14 @@ function dtoIndex(page: PageDto): Map<string, BlockDto[]> {
   visit(page.blocks); dtoIndexes.set(page, index); return index;
 }
 
+/** Match a shallow reference against an exact source page read for export.
+ * Index the source once per read, then check the runtime key and original
+ * body so a reused positional key cannot silently export a different row. */
+export function referenceExportSource(reference: BlockDto, sourcePage: PageDto): BlockDto | null {
+  const matches = dtoIndex(sourcePage).get(reference.id);
+  return matches?.length === 1 && matches[0].raw === reference.raw ? matches[0] : null;
+}
+
 const mountedSynthetic = new WeakMap<BlockDto, number | null>();
 /** Whether a synthetic result row (a page's properties or the prose before its
  * first block, which have no live node of their own) is live. The rule is
@@ -162,4 +170,13 @@ export function samePagePropertyResult(hit: BlockDto, header: string | null, for
     .filter(property => property.primary).map(property => [property.key.toLowerCase(), property.value]);
   const selected = properties(hit.raw);
   return selected.length > 0 && JSON.stringify(selected) === JSON.stringify(properties(header));
+}
+
+/** Synthetic pre-block rows have no outline locator; validate their source
+ * part. `source` is where the source page's header ends and its opening text:
+ * `pageOpening` for a loaded page (it holds while the header is edited), the
+ * DTO preamble's `splitPagePreamble` otherwise. */
+export function samePreBlockResult(hit: BlockDto, source: { properties: string | null; content: string | null }, format: Format): boolean {
+  return hit.page_preamble ? source.content === hit.raw
+    : samePagePropertyResult(hit, source.properties, format);
 }

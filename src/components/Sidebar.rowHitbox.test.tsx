@@ -58,11 +58,11 @@ function clickRow(row: HTMLElement) {
   row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 }
 
-/** The element inside the row that holds the page name. og rows carry no
- *  dedicated label span (master's `.nav-page-label` only exists to ellipsise a
- *  long name), so the title is the row's last child element, else the row. */
+/** The element inside the row that holds the page name. A row may now end in a
+ *  tag-expander button, so prefer the shared label span and fall back to the
+ *  last child for rows that carry no dedicated label. */
 function titleOf(row: HTMLElement): HTMLElement {
-  return (row.lastElementChild as HTMLElement | null) ?? row;
+  return (row.querySelector<HTMLElement>(".nav-page-label") ?? row.lastElementChild as HTMLElement | null) ?? row;
 }
 
 /** A real click on the page title. */

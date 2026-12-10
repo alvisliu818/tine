@@ -12,6 +12,7 @@ import type { BlockDto, RefGroup } from "../types";
 import { LinkedReferences } from "./LinkedReferences";
 import { UnlinkedReferences } from "./UnlinkedReferences";
 import { TaggedPages } from "./TaggedPages";
+import { setSectionOverride } from "../referenceSectionState";
 import { BlockReferences } from "./BlockReferences";
 import { TagTableToggle, TagPageTable } from "./Page";
 
@@ -24,7 +25,7 @@ let rev = 0;
 let dispose: (() => void) | undefined;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 function publish(fields: Partial<ChangeSummary> = {}) {
-  applyChangeSummary({ rev: String(++rev), full: false, pages: [], blocks: [], linksTo: [], textTo: [], tagsTo: [], tagTableTo: [], refsTo: [], props: {}, inventoryChanged: false, ...fields });
+  applyChangeSummary({ rev: String(++rev), full: false, pages: [], blocks: [], linksTo: [], textTo: [], tagsTo: [], tagTableTo: [], tagTableMembershipTo: [], refsTo: [], props: {}, inventoryChanged: false, ...fields });
   bumpDataRev(true);
 }
 const group = (raw: string): RefGroup => ({ page: "Source", kind: "page", blocks: [{ id: "shown", raw, children: [], collapsed: false }] });
@@ -55,9 +56,9 @@ it("a late larger answer cannot auto-collapse references while an edited result 
 it.each(["linked", "unlinked", "referrers", "tagged", "table", "toggle"])("%s skips unrelated saves and refreshes related evidence, full and gaps", async reader => {
   let text = "Original answer";
   const method = reader === "linked" ? "getBacklinks" : reader === "unlinked" ? "getUnlinkedRefs"
-    : reader === "referrers" ? "getBlockReferrers" : reader === "tagged" ? "taggedPages" : "queryRun";
+    : reader === "referrers" ? "getBlockReferrers" : reader === "tagged" ? "taggedPages" : reader === "toggle" ? "tagTableAvailable" : "queryRun";
   const read = vi.spyOn(backend(), method).mockImplementation(async () =>
-    (reader === "tagged" ? { anchor: "page", pages: [{ path: "pages/Source.md", name: text, kind: "page", properties: [] }], exceeded: false }
+    (reader === "toggle" ? true : reader === "tagged" ? { anchor: "page", pages: [{ path: "pages/Source.md", name: text, kind: "page", properties: [] }], exceeded: false }
       : reader === "table" || reader === "toggle" ? { anchor: "block", groups: [group(text)], exceeded: false }
       : [group(text)]) as never);
   const root = document.createElement("div"); document.body.append(root);
@@ -67,13 +68,14 @@ it.each(["linked", "unlinked", "referrers", "tagged", "table", "toggle"])("%s sk
     : reader === "tagged" ? <TaggedPages name="Target" />
     : reader === "table" ? <TagPageTable pageName="Target" />
     : <TagTableToggle page={{ name: "Target", kind: "page", roots: [] } as never} />, root);
-  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick(); await tick();
+  // Cost audit 6a: an unlinked section reads nothing until it is expanded.
   if (reader === "unlinked") root.querySelector<HTMLElement>(".references-header")!.click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick(); await tick();
   read.mockClear();
   publish({ pages: ["unrelated"], blocks: ["unrelated"], linksTo: ["unrelated"] }); await tick();
   expect(read).not.toHaveBeenCalled();
   const related = reader === "unlinked" ? { textTo: ["target"] } : reader === "referrers" ? { refsTo: ["target-id"] }
-    : reader === "tagged" ? { tagsTo: ["target"] } : reader === "table" || reader === "toggle" ? { tagTableTo: ["target"] } : { linksTo: ["target"] };
+    : reader === "tagged" ? { tagsTo: ["target"] } : reader === "toggle" ? { tagTableMembershipTo: ["target"] } : reader === "table" ? { tagTableTo: ["target"] } : { linksTo: ["target"] };
   for (const fields of [related, { full: true }, { gap: true }]) {
     text += " changed";
     if ("gap" in fields) rev += 2;
@@ -99,13 +101,13 @@ it.each(["linked", "unlinked", "referrers", "tagged", "table", "toggle"])("%s sk
       } else await vi.waitFor(() => expect(read).toHaveBeenCalled());
     }
   }
-  if (["linked", "unlinked", "referrers", "table", "toggle"].includes(reader)) {
+  if (["linked", "unlinked", "referrers", "table"].includes(reader)) {
     read.mockClear(); publish({ blocks: ["shown"] });
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
   }
 });
 
-it("unlinked registration precedes the first read, retargets, and releases even if disposed while pending", async () => {
+it("unlinked registration waits for expansion, precedes the first read, retargets, and releases even if disposed while pending", async () => {
   const host = backend();
   const original = host.registerUnlinkedReference;
   const pending: (() => void)[] = [];
@@ -114,11 +116,18 @@ it("unlinked registration precedes the first read, retargets, and releases even 
   host.registerUnlinkedReference = registration;
   const read = vi.spyOn(host, "getUnlinkedRefs").mockResolvedValue([group("answer")]);
   const [name, setName] = createSignal("Target");
+  // "Other" was left expanded earlier this session: retargeting to it registers at once.
+  setSectionOverride("unlinked", "Other", true);
   const root = document.createElement("div"); document.body.append(root);
   try {
     dispose = render(() => <UnlinkedReferences name={name()} />, root);
+    await tick();
+    // Cost audit 6a: a collapsed section registers no live matcher and reads nothing.
+    expect(registration.mock.calls.filter(call => call[1] !== null)).toHaveLength(0);
+    root.querySelector<HTMLElement>(".references-header")!.click();
     await tick(); expect(read).not.toHaveBeenCalled();
     const first = registration.mock.calls[0];
+    expect(first[1]).toBe("Target");
     setName("Other"); await tick();
     expect(registration.mock.calls.some(call => call[1] === "Other")).toBe(true);
     pending[0](); await tick();
@@ -144,8 +153,8 @@ it.each(["linked", "unlinked", "referrers", "table"])("%s keeps displayed ancest
   dispose = render(() => reader === "linked" ? <LinkedReferences name="Target" />
     : reader === "unlinked" ? <UnlinkedReferences name="Target" />
     : reader === "referrers" ? <BlockReferences id="target-id" /> : <TagPageTable pageName="Target" />, root);
-  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick(); read.mockClear();
   if (reader === "unlinked") root.querySelector<HTMLElement>(".references-header")!.click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick(); read.mockClear();
   publish({ pages: ["unrelated"] }); await tick(); expect(read).not.toHaveBeenCalled();
   text = "Ancestor changed";
   publish({ pages: ["source"], blocks: ["ancestor-not-in-the-shallow-answer"] });
@@ -162,8 +171,8 @@ it.each(["linked", "unlinked", "referrers", "table"])("%s adopts membership remo
   dispose = render(() => reader === "linked" ? <LinkedReferences name="Target" />
     : reader === "unlinked" ? <UnlinkedReferences name="Target" />
     : reader === "referrers" ? <BlockReferences id="target-id" /> : <TagPageTable pageName="Target" />, root);
-  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick();
   if (reader === "unlinked") root.querySelector<HTMLElement>(".references-header")?.click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalled()); await tick();
   await vi.waitFor(() => expect(root.textContent).toContain("Present answer"));
   groups = [group("Edited answer")]; publish({ blocks: ["shown"] });
   await vi.waitFor(() => expect(root.textContent).toContain("Edited answer"));

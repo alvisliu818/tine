@@ -1,4 +1,4 @@
-import { elementFromPointIn, windowOf } from "./windowRealm";
+import { elementFromPointIn, newResizeObserver, windowOf } from "./windowRealm";
 import { batch } from "solid-js";
 
 /** Resolve on mount, after insertion, in the element's own realm. Using the
@@ -38,6 +38,63 @@ export function cachedScrollContainer(el: Element): Element | null {
 type Restore = () => void;
 let transaction: Map<Element, Restore> | undefined;
 const deferredRestores = new WeakMap<Element, Restore>();
+const anchoredRoots = new WeakMap<Element, { retain: (section: HTMLElement) => () => void }>();
+
+/** Keep a visible reference occurrence anchored through asynchronous filtering
+ * and width reflow. One observer/anchor per scroller, shared by sections. Scroll
+ * intent invalidates the old snapshot, so late layout cannot undo a user jump.
+ * This supplements the before/after transactions used for window hydration. */
+export function trackViewportAnchor(host: HTMLElement): () => void {
+  const root = cachedScrollContainer(host);
+  if (!root) return () => {};
+  const existing = anchoredRoots.get(root);
+  if (existing) return existing.retain(host);
+  const realm = windowOf(root) as Window & typeof globalThis;
+  let owners = 0;
+  let anchor: { group: Element; element: Element; block?: string; key?: string; top: number; scroll: number } | undefined;
+  const capture = () => {
+    const view = root.getBoundingClientRect();
+    const hit = elementFromPointIn(root, view.left + view.width * .35, view.top + 2);
+    const group = hit?.closest(".reference-group");
+    if (!group || !root.contains(group)) { anchor = undefined; return; }
+    const element = hit?.closest(".page-property-reference-row, [data-block-id], .reference-excerpt-row") ?? group;
+    anchor = { group, element, top: element.getBoundingClientRect().top - view.top, scroll: root.scrollTop,
+      block: element.getAttribute("data-block-id") ?? undefined,
+      key: element.matches(".page-property-reference-row") ? element.querySelector(".prop-key")?.textContent ?? undefined : undefined };
+  };
+  const restore = () => {
+    if (anchor && anchor.scroll === root.scrollTop && anchor.group.isConnected) {
+      let element: Element | null = anchor.element.isConnected ? anchor.element : null;
+      if (!element && anchor.block) element = anchor.group.querySelector(`[data-block-id="${realm.CSS.escape(anchor.block)}"]`);
+      if (!element && anchor.key) element = [...anchor.group.querySelectorAll(".page-property-reference-row")]
+        .find(row => row.querySelector(".prop-key")?.textContent === anchor!.key) ?? null;
+      if (element) {
+        const displacement = element.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(displacement) > .5) root.scrollTop += displacement;
+      }
+    }
+    capture();
+  };
+  // Only the reference sections' own subtrees: typing in the page outline above
+  // must not force a layout read per keystroke. Shifts from content above a
+  // section are handled by preserveAboveViewport and the root's ResizeObserver.
+  const mutation = new realm.MutationObserver(restore);
+  const resize = newResizeObserver(root, restore);
+  resize?.observe(root);
+  root.addEventListener("scroll", capture, { passive: true });
+  capture();
+  const shared = { retain: (section: HTMLElement) => {
+    owners++;
+    mutation.observe(section, { childList: true, subtree: true, characterData: true });
+    return () => {
+      if (--owners) return;
+      mutation.disconnect(); resize?.disconnect(); root.removeEventListener("scroll", capture);
+      anchoredRoots.delete(root);
+    };
+  } };
+  anchoredRoots.set(root, shared);
+  return shared.retain(host);
+}
 
 /** Solid defers DOM writes until every entry has supplied its before geometry.
  * Only one anchor per root is needed, then one restore after the DOM commit. */
@@ -67,22 +124,43 @@ export function preserveAboveViewport(el: Element, change: () => void, root?: El
   if (!root || adjusting.has(root)) { change(); return; }
   const pending = deferred ? deferredRestores : transaction;
   if (pending?.has(root)) { change(); return; }
-  const bottom = el.getBoundingClientRect().bottom;
+  const box = el.getBoundingClientRect();
+  const bottom = box.bottom;
   const viewport = root.getBoundingClientRect();
   const above = bottom <= viewport.top;
-  if (!deferred && bottom > viewport.top) { change(); return; }
+  // Only replies above or inside the viewport can move the reader during
+  // deferred publication.
+  if (box.top >= viewport.bottom || (!deferred && !above)) { change(); return; }
   // A containing spacer can absorb a nested group's growth. Its own bottom
   // moving then says nothing about the reader. Hit-test a stable visible row
   // instead; a bounded number of probes avoids scanning mounted/page rows.
-  let anchor: Element | null = null;
-  for (const inset of [2, 32, 64]) {
-    const hit = elementFromPointIn(root, viewport.left + viewport.width / 2, viewport.top + inset);
+  // GH #944: a probe that lands on something which cannot hold the reader
+  // continues just below it rather than at a fixed inset: below this box when
+  // it straddles the top (its own rows change), below a pinned ancestor header
+  // (it never moves with the content; three pins cover 90 px), and below
+  // another query (it may rerun in the same turn, and this root shares one
+  // snapshot). A row of another query is kept only as a fallback. The raw hit
+  // is classified before promotion to its row: a table, board or page result
+  // has no row of its own and would promote to the row hosting its query.
+  // Only misses spend the budget; each skip passes a whole obstruction, and
+  // the walk ends at the bottom of the view.
+  let anchor: Element | null = null, fallback: Element | null = null;
+  const x = viewport.left + viewport.width / 2;
+  for (let misses = 0, y = viewport.top + 2; misses < 8 && !(y >= viewport.bottom);) {
+    let next = y + (y < viewport.top + 32 ? 30 : 32);
+    if (y >= box.top && y < box.bottom) { y = box.bottom + 1; continue; }
+    const hit = elementFromPointIn(root, x, y);
+    const blocker: Element | null = !hit || !root.contains(hit) ? null : el.contains(hit) ? el : hit.closest(".sticky-ancestor, .query-block");
     const candidate = hit?.closest(".block-main, h1, .query-header") ?? hit;
-    if (candidate && root.contains(candidate) && !candidate.contains(el) && !el.contains(candidate)) {
-      anchor = candidate;
-      break;
-    }
+    if (blocker && blocker !== root && root.contains(blocker)) {
+      if (blocker !== el && !blocker.matches(".sticky-ancestor")) fallback ??= candidate && blocker.contains(candidate) ? candidate : hit;
+      const edge = blocker === el ? bottom : blocker.getBoundingClientRect().bottom;
+      if (edge >= y) { y = edge + 1; continue; }
+    } else if (candidate && root.contains(candidate) && !candidate.contains(el)) { anchor = candidate; break; }
+    misses++;
+    y = next;
   }
+  anchor ??= fallback;
   const anchorTop = anchor?.getBoundingClientRect().top;
   adjusting.add(root);
   try {

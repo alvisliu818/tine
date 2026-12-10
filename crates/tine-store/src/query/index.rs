@@ -74,11 +74,11 @@ pub(crate) struct PageFacts {
     /// (master's lsdoc preamble projection drops them).
     properties: Box<[(String, String)]>,
     tags: Box<[String]>,
-    /// For every registry-relevant property key (every non-internal key, plus
-    /// the `tine.type` declaration key), a digest of the rows this page holds
-    /// for it: owner, ordinal, spelling and value. Sorted by key. A key whose
-    /// digest differs between two generations of the page is a key the
-    /// registry must re-derive.
+    /// For every [`indexed_key`] and the `tine.type` declaration key, a
+    /// digest of the rows this page holds for it: owner, ordinal, spelling and
+    /// value. Sorted by key. A [`registry_key`] whose digest differs between
+    /// two generations of the page is a key the registry must re-derive; the
+    /// other `tine.*` keys are held only for `key_pages`.
     keys: Box<[(String, u64)]>,
     /// The page key a `tine.type::` on this page declares a type for (the
     /// page's own name); `None` when the page carries no declaration.
@@ -87,14 +87,10 @@ pub(crate) struct PageFacts {
     /// de-duplicated: the page-level half of `:block/path-refs`, which is what
     /// lets a page-ref query skip a page without walking it.
     refs: Box<[String]>,
-    /// The page's header-style property block as a block-anchored query row
-    /// (OG's `:block/pre-block?` block, which every block predicate sees):
-    /// built once per page generation, never per query. `None` when the page
-    /// has no header properties. Unit cost: one `DocBlock` of the page's
-    /// header property text (O(header bytes), the same text the backlink
-    /// path projects per query) per facts derivation, i.e. per page edit
-    /// that reaches the query index; zero extra work per query.
-    page_property_block: Option<DocBlock>,
+    /// Header properties, then prose before the outline: the same blocks
+    /// backlinks read, built once per page generation, never per query.
+    /// Neither peer is an ancestor of the other or of the outline roots.
+    pre_blocks: Vec<DocBlock>,
 }
 
 impl PageFacts {
@@ -109,7 +105,7 @@ impl PageFacts {
         let mut note = |owner: &str, ordinal: usize, key: &str, value: &str, page_level: bool| {
             let normalized = property_key_norm(key);
             let declaration = page_level && normalized == DECLARED_TYPE_KEY;
-            if normalized.is_empty() || (!declaration && is_internal_key(&normalized, config)) {
+            if !declaration && !indexed_key(&normalized, config) {
                 return;
             }
             declares |= declaration;
@@ -126,7 +122,7 @@ impl PageFacts {
             for block in roots {
                 let projection = block.projection();
                 for (ordinal, (key, value)) in projection.properties().iter().enumerate() {
-                    note(&block.uuid, ordinal, key, value, false);
+                    note(&block.uuid.text(), ordinal, key, value, false);
                 }
                 refs.extend(
                     projection
@@ -139,11 +135,18 @@ impl PageFacts {
             }
         }
         let mut refs = Vec::new();
-        let page_property_block = doc
+        let pre_blocks: Vec<_> = doc
             .pre_block
             .as_deref()
-            .and_then(|pre| super::page_property_block_with_config(entry, pre, config));
-        if let Some(block) = &page_property_block {
+            .into_iter()
+            .flat_map(|pre| super::pre_blocks_with_config(entry, pre, config))
+            .collect();
+        for block in &pre_blocks {
+            if block.uuid.text().starts_with("page-preamble:") {
+                for (ordinal, (key, value)) in block.projection().properties().iter().enumerate() {
+                    note(&block.uuid.text(), ordinal, key, value, false);
+                }
+            }
             refs.extend(
                 block
                     .projection()
@@ -165,14 +168,17 @@ impl PageFacts {
                 .collect(),
             declares: declares.then(|| tine_core::refs::page_key(&entry.name)),
             refs: refs.into_boxed_slice(),
-            page_property_block,
+            pre_blocks,
         }
     }
 
     /// Whether the registry rows this page holds differ from `other`'s: a
     /// property row of any registry-relevant key, or the declaration it makes.
     pub(crate) fn registry_rows_differ(&self, other: &PageFacts) -> bool {
-        self.keys != other.keys || self.declares != other.declares
+        fn rows(facts: &PageFacts) -> impl Iterator<Item = &(String, u64)> {
+            facts.keys.iter().filter(|(key, _)| registry_key(key))
+        }
+        !rows(self).eq(rows(other)) || self.declares != other.declares
     }
 
     /// Whether any block of this page (or the page itself, which is in every
@@ -195,16 +201,33 @@ impl PageFacts {
         &self.properties
     }
 
-    /// The header page-property block, the synthetic first block of the page
-    /// for block-anchored queries (see the field).
-    pub(crate) fn page_property_block(&self) -> Option<&DocBlock> {
-        self.page_property_block.as_ref()
+    /// Parser-owned pre-blocks in page order (see the field).
+    pub(crate) fn pre_blocks(&self) -> &[DocBlock] {
+        &self.pre_blocks
     }
 
     /// The page's own tags (the preamble's `tags::` values).
     pub(crate) fn tags(&self) -> &[String] {
         &self.tags
     }
+}
+
+/// Whether `key_pages` holds the pages carrying a row of `normalized` (a
+/// [`property_key_norm`] key): every key but the `tine.type` declaration key
+/// and the internal keys outside the `tine.` namespace (built-ins such as
+/// `id::` and the configured hidden keys, which sit on many pages and which no
+/// query narrows by). The `tine.*` keys are rare, and export definitions are
+/// selected by them (`tine_core::export_definition`).
+pub(crate) fn indexed_key(normalized: &str, config: &ParseConfig) -> bool {
+    !normalized.is_empty()
+        && normalized != DECLARED_TYPE_KEY
+        && (normalized.starts_with("tine.") || !is_internal_key(normalized, config))
+}
+
+/// Whether the registry reads a [`PageFacts::keys`] entry: every key but the
+/// `tine.*` ones, which are internal (§6.2 K15), except the declaration key.
+fn registry_key(normalized: &str) -> bool {
+    !normalized.starts_with("tine.") || normalized == DECLARED_TYPE_KEY
 }
 
 pub(crate) fn atom_format(entry: &PageEntry) -> AtomFormat {
@@ -328,7 +351,9 @@ impl RegistryDelta {
             if was == is || key == DECLARED_TYPE_KEY {
                 continue;
             }
-            self.keys.insert(key.clone());
+            if registry_key(key) {
+                self.keys.insert(key.clone());
+            }
             if was.is_none() || is.is_none() {
                 self.key_members
                     .push((key.clone(), path.to_owned(), is.is_some()));
@@ -372,8 +397,8 @@ struct Pending {
 /// The query facts of one snapshot generation.
 pub(crate) struct QueryIndex {
     facts: FactsMap,
-    /// Normalized property key -> pages holding a row of it (never the
-    /// declaration key).
+    /// [`indexed_key`] -> pages holding a row of it, page-level or on any
+    /// block (header, prose and outline blocks alike).
     key_pages: Postings,
     /// Page key -> pages whose `tine.type::` declares a type for it.
     declarers: Postings,
@@ -523,6 +548,25 @@ impl QueryIndex {
 
     pub(crate) fn parse_config(&self) -> &ParseConfig {
         &self.parse_config
+    }
+
+    /// The paths of the pages holding a row of `normalized` (a
+    /// [`property_key_norm`] key) on the page or on any block; `None` when the
+    /// key is not an [`indexed_key`]. O(log keys) to find, O(holders) to walk.
+    pub(crate) fn pages_with_key(&self, normalized: &str) -> Option<Vec<&str>> {
+        indexed_key(normalized, &self.parse_config).then(|| {
+            (self.key_pages.get(normalized).into_iter())
+                .flat_map(|set| set.iter().map(|(path, _)| path.as_str()))
+                .collect()
+        })
+    }
+
+    /// How many pages [`Self::pages_with_key`] lists for `normalized`,
+    /// without walking them; `None` when the key is not an [`indexed_key`].
+    /// O(log keys).
+    pub(crate) fn key_holders(&self, normalized: &str) -> Option<usize> {
+        indexed_key(normalized, &self.parse_config)
+            .then(|| self.key_pages.get(normalized).map_or(0, |set| set.len()))
     }
 
     /// The property registry of this generation, built (or patched from the
@@ -698,6 +742,13 @@ fn owner_rows(
             }
             walk(&block.children, page_id, push);
         }
+    }
+    for block in facts
+        .pre_blocks()
+        .iter()
+        .filter(|b| b.uuid.text().starts_with("page-preamble:"))
+    {
+        walk(std::slice::from_ref(block), page_id, &mut push);
     }
     walk(&doc.roots, page_id, &mut push);
 }

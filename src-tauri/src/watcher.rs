@@ -8,8 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Instant, SystemTime};
 use tauri::{Emitter, Manager, State};
-use tine_core::model::PageKind;
-use tine_store::{Change, ChangeKind, GraphRev, Origin, SubscriptionEnd, WatchBatch, WatchMode};
+use tine_store::{Change, GraphRev, Origin, SubscriptionEnd, WatchBatch, WatchMode};
 
 /// Above this many changed pages one publication is announced as ONE
 /// `graph-changed-bulk` event (master 1229f32fb, GH #337): a checkout or big
@@ -17,14 +16,7 @@ use tine_store::{Change, ChangeKind, GraphRev, Origin, SubscriptionEnd, WatchBat
 /// per page. The store escalates its reconcile at the same boundary.
 const BULK_CHANGE_THRESHOLD: usize = 32;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct GraphChange {
-    pub(crate) path: String,
-    pub(crate) name: String,
-    pub(crate) kind: PageKind,
-    pub(crate) created: bool,
-    pub(crate) removed: bool,
-}
+pub(crate) use tine_graph_features::graph_change_wire::GraphChange;
 
 pub(crate) fn watch_mode(app: &tauri::AppHandle) -> WatchMode {
     watch_mode_from(settings_path(app))
@@ -92,29 +84,45 @@ pub(crate) async fn set_watch_mode(
     .await
 }
 
+/// Spotlight's page updates include edits made by this window.
+fn spotlight_events(change: &Change) -> crate::spotlight::Changed {
+    if change.origin == Origin::Own {
+        // Own publications intentionally have no Change::pages entries. The
+        // existing answer envelope carries affected old/new name keys, including
+        // removals and title changes; Spotlight resolves them on its worker.
+        let answers = serde_json::to_value(change).expect("Change answer serialization");
+        return answers["summary"]["pages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(|name| (name.to_owned(), None, false)))
+            .collect();
+    }
+    window_events(change)
+        .0
+        .into_iter()
+        .map(|event| (event.name, Some(event.kind), event.removed))
+        .collect()
+}
+
 /// The v0.6.5 window events for one publication: `graph-changed` payloads in
 /// file order, and whether `conflicts-changed` is due. Own changes emit none.
 fn window_events(change: &Change) -> (Vec<GraphChange>, bool) {
+    if change.origin == Origin::Own {
+        return (Vec::new(), false);
+    }
     let mut events = Vec::new();
     let mut conflicts_dirty = false;
-    if change.origin == Origin::Own {
-        return (events, conflicts_dirty);
-    }
-    for (id, kind, _) in &change.files {
+    for (id, _, _) in &change.files {
         if id.as_str().starts_with("assets/") {
             continue; // the asset lane (`asset_event_payload`), never a page
         }
         if tine_core::model::path_is_sync_conflict(Path::new(id.as_str())) {
             conflicts_dirty = true;
-        } else if let Some((page_kind, name)) = change.page(id) {
-            events.push(GraphChange {
-                path: id.as_str().to_owned(),
-                name: name.to_owned(),
-                kind: page_kind,
-                created: matches!(kind, ChangeKind::Created),
-                removed: matches!(kind, ChangeKind::Removed),
-            });
         }
+    }
+    for (id, kind, page_kind, name) in change.pages() {
+        events.push(GraphChange::of(id, kind, page_kind, name));
     }
     (events, conflicts_dirty)
 }
@@ -286,6 +294,14 @@ fn emit_rescan_complete(app: &tauri::AppHandle, label: &str, sequence: u64) {
 }
 
 impl RescanCursor {
+    /// The last publication whose events this binding's dispatch thread has
+    /// emitted (from the subscription's start on). Every later publication's
+    /// events follow it, so the window takes this as its change-summary
+    /// baseline at graph open. O(1): one uncontended lock.
+    pub(crate) fn emitted(&self) -> Option<GraphRev> {
+        self.state.lock().unwrap().0
+    }
+
     /// The dispatch thread emitted every event up to publication `rev`;
     /// returns the rescans that are now complete.
     fn dispatched(&self, rev: GraphRev) -> Vec<u64> {
@@ -430,7 +446,15 @@ fn publication_event_payloads(
     binding_generation: u64,
     change: &Change,
 ) -> Vec<(&'static str, serde_json::Value)> {
-    let answers = serde_json::to_value(change).expect("Change answer serialization");
+    let mut answers = serde_json::to_value(change).expect("Change answer serialization");
+    // A name-only inventory change carries its entries, so the window patches
+    // its name maps instead of refetching the inventory (cost-model audit
+    // 2026-11-02, row 1). Absent: the window refetches as before.
+    if let Some(delta) = change.inventory_delta().1 {
+        answers["inventoryDelta"] =
+            serde_json::to_value(crate::commands::discovery::inventory_delta_wire(delta))
+                .expect("inventory delta serialization");
+    }
     page_event_payloads(events, binding_generation, Some(answers))
 }
 
@@ -443,6 +467,7 @@ fn config_event_payload(change: &Change, slot: &GraphSlot) -> Option<serde_json:
             serde_json::json!({
                 "binding_generation": slot.binding_generation,
                 "meta": crate::state::graph_meta(slot),
+                "config_problem": crate::graph::config_problem(&slot.store),
             })
         })
 }
@@ -452,15 +477,7 @@ fn config_event_payload(change: &Change, slot: &GraphSlot) -> Option<serde_json:
 fn dispatch(app: &tauri::AppHandle, label: &str, slot: &Arc<GraphSlot>, change: Change) {
     let binding_generation = slot.binding_generation;
     let (events, copies_changed) = window_events(&change);
-    crate::spotlight::observe(
-        app,
-        label,
-        slot,
-        events
-            .iter()
-            .map(|event| (event.name.clone(), event.kind, event.removed))
-            .collect(),
-    );
+    crate::spotlight::observe(app, label, slot, spotlight_events(&change));
     let conflicts_dirty = concord_observe(slot, &change) || copies_changed;
     if conflicts_dirty {
         // Synchronous on this subscription bridge thread (I-21: no new worker).
@@ -583,6 +600,37 @@ pub(crate) fn start_slot_events(app: tauri::AppHandle, label: String, slot: &Arc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tine_core::model::PageKind;
+
+    #[test]
+    fn live_config_publications_carry_the_read_problem_and_its_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("logseq")).unwrap();
+        let config = root.path().join("logseq/config.edn");
+        std::fs::write(&config, "{}\n").unwrap();
+        let store = tine_store::Store::open(root.path(), Default::default())
+            .unwrap()
+            .0;
+        store.whole_graph().unwrap();
+        let slot = GraphSlot::new(store, root.path().to_path_buf());
+        let subscription = slot.store.subscribe();
+        for bytes in [b"{:a \"\xff\"}\n".as_slice(), b"{}\n".as_slice()] {
+            std::fs::write(&config, bytes).unwrap();
+            slot.store.refresh(tine_store::Depth::Stamps).unwrap();
+            let mut delivered = false;
+            while let Some(change) = subscription.try_recv().unwrap() {
+                if let Some(payload) = config_event_payload(&change, &slot) {
+                    assert_eq!(payload["config_problem"].is_object(), bytes.contains(&0xff));
+                    if bytes.contains(&0xff) {
+                        assert_eq!(payload["config_problem"]["kind"], "config-read");
+                    }
+                    delivered = true;
+                }
+            }
+            assert!(delivered, "config transition was published");
+        }
+        slot.store.close();
+    }
 
     #[test]
     fn own_workflow_changes_publish_the_bound_config_for_capture() {
@@ -609,6 +657,43 @@ mod tests {
 
     fn rev(value: u64) -> GraphRev {
         GraphRev::try_from(value.to_string()).unwrap()
+    }
+
+    /// UI-FEED-FIRST-CHANGE-RESTART: the open answer's `published_rev` is the
+    /// dispatch cursor, seeded with the subscription's start. The first
+    /// publication the window then receives is the next revision, so the
+    /// window reads its summary as a delta; a publication made before the
+    /// subscription is inside the baseline, never a gap.
+    #[test]
+    fn open_baseline_is_the_revision_before_the_first_delivered_summary() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("pages")).unwrap();
+        let store = tine_store::Store::open(root.path(), Default::default())
+            .unwrap()
+            .0;
+        store.whole_graph().unwrap();
+        let slot = GraphSlot::new(store, root.path().to_path_buf());
+        // Published before the window subscribes: covered by the baseline.
+        tine_graph_features::config::set_preferred_workflow(&slot.store, "now").unwrap();
+        assert_eq!(slot.rescan.emitted(), None);
+        let subscription = slot.store.subscribe();
+        slot.rescan.dispatched(subscription.start_rev());
+        let baseline = slot.rescan.emitted().expect("a bound slot has a baseline");
+        assert_eq!(baseline, subscription.start_rev());
+        assert!(
+            baseline > rev(0),
+            "the earlier publication is inside the baseline"
+        );
+        tine_graph_features::config::set_preferred_workflow(&slot.store, "todo").unwrap();
+        let change = subscription.try_recv().unwrap().expect("first publication");
+        let answers = serde_json::to_value(&change).unwrap();
+        let next = (String::from(baseline).parse::<u64>().unwrap() + 1).to_string();
+        assert_eq!(answers["rev"], next.as_str());
+        assert_eq!(answers["summary"]["rev"], next.as_str());
+        // The cursor never moves backwards on a late or repeated dispatch.
+        slot.rescan.dispatched(change.graph_rev);
+        slot.rescan.dispatched(baseline);
+        assert_eq!(slot.rescan.emitted(), Some(change.graph_rev));
     }
 
     #[test]
@@ -732,6 +817,11 @@ mod tests {
         let change = subscription.try_recv().unwrap().expect("host publication");
         assert_eq!(change.origin, Origin::Own);
         let (events, _) = window_events(&change);
+        // Spotlight indexes edits from this window too; those edits must still
+        // produce no external page-reload event.
+        assert!(events.is_empty());
+        let spotlight = spotlight_events(&change);
+        assert_eq!(spotlight, vec![("a".into(), None, false)]);
         let payloads = publication_event_payloads(events, 7, &change);
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0].0, "graph-changed-bulk");
@@ -807,15 +897,22 @@ mod tests {
 
     /// Scan-refresh an external edit and return the window events it yields.
     fn events_after(slot: &GraphSlot, edit: impl FnOnce()) -> Vec<GraphChange> {
+        changes_after(slot, edit)
+            .iter()
+            .flat_map(|change| window_events(change).0)
+            .collect()
+    }
+
+    fn changes_after(slot: &GraphSlot, edit: impl FnOnce()) -> Vec<Change> {
         slot.store.whole_graph().unwrap();
         let subscription = slot.store.subscribe();
         edit();
         slot.store.refresh(tine_store::Depth::Stamps).unwrap();
-        let mut events = Vec::new();
+        let mut changes = Vec::new();
         while let Some(change) = subscription.try_recv().unwrap() {
-            events.extend(window_events(&change).0);
+            changes.push(change);
         }
-        events
+        changes
     }
 
     fn atomic_write(root: &Path, rel: &str, text: &str) {
@@ -895,6 +992,156 @@ mod tests {
         );
         drop(slot);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn graph_changes_follow_active_claimant_transitions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("pages")).unwrap();
+        std::fs::create_dir(root.join("journals")).unwrap();
+        atomic_write(root, "pages/A.md", "title:: Shared\n- first\n");
+        atomic_write(root, "pages/Z.md", "title:: Shared\n- losing\n");
+        atomic_write(root, "journals/2026_07_10.md", "- journal\n");
+        let store = tine_store::Store::open(
+            root,
+            tine_store::OpenOptions {
+                watch: WatchMode::Poll,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .0;
+        let slot = GraphSlot::new(store, root.to_path_buf());
+        let modified = |path: &str, name: &str, kind| GraphChange {
+            path: path.into(),
+            name: name.into(),
+            kind,
+            created: false,
+            removed: false,
+        };
+        let changes = changes_after(&slot, || {
+            atomic_write(
+                root,
+                "pages/Z.md",
+                "title:: Shared\nalias:: Hidden\n- losing edited [[HiddenTarget]]\n",
+            )
+        });
+        assert!(!changes.is_empty(), "physical evidence is still published");
+        for change in &changes {
+            assert!(window_events(change).0.is_empty());
+            assert!(spotlight_events(change).is_empty());
+            assert!(change
+                .files
+                .iter()
+                .any(|(id, _, _)| id.as_str() == "pages/Z.md"));
+            assert_eq!(change.inventory_delta(), (false, None));
+            let wire = serde_json::to_value(change).unwrap();
+            assert_eq!(wire["summary"]["pages"], serde_json::json!([]));
+            assert_eq!(wire["summary"]["full"], false);
+            assert_eq!(wire["blockRefCounts"], serde_json::json!({}));
+        }
+        // A loser retitle can add/remove another active page while the
+        // Shared opening remains unchanged.
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/Z.md",
+                "title:: Detached\n- detached\n"
+            )),
+            vec![modified("pages/Z.md", "Detached", PageKind::Page)]
+        );
+        let removed = GraphChange {
+            removed: true,
+            ..modified("pages/Z.md", "Detached", PageKind::Page)
+        };
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/Z.md",
+                "title:: Shared\n- losing again\n"
+            )),
+            vec![removed]
+        );
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Elsewhere\n- moved\n"
+            )),
+            vec![
+                modified("pages/A.md", "Elsewhere", PageKind::Page),
+                modified("pages/Z.md", "Shared", PageKind::Page),
+            ]
+        );
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Shared\n- returned\n"
+            )),
+            vec![modified("pages/A.md", "Shared", PageKind::Page)]
+        );
+        assert_eq!(
+            events_after(&slot, || std::fs::remove_file(root.join("pages/A.md"))
+                .unwrap()),
+            vec![modified("pages/Z.md", "Shared", PageKind::Page)]
+        );
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Shared\n- recreated\n"
+            )),
+            vec![GraphChange {
+                created: true,
+                ..modified("pages/A.md", "Shared", PageKind::Page)
+            }]
+        );
+        // A pages file titled by a date claims that day, and the journals
+        // file keeps it (CM-DAYFILE, CM-ORDER): the journal stays active
+        // across the pages file's claim transitions, and the pages file
+        // enters and leaves the day as a losing twin. (Superseded: before CM
+        // step 2 the titled pages file masked the journal.)
+        events_after(&slot, || {
+            atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Jul 10th, 2026\n- a date title\n",
+            )
+        });
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "journals/2026_07_10.md",
+                "- active journal edit\n"
+            )),
+            vec![modified(
+                "journals/2026_07_10.md",
+                "Jul 10th, 2026",
+                PageKind::Journal
+            )]
+        );
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Elsewhere\n- away\n"
+            )),
+            vec![modified("pages/A.md", "Elsewhere", PageKind::Page)]
+        );
+        assert_eq!(
+            events_after(&slot, || atomic_write(
+                root,
+                "pages/A.md",
+                "title:: Jul 10th, 2026\n- a date title again\n"
+            )),
+            // As a loser retitle above: the page leaves under its old name.
+            vec![GraphChange {
+                removed: true,
+                ..modified("pages/A.md", "Elsewhere", PageKind::Page)
+            }]
+        );
     }
 
     #[test]

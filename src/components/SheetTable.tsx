@@ -1,4 +1,5 @@
 import { focusOnMount } from "../focusOnMount";
+import { ownSelectionSurface } from "../document";
 import { t, msg, render } from "../i18n";
 import { sheetSourceRows } from "../sheet/sheetRows";
 import { QueryResultTask, openQueryResult } from "./QueryResultTask";
@@ -11,7 +12,7 @@ export { resetSheetRowVirtualizationForTests } from "./SheetTableBody";
 import { captureResultDraft, noticeChangedResults, resultWriteTarget } from "./queryResultIdentity";
 import { retainResultDraft } from "../queryResultDrafts";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, useContext, type JSX } from "solid-js";
-import { blockPageReadOnly, blockProperty, blockWritable, formatForBlock, formatForPage, insertEmptyChildBlock, pageByName, readPageProperty, readPageProperties, setBlockProperty, setPageProperty, setRaw, withUndoUnit, node as docNode, pinPageWhileDrafting } from "../document";
+import { blockPageReadOnly, blockProperty, blockWritable, formatForBlock, insertEmptyChildBlock, pageByName, pageReadOnly, readPageProperty, readPageProperties, setBlockProperty, setPageProperty, setRaw, withUndoUnit, node as docNode, pinPageWhileDrafting } from "../document";
 import { facetsOf } from "../render/facets";
 import { observeNear, unobserveNear } from "../lazyObserve";
 import { BUILTIN_HIDE } from "../editor/properties";
@@ -36,7 +37,6 @@ import {
 import { beginCellPointerSelection, isSheetPointerInteractive, sheetGridIdFromEventTarget } from "../sheet/pointerSelection";
 import {
   cycleField,
-  fieldIdsForBlocks,
   toggleStateMarkerLabel,
   fieldLabel,
   isFormulaField,
@@ -73,7 +73,7 @@ import { compareSortKeys, measuredGridTracks, queryColumnFieldId, queryColumnNam
 import { queryTableFooter, type QueryDisplayControl } from "../sheet/queryTableFooter";
 import { FieldValueView } from "./SheetFieldValue";
 import { displayFieldValue, isEnumFieldType } from "../sheet/cellPresentation";
-import { fieldIdsForRecords, recordFacets, rowRaw, tableFieldOrder, tableRowTitle } from "../sheet/tableFields";
+import { createRecordFieldsMemo, recordFacets, rowRaw, tableFieldOrder, tableRowTitle } from "../sheet/tableFields";
 import { createTableColumnResize } from "../sheet/tableColumnResize";
 import { windowOf } from "../windowRealm";
 
@@ -104,6 +104,7 @@ export function SheetTable(props: {
   onDefaultColumns?: (columns: string[]) => void;
 }): JSX.Element {
   const surfaceId = useContext(SurfaceContext);
+  ownSelectionSurface(cellSurfaceKey(props.ownerId, surfaceId), undefined, surfaceId);
   let tableRef: HTMLDivElement | undefined;
   const [sort, setSort] = createSignal<SortState>(null);
   const [extraFields, setExtraFields] = createSignal<FieldId[]>([]);
@@ -188,19 +189,15 @@ export function SheetTable(props: {
   const formulaValue = (row: RowRecord, field: FieldId): FormulaValue | null => {
     const name = formulaNameFromField(field);
     if (!name) return null;
-    return formulaResults().get(formulaResultKey(row, name)) ?? null;
+    return formulaResults.get(formulaResultKey(row, name)) ?? null;
   };
   const rowFieldValue = (row: RowRecord, field: FieldId): FieldValue | null => {
     return isFormulaField(field) ? formulaValueToFieldValue(formulaValue(row, field)) : readFormulaRowField(row, field);
   };
 
-  const defaultFields = createMemo<FieldId[]>(() => {
-    const loadedIds = rows().filter((r) => liveFormulaRowNode(r, "mount")).map((r) => r.id);
-    const observed = loadedIds.length === rows().length
-      ? fieldIdsForBlocks(loadedIds, { includePage: props.rowSource === "query" })
-      : fieldIdsForRecords(rows(), props.rowSource === "query");
-    return tableFieldOrder(observed, extraFields(), schemaFields().map((s) => s.field), formulaFields());
-  });
+  const observedFields = createRecordFieldsMemo(rows, () => props.rowSource === "query");
+  const defaultFields = createMemo<FieldId[]>(() =>
+    tableFieldOrder(observedFields(), extraFields(), schemaFields().map((s) => s.field), formulaFields()));
   createEffect(() => props.onDefaultColumns?.(defaultFields().map(queryColumnName).filter((field): field is string => field !== null)));
   const fields = createMemo<FieldId[]>(() => {
     const draft = editingProp();
@@ -266,7 +263,7 @@ export function SheetTable(props: {
 
   let wasEditing = false;
   createEffect(() => {
-    const sel = cellSel();
+    const sel = cellSel(props.ownerId);
     baseGridColumns();
     const editing = editingInThisTable();
     if (wasEditing && !editing) {
@@ -331,7 +328,7 @@ export function SheetTable(props: {
     if (row !== undefined) ensureDisplayedThrough(row);
   }));
   createEffect(() => {
-    const sel = cellSel();
+    const sel = cellSel(props.ownerId);
     if (!sel || sel.gridId !== props.ownerId || sel.surfaceId !== surfaceId) return;
     if (sel.kind === "cell" && sel.rowId) {
       const row = sortedRowIndex().get(sel.rowId);
@@ -399,7 +396,7 @@ export function SheetTable(props: {
     const home = schemaHome() ?? createSchemaHome();
     if (!home) return false;
     if (home.kind === "block") return blockWritable(home.id);
-    return !(pageByName(home.name)?.readOnly ?? false);
+    return !pageReadOnly(pageByName(home.name));
   };
   const writeSchemaFields = (next: readonly FieldSpec[]) => {
     const home = schemaHome() ?? createSchemaHome();
@@ -423,7 +420,7 @@ export function SheetTable(props: {
   const formulaWriteAllowed = (home: FormulaHome | null) => {
     if (!home) return false;
     if (home.kind === "block") return blockWritable(home.id);
-    return !(pageByName(home.name)?.readOnly ?? false);
+    return !pageReadOnly(pageByName(home.name));
   };
   const removeFormula = (field: FieldId) => {
     const name = formulaNameFromField(field);
@@ -1128,7 +1125,6 @@ function TitleCell(props: {
   });
   let contentRef: HTMLDivElement | undefined;
   const editing = () => editingId() === props.row.id && editingOwner() === cellOwner(cell());
-  const fmt = () => (liveFormulaRowNode(props.row) ? formatForBlock(props.row.id) : formatForPage(props.row.page));
   const raw = () => rowRaw(props.row);
   const bgColor = createMemo(() => {
     const f = recordFacets(props.row);
@@ -1201,7 +1197,7 @@ function TitleCell(props: {
               when={props.near}
               fallback={<span class="sheet-cell-defer">{tableRowTitle(props.row)}</span>}
             >
-              <Show when={props.query} fallback={<TitleBody row={props.row} format={fmt()} />}>
+              <Show when={props.query} fallback={<TitleBody row={props.row} />}>
                 <QueryResultTask row={props.row} />
                 {/* Not a <button>: the title holds block content (lists, links, refs), which a button may not
                     contain. A ref or link inside handles its own click and stops it; any other click opens the
@@ -1221,7 +1217,7 @@ function TitleCell(props: {
                     openQueryResult(props.row, event);
                   }}
                 >
-                  <TitleBody row={props.row} format={fmt()} />
+                  <TitleBody row={props.row} />
                 </div>
               </Show>
             </Show>
@@ -1324,7 +1320,9 @@ function FieldCell(props: {
       const type = props.fieldType;
       if (type === "checkbox") {
         const cur = (value()?.raw ?? value()?.text ?? "").trim().toLowerCase();
-        writeFieldVisibly(props.row.id, props.field, cur === "true" ? "false" : "true");
+        // The native toggle stands only for a write that happened; a refused
+        // one is undone, so the box keeps showing the saved value.
+        if (!writeFieldVisibly(props.row.id, props.field, cur === "true" ? "false" : "true")) e.preventDefault();
       } else if (type === "date" || type === "datetime") {
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
         openDatePicker(props.row.id, { field: props.field as `prop:${string}`, fieldType: type }, rect.left, rect.bottom + 4, resultWriteTarget(props.row));
@@ -1417,7 +1415,7 @@ function FieldCell(props: {
               fieldType={props.fieldType}
               value={displayValue()}
               formulaValue={props.formulaValue}
-              page={props.row.page}
+              source={props.row}
               onControlClick={runControlAction}
             />
           </Show>

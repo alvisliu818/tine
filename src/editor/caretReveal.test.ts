@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // what is tested (GH #745): no move while the caret row is visible, the least move otherwise, below pins.
 let row: { top: number; bottom: number } | null = { top: 0, bottom: 20 };
 vi.mock("./caretRows", () => ({ textareaCaretRow: () => row }));
-import { caretViewRow, keyboardCaretOffset, revealCaret, revealCaretAboveKeyboard, revealCaretSettled } from "./caretReveal";
+import { caretViewRow, editorCaretRow, keyboardCaretOffset, registerCaretRowSource, revealCaret, revealCaretAboveKeyboard, revealCaretSettled } from "./caretReveal";
 import { applyAndroidInterfaceZoom } from "../zoom";
 
 const frames: FrameRequestCallback[] = [];
@@ -70,6 +70,17 @@ it("keeps the caret row below the sticky parent pins", () => {
   const f = fixture(10, 2); // two pinned ancestors cover the top 60px
   revealCaret(f.editor, f.scroller);
   expect(f.scroller.scrollTop).toBe(1000 + (10 - (60 + 8)));
+});
+it("keeps the caret below a page-embed pin while its tall embedded body is still on screen (GH #898)", () => {
+  const f = fixture(10, 1);
+  const main = f.scroller.querySelector<HTMLElement>(".block-main")!;
+  main.getBoundingClientRect = () => ({ bottom: 900 } as DOMRect);
+  const controls = document.createElement("div"); controls.setAttribute("data-sticky-row", "");
+  controls.getBoundingClientRect = () => ({ bottom: 60 } as DOMRect);
+  main.append(controls, f.editor.closest(".ls-block")!);
+  f.editor.focus();
+  revealCaret(f.editor, f.scroller);
+  expect(f.scroller.scrollTop).toBe(1000 + 10 - 30 - 8);
 });
 it("keeps a revealed caret below a wrapped sticky seen notice", () => {
   const f = fixture(30);
@@ -350,5 +361,97 @@ describe.each([1.25, 1.5])("at interface zoom %d", z => {
     expect(revealCaretAboveKeyboard(f.editor, f.scroller, KEYBOARD)).toBe(true);
     expect(f.editor.getBoundingClientRect().bottom).toBeCloseTo(450 - 3 * 20 * z, 6);
     expect(f.editor.getBoundingClientRect().bottom + 24 * z).toBeLessThan(450);
+  });
+});
+
+// GH #783 follow-up: the CM6 editor (a div) supplies its measured caret row; the keyboard-time rules use it like the textarea's.
+describe("a non-textarea editor with a registered caret row", () => {
+  function cm6Fixture(rowTop: number, { height = 800, pins = 0, z = 1, rowHeight = 20 } = {}) {
+    const f = fixture(0, pins);
+    const div = document.createElement("div");
+    div.tabIndex = 0;
+    f.editor.replaceWith(div);
+    div.focus();
+    div.getBoundingClientRect = () => ({ top: 100 + rowTop - (f.scroller.scrollTop - 1000) * z, bottom: 100 + rowTop + height * z - (f.scroller.scrollTop - 1000) * z, height: height * z } as DOMRect);
+    const source = () => { const y = div.getBoundingClientRect().top; return { top: y, bottom: y + rowHeight * z }; };
+    return { ...f, div, source };
+  }
+  it("has no row without a source, and none once it is unregistered", () => {
+    const f = cm6Fixture(0);
+    expect(editorCaretRow(f.div, f.scroller)).toBeNull();
+    const off = registerCaretRowSource(f.div, f.source);
+    expect(editorCaretRow(f.div, f.scroller)).not.toBeNull();
+    off();
+    expect(editorCaretRow(f.div, f.scroller)).toBeNull();
+  });
+  it("puts a caret line that left the view three body lines above the keyboard", () => {
+    const f = cm6Fixture(-300); // caret row at viewport y -200
+    registerCaretRowSource(f.div, f.source);
+    const band = { top: 0, bottom: 480 };
+    // The distant editor bottom does not matter: the caret row goes to 480 - 3 * 20.
+    expect(keyboardCaretOffset(f.div, f.scroller, band)).toBe(-180 - (480 - 3 * 20));
+    expect(revealCaretAboveKeyboard(f.div, f.scroller, band)).toBe(true);
+    expect(f.source().bottom).toBe(480 - 3 * 20);
+    expect(revealCaretAboveKeyboard(f.div, f.scroller, band)).toBe(false); // placed: nothing further
+  });
+  it("lets the toolbar rule clear the caret row of a tall editor, not its bottom (never upward)", () => {
+    const above = cm6Fixture(100); // caret row at y 200..220, the toolbar at 480: the row is clear
+    registerCaretRowSource(above.div, above.source);
+    expect(scrollToClearToolbar(above.div, above.scroller, 480)).toBe(0);
+    const below = cm6Fixture(450); // caret row at y 550..570, under the toolbar
+    registerCaretRowSource(below.div, below.source);
+    expect(scrollToClearToolbar(below.div, below.scroller, 480)).toBe(570 - (480 - 3 * 20));
+  });
+
+  it.each([20, 40])("a %ipx CM6 parent leaves its first child visible", height => {
+    const f = cm6Fixture(320, { height });
+    registerCaretRowSource(f.div, f.source);
+    const child = document.createElement("div");
+    f.div.after(child);
+    child.getBoundingClientRect = () => ({ top: f.div.getBoundingClientRect().bottom + 4, bottom: f.div.getBoundingClientRect().bottom + 24 } as DOMRect);
+    expect(revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD)).toBe(true);
+    expect(f.source().bottom).toBe(KEYBOARD.bottom - 3 * 20);
+    expect(child.getBoundingClientRect().bottom).toBeLessThan(KEYBOARD.bottom);
+    expect(scrollToClearToolbar(f.div, f.scroller, KEYBOARD.bottom)).toBe(0);
+    expect(revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD)).toBe(false);
+  });
+
+  it("a tall CM6 block with its caret above the three-line band stays put", () => {
+    const f = cm6Fixture(120, { pins: 2 });
+    registerCaretRowSource(f.div, f.source);
+    expect(revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD)).toBe(false);
+    expect(scrollToClearToolbar(f.div, f.scroller, KEYBOARD.bottom)).toBe(0);
+    expect(f.scroller.scrollTop).toBe(1000);
+  });
+
+  it.each([1, 1.25, 1.5])("uses body typography, independently of CM6 heading height, at zoom %d", z => {
+    applyAndroidInterfaceZoom(z);
+    try {
+      const f = cm6Fixture(320, { z, rowHeight: 40 });
+      // Resolved value on contentDOM; the browser fixture also checks CSS inheritance.
+      f.div.style.setProperty("--ls-block-line-height", "26px");
+      registerCaretRowSource(f.div, f.source);
+      revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD);
+      expect(f.source().bottom).toBeCloseTo(KEYBOARD.bottom - 3 * 26 * z);
+    } finally { applyAndroidInterfaceZoom(1); }
+  });
+
+  it("reduces the CM6 gap when pins leave room only for the caret", () => {
+    const f = cm6Fixture(400, { pins: 2 });
+    registerCaretRowSource(f.div, f.source);
+    revealCaretAboveKeyboard(f.div, f.scroller, { top: 0, bottom: 220 });
+    expect(f.source().top).toBe(100 + 2 * 30 + 8);
+  });
+
+  it("accepts the page-end scroll clamp for CM6 without moving the caret again", () => {
+    const f = cm6Fixture(320, { height: 20 });
+    registerCaretRowSource(f.div, f.source);
+    let scroll = 1000;
+    Object.defineProperty(f.scroller, "scrollTop", { get: () => scroll, set: n => { scroll = Math.max(0, Math.min(1020, n)); } });
+    revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD);
+    expect(scroll).toBe(1020);
+    expect(f.source().bottom).toBe(420); // visible; browser cannot supply all three lines
+    revealCaretAboveKeyboard(f.div, f.scroller, KEYBOARD);
+    expect(scroll).toBe(1020);
   });
 });

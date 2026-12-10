@@ -1,6 +1,8 @@
 ## Commands: the command table (keybindings.ts). A command's message id is
 ## `command-` + its id with `/` replaced by `-` (D4).
 command-go-search = Search / quick switch
+command-app-quit = Quit Tine
+commands-couldn-t-request-quit = Couldn't request quit. Try closing the window.
 navigation-sidebar-title = Toggle sidebar (t l)
 navigation-search-title = Search (Ctrl+K)
 navigation-search = Search
@@ -12,6 +14,7 @@ command-editor-open-link-in-sidebar = Open the link at the caret in the sidebar
 command-command-palette-toggle = Command palette
 command-ui-toggle-devtools = Toggle developer tools
 command-ui-toggle-custom-css = Toggle custom CSS (safe mode, this session)
+command-ui-toggle-embed-breadcrumbs = Toggle embed breadcrumbs
 command-go-journals = Go to journals
 command-go-home = Go to home page
 command-go-journal-next = Go to next journal day
@@ -56,6 +59,7 @@ command-pane-move-tab-up = Move tab to pane up
 command-pane-move-tab-down = Move tab to pane down
 command-ui-toggle-theme = Toggle dark / light
 command-ui-reset-zoom = Reset interface zoom
+command-ui-reload-window = Reload window
 command-ui-toggle-brackets = Toggle reference brackets
 command-ui-toggle-left-sidebar = Toggle left sidebar
 command-ui-toggle-right-sidebar = Toggle right sidebar
@@ -65,6 +69,7 @@ command-ui-toggle-wide-mode = Toggle wide mode
 command-ui-toggle-code-block-wrap = Toggle code block wrap
 command-ui-toggle-document-mode = Toggle document mode
 command-ui-toggle-comment-margin = Show/Hide comments
+command-ui-toggle-author-marks = Show/Hide author marks
 command-ui-toggle-focus-mode = Toggle focus mode
 command-ui-toggle-dim-blocks = Toggle dim inactive blocks
 command-ui-toggle-help = Toggle help
@@ -108,16 +113,24 @@ command-select-copy-block-ref = Copy block refs of the selected blocks
 command-editor-duplicate-block = Duplicate block below (with children)
 command-editor-duplicate-block-above = Duplicate block above (with children)
 command-editor-insert-child-block = Insert child block
+command-editor-merge-selected-blocks = Merge selected blocks
+command-editor-new-sibling-after-subtree = New block after this block’s children
 command-editor-select-embedding-block = Select embedding block
+command-editor-remove-author = Remove author
 command-editor-collapse-children = Collapse (one level)
 command-editor-expand-children = Expand (one level)
+# $depth (number): how many levels stay open, 0 to 9.
+command-editor-set-depth-n = Set depth { $depth }
 command-editor-paste-as-link = Paste as link
+command-editor-zoom-in = Zoom in on block
+command-editor-zoom-out = Zoom out one level
 
 # Interface text; variables carry untranslated names, paths or diagnostic details.
 commands-open-a-page-first-to-export-it = Open a page first to export it to PDF
 # $mode is the chosen undo/redo mode label.
 commands-undo-redo-mode = Undo/redo mode: { $mode }
 commands-select-text-in-a-block-then-use = Select text in a block, then use Paste as link
+commands-select-a-block-or-edit-one-to-zoom-in = Select a block or edit one to zoom in on it
 command-builtin-global-escape = Close overlays or exit focus
 commands-closes-search-settings-first-outside-overlays = Closes Search / Settings first; outside overlays, peels off block selection and focus mode.
 command-builtin-editor-enter = New block (or newline in Document mode)
@@ -160,3 +173,9 @@ command-seen-mark-page = Mark page seen
 command-seen-mark-graph = Mark whole graph seen
 command-seen-next-change = Next change since you last looked
 command-seen-previous-change = Previous change since you last looked
+command-comment-next = Next comment
+command-comment-previous = Previous comment
+command-comment-review = Review open comments on this page
+command-comment-review-graph = Review open comments in the graph
+command-sidebar-open-today = Open today's journal in right sidebar
+command-sidebar-open-current-page = Open current page in right sidebar

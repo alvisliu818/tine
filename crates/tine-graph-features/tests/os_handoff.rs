@@ -9,7 +9,6 @@ fn page_target(store: &Store, path: &str) -> Result<std::path::PathBuf, String> 
             pages::PageReadError::Store(StoreError::InvalidTarget(_)) => "invalid page path".into(),
             pages::PageReadError::Store(error) => format!("{error:?}"),
             pages::PageReadError::Load(error) => format!("{error:?}"),
-            pages::PageReadError::EmptyAlias => "alias has no owner".into(),
         }
     })
 }
@@ -26,14 +25,7 @@ fn asset_target(store: &Store, name: &str) -> Result<std::path::PathBuf, String>
 #[test]
 fn open_targets_require_existing_regular_files() {
     let _integration_guard = crate::integration_lock();
-    let root = std::env::temp_dir().join(format!(
-        "tine-handoff-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = crate::test_support::fresh_dir("tine-handoff-");
     for area in ["pages", "journals", "assets"] {
         std::fs::create_dir_all(root.join(area)).unwrap();
     }

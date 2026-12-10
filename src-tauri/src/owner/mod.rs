@@ -17,6 +17,10 @@ mod add;
 pub(crate) mod arena;
 #[cfg(desktop)]
 pub(crate) mod client;
+mod command_name;
+pub(crate) use command_name::command_name;
+#[cfg(desktop)]
+pub(crate) use command_name::set_command_name;
 pub(crate) mod endpoint;
 pub(crate) mod git_autocommit;
 pub(crate) mod git_identity;
@@ -28,7 +32,11 @@ pub(crate) mod git_sync_cycle;
 pub(crate) mod lease;
 pub(crate) mod lock;
 pub(crate) mod namespace;
+mod op_counts;
 mod pages;
+mod properties;
+#[cfg(desktop)]
+pub(crate) mod query_export;
 pub(crate) mod seen;
 #[cfg(desktop)]
 pub(crate) mod serve;

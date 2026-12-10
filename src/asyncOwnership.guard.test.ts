@@ -18,7 +18,7 @@ function check(file: string, start: string, end: string, rules: RegExp[]) {
 
 describe("async ownership guard", () => {
   it("pins graph-bound component and module continuations", () => {
-    check("src/components/ContextMenu.tsx", "function MakeTemplate(", "function PageMenu(", [/bindingOwner\(\)/, /readOwned\(owner, backend\(\)\.listTemplates/, /existing\.kind === "stale"\) return/]);
+    check("src/components/ContextMenu.tsx", "function MakeTemplate(", "function PageMenu(", [/bindingOwner\(\)/, /readOwned\(owner, backend\(\)\.listTemplateNames/, /existing\.kind === "stale"\) return/]);
     check("src/components/blockGestures.ts", "export function beginDrag(", "// --- Click / drag gesture", [/captureBinding\(\)/, /bindingCurrent\(binding\) && dragMoved/]);
     // Every panel write (Field, bool, Remove, AddRow) goes through writeOne: graph session + subject instance.
     check("src/components/PageProps.tsx", "function writeOne(", "function scopeWritable(", [/bindingCurrent\(binding\)/, /subjectOf\(scope\) !== subject/]);
@@ -26,7 +26,7 @@ describe("async ownership guard", () => {
     check("src/workspaces.ts", "function enqueue<", "function cloneSession(", [/bindingOwner\(\)/, /assert\(\)/, /serializeDurable\(operationQueue, owner, run\)/]);
     check("src/guide.ts", "function markGuideAnnounced(", "export function maybeShowGuideAnnouncement", [/if \(!owner\(\)\) return/, /writeOwned\(owner, backend\(\)\.setGuideAnnounced/]);
     check("src/graph.ts", "async function injectCustomCss(", "export async function switchGraph(", [/graphOwner\(\)/, /readOwned\(owner, backend\(\)\.readCustomCss\(\)\)/, /if \(!owner\(\)\) return/]);
-    check("src/components/Page.tsx", "function PageSection(", "  return (\n    <div class=\"page-section\">", [/routeIntentRevision\(\)/, /backendGeneration/, /router\.activeId\(\)/]);
+    check("src/components/Page.tsx", "function PageSection(", "  return (\n    <div class=\"page-section\"", [/routeIntentRevision\(\)/, /backendGeneration/, /router\.activeId\(\)/]);
     check("src/inpageFind.ts", "export async function revealInPageFindMatch(", "interface TextPart", [/captureBinding\(\)/, /sameRoute\(paneRouter\(paneId\)\.route\(\), route\)/, /if \(!current\(\)\) return false/]);
     check("src/focusFullscreen.ts", "export function setFocusFullscreen(", "  return task;", [/request !== generation/, /ownsFullscreen/, /tail\.then/]);
     check("src/ui.ts", "export async function enterFocusMode(", "export function toggleTheme", [/setFocusFullscreen\(true\)/, /setFocusFullscreen\(false\)/]);
@@ -71,7 +71,7 @@ describe("async ownership guard", () => {
     // text after its input drained; the landing proves its graph, the draft's
     // instance and the owner's client state before replacing anything.
     check("src/document/host/wiring.ts", "async function landAliasDraft(", "\n}\n", [
-      /readOwned\(bindingOwner\(\), backend\(\)\.getPageByPath\(ownerPath\)\)/,
+      /admitRead\(bindingOwner\(\(\) => host\(\) === c\), \(\) => backend\(\)\.getPageByPath\(ownerPath\)/,
       /await c\.drain\(\[owner\]\)/,
       /host\(\) !== c \|\| pageInstanceGeneration\(name\) !== generation/,
       /!c\.isOpen\(owner\) \|\| c\.busy\(owner\) \|\| c\.conflicted\(owner\)\) return;\n[^]*installPageContent\(owner, text\)/,

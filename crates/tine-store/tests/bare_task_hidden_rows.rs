@@ -5,7 +5,7 @@
 //! Logseq-written file of that shape (`* TODO` + `:PROPERTIES:`) opens as a task.
 //!
 //! Each case goes through the real path: the parser-owned edit door every writer
-//! uses (`block_regions::edit`), `Store::save`, the bytes on disk, a fresh
+//! uses (`block_regions::edit`), the page plan and host, the bytes on disk, a fresh
 //! `Store::open`, and the `(task ...)` query the user sees.
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,9 +14,141 @@ use tine_core::block_regions::{edit, Edit};
 use tine_core::query::ir::{ExecutionContext, QueryRows};
 use tine_core::query::registry::Registry;
 use tine_core::query::{parse_query_input, QueryInput};
-use tine_store::{EditKind, IrAnswer, IrRequest, PageId, SaveBase, SaveOutcome, Store};
+use tine_store::{EditKind, IrAnswer, IrRequest, PageId, SaveBase, Store};
 
 const TASKS: &str = "(task TODO DONE)";
+
+/// PC-3/PC-7: the literal read/edit/guarded-save path and the complete
+/// disposable checkpoint it serializes. Medians tolerate isolated host stalls;
+/// bytes are measured from the actual serialized files, never inferred from RAM.
+#[test]
+fn bare_task_read_edit_save_budget_and_checkpoint_bytes() {
+    let _guard = crate::exclusive_integration_lock();
+    use std::time::Instant;
+    for blocks in [1, 60] {
+        let graph = Graph::new(
+            "pages/m.md",
+            &"- TODO\n  owner:: synthetic\n".repeat(blocks),
+        );
+        let checkpoint = graph.dir.path().join("checkpoint.bin");
+        let store = std::sync::Arc::new(
+            Store::open(
+                graph.dir.path(),
+                tine_store::OpenOptions {
+                    launch_checkpoint: Some(checkpoint.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .0,
+        );
+        let writer = crate::test_host_writer::HostWriter::start(&store);
+        let page = PageId::from(graph.path);
+        // Finish lazy graph construction before measuring a page operation.
+        store.whole_graph().unwrap();
+        let before = store.write_checkpoint_now().unwrap();
+        assert!(
+            matches!(before, tine_store::CheckpointWrite::Written { .. }),
+            "{before:?}"
+        );
+        let before_checkpoint = fs::metadata(&checkpoint).unwrap().len();
+        let mut reads = Vec::new();
+        let mut edits = Vec::new();
+        let mut saves = Vec::new();
+        let mut checkpoint_bytes = Vec::new();
+        let mut checkpoint_raw_bytes = Vec::new();
+        let mut write_costs = Vec::new();
+        for i in 0..9 {
+            let at = Instant::now();
+            let read = store.page(&page).unwrap();
+            let read_ms = at.elapsed().as_secs_f64() * 1000.0;
+            let mut doc = read.doc;
+            let at = Instant::now();
+            doc.blocks[0].raw = edit(
+                &doc.blocks[0].raw,
+                false,
+                Edit::Property {
+                    key: "collapsed".into(),
+                    value: (i % 2 == 0).then(|| "true".into()),
+                    exact: false,
+                },
+            )
+            .unwrap();
+            let edit_ms = at.elapsed().as_secs_f64() * 1000.0;
+            let before = tine_store::cost_counters::snapshot();
+            let at = Instant::now();
+            writer
+                .save(
+                    EditKind::ReplacePage,
+                    &page,
+                    SaveBase::Existing(read.rev),
+                    &doc,
+                )
+                .unwrap();
+            let save_ms = at.elapsed().as_secs_f64() * 1000.0;
+            writer.settle();
+            let after = tine_store::cost_counters::snapshot();
+            let cost = (
+                after.bytes_written - before.bytes_written,
+                after.files_written - before.files_written,
+                after.fsyncs - before.fsyncs,
+                after.save_path_resolutions - before.save_path_resolutions,
+            );
+            assert_eq!(cost.1, 2, "page and guarded draft: {cost:?}");
+            assert!(cost.2 <= 5, "a save flushes at most five times: {cost:?}");
+            let checkpoint_write = store.write_checkpoint_now().unwrap();
+            let tine_store::CheckpointWrite::Written {
+                raw_bytes,
+                file_bytes,
+            } = checkpoint_write
+            else {
+                panic!("checkpoint did not serialize: {checkpoint_write:?}");
+            };
+            assert_eq!(fs::metadata(&checkpoint).unwrap().len(), file_bytes);
+            if i > 0 {
+                reads.push(read_ms);
+                edits.push(edit_ms);
+                saves.push(save_ms);
+                checkpoint_bytes.push(file_bytes);
+                checkpoint_raw_bytes.push(raw_bytes);
+                write_costs.push(cost);
+            }
+        }
+        // Initial loaded-host debug medians: read 0.44/0.74 ms, edit
+        // 0.14/0.12 ms, save 3.89/15.36 ms (1/60 blocks). About 5x margin,
+        // as in sorted_search_budget; an isolated stall cannot decide a median.
+        for (label, mut samples, budget_ms) in [
+            ("read", reads, if blocks == 1 { 3.0 } else { 5.0 }),
+            ("edit", edits, 1.0),
+            (
+                "save",
+                saves,
+                (if blocks == 1 { 20.0 } else { 80.0 }) + PLATFORM_FLUSH_MS * 5.0,
+            ),
+        ] {
+            samples.sort_by(f64::total_cmp);
+            eprintln!(
+                "bare task {blocks} blocks: {label} median_ms={} samples_ms={samples:?}",
+                samples[4]
+            );
+            assert!(
+                samples[4] < budget_ms,
+                "{blocks} blocks: {label} exceeded {budget_ms} ms: {samples:?}"
+            );
+        }
+        eprintln!("Unit cost: {blocks} blocks; page_bytes={}; checkpoint_before_bytes={before_checkpoint}; serialized_checkpoint_bytes={checkpoint_bytes:?}; raw_checkpoint_bytes={checkpoint_raw_bytes:?}; checkpoint_files_per_request=1; transport_bytes_added=0", graph.bytes().len());
+        eprintln!("HostIo cost {blocks} blocks: (bytes_written, files_written, fsyncs, path_resolutions)={write_costs:?}; checkpoint bytes/files measured separately above");
+        assert_eq!(tasks(&store).len(), if blocks == 1 { 1 } else { 2 });
+        drop(writer);
+        store.close();
+    }
+}
+
+/// What one flush adds to a save's time on top of the Linux budget, per flush
+/// the save is counted to make (at most five, asserted above). The budget was set
+/// on Linux; the first hosted Windows run (2026-11-17) measured a 1-block save
+/// median of 24.7 ms against Linux's 3.8 ms, all of it in its five flushes.
+const PLATFORM_FLUSH_MS: f64 = if cfg!(windows) { 5.0 } else { 0.0 };
 
 /// Raw text of every block `(task TODO DONE)` returns, as a `{{query}}` runs it.
 fn tasks(store: &Store) -> BTreeSet<String> {
@@ -77,9 +209,10 @@ impl Graph {
     }
 
     /// Apply `request` to the block at `index` (depth-first) through the shared
-    /// edit door, save the page through `Store::save`, and return the file bytes.
+    /// edit door, save the page through the page host, and return the file bytes.
     fn apply(&self, index: &[usize], request: Edit) -> String {
-        let store = self.open();
+        let store = std::sync::Arc::new(self.open());
+        let writer = crate::test_host_writer::HostWriter::start(&store);
         let id = PageId::from(self.path);
         let read = store.page(&id).expect("the page opens");
         let mut doc = read.doc;
@@ -89,16 +222,14 @@ impl Graph {
             block = &mut block.children[i];
         }
         block.raw = edit(&block.raw, org, request).unwrap();
-        let outcome = store.save(
+        let outcome = writer.save(
             EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
             &doc,
         );
-        assert!(
-            matches!(outcome, SaveOutcome::Saved(_)),
-            "save failed: {outcome:?}"
-        );
+        assert!(outcome.is_ok(), "save failed: {outcome:?}");
+        drop(writer);
         store.close();
         self.bytes()
     }
@@ -108,6 +239,7 @@ fn id(value: Option<&str>) -> Edit {
     Edit::Property {
         key: "id".into(),
         value: value.map(Into::into),
+        exact: false,
     }
 }
 
@@ -115,6 +247,7 @@ fn fold() -> Edit {
     Edit::Property {
         key: "collapsed".into(),
         value: Some("true".into()),
+        exact: false,
     }
 }
 
@@ -127,6 +260,7 @@ fn scheduled() -> Edit {
 
 #[test]
 fn a_bare_task_stays_a_task_through_every_structural_edit() {
+    let _guard = crate::integration_lock();
     // (file, source, block index, edit, bytes after, task raw after)
     type Case = (
         &'static str,
@@ -208,6 +342,7 @@ fn a_bare_task_stays_a_task_through_every_structural_edit() {
 
 #[test]
 fn a_logseq_bare_task_with_an_id_drawer_opens_edits_and_loses_its_id_as_a_task() {
+    let _guard = crate::integration_lock();
     for (source, stripped) in [
         (
             "* TODO\n:PROPERTIES:\n:id: 6679-abc\n:END:\n* other\n",
@@ -248,6 +383,7 @@ fn a_logseq_bare_task_with_an_id_drawer_opens_edits_and_loses_its_id_as_a_task()
 
 #[test]
 fn prose_after_a_bare_marker_stays_prose_when_an_id_is_added() {
+    let _guard = crate::integration_lock();
     // Logseq reads `TODO` followed by a body line as text, not a task; adding a
     // hidden row must not turn it into one.
     let graph = Graph::new("pages/o.org", "* TODO\nbody\n");
@@ -263,6 +399,7 @@ fn prose_after_a_bare_marker_stays_prose_when_an_id_is_added() {
 /// through open, an id edit and a reopen.
 #[test]
 fn crlf_and_blank_lines_beside_the_rows_keep_the_task() {
+    let _guard = crate::integration_lock();
     for (path, source) in [
         (
             "pages/o.org",
@@ -307,9 +444,11 @@ fn crlf_and_blank_lines_beside_the_rows_keep_the_task() {
 /// (an id stripped on copy, an Org task expanded) leaves it a task.
 #[test]
 fn removing_the_last_row_beside_blank_lines_keeps_the_task() {
+    let _guard = crate::integration_lock();
     let unfold = || Edit::Property {
         key: "collapsed".into(),
         value: None,
+        exact: false,
     };
     for (path, source, request) in [
         (
@@ -338,6 +477,7 @@ fn removing_the_last_row_beside_blank_lines_keeps_the_task() {
 
 #[test]
 fn a_bare_task_after_a_leading_blank_line_keeps_its_task_through_an_id() {
+    let _guard = crate::integration_lock();
     // Review r4: the block boundary skips leading blank lines (`\nTODO` is a
     // task); adding an id, reopening and removing the id keeps it one.
     let graph = Graph::new("pages/m.md", "- \n  TODO\n- other\n");
@@ -398,6 +538,7 @@ fn unfold() -> Edit {
     Edit::Property {
         key: "collapsed".into(),
         value: None,
+        exact: false,
     }
 }
 
@@ -405,6 +546,7 @@ fn owner() -> Edit {
     Edit::Property {
         key: "owner".into(),
         value: Some("me".into()),
+        exact: false,
     }
 }
 
@@ -412,6 +554,7 @@ fn owner() -> Edit {
 /// bare title is still the task its LF twin is, alone or before rows.
 #[test]
 fn r1a_a_crlf_bare_task_is_a_task_alone_and_before_rows() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/o.org",
@@ -447,6 +590,7 @@ fn r1a_a_crlf_bare_task_is_a_task_alone_and_before_rows() {
 /// body text.
 #[test]
 fn r1b_blank_lines_beside_the_rows_keep_the_task() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/m.md",
@@ -482,6 +626,7 @@ fn r1b_blank_lines_beside_the_rows_keep_the_task() {
 /// which is still the task.
 #[test]
 fn r2_removing_the_last_row_before_a_blank_tail_keeps_the_task() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/m.md",
@@ -517,6 +662,7 @@ fn r2_removing_the_last_row_before_a_blank_tail_keeps_the_task() {
 /// `TODO`), so rows go after that title, not after the first physical line.
 #[test]
 fn r5_rows_go_after_a_title_that_follows_leading_blank_lines() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/o.org",
@@ -571,6 +717,7 @@ fn r5_rows_go_after_a_title_that_follows_leading_blank_lines() {
 /// drawer and the id survives every edit.
 #[test]
 fn r6_an_empty_headline_keeps_its_id_drawer_through_a_fold_and_a_schedule() {
+    let _guard = crate::integration_lock();
     let id_of = |graph: &Graph| -> Option<String> {
         let store = graph.open();
         let read = store.page(&PageId::from(graph.path)).expect("opens");
@@ -627,6 +774,7 @@ fn r6_an_empty_headline_keeps_its_id_drawer_through_a_fold_and_a_schedule() {
 // space or tab, LF and CRLF.
 #[test]
 fn r8_org_bare_task_with_a_trailing_space_keeps_its_marker_through_a_schedule() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/o.org",
         "* TODO \nbody\n",
@@ -640,6 +788,7 @@ fn r8_org_bare_task_with_a_trailing_space_keeps_its_marker_through_a_schedule() 
 
 #[test]
 fn r8_org_bare_task_with_a_trailing_tab_keeps_its_marker_through_a_schedule() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/o.org",
         "* TODO \t\nbody\n",
@@ -653,6 +802,7 @@ fn r8_org_bare_task_with_a_trailing_tab_keeps_its_marker_through_a_schedule() {
 
 #[test]
 fn r8_org_crlf_bare_task_with_a_trailing_space_keeps_its_marker_through_an_id() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/o.org",
         "* TODO \r\nbody\r\n",
@@ -666,6 +816,7 @@ fn r8_org_crlf_bare_task_with_a_trailing_space_keeps_its_marker_through_an_id() 
 
 #[test]
 fn r8_markdown_bare_task_with_a_trailing_space_keeps_its_marker_through_a_schedule() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/m.md",
         "- TODO \n  body\n",
@@ -679,6 +830,7 @@ fn r8_markdown_bare_task_with_a_trailing_space_keeps_its_marker_through_a_schedu
 
 #[test]
 fn r8_markdown_crlf_bare_task_with_a_trailing_tab_keeps_its_marker_through_a_schedule() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/m.md",
         "- TODO \t\r\n  body\r\n",
@@ -692,6 +844,7 @@ fn r8_markdown_crlf_bare_task_with_a_trailing_tab_keeps_its_marker_through_a_sch
 
 #[test]
 fn r8_markdown_bare_heading_task_with_a_trailing_space_keeps_its_marker_through_a_schedule() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[(
         "pages/m.md",
         "- ## TODO \n  body\n",
@@ -708,6 +861,7 @@ fn r8_markdown_bare_heading_task_with_a_trailing_space_keeps_its_marker_through_
 /// so the bare task stays a task (an id added, a page that already has one).
 #[test]
 fn r10_markdown_hard_break_blank_beside_the_rows_keeps_the_task() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/m.md",
@@ -745,6 +899,7 @@ fn r10_markdown_hard_break_blank_beside_the_rows_keeps_the_task() {
 /// text before and after, as `block_regions` reads it there.
 #[test]
 fn r11_an_org_directive_beside_a_bare_task_is_a_row_through_id_edits() {
+    let _guard = crate::integration_lock();
     run_witnesses(&[
         (
             "pages/o.org",
@@ -769,11 +924,20 @@ fn r11_an_org_directive_beside_a_bare_task_is_a_row_through_id_edits() {
             "* TODO\n:PROPERTIES:\n:id: x\n:END:\n#+comment: x\n* other\n",
             &[0],
             || id(None),
-            // lsdoc folds the directive into the drawer's node, so the emptied
-            // drawer stays (follow-up card); the task reading does not move.
-            "* TODO\n:PROPERTIES:\n:END:\n#+comment: x\n* other\n",
+            // Removing the last entry removes its drawer, even when the parser
+            // folds the following directive into the same property node.
+            "* TODO\n#+comment: x\n* other\n",
             &["TODO\n:PROPERTIES:\n:id: x\n:END:\n#+comment: x"],
-            &["TODO\n:PROPERTIES:\n:END:\n#+comment: x"],
+            &["TODO\n#+comment: x"],
+        ),
+        (
+            "pages/o.org",
+            "* TODO\r\n:PROPERTIES:\r\n:id: x\r\n:END:\r\n#+comment: x\r\n* other\r\n",
+            &[0],
+            || id(None),
+            "* TODO\r\n#+comment: x\r\n* other\r\n",
+            &["TODO\n:PROPERTIES:\n:id: x\n:END:\n#+comment: x"],
+            &["TODO\n#+comment: x"],
         ),
         (
             "pages/m.md",

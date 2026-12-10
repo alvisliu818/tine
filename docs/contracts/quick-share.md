@@ -1,4 +1,89 @@
-# Quick share, generation 1
+# Quick share
+
+## Generation 2
+
+The share link is `https://tine.page/s/2/<login>/<gist_id>#<key>`.
+Page and block permalinks follow the key in the fragment as in generation 1.
+The gist files, envelope bytes, keys, encryption and compression follow
+generation 1. The location identifies a secret gist. The key and permalink
+stay in the fragment.
+
+The UTF-8 document is `{"quick_share":2,"snapshot":S}`, where
+`S` is `{"schema":2,"name":"…","exported_at":"…","files":[{"path":"…","text":"…"}]}`.
+`exported_at` is RFC 3339 UTC. Each path is graph-relative. Each selected page
+carries the text used by the private build graph, with excluded comment
+threads already removed. The build checks that its file set reads back as
+exactly the selected pages plus any generated home. The browser core loads
+these files and answers reads over that graph. Shared documents and their
+reading configuration determine every answer. An unshared page has no
+influence. Queries run in the viewer, so relative dates use the viewing day.
+Assets, stored answers and baked query results are outside the document.
+
+`logseq/config.edn` writes fresh EDN from the config reader's effective values
+for page and journal directories, journal title and filename formats
+(`:date-formatter` is a fallback for the title format),
+preferred format, filename format, hidden block properties, comma-separated
+properties, property pages, ignored reference keywords and start of week.
+Only the parsed keyword members of each retained set travel. The entire set
+must read, including nested and discarded forms. An invalid character literal
+omits the setting. Defaults may be omitted. Comments and ignored values carry
+no reading settings.
+The macro map carries effective definitions named by parser-recognized calls
+in shared sources and transitively in those definitions. Definition values are
+read in both Markdown and Org. Arguments that a definition places in a macro
+call position contribute their names and calls to the same closure. Built-in
+dispatch claims its names before config lookups. Rendering limits do not
+truncate this name closure. The writer copies each effective macro key and value
+span with one space between them, omitting the intervening EDN comments.
+The field classification test covers every `Config` field. `:default-home`
+names the shared page or the ordinary generated page listing the shared pages.
+This is the same snapshot used for folder exports, documented in
+`export-definitions.md`.
+
+The writer admits 200 selected pages plus a generated home, 1 MiB per source
+string, 32 MiB of document JSON, 6 MiB gzip and 8 MiB envelope text. The writer
+and browser core check file and string limits before opening the sources and
+cap the published outlines at 200,000 blocks. Graph loading checks
+source outline depth. The viewer checks document JSON depth (512) before
+decoding JSON. Its query worker admits the first 256 distinct live query
+locations per opened share through the ordinary query entry. A later location
+shows a limit notice in place of results. The viewer bounds the
+envelope and fetch responses before decoding and authenticates before gunzipping.
+It transfers the gunzipped bytes to a same-origin module worker, which validates
+the source document and owns the graph. Each graph read takes one request and
+response carrying the core's existing JSON wire answer. A worker load, graph
+open or worker failure displays a reader error. Reloading opens a new session.
+The viewer's CSP admits workers only from its own origin.
+
+The writer reads the published sources' page identities from their preambles
+under the reduced config. The EDN reader consumes the first complete form,
+including a namespaced or metadata-wrapped map, before selecting reading
+settings. Each key contributes only its decoded, typed value. An unreadable
+form contributes no settings or macro definitions. The publication reports
+that it uses defaults and refuses if that would change page identities.
+The writer checks the effective reading settings and the
+path, name and kind of every selected page and the generated home. The share
+block count uses the private build's parsed pages and the parsed generated
+home. A mismatch refuses publication. Correct the source or configuration and
+review again.
+
+`tests/fixtures/quick-share/g2/` covers the pages selection, page queries,
+excluded comments and reduced configuration. The deployed `/s/2/` viewer
+must render the writer fixtures before generation-2 links can be created or a
+release can ship. Each generation has its own viewer pin and retained assets.
+The generation-2 build produces `quick-share-viewer-g2.zip`. Its manifest
+uses 2 for the link, document and snapshot schema and 1 for the envelope.
+The viewer takes the gist locator from the URL path and keeps the key and
+page or block permalink in the fragment. GitHub Pages serves the pinned
+generation-2 entry as its custom 404 document at missing locator paths.
+The entry discovers the app script and stylesheet from the document under
+`/s/2/`, at the original address. Outside that prefix it shows the missing-page
+message without starting the viewer.
+Generation 1 continues to load from the static `/s/1/` directory index.
+
+## Generation 1
+
+Generation 1 is frozen with its pinned viewer. The current writer emits generation 2.
 
 A quick share is an encrypted copy of some pages in a secret GitHub gist, read
 in a browser at `https://tine.page/s/1/`. This contract fixes what generation 1
@@ -7,9 +92,8 @@ fixtures in `tests/fixtures/quick-share/g1/` must open, unchanged, in every
 viewer build that serves `/s/1/`. An incompatible change to the link, the
 envelope or the document starts generation 2 at `/s/2/`; `/s/1/` stays.
 
-Code: writer `crates/tine-graph-features/src/quick_share.rs`, viewer
-`src/quickShare/quickShare.ts`. Limits: `quick-share-limits.json` (one file,
-read by the viewer and checked against the writer's constants by a unit test).
+The pinned generation-1 viewer is listed in `website/s/generations.json`.
+The envelope and limits in `quick-share-limits.json` also apply to generation 2.
 Design and rationale: the private design `DESIGN.md` (rev 3) of the quick-share
 campaign.
 
@@ -89,8 +173,15 @@ P        = gzip (RFC 1952) of the UTF-8 share document
 - **One page shared:** `home` and `title` are that page's name. **Several:**
   `home` and `title` are the share's name, and the home page is a synthetic
   page (`path` "") whose blocks are one `[[page]]` link per shared page. Its
-  name never equals a shared page's name or alias under page identity (the
-  writer refuses the share name; the viewer refuses such a document). The
+  name never equals, under page identity, a name the build graph answers: a
+  shared page or journal, an alias of one or of several shared pages, or a
+  spelling whose link opens one (`published_answers::home_name_taken`; only a
+  reference-only name may be taken). The writer refuses such a share name
+  (threat: malformed input, a share name colliding with a shared name, whose
+  links would open the list; recovery: name the share otherwise); the static
+  query export renames its home with ` (export)`, then ` 2`; the viewer
+  refuses a document whose home is named like a shared page or an alias its
+  `aliases` lists. The
   selecting query is never shipped (`include_query_text` is forced off).
 - Query records (`queries`) are looked up by host page, argument, dialect and
   `tine.*` block properties. Two identical macros in one page produce two
@@ -98,9 +189,88 @@ P        = gzip (RFC 1952) of the UTF-8 share document
 - Block `id` values are runtime ids, fresh on every share, except for a block
   with an `id::` property (`has_id: true`), whose id is that uuid. Links use
   only `id::` uuids.
-- Known gap (generation 1, additive to fix): a `{{query}}` inside page
-  properties has no baked record, so the reader shows its static-export
-  notice there.
+- A query macro inside page properties has a baked record like a block's
+  (`publish_query::baked_queries`, the one function for shares and query
+  exports): `host` the page, `context` the page, and no `properties`, because
+  the page header renders it with no host block, so the reader asks with none.
+  It counts toward the 256-query cap.
+- `answers` (optional; see "Published answers" below): the name answers the
+  reader looks up. A document without it, or with an `answers.v` the viewer
+  does not read, is read as before the field existed.
+
+The reader checks a link's scheme before choosing a file or media route.
+Web and mail links can open directly. Registered app links require consent
+for the exact scheme, matched case-insensitively. Script and browser-internal
+schemes, local file URLs and Tine deep links are refused at browser handoff.
+Relative links retain their existing destinations (GH #984).
+
+### Published answers (`answers`, version 1)
+
+The published reader computes no name answer itself (CM step 2, census Q13).
+What `[[x]]` opens, which file a name reads, the inventory, a page's alias
+group, which journals have content and the journal formats are looked up in
+`answers`, which the writer fills with the live answerers over the private
+build graph (closure, below). The same field is written by the static export
+(`publish_live`, `publish_query`), whose viewer ships in the same build.
+
+```
+"answers": {"v": 1, "inventory": [...], "resolve": [...], "alias_groups": [...],
+            "journals": {"title_format": "...", "file_name_format": "...", "content_days": [...]}}
+```
+
+- `inventory`: `WholeGraph::inventory(All)` of the build graph, each row in the
+  app's `page_inventory` wire shape (`key`, `name`, `is_journal`, `day`,
+  `target`, and `link`, `namespace_parent`, `empty_alias` when they apply), in
+  its order. For each linked spelling whose key no entity row lists, the v1
+  writer also keeps the base writer's spelling row: an ordinary row with
+  `resolve(spelling, page)` as `target` and the shared link answer as `link`
+  when it differs. Frozen v1 readers look up that spelling key, so removing
+  the row would make its links absent. These rows may appear alongside the
+  day's journal entity in published All Pages; this compatibility lasts
+  until `answers` v2. Rows stay sorted by key and name. A multi-page share
+  adds its synthetic home page as an `existing` row with id `""`.
+  Date-shaped aliases retain v1's ordinary lookup-row shape; their stored
+  `link` carries the declarer's actual kind. New publications record
+  real-file-first opening, while old `empty_alias` redirects remain readable
+  exactly as stored. Live typed namespace `parent` metadata is omitted from
+  frozen v1, along with the newer namespace flags.
+- `resolve`: `WholeGraph::resolve(name, kind)` for a listed name asked as the
+  kind its row does not answer (a date spelling asked as a journal, a journal
+  title asked as a page), only where the answer is a file or an alias.
+- `alias_groups`: `{name, aliases, pages}`, the page header's alias group of
+  every exported page whose group is not empty.
+- `journals`: the effective `:journal/page-title-format` and
+  `:journal/file-name-format` (the two configuration values a snapshot carries
+  on purpose; the reader's date parser needs them) and the days whose journal
+  has content.
+- Reader: links and `[[` destinations use the rows' `link`
+  (`inventoryRows.ts linkTargetIn`, the app's own reader); a named route uses
+  `navigationTarget`; `getPage` / `resolvePage(name, kind)` read the row's
+  `target` or a `resolve` entry; `getPageByPath` reads the exact file; a
+  permalink `#…/page/<name>` opens what `[[<name>]]` opens. A name no table
+  lists is absent; a permalink to it opens the home page.
+- **Permanence.** `v: 1` means this, forever: every `/s/1/` viewer reads it so
+  (a later viewer that also understands `v: 2` still reads `v: 1`). A change
+  to a table writes a new `v`; a viewer that does not know it reads the
+  document as one without `answers`.
+- **Admission.** A recognized `v: 1` is admitted field by field like the rest
+  (`admitPublishedAnswers` in `publishedAnswers.ts`, called by `admitShape` and
+  the static loader): row shapes, and every `existing` id, `others` id and
+  alias owner must be the path of a page in the snapshot. A damaged recognized
+  field refuses the document as damaged (threat: malformed input, a truncated
+  or corrupted file or a defective writer); it is never read as legacy.
+  Unknown keys inside `answers` are ignored, and `answers` counts against the
+  depth and size caps like any data.
+- **Legacy.** A document without a recognized `answers` is answered by
+  `upgradeLegacySnapshot` (`publishedLegacy.ts`, the declared I-12 exception:
+  generation-1 snapshots written before `answers` carry no Rust answer; retire
+  with `/s/1/`). It reproduces the reader before `answers`, pinned by the
+  frozen fixtures written before it (`pages`, `one-page`), with one addition:
+  the inventory also lists each of the snapshot's `aliases` pairs whose name no
+  exported page spells as the alias row Rust writes (target `alias` with the
+  owner's path, `link` the owner's name and kind), so a link to an alias opens
+  its owner by the same reader (`linkTargetIn`), a journal's alias included.
+  Nothing else in the old reading changes, and the writer is untouched.
 
 The frozen documents in the fixtures are the normative examples. The writer
 golden (`writer.json`, the document with runtime ids renumbered) must match a
@@ -109,21 +279,47 @@ fresh writer run: an app-side DTO change that would alter generation 1 fails
 
 ## What a share holds (closure)
 
+Comments go out by default, rendered in the reader's margin. **Include comments**
+off removes entire threads before the private build graph, so the document and
+its derived answers contain only the remaining body. The definition remembers an
+exclusion as `tine.comments:: false`; absence means include, including on Re-share
+and Update all. This changes no generation-1 envelope or snapshot schema.
+
 The writer selects the query's owner pages, removes the export rules' pages
 (`public:: false`, the exports page: `export-definitions.md`), and projects the
 snapshot from a **private build graph** made of only those documents and the
-graph's `logseq/config.edn`. Backlinks, aliases, icons, block reference counts
-and baked queries are answered by that graph, so no text of an unshared page
-reaches a share. Hidden folders (`:hidden`) are never selectable. The private
-graph lives in a caller-given scratch directory and is removed before
-`prepare` returns. A page that reads back differently from the reviewed
-selection, or that is private in the bytes actually copied, refuses the share.
+graph's `logseq/config.edn`. Backlinks, aliases, icons, block reference counts,
+baked queries and every `answers` table are answered by that graph, so no
+text of an unshared page reaches a share and nothing names, relates or reveals
+one: an unshared page has no influence at all (two graphs whose shared
+documents are identical write identical `answers`, whatever their other
+pages; `tests/published_answers.rs`). The answers are therefore the live
+answers *of the shared pages*, which can differ from the whole graph's by
+design (an alias also declared by an unshared page opens the shared owner; an
+empty shared file whose name only an unshared page declares stays itself).
+The static exports (`publish_live`, `publish_query`, the CLI's
+`publish_static`) build the same private graph (`build_graph.rs`) and render
+*every* file they emit from it, the HTML fallback included (only asset bytes
+come from the real store): a query's "results on non-public pages omitted"
+notice counts only names the exported documents link without exporting a file
+of that name, never an unexported page. A query export's home-query record
+names its execution page (`executed_context.current_page`) only when that page
+is exported, by its exported name; an unexported host is omitted. Hidden
+folders (`:hidden`) are never selectable. The private graph is built in
+memory by the store's own load, under the selecting view's config and page
+times (`WholeGraph::subgraph`); nothing is read from or written to disk.
+A page that reads back differently from the reviewed selection, or that is
+private in the bytes actually copied, refuses the share.
 
 ## Limits (`quick-share-limits.json`)
 
 Writer (refused at prepare, with the reason): 200 shared pages; document JSON
 32 MiB; `P` 6 MiB; envelope text 8 MiB. Prepare also runs the viewer's
-admission checks, so a share a viewer would refuse is never created.
+admission checks, so a share a viewer would refuse is never created. JSON depth
+counts nested containers, a block costing two (its object and its `children`):
+prepare counts them without recursion before it reads the document back, so a
+page up to 253 blocks deep is shared, which is every page the app opens (128
+levels), and a deeper document is refused as nesting too deeply.
 
 Viewer (enforced while reading): envelope text 8.5 MiB; decoded envelope
 6.4 MiB; gunzip aborts at 32 MiB of output; gist API answer 16 MiB; JSON depth
@@ -142,7 +338,21 @@ tine-graph-features --test integration quick_share`, which adds missing cases
 and refreshes goldens. Cases: `pages` (aliases, two identical macros in one
 block, a query in page properties, page-property backlinks, dotted and
 duplicate property keys, `id::` uuids with reference counts, an Org page, a
-journal, a Unicode name, an empty page, a private page left out) and `one-page`.
+journal, a Unicode name, an empty page, a private page left out) and `one-page`,
+both frozen before `answers`; `answers` (the `pages` selection written with
+`answers` v1); `page-queries` (`Dashboard` and `Notes ü`, written with the query
+in `Dashboard`'s page properties baked). The frozen-document comparison ignores
+only `answers` and that page-property query record, each only for a frozen
+document written without it, and, for a frozen document written before CM-DATE
+(D-20261110-CM), the `resolve` entries it does not hold that ask a day's row of
+the same document as a page and answer that row's own target (a date names the
+day whatever kind is asked; the table and its meaning are unchanged); any other
+added, missing or different `resolve` entry fails. `writer.json` pins all three
+exactly. Order (design
+Q13): the viewer that passes a new case is deployed with the new fixture as
+current, old builds retained, before a writer emitting it creates shares; the
+build gate's fixture digest enforces that (a writer built with the new fixture
+stays off until a viewer that passes it is deployed).
 
 ## Writer side: GitHub, device records, commands (phase 2)
 
@@ -181,10 +391,10 @@ Sharing tab.
 
 ### Hosted reader builds and retention
 
-`npm run build:quick-share-viewer` builds and checks the production reader,
-then writes `artifacts/quick-share-viewer/quick-share-viewer-g1.zip` and its
-SHA-256 sidecar. `viewer.json` carries `generation`, `link`, `envelope`,
-`document`, `snapshot_schema` (all 1), `built_from`, `fixture_sha256`, and a
+`npm run build:quick-share-viewer` builds and checks the current generation's
+reader, then writes its zip and SHA-256 sidecar. `viewer.json` carries
+`generation`, `link`, `envelope`, `document`, `snapshot_schema`,
+`built_from`, `fixture_sha256`, and a
 `files` map of relative names to SHA-256. The map covers every file except
 `viewer.json` itself; the pinned zip digest authenticates that manifest too.
 JavaScript, CSS and fonts have content-hashed names. The reader starts no
@@ -235,9 +445,15 @@ App data (`app_data_dir`), never in a graph (ADR 0076; Rule 8 approval Martin
 its key (below, "In the graph").
 
 - `quick-share-account.json`: `{"v":1,"login","account_id","token","scopes","connected_at"}`.
-- `quick-shares.json`: `{"v":1,"shares":[{"share_id","state","account_id","login","gist_id"?,"created_at","title","pages","key"}]}`.
+- `quick-shares.json`: `{"v":1,"shares":[{"share_id","state","account_id","login","gist_id"?,"created_at","title","pages","key","viewer_generation"?}]}`.
   `share_id` and `key` are canonical base64url; `pages` is the number of shared
-  pages; `state` is `pending` or `live`.
+  pages; `state` is `pending` or `live`. A missing `viewer_generation` means 1.
+  Copy Link uses the recorded generation offline.
+
+  Unit cost: the generation adds 22 serialized bytes to a new row for both a
+  one-block page and a 60-block page. Each create still uses one private
+  record file and the same pending and completion writes. Ordinary page edits
+  write zero record bytes, touch zero record files and transport zero bytes.
 - Both are written by `atomic_write_private`: a temporary created owner-only
   (mode 0600 at creation on Linux, Android, macOS, iOS; on Windows the per-user
   app-data ACL), fsync, rename, directory sync. Every read-modify-write of the
@@ -276,7 +492,12 @@ create costs ≈ 2 × file size), 1 file; one gist create of the envelope (≈ 1
 `P`) plus the fixed README. Connect: one 149 B file. Transport per graph edit:
 none (shares are made on request).
 
-### Re-share in place
+### Re-share
+
+Re-sharing a generation-1 share creates a generation-2 gist and link
+(A-20261122-RS1). The generation-1 gist, link, record and graph definition
+keep their original identities. The new share uses the usual pending marker
+and create recovery. Generation-2 shares update in place.
 
 The page marked `tine.exports:: true` offers **Update all** beside its title,
 including after renaming and in other panes. It finds definitions with the
@@ -293,8 +514,8 @@ fingerprint-checked publisher on confirmation (see `export-definitions.md`).
 All preparations finish before confirmation is available. One combined preview
 shows every title, and for quick shares membership counts and collapsible changed page names. Confirm
 consumes each successful preview once through `quickShareCreate`, sequentially,
-with the same native locking, revision re-read, PATCH and unknown-outcome rules
-as single Re-share. A failure does not stop later shares, and every outcome is
+with the same native create or update rules as single Re-share. A failure does
+not stop later shares, and every outcome is
 shown; there is no automatic retry. Closing or switching graphs discards unused
 previews and prevents further uploads; an upload already started may finish.
 No unchanged-content optimization is used: unchanged membership can still carry
@@ -318,7 +539,8 @@ the key is absent.
 the ordinary prepare path. With `shareId`, native code reads the owned Tine
 gist's current history revision and its revision-pinned raw envelope, decrypts
 with the local K, checks the authenticated share id, and reads the snapshot's
-real pages (nonempty path; the synthetic home is excluded). Comparing page
+real pages (the core reads the source files in generation 2; the synthetic
+home is excluded). Comparing page
 identity keys against the new selection gives **+N new / −M gone**, including
 names in a collapsible list. The previous membership cannot come from the
 record's page count. This uses no record or in-graph format change.
@@ -355,11 +577,13 @@ without a new record state. GitHub keeps earlier revisions, so Re-share does
 not remove previously shared text; only Delete removes the hosted gist.
 Readers may see raw-content cache delay (about five minutes).
 
-Cost per Re-share: preview one authenticated gist GET plus one bounded raw
+Cost per in-place Re-share: preview one authenticated gist GET plus one bounded raw
 read/decrypt; confirm one gist GET and one complete-envelope PATCH, followed
 by at most one private atomic record rewrite (only if metadata changed).
 Zero graph saves, and no work on ordinary edits. Check uses one gist GET/raw
 read and at most one record rewrite. Membership and locks are memory-only.
+Re-share from generation 1 uses the same preview, then one gist POST and the
+ordinary new-share record and graph writes.
 
 ### In the graph (D-20261017-QS3, D-20261018-Q1, D-20261018-QS3)
 

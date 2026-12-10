@@ -8,8 +8,9 @@ import { blockRegions, editorOffsetOfRaw, editorText, editorTextJoin, mayHaveLog
 import { utf8ToUtf16Cursor } from "../render/utf16Cursor";
 import { reportUiFailure } from "../uiFailure";
 import { graphMeta } from "../graphSession";
+import { SCROLL_MEMORY_KEY } from "../scrollMemoryKey";
 
-import { property_line_json, page_regions_json, page_header_json } from "../render/wasm/lsdoc_wasm.js";
+import { property_line_json, page_regions_json, page_header_json, page_preamble_content_json, page_opening_groups_json, page_parts_with_property } from "../render/wasm/lsdoc_wasm.js";
 import type { RegionProperty } from "../render/parse";
 
 // Deferred catalog messages; property getters resolve in the consuming computation.
@@ -33,6 +34,26 @@ export function acceptedPropertyLine(line: string): { key: string; value: string
   return pair ? { key: pair[0], value: pair[1] } : null;
 }
 
+/** Markdown value position accepted by the persisted line parser. The caller
+ * excludes fenced lines. Org has no OG value-search trigger (6e7afa8eb,
+ * handler/editor.cljs:1907-1924,2211-2226), so drawer authoring stays literal.
+ * Intentional OG difference: Markdown values need no prior name selection.
+ * Parse only the current line, never the whole block on each keystroke. */
+export function propertyValuePosition(raw: string, before: string, lineStart: number, format: Format): { key: string; start: number } | null {
+  if (format !== "md") return null;
+  const delimiter = before.indexOf("::");
+  if (delimiter === -1 || before.length <= delimiter + 2) return null;
+  // The parser also accepts a tab-only empty value. Only that form depends on
+  // the rest of the line, since a nonempty value must begin with a space.
+  let property = acceptedPropertyLine(before);
+  if (property && property.value === "" && before[delimiter + 2] !== " ") {
+    const newline = raw.indexOf("\n", lineStart + before.length);
+    property = acceptedPropertyLine(raw.slice(lineStart, newline === -1 ? raw.length : newline));
+  }
+  if (!property || !before.startsWith(property.key) || !isEditablePropertyKey(property.key)) return null;
+  return { key: property.key, start: lineStart + property.key.length + 2 };
+}
+
 /** Whether the properties panel may write `key` (GH #164): letters, marks,
  *  digits, `_`, `.`, `/` or `-` — the intersection of Tine's Markdown page
  *  header, Org drawer/directive readers and lsdoc. The Rust block-property
@@ -44,17 +65,20 @@ export function isEditablePropertyKey(key: string): boolean {
   return /^[\p{L}\p{M}\p{N}_./-]+$/u.test(key);
 }
 
-/** A Markdown page header the parser accepted (Rust `block_regions::page_header`): the leading run of
- * accepted `key:: value` properties, joined only by empty lines. Named Tine policies over lsdoc's
- * answer: the run starts at the first byte, lines start at column zero, and a key does not start
- * with `#` (a `#tag::` line is prose that happens to parse). No-space `key::value`, indented lines
- * and fenced lines are not properties because lsdoc says so (I-12). Offsets here are UTF-16: `end`
- * is the end of the last header line (newline excluded), `line` is the 0-based line index. */
+/** A Markdown page header as the parser's one owner answers it (Rust `page_preamble::page_header`,
+ * from `block_regions::mapped_regions`): the property lines of the first property node, when only
+ * blank lines precede it, up to its first line that is no property; everything else is prose.
+ * Offsets here are UTF-16: `end` is the end of the last header line (newline excluded), `line` is
+ * the 0-based line index. */
 interface PageHeader {
   end: number;
   entries: { key: string; value: string; line: number }[];
+  /** Every line is a page property (Rust `PageHeader::whole`). */
+  whole: boolean;
+  /** The first non-blank line that is no page property (Rust `PageHeader::stray`). */
+  stray: number | null;
 }
-const NO_HEADER: PageHeader = { end: 0, entries: [] };
+const NO_HEADER: PageHeader = { end: 0, entries: [], whole: false, stray: null };
 let lastHeader: { raw: string; header: PageHeader } | undefined;
 
 function pageHeader(raw: string): PageHeader {
@@ -70,34 +94,34 @@ function pageHeader(raw: string): PageHeader {
     reportUiFailure("page-header-read", error);
     return NO_HEADER;
   }
-  const parsed = JSON.parse(json) as { end: number; entries: PageHeader["entries"] };
-  const header = { end: utf8ToUtf16Cursor(raw)(parsed.end), entries: parsed.entries.map(({ key, value, line }) => ({ key, value, line })) };
+  const parsed = JSON.parse(json) as PageHeader;
+  const header = { end: utf8ToUtf16Cursor(raw)(parsed.end), entries: parsed.entries.map(({ key, value, line }) => ({ key, value, line })), whole: parsed.whole, stray: parsed.stray };
   lastHeader = { raw, header };
   return header;
 }
 
-/** A complete page header: the whole text is header properties, with empty lines permitted only
- * between properties (never at either edge). */
+/** A complete page header: every line is a page property (Rust `page_header_only`; an empty
+ * line ends the header, as in Logseq). */
 export function isPageHeaderPropertiesOnly(raw: string): boolean {
-  const header = pageHeader(raw);
-  return header.entries.length > 0 && header.end === raw.length;
+  return pageHeader(raw).whole;
 }
 
 /** The first line that keeps `raw` from being a complete page header, as
  * `{ line, text }` (1-based line number, trimmed text), or null when `raw` is a
- * complete header or has no such line. The line is the first non-empty one after
- * the leading run of accepted properties (the whole first line when `raw` does
- * not start with one): the same boundary {@link isPageHeaderPropertiesOnly}
- * judges, so a message built from it names what that predicate refused. */
-export function pageHeaderBadLine(raw: string): { line: number; text: string } | null {
+ * complete header or has no such line: the parser's first non-blank line that is
+ * no page property (Rust `PageHeader::stray`, the line
+ * {@link isPageHeaderPropertiesOnly} refuses), so a message built from it names
+ * what that predicate refused. Unread (no `::`, or no parser) it is the first non-blank line.
+ * `afterBlank`: the line is itself a `key:: value` property, kept out only by the blank line
+ * before it, which ends the page properties. */
+export function pageHeaderBadLine(raw: string): { line: number; text: string; afterBlank: boolean } | null {
   const header = pageHeader(raw);
-  if (header.entries.length > 0 && header.end === raw.length) return null;
-  let offset = header.entries.length > 0 ? header.end : 0;
-  for (const line of raw.slice(offset).split("\n")) {
-    if (line.trim() !== "") return { line: raw.slice(0, offset).split("\n").length, text: line.trim() };
-    offset += line.length + 1;
-  }
-  return null;
+  if (header.whole) return null;
+  const lines = raw.split("\n");
+  const bad = header === NO_HEADER ? lines.findIndex((line) => line.trim() !== "") : header.stray;
+  if (bad === null || bad < 0) return null;
+  const afterBlank = bad > 0 && lines[bad - 1].trim() === "" && acceptedPropertyLine(lines[bad].replace(/\r$/, "")) !== null;
+  return { line: bad + 1, text: lines[bad].trim(), afterBlank };
 }
 
 /** Properties that describe the block they sit on, never a page: a first
@@ -114,7 +138,7 @@ export function pageHeaderBadLine(raw: string): { line: number; text: string } |
  *  (SheetTable / key pages write them as page properties), so a first bullet
  *  holding only those is a legitimate page header. Intentional difference from
  *  OG: OG never authors `tine.*` (Martin, D-20261018-H210). Mirror of Rust
- *  `BLOCK_SCOPED_PROPERTY_KEYS` (tine-store model.rs, which carries the OG
+ *  `BLOCK_SCOPED_PROPERTY_KEYS` (tine-core page_header.rs, which carries the OG
  *  provenance for the rest); `src/i12PageHeader.test.ts` keeps them equal. */
 export const BLOCK_SCOPED_PROPERTY_KEYS: readonly string[] = [
   "id",
@@ -138,7 +162,7 @@ export const BLOCK_SCOPED_PROPERTY_KEYS: readonly string[] = [
 ];
 
 /** The ONE predicate for "this first root's raw is a page header" (Rust twin:
- * `is_page_header_candidate`, model.rs). Display (`firstPropertiesId`, Block),
+ * `is_page_header_candidate`, tine-core page_header.rs). Display (`firstPropertiesId`, Block),
  * edit (`pagePropertyParts`, `beginPageHeaderEdit`, `setRaw` title intent) and
  * save-time promotion (`isPromotablePageHeaderRoot`) all call it, so a block
  * cannot be hidden as the header in one place and edited as ordinary text in
@@ -177,7 +201,8 @@ export function withoutLeadingBlankLines(raw: string): string {
 /** Whether the textarea caret is on a complete `key:: value` line. This is
  * deliberately line-local: an empty line after a run of page properties is the
  * double-Enter exit sentinel, not another property line. The line is lsdoc's accepted
- * property line under the page-header policies (column zero, no `#` key). */
+ * property line, under an editor-gesture policy of its own (column zero, no `#` key) that
+ * decides only what Enter does; where the page header ends is `pageHeader`'s answer. */
 export function caretOnPropertyLine(raw: string, caret: number): boolean {
   const c = Math.max(0, Math.min(caret, raw.length));
   const lineStart = raw.lastIndexOf("\n", c - 1) + 1;
@@ -188,8 +213,12 @@ export function caretOnPropertyLine(raw: string, caret: number): boolean {
 }
 
 /** Split a Markdown page preamble into real page-property lines and ordinary
- * content. Property-looking text inside a fenced code block stays content. */
-export function splitPagePreamble(raw: string | null | undefined): {
+ * content. Property-looking text inside a fenced code block stays content.
+ * `content` is the prose the page shows as its first block row: the Rust
+ * answer (`page_preamble::preamble_content_range`), which the store's Linked
+ * References, All pages counts and rename read as that block too (CM step 2
+ * batch 8, I-12). */
+export function splitPagePreamble(raw: string | null | undefined, format: Format = "md"): {
   properties: string | null;
   content: string | null;
   /** Exact suffix following the canonical header, including separator newlines.
@@ -197,13 +226,70 @@ export function splitPagePreamble(raw: string | null | undefined): {
   remainder: string | null;
 } {
   if (!raw) return { properties: null, content: null, remainder: null };
+  if (format === "org") {
+    if (!parserReady()) return { properties: raw, content: null, remainder: null };
+    const range = JSON.parse(page_preamble_content_json(raw, true)) as [number, number] | null;
+    if (!range) return { properties: raw, content: null, remainder: null };
+    const at = utf8ToUtf16Cursor(raw);
+    const [start, end] = [at(range[0]), at(range[1])];
+    // Page properties can follow the prose (REG-CM-ORG-TEXT-BETWEEN-DIRECTIVES):
+    // `properties` is then the pre-block without it, so promoting the prose
+    // keeps every header line.
+    const before = raw.slice(0, start);
+    const properties = raw.slice(end).trim()
+      ? (before.replace(/\n+$/, "") + raw.slice(end)).replace(/^\n+/, "")
+      : before;
+    return { properties: properties || null, content: raw.slice(start, end), remainder: raw.slice(start) };
+  }
   const { end, entries } = pageHeader(raw);
   const remainder = entries.length ? raw.slice(end) || null : raw;
   return {
     properties: entries.length ? raw.slice(0, end) : null,
-    content: remainder?.replace(/^\n+|\n+$/g, "") || null,
+    content: preambleContent(raw, entries.length > 0, remainder),
     remainder,
   };
+}
+
+/** A page's opening text split at its property nodes (D-20261119-PG):
+ *  `group` pieces are top-level `key:: value` groups or `#+key: value`
+ *  lines, whole source lines; the pieces between are block text. In source
+ *  order, joining to `text`. The parser's answer
+ *  (`page_preamble::opening_groups`); without a parser, one text piece.
+ *  O(text bytes). */
+export function openingSegments(text: string, format: Format): { text: string; group: boolean }[] {
+  if (!parserReady()) return [{ text, group: false }];
+  const groups = JSON.parse(page_opening_groups_json(text, format === "org")) as [number, number][];
+  const at = utf8ToUtf16Cursor(text);
+  const out: { text: string; group: boolean }[] = [];
+  let done = 0;
+  for (const [s, e] of groups) {
+    const start = at(s), end = at(e);
+    if (start > done) out.push({ text: text.slice(done, start), group: false });
+    out.push({ text: text.slice(start, end), group: true });
+    done = end;
+  }
+  if (done < text.length) out.push({ text: text.slice(done), group: false });
+  return out;
+}
+
+/** The preamble prose (see {@link splitPagePreamble}). Without a parser (not
+ * yet ready, or a trap) the header is unread, and the whole text, trimmed of
+ * edge newlines, shows as ordinary text, the answer an unparseable header
+ * has in Rust too. */
+function preambleContent(raw: string, headed: boolean, remainder: string | null): string | null {
+  const unread = () => (headed ? null : remainder?.replace(/^\n+|\n+$/g, "") || null);
+  if (!parserReady()) return unread();
+  let json: string;
+  try {
+    json = page_preamble_content_json(raw, false);
+  } catch (error) {
+    reportUiFailure("page-header-read", error);
+    return unread();
+  }
+  const range = JSON.parse(json) as [number, number] | null;
+  if (!range) return null;
+  const at = utf8ToUtf16Cursor(raw);
+  return raw.slice(at(range[0]), at(range[1]));
 }
 
 /** Which accepted primary properties an editor hides: the outline kernel's
@@ -265,17 +351,19 @@ export const hideKeys = (keys: readonly string[], norm = false): HidePolicy => O
 const policyJson = new WeakMap<HidePolicy, string>();
 // One slot per kind: a sheet-cell projection must not evict the editor's policy,
 // whose identity keys the property session's cache.
-const configured: Partial<Record<"builtin" | "sheet_cell", { signature: string; policy: HidePolicy }>> = {};
+const configured: Partial<Record<"builtin" | "sheet_cell", { hidden: readonly string[] | undefined; policy: HidePolicy }>> = {};
 /** Snapshot current graph config for projections, session caches and kernel verbs.
  * Config is read reactively, including when an editor is already mounted. */
 export function editorHidePolicy(policy: HidePolicy = BUILTIN_HIDE): HidePolicy {
   if (policy.kind !== "builtin" && policy.kind !== "sheet_cell") return policy;
-  const keys = graphMeta()?.block_hidden_properties ?? [];
-  if (!keys.length) return policy;
-  const signature = JSON.stringify([policy.kind, keys]);
+  const hidden = graphMeta()?.block_hidden_properties;
   const slot = configured[policy.kind];
-  if (slot?.signature === signature) return slot.policy;
-  const next = { signature, policy: Object.freeze({ kind: "configured", keys: [...keys], sheet_cell: policy.kind === "sheet_cell" }) as HidePolicy };
+  if (slot && slot.hidden === hidden) return slot.policy;
+  // The remembered reading position is view state, never authored text: hide it
+  // even in a graph that configures no `:block-hidden-properties`. Renderers hide
+  // every `tine.*` key already; this keeps the editor's buffer just as clean.
+  const keys = [...(hidden ?? []), SCROLL_MEMORY_KEY];
+  const next = { hidden, policy: Object.freeze({ kind: "configured", keys, sheet_cell: policy.kind === "sheet_cell" }) as HidePolicy };
   configured[policy.kind] = next;
   return next.policy;
 }
@@ -378,48 +466,6 @@ export function readPropertyValue(block: string | null, key: string): string | n
   return null;
 }
 
-/** Add / replace / remove a `key:: value` line. A null or empty value removes
- *  the key. Replace the first matching line in place and preserve every
- *  unrelated line and blank separator byte-for-byte; page-property grouping
- *  and order are user data, not disposable formatting. Duplicate matching
- *  keys retain the prior single-value behavior and collapse to the first slot.
- *  Returns null when no nonblank content remains. */
-export function upsertPropertyLine(
-  block: string | null,
-  key: string,
-  value: string | null
-): string | null {
-  const v = value == null ? null : value.trim();
-  const lines = block == null || block === "" ? [] : block.split("\n");
-  const out: string[] = [];
-  let matched = false;
-  const raw = block ?? "";
-  const decoder = new TextDecoder();
-  const bytes = new TextEncoder().encode(raw);
-  const lineIndices = new Map<number, number>();
-  let byteStart = 0;
-  const encoder = new TextEncoder();
-  lines.forEach((line, i) => { lineIndices.set(byteStart, i); byteStart += encoder.encode(line).length + 1; });
-  const regions = blockRegions(raw);
-  if (regions.quarantined) throw new Error("Structural edit refused: block parsing is quarantined");
-  const accepted = new Map(regions.properties.filter((p) => p.primary)
-    .map((p) => [lineIndices.get(p.line[0]), p]));
-  for (const [index, line] of lines.entries()) {
-    const p = accepted.get(index);
-    if (p && p.key.toLowerCase() === key.toLowerCase()) {
-      if (!matched && v) out.push(`${line.slice(0, decoder.decode(bytes.subarray(p.line[0], p.key_range[1])).length)}:: ${v}${line.endsWith("\r") ? "\r" : ""}`);
-      matched = true;
-      continue;
-    }
-    out.push(line);
-  }
-  // Actual Logseq `frontend.util.page-property/insert-property` prepends a new
-  // page property and replaces an existing one in place.  Keep that ordering
-  // contract instead of inventing a Tine-local append rule.
-  if (!matched && v) out.unshift(`${key}:: ${v}`);
-  return out.some((line) => line.trim() !== "") ? out.join("\n") : null;
-}
-
 /** One page property line: `key` (Org keys lowercased, as OG/mldoc store
  *  them), trimmed `value`, and `line`, its 0-based line index in the text. */
 export interface PagePropertyEntry {
@@ -468,40 +514,14 @@ export function pageHeaderKeys(raw: string): string[] {
  *  would otherwise detach the rest of the header. Returns the new texts, same
  *  length as `parts`. Cost O(total text). */
 export function pagePartsWithProperty(parts: string[], format: PropFormat, key: string, value: string | null): string[] {
-  const v = value?.trim() || null;
-  const lower = key.toLowerCase();
-  const hits = parts.flatMap((text, part) =>
-    pagePropertyEntries(text, format).filter((e) => e.key.toLowerCase() === lower).map((e) => ({ part, line: e.line, key: e.key })));
-  const lines = parts.map((text) => (text === "" ? [] : text.split("\n")));
-  const dropped = parts.map(() => new Set<number>());
-  hits.forEach(({ part, line, key: spelling }, i) => {
-    if (i > 0 || !v) {
-      dropped[part].add(line);
-      return;
-    }
-    const old = lines[part][line];
-    const indent = old.slice(0, old.length - old.trimStart().length);
-    lines[part][line] = format === "org"
-      ? `${indent}${old.trimStart().startsWith("#+") ? `#+${lower}: ` : `:${lower}: `}${v}`
-      : `${spelling}:: ${v}`;
-  });
-  if (!hits.length && v) lines[0].unshift(format === "org" ? `#+${lower}: ${v}` : `${key}:: ${v}`);
-  return lines.map((all, part) => {
-    if (!dropped[part].size) return all.join("\n");
-    const entryLines = new Set(pagePropertyEntries(parts[part], format).map((e) => e.line));
-    let kept = all.map((line, i) => ({ line, i })).filter(({ i }) => !dropped[part].has(i));
-    if (format === "org") {
-      // A drawer is "emptied" only when one of OUR removals lay inside it.
-      const emptied = (open?: { line: string; i: number }, end?: { line: string; i: number }) =>
-        !!open && !!end && /^:PROPERTIES:$/i.test(open.line.trim()) && /^:END:$/i.test(end.line.trim())
-        && [...dropped[part]].some((d) => open.i < d && d < end.i);
-      kept = kept.filter((_, k) => !emptied(kept[k], kept[k + 1]) && !emptied(kept[k - 1], kept[k]));
-    } else if (dropped[part].has(0)) {
-      const first = kept.findIndex(({ line }) => line.trim() !== "");
-      if (first > 0 && entryLines.has(kept[first].i)) kept = kept.slice(first);
-    }
-    return kept.map(({ line }) => line).join("\n");
-  });
+  try {
+    return JSON.parse(page_parts_with_property(JSON.stringify(parts), format === "org", key, value ?? undefined));
+  } catch (error) {
+    // The shared Rust edit refuses an invalid key/value or an unparseable header (and a parser
+    // trap lands here too): leave every part unchanged, so the caller writes nothing, and say so (I-9).
+    reportUiFailure("page-property-edit", error);
+    return parts;
+  }
 }
 
 /** The page-level properties we surface in the page-properties panel, with a

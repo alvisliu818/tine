@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 use tine_core::model::GraphMeta;
-use tine_store::{OpenError, OpenOptions, Store};
+use tine_store::{GraphRev, OpenError, OpenOptions, Store};
 
 pub(crate) fn open_error_text(error: OpenError, layout_prefix: bool) -> String {
     let text = error.to_string();
@@ -284,9 +284,7 @@ pub(crate) fn inspect_graph_access(
         wsl_rootfs: cfg!(target_os = "windows")
             && tine_core::graph_paths::is_windows_wsl_rootfs(&root.to_string_lossy()),
         graph_root: root.display().to_string(),
-        display_graph_root: tine_core::graph_paths::normalize_graph_path(
-            &root.display().to_string(),
-        ),
+        display_graph_root: tine_core::graph_paths::display_graph_path(&root.display().to_string()),
         display_external_assets_path: inspection
             .external_assets
             .as_ref()
@@ -450,6 +448,7 @@ fn route_bound_root(
             binding_generation: slot.binding_generation,
             config_problem: config_problem(&slot.store),
             draft_status: crate::page_commands::draft_status(&slot),
+            published_rev: slot.rescan.emitted(),
         }));
     }
     // `FocusedExisting` is an explicit activation request. Update capture
@@ -476,6 +475,7 @@ fn start_host(
     window_label: &str,
     store: &Arc<Store>,
     root_key: &Path,
+    drafts: tine_store::DraftOwnership,
 ) -> Result<tine_store::PageHost, String> {
     // Settings and the launch checkpoint already live under app data; with
     // none there is no place for crash drafts (E-P2b-1).
@@ -487,6 +487,7 @@ fn start_host(
         store,
         &app_data,
         root_key,
+        drafts,
         crate::page_commands::page_mail_sink(app.clone(), window_label.to_string()),
     )
 }
@@ -496,11 +497,14 @@ fn start_host(
 /// kinds sink (OG-RULES Rule 8). Every production host starts here: the
 /// graph-window binding (`start_host`) and the command-line owner
 /// (`owner::serve`). The owner lock (CLI PROTOCOL §3) admits one of them per
-/// graph across processes, so a graph's drafts have one driver.
+/// graph across processes, so a graph's drafts have one driver; a host
+/// whose claim holds no lock starts with drafts unowned
+/// (`owner::lease::draft_ownership`).
 pub(crate) fn launch_host(
     store: &Arc<Store>,
     app_data: &Path,
     root_key: &Path,
+    drafts: tine_store::DraftOwnership,
     mail: impl FnMut(tine_store::PageMail) + Send + 'static,
 ) -> Result<tine_store::PageHost, String> {
     let graph_id = crate::settings::host_graph_id(root_key);
@@ -508,6 +512,7 @@ pub(crate) fn launch_host(
         store,
         app_data,
         &graph_id,
+        drafts,
         crate::page_commands::log_edit_kinds,
         mail,
     )
@@ -705,7 +710,8 @@ fn load_graph_with_relocation(
             *slot.owner_failure.get_mut().unwrap() = failure;
             // On failure the dropped slot closes the Store, and the dropped
             // claim releases the lock.
-            let host = start_host(app, window_label, &slot.store, &slot.root_key)?;
+            let drafts = crate::owner::lease::draft_ownership(claimed.as_ref());
+            let host = start_host(app, window_label, &slot.store, &slot.root_key, drafts)?;
             *slot.host.get_mut().unwrap() = PageHostSlot::Running(host);
             (slot, meta, claimed.map(Owner::Claimed))
         }
@@ -769,12 +775,15 @@ fn load_graph_with_relocation(
     let binding_generation = slot.binding_generation;
     let config_problem = config_problem(&slot.store);
     let draft_status = crate::page_commands::draft_status(&slot);
+    // After `start_slot_events`: at least the subscription's start revision.
+    let published_rev = slot.rescan.emitted();
     warm_cache_async(app.clone(), window_label.to_string(), slot, warm_generation);
     Ok(LoadGraphResult::Loaded {
         meta,
         binding_generation,
         config_problem,
         draft_status,
+        published_rev,
     })
 }
 
@@ -845,6 +854,7 @@ pub(crate) fn open_graph_window_blocking(
         #[cfg(target_os = "linux")]
         let builder = crate::youtube_identity::configure(builder, app);
         let builder = crate::workspace_windows::attach(builder, app, &label);
+        let build_started = std::time::Instant::now();
         let built = builder.build();
         match built {
             Ok(window) => {
@@ -856,6 +866,13 @@ pub(crate) fn open_graph_window_blocking(
                 let _ = window.set_focus();
             }
             Err(error) => {
+                let error = error.to_string();
+                crate::flight::record_window_create_failed(
+                    "graph",
+                    &error,
+                    app.webview_windows().len(),
+                    u64::try_from(build_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                );
                 let _ = crate::state::release_window_graph(&state.graphs, &label);
                 crate::spotlight::released(app, &label, None);
                 return Err(format!("couldn't create graph window: {error}"));
@@ -865,16 +882,10 @@ pub(crate) fn open_graph_window_blocking(
     Ok(result)
 }
 
-#[derive(serde::Serialize)]
-pub(crate) struct ConfigProblem {
-    kind: &'static str,
-    message: String,
-}
-fn config_problem(store: &Store) -> Option<ConfigProblem> {
-    store.config().problem.map(|error| ConfigProblem {
-        kind: "config-read",
-        message: error.to_string(),
-    })
+pub(crate) use tine_graph_features::config_problem::ConfigProblem;
+/// Serialize the store's current config read problem; O(1), no disk access.
+pub(crate) fn config_problem(store: &Store) -> Option<ConfigProblem> {
+    tine_graph_features::config_problem::config_problem(&store.config())
 }
 
 #[derive(serde::Serialize)]
@@ -886,12 +897,20 @@ pub(crate) enum LoadGraphResult {
         config_problem: Option<ConfigProblem>,
         /// Crash-recovery availability (§4, B-Q1); None with no page host.
         draft_status: Option<tine_store::DraftStatus>,
+        /// The last publication whose window events were already emitted
+        /// when this answer was made (`RescanCursor::emitted`); every later
+        /// publication's change summary follows on the event channel. The
+        /// window's change-summary baseline (`changeSummary.ts`), so its
+        /// first summary is read as the delta it is. None: no dispatch yet.
+        published_rev: Option<GraphRev>,
     },
     AlreadyCurrent {
         meta: GraphMeta,
         binding_generation: u64,
         config_problem: Option<ConfigProblem>,
         draft_status: Option<tine_store::DraftStatus>,
+        /// As for `Loaded`.
+        published_rev: Option<GraphRev>,
     },
     FocusedExisting {
         window_label: String,
@@ -923,7 +942,7 @@ pub(crate) async fn create_graph(dir: String, name: String) -> Result<CreatedGra
     // Writes and fsyncs every demo page (R3): off the main thread.
     crate::state::off_ui(move || {
         create_graph_blocking(dir, name).map(|root| CreatedGraph {
-            display_root: tine_core::graph_paths::normalize_graph_path(&root),
+            display_root: tine_core::graph_paths::display_graph_path(&root),
             root,
         })
     })
@@ -1022,15 +1041,8 @@ pub(crate) fn warm_cache_async(
         {
             return; // the graph was switched while we slept — a newer warm owns it
         }
-        // Serialize these post-open readiness waits process-wide. Store::open
-        // may already have started a parse worker for each open slot. The lock
-        // guards no data, so a warm that panicked while holding it must not
-        // poison every later graph's warm.
-        static WARM_WORK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-        let _worker = WARM_WORK
-            .get_or_init(|| std::sync::Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Each graph's wait is its own: Store::open owns the parse, so one slow
+        // graph must not delay another's warm completion (audit L7s4-04).
         let cancelled = || {
             slot.background_cancelled.load(Ordering::Acquire)
                 || slot.warm_generation.load(Ordering::Acquire) != warm_generation
@@ -1400,6 +1412,27 @@ mod tests {
     /// app-data dir on all five shipped targets. The `dirs` crate the first
     /// revision used has no Android arm (it resolves `$HOME/.local/share`,
     /// outside the app sandbox), so Android and iOS kept no checkpoint.
+    /// GH #713 (ADR 0058, `window.create_failed`): a graph window gets a WebView2
+    /// environment of its own, a workspace popup shares its opener's. The
+    /// diagnostics `window` token reports that difference, so pin it.
+    #[test]
+    fn graph_windows_build_their_own_webview_environment_and_popups_share_one() {
+        let source = include_str!("graph.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let start = production
+            .find("pub(crate) fn open_graph_window_blocking")
+            .unwrap();
+        let body = &production[start..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("record_window_create_failed(\n                    \"graph\""));
+        for shared in ["window_features", "with_environment", ".environment("] {
+            assert!(!body.contains(shared), "graph window names {shared}");
+        }
+        let popups = include_str!("workspace_windows.rs");
+        assert!(popups.contains(".window_features(features)"));
+        assert!(popups.contains("record_window_create_failed(\n                    \"workspace\""));
+    }
+
     #[test]
     fn launch_checkpoints_live_in_tauri_app_data_on_every_platform() {
         let app_data = Path::new("/app-data");

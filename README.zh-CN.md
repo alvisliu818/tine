@@ -74,7 +74,7 @@ Tine 是一款大纲笔记软件，外观和操作体验与 [Logseq](https://log
 - **⚡ 原生速度。** 以纯 Rust 核心、SolidJS 细粒度响应式和小巧的 Tauri/WebKitGTK 运行时取代 Electron——输入处理始终在前端块树中完成，读取则直接命中内存索引。
 - **🗂️ 内置标签页。** 中键点击任何内容即可在后台标签页打开；可固定、拖动排序，按 `Mod+W` 关闭。（Logseq 核心没有此功能。）
 - **🪟 分屏视图。** 每个窗格都有独立的标签页和历史记录，支持用键盘在窗格与分隔线之间导航、按 `Ctrl+click` 在侧边打开内容，以及将标签页拖到窗格或分隔线上。
-- **⏯️ 浏览器式后退/前进** —— `Alt+Left` / `Alt+Right`，每个标签页各有历史记录，编辑中也可使用。
+- **⏯️ 浏览器式后退/前进** —— `Alt+Left` / `Alt+Right`（macOS 上为 `Cmd+[` / `Cmd+]`），每个标签页各有历史记录，编辑中也可使用。
 - **🎯 专注模式 + 弱化非编辑块**（`t f` / `t b`）——视觉弱化编辑以外的所有内容。
 - **⚡ 全局快速笔记** —— 将 `tine --capture` 绑定到桌面快捷键后，即可从*任意*应用唤出一个置顶小窗口。窗口内提供完整编辑器，可将一个块写入今日日记。
 - **🔁 将未完成的任务顺延**到今天（可回溯过去 7 / 30 / 365 天，也可自定义为 N 天）。
@@ -149,7 +149,7 @@ samples/             测试和截图使用的演示图谱
 
 ```bash
 source scripts/env.sh        # 工具链环境（CARGO_HOME/RUSTUP_HOME、库路径）
-npm install                  # 首次运行时执行
+pnpm install                  # 首次运行时执行
 
 # 构建发布版二进制文件（不要直接使用 `cargo build`，那会生成开发模式的
 # 二进制文件，无法连接到随附的前端）：
@@ -161,7 +161,7 @@ TINE_GRAPH=/path/to/your/graph ./target/release/tine
 
 ### 发布检查清单
 
-在创建发布标签前，请对发布版二进制文件运行 `npm run e2e:caret`，防止 ADR 0013 所规定的重复实例光标/焦点行为出现回归。
+在创建发布标签前，请对发布版二进制文件运行 `pnpm run e2e:caret`，防止 ADR 0013 所规定的重复实例光标/焦点行为出现回归。
 
 - 将 `TINE_GRAPH` 指向你与 Logseq 共用的同一个 `journals/` + `pages/` + `logseq/config.edn` 目录树。对于同一图谱，**一次只运行一个应用**。
 - **GPU 合成（平滑滚动）默认开启。** 在极少数 GPU/合成器组合上，WebKitGTK 的 DMABUF 渲染器可能会中止（窗口无法显示，或控制台出现 `EGL_BAD_PARAMETER`）；请设置 `TINE_GPU=0` 回退到软件渲染——速度会较慢，但始终可以启动。如果 Tine 检测到绘制发生在 CPU 上，会显示横幅提示。
@@ -183,8 +183,8 @@ Tine 会在启动时打印日志路径；默认是 `/tmp/tine-debug.log`（可�
 ### 开发
 
 ```bash
-npm run dev                  # 仅运行前端；在浏览器中连接内存模拟后端
-npm run app                  # 完整的 Tauri 开发窗口（tauri dev 的别名）
+pnpm run dev                  # 仅运行前端；在浏览器中连接内存模拟后端
+pnpm run app                  # 完整的 Tauri 开发窗口（tauri dev 的别名）
 node scripts/screenshot.mjs  # 使用模拟后端重新生成截图
 ```
 

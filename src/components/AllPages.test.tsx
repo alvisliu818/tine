@@ -2,13 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
 import { bumpDataRev, bumpGraphEpoch } from "../graphSession";
-import { resetPageIndex } from "../pageIndex";
+import { patchPageIndex, resetPageIndex } from "../pageIndex";
 import { resetTabsToJournals, route } from "../router";
 import type { PaneRouter } from "../router";
 import { resetLeftSidebarSections, setLeftSidebarOpen } from "../ui";
 import type { PageInventoryEntry } from "../types";
+import { noteQueryInput, QUERY_QUIET_MS } from "../querySubscription";
 import { AllPages, ALL_PAGES_ROW_HEIGHT } from "./AllPages";
 import { Sidebar } from "./Sidebar";
+import { applyGraphAnswers } from "../graphAnswers";
 
 // GH #335: the full All Pages view. The user outcomes: every page is reachable
 // in a sortable, filterable list on a graph of thousands of pages, opening the
@@ -59,12 +61,12 @@ function spyOnEverythingElse() {
   return () => spies.flatMap(({ name, spy }) => spy.mock.calls.map(() => name));
 }
 
-async function mountAllPages(entries = inventory(), modified: [string, number][] | "fail" = [], backlinks: [string, number][] = []) {
+async function mountAllPages(entries = inventory(), modified: [string, number][] | "fail" = [], backlinks: [string, number][] = [], references: [string, number][] = []) {
   const read = vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries });
   const readModified = vi.spyOn(backend(), "pageModified");
   if (modified === "fail") readModified.mockRejectedValue(new Error("no times"));
   else readModified.mockResolvedValue({ rev: "1", modified });
-  const readCounts = vi.spyOn(backend(), "pageBacklinkCounts").mockResolvedValue(backlinks);
+  const readCounts = vi.spyOn(backend(), "pageBacklinkCounts").mockResolvedValue([backlinks, references, "1"]);
   const otherCalls = spyOnEverythingElse();
   const icons = vi.spyOn(backend(), "pageIcons").mockImplementation(async (names: string[]) =>
     Object.fromEntries(names.filter((name) => name === "Page 00001").map((name) => [name, "🚩"])));
@@ -87,29 +89,177 @@ afterEach(() => {
 });
 
 describe("the All Pages view", () => {
-  it("coalesces rapid revisions to one in-flight read and one trailing refresh, and stops on unmount", async () => {
+  it("orders metric publications per target, retaining deletion revisions", async () => {
+    const { host, readCounts, readModified, dispose } = await mountAllPages(
+      [existing("Alpha"), existing("Beta")], [], [["pages/Alpha.md", 1], ["pages/Beta.md", 1]]);
+    try {
+      await settle();
+      const publish = (rev: string, rows: [string, number | null][]) => applyGraphAnswers({
+        rev, inventoryChanged: false, blockRefCounts: {}, pageModified: rows, pageBacklinkCounts: rows,
+      });
+      publish("5", [["pages/Beta.md", 5]]);
+      publish("4", [["pages/Alpha.md", 4], ["pages/Beta.md", 4]]);
+      expect(rowNames(host)).toEqual(["Beta", "Alpha"]);
+      expect([...host.querySelectorAll(".all-pages-backlinks")].map(el => el.textContent)).toEqual(["5", "4"]);
+      publish("7", [["pages/Beta.md", null]]);
+      publish("6", [["pages/Alpha.md", 6], ["pages/Beta.md", 6]]);
+      expect(rowNames(host)).toEqual(["Alpha", "Beta"]);
+      expect([...host.querySelectorAll(".all-pages-backlinks")].map(el => el.textContent)).toEqual(["6", "—"]);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      expect(readModified).toHaveBeenCalledTimes(1);
+      // An unrelated newer row also cannot hide an older full invalidation.
+      readCounts.mockResolvedValue([[["pages/Alpha.md", 6], ["pages/Beta.md", 8]], [], "8"]);
+      applyGraphAnswers({ rev: "5", inventoryChanged: false, blockRefCounts: {}, pageBacklinkCounts: null });
+      await vi.waitFor(() => expect([...host.querySelectorAll(".all-pages-backlinks")].map(el => el.textContent)).toEqual(["6", "8"]));
+      expect(readCounts).toHaveBeenCalledTimes(2);
+      expect(readModified).toHaveBeenCalledTimes(1);
+    } finally { dispose(); }
+  });
+  it("keeps per-target revisions bounded by live rows: churn through many deleted pages reseeds", async () => {
+    const { host, readCounts, readModified, dispose } = await mountAllPages(
+      [existing("Alpha"), existing("Beta")], [], [["pages/Alpha.md", 1], ["pages/Beta.md", 1]]);
+    try {
+      await settle();
+      expect(readModified).toHaveBeenCalledTimes(1);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      const publish = (rev: number, rows: [string, number | null][]) => applyGraphAnswers({
+        rev: String(rev), inventoryChanged: false, blockRefCounts: {}, pageModified: rows, pageBacklinkCounts: rows,
+      });
+      // 200 distinct pages created and deleted: each leaves a deletion revision until the bound reseeds.
+      let rev = 10;
+      for (let i = 0; i < 200; i++) {
+        publish(rev++, [[`pages/Temp${i}.md`, 3]]);
+        publish(rev++, [[`pages/Temp${i}.md`, null]]);
+      }
+      await settle();
+      expect(readModified.mock.calls.length).toBeGreaterThan(1);
+      expect(readCounts.mock.calls.length).toBeGreaterThan(1);
+      // At most one reseed per 2 x live + 64 retained revisions (2 live rows here: <= 200 / 64 + 1).
+      expect(readModified.mock.calls.length).toBeLessThanOrEqual(5);
+      expect(rowNames(host).sort()).toEqual(["Alpha", "Beta"]);
+    } finally { dispose(); }
+  });
+  it("repairs the cold seed/publication race when its notification arrives after the seed", async () => {
+    const { host, readCounts, readModified, dispose } = await mountAllPages([existing("Alpha")], [], [["pages/Alpha.md", 1]]);
+    try {
+      await vi.waitFor(() => expect(host.querySelector(".all-pages-backlinks")!.textContent).toBe("1"));
+      readCounts.mockResolvedValue([[["pages/Alpha.md", 4]], [], "2"]);
+      applyGraphAnswers({ rev: "2", inventoryChanged: false, blockRefCounts: {}, pageModified: [], pageBacklinkCounts: null });
+      await vi.waitFor(() => expect(host.querySelector(".all-pages-backlinks")!.textContent).toBe("4"));
+      expect(readCounts).toHaveBeenCalledTimes(2);
+      expect(readModified).toHaveBeenCalledTimes(1);
+    } finally { dispose(); }
+  });
+  it("rejects previous-graph late metrics and replays rows newer than a seed", async () => {
+    let finishTimes!: (value: import("../types").PageModified) => void;
+    let finishCounts!: (value: import("../types").PageBacklinkCounts) => void;
+    const inventoryRead = vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: [existing("Old")] });
+    vi.spyOn(backend(), "pageIcons").mockResolvedValue({});
+    const times = vi.spyOn(backend(), "pageModified").mockImplementationOnce(() => new Promise(resolve => { finishTimes = resolve; }));
+    const counts = vi.spyOn(backend(), "pageBacklinkCounts").mockImplementationOnce(() => new Promise(resolve => { finishCounts = resolve; }));
+    bumpGraphEpoch();
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <AllPages router={stubRouter()} />, host);
+    try {
+      await vi.waitFor(() => expect(counts).toHaveBeenCalledTimes(1));
+      inventoryRead.mockResolvedValue({ rev: "1", entries: [existing("New"), existing("Other")] });
+      times.mockResolvedValue({ rev: "1", modified: [["pages/New.md", 1]] });
+      let finishNew!: (value: import("../types").PageBacklinkCounts) => void;
+      counts.mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+      bumpGraphEpoch();
+      await vi.waitFor(() => expect(counts).toHaveBeenCalledTimes(2));
+      applyGraphAnswers({ rev: "2", inventoryChanged: false, blockRefCounts: {},
+        pageModified: [["pages/Other.md", 2]], pageBacklinkCounts: [["pages/New.md", 8]] });
+      finishNew([[["pages/New.md", 1], ["pages/Other.md", 3]], [], "1"]);
+      column(host, "Backlinks").click();
+      await vi.waitFor(() => expect(rowNames(host)).toEqual(["New", "Other"]));
+      expect([...host.querySelectorAll(".all-pages-backlinks")].map(el => el.textContent)).toEqual(["8", "3"]);
+      finishTimes({ rev: "99", modified: [["pages/Other.md", 99]] });
+      finishCounts([[["pages/Other.md", 99]], [], "99"]);
+      await settle();
+      expect(rowNames(host)).toEqual(["New", "Other"]);
+      expect([...host.querySelectorAll(".all-pages-backlinks")].map(el => el.textContent)).toEqual(["8", "3"]);
+      expect(counts).toHaveBeenCalledTimes(2);
+      expect(times).toHaveBeenCalledTimes(2);
+    } finally { dispose(); }
+  });
+  it("shares metrics between panes and patches publications without full reads", async () => {
+    const { host, readModified, readCounts, dispose } = await mountAllPages([existing("Alpha"), existing("Beta")], [], [["pages/Alpha.md", 2], ["pages/Beta.md", 7]]);
+    const other = document.createElement("div"); document.body.append(other);
+    const disposeOther = render(() => <AllPages router={stubRouter()} />, other);
+    try {
+      await settle();
+      expect(readModified).toHaveBeenCalledTimes(1);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      column(host, "Backlinks").click(); column(other, "Backlinks").click();
+      applyGraphAnswers({ rev: "2", inventoryChanged: false, blockRefCounts: {},
+        pageModified: [["pages/Alpha.md", 1781553600]], pageBacklinkCounts: [] } as Parameters<typeof applyGraphAnswers>[0]);
+      bumpDataRev();
+      await settle();
+      expect(readModified).toHaveBeenCalledTimes(1);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      expect(host.querySelector(".all-pages-updated")!.textContent).toBe("—"); // Beta still sorts first.
+      applyGraphAnswers({ rev: "3", inventoryChanged: false, blockRefCounts: {},
+        pageModified: [["pages/Alpha.md", 1781553601]], pageBacklinkCounts: [["pages/Alpha.md", 9]] } as Parameters<typeof applyGraphAnswers>[0]);
+      await vi.waitFor(() => expect(rowNames(host)).toEqual(["Alpha", "Beta"]));
+      expect(rowNames(other)).toEqual(["Alpha", "Beta"]);
+      expect(readModified).toHaveBeenCalledTimes(1);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+    } finally { disposeOther(); dispose(); }
+  });
+  it("lists and opens the virtual journal beside a same-title ordinary file", async () => {
+    const name = "2026_10_23";
+    const { host, router, dispose } = await mountAllPages([
+      existing(name),
+      { key: name, name, is_journal: true, day: 20261023,
+        target: { kind: "absent", id: "journals/2026_10_23.md" },
+        link: { name: "2026-10-23", kind: "journal" } },
+    ]);
+    try {
+      expect(rowNames(host)).toEqual([name]);
+      host.querySelector<HTMLInputElement>(".all-pages-journals input")!.click();
+      await vi.waitFor(() => expect(rowNames(host)).toEqual([name, name]));
+      const buttons = [...host.querySelectorAll<HTMLButtonElement>(".all-pages-open")];
+      buttons.find(button => button.title === "")!.click();
+      expect(router.openPageTarget).toHaveBeenLastCalledWith({ name: "2026-10-23", pageKind: "journal", path: undefined });
+      buttons.find(button => button.title !== "")!.click();
+      expect(router.openPageTarget).toHaveBeenLastCalledWith({ name, pageKind: "page", path: `pages/${name}.md` });
+    } finally { dispose(); }
+  });
+
+  // Publications patch the shared answer even while typing. Neither the
+  // typing pause nor a disposed pane schedules another graph-wide read.
+  it("keeps one metric seed through typing, quiet, and unmount", async () => {
     const { readCounts, readModified, dispose } = await mountAllPages([existing("Alpha")]);
     await settle();
+    expect(readCounts).toHaveBeenCalledTimes(1);
     vi.useFakeTimers();
     try {
-      let finish!: (counts: [string, number][]) => void;
-      readCounts.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-      bumpDataRev(); bumpDataRev(); bumpDataRev();
+      // Typing with saves publishing: no count read until the pause.
+      for (let i = 0; i < 5; i++) {
+        noteQueryInput(); bumpDataRev();
+        await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS / 3);
+      }
       expect(readCounts).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(readCounts).toHaveBeenCalledTimes(2);
-      bumpDataRev(); bumpDataRev();
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(readCounts).toHaveBeenCalledTimes(2);
-      finish([]);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(readCounts).toHaveBeenCalledTimes(3);
-      expect(readModified.mock.calls.length).toBeGreaterThan(3);
+      expect(readModified).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+      expect(readCounts).toHaveBeenCalledTimes(1);
       bumpDataRev();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      bumpDataRev(); bumpDataRev();
+      await vi.advanceTimersByTimeAsync(2 * QUERY_QUIET_MS);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+      noteQueryInput(); bumpDataRev();
       dispose();
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(readCounts).toHaveBeenCalledTimes(3);
-    } finally { vi.useRealTimers(); }
+      await vi.advanceTimersByTimeAsync(2 * QUERY_QUIET_MS);
+      expect(readCounts).toHaveBeenCalledTimes(1);
+    } finally {
+      // The typing clock is app-wide and the fake clock ran ahead of the real
+      // one: leave the last input far in the past for the tests after this.
+      vi.setSystemTime(0); noteQueryInput();
+      vi.useRealTimers();
+    }
   });
   it("keeps graph-wide backlink reads separate from cheap updated times", () => {
     expect(typeof (backend() as unknown as Record<string, unknown>).pageBacklinkCounts).toBe("function");
@@ -119,11 +269,12 @@ describe("the All Pages view", () => {
     try {
       column(host, "Backlinks").click();
       await vi.waitFor(() => expect(rowNames(host)).toEqual(["Beta", "Alpha"]));
-      readModified.mockResolvedValue({ rev: "2", modified: [] });
-      readCounts.mockResolvedValue([["pages/Alpha.md", 9], ["pages/Beta.md", 7]]);
+      applyGraphAnswers({ rev: "2", inventoryChanged: false, blockRefCounts: {},
+        pageModified: [], pageBacklinkCounts: [["pages/Alpha.md", 9]] });
       bumpDataRev();
       await vi.waitFor(() => expect(rowNames(host)).toEqual(["Alpha", "Beta"]), { timeout: 2000 });
-      expect(readModified).toHaveBeenCalledTimes(2);
+      expect(readModified).toHaveBeenCalledTimes(1);
+      expect(readCounts).toHaveBeenCalledTimes(1);
     } finally { dispose(); }
   });
   it("shows backend backlink counts and sorts them in either direction", async () => {
@@ -278,6 +429,31 @@ describe("the All Pages view", () => {
     dispose();
   });
 
+  // GH #886 (fan-out lane review): an alias-only name patch leaves the listed
+  // pages equal, so All Pages keeps its rows and the keyboard focus on them.
+  it("keeps the focused row and its focus when a patch only adds an alias", async () => {
+    const { host, dispose } = await mountAllPages([existing("Alpha"), existing("beta")]);
+    const row = [...host.querySelectorAll<HTMLElement>(".all-pages-open")].find((el) => logical(el) === "Alpha")!;
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    expect(patchPageIndex(2n, { keys: ["shortcut"], entries: [{ key: "shortcut", name: "Shortcut", is_journal: false, day: null, target: { kind: "alias", owners: ["pages/Alpha.md"] } }] })).toEqual({ aliases: true });
+    await settle();
+    expect(rowNames(host)).toEqual(["Alpha", "beta"]);
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
+    dispose();
+  });
+
+  // CM step 2 batch 5 (OG handler/page.cljs `get-all-pages`): a page named
+  // like an OG built-in page is not listed even when it has a file.
+  it("leaves out a page named like a Logseq built-in page, even one with a file", async () => {
+    const { host, dispose } = await mountAllPages([existing("Alpha"), existing("TODO"), existing("card"), existing("Todo list")]);
+    await settle();
+    // OG upper-cases before its lookup, so its mixed-case member `card` never matches.
+    expect(rowNames(host).sort()).toEqual(["Alpha", "Todo list", "card"]);
+    dispose();
+  });
+
   it("opens a row's own file with the ordinary link gestures", async () => {
     const { host, router, dispose } = await mountAllPages([existing("Alpha"), existing("beta")]);
     const first = host.querySelector<HTMLElement>(".all-pages-open")!;
@@ -291,6 +467,8 @@ describe("the All Pages view", () => {
 
 describe("the sidebar entry", () => {
   it("opens the full view directly from the All pages entry", async () => {
+    const times = vi.spyOn(backend(), "pageModified").mockResolvedValue({ rev: "1", modified: [] });
+    const counts = vi.spyOn(backend(), "pageBacklinkCounts").mockResolvedValue([[], [], "1"]);
     vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: [existing("Alpha")] });
     bumpGraphEpoch();
     const host = document.createElement("div");
@@ -301,6 +479,8 @@ describe("the sidebar entry", () => {
       expect(el).not.toBeNull();
       return el!;
     });
+    expect(times).not.toHaveBeenCalled();
+    expect(counts).not.toHaveBeenCalled();
     entry.click();
     expect(route()).toEqual({ kind: "all-pages" });
     dispose();

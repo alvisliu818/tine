@@ -9,10 +9,8 @@ import { maybeEditorIn } from "./tests/editorDriver";
 // KEYSTROKE_ONLY="substr|substr"); KEYSTROKE_SWEEP_OUT=<file> writes the JSON
 // report; KEYSTROKE_SIZES=a,b overrides the page sizes.
 //
-// Verdicts are a ratchet: GROWS names the surfaces known (2026-10-17 sweep) to do
-// work proportional to page/result size per keystroke. A surface that stops
-// growing fails its "grows" assertion on purpose: fix landed, move it out of GROWS.
-// A surface outside GROWS that starts growing is a new GH #248-shaped regression.
+// A surface whose per-keystroke work on other nodes grows with page/result size is a
+// GH #248-shaped regression.
 import "./keystrokeProbe.test.support";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
@@ -178,6 +176,18 @@ async function mountJournals(n: number): Promise<{ host: HTMLElement; dispose: (
 }
 
 const surfaces: Surface[] = [
+  ...(["root", "nested root", "descendant"] as const).map(edit => ({
+    name: `large routed zoom, edit ${edit}`,
+    sizes: [12, 48],
+    mount: async (n: number) => {
+      const leaves = Array.from({ length: n - 1 }, (_, i) => blk(`zoom-${i}`, `Nested row ${i}`));
+      const root = blk("zoom-root", "Zoom target", leaves);
+      const m = await mountPage("Window", pageDto("Window", [edit === "nested root" ? blk("outside", "Outside zoom", [root]) : root]));
+      mainPaneRouter.focusBlock("zoom-root");
+      await vi.waitFor(() => expect(m.host.querySelector(".zoomed-page")).not.toBeNull());
+      return { ...m, editId: edit === "descendant" ? "zoom-0" : "zoom-root" };
+    },
+  })),
   {
     name: "routed page",
     mount: async (n) => {
@@ -576,8 +586,11 @@ for (const view of ["table", "board", "grid"] as const) {
   });
 }
 
-/** Surfaces known to do per-keystroke work that grows with page/result/row count (the sweep notes name each computation). */
-const GROWS = new Set([
+/** Former R1-02 / C3-01 growers: guard both text reads and computation runs. */
+const FIXED_RESIDUE = new Set([
+  "large routed zoom, edit root",
+  "large routed zoom, edit nested root",
+  "large routed zoom, edit descendant",
   "journals feed (today) with compact task summary",
   "TodayTaskSummary component alone (page edited elsewhere)",
   "in-page find open with a query (routed page)",
@@ -586,8 +599,11 @@ const GROWS = new Set([
   "sheet table view, N rows (edit a row)",
   "sheet board view, N rows (edit a row)",
 ]);
-/** The default (fast) set: zoom/plain-page controls, the compact-summary grower, and the fixed large-subtree window. */
+/** The default (fast) set: zoom/plain-page controls, compact summary, and the fixed large-subtree window. */
 const FAST = new Set([
+  "large routed zoom, edit root",
+  "large routed zoom, edit nested root",
+  "large routed zoom, edit descendant",
   "routed page",
   "zoomed block (routed), edit the zoom root",
   "TodayTaskSummary component alone (page edited elsewhere)",
@@ -649,9 +665,8 @@ async function edit(m: Mounted, via: "setDoc" | "input"): Promise<Measurement> {
   const ta = maybeEditorIn(document);
   if (!ta) throw new Error("no editor textarea");
   return measure(id, () => {
-    ta.replaceText(ta.value() + "x");
     ta.select(ta.value().length, ta.value().length);
-    ta.reportInput({ bubbles: true, inputType: "insertText", data: "x" });
+    ta.type("x");
   });
 }
 
@@ -677,7 +692,8 @@ async function run(surface: Surface, n: number, via: "setDoc" | "input") {
     return {
       first: summary(first),
       steady: { foreignRaw: median(steady.map(s => s.foreignRaw)), foreignAny: median(steady.map(s => s.foreignAny)),
-        foreignRawNodes: median(steady.map(s => s.foreignRawNodes)), runs: median(steady.map(s => s.runs)), ms: median(steady.map(s => s.ms)) },
+        foreignRawNodes: median(steady.map(s => s.foreignRawNodes)), runs: median(steady.map(s => s.runs)),
+        notifications: median(steady.map(s => s.notifications)), ms: median(steady.map(s => s.ms)) },
       sites: [...last.bySite.entries()]
         .filter(([, s]) => s.rawReads > 0 || s.anyReads > 0)
         .sort((a, b) => b[1].rawReads - a[1].rawReads || b[1].anyReads - a[1].anyReads).slice(0, 10)
@@ -687,7 +703,8 @@ async function run(surface: Surface, n: number, via: "setDoc" | "input") {
     };
   } finally { m.dispose(); endEdit("page-navigation"); resetStore(); document.body.replaceChildren(); }
 }
-const summary = (s: Measurement) => ({ foreignRaw: s.foreignRaw, foreignAny: s.foreignAny, foreignRawNodes: s.foreignRawNodes, runs: s.runs, ms: s.ms });
+const summary = (s: Measurement) => ({ foreignRaw: s.foreignRaw, foreignAny: s.foreignAny, foreignRawNodes: s.foreignRawNodes,
+  runs: s.runs, notifications: s.notifications, ms: s.ms });
 
 describe("keystroke scaling", () => {
   for (const surface of surfaces) {
@@ -695,18 +712,31 @@ describe("keystroke scaling", () => {
     for (const via of (surface.edit === "setDoc" || !fullSweep ? ["setDoc"] : ["setDoc", "input"]) as ("setDoc" | "input")[]) {
       it(`${surface.name} / ${via}`, async () => {
         const out: Record<string, unknown> = {};
-        const sizes = envSizes ?? (fullSweep ? surface.sizes ?? SIZES : [200, 1000]);
+        const sizes = envSizes ?? surface.sizes ?? (fullSweep ? SIZES : [200, 1000]);
         for (const n of sizes) out[String(n)] = await run(surface, n, via);
         results[`${surface.name} / ${via}`] = out; flush();
         const small = (out[String(sizes[0])] as { steady: { foreignRaw: number; runs: number } }).steady;
         const big = (out[String(sizes[1])] as { steady: { foreignRaw: number; runs: number } }).steady;
+        if (surface.name.startsWith("large routed zoom")) {
+          for (const result of Object.values(out) as { first: { foreignRaw: number; foreignAny: number; notifications: number }; steady: { foreignRaw: number; foreignAny: number; notifications: number } }[]) {
+            for (const work of [result.first, result.steady]) {
+              expect(work.foreignRaw, "typing must not reread unrelated zoom rows").toBe(0);
+              expect(work.foreignAny, "only the edited block's ancestry may be read").toBeLessThanOrEqual(17);
+              expect(work.notifications, "per-keystroke scheduler work").toBeLessThanOrEqual(88);
+            }
+          }
+          for (const phase of ["first", "steady"] as const) {
+            const notifications = Object.values(out).map(result => (result as Record<typeof phase, { notifications: number }>)[phase].notifications);
+            expect(Math.max(...notifications), "scheduler notifications must stay independent of zoom size")
+              .toBeLessThanOrEqual(Math.min(...notifications) + 8);
+          }
+        }
         console.log(`${surface.name} / ${via}: foreignRaw ${small.foreignRaw} -> ${big.foreignRaw}; runs ${small.runs} -> ${big.runs}`);
-        if (GROWS.has(surface.name)) {
-          expect(big.foreignRaw, `${surface.name} no longer grows (${small.foreignRaw} -> ${big.foreignRaw}): fixed? remove it from GROWS`)
-            .toBeGreaterThanOrEqual(small.foreignRaw * 2 + 8);
-        } else {
-          expect(big.foreignRaw, `${surface.name}: per-keystroke reads of other blocks' text grow with size (${small.foreignRaw} -> ${big.foreignRaw}): the GH #248 shape`)
-            .toBeLessThanOrEqual(small.foreignRaw * 1.25 + 4);
+        expect(big.foreignRaw, `${surface.name}: per-keystroke reads of other blocks' text grow with size (${small.foreignRaw} -> ${big.foreignRaw}): the GH #248 shape`)
+          .toBeLessThanOrEqual(small.foreignRaw * 1.25 + 4);
+        if (FIXED_RESIDUE.has(surface.name)) {
+          expect(big.runs, `${surface.name}: per-keystroke computations grow with size`)
+            .toBeLessThanOrEqual(small.runs * 1.25 + 8);
         }
       }, 240_000);
     }

@@ -15,6 +15,16 @@ start of a line may have a glued body suffix; edits retain that suffix, detachin
 it onto a body line when replacing the timestamp. Mid-prose timestamps remain
 body content.
 
+The render bundle and native date facets take their display tokens from this
+same region pass. A line-leading run can display consecutive SCHEDULED and
+DEADLINE tokens separated by whitespace, with any suffix after the run kept
+as body text. If the first timestamp spans a newline, the run can continue on
+its ending line. Following Logseq, native HTML, print and publication search
+text omit the planning tokens from the body. These consumers use
+`top_level_render_planning` with the existing block AST, without parsing again
+or building structural regions. Structural edits still use the first
+line-leading timestamp's range, which also covers CLOSED.
+
 `BlockRegions::apply` sets/removes properties and planning, strips copy metadata,
 projects visible body, normalizes planning, inserts drawer rows and closes a
 clock row. It uses regions for exactly the supplied raw and format. Clock value
@@ -24,6 +34,16 @@ creating a drawer hoists accepted planning even when authored below body text.
 Literal planning lookalikes remain in place. Markdown built-in identity/collapse
 metadata keeps trailer placement. Debug builds reparse edits and compare the
 header, unrelated metadata/drawers/planning and literal source slices.
+
+Refusals of `apply`, each without mutation:
+
+| Edit | Refused when | Threat in scope |
+|---|---|---|
+| Exact `Edit::Property` (a table or board cell's property write, and each of Flatten's fills) | `BlockRegions::other_spelling` finds, where the write lands (an Org block's own drawer, every accepted Markdown property line), a property whose source spelling is the same key to Logseq (`property_key_norm`: trimmed, ASCII lower case, space and `_` as `-`) but not exactly the column's key | Honest input under another spelling: a `Ready` column's cell would rewrite or delete the row's `ready::` line, or add `a_b::` beside `a-b::`, which Logseq reads as one property. The window shows the refusal naming the other spelling; a checkbox shows the saved value and the date picker closes as after a write; a text or number cell keeps its draft, and each resubmission is refused the same way. |
+
+Property writes that are not exact (every non-cell caller) keep the ASCII case
+match. The refusal's error is `property-other-spelling:` followed by the other
+spelling.
 
 Where a block's title ends and its rows begin is lsdoc's headline node: its
 source span, mapped to raw by `raw_offset`, the one prepared-to-raw conversion.
@@ -38,6 +58,10 @@ regions stay shared. A nonempty headline owns the rest of its line when only
 blanks follow (lsdoc ends a bare `TODO ` before them; a CRLF page keeps each
 line's CR), so a row never splits the title line. A whole document has no
 headline; its page rows keep the first physical line as the title line.
+Planning written or hoisted where that position is the block's first byte (a
+block without title text) goes after an empty first line: Logseq reads a
+block's first line as its title and takes no date from it. Enter at the start of such a date line keeps the empty
+first line.
 OG reference for title placement: `og-1.0.0` at
 `680b371f0f53968adf678759e9bfd5cb7ea5790c`, `block-content/has-title?`,
 `property/insert-property` and `text/add-timestamp`.
@@ -51,12 +75,20 @@ repair asks lsdoc for the headline's source up to the title word (so a CRLF
 bare task reads as its LF twin, and `# TODO` stays a heading) and reparses only
 that, and only when lsdoc did not already see the word at the end of input.
 Body text after a bare title stays text, as in Logseq (REG-BARE-TASK-HIDDEN-ROWS).
+Logseq reference: `6e7afa8eb040686ff057156ee877193b581dd369`,
+`src/main/frontend/util/block_content.cljs` `has-title?`,
+`util/property.cljs` `insert-property`, and `util/text.cljs` `add-timestamp`.
 
 Raw identity, logbook and repeater APIs require a format. Published anchors,
 block-reference targets and referrer links thread the document block's format.
 Visible-body labels and export projections also require that source format;
 unloaded pages use the existing inventory's physical owner and the same
 `tine-outline::page_format::Format` rule as native code, without another read.
+Native reference and query groups carry the format of the file that supplied
+the row. Result bodies, titles and breadcrumbs use that format before the
+source page loads. Frontend search groups can supply a path for format lookup.
+When neither is supplied, the renderer looks up the source by page name.
+Retained text stays visible as plain text while its format is unknown.
 Markdown ATX label stripping applies only to Markdown. Rename planning and
 validation classify file extensions through `Format::from_path`, including
 mixed-case Org extensions. Clock edits take previous and next raw buffers at
@@ -97,7 +129,7 @@ a 2,000-block page loaded and the edited Block mounted, 200 typed characters pro
 in prose and code, with zero additional cold parses from typing itself. This probe does not mount the
 complete virtualized Page.
 
-The block editor keeps code wrappers editable (GH #879). Block entry outside a
+The classic block editor keeps code wrappers editable (GH #879). Block entry outside a
 code payload, including sibling merge and arrow navigation, opens raw source.
 Entering a payload opens its reversible body view; Escape, boundary arrows or
 Backspace at its start return to raw source without rewriting the block. Empty
@@ -108,9 +140,43 @@ Markdown and Org, desktop and touch layouts share this boundary; calculator
 blocks retain their specialized editor. OG reference: `og-1.0.0` at
 `680b371f0f53968adf678759e9bfd5cb7ea5790c`, `block-content-or-editor`,
 `move-to-prev-block` and `extensions/code.cljs` `render!` (Escape).
+The default CodeMirror editor retains its existing standalone body-first
+entry policy in this merge. Escape reveals its source; the other standalone
+source-entry paths remain a follow-up.
 
 Fence and property recognition are done: code containers come from `literal_blocks`/`open_fence`
 (`fences.ts`), property lines and hidden-property split/reattach from `properties` (`splitProps`).
+Both editors give an active `[[`, `((` or `#` trigger its usual reference search inside a
+Markdown property value. An inline parse of the authored line selects the reference enclosing the caret
+and retires markers inside references the caret has left. Parser-owned URL and link destinations,
+inline code, math and escaped markers keep the reference picker closed. Markdown and Org each
+use their own parse. A Markdown-style destination in Org can contain a real Org reference.
+The shared, cached block regions cover multiline code and math. Reference detection consults them
+on later lines or on a first line with a possible unclosed literal opener and another line below.
+Outside a reference, a fresh tag can offer its picker and the ordinary property-value rules apply.
+
+For a closed same-line reference, lsdoc also parses from the title start through the end of the line.
+A pick replaces through the closer if no non-plain node in that parse overlaps the range from the
+caret through the end of the closer. Literal brackets and escapes can be plain. A construct can span
+the caret or extend beyond the closer and still overlap the range. In these cases and
+for unfinished `[[`, `#[[` or `((`, the pick inserts a complete reference through the caret
+(D-20261119-P853C, FORK-853b). Page search uses the whole title when a pick replaces the whole
+reference (GH #888). Other queries use the prefix through the caret. Bare tags replace through
+the caret. A block pick captures the buffer and replacement range when accepted. Insertion after
+the target ID publishes uses that range while the editor, picker and buffer still match.
+Reference detection uses at most two inline parses, each bounded by the caret line's byte length,
+and only the authored-line parse for an unfinished reference. A block region cache miss parses the
+block once. Detection performs no file or IPC operations.
+Both editors ask `properties.ts` for Markdown value positions through the existing
+accepted-property-line parser; only then does autocomplete split comma-separated
+query spans. Typing and pasting (including typing inside an existing value) share
+this answer, with the existing parser-owned fence exclusion; moving the caret alone
+never opens value suggestions, as in OG. A value session reads only that
+key through `CompletionValues(key)`, without requiring a name session; pending
+read subscribers refresh their current query when the answer arrives. Failed
+reads cache nothing. Intentional difference from OG `6e7afa8eb`
+`handler/editor.cljs:2211-2226`: OG starts values only after choosing a property
+name. Org drawers retain OG's absence of a value trigger.
 Retained outside this door, pending native doors: the Org drawer extents used when a page-property
 removal empties a drawer (`editor/properties.ts` `pagePartsWithProperty`), the outline/bullet grammar of
 pasted and copied outlines (`outline.ts`, `clipboard.ts` `outlineToHtml` cannot see a fence that

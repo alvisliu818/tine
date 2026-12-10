@@ -1,6 +1,7 @@
 import { revealOutlineBlock } from "./outlineViewport";
 import { captureEditorScrollAnchor } from "./editor/scrollAnchor";
-import { batch, createSignal } from "solid-js";
+import { batch, createComputed, createRoot, createSignal, untrack } from "solid-js";
+import { ChangeKeyRegistry } from "./changeKeyRegistry";
 import { renderedBlocks } from "./lazyObserve";
 import { notifyClearOutlineSelection, notifyEditingStarted } from "./modeHooks";
 import { activeWindow, isElementTag, requestFrame } from "./windowRealm";
@@ -39,6 +40,24 @@ export type EndEditReason =
   | "undo";
 
 const [editingId, setEditingId] = createSignal<string | null>(null);
+const editorMembers = new ChangeKeyRegistry();
+createRoot(() => {
+  let previous: string | null = null;
+  createComputed(() => {
+    const next = editingId();
+    batch(() => {
+      if (previous !== null) editorMembers.advance(previous);
+      if (next !== null) editorMembers.advance(next);
+    });
+    previous = next;
+  });
+});
+
+/** Block identity only; occurrence/surface arbitration remains with the caller. */
+export function isEditingId(id: string): boolean {
+  editorMembers.read(id);
+  return untrack(editingId) === id;
+}
 // Which on-screen <Block> instance owns the active editor. One block uuid can
 // render in several places at once (main view + sidebar + query result); without
 // this they'd all mount a textarea for the same node and fight over its value.
@@ -102,6 +121,8 @@ export interface HistoryEditorContext {
   blockId: string;
   selectionStart: number;
   selectionEnd: number;
+  /** Visible-source body start when code editing was chosen; absent for source. */
+  codeBodyStart?: number;
   owner: string | null;
   surface: string;
 }
@@ -110,9 +131,9 @@ export interface HistoryEditorTarget {
   blockId: string;
   owner: string | null;
   surface: string;
-  selection: () => { start: number; end: number };
+  selection: () => { start: number; end: number; codeBodyStart?: number };
   focused?: () => boolean;
-  viewport?: () => { editor: HTMLTextAreaElement; scroller: HTMLElement | null };
+  viewport?: () => { editor: HTMLElement; scroller: HTMLElement | null };
 }
 
 const historyEditorTargets = new Set<HistoryEditorTarget>();
@@ -168,11 +189,13 @@ export function captureHistoryEditorContext(): HistoryEditorContext | null {
   ) ?? candidates.find((candidate) => !surface || candidate.surface === surface) ?? candidates[0];
   let start = 0;
   let end = 0;
+  let codeBodyStart: number | undefined;
   if (target) {
     try {
       const selection = target.selection();
       start = Math.max(0, Math.trunc(selection.start));
       end = Math.max(start, Math.trunc(selection.end));
+      codeBodyStart = selection.codeBodyStart;
     } catch {
       // A target can unmount between the edit signal read and selection read.
     }
@@ -182,16 +205,18 @@ export function captureHistoryEditorContext(): HistoryEditorContext | null {
   }
   const targetSurface = target?.surface ?? editingSurface() ?? surface;
   if (!targetSurface) return null;
-  return {
+  const context: HistoryEditorContext = {
     blockId,
     selectionStart: start,
     selectionEnd: end,
     owner: target?.owner ?? owner,
     surface: targetSurface,
   };
+  if (codeBodyStart !== undefined) context.codeBodyStart = codeBodyStart;
+  return context;
 }
 
-/** Queue a surface-scoped editor reopen after data replay. The store validates
+/** Queue a surface-scoped editor reopen after data replay or navigation. The caller validates
  * block existence and supplies the restored text length; this controller clamps
  * the request before any textarea sees it. */
 export function restoreHistoryEditorContext(
@@ -214,14 +239,18 @@ export function restoreHistoryEditorContext(
 export function takeHistoryEditorSelectionFor(
   blockId: string,
   surface: string,
-): { start: number; end: number } | null {
+): { start: number; end: number; codeBodyStart?: number } | null {
   const pending = pendingHistoryEditorRestore();
   if (!pending || pending.blockId !== blockId || pending.surface !== surface) return null;
   setPendingHistoryEditorRestore(null);
-  return { start: pending.selectionStart, end: pending.selectionEnd };
+  return { start: pending.selectionStart, end: pending.selectionEnd, codeBodyStart: pending.codeBodyStart };
 }
 
 export { activeSurface, editingId, editingOwner, editingSurface };
+
+/** The caret `startEditing` last asked for, until an editor takes it (`takeCaretFor`). A new request is a
+ *  new object, also for the block an editor already edits. */
+export const caretRequest = caretTarget;
 
 export function takeCaretFor(id: string): CaretPos | null {
   const t = caretTarget();

@@ -1,6 +1,6 @@
 import { editorIn, maybeEditorIn, type EditorDriver } from "../tests/editorDriver";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createSignal, type JSX } from "solid-js";
+import { type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { initParser } from "../render/parse";
 import { flushAll, insertEmptyChildBlock, isDirty, pageByName, readPageProperty, resetStore } from "../document";
@@ -12,7 +12,10 @@ import { LiveRefGroup } from "./LiveRefGroup";
 import { ensurePageLoaded, forgetPage, reloadPage } from "../document/workingSet";
 import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { answerOpensFromDocument } from "../document/host/documentHost.test.support";
-import { adoptResults, captureResultsTicket, installResultsPendingGate, resultsSettled } from "../queryResultsEpoch";
+import { adoptResults, advanceResultsEpoch, captureResultsTicket, installResultsPendingGate, resultsSettled } from "../queryResultsEpoch";
+import { createSignal } from "solid-js";
+import { blockRunResult } from "../tests/queryReadingsTestkit";
+import { OPENING_CONTROL_CASES, OPENING_DRAWER_CASES, OPENING_SHAPE_SURFACE_CASES, expectOpeningShape, pointerClick, shownLines } from "../tests/openingClickCases";
 
 // GH #486: a page whose page-level properties link here is listed under Linked
 // References as its properties row. OG lists the referencing page's
@@ -56,14 +59,212 @@ const propertyRow = (raw = HEADER): BlockDto => ({
 });
 
 const replaceValue = (textarea: EditorDriver, value: string) => {
-  textarea.replaceText(value);
-  textarea.reportInput({ bubbles: true, inputType: "insertText", data: value });
+  textarea.input(value, undefined, { inputType: "insertText", data: value });
 };
+
+describe("preamble query rows", () => {
+  it.each([ ["md", "query"], ["org", "query"], ["md", "ref"], ["org", "ref"] ] as const)("promotes and edits the %s source prose through the ordinary save on %s", async (format, surface) => {
+    const host = await bindTestHost();
+    answerOpensFromDocument(host);
+    const submit = vi.spyOn(backend(), "pageSubmit");
+    const header = format === "md" ? "related:: [[Target]]\n" : "#+RELATED: [[Target]]\n";
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(format), pre_block: header + "\nProse [[Target]]\n" });
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: "Prose [[Target]]", collapsed: false, page_preamble: true, children: [] };
+    const [blocks, setBlocks] = createSignal([hit]);
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={blocks()} surface={surface} eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      expect(root.textContent).toContain("Prose");
+      const content = root.querySelector<HTMLElement>(".block-content")!;
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        content.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+      }
+      const editor = await vi.waitFor(() => { expect(maybeEditorIn(root)).not.toBeNull(); return editorIn(root); });
+      expect(editor.value()).toBe("Prose [[Target]]");
+      replaceValue(editor, "Edited [[Target]]");
+      editor.keydown({ key: "Escape", bubbles: true, cancelable: true });
+      await vi.waitFor(() => expect(editingId()).toBeNull());
+      expect(await flushAll()).toBe(true);
+      const saved = submittedPages(submit, "Source").at(-1)!;
+      expect(saved.pre_block).toContain(header.trim());
+      expect(saved.pre_block).not.toContain("Prose");
+      expect(saved.blocks[0].raw).toBe("Edited [[Target]]");
+      expect(saved.blocks[1].raw).toBe("Body block");
+      // The refreshed query carries the promoted outline identity.
+      const refreshed = await vi.waitFor(() => {
+        const answer = adoptResults([saved.blocks[0]], captureResultsTicket());
+        expect(answer).toBeDefined();
+        return answer!;
+      });
+      setBlocks(refreshed);
+      await vi.waitFor(() => expect(root.textContent).toContain("Edited"));
+      expect(root.querySelector('[data-block-id="page-preamble:Page:source"]')).toBeNull();
+    } finally { dispose(); }
+  });
+
+  it("does not promote a stale preamble answer", async () => {
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(), pre_block: "Replacement [[Target]]\n" });
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: "Old [[Target]]", collapsed: false, page_preamble: true, children: [] };
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface="query" eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      advanceResultsEpoch();
+      root.querySelector<HTMLElement>(".block-content")!.click();
+      await Promise.resolve();
+      expect(editingId()).toBeNull();
+      expect(pageByName("Source")!.preBlock).toBe("Replacement [[Target]]\n");
+      expect(isDirty("Source")).toBe(false);
+    } finally { dispose(); }
+  });
+});
+
+// Review fe3946dc9 F1: a Linked References or query row of opening text enters
+// editing by the ordinary block predicate, so a control in it keeps its click
+// and the source page is untouched; a click on the text still promotes it.
+describe("opening text controls on result rows", () => {
+  const cases = OPENING_CONTROL_CASES.flatMap(([text, format, target]) =>
+    (["ref", "query"] as const).map((surface) => [text, format, target, surface] as const));
+  it.each(cases)("keeps the click of %j (%s) on its %s on %s", async (text, format, target, surface) => {
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(format), pre_block: text + "\n" });
+    vi.spyOn(window, "open").mockImplementation(() => null);
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: text, collapsed: false, page_preamble: true, children: [] };
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface={surface} eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      const control = await vi.waitFor(() => {
+        const el = root.querySelector<HTMLElement>(`[data-block-id="page-preamble:Page:source"] .block-content ${target}`);
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      control.addEventListener("click", (e) => e.preventDefault());
+      pointerClick(control);
+      await Promise.resolve(); await Promise.resolve();
+      expect(editingId()).toBeNull();
+      expect(pageByName("Source")!.preBlock).toBe(text + "\n");
+      expect(isDirty("Source")).toBe(false);
+
+      pointerClick(root.querySelector('[data-block-id="page-preamble:Page:source"] .block-content')!);
+      const editor = await vi.waitFor(() => { expect(maybeEditorIn(root)).not.toBeNull(); return editorIn(root); });
+      expect(editor.value()).toBe(text);
+    } finally { dispose(); }
+  });
+});
+
+// Review 0e6bd6530 F1 on result rows (Linked References and query List).
+it.each(OPENING_SHAPE_SURFACE_CASES.flatMap((c) => (["ref", "query"] as const).map((surface) => [c, surface] as const)))(
+  "shows the groups of opening text %j on %s", async (c, surface) => {
+    const [text, format] = c;
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(format), pre_block: text + "\n" });
+    // A query in the opening text runs against the graph; the shape is the
+    // opening text's, so its results stay empty (the core's graph has tasks, ADR 0081).
+    vi.spyOn(backend(), "queryRun").mockResolvedValue(blockRunResult([]));
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: text, collapsed: false, page_preamble: true, children: [] };
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface={surface} eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      const row = await vi.waitFor(() => {
+        const el = root.querySelector('[data-block-id="page-preamble:Page:source"] .block-content');
+        expect(el?.querySelector(".opening-text, .opening-group")).not.toBeNull();
+        return el!;
+      });
+      expectOpeningShape(row, c, expect);
+    } finally { dispose(); }
+  });
+
+// Review e852e1b58 F2 on result rows (Linked References and query List): a
+// task word or priority line, a drawer and the next line show as two lines.
+it.each(OPENING_DRAWER_CASES.flatMap(([text, format, lines]) =>
+  (["ref", "query"] as const).map((surface) => [text, format, surface, lines] as const)))(
+  "shows the opening text %j (%s) line for line on %s", async (text, format, surface, lines) => {
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(format), pre_block: text + "\n" });
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: text, collapsed: false, page_preamble: true, children: [] };
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface={surface} eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      // The row's format is its page's: wait for the page, as a reader sees it.
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      const row = await vi.waitFor(() => {
+        const el = root.querySelector('[data-block-id="page-preamble:Page:source"] .block-content');
+        expect(el?.querySelector(".opening-text")).not.toBeNull();
+        return el!;
+      });
+      expect(shownLines(row)).toEqual(lines);
+      expect(row.querySelector(".block-marker, .block-priority, input[type=checkbox]")).toBeNull();
+    } finally { dispose(); }
+  });
+
+// Review 28d081755 F3 on result rows: an opening checklist's inert checkbox
+// is a press on the text, so it promotes the row and opens its editor.
+it.each([["Intro\n\n1. [ ] item", "md"], ["Intro\n\n- [X] item", "org"]] as const)(
+  "opens the editor on a checkbox click in the result row of %j (%s)", async (text, format) => {
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(format), pre_block: text + "\n" });
+    const hit: BlockDto = { id: "page-preamble:Page:source", raw: text, collapsed: false, page_preamble: true, children: [] };
+    adoptResults(hit, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface="ref" eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      const box = await vi.waitFor(() => {
+        const el = root.querySelector<HTMLElement>('[data-block-id="page-preamble:Page:source"] .block-checkbox');
+        expect(el?.getAttribute("aria-disabled")).toBe("true");
+        return el!;
+      });
+      pointerClick(box);
+      const editor = await vi.waitFor(() => { expect(maybeEditorIn(root)).not.toBeNull(); return editorIn(root); });
+      expect(editor.value()).toBe(text);
+    } finally { dispose(); }
+  });
+
+// D-20261119-PG, review da945bc19 (AR-15, UI-3): a page's later property
+// groups are opening text. Its Linked References and query rows show them as
+// written, with no property chips, and the page's properties row holds only
+// its header.
+describe("opening text with later property groups", () => {
+  const OPENING = "later:: x\nlast:: y\n\nTODO [#A] Prose [[Target]]";
+  it.each(["ref", "query"] as const)("shows a preamble row as written on %s, and the header row without its later groups", async surface => {
+    vi.spyOn(backend(), "getPage").mockResolvedValue({ ...sourcePage(), pre_block: `${HEADER}\n\n${OPENING}\n` });
+    const preamble: BlockDto = { id: "page-preamble:Page:source", raw: OPENING, collapsed: false, page_preamble: true, children: [] };
+    const blocks = [propertyRow(), preamble];
+    adoptResults(blocks, captureResultsTicket());
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={blocks} surface={surface} eager />);
+    try {
+      await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
+      const row = await vi.waitFor(() => {
+        const el = root.querySelector<HTMLElement>('[data-block-id="page-preamble:Page:source"] .block-content');
+        expect(el?.textContent).toContain("Prose");
+        return el!;
+      });
+      // Each piece of the opening text is its own line or lines: a group's
+      // source lines (white-space: pre-wrap), a blank line, or block text.
+      const lines = [...row.querySelectorAll(".opening-group, .opening-text, .opening-blank")].flatMap((piece) => {
+        if (piece.classList.contains("opening-blank")) return [""];
+        if (piece.classList.contains("opening-group")) return (piece.textContent ?? "").split("\n");
+        const out = [""];
+        const walk = (node: Node) => {
+          if (node.nodeName === "BR") out.push("");
+          else if (node.nodeType === Node.TEXT_NODE) out[out.length - 1] += node.textContent ?? "";
+          else node.childNodes.forEach(walk);
+        };
+        walk(piece);
+        return out;
+      });
+      expect(lines.map(line => line.trim())).toEqual(["later:: x", "last:: y", "", "TODO [#A] Prose [[Target]]"]);
+      expect(row.querySelector(".prop-key, .block-marker, .block-priority")).toBeNull();
+      const header = root.querySelector('[data-block-id="page-property:Page:source"]')!;
+      expect([...header.querySelectorAll(".prop-key")].map(key => key.textContent)).not.toContain("later");
+    } finally { dispose(); }
+  });
+});
 
 describe("page properties in Linked References (GH #486)", () => {
   it("keeps the rendered properties row when its source page is re-admitted unchanged (GH #886)", async () => {
-    vi.spyOn(backend(), "getPage").mockResolvedValue(sourcePage());
-    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={[propertyRow()]} surface="ref" eager />);
+    const source = sourcePage();
+    vi.spyOn(backend(), "getPage").mockResolvedValue(source);
+    const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" format={source.format} blocks={[propertyRow()]} surface="ref" eager />);
     try {
       await vi.waitFor(() => expect(pageByName("Source")).toBeDefined());
       const row = await vi.waitFor(() => {
@@ -200,14 +401,19 @@ describe("page properties in Linked References (GH #486)", () => {
   });
 });
 
-// Card hCP6Js: a query result group that lists a page's properties row next to an
-// ordinary block of the same page decides live vs static for the WHOLE group. The
-// user's own editing leaves results unsettled (the page-open handshake, then every
-// keystroke until the save is published) without moving the epoch, and that must
-// not swap the group's rows for static copies: it would unmount the editor they
-// are typing in (editable everywhere, PRINCIPLES 6).
-describe("page-properties row beside an ordinary row in a query group (card hCP6Js)", () => {
+// Card hCP6Js: a query result group that lists a page's synthetic row (its
+// properties, or the prose before its first block) next to an ordinary block of
+// the same page decides live vs static for the WHOLE group. The user's own
+// editing leaves results unsettled (the page-open handshake, then every
+// keystroke until the save is published) without moving the epoch, and that
+// must not swap the group's rows for static copies: it would unmount the editor
+// they are typing in (editable everywhere, PRINCIPLES 6).
+describe("synthetic row beside an ordinary row in a query group (card hCP6Js)", () => {
   const body = (): BlockDto => ({ id: "body", raw: "Body block", collapsed: false, children: [] });
+  const syntheticRows: Record<string, () => BlockDto> = {
+    "page-properties": propertyRow,
+    "page-preamble": () => ({ id: "page-preamble:Page:source", raw: "Prose [[Target]]", collapsed: false, page_preamble: true, children: [] }),
+  };
   const liveBody = (root: HTMLElement) => root.querySelector('.ls-block:not(.ref-block)[data-block-id="body"]');
   const openBody = async (root: HTMLElement) => {
     await vi.waitFor(() => expect(liveBody(root)).not.toBeNull());
@@ -225,12 +431,12 @@ describe("page-properties row beside an ordinary row in a query group (card hCP6
     expect(liveBody(root)).not.toBeNull();
   };
 
-  it("keeps the editor mounted while the user's own typing leaves results unsettled", async () => {
+  it.each(Object.keys(syntheticRows))("keeps the editor mounted while the user's own typing leaves results unsettled (%s)", async (kind) => {
     // Only the own-work gate: the editor opens, then the save window starts.
     const [typing, setTyping] = createSignal(false);
     installResultsPendingGate(typing, "own-work");
     ensurePageLoaded(sourcePage());
-    const rows = [propertyRow(), body()];
+    const rows = [syntheticRows[kind](), body()];
     adoptResults(rows, captureResultsTicket());
     const { root, dispose } = mount(() => <LiveRefGroup page="Source" kind="page" blocks={rows} surface="query" eager />);
     try {

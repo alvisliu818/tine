@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from "vitest";
-import { advancedMatch, matchedDescription, rankedSettingMatches, SETTING_SEARCH, settingMatches, settingHighlight } from "./settingsSearch";
+import { advancedMatch, matchedDescription, rankedSettingMatches, settingMatches, settingHighlight } from "./settingsSearch";
+import { settingEntries } from "./settingsRegistry";
 import { msg, render, setActiveLocale, type Msg } from "../i18n";
+import { expectOrderedIn } from "../testOrder.test.support";
 
 afterEach(() => setActiveLocale("en"));
 
@@ -17,7 +19,7 @@ it("highlights every case-insensitive term, merges overlaps and preserves litera
 });
 
 it("finds Pinyin and reveals Editor's advanced settings", () => {
-  expect(SETTING_SEARCH.filter(entry => settingMatches(entry, "pinyin")).map(entry => entry.tab)).toContain("editor");
+  expect(settingEntries().filter(entry => settingMatches(entry, "pinyin")).map(entry => entry.tab)).toContain("editor");
   expect(advancedMatch("editor", "pinyin")).toBe(true);
 });
 
@@ -30,14 +32,24 @@ it("matches translated and original English vocabulary after a language change",
 });
 
 const text = (value: string | Msg) => typeof value === "string" ? value : render(value);
-const labelsFor = (query: string) => rankedSettingMatches(SETTING_SEARCH, query).map(entry => text(entry.label));
+const labelsFor = (query: string) => rankedSettingMatches(settingEntries(), query).map(entry => text(entry.label));
+
+it("finds each Git explanation after they are split into sections (#952)", async () => {
+  for (const query of ["waited", "upstream", ".gitignore"]) {
+    expect(labelsFor(query)).toContain("Commit changes to git");
+  }
+  await setActiveLocale("zh-CN");
+  for (const query of ["等待", "同步", "忽略"]) {
+    expect(labelsFor(query)).toContain("将更改提交到 git");
+  }
+});
 
 it("explains matches outside the visible label, including keyword and alias hits (GH #706)", async () => {
   await setActiveLocale("zh-CN");
-  const embed = SETTING_SEARCH.find(entry => text(entry.label) === "块嵌入面包屑")!;
+  const embed = settingEntries().find(entry => text(entry.label) === "块嵌入面包屑")!;
   expect(settingMatches(embed, "父")).toBe(true);
   expect(matchedDescription(embed, "父")).toContain("父");
-  const language = SETTING_SEARCH.find(entry => text(entry.label) === "语言")!;
+  const language = settingEntries().find(entry => text(entry.label) === "语言")!;
   expect(matchedDescription(language, "Language")).toContain("Language");
   expect(matchedDescription(language, "Chinese")).toContain("Chinese");
   expect(matchedDescription({ tab: "graph", label: "Alpha", description: "Elsewhere", keywords: "hidden zebra" }, "zebra")).toBe("hidden zebra");
@@ -64,7 +76,7 @@ it("a one-character query matches shown-language names and descriptions, not hid
   // 图谱 and 拼写检查语言 contain 发 in their descriptions: beta.5 dropped them (4 -> 2).
   const fa = labelsFor("发");
   expect(fa).toEqual(expect.arrayContaining(["开发者工具", "发布", "图谱", "拼写检查语言"]));
-  expect(fa.indexOf("图谱")).toBeGreaterThan(fa.indexOf("发布"));
+  expectOrderedIn(fa, "发布", "图谱");
   // A single "S" in the Chinese interface matches only text shown in Chinese (CSS, collapsed::),
   // not the English label of almost every setting.
   const s = labelsFor("S");
@@ -91,11 +103,11 @@ it("shows the matching description under a result only when its name does not ma
   expect(matchedDescription(entry, "alpha")).toBeUndefined();
   expect(matchedDescription(entry, " ")).toBeUndefined();
   await setActiveLocale("zh-CN");
-  const graph = SETTING_SEARCH.find(entry => text(entry.label) === "图谱")!;
+  const graph = settingEntries().find(entry => text(entry.label) === "图谱")!;
   expect(matchedDescription(graph, "发")).toContain("发");
   await setActiveLocale("en");
   // Catalog markup is not shown or matched, and a long description is cut around its match.
-  const spell = SETTING_SEARCH.find(entry => text(entry.label) === "Spellcheck languages")!;
+  const spell = settingEntries().find(entry => text(entry.label) === "Spellcheck languages")!;
   expect(matchedDescription(spell, "rescan")).toMatch(/^….*Rescan\.$/);
   expect(matchedDescription(spell, "rescan")).not.toMatch(/<\/?[a-z]+>/);
   expect(matchedDescription(spell, "rescan")!.length).toBeLessThanOrEqual(122);
@@ -103,21 +115,21 @@ it("shows the matching description under a result only when its name does not ma
 });
 
 it("lists label, keyword and alias matches before description-only matches, keeping the table order (GH #706)", () => {
-  const all = SETTING_SEARCH.filter(entry => settingMatches(entry, "dev"));
-  const ranked = rankedSettingMatches(SETTING_SEARCH, "dev");
+  const all = settingEntries().filter(entry => settingMatches(entry, "dev"));
+  const ranked = rankedSettingMatches(settingEntries(), "dev");
   expect(new Set(ranked)).toEqual(new Set(all));
   expect(ranked).toHaveLength(all.length);
   const names = ranked.map(entry => text(entry.label));
   expect(names[0]).toBe("Developer tools");
-  expect(names.indexOf("Developer tools")).toBeLessThan(names.indexOf("Query export size limit"));
+  expectOrderedIn(names, "Developer tools", "Query export size limit");
   const nameHit = (entry: typeof all[number]) => [entry.label, entry.keywords ?? "", ...(entry.aliases ?? [])]
     .some(text => (typeof text === "string" ? text : render(text)).toLowerCase().includes("dev"));
   const flags = ranked.map(nameHit);
   expect(flags.indexOf(false)).toBeGreaterThan(0);
   expect(flags.slice(flags.indexOf(false)).every(flag => !flag)).toBe(true);
-  // Stable within a group: both halves keep SETTING_SEARCH order.
+  // Stable within a group: both halves keep settingEntries() order.
   for (const group of [ranked.filter(nameHit), ranked.filter(entry => !nameHit(entry))]) {
-    const positions = group.map(entry => SETTING_SEARCH.indexOf(entry));
+    const positions = group.map(entry => settingEntries().findIndex(candidate => candidate.id === entry.id));
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
   }
 });

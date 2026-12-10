@@ -18,6 +18,7 @@ import init, { parse_block_bundle_json, parse_inline_json, edit_block_regions_js
 import { WASM_B64, LSDOC_TAG } from "./wasm/lsdoc_wasm_bytes";
 import type { Block, MacroInline, Inline } from "./ast";
 import { ParseRetention } from "./parseRetention";
+import { base64ToBytes } from "./wasmBytes";
 
 // `ready` is a Solid signal so components (AstBody) reactively render once the
 // parser is loaded. In the normal flow init is awaited before mount, so it's
@@ -26,13 +27,6 @@ import { ParseRetention } from "./parseRetention";
 const [ready, setReady] = createSignal(false);
 const [failed, setFailed] = createSignal(false);
 let initPromise: Promise<void> | null = null;
-
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
 
 /** Instantiate the wasm parser once (idempotent). Main awaits it before paint;
  *  Capture starts it before paint and defers structural reads until ready.
@@ -106,12 +100,28 @@ export interface BlockRegions {
   open_fence: RegionOpenFence | null;
   /** lsdoc's headline end when it is not the first line's end (Rust `BlockRegions::headline_end`). */
   headline_end: number | null;
+  /** Org property regions shown as text (Rust `BlockRegions::opaque_regions`); absent when none. */
+  opaque_regions?: number[];
 }
 /** An accepted identity value carried with the exact editor buffer that owns
  * it. Coordinates are deliberately absent: inserting hidden rows moves spans. */
 export interface BlockIdentityFacts { raw: string; format: "md" | "org"; value: string | null }
 const soleMacroCache = new WeakMap<Block[], MacroInline | null>();
 const regionCache = new WeakMap<Block[], BlockRegions>();
+export interface RenderPlanning {
+  kind: "Scheduled" | "Deadline";
+  span_start: number;
+  line_start: number;
+  value: string | null;
+  has_trailing_body: boolean;
+  top_level: boolean;
+}
+const renderPlanningCache = new WeakMap<Block[], RenderPlanning[]>();
+const EMPTY_RENDER_PLANNING: readonly RenderPlanning[] = [];
+
+export function renderPlanningOf(blocks: Block[]): readonly RenderPlanning[] {
+  return renderPlanningCache.get(blocks) ?? EMPTY_RENDER_PLANNING;
+}
 
 
 function quarantine(key: string, text: string): Block[] {
@@ -150,12 +160,14 @@ function bumpParseStats(hit: boolean) {
 }
 
 /** Parse one block body (the blockView-stripped `view.lines.join("\n")`) into
- *  lsdoc's render AST. Synchronous — `initParser()` must have resolved first. */
-export function parseBlock(text: string, isOrg: boolean): Block[] {
+ *  lsdoc's render AST. Synchronous — `initParser()` must have resolved first.
+ *  `untitled`: text that is no block (a page's opening text), read with an
+ *  empty title so nothing is lifted off its first line as a block header. */
+export function parseBlock(text: string, isOrg: boolean, untitled = false): Block[] {
   if (!ready()) {
     throw new Error("parseBlock called before initParser() resolved");
   }
-  const key = (isOrg ? "o\n" : "m\n") + text;
+  const key = (untitled ? "u" : "") + (isOrg ? "o\n" : "m\n") + text;
   const hit = cache.get(key);
   if (hit !== undefined) {
     if (statsEnabled()) bumpParseStats(true);
@@ -164,19 +176,20 @@ export function parseBlock(text: string, isOrg: boolean): Block[] {
   if (statsEnabled()) bumpParseStats(false);
   let json: string;
   try {
-    json = parse_block_bundle_json(text, isOrg);
+    json = parse_block_bundle_json(text, isOrg, untitled);
   } catch {
     __tineReinstantiate();
     try {
-      json = parse_block_bundle_json(text, isOrg);
+      json = parse_block_bundle_json(text, isOrg, untitled);
     } catch {
       __tineReinstantiate();
       return quarantine(key, text);
     }
   }
-  const bundle = JSON.parse(json) as { blocks: Block[]; regions: BlockRegions; sole_macro: MacroInline | null };
+  const bundle = JSON.parse(json) as { blocks: Block[]; regions: BlockRegions; render_planning: RenderPlanning[]; sole_macro: MacroInline | null };
   soleMacroCache.set(bundle.blocks, bundle.sole_macro);
   regionCache.set(bundle.blocks, bundle.regions);
+  if (bundle.render_planning.length) renderPlanningCache.set(bundle.blocks, bundle.render_planning);
   return cache.remember(key, bundle.blocks, json.length);
 }
 

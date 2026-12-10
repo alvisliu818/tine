@@ -7,14 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+use tine_core::clock::Instant;
 
 use notify::Watcher;
 
 mod custom_css;
+#[cfg(test)]
+mod generation_tests;
 mod launch;
 mod racy;
 mod rebuild;
+#[cfg(test)]
+pub(crate) use rebuild::REBUILD_WRITER_TIME;
 mod reconcile;
 mod restore;
 mod runtime;
@@ -127,6 +132,25 @@ pub(crate) type Forward = Box<dyn Fn(Vec<String>, Option<Observed>) + Send + Syn
 /// nothing to publish (`Ok`), or the owner's read failed (that error).
 pub(crate) type Observed = Sender<std::io::Result<()>>;
 
+/// One explicit refresh's observation debt, using the existing owner replies.
+/// The count distinguishes completion from a driver dropping its reply senders.
+struct Observations {
+    done: Observed,
+    observed: Receiver<std::io::Result<()>>,
+    count: usize,
+}
+
+impl Observations {
+    fn new() -> Self {
+        let (done, observed) = mpsc::channel();
+        Self {
+            done,
+            observed,
+            count: 0,
+        }
+    }
+}
+
 /// The read error an owner's failed observation answers (A-H1): its OS
 /// error when it has one, else one naming the failed operation.
 pub(crate) fn observation_failed(
@@ -192,7 +216,17 @@ fn retry_baseline(now: &mut HashMap<PathBuf, Stamp>, path: &Path, before: Option
     }
 }
 
-fn directory_identity(path: &Path) -> Option<u128> {
+/// A directory's OS identity (device and inode on Unix, creation time on
+/// Windows), the store's one answer: the watcher's root-replacement check
+/// and the custody witness's chain both ask it. `None`: the lookup failed or
+/// the path is not a directory.
+pub(crate) fn directory_identity(path: &Path) -> Option<u128> {
+    #[cfg(test)]
+    DIRECTORY_IDENTITIES.with(|ids| ids.set(ids.get() + 1));
+    #[cfg(test)]
+    if IDENTITY_FAULTS.with(|faults| faults.borrow().contains(path)) {
+        return None;
+    }
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_dir() {
         return None;
@@ -216,6 +250,17 @@ fn directory_identity(path: &Path) -> Option<u128> {
             .ok()
             .map(|time| time.as_nanos())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Identities taken on this thread (`directory_identity`), for cost
+    /// tests.
+    pub(crate) static DIRECTORY_IDENTITIES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+    /// Paths whose identity lookup fails on this thread.
+    pub(crate) static IDENTITY_FAULTS: std::cell::RefCell<HashSet<PathBuf>> =
+        std::cell::RefCell::new(HashSet::new());
 }
 
 fn record_walk_error(
@@ -286,6 +331,8 @@ fn collect_dir(
                         .and_then(|metadata| stamp_from_metadata(&metadata));
                     times.stat += began.elapsed();
                     times.files += 1;
+                    #[cfg(feature = "test-faults")]
+                    crate::cost_counters::listing_stamp();
                     if let Some(value) = value {
                         files.insert(path, value);
                     }
@@ -330,24 +377,20 @@ fn collect_with_revs(root: &Path, config: &tine_core::Config) -> HashMap<PathBuf
     files
 }
 
+/// Tine scratch ([`crate::atomic_file::is_temp_name`], the one answer): a
+/// temp of any of its writers, this version's or a shipped one's. Its content
+/// reaches the graph only through a rename that is reported itself (the
+/// target's own event: a page is reread, `config.edn` and `custom.css` raise
+/// their flags, anything else takes the full diff), so the temp is no change.
+/// Only the event's own path is read: a file inside a temp-shaped folder is
+/// judged by its own name. An event on such a folder itself is skipped without
+/// a `stat`: every name in the set starts with a dot, and the graph inventory
+/// never walks a dot-folder, so the full diff it would take finds nothing
+/// (the asset watcher, which does walk dot-folders, walks this one).
 fn atomic_temp(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|part| part.to_str()) else {
-        return false;
-    };
-    let Some(stem) = name.strip_suffix(".tmp") else {
-        return false;
-    };
-    let stem = stem.strip_suffix(".new").unwrap_or(stem);
-    let Some((before_seq, seq)) = stem.rsplit_once('.') else {
-        return false;
-    };
-    let Some((page, pid)) = before_seq.rsplit_once('.') else {
-        return false;
-    };
-    page.starts_with('.')
-        && crate::file_kind::is_graph_text_path(Path::new(page))
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && seq.bytes().all(|byte| byte.is_ascii_digit())
+    path.file_name()
+        .and_then(|part| part.to_str())
+        .is_some_and(crate::atomic_file::is_temp_name)
 }
 
 /// The exact graph-text paths an event names, or `None` when it needs the
@@ -591,13 +634,23 @@ impl Core {
     /// Reconcile the paths an external writer raced an own write on. The
     /// caller holds the writer.
     pub(crate) fn reconcile_raced(&self, paths: &HashSet<PathBuf>) {
-        if !paths.is_empty() {
+        if paths.is_empty() {
+            return;
+        }
+        if matches!(*self.load.status.lock().unwrap(), LoadStatus::Failed(_)) {
+            // After a failed load nothing publishes until a successful
+            // refresh. Its full diff trusts unchanged metadata, and `note_own`
+            // stamped these files with their current metadata: only `racy`
+            // makes it hash them (a sync delivery that keeps an old mtime).
+            let tracked = paths.iter().filter(|path| self.tracks_in_snapshot(path));
+            self.racy.lock().unwrap().extend(tracked.cloned());
+        } else {
             let _ = self.reconcile_locked(Some(paths), true, false, DiffTrigger::WatchEvent);
-            let mut snapshot = self.snapshot.lock().unwrap();
-            for path in paths {
-                if !self.tracks_in_snapshot(path) {
-                    snapshot.remove(path);
-                }
+        }
+        let mut snapshot = self.snapshot.lock().unwrap();
+        for path in paths {
+            if !self.tracks_in_snapshot(path) {
+                snapshot.remove(path);
             }
         }
     }
@@ -731,10 +784,14 @@ impl Core {
     }
 
     fn read_config(&self, path: &Path) -> Result<(), LoadError> {
-        let (config, problem) = match crate::model::read_parse_input(path) {
+        let (config, problem, source) = match crate::model::read_parse_input(path) {
             Ok(value) => {
                 self.config_from_file.store(true, Ordering::SeqCst);
-                (tine_core::config::Config::parse(&value), None)
+                (
+                    tine_core::config::Config::parse(&value),
+                    None,
+                    Some(Arc::from(value)),
+                )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // A config.edn that disappears while the graph is open keeps
@@ -749,17 +806,23 @@ impl Core {
                 }
                 (
                     tine_core::config::Config::default(),
-                    crate::model::missing_config_problem(path),
+                    crate::model::missing_config_problem(&crate::model::FileSource::Disk, path),
+                    None,
                 )
             }
-            Err(error) => (tine_core::config::Config::default(), Some(error.into())),
+            Err(error) => {
+                let (config, problem) = crate::model::config_of_read_error(error);
+                (config, problem, None)
+            }
         };
         self.graph
             .reload_config(config.clone())
             .map_err(|error| LoadError::Failed {
                 reason: error.to_string(),
             })?;
-        *self.config.write().unwrap() = ConfigState::of(&self.graph, Arc::new(config), problem);
+        let mut state = ConfigState::of(&self.graph, Arc::new(config), problem);
+        state.source = source;
+        *self.config.write().unwrap() = state;
         Ok(())
     }
 
@@ -778,7 +841,7 @@ impl Core {
             if id.as_str().starts_with("assets/") {
                 self.assets.note_own(&path);
             }
-            let observed = SystemTime::now();
+            let observed = tine_core::clock::system_now();
             let current = match observed_before.get(id) {
                 // The watcher already holds exactly this observation (the
                 // publication read a file the watcher had stamped, unchanged):
@@ -859,6 +922,7 @@ impl Core {
 
 pub(crate) struct WatchHandle {
     core: Arc<Core>,
+    rebuild: Mutex<()>,
     mode: Arc<Mutex<WatchMode>>,
     wake: Sender<()>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -955,6 +1019,7 @@ impl WatchHandle {
         let thread = std::thread::spawn(move || run(worker_core, worker_mode, worker_wake, rx));
         Self {
             core,
+            rebuild: Mutex::new(()),
             mode,
             wake,
             thread: Mutex::new(Some(thread)),
@@ -970,10 +1035,20 @@ impl WatchHandle {
         self.scan_refresh_with(DiffTrigger::Rescan)
     }
 
+    /// `scan_refresh` of graph text and config only (`Depth::PageStamps`):
+    /// on a ready graph neither the asset walk nor the `custom.css` stamp.
+    pub(crate) fn scan_refresh_pages(&self) -> Result<(), LoadError> {
+        self.scan_refresh_scoped(DiffTrigger::Rescan, false)
+    }
+
     /// `scan_refresh`, with `DiffTrigger::Bytes` hashing every file on a
     /// ready graph instead of trusting unchanged stamps. A failed load is
     /// recovered the same way either way (already a cold build).
     pub(crate) fn scan_refresh_with(&self, trigger: DiffTrigger) -> Result<(), LoadError> {
+        self.scan_refresh_scoped(trigger, true)
+    }
+
+    fn scan_refresh_scoped(&self, trigger: DiffTrigger, assets: bool) -> Result<(), LoadError> {
         let mut status = self.core.load.status.lock().unwrap();
         while matches!(*status, LoadStatus::Loading) {
             status = self.core.load.ready.wait(status).unwrap();
@@ -997,9 +1072,16 @@ impl WatchHandle {
                     });
                 }
                 let _writer = self.core.writer.lock().unwrap();
-                let result = self
-                    .core
-                    .reconcile_locked(None, true, true, DiffTrigger::Recovery);
+                let mut observed = Observations::new();
+                let result = self.core.reconcile_timed(
+                    None,
+                    true,
+                    true,
+                    None,
+                    DiffTrigger::Recovery,
+                    None,
+                    Some(&mut observed),
+                );
                 #[cfg(test)]
                 crate::store::pause_at_hook(&self.core.recovery_reconcile_pause);
                 if let Err(error) = result {
@@ -1010,24 +1092,24 @@ impl WatchHandle {
                     *status = LoadStatus::Failed(format!("{error:?}"));
                     return Err(error);
                 }
-                // The recovery publication rebuilds every index: the same
-                // containment as the first publication, so an index-stage
-                // panic the load already failed on fails this retry too
-                // instead of poisoning the writer (the window refreshes on
-                // every focus).
-                let published = crate::store::contain_index_publication(
-                    &self.core.graph,
-                    &self.core.load,
-                    || {
-                        self.core.changes.publish_with(
-                            Origin::External,
-                            Vec::new(),
-                            false,
-                            Vec::new(),
-                            || *self.core.load.status.lock().unwrap() = LoadStatus::Ready,
-                        );
-                    },
-                );
+                // Initial-publication containment keeps retry panics off the writer.
+                let publish_began = Instant::now();
+                let graph = &self.core.graph;
+                let load = &self.core.load;
+                let published = crate::store::contain_index_publication(graph, load, || {
+                    self.core.changes.publish_with(
+                        Origin::External,
+                        Vec::new(),
+                        false,
+                        Vec::new(),
+                        || {
+                            load.status
+                                .lock()
+                                .unwrap()
+                                .record_ready(graph, publish_began)
+                        },
+                    );
+                });
                 if !published {
                     return Err(LoadError::Failed {
                         reason: "graph publication stopped: an index build panicked".into(),
@@ -1037,19 +1119,64 @@ impl WatchHandle {
                 let _ = self.wake.send(());
                 // A stylesheet edited while the load was failed was never seen.
                 drop(_writer);
+                self.await_observations(observed)?;
                 self.core.observe_custom_css();
                 return Ok(());
             }
             LoadStatus::Ready => drop(status),
             LoadStatus::Loading => unreachable!(),
         }
-        let result = self.core.reconcile(None, true, true, trigger);
-        if result.is_ok() {
+        let result = self.reconcile_refresh(trigger);
+        if result.is_ok() && assets {
             self.core.observe_custom_css();
             self.core.observe_assets(&HashSet::new(), true);
         }
         let _ = self.wake.send(());
         result
+    }
+
+    /// A refresh settles its forwarded owner reads before returning. The
+    /// existing observation acknowledgements follow index delivery; waiting
+    /// here, outside the writer, adds no scan or second read by the watcher.
+    fn reconcile_refresh(&self, trigger: DiffTrigger) -> Result<(), LoadError> {
+        let mut observed = Observations::new();
+        self.core
+            .reconcile_full(true, true, None, trigger, Some(&mut observed))?;
+        self.await_observations(observed)
+    }
+
+    fn await_observations(&self, observations: Observations) -> Result<(), LoadError> {
+        let Observations {
+            done,
+            observed,
+            count,
+        } = observations;
+        drop(done);
+        let deadline = Instant::now()
+            + if on_observer_thread() {
+                Duration::ZERO
+            } else {
+                OBSERVED_WAIT
+            };
+        for _ in 0..count {
+            let failure =
+                match observed.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Ok(())) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        "page owner stopped before observation".into()
+                    }
+                    Ok(Err(error)) => error.to_string(),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        "page owner observation did not finish".into()
+                    }
+                };
+            return Err(if self.core.closed.load(Ordering::Acquire) {
+                LoadError::Closed
+            } else {
+                LoadError::Failed { reason: failure }
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn note_own(&self, files: &[(FileId, Option<FileRev>)]) -> HashSet<PathBuf> {
@@ -1149,6 +1276,19 @@ impl WatchHandle {
         };
         forward(vec![key], Some(done));
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_forward_for_tests(
+        &self,
+        observed: impl Fn(bool) + Send + Sync + 'static,
+    ) {
+        let mut forward = self.core.forward.lock().unwrap();
+        let owner = forward.take().unwrap();
+        *forward = Some(Box::new(move |keys, done| {
+            observed(done.is_some());
+            owner(keys, done);
+        }));
     }
 
     /// Hand `key`'s index to its owner (STEP3 §5). The caller holds the
@@ -1270,6 +1410,13 @@ fn install_watch(
     #[cfg(test)]
     let barrier = Arc::clone(&core.barrier);
     let mut created = notify::recommended_watcher(move |event| {
+        // notify's own event thread delivers the watcher's notifications, so
+        // a cost test bills its work as the watcher's (K5), as `run` does for
+        // the watcher thread. On Windows it allocates a fresh 16 KiB request
+        // buffer per ReadDirectoryChangesW completion; how many completions
+        // land in a measured save depends on the host's scheduling.
+        #[cfg(feature = "test-faults")]
+        crate::cost_counters::mark_watcher_thread();
         #[cfg(test)]
         barrier.pass_gate(&event);
         #[cfg(feature = "test-faults")]
@@ -1343,15 +1490,30 @@ mod tests {
     use super::*;
     use crate::store::{OpenOptions, Store};
 
+    #[test]
+    fn refresh_reports_an_owner_that_drops_its_observation_reply() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pages")).unwrap();
+        fs::write(root.path().join("pages/A.md"), "- present\n").unwrap();
+        let store = Store::open(root.path(), Default::default()).unwrap().0;
+        store.whole_graph_reconciled().unwrap();
+        store.watch.stop_background_for_test();
+        {
+            let _writer = store.writer.lock().unwrap();
+            store.graph.hold_unhosted("pages/A.md");
+            store.publish_retired();
+        }
+        // The owner vanishes after accepting the forward, with no reply.
+        *store.watch.core.forward.lock().unwrap() = Some(Box::new(|_, _| {}));
+        let result = store.refresh(crate::Depth::PageStamps);
+        store.close();
+        assert!(
+            matches!(result, Err(LoadError::Failed { reason }) if reason == "page owner stopped before observation")
+        );
+    }
+
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "tine-{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = crate::test_support::fresh_dir(&format!("tine-{tag}-"));
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         root
@@ -1929,8 +2091,7 @@ mod tests {
 
     #[test]
     fn watcher_inventory_and_incremental_path_share_hidden_policy() {
-        let root = std::env::temp_dir().join(format!("tine-hidden-watch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = crate::test_support::fresh_dir("tine-hidden-watch-");
         fs::create_dir_all(root.join("archive/private")).unwrap();
         fs::create_dir_all(root.join("archive/public")).unwrap();
         let hidden = root.join("archive/private/Secret.md");
@@ -1955,19 +2116,51 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Model check of c897398d8: the temp rule is for files. A page inside a
+    /// folder named like a temp is not taken for scratch by its own name; the
+    /// exact route and the full inventory give it the same answer (the
+    /// graph's dot-folder policy, as for any hidden folder), and a page beside
+    /// it is reported.
+    #[test]
+    fn a_page_inside_a_temp_shaped_folder_gets_one_answer() {
+        let root = crate::test_support::fresh_dir("tine-temp-folder-watch-");
+        let folder = root.join("pages/.A.md.4242.21.capture.tmp");
+        fs::create_dir_all(&folder).unwrap();
+        let inside = folder.join("B.md");
+        let beside = root.join("pages/C.md");
+        fs::write(&inside, "- inside\n").unwrap();
+        fs::write(&beside, "- beside\n").unwrap();
+        let config = tine_core::Config::default();
+        let files = collect(&root, &config);
+        let event = notify::Event {
+            kind: notify::EventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Any,
+            )),
+            paths: vec![inside.clone(), beside.clone()],
+            attrs: Default::default(),
+        };
+        assert_eq!(
+            incremental_paths(&event),
+            Some(vec![inside.clone(), beside.clone()]),
+            "the folder's name does not make its page scratch"
+        );
+        let mut pending = Pending::default();
+        pending.add(Ok(event), &root, &config);
+        assert_eq!(
+            pending.paths.contains(&inside),
+            files.contains_key(&inside),
+            "exact route and inventory disagree"
+        );
+        assert!(pending.paths.contains(&beside));
+        assert!(files.contains_key(&beside));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn windows_any_events_on_exact_text_files_stay_incremental() {
         use notify::event::{CreateKind, EventKind, ModifyKind, RemoveKind};
 
-        let root = std::env::temp_dir().join(format!(
-            "tine-win-any-{}-{}",
-            std::process::id(),
-            // Debug of SystemTime prints `{` and `:`; Windows rejects them in file names.
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = crate::test_support::fresh_dir("tine-win-any-");
         let pages = root.join("pages");
         fs::create_dir_all(&pages).unwrap();
         let text = pages.join("TINE版本更新提示词.md");
@@ -2137,6 +2330,8 @@ mod tests {
         )
         .unwrap()
         .0;
+        let store = std::sync::Arc::new(store);
+        let host_writer = crate::test_host_writer::HostWriter::start(&store);
         store.whole_graph().unwrap();
         std::thread::sleep(Duration::from_millis(400));
         let core = store.watch.core_for_load();
@@ -2146,17 +2341,14 @@ mod tests {
             let read = store.page(&id).unwrap();
             let mut doc = read.doc;
             doc.blocks[0].raw = format!("edit {round}");
-            let mut tx = store.page_plan(Some(crate::EditKind::ReplacePage));
-            tx.save_page(
-                &[crate::EditKind::ReplacePage],
-                &id,
-                crate::SaveBase::Existing(read.rev),
-                &doc,
-            );
-            assert!(matches!(
-                tx.commit_internal(),
-                crate::TxOutcome::Committed { .. }
-            ));
+            host_writer
+                .save(
+                    crate::EditKind::ReplacePage,
+                    &id,
+                    crate::SaveBase::Existing(read.rev),
+                    &doc,
+                )
+                .unwrap();
             std::thread::sleep(Duration::from_millis(600));
         }
         assert_eq!(
@@ -2174,18 +2366,110 @@ mod tests {
             assert!(Instant::now() < deadline, "external edit never observed");
             std::thread::sleep(Duration::from_millis(50));
         }
+        drop(host_writer);
         store.close();
         drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// No page takes the copy path (`atomic_copy_new` / `atomic_copy_file_new`),
+    /// so its temps never cost the page lane a full stat diff: a streamed
+    /// page create is refused before any write, and the watcher sees nothing.
+    /// Pages are written only by the page host, through `PreparedWrite`.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_streamed_page_create_is_refused_before_any_write() {
+        let root = temp_root("streamed-create-refused");
+        fs::create_dir_all(root.join("pages")).unwrap();
+        fs::write(root.join("pages/A.md"), "- a\n").unwrap();
+        let source = root.join("source.bin");
+        fs::write(&source, "- streamed\n").unwrap();
+        let store = Store::open(
+            &root,
+            OpenOptions {
+                approved_external_assets: None,
+                watch: WatchMode::Notify,
+                launch_checkpoint: None,
+            },
+        )
+        .unwrap()
+        .0;
+        store.whole_graph().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        let core = store.watch.core_for_load();
+        let before = core.event_full_diffs.load(Ordering::Relaxed);
+        let id = store.file_id(crate::Area::Pages, "S.md").unwrap();
+        let mut tx = store.transaction(Some(crate::EditKind::ReplacePage));
+        tx.create(
+            &id,
+            crate::Content::Stream {
+                source: fs::File::open(&source).unwrap(),
+                max_bytes: 1024,
+            },
+        );
+        let outcome = tx.commit();
+        assert!(
+            matches!(
+                &outcome,
+                crate::TxOutcome::NotCommitted {
+                    why: crate::Why::Refused(crate::Refusal::InvalidTarget(_)),
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        let names: Vec<_> = fs::read_dir(root.join("pages"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["A.md"]);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(core.event_full_diffs.load(Ordering::Relaxed) - before, 0);
+        store.close();
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The graph watcher's exact-event route, through `incremental_paths`: a
+    /// name in the one scratch set (every current and shipped tag, of a page
+    /// or any other name, the fixed forms and a temp of one) is no change; a
+    /// user's file that only looks alike, or another program's `.tmp`, is an
+    /// ordinary file and takes the full diff (reviews of 6fb074e9f and
+    /// 5582895519).
+    #[test]
+    fn atomic_temp_recognises_every_tine_temp_beside_graph_text() {
+        use notify::event::{CreateKind, EventKind};
+        let pages = Path::new("/g/pages");
+        let route = |name: &str| {
+            incremental_paths(&notify::Event {
+                kind: EventKind::Create(CreateKind::File),
+                paths: vec![pages.join(name)],
+                attrs: Default::default(),
+            })
+        };
+        let mut tine = crate::atomic_file::tine_temp_names("A.md");
+        tine.extend(crate::atomic_file::tine_temp_names("x.png"));
+        tine.extend(crate::atomic_file::tine_temp_names("config.edn"));
+        for name in &tine {
+            assert!(atomic_temp(&pages.join(name)), "{name}");
+            assert_eq!(route(name), Some(Vec::new()), "{name}");
+        }
+        let mut user: Vec<&str> = crate::atomic_file::TEMP_LOOK_ALIKES.to_vec();
+        user.extend([
+            "A.md.tmp",
+            ".A.md.tmp",
+            ".A.md.1.2.backup.tmp",
+            ".A.md.1.2new.tmp",
+        ]);
+        for name in user {
+            assert!(!atomic_temp(&pages.join(name)), "{name}");
+            assert_eq!(route(name), None, "{name}");
+        }
+    }
+
     #[test]
     fn failed_reread_keeps_old_view_and_retries_unchanged_file() {
-        let root = std::env::temp_dir().join(format!(
-            "tine-watch-reread-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = crate::test_support::fresh_dir("tine-watch-reread-");
         fs::create_dir_all(root.join("pages")).unwrap();
         let path = root.join("pages/A.md");
         fs::write(&path, "- old\n").unwrap();
@@ -2209,7 +2493,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .set_modified(tine_core::clock::system_now() - Duration::from_secs(3600))
             .unwrap();
         store
             .graph
@@ -2220,7 +2504,7 @@ mod tests {
         assert!(store
             .whole_graph()
             .unwrap()
-            .corpus()
+            .corpus(None, false)
             .pages
             .iter()
             .any(|page| { page.name == "A" && page.document.roots[0].raw().contains("old") }));
@@ -2234,7 +2518,7 @@ mod tests {
         assert!(store
             .whole_graph()
             .unwrap()
-            .corpus()
+            .corpus(None, false)
             .pages
             .iter()
             .any(|page| {
@@ -2255,7 +2539,7 @@ mod tests {
         assert!(store
             .whole_graph()
             .unwrap()
-            .corpus()
+            .corpus(None, false)
             .pages
             .iter()
             .any(|page| {
@@ -2268,13 +2552,16 @@ mod tests {
             .unwrap()
             .expect("retried page publication");
         assert_eq!(
-            change.page(&FileId::from("pages/A.md".to_owned())),
-            Some((tine_core::model::PageKind::Page, "A"))
+            change
+                .pages()
+                .map(|(id, _, kind, name)| (id.as_str(), kind, name))
+                .collect::<Vec<_>>(),
+            vec![("pages/A.md", tine_core::model::PageKind::Page, "A")]
         );
         assert!(store
             .whole_graph()
             .unwrap()
-            .corpus()
+            .corpus(None, false)
             .pages
             .iter()
             .any(|page| {

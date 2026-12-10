@@ -11,6 +11,7 @@ import { exportNodesFor, formatForPage } from "../document";
 import { backend } from "../backend";
 import { writeClipboardText } from "../clipboard";
 import { resolveBlockBatched, resolvedBlockRefSync } from "../resolveBatch";
+import { embedBlockTarget, embedPageTarget } from "../embedTarget";
 import { visibleBody, isRenderHiddenProp } from "../render/block";
 import { parseBlock, blockRegions, propertyValueInline } from "../render/parse";
 import { splitTrailingMap } from "../editor/edn";
@@ -26,6 +27,7 @@ import {
 } from "../editor/exportText";
 import { exportOpml } from "../editor/exportOpml";
 import { exportHtml } from "../editor/exportHtml";
+import { referenceExportAtDepth, referenceExportCandidates } from "../editor/exportProjection";
 import type { Block, Format, Inline, ListItem } from "../render/ast";
 import type { BlockDto, PageDto, QueryExportResult, QueryExportSpec, RefGroup } from "../types";
 import { registerTransientLayer } from "../transientLayers";
@@ -40,7 +42,7 @@ type ExportFormat = "text" | "opml" | "html";
 function loadOptions(): ExportOptions {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (raw) return { ...DEFAULT_EXPORT_OPTIONS, ...JSON.parse(raw) };
+    if (raw) return { ...DEFAULT_EXPORT_OPTIONS, ...JSON.parse(raw), includeComments: true };
   } catch {
     /* ignore malformed/missing */
   }
@@ -48,7 +50,8 @@ function loadOptions(): ExportOptions {
 }
 function saveOptions(o: ExportOptions): void {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(o));
+    const { includeComments: _, ...saved } = o;
+    localStorage.setItem(STORE_KEY, JSON.stringify(saved));
   } catch {
     /* storage unavailable — non-fatal */
   }
@@ -79,6 +82,7 @@ const MAX_DEPTHS: MaxDepth[] = ["all", 1, 2, 3, 4, 5, 6, 7, 8, 9];
 // `sourceOnly` toggles are moot in rendered mode (the markers are already gone).
 type ExportToggle = { key: keyof ExportOptions; label: Msg; sourceOnly?: boolean; renderedOnly?: boolean };
 const COMMON_TOGGLES: ExportToggle[] = [
+  { key: "includeComments", label: msg("export-include-comments") },
   { key: "stripLinks", label: msg("export-modal-links-text") },
   { key: "removeEmphasis", label: msg("export-modal-remove-emphasis"), sourceOnly: true },
   { key: "removeTags", label: msg("export-modal-remove-tags") },
@@ -147,18 +151,19 @@ function macroArg(args: string[]): string {
   return args.join(", ").trim();
 }
 
-function blockRefTarget(s: string): string | null {
-  return /^\(\(([^)]+)\)\)$/.exec(s.trim())?.[1] ?? null;
-}
-
-function pageRefTarget(s: string): string | null {
-  return /^\[\[([^\]]+)\]\]$/.exec(s.trim())?.[1] ?? null;
-}
-
 /** Project a bounded DTO subtree into the export serializer's read-only forest.
  * Cost is O(blocks and descendants); it does not read or write the graph. */
-export function blockDtosToExportNodes(blocks: BlockDto[], format: Format): ExportNode[] {
-  return blocks.map((b) => ({ raw: b.raw, format, children: blockDtosToExportNodes(b.children, format) }));
+export function blockDtosToExportNodes(
+  blocks: BlockDto[], format: Format, hasParent = false, checked?: ReadonlyMap<string, BlockDto>,
+): ExportNode[] {
+  const convert = (rows: BlockDto[], parent: boolean, nested: boolean): ExportNode[] => rows.map(b => {
+    const selection = checked?.get(b.id);
+    return { id: b.id, raw: b.raw, format, hasParent: parent,
+      ...(nested && selection && { checked: true }),
+      ...(b.comment || selection?.comment ? { comment: { author: null, date: null } } : {}),
+      children: convert(b.children, true, true) };
+  });
+  return convert(blocks, hasParent, false);
 }
 
 function pageToExportNodes(page: PageDto): ExportNode[] {
@@ -166,7 +171,7 @@ function pageToExportNodes(page: PageDto): ExportNode[] {
 }
 
 function refGroupToExportNodes(group: RefGroup): ExportNode[] {
-  return blockDtosToExportNodes(group.blocks, formatForPage(group.page));
+  return blockDtosToExportNodes(group.blocks, group.format ?? formatForPage(group.page, group.kind, group.path));
 }
 
 type PageReadCache = Map<string, Promise<PageDto | null>>;
@@ -185,7 +190,7 @@ export function queryGroupsToExportNodes(result: QueryExportResult): ExportNode[
   return result.groups.map((group) => ({
     raw: group.page,
     format: "md",
-    children: blockDtosToExportNodes(group.blocks, formatForPage(group.page)),
+    children: refGroupToExportNodes(group),
   }));
 }
 
@@ -220,7 +225,7 @@ function collectInlineTargets(inlines: Inline[], targets: WarmTargets): void {
       case "macro": {
         targets.macros.set(macroKey(s.name, s.args), { name: s.name, args: s.args });
         if (s.name.toLowerCase() === "embed") {
-          const uuid = blockRefTarget(macroArg(s.args));
+          const uuid = embedBlockTarget(macroArg(s.args));
           if (uuid) targets.refs.add(uuid);
         }
         break;
@@ -289,7 +294,7 @@ async function warmMacro(
   const arg = macroArg(macro.args);
   try {
     if (name === "embed") {
-      const uuid = blockRefTarget(arg);
+      const uuid = embedBlockTarget(arg);
       if (uuid) {
         const result = await readOwned(owner, backend().previewBlock(uuid, EMBED_EXPORT_NODE_LIMIT));
         if (result.kind === "stale") return;
@@ -303,7 +308,7 @@ async function warmMacro(
         });
         return;
       }
-      const page = pageRefTarget(arg);
+      const page = embedPageTarget(arg);
       if (page) {
         const result = await readOwned(owner, cachedPage(pages, page, "page"));
         if (result.kind === "stale") return;
@@ -376,11 +381,7 @@ async function warmQueryMacros(
  * batch, and page embeds can read whole pages. Cost grows with refs, queries
  * and embedded page content. Failed resolutions generally leave the literal
  * macro for export; stale graph ownership stops later phases. */
-export function warmExportResolutions(nodes: ExportNode[], warmed: Map<string, WarmedMacro>): Promise<void> {
-  return warmExportResolutionsOwned(nodes, warmed, graphOwner());
-}
-
-async function warmExportResolutionsOwned(nodes: ExportNode[], warmed: Map<string, WarmedMacro>, owner: Owner, refsOwned: ResolvedRefs = new Map()): Promise<void> {
+export async function warmExportResolutionsOwned(nodes: ExportNode[], warmed: Map<string, WarmedMacro>, owner: Owner, refsOwned: ResolvedRefs = new Map()): Promise<void> {
   const targets: WarmTargets = { refs: new Set(), macros: new Map() };
   const pages: PageReadCache = new Map();
   const seenRefs = new Set<string>(), seenMacros = new Set<string>();
@@ -453,6 +454,20 @@ function Modal(props: { request: ExportRequest }): JSX.Element {
   // the preview recomputes from it as options change. Rendered mode applies the
   // typographic glyphs exactly when the app displays them (not persisted).
   const nodes = "nodes" in props.request ? props.request.nodes : exportNodesFor(props.request.ids);
+  const grouped = "nodes" in props.request && props.request.groupedDepth;
+  let candidates: ExportNode[][] | undefined;
+  const depth = createMemo(() => opts().maxDepth ?? "all");
+  // The page label sits one level above the selected reference roots.
+  const maxDepth = createMemo(() => {
+    const level = depth();
+    return grouped && level !== "all" ? level + 1 : level;
+  });
+  const visibleNodes = createMemo(() => {
+    const level = depth();
+    if (!grouped || level === "all") return nodes;
+    const groups = candidates ??= nodes.map(group => referenceExportCandidates(group.children));
+    return nodes.map((group, index) => ({ ...group, children: referenceExportAtDepth(groups[index], level) }));
+  });
   // Name the preserved syntax after the selection's actual format (GH #352).
   const sourceLabel = () => {
     const formats = new Set(nodes.map((n) => n.format ?? "md"));
@@ -493,7 +508,7 @@ function Modal(props: { request: ExportRequest }): JSX.Element {
     warmRev();
     expansions = 0;
     const markupOptions = {
-      ...opts(), resolveBlockRef,
+      ...opts(), maxDepth: maxDepth(), resolveBlockRef,
       resolveEmbed: (name: string, args: string[]) => {
         const result = warmedMacros.get(macroKey(name, args));
         return result?.kind === "nodes" ? [
@@ -502,9 +517,9 @@ function Modal(props: { request: ExportRequest }): JSX.Element {
         ] : null;
       },
     };
-    if (format() === "opml") return exportOpml(nodes, markupOptions);
-    if (format() === "html") return exportHtml(nodes, markupOptions);
-    return exportOutline(nodes, {
+    if (format() === "opml") return exportOpml(visibleNodes(), markupOptions);
+    if (format() === "html") return exportHtml(visibleNodes(), markupOptions);
+    return exportOutline(visibleNodes(), {
       ...markupOptions,
       typographicGlyphs: typographyMode() === "render",
       resolveBlockRef,

@@ -8,7 +8,6 @@ toast-repeat-count = shown { $count } times
 toast-copied = Error message copied
 toast-copy-failed = Couldn't copy the message; select its text instead.
 toast-graph-folder-reveal-failed = Could not show the graph folder: { $error }
-toast-link-outside-graph = { $dest } points outside the graph folder, so Tine does not open it.
 toast-wsl-rootfs-warning = This graph is inside a WSL1 rootfs. Windows access can corrupt Linux files. Open it through \\wsl.localhost\<distro>\… instead.
 # $progress (string): `tine serve`'s progress as it reports it.
 toast-graph-open-owner-waiting = Finishing the command line's work on this graph ({ $progress })…
@@ -33,7 +32,9 @@ binding-some-state-of-the-previous-graph-could-not = Some state of the previous 
 
 binding-was-not-saved-it-was-opened-in-a = { $what } was not saved: it was opened in a graph that is no longer open.
 
+block-ref-actions-select-an-authored-block-to-remove = Select a block with an author (or edit one) to remove its author
 block-ref-actions-select-blocks-or-edit-one-to-copy-their = Select blocks (or edit one) to copy their block refs
+block-ref-actions-select-blocks-or-edit-one-to-set-depth = Select blocks (or edit one) to set their depth
 
 block-ref-actions-too-much-selected-to-duplicate = Too much selected to duplicate
 
@@ -141,10 +142,12 @@ quick-switcher-could-not-create-it-will-be-saved-on = Could not create “{ $nam
 # $error is an untranslated diagnostic from the operating system or backend.
 quick-switcher-could-not-create = Could not create “{ $name }”: { $error }
 
+# $error is an untranslated diagnostic from the operating system or backend.
+quick-switcher-could-not-apply-page-template = Created “{ $name }” without its page template: { $error }
+
 quick-switcher-that-pane-is-no-longer-available-close-this = That pane is no longer available. Close this search and try again.
 
 # $error is an untranslated diagnostic from the operating system or backend.
-sidebar-couldn-t-remove-graph = Couldn't remove graph. ({ $error })
 
 # $error is an untranslated diagnostic from the operating system or backend.
 sidebar-couldn-t-open-the-graph-picker = Couldn't open the graph picker. ({ $error })
@@ -216,6 +219,8 @@ moves-outline-is-too-deep-to-move = Outline is too deep to move
 # Shown when a move, drop, paste or indent would put a block above (or under) a page's properties (GH #210).
 kernel-page-properties-stay-at-the-top-of-the-page = Page properties stay at the top of the page
 kernel-block-cant-be-indented-under-page-properties = A block can't be indented under the page properties
+# Shown when the parser fails during an outline edit (Enter, Tab, a move, a merge); $detail is its error message, which names no page text.
+kernel-outline-edit-failed = Couldn't change the outline: the parser failed. Nothing was changed. { $detail }
 
 paste-pasted-outline-is-too-deep = Pasted outline is too deep
 
@@ -226,9 +231,18 @@ properties-page-header-properties-must-contain-only-valid-key = Page-header prop
 # $line is the 1-based line number inside the page-properties block; $text is that line, shortened.
 properties-page-header-bad-line = Page properties can't be saved yet: line { $line } of the properties block, "{ $text }", is not a key:: value property. Fix or remove it.
 
+properties-page-header-blank-line-before = Page properties can't be saved yet: the blank line before line { $line }, "{ $text }", ends the page properties, so that line would become page text. Remove the blank line to keep one properties block.
+
 properties-page-header-has-child-blocks = Page properties can't be saved yet: the properties block has child blocks. Outdent or delete them.
 
 selection-outline-is-too-deep-to-indent = Outline is too deep to indent
+selection-merge-needs-two-blocks = Select two or more blocks to merge
+selection-merge-not-in-results = Blocks in a results list can’t be merged; select them on their own page
+selection-merge-one-page-only = Selected blocks from more than one page can’t be merged
+selection-merge-read-only = Can’t merge: a selected block is on a read-only page
+selection-merge-would-break-a-reference = Can’t merge these blocks: a block other than the first is referenced by its block ID, and the merged block can keep only one block ID
+selection-merge-special-blocks = Can’t merge blocks that hold a query, an embed, a sheet or a PDF highlight
+selection-merge-refused = Can’t merge these blocks
 
 # $error is an untranslated diagnostic from the operating system or backend.
 graph-rewrite-rename-failed = Rename failed: { $error }
@@ -261,10 +275,10 @@ gpu-tine-is-rendering-on-the-cpu-your-gpu = Tine is rendering on the CPU — you
 
 graph-open-failure-couldn-t-open-the-graph = Couldn't open the graph. ({ $detail })
 
-graph-preferences-could-not-save = Could not save { $label }.
 
 # $error is an untranslated diagnostic from the operating system or backend.
 graph-session-couldn-t-save-the-journal-template-setting = Couldn't save the journal template setting. ({ $error })
+graph-session-couldn-t-save-the-page-template-setting = Couldn't save the page template setting. ({ $error })
 
 # $error is an untranslated diagnostic from the operating system or backend.
 guide-couldn-t-open-the-guide = Couldn't open the Guide. ({ $error })
@@ -295,7 +309,6 @@ launcher-ranking-could-not-load-adaptive-launcher-ranking-preference = Could not
 
 move-notice-moved-in = Moved in { $page }
 
-preference-writes-could-not-save = Could not save { $label }.
 
 preference-writes-could-not-load = Could not load { $label }.
 
@@ -383,12 +396,16 @@ ui-failure-logbook = Couldn't read or update a time-tracking entry.
 ui-failure-marker-read = Couldn't read a task marker from a block. It is shown as plain text.
 
 ui-failure-page-header-read = Couldn't read a page's property header. It is shown as ordinary text.
+ui-failure-page-property-edit = Couldn't change this page property. The page was not changed.
 
 ui-failure-export-preview = Couldn't prepare a block for the export preview. It is shown unresolved.
 
 ui-failure-sheet-export = Couldn't read the sheets for export. They are exported as plain outlines.
+ui-failure-editor-load = Couldn't load the CodeMirror editor. You can keep editing with the classic editor.
 
-ui-failure-config-read = Couldn't read config.edn. The graph is open read-only; repair the config and reopen the graph.
+ui-failure-config-read = Couldn't read config.edn. The graph is read-only; repair the config to resume editing.
+
+ui-failure-config-read-after = { $done }, but config.edn couldn't be read. The graph is read-only; repair the config to resume editing.
 
 ui-failure-conflict-inventory = Couldn't refresh conflicts. The last successful inventory is kept.
 
@@ -533,10 +550,21 @@ page-props-stale-panel =
         [page] This page changed or was reloaded while its properties panel was open, so "{ $key }" was not saved. Reopen the panel to edit it.
        *[block] This block changed or was reloaded while its properties panel was open, so "{ $key }" was not saved. Reopen the panel to edit it.
     }
+graph-rewrite-config-skipped = “{ $page }” was renamed, but config.edn was left unchanged ({ $reason }), so its home page and favorites may still name the old page.
 graph-rewrite-conflicted-referrers =
     { $count ->
         [one] One page still mid-merge keeps its references to “{ $page }”: { $files }. Resolve the merge, then update them.
        *[other] { NUMBER($count, useGrouping: 0) } pages still mid-merge keep their references to “{ $page }”: { $files }. Resolve the merge, then update them.
+    }
+graph-rewrite-unspellable-sites =
+    { $count ->
+        [one] Renaming “{ $page }” left one place as it was, because it cannot hold the new name: in { $files }. Change it by hand if needed.
+       *[other] Renaming “{ $page }” left { NUMBER($count, useGrouping: 0) } places as they were, because they cannot hold the new name: in { $files }. Change them by hand if needed.
+    }
+graph-rewrite-respelled-keys =
+    { $count ->
+        [one] Renaming “{ $page }” rewrote one property key in key spelling (lower case, hyphens for spaces): in { $files }.
+       *[other] Renaming “{ $page }” rewrote { NUMBER($count, useGrouping: 0) } property keys in key spelling (lower case, hyphens for spaces): in { $files }.
     }
 block-link-copy-save-failed =
     { $kind ->
@@ -554,3 +582,17 @@ block-link-copy-copied =
            *[other] Copied block embeds
         }
     }
+rename-refused-first-save = Couldn't rename or merge: Tine would change the layout of { $file } the first time it saves it, so it cannot rewrite that file during a rename or merge. Nothing was renamed or merged. Save that file once, then try the same request again.
+rename-refused-check-failed = Tine stopped because its own check failed for { $file }. Nothing was renamed or merged. Please report this bug using “{ help-report-a-bug-request-a-feature }” in Help.
+rename-save-and-retry = Save it and rename
+rename-recovery-failed = Couldn't finish saving the file and renaming. The rename was not repeated if the save failed. { $error }
+rename-refused-header-children = Couldn't merge: blocks under the header in { $file } would lose their parent. Move them out from under the header, then try again. Nothing was merged.
+rename-refused-hidden-occurrence = Couldn't merge: references in the page properties of { $file } would stop working when moved into the merged page. Move those references into ordinary blocks, then try again. Nothing was merged.
+rename-refused-survivor-identity = Couldn't merge: the title in the first block of { $file } would give the remaining page a different name. Save that file once with its intended page title, then try again. Nothing was merged.
+rename-refused-taken = Couldn't rename: { $file } now owns that name. Start the rename again to review the merge choice.
+rename-refused-unsaved-mention = Couldn't rename: “{ $page }” has changes Tine could not save, and they mention “{ $from }”, so the rename could not update them. Save or discard those changes, then rename again. Your pending edits are still here.
+rename-refused-unsaved = Couldn't rename: “{ $page }” has changes Tine could not save. Save or discard them, then rename again. Your pending edits are still here.
+rename-unchanged-spelling = Nothing renamed: “{ $to }” already has that spelling.
+rename-unchanged-unused = Nothing renamed: no page file or reference uses “{ $from }” yet.
+rename-refused-busy = Another rename is still rewriting the graph. Try again when it finishes.
+rename-uncertain = The graph changed while renaming “{ $from }”. Check whether “{ $to }” exists before trying again.

@@ -37,7 +37,8 @@ const LEGACY_WRITERS: &[&str] = &[
 // callers: warm_cache_cancellable in store.rs/watch.rs; invalidate_cache in
 // restore.rs/transaction.rs; sync_file_internal and forget_file_internal in
 // watch.rs; transaction_publish_page in transaction.rs. All other test writes
-// must go through Store. Transaction::save_page is a production write boundary.
+// must go through Store. PagePlan::save_page is plan-only: the page host
+// performs page writes.
 const ALLOWED_GRAPH_UNIT_CALLS: &[(&str, &str, &str)] = &[
     (
         "crates/tine-store/src/gh221_malformed_html_tests.rs",
@@ -77,6 +78,18 @@ const ALLOWED_GRAPH_UNIT_CALLS: &[(&str, &str, &str)] = &[
     (
         "crates/tine-store/src/store/loading_save_tests.rs",
         "an_unexplained_cache_move_during_the_parse_still_rebuilds_correctly",
+        "invalidate_cache",
+    ),
+    // These read/save-admission regressions deliberately discard the derived
+    // cache to exercise the same unreadable bytes with a cold cache.
+    (
+        "crates/tine-store/src/store/load_panic_tests.rs",
+        "an_unreadable_page_refuses_cold_and_warm_reads",
+        "invalidate_cache",
+    ),
+    (
+        "crates/tine-store/src/store/load_panic_tests.rs",
+        "an_unreadable_pages_edit_cannot_be_saved_cold_or_warm",
         "invalidate_cache",
     ),
     (

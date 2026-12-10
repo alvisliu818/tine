@@ -10,6 +10,7 @@ import { backend } from "../backend";
 import { blockRunResult } from "../tests/queryReadingsTestkit";
 import { clearAssetBlobCache } from "../assetCache";
 import { initLocalFileSettings } from "../localFileSettings";
+import * as linkSchemePolicy from "../linkSchemePolicy";
 
 // A few render paths reach back into the wasm parser (e.g. a properties block
 // renders each value via InlineText → parseBlock). Node supports WebAssembly +
@@ -55,7 +56,7 @@ describe("renderInlines", () => {
       { k: "link", url: { type: "page_ref", v: "/Cafe\u0301/" }, full: "[[/Cafe\u0301/]]" },
     ]);
     expect(host.querySelector('a.tag[data-ref="ai-note"]')?.textContent).toBe("#AI-Note");
-    expect(host.querySelector('a.page-ref[data-ref="parent/elias"]')?.textContent).toBe("writer");
+    expect(host.querySelector('a.page-ref[data-ref="parent/elias"]')?.textContent).toBe("[[writer]]"); // brackets default on, around the label (GH #966)
     expect(host.querySelector('a.page-ref[data-ref="café"]')).not.toBeNull();
   });
 
@@ -356,6 +357,23 @@ describe("renderInlines", () => {
       preference.mockResolvedValue(false);
       await initLocalFileSettings();
     }
+  });
+
+  it("applies the same resource scheme policy to Hiccup images", () => {
+    const output = html(() => <AstBody raw={'[:img {:src "tel:+12025550120" :alt "preview"}]'} />);
+    expect(output).toContain('alt="preview"');
+    expect(output).not.toContain("tel:");
+  });
+
+  it("routes fixed page and block references without classifying their destinations", () => {
+    const decide = vi.spyOn(linkSchemePolicy, "anchorDecision");
+    const output = inl([
+      { k: "link", url: { type: "page_ref", v: "https://example.test" }, full: "[[https://example.test]]" },
+      { k: "link", url: { type: "block_ref", v: "18ee770d-b821-4af0-af69-7815dc3d0eb6" }, full: "((18ee770d-b821-4af0-af69-7815dc3d0eb6))" },
+    ]);
+    expect(output).toContain("page-ref");
+    expect(output).toContain("block-ref");
+    expect(decide).not.toHaveBeenCalled();
   });
 
   it("D29: embeds the iframe's src rather than a data-src lookalike", () => {
@@ -746,6 +764,23 @@ describe("user macro helpers", () => {
     expect(h).toContain('<div class="direct-block">block</div>');
     expect(h).not.toContain("[:span.direct-inline");
     expect(h).not.toContain("[:div.direct-block");
+  });
+
+  it("re-renders a shown macro when :macros changes, with no data refresh", () => {
+    // A config.edn edit refreshes graphMeta only (og-perf-publish review F2).
+    setGraphMeta({ macros: { greet: '[:span.greet-one "Hello"]' } } as never);
+    const div = document.createElement("div");
+    const dispose = render(() => <AstBody raw="before {{greet}} {{later}}" />, div);
+    expect(div.innerHTML).toContain('class="greet-one"');
+    expect(div.innerHTML).toContain("{{later}}");
+    setGraphMeta({ macros: { greet: '[:span.greet-two "Hi"]', later: '[:span.later "Now"]' } } as never);
+    expect(div.innerHTML).toContain('class="greet-two"');
+    expect(div.innerHTML).not.toContain('class="greet-one"');
+    expect(div.innerHTML).toContain('class="later"');
+    setGraphMeta({ macros: {} } as never);
+    expect(div.innerHTML).toContain("{{greet}}");
+    expect(div.innerHTML).not.toContain('class="greet-two"');
+    dispose();
   });
 
   it("keeps raw-HTML macro output sanitized", () => {

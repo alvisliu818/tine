@@ -1,4 +1,6 @@
 import { PAGE_ICON_PROPERTIES, PAGE_ICON_PROPERTY } from "../pageIconImage";
+import { toggleCommentMargin } from "../commentMargin";
+import { commentMarginHidden } from "../commentMarginPref";
 import { markPageSeenNow, seenAvailable, seenIdentityOf } from "../seen/seenState";
 import { pageIconPropertyInUse, readPageIconProperty } from "../pageIconBatch";
 import { focusOnMount } from "../focusOnMount";
@@ -13,21 +15,24 @@ import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
 import { pushToast } from "../toasts";
 import { bindingOwner, graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
-import { isConflicted, pageInstanceGeneration } from "../document";
-import { graphMeta, setJournalTemplate } from "../graphSession";
+import { isConflicted, pageInstanceGeneration, pageReadOnly } from "../document";
+import { graphMeta, setJournalTemplate, setPageTemplate } from "../graphSession";
+import { isGuidePageName } from "../guide";
 import { openPage, openPageTarget, openPageTargetInNewTab, openPageAtBlock, pageTargetMatchesLoaded, type PageTarget } from "../router";
 import { focusedRouter, removePageTargetAcrossPanes } from "../panes";
 import "../graph"; // installs the document rename's navigation refresh handler
 import { backend } from "../backend";
 import { setPageProperty } from "../document";
 import { carryDay } from "../carry";
+import { sharesPageName } from "../conflictQueue";
 import { journalTitle, appNow } from "../journal";
 import { BLOCK_COLOR_NAMES, BLOCK_COLOR_SWATCH } from "../blockColors";
-import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionMarkdown, withUndoUnit, setBlockProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, node as docNode } from "../document";
+import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionClaim, selectionMarkdown, withUndoUnit, setBlockProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, node as docNode } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
-import { openDurableBlock } from "../blockRefActions";
+import { openDurableBlock, removeAuthor, removeAuthorTarget } from "../blockRefActions";
 import { editOccurrence, removeOccurrence, replaceOccurrenceWithEmbed, replaceOccurrenceWithTargetText, type OwnedOccurrence } from "../refOccurrence";
-import { commentOnRenderedSelection, renderedSelectionIn } from "../commentActions";
+import { collapseComments, commentOnRenderedSelection, renderedSelectionIn } from "../commentActions";
+import { threadRootOf } from "../document";
 import { favoriteBlock, isFavoriteBlock, unfavoriteBlock } from "../favorites";
 import { t, msg, render as renderUiText, type UiText, type Msg } from "../i18n";
 import { canFlatten, flatten, hierarchify } from "../sheet/restructure";
@@ -35,7 +40,7 @@ import { canConvertPipeTableToGrid, convertGridToPipeTable, convertPipeTableToGr
 import { appendSheetCellChild, deleteColumn, setBoardGroupBy } from "../sheet/mutations";
 import { cellBlockId, cellForBlockId, cellOwner, cellSel, focusCell, setCellSel } from "../sheet/selection";
 import { boardGroupByOptions, fieldIdsForBlocks, fieldLabel, isFieldId, type FieldId } from "../sheet/fields";
-import { endEdit, startEditing } from "../editorController";
+import { startEditing } from "../editorController";
 import { copyStripCollapsed } from "../copySettings";
 import { copyBlockOutline, writeClipboardText } from "../clipboard";
 import { cutBlocks } from "../cut";
@@ -44,6 +49,7 @@ import type { PageKind } from "../types";
 import { registerTransientLayer } from "../transientLayers";
 import { openInPageFind } from "../inpageFind";
 import { isHTMLElementNode, requestFrame, viewportOf } from "../windowRealm";
+import { isRtlContext } from "../render/textDirection";
 
 function reportCopy(write: Promise<void>, okMsg: Msg): void {
   void write.then(() => pushToast(okMsg, "success"))
@@ -85,7 +91,9 @@ export function placeSubmenu(
   submenuWidth: number,
   vw: number,
   margin = 6,
+  rtl = false,
 ): "right" | "left" | "over" {
+  if (rtl && menuLeft - submenuWidth >= margin) return "left";
   if (menuLeft + menuWidth + submenuWidth <= vw - margin) return "right";
   if (menuLeft - submenuWidth >= margin) return "left";
   return "over";
@@ -132,7 +140,7 @@ export function ContextMenu(): JSX.Element {
         0,
         ...[...el.querySelectorAll<HTMLElement>(".ctx-submenu-menu")].map((sub) => sub.getBoundingClientRect().width),
       );
-      setSubmenuSide(placeSubmenu(placed.left, r.width, widest, viewport.width));
+      setSubmenuSide(placeSubmenu(placed.left, r.width, widest, viewport.width, 6, isRtlContext(el)));
       if (cm.kind === "page") {
         el.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
       }
@@ -729,13 +737,13 @@ function MakeTemplate(props: { id: string; close: () => void }): JSX.Element {
     const owner = bindingOwner();
     let existing;
     try {
-      existing = await readOwned(owner, backend().listTemplates());
+      existing = await readOwned(owner, backend().listTemplateNames());
     } catch (error) {
       if (owner()) reportUiFailure("template-read", error);
       return;
     }
     if (existing.kind === "stale") return;
-    if (existing.value.some((t) => t.name.toLowerCase() === title.toLowerCase())) {
+    if (existing.value.some((name) => name.toLowerCase() === title.toLowerCase())) {
       pushToast(msg("context-menu-ui-a-template-named-already-exists", { title: title }), "error");
       return;
     }
@@ -804,10 +812,17 @@ function PageMenu(props: {
   const path = props.path ?? openedPage?.id;
   const target = (): PageTarget => ({ name: props.name, pageKind: props.pageKind, ...(path ? { path } : {}) });
   const fav = () => isFavorite(props.name, props.pageKind);
+  // GH #978: a file sharing its name with others is deleted as that file.
+  const twinFile = () => sharesPageName(path) ? path : undefined;
   const readOnly = () => {
     const page = pageByName(props.name);
-    return !pageTargetMatchesLoaded(target(), page) || !!page?.readOnly;
+    return !pageTargetMatchesLoaded(target(), page) || pageReadOnly(page);
   };
+  // A link can name an alias without loading a page of that name. Renaming
+  // is a name operation; Rust's planner decides the source and its offers.
+  // Keep loaded read-only pages and stale pinned file targets guarded.
+  const canRenameName = () => !readOnly()
+    || (!path && !pageByName(props.name) && !isGuidePageName(props.name));
   const runFileAction = async (reveal: boolean) => {
     const owner = graphOwner();
     const name = props.name;
@@ -823,7 +838,7 @@ function PageMenu(props: {
     // changes nothing on disk and is the recovery path a stuck conflict needs
     // (og I1d, master 6f8531344, GH #490).
     let conflicted = isConflicted(name);
-    if (!conflicted && !page!.readOnly && !(await flushPage(name))) {
+    if (!conflicted && !pageReadOnly(page) && !(await flushPage(name))) {
       if (owner()) pushToast(msg("context-menu-ui-couldn-t-save-its-on-disk-file-was-not", { name: name }), "error");
       return;
     }
@@ -853,11 +868,12 @@ function PageMenu(props: {
     const name = props.name;
     const kind = props.pageKind;
     const captured = target();
+    const file = twinFile(); // the pinned target's own path: `target()` carries `path`
     // Native GTK confirm — window.confirm silently returns true here, which would
     // delete the page with no prompt.
     // A conflicted page is deleted through its conflict (master parity): the
     // prompt says the unsaved changes go too.
-    const confirmed = await readOwned(owner, backend().confirm(t("context-menu-ui-delete-the-file-moves-to-the-graph-s-tine", { name, unsaved: isConflicted(name) ? "discard" : "none" }), { okLabel: t("confirm-delete"), cancelLabel: t("confirm-cancel") }));
+    const confirmed = await readOwned(owner, backend().confirm(t("context-menu-ui-delete-the-file-moves-to-the-graph-s-tine", { name: file ?? name, unsaved: isConflicted(name) ? "discard" : "none" }), { okLabel: t("confirm-delete"), cancelLabel: t("confirm-cancel") }));
     if (confirmed.kind === "stale" || !confirmed.value) return;
     if (!captured.path && (pageByName(name) !== openedPage || pageInstanceGeneration(name) !== openedInstance || pageByName(name)?.id !== path)) {
       pushToast(msg("context-menu-ui-this-page-target-changed-reopen-the-page-actions-menu"), "error");
@@ -869,7 +885,7 @@ function PageMenu(props: {
     // Pane routes are retired inside the durable delete, before the page leaves
     // the working set, so no pane renders a route to a purged page (GH #376).
     let failure: UiText = msg("delete-reason-refused");
-    void writeOwned(owner, deletePage(name, kind, captured.path, () => removePageTargetAcrossPanes(captured), reason => { failure = reason; }))
+    void writeOwned(owner, deletePage(name, kind, captured.path, () => removePageTargetAcrossPanes(captured), reason => { failure = reason; }, !!file))
       .then((result) => {
         if (result.kind === "stale") return;
         const ok = result.value;
@@ -884,7 +900,7 @@ function PageMenu(props: {
           const refused = restoreTodayJournalInFeed();
           if (refused) reportPageLoadRefusal(refused);
         }
-        pushToast(msg("context-menu-ui-deleted", { name: name }), "success");
+        pushToast(msg("context-menu-ui-deleted", { name: file ?? name }), "success");
       })
       .catch(error => { if (owner()) pushToast(msg("delete-failed", { reason: String(error) }), "error"); });
   };
@@ -894,8 +910,11 @@ function PageMenu(props: {
     { id: "open-new-tab", label: msg("context-menu-ui-open-in-new-tab"), run: () => { openPageTargetInNewTab(target()); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ id: "open-new-window", label: msg("context-menu-ui-open-in-new-window"), run: () => void openRouteInNewWindow({ ...target(), kind: "page" }) }] : []),
     { id: "favorite-toggle", label: fav() ? msg("context-menu-ui-remove-from-favorites") : msg("context-menu-ui-add-to-favorites"), run: () => toggleFavorite(props.name, props.pageKind) },
+    ...(props.fileActions ? [{ id: "comment-visibility", label: msg(commentMarginHidden() ? "comment-show" : "comment-hide"), run: toggleCommentMargin }] : []),
     { id: "copy-as", label: msg("context-menu-ui-copy-as"), children: [
       { id: "copy-page-ref", label: msg("context-menu-ui-copy-page-ref"), run: () => reportCopy(writeClipboardText(`[[${props.name}]]`), msg("context-menu-ui-copied-page-ref")) },
+      // GH #418: the page-level counterpart of "Copy block embed"; Logseq spells a page embed {{embed [[PAGE]]}}.
+      { id: "copy-page-embed", label: msg("context-menu-ui-copy-page-embed"), run: () => reportCopy(writeClipboardText(`{{embed [[${props.name}]]}}`), msg("context-menu-ui-copied-page-embed")) },
       { id: "copy-link", label: msg("context-menu-ui-copy-link"), run: () => void copyTineLink({ page: props.name }) },
     ] },
     {
@@ -958,7 +977,7 @@ function PageMenu(props: {
       </For>
       {/* Rename is page-only. It expands into an inline input (like MakeTemplate)
           because window.prompt is a silent no-op in WebKitGTK. */}
-      <Show when={!readOnly() && pageMenuAvailability(props.pageKind).rename}>
+      <Show when={canRenameName() && pageMenuAvailability(props.pageKind).rename}>
         <RenamePage name={props.name} pageKind={props.pageKind} path={path} close={props.close} />
       </Show>
       <Show when={!readOnly() && pageMenuAvailability(props.pageKind).delete}>
@@ -967,10 +986,10 @@ function PageMenu(props: {
           class="ctx-item ctx-page-item danger"
           role="menuitem"
           tabIndex={-1}
-          data-page-action-id={props.pageKind === "journal" ? "delete-journal" : "delete-page"}
+          data-page-action-id={twinFile() ? "delete-file" : props.pageKind === "journal" ? "delete-journal" : "delete-page"}
           onClick={() => { void remove(); props.close(false); }}
         >
-          {deletePageMenuLabel(props.pageKind)}
+          {twinFile() ? t("context-menu-delete-file-label", { path: twinFile()! }) : deletePageMenuLabel(props.pageKind)}
         </button>
       </Show>
     </>
@@ -1073,10 +1092,19 @@ function RenamePage(props: {
     let current = graphOwner(live);
     props.close(false);
     if (!next || next === from) return;
+    const finished = (merged: boolean) => {
+      if (!current()) return;
+      openPage(next, kind);
+      pushToast(msg("context-menu-rename-success", { outcome: merged ? "merged" : "renamed", next }), "success");
+    };
     try {
       const target = { name: from, pageKind: kind, ...(path ? { path } : {}) };
-      const renamed = await renameOrMergePage(from, next, target, (refreshed) => { current = ownedWhen(refreshed, live); });
+      const renamed = await renameOrMergePage(from, next, target, (refreshed) => { current = ownedWhen(refreshed, live); }, (done) => finished(done === "merged"));
       if (renamed === "cancelled") return;
+      if (typeof renamed === "object" && "moved" in renamed) {
+        if (current()) openPage(renamed.moved, renamed.kind);
+        return;
+      }
       const message = renameOutcomeMessage(renamed, from, next);
       if (message) {
         // `uncertain` follows a reset that retired `current`; on the same graph
@@ -1085,9 +1113,7 @@ function RenamePage(props: {
         if (show) pushToast(message, renamed === "unchanged" ? "info" : "error");
         return;
       }
-      if (!current()) return;
-      openPage(next, kind);
-      pushToast(msg("context-menu-rename-success", { outcome: renamed === "merged" ? "merged" : "renamed", next }), "success");
+      finished(renamed === "merged");
     } catch (e) {
       pushToast(msg("context-menu-ui-rename-failed", { value1: String(e) }), "error");
     }
@@ -1141,9 +1167,12 @@ function favoriteAction(id: string): MenuAction {
 function blockActions(id: string, x: number, y: number, commentSelection: ReturnType<typeof renderedSelectionIn> = null): MenuAction[] {
   const selected = selectedIds();
   const multi = selected.length > 1 && selected.includes(id);
+  const commentRoot = threadRootOf(id);
+  const commentParent = commentRoot ? docNode(commentRoot)!.parent! : id;
   const ids = multi ? selected : [id];
-  const sameSelection = () => JSON.stringify(selectedIds()) === JSON.stringify(ids);
-  const text = (cut = false) => multi ? selectionMarkdown(cut || undefined) : blockSubtreeMarkdown(id, 0, true, copyStripCollapsed());
+  const owns = multi ? selectionClaim() : () => true; // the selection this menu opened on
+  const authorActions = removeAuthorTarget(ids) !== null ? [{ label: msg("comment-remove-author"), run: () => removeAuthor(ids) }] : [];
+  const text = () => multi ? selectionMarkdown() : blockSubtreeMarkdown(id, 0, true, copyStripCollapsed());
   const copy = () => reportCopy(copyBlockOutline("copy", text(), buildClipboardPayload(ids)), msg("context-menu-ui-copied", { count: ids.length }));
   const writable = ids.every(blockWritable);
   const mutate = (tag: string, action: (target: string) => void) => {
@@ -1155,8 +1184,10 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
   // new-journal default (or clear it if it already is) — right where templates live.
   const tmplName = blockProperty(id, "template");
   const isJournalTmpl = !!tmplName && graphMeta()?.default_journal_template === tmplName;
+  const isPageTmpl = !!tmplName && graphMeta()?.default_page_template === tmplName;
   if (!writable) {
     return [
+      ...authorActions,
       { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar"); } },
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
@@ -1174,12 +1205,13 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     // Margin dialogue (vision §3.7): comment on the words selected in this block.
+    ...(!multi && docNode(commentParent)?.children.some(child => threadRootOf(child) === child) ? [{ label: msg("comment-collapse-all"), run: () => collapseComments(commentParent) }] : []),
     ...(commentSelection && !multi
       ? [{ label: msg("command-comment-on-selection"), run: () => commentOnRenderedSelection(commentSelection) }]
       : []),
     // GH #164: in the WRITABLE arm only; the read-only arm returned above.
     { label: msg("context-menu-ui-properties"), run: () => openBlockProps(id, x, y) },
-    ...(!multi && blockProperty(id, "tine.author") !== null ? [{ label: msg("comment-remove-author"), run: () => { endEdit("select-block"); setBlockProperty(id, "tine.author", null); } }] : []),
+    ...authorActions,
     // The keyboard route to "a block above this one" is Enter at offset 0, which
     // splits; a code block owns its Enter key, so a code block first on a page
     // (or first in any subtree) left the top unreachable (GH #480).
@@ -1211,7 +1243,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     {
       label: msg("context-menu-ui-cut", { count: ids.length }),
       run: () => {
-        void cutBlocks(ids, text(true), () => !multi || sameSelection() ? text(true) : "", () => multi ? deleteSelection() : deleteBlock(id))
+        void cutBlocks(ids, text(), () => !multi || owns() ? text() : "", () => multi ? deleteSelection() : deleteBlock(id))
           .catch(() => pushToast(msg("context-menu-ui-couldn-t-cut-clipboard-write-failed", { count: ids.length }), "error"));
       },
     },
@@ -1227,8 +1259,12 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
             label: isJournalTmpl ? msg("context-menu-ui-used-for-new-journals") : msg("context-menu-ui-use-for-new-journals"),
             run: () => setJournalTemplate(isJournalTmpl ? null : tmplName),
           },
+          {
+            label: isPageTmpl ? msg("context-menu-ui-used-for-new-pages") : msg("context-menu-ui-use-for-new-pages"),
+            run: () => setPageTemplate(isPageTmpl ? null : tmplName),
+          },
         ]
       : []),
-    { label: msg("context-menu-ui-delete", { count: ids.length }), run: () => { if (multi ? sameSelection() : blockWritable(id)) multi ? deleteSelection() : deleteBlock(id); }, danger: true },
+    { label: msg("context-menu-ui-delete", { count: ids.length }), run: () => { if (multi ? owns() : blockWritable(id)) multi ? deleteSelection() : deleteBlock(id); }, danger: true },
   ];
 }

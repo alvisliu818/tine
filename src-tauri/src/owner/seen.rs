@@ -7,9 +7,12 @@ use std::sync::Mutex;
 use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use tine_core::doc::{DocBlock, Document};
+use tine_core::model::Format;
 use tine_core::sync_diff::{diff_blocks, diff_blocks_trimmed, DiffRow, PersistedIds};
 
 use crate::seen::{SeenBlock, SeenChanges, SeenRemoved};
+
+pub(crate) mod last_changed;
 
 const COMMIT_LIMIT: usize = 200;
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
@@ -105,25 +108,28 @@ fn relative(path: &str) -> Result<(), String> {
 }
 
 /// git_run's discovery and graph prefix, without its write-side checks
-/// (detached HEAD and index.lock do not prevent a read).
+/// (detached HEAD and index.lock do not prevent a read). Every way the graph
+/// has no usable repository (none, a `.git` file naming a missing directory, a
+/// bare one, a work tree that does not hold the graph, a repository another
+/// user owns) is one `Err` reason: the one classification of "git has nothing
+/// to say" that seen changes and bullet dates share (GH #980).
 fn open(root: &Path) -> Result<(Repository, PathBuf), String> {
-    let repo = super::git_run::discover(root).map_err(|e| {
-        if e.code() == ErrorCode::NotFound {
-            "The graph is not in a git repository.".into()
-        } else {
-            e.to_string()
+    let repo = match super::git_run::discover(root) {
+        Ok(repo) => repo,
+        Err(e) if e.code() == ErrorCode::NotFound => {
+            return Err("The graph is not in a git repository.".into())
         }
-    })?;
+        Err(e) => return Err(e.to_string()),
+    };
     let prefix = super::git_run::graph_prefix(&repo, root)?;
     Ok((repo, prefix))
 }
 
 fn head(repo: &Repository) -> Result<Option<Oid>, String> {
+    #[cfg(test)]
+    last_changed::count(5);
     match repo.head() {
-        Ok(r) => r
-            .peel_to_commit()
-            .map(|c| Some(c.id()))
-            .map_err(|e| e.to_string()),
+        Ok(r) => Ok(r.target()),
         Err(e) if matches!(e.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -241,6 +247,8 @@ pub(crate) fn forget(data: &Path, root: &Path) -> Result<(), String> {
 }
 
 fn blob_id(repo: &Repository, commit: Oid, path: &Path) -> Result<Option<Oid>, String> {
+    #[cfg(test)]
+    last_changed::count(0);
     let tree = repo
         .find_commit(commit)
         .and_then(|c| c.tree())
@@ -254,6 +262,8 @@ fn blob_id(repo: &Repository, commit: Oid, path: &Path) -> Result<Option<Oid>, S
 }
 
 fn parse(text: &str, org: bool) -> Document {
+    #[cfg(test)]
+    last_changed::count(3);
     if org {
         tine_core::org::parse_org(text)
     } else {
@@ -276,6 +286,7 @@ fn normalize(blocks: &mut [DocBlock], org: bool) {
                         tine_core::block_regions::Edit::Property {
                             key: "collapsed".into(),
                             value: None,
+                            exact: false,
                         },
                     )
                     .unwrap_or_else(|_| block.raw().to_owned())
@@ -383,6 +394,8 @@ fn equal(old: &DocBlock, a: BlockPath, b: BlockPath, out: &mut Alignment) {
 /// keeps the per-block lsdoc projections that `diff_blocks` needs to that
 /// window.
 fn align(old: &[DocBlock], new: &[DocBlock], ids: &mut PersistedIds) -> Alignment {
+    #[cfg(test)]
+    last_changed::count(4);
     fn walk(
         rows: &[DiffRow],
         old: &[DocBlock],
@@ -529,6 +542,8 @@ impl<'r> History<'r> {
             let text = match self.blobs[i] {
                 None => String::new(),
                 Some(oid) => {
+                    #[cfg(test)]
+                    last_changed::count(2);
                     let blob = self.repo.find_blob(oid).map_err(|e| e.to_string())?;
                     String::from_utf8(blob.content().to_vec()).map_err(|_| NOT_UTF8)?
                 }
@@ -543,6 +558,8 @@ impl<'r> History<'r> {
             let mut doc = parse(self.snapshot_text(i)?, org);
             normalize(&mut doc.roots, org);
             self.docs[i] = Some(doc);
+            #[cfg(test)]
+            last_changed::record_docs(self.docs.iter().filter(|d| d.is_some()).count());
         }
         Ok(self.docs[i].as_ref().unwrap())
     }
@@ -565,22 +582,59 @@ impl<'r> History<'r> {
     /// alignments. A step whose earlier snapshot cannot contain the block's
     /// body changed it, whatever the alignment, so that step needs no parse.
     fn changed_by_other(&mut self, path: &BlockPath) -> Result<bool, String> {
-        let mut path = path.clone();
+        Ok(self
+            .last_changed_steps(vec![path.clone()], true)?
+            .get(path)
+            .is_some_and(|i| self.other[*i]))
+    }
+
+    /// Newest touching step that changed this HEAD block's body, or no
+    /// attribution within this history. Shared by seen and bullet dates.
+    fn last_changed_steps(
+        &mut self,
+        paths: Vec<BlockPath>,
+        retain_steps: bool,
+    ) -> Result<HashMap<BlockPath, usize>, String> {
+        let mut pending: Vec<_> = paths.into_iter().map(|p| (p.clone(), p)).collect();
+        let mut changed = HashMap::new();
         for i in (1..=self.last()).rev() {
-            let body = block_at(&self.snapshot_doc(i)?.roots, &path)
-                .raw()
-                .to_owned();
-            if !may_contain(self.snapshot_text(i - 1)?, &body) {
-                return Ok(self.other[i]);
+            if pending.is_empty() {
+                break;
+            }
+            // Seen usually asks about just one changed block. Keep its cheap
+            // absent-body shortcut; for a page-wide request align once rather
+            // than repeatedly searching the page text for each block's lines.
+            if pending.len() == 1 {
+                let body = block_at(&self.snapshot_doc(i)?.roots, &pending[0].1)
+                    .raw()
+                    .to_owned();
+                if !may_contain(self.snapshot_text(i - 1)?, &body) {
+                    changed.insert(pending.pop().unwrap().0, i);
+                    break;
+                }
             }
             let step = self.snapshot_step(i)?;
-            if step.changed.contains(&path) {
-                return Ok(self.other[i]);
+            pending = pending
+                .into_iter()
+                .filter_map(|(origin, path)| {
+                    if step.changed.contains(&path) {
+                        changed.insert(origin, i);
+                        None
+                    } else {
+                        Some((
+                            origin,
+                            step.back(&path).expect("an unchanged block is paired"),
+                        ))
+                    }
+                })
+                .collect();
+            if !retain_steps {
+                self.docs[i] = None;
+                self.texts[i] = None;
+                self.steps[i] = None;
             }
-            // Every block of a later snapshot is changed or paired.
-            path = step.back(&path).expect("an unchanged block is paired");
         }
-        Ok(false)
+        Ok(changed)
     }
 
     /// For each baseline block path, the last removal of its lineage: who
@@ -653,6 +707,7 @@ struct Link {
     before: Option<Oid>,
     /// Committed by someone other than me.
     other: bool,
+    time: i64,
 }
 
 /// The first-parent line from HEAD, newest first, until the baseline, the
@@ -684,7 +739,7 @@ impl Walk {
         tip_blob: Option<Oid>,
         base: Option<Oid>,
         path: &Path,
-        me: &super::git_run::UserIdentity,
+        me: Option<&super::git_run::UserIdentity>,
     ) -> Result<Self, String> {
         let mut walk = Walk {
             links: Vec::new(),
@@ -706,6 +761,8 @@ impl Walk {
                 break;
             }
             let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+            #[cfg(test)]
+            last_changed::count(1);
             let parent = if commit.parent_count() == 0 {
                 None
             } else {
@@ -719,7 +776,8 @@ impl Walk {
                 oid,
                 after,
                 before,
-                other: !me.wrote(&commit.author()),
+                other: me.is_some_and(|me| !me.wrote(&commit.author())),
+                time: commit.time().seconds(),
             });
             after = before;
             cursor = parent;
@@ -836,7 +894,7 @@ fn changes_in(
         return Ok(result);
     }
     let repo_path = prefix.join(path);
-    let org = path.ends_with(".org");
+    let org = Format::from_path(Path::new(path)) == Format::Org;
     let tip_blob = tip
         .map(|oid| blob_id(&repo, oid, &repo_path))
         .transpose()?
@@ -844,7 +902,7 @@ fn changes_in(
     // First-parent history describes the successive page snapshots actually
     // integrated into this branch; a merge's resulting edits belong to its
     // author (ADR 0079). The walk is bounded in total (D-10).
-    let walk = Walk::new(&repo, tip, tip_blob, base, &repo_path, &me)?;
+    let walk = Walk::new(&repo, tip, tip_blob, base, &repo_path, Some(&me))?;
     let mut located = walk.locate(&repo, base);
     if matches!(located, Located::Unrelated)
         && page.is_some()

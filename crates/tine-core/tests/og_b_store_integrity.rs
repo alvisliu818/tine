@@ -1,4 +1,4 @@
-use tine_core::config::{Config, FileNameFormat};
+use tine_core::config::{Config, FileNameFormat, ShortcutBinding};
 use tine_core::edn::{self, Edn};
 
 #[test]
@@ -20,7 +20,10 @@ fn config_reads_only_direct_entries_at_each_map_level() {
     assert_eq!(config.favorites, ["Real"]);
     assert_eq!(config.pages_dir, "real-pages");
     assert_eq!(config.preferred_format, tine_core::model::Format::Md);
-    assert_eq!(config.shortcuts["cmd"], "real");
+    assert_eq!(
+        config.shortcuts["cmd"],
+        ShortcutBinding::Single("real".into())
+    );
     assert_eq!(config.macros["x"], "real");
     assert_eq!(config.hidden, ["real"]);
     assert_eq!(config.start_of_week, 3);
@@ -43,7 +46,7 @@ fn config_strings_share_the_edn_decoder() {
     assert_eq!(config.pages_dir, "pages");
     assert_eq!(config.default_home.as_deref(), Some("A"));
     assert_eq!(config.default_journal_template.as_deref(), Some("A"));
-    assert_eq!(config.shortcuts["cmd"], "A");
+    assert_eq!(config.shortcuts["cmd"], ShortcutBinding::Single("A".into()));
     assert_eq!(config.macros["A"], "\t\n\u{8}\u{c}\r");
 }
 
@@ -52,31 +55,36 @@ fn exact_l03_unicode_rename_input_is_already_fixed() {
     let raw = "* Example [[Old]]\n#+aaaaaé\n";
     let renames = std::collections::HashMap::from([("old".into(), "New".into())]);
     assert_eq!(
-        tine_core::refs::rename_refs_multi(raw, &renames, true, FileNameFormat::TripleLowbar),
+        tine_core::refs::rename_rewrite_keyed(raw, true, &renames, FileNameFormat::TripleLowbar),
         "* Example [[New]]\n#+aaaaaé\n"
     );
 }
 
 #[test]
-fn config_readers_have_one_root_selector_and_one_string_decoder() {
+fn config_values_come_from_the_shared_edn_reader() {
     let source = include_str!("../src/config.rs");
     let readers = source
-        .split("fn read_string_at")
+        .split("pub fn parse(edn: &str)")
         .nth(1)
         .unwrap()
         .split("#[cfg(test)]")
         .next()
         .unwrap();
-    assert!(!readers.contains("find_keyword("),
-        "I-12: config readers must use the setters' root selector; exemplar config::find_top_level_keyword");
-    for second_decoder in ["fn unescape", "fn decode_hidden_string"] {
-        assert!(!source.contains(second_decoder),
-            "I-12: all config strings use edn::parse_strict through config::read_string_at; remove {second_decoder}");
+    for second_decoder in [
+        "fn unescape",
+        "fn decode_hidden_string",
+        "fn read_string_at",
+    ] {
+        assert!(
+            !source.contains(second_decoder),
+            "I-12: all config values use the shared EDN reader; remove {second_decoder}"
+        );
     }
     assert!(
-        readers.contains("crate::edn::parse_strict"),
-        "I-12: config::read_string_at is the EDN decoder's client"
+        readers.contains("crate::edn::config_entries"),
+        "I-12: Config::parse consumes the EDN reader's entries"
     );
+    assert!(!readers.contains("form_end("));
 }
 
 #[test]

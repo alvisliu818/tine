@@ -1,7 +1,7 @@
 import { leadingMarker, OPEN_MARKERS } from "../../markers";
 import { doc, pageByName, setDoc, freshId } from "../model";
 import { journalTitle, appNow } from "../../journal";
-import { pageWritable } from "./properties";
+import { pageHeaderRoot, pagePropertyEdit, pageWritable, readPageProperty } from "./properties";
 import { pushUndo } from "../history";
 import { produce } from "solid-js/store";
 import { reassignPage } from "./moves";
@@ -108,4 +108,81 @@ export function carryUnfinished(
   );
   const persisted = persistTransfer(before, ["move-blocks", "insert-blocks", "delete-blocks"], sources.map((source) => [source, today] as const));
   return { moved: plan.length, persisted };
+}
+
+// ---------------------------------------------------------------------------
+// Move a day's notes to a page (D-20261111-CMDF, D-20261115-HELP)
+// ---------------------------------------------------------------------------
+
+/** The day-transfer plan, the one answer to "which root of `day` is its
+ *  retained header" and "which current blocks move": the header's current
+ *  children (the header itself stays), then every other root; no blocks when
+ *  they are all empty (nothing to move). `header`: the header the caller
+ *  decided earlier, before a helper edit could empty it so that
+ *  {@link pageHeaderRoot} no longer sees it; omitted, it is decided now. It is
+ *  the header only while it is the day's first root. O(roots + header children). */
+export type DayMovePlan = { header: string | null; blocks: string[] };
+export function dayMovePlan(day: string, header?: string | null): DayMovePlan {
+  const page = pageByName(day);
+  if (!page) return { header: null, blocks: [] };
+  const id = header === undefined ? pageHeaderRoot(page)?.id : header;
+  const kept = id && page.roots[0] === id ? id : null;
+  const blocks = [...(kept ? doc.byId[kept].children : []), ...page.roots.filter((r) => r !== kept)];
+  const empty = (id: string): boolean => doc.byId[id]?.raw.trim() === "" && doc.byId[id].children.every(empty);
+  return { header: kept, blocks: blocks.every(empty) ? [] : blocks };
+}
+
+/** A page property value a helper took from the day before the move
+ *  (`before`), to be put back inside the move while the line still reads the
+ *  helper's `after` (other typing stays; D-20261111-MA, MOA). */
+export type PropertyPutBack = { key: string; before: string; after: string | null };
+
+/** Move the day's blocks ({@link dayMovePlan} with `header`) after the last
+ *  block of `page` (the header's children promoted to roots) and leave `stub`
+ *  as the day's last block; the day keeps its header node, with `putBack`'s
+ *  value restored in it. One undo step, and one transfer through the page
+ *  host: the day's and the page's new text go to disk as one guarded two-page
+ *  operation, a refused one is restored (carry's `persistTransfer`), the
+ *  put-back with it. A page with no file gets it from that operation. Both
+ *  pages must be loaded and writable; an empty placeholder block of `page` is
+ *  dropped. `persisted`: the host applied it. O(blocks of both pages): each
+ *  parent's moved children are detached once. */
+export function moveDayBlocks(day: string, page: string, stub: string, header?: string | null, putBack?: PropertyPutBack): { moved: number; persisted: Promise<boolean> } {
+  const none = { moved: 0, persisted: Promise.resolve(false) };
+  const plan = dayMovePlan(day, header);
+  const ids = plan.blocks;
+  if (day === page || !ids.length || !pageWritable(day) || !pageWritable(page)) return none;
+  if (refuseConflictedMove([day, page])) return none;
+  pushUndo("move-day", [day, page]);
+  const before = capturePages([day, page]);
+  const holds = putBack && (readPageProperty(day, putBack.key) ?? "").trim() === (putBack.after ?? "").trim();
+  const restore = holds ? pagePropertyEdit(day, putBack.key, putBack.before, plan.header ? doc.byId[plan.header] : null) : null;
+  setDoc(
+    produce((s) => {
+      const from = s.pages.find((p) => p.name === day);
+      const to = s.pages.find((p) => p.name === page);
+      if (!from || !to) return;
+      restore?.(s);
+      if (to.roots.length === 1) {
+        const only = s.byId[to.roots[0]];
+        if (only && only.children.length === 0 && only.raw.trim() === "") {
+          delete s.byId[to.roots[0]];
+          to.roots = [];
+        }
+      }
+      // Every current child of the header moves, and every other root.
+      if (plan.header) s.byId[plan.header].children = [];
+      for (const id of ids) {
+        s.byId[id].parent = null;
+        reassignPage(s, id, page);
+      }
+      to.roots.push(...ids);
+      const moving = new Set(ids);
+      const stubId = freshId();
+      s.byId[stubId] = { id: stubId, raw: stub, collapsed: false, parent: null, page: day, children: [] };
+      from.roots = [...from.roots.filter((id) => !moving.has(id)), stubId];
+    })
+  );
+  const persisted = persistTransfer(before, ["move-blocks", "insert-blocks", "delete-blocks"], [[day, page]]);
+  return { moved: ids.length, persisted };
 }

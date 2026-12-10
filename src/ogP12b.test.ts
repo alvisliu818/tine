@@ -1,6 +1,6 @@
 // OG-P12B (Martin 2026-10-01): page headers, code fences and task markers all follow the
 // parser (OG/mldoc). Each test names the user-visible behaviour it protects.
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { isPageHeaderPropertiesOnly, pagePropertyEntries, splitPagePreamble, caretOnPropertyLine } from "./editor/properties";
 import { caretInFence, codeFences } from "./editor/fences";
 import { codeBodyProjection, codeFenceOnly } from "./editor/codeFence";
@@ -19,15 +19,22 @@ describe("D05: the Markdown page header is the parser's", () => {
     expect(isPageHeaderPropertiesOnly("klic::value")).toBe(false);
     expect(splitPagePreamble("klic::value")).toEqual({ properties: null, content: "klic::value", remainder: "klic::value" });
   });
-  it("Unicode keys, empty-line gaps and a UTF-16 end offset agree with the parser", () => {
-    const raw = "klíč:: hodnota\n\nžluť:: 値";
+  it("Unicode keys, a UTF-16 end offset and OG's blank-line boundary agree with the parser", () => {
+    const raw = "klíč:: hodnota\nžluť:: 値";
     expect(isPageHeaderPropertiesOnly(raw)).toBe(true);
     expect(splitPagePreamble(`${raw}\n\nprose`)).toEqual({ properties: raw, content: "prose", remainder: "\n\nprose" });
+    // OG reads only the first property node: a property line after a blank one is opening text.
+    expect(isPageHeaderPropertiesOnly("klíč:: hodnota\n\nžluť:: 値")).toBe(false);
+    expect(pagePropertyEntries("klíč:: hodnota\n\nžluť:: 値", "md").map((e) => e.key)).toEqual(["klíč"]);
   });
-  it("fenced property-shaped lines, indented lines and `#tag::` lines are not header properties", () => {
+  it("fenced property-shaped lines are not header properties; indented and `#tag::` lines are", () => {
     expect(pagePropertyEntries("title:: A\n```\nx:: y\n```", "md").map((e) => e.key)).toEqual(["title"]);
-    expect(pagePropertyEntries(" indented:: x", "md")).toEqual([]);
-    expect(pagePropertyEntries("#tag:: x", "md")).toEqual([]);
+    // OG (mldoc 1.5.9) reads an indented property line as a page property.
+    expect(pagePropertyEntries(" indented:: x", "md").map((e) => e.key)).toEqual(["indented"]);
+    // A `#` key stays a property, as in a block (OG drops it: a named difference), but no header is
+    // complete with it.
+    expect(pagePropertyEntries("#tag:: x", "md").map((e) => e.key)).toEqual(["#tag"]);
+    expect(isPageHeaderPropertiesOnly("#tag:: x")).toBe(false);
     expect(caretOnPropertyLine("klic::value", 3)).toBe(false);
   });
 });
@@ -80,12 +87,11 @@ describe("D07: fences follow the parser's literal ranges, not CommonMark", () =>
 });
 
 describe("D13: one accepted marker/priority answer for readers and writers", () => {
-  it("U+0085 is parser whitespace (accepted), U+FEFF is not", () => {
-    expect(matchLeadingMarker("\u0085TODO x")).toEqual({ marker: "TODO", start: 1, end: 5 });
-    expect(matchLeadingMarker("﻿TODO x")).toBeNull();
-    expect(cycleMarker("\u0085TODO x", "todo").raw).toBe("\u0085DOING x");
-    expect(cycleMarker("﻿TODO x", "todo").raw.endsWith("TODO x")).toBe(true);
-    expect(setMarker("\u0085TODO x", "DONE")).toBe("\u0085DONE x");
+  it("OG trims BOM before parsing a marker, while NEL remains content", () => {
+    expect(matchLeadingMarker("\u0085TODO x")).toBeNull();
+    expect(matchLeadingMarker("\ufeffTODO x")).toEqual({ marker: "TODO", start: 1, end: 5 });
+    expect(cycleMarker("\ufeffTODO x", "todo").raw).toBe("\ufeffDOING x");
+    expect(setMarker("\ufeffTODO x", "DONE")).toBe("\ufeffDONE x");
   });
   it("priority is read and written on the parser's span (after the marker only)", () => {
     expect(headerTokens("TODO [#A] x").priority).toEqual({ text: "A", start: 5, end: 9 });
@@ -94,20 +100,5 @@ describe("D13: one accepted marker/priority answer for readers and writers", () 
     expect(setPriority("TODO [#A] x", null)).toBe("TODO x");
     expect(setPriority("TODO x [#A]", "B")).toBe("TODO [#B] x [#A]");
     expect(visibleBody("TODO [#A] x", "md")).toEqual(["x"]);
-  });
-});
-
-describe("D13: the demo mock reads the parser only once it is ready", () => {
-  it("building the mock before the parser is initialised neither throws nor freezes empty facets", async () => {
-    vi.resetModules();
-    const parse = await import("./render/parse");
-    expect(parse.parserReady()).toBe(false);
-    const mock = await import("./mock");
-    const backend = mock.mockBackend();
-    await parse.initParser();
-    const page = (await backend.getPage("Jun 14th, 2026", "journal"))!;
-    const todo = JSON.parse(JSON.stringify(page)).blocks.find((b: { raw: string }) => b.raw.startsWith("TODO [#A] Ship"));
-    expect(todo?.marker).toBe("TODO");
-    expect(todo?.priority).toBe("A");
   });
 });

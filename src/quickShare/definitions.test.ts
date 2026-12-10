@@ -261,6 +261,7 @@ describe("removeShareProperty", () => {
       blk("{{tine-query @page and name = 'C'}}\nowner:: me\ntine.share:: octo/g1"),
       blk("{{tine-query @page and name = 'D'}}\ntine.share:: octo/g1", [blk("a child")]),
       blk("parent", [blk("{{tine-query @page and name = 'E'}}\ntine.share:: octo/g1")]),
+      blk("{{tine-query @page and name = 'F'}}\ntine.share:: octo/g1\ntine.comments:: false"),
     ], "md", "tine/exports:: true\npublic:: false");
     const notes = page("Notes", [blk("{{tine-query @page and name = 'A'}}\ntine.share:: octo/g1")]);
     const disk = await bindDisk([exportsPage, notes]);
@@ -335,7 +336,7 @@ describe("removeShareProperty", () => {
 
 it("the onboarding Guide says Delete takes the share's Exports definition and when the link stops working", async () => {
   const { readFileSync } = await import("node:fs");
-  const guide = readFileSync("crates/tine-core/src/templates/share-pages.md", "utf8");
+  const guide = readFileSync("crates/tine-guide/src/templates/share-pages.md", "utf8");
   for (const detail of ["within about 5 minutes", "a definition the share added to the **Exports page** goes with it",
     "only loses its `tine.share::` line", "fold arrow", "without changing the graph",
     "reloading restores the original folds", "JavaScript turned off"]) expect(guide).toContain(detail);

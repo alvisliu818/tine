@@ -1,12 +1,13 @@
 // Real-app journey for margin dialogue slice 2 (vision 2026-10 §3.7 "Layout"):
 // on a wide window, Ctrl+R on a selection creates a comment that is drawn in the
 // right-hand margin column (not in the outline); clicking it edits it there,
-// Enter adds a reply, and the page file on disk holds the reply nested under
+// The reply composer adds a reply, and the page file holds it nested under
 // the comment, which is nested under the commented block. GH #845: t then m
 // hides every thread (and leaves the file alone), the choice survives a reload,
 // and t then m shows them again.
 import { execFileSync, spawn } from "node:child_process";
 import { remote } from "webdriverio";
+import { BLOCK_EDITOR, editorSelector, withEditor } from "./lib/e2e-block-editor.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +15,8 @@ import { fileURLToPath } from "node:url";
 import { openPageByName } from "./lib/e2e-navigation.mjs";
 import { waitForFileText } from "./e2e-file-poll.mjs";
 import { seedMarginThreads, checkMarginThreads } from "./lib/margin-thread-journey.mjs";
-import { checkCommentStructure, saveJourneyScreenshot, STRUCTURE_INITIAL, STRUCTURE_PAGE } from "./lib/e2e-comment-structure.mjs";
+import { checkCommentStructure, STRUCTURE_INITIAL, STRUCTURE_PAGE } from "./lib/e2e-comment-structure.mjs";
+import { saveJourneyScreenshot } from "./lib/e2e-screenshot.mjs";
 import { accountHomeFixture, assertAppLease } from "./lib/e2e-account-home.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,38 +81,35 @@ try {
   const agent = await browser.$(`.page-blocks .ls-block.authored`);
   await agent.waitForExist({ timeout: 10_000 });
   await (await agent.$(".block-content")).click();
-  await (await browser.$(".page-blocks textarea.block-editor")).waitForExist({ timeout: 5_000 });
-  const selected = await browser.execute((phrase) => {
-    const ta = document.querySelector(".page-blocks textarea.block-editor");
+  await (await browser.$(editorSelector(".page-blocks"))).waitForExist({ timeout: 5_000 });
+  const selected = await withEditor(browser, ".page-blocks", (ta, phrase) => {
     const at = ta.value.indexOf(phrase);
-    ta.focus();
-    ta.setSelectionRange(at, at + phrase.length);
-    return ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    ta.select(at, at + phrase.length);
+    return ta.value.slice(ta.start, ta.end);
   }, PHRASE);
   if (selected !== PHRASE) throw new Error(`selection was ${JSON.stringify(selected)}`);
   await browser.keys(["Control", "r"]);
-  await browser.waitUntil(() => browser.execute(() =>
-    !!document.querySelector(".comment-name-prompt, .margin-column textarea.block-editor")),
+  await browser.waitUntil(() => browser.execute(selector =>
+    !!document.querySelector(`.comment-name-prompt, ${selector}`), editorSelector(".margin-column")),
   { timeout: 5000, timeoutMsg: "Comment opened neither a name prompt nor an editor" });
   if (await browser.$(".comment-name-prompt").isExisting()) await browser.$(".comment-name-prompt .export-btn-secondary").click();
 
   // The new comment opens for editing in the margin column, not in the outline.
-  await browser.waitUntil(() => browser.execute(() => {
-    const ta = document.querySelector(".margin-column .margin-thread textarea.block-editor");
-    return !!ta && ta.value === "" && document.activeElement === ta
+  await browser.waitUntil(() => withEditor(browser, ".margin-column .margin-thread", ta => {
+    return !!ta && ta.value === "" && ta.focused
       && !document.querySelector(".page-blocks .ls-block.comment-card");
   }), { timeout: 5_000, timeoutMsg: "Ctrl+R did not open the new comment in the margin column" });
   await browser.keys(COMMENT);
   await browser.keys(["Escape"]);
   await browser.keys(["Escape"]);
 
-  // Drawn in the margin, beside a count on the commented block.
-  await browser.waitUntil(() => browser.execute((comment) => {
+  // Visible margin threads need no duplicate count badge (MC3 §7).
+  await browser.waitUntil(() => browser.execute((comment, editor) => {
     const thread = document.querySelector(".margin-column .margin-thread .ls-block.comment-card");
     return !!thread && thread.textContent.includes(comment)
-      && document.querySelector(".page-blocks .ls-block.authored .margin-marker")?.textContent === "1"
-      && !document.querySelector("textarea.block-editor");
-  }, COMMENT), { timeout: 5_000, timeoutMsg: "the comment is not drawn in the margin with a count marker" });
+      && !document.querySelector(".page-blocks .ls-block.authored button.margin-marker")
+      && !document.querySelector(editor);
+  }, COMMENT, BLOCK_EDITOR), { timeout: 5_000, timeoutMsg: "the comment is not drawn in the margin without a duplicate badge" });
   const geometry = await browser.execute(() => {
     const thread = document.querySelector(".margin-thread").getBoundingClientRect();
     const outline = document.querySelector(".page-blocks").getBoundingClientRect();
@@ -120,24 +119,18 @@ try {
   if (!(geometry.threadLeft >= geometry.outlineRight)) throw new Error(`the thread overlaps the outline: ${JSON.stringify(geometry)}`);
   if (geometry.markTop === null || Math.abs(geometry.threadTop - geometry.markTop) > 2) throw new Error(`the thread is not beside its passage: ${JSON.stringify(geometry)}`);
 
-  // Click the comment in the margin: it edits in place. Enter at the end of its
-  // text adds a reply.
+  // Click the comment in the margin: it edits in place. Finish editing, then
+  // send a reply from its composer (plain Enter now inserts a line break).
   await (await browser.$(".margin-column .margin-thread .ls-block.comment-card > .block-main .block-content")).click();
-  await browser.waitUntil(() => browser.execute(() => !!document.querySelector(".margin-column textarea.block-editor")), {
+  await browser.waitUntil(() => browser.$(editorSelector(".margin-column")).isExisting(), {
     timeout: 5_000, timeoutMsg: "clicking the margin comment did not open its editor there",
   });
-  await browser.execute((comment) => {
-    const ta = document.querySelector(".margin-column textarea.block-editor");
-    ta.focus();
-    ta.setSelectionRange(comment.length, comment.length);
-  }, COMMENT);
-  await browser.keys(["Enter"]);
-  await browser.waitUntil(() => browser.execute(() => {
-    const ta = document.querySelector(".margin-column textarea.block-editor");
-    return !!ta && ta.value === "" && document.activeElement === ta;
-  }), { timeout: 5_000, timeoutMsg: "Enter in the margin comment did not open an empty reply in the thread" });
+  await withEditor(browser, ".margin-column", (editor, comment) => editor.select(comment.length), COMMENT);
+  await browser.keys(["Control", "Enter"]);
+  await browser.$(".margin-column .comment-card").moveTo();
+  await browser.$(".margin-column .comment-reply-draft").click();
   await browser.keys(REPLY);
-  await browser.keys(["Escape"]);
+  await browser.keys(["Control", "Enter"]);
 
   // On disk: block > comment (tine.quote::) > reply.
   const saved = await waitForFileText(PAGE_FILE, (text) => text.includes(REPLY) && text.includes(COMMENT), { timeoutMs: 20_000 });
@@ -195,7 +188,7 @@ try {
   await browser.waitUntil(() => browser.execute((comment, reply) => {
     const threads = [...document.querySelectorAll(".margin-column .margin-thread")];
     return threads.some((t) => t.textContent.includes(comment)) && threads.some((t) => t.textContent.includes(reply))
-      && document.querySelector(".page-blocks .ls-block.authored .margin-marker")?.textContent === "1";
+      && !document.querySelector(".page-blocks .ls-block.authored button.margin-marker");
   }, COMMENT, REPLY), { timeout: 5_000, timeoutMsg: "t m did not show the comment threads again" });
   if (fs.readFileSync(PAGE_FILE, "utf8") !== saved) throw new Error("showing the margin changed the page file");
   console.log("PASS: on a wide window a Ctrl+R comment is drawn and edited in the margin; its reply nests under it on disk; t m hides and shows every thread, across a reload, without touching the file");

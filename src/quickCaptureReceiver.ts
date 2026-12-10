@@ -1,9 +1,17 @@
 import { backend } from "./backend";
-import { appendToTodayJournal, captureToPage, flushPage } from "./document";
+import { appendToTodayJournal, captureToPage, flushPage, watchCapture } from "./document";
 import { bindingOwner, ownedWhen, readOwned, readOwnedResource, writeOwned, type WriteOwner } from "./owned";
 import { pushToast } from "./toasts";
 import { msg } from "./i18n";
-import type { QuickCaptureAck, QuickCaptureRequest } from "./quickCaptureAck";
+import { graphMeta } from "./graphSession";
+import { appNow, journalTitle } from "./journal";
+import { openPage, route } from "./router";
+import { captureTime } from "./shareShape";
+import {
+  captureDestination, destinationName, shouldRedirect, templateOutline,
+  type QuickCaptureOptions,
+} from "./quickCaptureConfig";
+import type { QuickCaptureAbandon, QuickCaptureAck, QuickCaptureRequest } from "./quickCaptureAck";
 
 /** Install the graph window's capture receiver. Each request is deduplicated
  * by id (100 completed ids retained); writes use the document capture door.
@@ -11,7 +19,11 @@ import type { QuickCaptureAck, QuickCaptureRequest } from "./quickCaptureAck";
  * Requests must carry the native capture-show binding generation; stale or
  * missing generations acknowledge false. The surface owner covers registration
  * and callbacks; writes capture bindingOwner before starting. Save failure
- * acknowledges false and preserves the sender's scratch. Dispose
+ * acknowledges false and preserves the sender's scratch. A retry of an
+ * inserted capture never inserts again: it acknowledges true only when the
+ * page is settled AND a save of Tine's own wrote a version that held the
+ * captured blocks (`watchCapture`); settled without that proof acknowledges
+ * false with `unproved`. Dispose
  * the returned listener when the app surface retires. */
 export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen(() => true)): Promise<() => void> {
   const owner = ownedWhen(live);
@@ -20,7 +32,9 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
   const receiptOwner = ownedWhen(() => true);
   const inFlight = new Map<string, Promise<boolean>>();
   // Pending insertions are retained independently of the completed-id cap.
-  const landed = new Map<string, { name: string; owner: WriteOwner }>();
+  const landed = new Map<string, { name: string; owner: WriteOwner; watch: ReturnType<typeof watchCapture> }>();
+  // Retries whose page settled without the proof above.
+  const unproved = new Set<string>();
   const uncertain = new Set<string>();
   // A failed receipt lookup proves neither insertion nor non-insertion. Keep
   // the retry identity, but offer only a plain retry until custody is known.
@@ -56,9 +70,20 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
     if (id) void emitTo("capture", "quick-capture-ack", { id, ok,
       ...(!ok && (landed.has(id) || uncertain.has(id) || unconfirmed.has(id)) ? { landed: true } : {}),
       ...(!ok && uncertain.has(id) ? { closedGraph: true } : {}),
+      ...(!ok && unproved.has(id) ? { unproved: true } : {}),
     } satisfies QuickCaptureAck);
   };
   if (!owner()) return () => {};
+  // A capture stops needing proof when it is acknowledged saved, or when its
+  // sender gives it up: then its watch and every record of its id go.
+  const abandonment = await readOwnedResource(owner, listen<QuickCaptureAbandon>("quick-capture-abandon", async (e) => {
+    const id = e.payload?.id;
+    if (!id || e.payload.target !== windowLabel) return;
+    await inFlight.get(id);
+    landed.get(id)?.watch?.release();
+    for (const kept of [landed, unproved, uncertain, unconfirmed]) kept.delete(id);
+  }), (unlisten) => unlisten());
+  if (abandonment.kind !== "current") return () => {};
   const registration = await readOwnedResource(owner, listen<QuickCaptureRequest & { bindingGeneration: number }>("quick-capture", async (e) => {
     // WebKitGTK currently exposes targeted Tauri events to every graph
     // listener in this process. Treat the payload label as the authority so
@@ -87,7 +112,22 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
       return;
     }
     // A title routes the capture to a NEW (or existing) page; empty → today.
-    const title = (e.payload?.title ?? "").trim();
+    // GH #832/#833: OG's `:quick-capture-options` / `:quick-capture-templates`
+    // (quickCaptureConfig.ts). A typed title still wins; unset keys change nothing.
+    const meta = graphMeta();
+    const options: QuickCaptureOptions = {
+      defaultPage: meta?.quick_capture_default_page,
+      insertToday: meta?.quick_capture_insert_today === true,
+      redirectPage: meta?.quick_capture_redirect_page === true,
+      textTemplate: meta?.quick_capture_template_text,
+      enableJournals: meta?.enable_journals,
+    };
+    const destination = captureDestination(e.payload?.title, options);
+    const todayTitle = journalTitle(appNow());
+    const title = destination.kind === "page" ? destination.name : "";
+    const shape = (nodes: Parameters<typeof templateOutline>[0]) => templateOutline(nodes, options, {
+      time: captureTime(appNow()), date: todayTitle, format: meta?.preferred_format ?? "md",
+    });
     const save = async () => {
       let ok = false;
       let newClaim = false;
@@ -120,10 +160,21 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
             return false;
           }
         }
-        const inserted = (name: string) => { if (id) landed.set(id, { name, owner: saveOwner }); };
+        const inserted = (name: string, ids: string[]) => {
+          if (id) landed.set(id, { name, owner: saveOwner, watch: watchCapture(name, ids) });
+        };
+        // The barrier says the page is settled now; only the watch says a save
+        // held this capture (Use disk settles the page without it).
+        const retried = async (inserted: NonNullable<typeof prior>) => {
+          unproved.delete(id!);
+          if (!inserted.owner() || !await flushPage(inserted.name)) return false;
+          if (inserted.watch?.proved) return true;
+          unproved.add(id!);
+          return false;
+        };
         const result = await writeOwned(saveOwner, prior
-          ? (prior.owner() ? flushPage(prior.name) : Promise.resolve(false))
-          : title ? captureToPage(title, text, inserted) : appendToTodayJournal(text, inserted));
+          ? retried(prior)
+          : destination.kind === "page" ? captureToPage(destination.name, text, inserted, shape) : appendToTodayJournal(text, inserted, shape));
         ok = result.kind === "current" && result.value;
         if (ok && id) {
           const remembered = await writeOwned(saveOwner, backend().captureReceipt(id, "saved", e.payload.bindingGeneration));
@@ -143,6 +194,13 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
         if (!ok) pushToast(msg("app-capture-couldn-t-be-saved-its-text"), "error");
         else if (title) pushToast(msg("app-captured-to", { title }), "info");
         else pushToast(msg("app-captured-to-today-s-journal"), "info");
+        if (ok) {
+          const open = route();
+          const name = destinationName(destination, todayTitle);
+          if (shouldRedirect(options, name, open.kind === "page" ? open.name : null)) {
+            openPage(name, destination.kind === "journal" ? "journal" : "page");
+          }
+        }
       }
       return ok;
     };
@@ -151,10 +209,19 @@ export async function installQuickCaptureReceiver(live: WriteOwner = ownedWhen((
     const ok = await promise;
     if (id) {
       inFlight.delete(id);
-      if (ok) { landed.delete(id); rememberCompleted(id, ok); }
+      if (ok) {
+        landed.get(id)?.watch?.release();
+        landed.delete(id);
+        rememberCompleted(id, ok);
+      }
     }
     ack(id, ok);
   }), (unlisten) => unlisten());
-  return registration.kind === "current" ? registration.value : () => {};
+  if (registration.kind !== "current") { abandonment.value(); return () => {}; }
+  return () => {
+    for (const { watch } of landed.values()) watch?.release();
+    abandonment.value();
+    registration.value();
+  };
 }
 

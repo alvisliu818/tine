@@ -1,19 +1,24 @@
 // Durable margin-comment journey. Baseline mode records missing affordances and
 // continues via the existing shortcut so later defects can also be observed.
+import "./lib/e2e-auto-account-home.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
+import { editorSelector, editorState, editorText, withEditor } from "./lib/e2e-block-editor.mjs";
 import { openPageByName, openJournals } from "./lib/e2e-navigation.mjs";
 import { waitForFileText } from "./e2e-file-poll.mjs";
 import { ensureMainWindow } from "./lib/e2e-main-window.mjs";
+import { APP_ID } from "./lib/app-identity.mjs";
+import { installAccountHome, assertAppLease } from "./lib/e2e-account-home.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = process.env.MARGIN_BASELINE === "1";
-// E2E_MARGIN_POLISH_OUT puts the graph outside a git work tree: under the repo's
-// artifacts/ the graph sits in git, so the first comment asks for a name (GH #841).
-const OUT = process.env.E2E_MARGIN_POLISH_OUT || path.join(ROOT, "artifacts/margin-polish", process.env.MARGIN_RUN || (BASELINE ? "baseline" : "candidate"));
+// E2E_MARGIN_POLISH_OUT overrides where the run (graph, XDG dirs, shots) lives.
+const artifacts = path.resolve(process.env.E2E_ARTIFACT_DIR || path.join(ROOT, "artifacts/margin-polish"));
+fs.mkdirSync(artifacts, { recursive: true });
+const OUT = process.env.E2E_MARGIN_POLISH_OUT || fs.mkdtempSync(path.join(artifacts, BASELINE ? "baseline-" : "candidate-"));
 const GRAPH = path.join(OUT, "graph");
 const PAGE = "Margin Polish";
 const FILE = path.join(GRAPH, "pages", `${PAGE}.md`);
@@ -24,7 +29,13 @@ const NESTED = "That changes my view";
 const defects = [];
 fs.mkdirSync(OUT, { recursive: true });
 for (const dir of ["pages", "journals", "logseq"]) fs.mkdirSync(path.join(GRAPH, dir), { recursive: true });
-for (const dir of ["data", "config", "cache"]) fs.mkdirSync(path.join(OUT, "xdg", dir), { recursive: true });
+for (const dir of ["data", "config", "cache", "state"]) fs.mkdirSync(path.join(OUT, "xdg", dir), { recursive: true });
+fs.mkdirSync(path.join(OUT, "home"), { recursive: true });
+// Under the repo's artifacts/ the graph sits in a git work tree, where the first
+// comment asks for a name (GH #841). This journey isn't about that prompt: the
+// device has already answered it with Skip.
+fs.mkdirSync(path.join(OUT, "xdg/data", APP_ID), { recursive: true });
+fs.writeFileSync(path.join(OUT, "xdg/data", APP_ID, "tine-settings.json"), JSON.stringify({ comment_name_prompt_declined: "1" }));
 fs.writeFileSync(path.join(GRAPH, "logseq/config.edn"), "{}\n");
 fs.writeFileSync(FILE, `- An agent wrote ${PHRASE} in this paragraph.\n  tine.author:: claude\n- An independent block.\n  - Keep this remark\n    tine.quote:: independent\n    tine.author:: Ada Test  \t\n`);
 const now = new Date();
@@ -33,7 +44,9 @@ const JOURNAL = path.join(GRAPH, "journals", `${day}.md`);
 fs.writeFileSync(JOURNAL, "- A journal passage worth discussing.\n");
 const driverPort = Number(process.env.E2E_DRIVER_PORT || 4680);
 const nativePort = Number(process.env.E2E_NATIVE_PORT || 4681);
+const account = installAccountHome(OUT, OUT);
 const env = { ...process.env, TINE_GRAPH: GRAPH,
+  HOME: path.join(OUT, "home"), XDG_STATE_HOME: path.join(OUT, "xdg/state"),
   XDG_DATA_HOME: path.join(OUT, "xdg/data"), XDG_CONFIG_HOME: path.join(OUT, "xdg/config"), XDG_CACHE_HOME: path.join(OUT, "xdg/cache"),
   WEBKIT_DISABLE_DMABUF_RENDERER: "1", WEBKIT_DISABLE_COMPOSITING_MODE: "1", LIBGL_ALWAYS_SOFTWARE: "1", GDK_BACKEND: "x11" };
 const log = fs.openSync(path.join(OUT, "driver.log"), "w");
@@ -54,24 +67,22 @@ function check(ok, message) {
   if (!BASELINE) throw new Error(message);
 }
 async function readyEditor() {
-  await browser.$("textarea.block-editor").waitForExist({ timeout: 10_000 });
-  await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches("textarea.block-editor")), { timeout: 5000 });
+  await browser.$(editorSelector()).waitForExist({ timeout: 10_000 });
+  await browser.waitUntil(async () => (await editorState(browser))?.focused, { timeout: 5000 });
 }
 async function select(phrase) {
-  const selected = await browser.execute((words) => {
-    const ta = document.querySelector("textarea.block-editor");
+  const selected = await withEditor(browser, "", (ta, words) => {
     const at = ta.value.indexOf(words);
     if (at < 0) return null;
-    ta.focus(); ta.setSelectionRange(at, at + words.length);
-    ta.dispatchEvent(new Event("select", { bubbles: true }));
-    return ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    ta.select(at, at + words.length);
+    return ta.value.slice(ta.start, ta.end);
   }, phrase);
   if (selected !== phrase) throw new Error(`selection failed: ${selected}`);
 }
 async function leave() {
   // Escape can first dismiss a selection/formatting layer.
-  for (let n = 0; n < 3 && await browser.$("textarea.block-editor").isExisting(); n++) await browser.keys(["Escape"]);
-  await browser.$("textarea.block-editor").waitForExist({ reverse: true, timeout: 5000 });
+  for (let n = 0; n < 3 && await browser.$(editorSelector()).isExisting(); n++) await browser.keys(["Escape"]);
+  await browser.$(editorSelector()).waitForExist({ reverse: true, timeout: 5000 });
 }
 async function type(text) { await readyEditor(); await browser.keys(text); }
 async function editText(text) {
@@ -85,12 +96,16 @@ async function editText(text) {
   await readyEditor();
 }
 async function action(text, cls) {
-  return browser.execute((text, cls) => {
+  const button = await browser.execute((text, cls) => {
     const row = [...document.querySelectorAll(".ls-block")].find(el => el.querySelector(":scope > .block-main .block-content")?.textContent.includes(text));
-    const button = row?.querySelector(`:scope > .comment-quote .${cls}, :scope > .block-main .${cls}`);
-    if (!button) return false;
-    button.click(); return true;
+    // Actions may move between the quote, header and body. Target this reply's
+    // own control, never a nested reply's action.
+    return [...(row?.querySelectorAll(`button.${cls}`) ?? [])].find(button => button.closest(".ls-block") === row) ?? null;
   }, text, cls);
+  if (!button) return false;
+  await browser.$(button).moveTo();
+  await browser.$(button).click();
+  return true;
 }
 async function persisted(...words) {
   return waitForFileText(FILE, text => words.every(word => text.includes(word)), { timeoutMs: 20_000 });
@@ -113,11 +128,12 @@ try {
   await browser.setTimeout({ implicit: 0, script: 10_000, pageLoad: 30_000 });
   console.log(await browser.execute(() => ({ ready: document.readyState, body: document.body?.innerText.slice(0, 1500) })));
   await browser.$(".ls-block, .page-title").waitForExist({ timeout: 30_000 });
+  await assertAppLease(account);
   await browser.setWindowSize(1600, 1000);
   await openPageByName(browser, PAGE);
   await editText(PHRASE);
   await shot("00-ordinary-author-editor");
-  check(await browser.execute(() => !document.querySelector("textarea.block-editor").value.includes("tine.author:: claude")), "An ordinary block's author property is visible in the editor");
+  check(!(await editorText(browser)).includes("tine.author:: claude"), "An ordinary block's author property is visible in the editor");
   await select(PHRASE);
   await shot("01-selection-toolbar");
   const toolbar = await browser.$('[data-selection-action="comment"]').isExisting();
@@ -131,7 +147,7 @@ try {
   await readyEditor();
   await type(COMMENT);
   await shot("02-comment-editor");
-  check(await browser.execute(() => !document.querySelector("textarea.block-editor").value.includes("tine.quote::")), "Quote metadata is visible while editing");
+  check(!(await editorText(browser)).includes("tine.quote::"), "Quote metadata is visible while editing");
   await leave();
   await persisted(COMMENT, `tine.quote:: ${PHRASE}`);
   await browser.$(".margin-column .comment-card").waitForExist({ timeout: 5000 });
@@ -139,7 +155,7 @@ try {
   check(await browser.execute((phrase) => document.querySelector(".page-blocks .comment-quote-anchor")?.textContent === phrase, PHRASE), "Passage is not marked");
   await editText(COMMENT);
   await shot("04-reopened-comment");
-  check(await browser.execute(() => !document.querySelector("textarea.block-editor").value.includes("tine.quote::")), "Reopening exposes quote metadata");
+  check(!(await editorText(browser)).includes("tine.quote::"), "Reopening exposes quote metadata");
   await leave();
   const replyId = await browser.execute((text) => {
     const row = [...document.querySelectorAll(".block-content")].find(el => el.textContent.includes(text))?.closest(".comment-card");
@@ -153,10 +169,10 @@ try {
   check(replyButton, "Card has no Reply affordance");
   if (!replyButton) {
     await editText(COMMENT);
-    await browser.execute((text) => { const ta = document.querySelector("textarea.block-editor"); ta.setSelectionRange(text.length, text.length); }, COMMENT);
+    await withEditor(browser, "", (editor, text) => editor.select(text.length), COMMENT);
     await browser.keys(["Enter"]);
   }
-  if (replyButton) { await browser.keys(REPLY); await browser.keys(["Enter"]); }
+  if (replyButton) { await browser.keys(REPLY); await browser.keys(["Control", "Enter"]); }
   else { await type(REPLY); await leave(); }
   await persisted(REPLY);
   await shot("05-reply");
@@ -178,18 +194,27 @@ try {
   if (canDelete) {
     await waitForFileText(FILE, text => !text.includes(NESTED) && text.includes(REPLY), { timeoutMs: 20_000 });
     await shot("07-reply-deleted");
-    await action(COMMENT, "comment-delete");
+    check(await action(COMMENT, "comment-delete"), "Thread has no Delete affordance");
     await waitForFileText(FILE, text => !text.includes(COMMENT) && !text.includes(REPLY), { timeoutMs: 20_000 });
     await shot("08-thread-deleted");
     await browser.keys(["Control", "z"]);
     await persisted(COMMENT, REPLY);
+    step = "09-thread-undo";
+    await browser.waitUntil(() => browser.execute((reply) => [...document.querySelectorAll(".margin-thread")].some(thread => thread.textContent.includes(reply)), REPLY), {
+      timeout: 5000, timeoutMsg: "Undo did not restore the thread and replies",
+    });
     await shot("09-thread-undo");
-    check(await browser.execute((reply) => [...document.querySelectorAll(".margin-thread")].some(thread => thread.textContent.includes(reply)), REPLY), "Undo did not restore the thread and replies");
   }
   await browser.setWindowSize(1000, 820);
-  await browser.$(".page-blocks .comment-card").waitForExist({ timeout: 5000 });
-  await shot("10-narrow-inline");
+  // D-20261108-MC7/MC8: medium panes have no counted marker; hovering the
+  // highlighted words opens the live thread after the hover-preview delay.
+  await browser.$(".page-blocks .comment-quote-anchor").waitForExist({ timeout: 5000 });
+  check(!await browser.$(".page-blocks .margin-marker").isExisting(), "Medium pane still shows a comment marker beside anchored threads");
+  await browser.$(".page-blocks .comment-quote-anchor").moveTo();
+  await browser.$(".comment-thread-popup .comment-card").waitForExist({ timeout: 5000 });
+  await shot("10-narrow-popover");
   check(!await browser.$(".margin-column").isExisting(), "Narrow pane still has a margin column");
+  await browser.$(".comment-popup-close").click();
   await browser.setWindowSize(1600, 1000);
   // The existing split command is reached through the visible command palette.
   await browser.keys(["Control", "Shift", "p"]);
@@ -206,20 +231,26 @@ try {
     await browser.waitUntil(() => browser.execute((comment, reply) => {
       const panes = [...document.querySelectorAll(".pane-leaf")];
       return panes.length === 2 && panes.every(pane => {
-        const card = pane.querySelector(".page-blocks .comment-card");
-        return card?.textContent.includes(comment) && card.textContent.includes(reply);
+        return !!pane.querySelector(".page-blocks .comment-quote-anchor") && !pane.querySelector(".page-blocks .margin-marker") && !pane.querySelector(".page-blocks .comment-card");
       });
-    }, COMMENT, REPLY), { timeout: 10_000, timeoutMsg: "split panes did not show the restored thread inline" });
-    await shot("11-split-inline");
+    }, COMMENT, REPLY), { timeout: 10_000, timeoutMsg: "split panes did not expose restored threads through their own highlights" });
+    await shot("11-split-chips");
     check(!await browser.$(".margin-column").isExisting(), "Split pane still draws margin threads");
-    // Reload before continuing with the persisted outline.
-    await browser.refresh();
-    await browser.$(".ls-block").waitForExist({ timeout: 20_000 });
+    // Resume the unrelated stale-quote/editor checks on one wide pane.
+    await browser.keys(["Control", "Shift", "p"]);
+    await browser.$(".switcher-input").setValue("Close pane");
+    await browser.waitUntil(() => browser.execute(() => [...document.querySelectorAll(".switcher-row")].some(el => el.textContent.includes("Close pane"))));
+    await browser.execute(() => [...document.querySelectorAll(".switcher-row")].find(el => el.textContent.includes("Close pane")).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })));
+    await browser.waitUntil(() => browser.execute(() => document.querySelectorAll(".main-content").length === 1));
+    // Continue on the live wide pane. The explicit reload proof below checks
+    // persisted content after the remaining edits, rather than racing the
+    // unrelated pane-session debounce immediately after Close pane.
   } else { await browser.keys(["Escape"]); throw new Error("Split right palette command not found"); }
   await openPageByName(browser, PAGE);
   await editText(PHRASE); await select(PHRASE);
   await browser.keys("a revised claim"); await leave();
   await persisted("a revised claim", `tine.quote:: ${PHRASE}`, COMMENT);
+  if (!await browser.$(".comment-quote.stale").isExisting()) await browser.$(".page-blocks .margin-marker").click();
   await browser.$(".comment-quote.stale").waitForExist({ timeout: 5000 });
   await shot("12-stale-quote");
   await editText("Keep this remark"); await select("remark");
@@ -242,17 +273,22 @@ try {
   check(journalBytes === fs.readFileSync(JOURNAL, "utf8"), "Reload changed the journal bytes");
   if (!BASELINE) {
     await editText("Keep this revised remark");
-    await browser.execute(() => { const ta = document.querySelector("textarea.block-editor"); ta.setSelectionRange(ta.value.length, ta.value.length); });
-    await browser.keys(["Enter"]);
+    await leave();
+    const host = await browser.execute(() => [...document.querySelectorAll(".comment-card")].find(el => el.querySelector(":scope > .block-main")?.textContent.includes("Keep this revised remark"))?.dataset.blockId);
+    await browser.$(`[data-block-id="${host}"]`).moveTo();
+    await browser.$(`[data-block-id="${host}"] > .comment-composer textarea`).click();
+    await browser.keys("A hand note"); await browser.keys(["Control", "Enter"]);
+    await persisted("A hand note"); await editText("A hand note");
+    await withEditor(browser, "", editor => editor.select(0, editor.value.length));
     await type("A hand note");
     await browser.keys(["Shift", "Enter"]);
     // Individual native key commands release duplicate ':' keys reliably.
     for (const character of "tine.quote:: revised remark") await browser.keys(character);
     await shot("15-handwritten-quote-draft");
-    check(await browser.execute(() => document.querySelector("textarea.block-editor").value === "A hand note\ntine.quote:: revised remark"), "Handwritten quote was hidden before the active edit session finished");
+    check(await editorText(browser) === "A hand note\ntine.quote:: revised remark", "Handwritten quote was hidden before the active edit session finished");
     await leave(); await persisted("A hand note", "tine.quote:: revised remark");
     await editText("A hand note");
-    check(await browser.execute(() => document.querySelector("textarea.block-editor").value === "A hand note"), "Handwritten quote did not save its value and reopen hidden");
+    check(await editorText(browser) === "A hand note", "Handwritten quote did not save its value and reopen hidden");
     await shot("16-handwritten-quote-hidden");
     await leave();
   }
@@ -261,7 +297,7 @@ try {
   console.error(`Failure in ${step}: ${String(error)}`);
   if (browser) { try { console.error(await browser.execute(() => document.body?.innerText.slice(0, 3000))); } catch {} }
   if (browser) { try { await shot(`failure-${step}`); } catch {} }
-  fs.writeFileSync(path.join(OUT, "failure.json"), JSON.stringify({ commit: "5de3d7c9c + Round 2 working diff", journey: step, expected: "durable visible comment thread workflow", observed: String(error), classification: "ambiguous", defects }, null, 2));
+  fs.writeFileSync(path.join(OUT, "failure.json"), JSON.stringify({ commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(), journey: step, expected: "durable visible comment thread workflow", observed: String(error), classification: "ambiguous", defects }, null, 2));
   throw error;
 } finally {
   fs.writeFileSync(path.join(OUT, "defects.json"), JSON.stringify(defects, null, 2));

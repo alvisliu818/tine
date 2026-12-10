@@ -3,9 +3,9 @@
 //! request forwarded to an already-running instance (master ADR 0068; before this
 //! the hand-rolled parser, `graph::resolve_root` and the single-instance handler
 //! each re-interpreted argv, and `tine open GRAPH` was forwarded as a page called
-//! "open"). Export keeps og's create-only shape: `--output` names an existing
-//! external parent and both formats install one new child there; no direct
-//! projection, graph-relative publication or replacement path exists.
+//! "open"). Whole-graph export creates a child in an external `--output` parent.
+//! Query export uses the shared Store-owned query leaf publisher, with explicit
+//! `--force` replacement preserving the previous output in recovery.
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 use std::ffi::OsString;
@@ -13,6 +13,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tine_graph_features::publish_query::{publish_live_home, publish_static, ExportReceipt};
 use tine_store::Store;
+
+mod prop;
+use prop::PropAction;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -149,6 +152,8 @@ enum Command {
     },
     /// Replace a block's text. Its properties (id::, status::, tine.author::) and
     /// children are kept; a property named in the new text replaces the kept one.
+    /// Supplying a LOGBOOK drawer requires --rev from the read; otherwise
+    /// reread and pass --rev (refused:revision-required).
     Edit {
         /// The block: its id:: UUID, or PAGE/POS~FP as a read prints it.
         #[arg(value_name = "BLOCK")]
@@ -159,7 +164,7 @@ enum Command {
         #[command(flatten)]
         write: WriteArgs,
     },
-    /// Insert a page fragment, attributing every new block to its author.
+    /// Insert a page fragment, attributing new blocks unless --no-author is set.
     Add {
         /// Markdown or Org page fragment; `-` reads standard input.
         #[arg(value_name = "CONTENT", allow_hyphen_values = true)]
@@ -232,35 +237,10 @@ enum RunAction {
     Revert {
         #[arg(value_name = "RUN", env = "TINE_RUN")]
         run: String,
-        /// Name on the revert commits (default: TINE_AUTHOR, else agent).
-        #[arg(long)]
-        author: Option<String>,
+        #[command(flatten)]
+        authors: AuthorArgs,
         #[command(flatten)]
         read: ReadArgs,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum PropAction {
-    /// Set KEY to VALUE on the block.
-    Set {
-        #[arg(value_name = "BLOCK")]
-        handle: String,
-        #[arg(value_name = "KEY")]
-        key: String,
-        #[arg(value_name = "VALUE", allow_hyphen_values = true)]
-        value: String,
-        #[command(flatten)]
-        write: WriteArgs,
-    },
-    /// Remove KEY from the block.
-    Remove {
-        #[arg(value_name = "BLOCK")]
-        handle: String,
-        #[arg(value_name = "KEY")]
-        key: String,
-        #[command(flatten)]
-        write: WriteArgs,
     },
 }
 
@@ -313,11 +293,30 @@ struct WriteArgs {
     /// `tine run begin`).
     #[arg(long, value_name = "RUN", env = "TINE_RUN")]
     run: Option<String>,
+    #[command(flatten)]
+    authors: AuthorArgs,
+}
+
+/// Shared block attribution and git identity options for CLI writes.
+#[derive(Debug, Args)]
+struct AuthorArgs {
     /// Author on created blocks and on the run's commits (default: TINE_AUTHOR,
     /// else agent; blank environment values count as unset). With
     /// `edit`, the flag (not the variable) also sets the block's tine.author::.
     #[arg(long)]
     author: Option<String>,
+    /// Skip automatic block attribution for personal scripts. Existing properties
+    /// and git run commit names stay unchanged.
+    #[arg(long, conflicts_with = "author")]
+    no_author: bool,
+}
+
+impl AuthorArgs {
+    fn args(&self, mut fields: serde_json::Value) -> serde_json::Value {
+        fields["author"] = serde_json::json!(self.author);
+        fields["no_author"] = serde_json::json!(self.no_author);
+        fields
+    }
 }
 
 impl WriteArgs {
@@ -326,9 +325,8 @@ impl WriteArgs {
         if let Some(object) = fields.as_object_mut() {
             object.insert("rev".into(), serde_json::json!(self.rev));
             object.insert("run".into(), serde_json::json!(self.run));
-            object.insert("author".into(), serde_json::json!(self.author));
         }
-        fields
+        self.authors.args(fields)
     }
 }
 
@@ -348,6 +346,11 @@ struct RenameOptions {
 
 #[derive(Debug, Subcommand)]
 enum PageAction {
+    /// Show the focused page name and Tine links without changing notes.
+    Current {
+        #[command(flatten)]
+        read: ReadArgs,
+    },
     /// Create an empty page; refuse an existing page or alias.
     Create {
         name: String,
@@ -415,9 +418,50 @@ impl ReadArgs {
 #[derive(Debug, Subcommand)]
 enum ExportFormat {
     /// Write the static HTML site.
+    /// A zero-page public selection explains public:: true and --all-pages.
     Static(ExportArgs),
     /// Write the read-only Tine app.
     Live(LiveExportArgs),
+    /// Publish result pages of a query into published-queries/.
+    /// Sheets keep plain row outlines, as in other command-line exports.
+    Query(QueryExportArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).args(["uuid", "query", "page"])))]
+#[command(
+    override_usage = format!(
+        "{} export query [OPTIONS] <GRAPH> <((UUID))|--query <TEXT>|--page <PAGE>>",
+        crate::owner::command_name()
+    )
+)]
+struct QueryExportArgs {
+    /// Graph directory (relative or absolute path).
+    #[arg(value_name = "GRAPH", value_hint = clap::ValueHint::DirPath)]
+    graph: PathBuf,
+
+    /// Persisted block UUID, bare or wrapped as ((UUID)); quote parentheses in the shell.
+    #[arg(value_name = "((UUID))")]
+    uuid: Option<String>,
+
+    /// Inline argument of a query macro: Logseq simple or advanced, as decided by the shared parser.
+    #[arg(long, value_name = "TEXT", requires = "name")]
+    query: Option<String>,
+
+    /// First query on this page, in document order (parents before children; embeds are not followed).
+    #[arg(long, value_name = "PAGE")]
+    page: Option<String>,
+
+    /// Output name; required for --query, otherwise the title or Query UUID/PAGE.
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+
+    /// Replace an existing output, keeping the previous export in recovery.
+    #[arg(long)]
+    force: bool,
+    /// Leave comment threads out of this export.
+    #[arg(long)]
+    no_comments: bool,
 }
 
 #[derive(Debug, Args)]
@@ -432,10 +476,11 @@ struct LiveExportArgs {
 
 #[derive(Debug, Args)]
 struct ExportArgs {
+    /// Graph directory (relative or absolute path).
     #[arg(value_name = "GRAPH", value_hint = clap::ValueHint::DirPath)]
     graph: PathBuf,
 
-    /// Existing absolute folder outside the graph; a new child is created in it.
+    /// Existing absolute directory outside the graph. The site goes in a new child of this directory. Use --name to name the child.
     #[arg(long, required = true, value_name = "PARENT", value_hint = clap::ValueHint::DirPath)]
     output: PathBuf,
 
@@ -446,6 +491,9 @@ struct ExportArgs {
     /// Publish every page, ignoring `public:: true` selection for this run.
     #[arg(long)]
     all_pages: bool,
+    /// Leave comment threads out of this export.
+    #[arg(long)]
+    no_comments: bool,
 }
 
 /// What a launch asks the GUI to do; the same value comes from the cold-start
@@ -466,7 +514,16 @@ fn terminal_stderr(arguments: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr().lock(), "{arguments}");
 }
 
-fn bundle() -> Vec<(String, Vec<u8>)> {
+#[cfg(test)]
+pub(crate) fn bundle() -> Vec<(String, Vec<u8>)> {
+    vec![(
+        "index.html".into(),
+        b"<!doctype html><html><head></head><body><div id=\"root\"></div></body></html>".to_vec(),
+    )]
+}
+
+#[cfg(not(test))]
+pub(crate) fn bundle() -> Vec<(String, Vec<u8>)> {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let assets = context.assets();
     let mut files: Vec<_> = assets
@@ -500,6 +557,7 @@ fn export(format: ExportFormat) -> Result<ExportReceipt, String> {
     let (live, args) = match format {
         ExportFormat::Static(args) => (None, args),
         ExportFormat::Live(args) => (Some(args.home), args.export),
+        ExportFormat::Query(args) => return export_query(args),
     };
     if !args.output.is_absolute() {
         return Err("--output must be an absolute folder path".into());
@@ -511,18 +569,85 @@ fn export(format: ExportFormat) -> Result<ExportReceipt, String> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Tine export".into())
     });
+    let public_only_static = live.is_none() && !args.all_pages;
     let result = match live {
         Some(home) => publish_live_home(
             &store,
             &args.output,
             &display,
             args.all_pages,
+            !args.no_comments,
             home.as_deref(),
             &bundle(),
         ),
-        None => publish_static(&store, &args.output, &display, args.all_pages),
+        None => publish_static(
+            &store,
+            &args.output,
+            &display,
+            args.all_pages,
+            !args.no_comments,
+        ),
     };
-    result.map_err(|e| e.to_string())
+    result
+        .map(|mut receipt| {
+            if public_only_static && receipt.pages == 0 {
+                receipt.warnings.push(
+                    "No pages were published: no publishable page has public:: true. Add public:: true to the pages you want to publish, or use --all-pages to include unmarked pages (public:: false pages stay private).".into(),
+                );
+            }
+            receipt
+        })
+        .map_err(|e| e.to_string())
+}
+
+fn export_query(args: QueryExportArgs) -> Result<ExportReceipt, String> {
+    let request = query_export_args(&args)?;
+    let root = args
+        .graph
+        .canonicalize()
+        .map_err(|e| format!("cannot open {}: {e}", args.graph.display()))?;
+    let mut conn = crate::owner::client::connect(&root).map_err(|e| e.to_string())?;
+    let reply = conn
+        .call(
+            "query.export",
+            serde_json::to_value(request).map_err(|e| e.to_string())?,
+        )
+        .map_err(|error| match error {
+            crate::owner::client::Failure::Owner(body) => body.message,
+            crate::owner::client::Failure::Reach(error) => error.to_string(),
+            crate::owner::client::Failure::Lost(message) => message,
+        })?;
+    serde_json::from_value(reply).map_err(|e| e.to_string())
+}
+
+fn query_export_args(args: &QueryExportArgs) -> Result<crate::owner::query_export::Args, String> {
+    use crate::owner::query_export::Source;
+    let source = if let Some(raw) = &args.uuid {
+        let raw = raw.trim();
+        let uuid = raw
+            .strip_prefix("((")
+            .and_then(|value| value.strip_suffix("))"))
+            .unwrap_or(raw);
+        let uuid = uuid::Uuid::parse_str(uuid)
+            .map_err(|_| "expected a block UUID, bare or wrapped as ((UUID))".to_owned())?
+            .to_string();
+        Source::Uuid { uuid }
+    } else if let Some(query) = &args.query {
+        Source::Inline {
+            query: query.clone(),
+        }
+    } else {
+        Source::Page {
+            page: args.page.clone().expect("clap requires a source"),
+        }
+    };
+    Ok(crate::owner::query_export::Args {
+        source,
+        name: args.name.clone(),
+        force: args.force,
+        no_comments: args.no_comments,
+        epoch: tine_graph_features::publish_query::export_epoch().map_err(|e| e.to_string())?,
+    })
 }
 
 /// What `tine doctor` found: summary lines for stdout and one line per problem.
@@ -537,7 +662,7 @@ fn doctor_report(path: &Path) -> Result<DoctorReport, String> {
     let graph = store
         .whole_graph()
         .map_err(|e| format!("cannot parse graph: {e:?}"))?;
-    let corpus = graph.corpus();
+    let corpus = graph.corpus(None, false);
     // One identity per page name under the store's own fold (`page_key`): two
     // files claiming it make links and edits land on only one of them.
     let mut identities: std::collections::BTreeMap<String, Vec<String>> = Default::default();
@@ -609,8 +734,10 @@ where
 /// the ordinary GUI; `Some(code)` exits after printing the result or error.
 pub(crate) fn dispatch() -> Option<i32> {
     let argv = std::env::args_os().collect::<Vec<_>>();
+    // Before the parse: clap's usage lines and every later hint print one name.
+    crate::owner::set_command_name(argv.first().map(std::ffi::OsString::as_os_str));
     prepare_console_if_needed(&argv);
-    let cli = match Cli::try_parse_from(&argv) {
+    let cli = match parse_as(crate::owner::command_name(), &argv) {
         Ok(cli) => cli,
         Err(error) => {
             let code = if error.use_stderr() { 2 } else { 0 };
@@ -650,6 +777,9 @@ pub(crate) fn dispatch() -> Option<i32> {
                 "Published {} pages to {}",
                 receipt.pages, receipt.path
             ));
+            for warning in &receipt.warnings {
+                terminal_stderr(format_args!("tine: warning: {warning}"));
+            }
         }),
         _ => return None,
     };
@@ -668,6 +798,9 @@ fn read_command(command: Command) -> i32 {
     use serde_json::json;
     match command {
         Command::Status(args) => read_verb(args.target(), "owner.status", json!(null)),
+        Command::Page {
+            action: PageAction::Current { read },
+        } => read_verb(read.target(), "page.current", json!(null)),
         Command::Page {
             action: PageAction::Show { name, read: args },
         } => read_verb(args.target(), "page.show", json!({ "name": name })),
@@ -750,7 +883,7 @@ fn read_command(command: Command) -> i32 {
             };
             let mut args = write.args(json!({ "handle": handle, "text": text }));
             if edit_author_is_a_flag(std::env::args_os()) {
-                args["author_property"] = json!(write.author);
+                args["author_property"] = json!(write.authors.author);
             }
             write_verb(write.read.target(), "block.edit", args)
         }
@@ -794,24 +927,7 @@ fn read_command(command: Command) -> i32 {
             let args = write.args(json!({ "handle": handle, "to": to, "at": at }));
             write_verb(write.read.target(), "block.move", args)
         }
-        Command::Prop {
-            action:
-                PropAction::Set {
-                    handle,
-                    key,
-                    value,
-                    write,
-                },
-        } => {
-            let args = write.args(json!({ "handle": handle, "key": key, "value": value }));
-            write_verb(write.read.target(), "block.prop", args)
-        }
-        Command::Prop {
-            action: PropAction::Remove { handle, key, write },
-        } => {
-            let args = write.args(json!({ "handle": handle, "key": key, "value": null }));
-            write_verb(write.read.target(), "block.prop", args)
-        }
+        Command::Prop { action } => action.dispatch_property(),
         Command::Run { action } => match action {
             RunAction::Begin { read } => write_verb(read.target(), "run.begin", json!({})),
             RunAction::Show { run, read } => {
@@ -822,14 +938,24 @@ fn read_command(command: Command) -> i32 {
                 "run.end",
                 json!({ "run": run, "message": message }),
             ),
-            RunAction::Revert { run, author, read } => write_verb(
+            RunAction::Revert { run, authors, read } => write_verb(
                 read.target(),
                 "run.revert",
-                json!({ "run": run, "author": author }),
+                authors.args(json!({ "run": run })),
             ),
         },
         _ => 2,
     }
+}
+
+/// Parse `argv` with `name` as the program's name in everything clap prints.
+/// clap would otherwise take the file name of `argv[0]` itself: a second
+/// answer to what `owner::command_name` answers (GH #1011).
+fn parse_as(name: &str, argv: &[std::ffi::OsString]) -> Result<Cli, clap::Error> {
+    use clap::{CommandFactory, FromArgMatches};
+    let command = || Cli::command().bin_name(name.to_owned());
+    let matches = command().try_get_matches_from(argv)?;
+    Cli::from_arg_matches(&matches).map_err(|error| error.format(&mut command()))
 }
 
 /// The GUI request in `argv`, with a relative graph resolved against `cwd`
@@ -914,414 +1040,5 @@ fn prepare_console_if_needed(argv: &[OsString]) {
 fn prepare_console_if_needed(_: &[OsString]) {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::CommandFactory;
-
-    fn argv(parts: &[&str]) -> Vec<String> {
-        parts.iter().map(|part| (*part).to_owned()).collect()
-    }
-
-    #[test]
-    fn gh840_only_the_flag_sets_author_on_edit() {
-        assert!(edit_author_is_a_flag([
-            "tine",
-            "edit",
-            "A/1~abcdef",
-            "x",
-            "--author",
-            "Ada"
-        ]));
-        assert!(!edit_author_is_a_flag(["tine", "edit", "A/1~abcdef", "x"]));
-        assert!(!edit_author_is_a_flag([
-            "tine", "add", "--page", "P", "--author", "Ada", "x"
-        ]));
-    }
-
-    #[test]
-    fn cli_delete_confirmation_flags_parse() {
-        for flag in ["--yes", "--force"] {
-            let matches = Cli::command()
-                .try_get_matches_from(["tine", "delete", "a/1~abcdef", flag])
-                .unwrap();
-            assert_eq!(matches.subcommand().unwrap().1.get_flag("yes"), true);
-        }
-        Cli::try_parse_from(["tine", "delete", "a/1~abcdef"]).unwrap();
-    }
-
-    #[test]
-    fn page_verbs_and_reference_helpers_parse_as_terminal_writes() {
-        for form in [
-            vec!["tine", "page", "create", "A/B"],
-            vec!["tine", "page", "rename", "A", "a"],
-            vec!["tine", "page", "delete", "A", "--yes", "--rev", "revision"],
-            vec!["tine", "page", "delete", "A", "--force"],
-            vec!["tine", "ref", "A/1~abcdef", "--json"],
-            vec!["tine", "embed", "A/1~abcdef", "--author", "Ada"],
-        ] {
-            Cli::try_parse_from(&form).unwrap();
-            assert_eq!(
-                launch_request(&argv(&form), Path::new("/")),
-                LaunchRequest::Focus
-            );
-        }
-        assert!(Cli::try_parse_from(["tine", "page", "rename", "A"]).is_err());
-        assert!(Cli::try_parse_from(["tine", "ref"]).is_err());
-    }
-
-    #[test]
-    fn rename_help_discloses_unsupported_revision_and_run_options() {
-        let mut command = Cli::command();
-        let rename = command
-            .find_subcommand_mut("page")
-            .unwrap()
-            .find_subcommand_mut("rename")
-            .unwrap();
-        for option in ["rev", "run"] {
-            let help = rename
-                .get_arguments()
-                .find(|arg| arg.get_id() == option)
-                .unwrap()
-                .get_help()
-                .unwrap()
-                .to_string();
-            assert!(help.contains("Unsupported for graph-wide rename"));
-            assert!(help.contains("refuses without changes"));
-        }
-    }
-
-    #[test]
-    fn legacy_and_named_gui_launches_share_one_parser() {
-        let cwd = Path::new("/graphs");
-        for form in [
-            &["tine", "notes"][..],
-            &["tine", "open", "notes"],
-            &["tine", "--debug", "notes"],
-        ] {
-            assert_eq!(
-                launch_request(&argv(form), cwd),
-                LaunchRequest::Open(PathBuf::from("/graphs/notes")),
-                "{form:?}"
-            );
-        }
-        assert_eq!(
-            launch_request(&argv(&["tine", "open", "/abs/notes"]), cwd),
-            LaunchRequest::Open(PathBuf::from("/abs/notes"))
-        );
-        for form in [
-            &["tine", "capture"][..],
-            &["tine", "--capture"],
-            &["tine", "--debug", "capture"],
-        ] {
-            assert_eq!(
-                launch_request(&argv(form), cwd),
-                LaunchRequest::Capture,
-                "{form:?}"
-            );
-        }
-        assert_eq!(launch_request(&argv(&["tine"]), cwd), LaunchRequest::Focus);
-        assert_eq!(
-            launch_request(&argv(&["tine", "--bogus"]), cwd),
-            LaunchRequest::Focus
-        );
-    }
-
-    #[test]
-    fn a_graph_folder_named_like_a_command_is_reachable_with_open() {
-        let cwd = Path::new("/graphs");
-        assert_eq!(
-            launch_request(&argv(&["tine", "open", "export"]), cwd),
-            LaunchRequest::Open(PathBuf::from("/graphs/export"))
-        );
-    }
-
-    #[test]
-    fn terminal_commands_never_request_a_gui_action() {
-        for form in [
-            &["tine", "doctor", "g"][..],
-            &["tine", "export", "static", "g", "--output", "/o"],
-            &["tine", "version"],
-        ] {
-            assert_eq!(
-                launch_request(&argv(form), Path::new("/")),
-                LaunchRequest::Focus,
-                "{form:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn add_accepts_each_target_and_stdin_and_rejects_multiple_targets() {
-        for form in [
-            vec!["tine", "add", "--under", "P/1~abcdef", "-"],
-            vec!["tine", "add", "--after", "P/1~abcdef", "- root"],
-            vec!["tine", "add", "--before", "P/1~abcdef", "text"],
-            vec!["tine", "add", "--page", "P", "--author", "Ada", "text"],
-            vec!["tine", "add", "--journal=2026-10-18", "text"],
-            vec!["tine", "add", "text", "--journal"],
-            vec!["tine", "add", "--journal", "text"],
-        ] {
-            assert!(
-                matches!(
-                    Cli::try_parse_from(&form).unwrap().command,
-                    Some(Command::Add { .. })
-                ),
-                "{form:?}"
-            );
-        }
-        assert!(Cli::try_parse_from([
-            "tine",
-            "add",
-            "--under",
-            "P/1~abcdef",
-            "--page",
-            "P",
-            "text"
-        ])
-        .is_err());
-        assert!(Cli::try_parse_from(["tine", "add", "text"]).is_err());
-        let Some(Command::Add { content, place, .. }) =
-            Cli::try_parse_from(["tine", "add", "--journal", "text"])
-                .unwrap()
-                .command
-        else {
-            panic!("add");
-        };
-        assert_eq!(content, "text");
-        assert_eq!(place.journal.as_deref(), Some("today"));
-        assert!(Cli::try_parse_from(["tine", "add", "--journal"]).is_err());
-        // A date without `=` is content, never a silently re-read date.
-        assert!(Cli::try_parse_from(["tine", "add", "--journal", "2026-10-18", "text"]).is_err());
-    }
-
-    #[test]
-    fn external_url_argv_never_becomes_a_relative_graph_path() {
-        let url = "tine://block/11111111-1111-4111-8111-111111111111";
-        assert_eq!(
-            launch_request(&argv(&["tine", url]), Path::new("/wrong")),
-            LaunchRequest::Link(url.into())
-        );
-    }
-
-    #[test]
-    fn export_requires_an_output_parent_and_accepts_both_formats() {
-        for format in ["static", "live"] {
-            assert!(Cli::try_parse_from(["tine", "export", format, "g"]).is_err());
-            let parsed = Cli::try_parse_from([
-                "tine",
-                "export",
-                format,
-                "g",
-                "--output",
-                "/o",
-                "--name",
-                "N",
-                "--all-pages",
-            ])
-            .unwrap();
-            assert!(matches!(parsed.command, Some(Command::Export { .. })));
-        }
-        let live = Cli::try_parse_from([
-            "tine",
-            "export",
-            "live",
-            "g",
-            "--output",
-            "/o",
-            "--home",
-            "Directory",
-        ])
-        .unwrap();
-        let Some(Command::Export {
-            format: ExportFormat::Live(args),
-        }) = live.command
-        else {
-            panic!("live export did not parse");
-        };
-        assert_eq!(args.home.as_deref(), Some("Directory"));
-        assert!(Cli::try_parse_from([
-            "tine",
-            "export",
-            "static",
-            "g",
-            "--output",
-            "/o",
-            "--home",
-            "Directory",
-        ])
-        .is_err());
-        let relative = export(ExportFormat::Static(ExportArgs {
-            graph: PathBuf::from("g"),
-            output: PathBuf::from("relative"),
-            name: None,
-            all_pages: false,
-        }));
-        assert_eq!(
-            relative.unwrap_err(),
-            "--output must be an absolute folder path"
-        );
-    }
-
-    /// og I1f (#35, port of master e7af4db9): doctor names an unreadable page
-    /// and a duplicate page identity, and exits 1, instead of printing OK.
-    fn doctor_fixture(tag: &str) -> tempfile::TempDir {
-        let root = tempfile::Builder::new()
-            .prefix(&format!("tine-doctor-{tag}-"))
-            .tempdir()
-            .unwrap();
-        std::fs::create_dir_all(root.path().join("pages")).unwrap();
-        std::fs::create_dir_all(root.path().join("journals")).unwrap();
-        std::fs::write(root.path().join("pages/Note.md"), "- fine\n").unwrap();
-        root
-    }
-
-    #[test]
-    fn doctor_passes_a_clean_graph() {
-        let root = doctor_fixture("clean");
-        assert_eq!(doctor(root.path()), Ok(()));
-    }
-
-    #[test]
-    fn doctor_reports_an_unreadable_page_and_fails() {
-        let root = doctor_fixture("unreadable");
-        std::fs::write(root.path().join("pages/Bad.md"), [0xff, 0xfe]).unwrap();
-        let report = doctor_report(root.path()).unwrap();
-        assert!(
-            report
-                .problems
-                .iter()
-                .any(|line| line.starts_with("parse failure: ") && line.contains("Bad.md")),
-            "{:?}",
-            report.problems
-        );
-        assert_eq!(
-            doctor(root.path()).unwrap_err(),
-            "graph checks found problems"
-        );
-    }
-
-    #[test]
-    fn doctor_reports_a_duplicate_page_identity_and_fails() {
-        let root = doctor_fixture("duplicate");
-        std::fs::write(root.path().join("pages/A.md"), "title:: Same\n\n- a\n").unwrap();
-        std::fs::write(root.path().join("pages/B.md"), "title:: same\n\n- b\n").unwrap();
-        let report = doctor_report(root.path()).unwrap();
-        assert!(
-            report.problems.iter().any(|line| line
-                .starts_with("duplicate page identity \"same\": ")
-                && line.contains("A.md")
-                && line.contains("B.md")),
-            "{:?}",
-            report.problems
-        );
-        assert_eq!(
-            doctor(root.path()).unwrap_err(),
-            "graph checks found problems"
-        );
-    }
-
-    #[test]
-    fn checked_in_man_pages_are_generated_from_the_cli_schema() {
-        const MAN_PAGES: &[(&str, &str)] = &[
-            ("tine.1", include_str!("../../docs/tine.1")),
-            ("tine-open.1", include_str!("../../docs/tine-open.1")),
-            ("tine-capture.1", include_str!("../../docs/tine-capture.1")),
-            ("tine-export.1", include_str!("../../docs/tine-export.1")),
-            (
-                "tine-export-static.1",
-                include_str!("../../docs/tine-export-static.1"),
-            ),
-            (
-                "tine-export-live.1",
-                include_str!("../../docs/tine-export-live.1"),
-            ),
-            ("tine-doctor.1", include_str!("../../docs/tine-doctor.1")),
-            ("tine-version.1", include_str!("../../docs/tine-version.1")),
-            ("tine-serve.1", include_str!("../../docs/tine-serve.1")),
-            ("tine-status.1", include_str!("../../docs/tine-status.1")),
-            ("tine-page.1", include_str!("../../docs/tine-page.1")),
-            (
-                "tine-page-create.1",
-                include_str!("../../docs/tine-page-create.1"),
-            ),
-            (
-                "tine-page-rename.1",
-                include_str!("../../docs/tine-page-rename.1"),
-            ),
-            (
-                "tine-page-delete.1",
-                include_str!("../../docs/tine-page-delete.1"),
-            ),
-            ("tine-ref.1", include_str!("../../docs/tine-ref.1")),
-            ("tine-embed.1", include_str!("../../docs/tine-embed.1")),
-            (
-                "tine-page-show.1",
-                include_str!("../../docs/tine-page-show.1"),
-            ),
-            ("tine-pages.1", include_str!("../../docs/tine-pages.1")),
-            ("tine-journal.1", include_str!("../../docs/tine-journal.1")),
-            ("tine-block.1", include_str!("../../docs/tine-block.1")),
-            (
-                "tine-block-show.1",
-                include_str!("../../docs/tine-block-show.1"),
-            ),
-            ("tine-refs.1", include_str!("../../docs/tine-refs.1")),
-            ("tine-search.1", include_str!("../../docs/tine-search.1")),
-            ("tine-query.1", include_str!("../../docs/tine-query.1")),
-            ("tine-edit.1", include_str!("../../docs/tine-edit.1")),
-            ("tine-delete.1", include_str!("../../docs/tine-delete.1")),
-            ("tine-add.1", include_str!("../../docs/tine-add.1")),
-            ("tine-move.1", include_str!("../../docs/tine-move.1")),
-            ("tine-prop.1", include_str!("../../docs/tine-prop.1")),
-            (
-                "tine-prop-set.1",
-                include_str!("../../docs/tine-prop-set.1"),
-            ),
-            (
-                "tine-prop-remove.1",
-                include_str!("../../docs/tine-prop-remove.1"),
-            ),
-            ("tine-run.1", include_str!("../../docs/tine-run.1")),
-            (
-                "tine-run-begin.1",
-                include_str!("../../docs/tine-run-begin.1"),
-            ),
-            (
-                "tine-run-show.1",
-                include_str!("../../docs/tine-run-show.1"),
-            ),
-            ("tine-run-end.1", include_str!("../../docs/tine-run-end.1")),
-            (
-                "tine-run-revert.1",
-                include_str!("../../docs/tine-run-revert.1"),
-            ),
-        ];
-        if std::env::var_os("TINE_UPDATE_MAN_PAGE").is_some() {
-            clap_mangen::generate_to(
-                Cli::command(),
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs"),
-            )
-            .unwrap();
-            return;
-        }
-        let generated = tempfile::tempdir().unwrap();
-        clap_mangen::generate_to(Cli::command(), generated.path()).unwrap();
-        for (name, expected) in MAN_PAGES {
-            assert_eq!(
-                std::fs::read_to_string(generated.path().join(name)).unwrap(),
-                *expected,
-                "{name} drifted from the CLI schema (TINE_UPDATE_MAN_PAGE=1 regenerates)"
-            );
-        }
-        let packaged = include_str!("../tauri.conf.json");
-        for (name, _) in MAN_PAGES {
-            assert!(
-                packaged
-                    .matches(&format!("usr/share/man/man1/{name}"))
-                    .count()
-                    == 2,
-                "{name} must ship in both the deb and the rpm package"
-            );
-        }
-    }
-}
+#[path = "cli_tests.rs"]
+mod tests;

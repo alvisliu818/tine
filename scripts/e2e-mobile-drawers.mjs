@@ -6,6 +6,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { remote } from "webdriverio";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
+import { editorSelector, editorState, withEditor } from "./lib/e2e-block-editor.mjs";
+import { nativeScreenshot } from "./lib/e2e-native-screenshot.mjs";
+import { waitDrawer } from "./lib/e2e-drawer.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -110,7 +113,7 @@ async function withApp(index, forced, fn) {
   } catch (error) {
     const failure = { testedCommit: proof.testedCommit, sourceDelta: proof.sourceDelta, journey: proof.scenario, app: APP, expected: "mounted app and successful drawer navigation", observed: String(error), classification: "ambiguous", screenshot: `failure-${index}.png`, log: logPath };
     try { failure.document = await browser.execute(() => ({ url: location.href, title: document.title, body: document.body.innerText.slice(0, 2000) })); } catch {}
-    try { await browser.saveScreenshot(path.join(ARTIFACT, `failure-${index}.png`)); } catch {}
+    try { nativeScreenshot(path.join(ARTIFACT, `failure-${index}.png`)); } catch {}
     fs.writeFileSync(path.join(ARTIFACT, `failure-${index}.json`), `${JSON.stringify(failure, null, 2)}\n`);
     throw error;
   } finally {
@@ -181,23 +184,6 @@ async function pointerAt(browser, x, y) {
     ],
   }]);
   await browser.releaseActions();
-}
-
-function nativeScreenshot(file) {
-  // WebKitGTK's screenshot endpoint can hang after painting a live nested
-  // sidebar editor. Capture the actual isolated Xvfb surface instead; this is
-  // also the native pixels a user sees, and avoids turning an observation into
-  // a WebDriver transport flake.
-  const result = spawnSync("import", ["-window", "root", file], { env: process.env, encoding: "utf8" });
-  assert(result.status === 0 && fs.existsSync(file) && fs.statSync(file).size > 0,
-    "native X11 screenshot failed", { file, status: result.status, stderr: result.stderr });
-}
-
-async function waitDrawer(browser, side) {
-  await browser.waitUntil(() => browser.execute((wanted) =>
-    document.querySelector(".app-container")?.getAttribute("data-active-drawer") === wanted
-    && document.querySelectorAll(".mobile-drawer-scrim").length === 1,
-  side), { timeout: 8_000, timeoutMsg: `${side} drawer did not become active` });
 }
 
 async function waitNoDrawer(browser) {
@@ -406,19 +392,19 @@ await withApp(0, true, async (browser) => {
   await waitDrawer(browser, "right");
   const contentSelector = `.right-sidebar [data-block-ref='${EDIT_ID}'] .block-content`;
   await browser.$(contentSelector).click();
-  const editor = await browser.$(`.right-sidebar [data-block-ref='${EDIT_ID}'] textarea.block-editor`);
+  const editor = await browser.$(editorSelector(`.right-sidebar [data-block-ref='${EDIT_ID}']`));
   await editor.waitForExist({ timeout: 5_000 });
   await replaceEditorText(browser, editor, "Native plain [[Comp");
   await browser.$(".autocomplete .ac-item").waitForExist({ timeout: 10_000 });
   await browser.keys(["Escape"]);
   await browser.$(".autocomplete").waitForExist({ timeout: 5_000, reverse: true });
   const completionEscaped = await snapshot(browser);
-  assert(completionEscaped.activeDrawer === "right" && completionEscaped.active?.tag === "TEXTAREA" && completionEscaped.active?.inRight,
+  assert(completionEscaped.activeDrawer === "right" && (await editorState(browser, ".right-sidebar"))?.focused && completionEscaped.active?.inRight,
     "completion Escape also closed the editor/drawer", completionEscaped);
   await replaceEditorText(browser, editor, SAVED_TEXT);
-  const composition = await browser.execute(() => {
-    const textarea = document.activeElement;
-    if (!(textarea instanceof HTMLTextAreaElement)) return { dispatched: false };
+  const composition = await withEditor(browser, ".right-sidebar", driver => {
+    if (!driver?.focused) return { dispatched: false };
+    const textarea = driver.element;
     textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
     const event = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true, composed: true });
     Object.defineProperty(event, "isComposing", { configurable: true, value: true });

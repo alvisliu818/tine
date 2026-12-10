@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { expectOrderedIn } from "./testOrder.test.support";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -17,7 +18,8 @@ describe("OG-B-DOOR2 shared-answer boundaries", () => {
     expect(read("crates/tine-store/src/query.rs")).not.toContain("fn org_property_line");
     expect(read("crates/tine-core/src/reference_evidence.rs")).not.toContain("fn property_values");
     const regions = read("crates/tine-outline/src/block_regions.rs");
-    expect(regions, "I-15: imitate the accepted-key map; do not search a folded property list per entry").not.toContain("props.iter().find");
+    const scan = read("crates/tine-outline/src/block_regions/scan.rs");
+    expect(regions + scan, "I-15: imitate the accepted-key map; do not search a folded property list per entry").not.toContain("props.iter().find");
     expect(regions, "I-15: whole-file literal exclusion uses exclude_literals' monotone cursor").toContain("exclude_literals(&mut result.properties");
   });
 
@@ -32,14 +34,18 @@ describe("OG-B-DOOR2 shared-answer boundaries", () => {
   it("constructs n-ary SQL booleans before visits and bounds actual nesting (I-22)", () => {
     const source = read("crates/tine-core/src/query/tql.rs");
     expect(source, "I-22: imitate tql/boolean.rs; flat chains are not recursive binary trees").toContain("boolean::BooleanDialect");
-    expect(source.indexOf("boolean::admit_tokens")).toBeLessThan(source.indexOf("parser.parse_expr()"));
+    expectOrderedIn(source, "boolean::admit_tokens", "parser.parse_expr()");
     expect(source).toContain("boolean::admit_ast(&expr)");
     expect(source).not.toMatch(/fn (?:and|or)_items/);
     expect(read("crates/tine-core/src/query/tql/boolean.rs")).toContain("parser.parse_subexpr(precedence)");
   });
 
   it("uses Rust property separators and one grapheme-safe plain matcher (I-4/I-12)", () => {
-    expect(read("src/render/pageRefs.ts")).toContain('linkable_property_names(value, format === "org")');
+    // The one property-member owner splits comma members at the Rust
+    // separator; the reference walk asks it and splits nothing itself.
+    expect(read("crates/tine-outline/src/property_refs.rs")).toContain("block_regions::is_linkable_property_separator");
+    expect(read("crates/tine-core/src/reference_evidence/walk.rs")).toContain("property_refs::read(");
+    expect(read("crates/tine-core/src/reference_evidence/walk.rs")).not.toContain("is_linkable_property_separator");
     expect(read("src/render/block.ts")).not.toContain(".split(/[,，]/)");
     expect(read("src/mock.ts")).not.toContain(".split(/[,，]/)");
     const source = read("crates/tine-core/src/reference_evidence/plain_match.rs");

@@ -253,6 +253,49 @@ fn main_thread_stall_fields(
     fields
 }
 
+/// GH #713: a native window's webview could not be built. `window` names the
+/// creation path and so which WebView2 environment it used: `"graph"` builds a
+/// new environment (wry `create_environment`, no opener to share), `"workspace"`
+/// shares its opener's. The HRESULT is the only part of `error` kept.
+/// `openWindows` counts webview windows still open; `buildMs` is how long the
+/// failed build took. The recorder's `elapsedMs` is the process (and so the
+/// first environment's) age; a `frontend.health` heartbeat gap shows a sleep.
+pub(crate) fn record_window_create_failed(
+    window: &'static str,
+    error: &str,
+    open_windows: usize,
+    build_ms: u64,
+) {
+    record_fixed_event(
+        "window.create_failed",
+        window_create_failed_fields(window, error, open_windows, build_ms),
+    );
+}
+
+fn window_create_failed_fields(
+    window: &'static str,
+    error: &str,
+    open_windows: usize,
+    build_ms: u64,
+) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert("window".into(), json!(window));
+    fields.insert(
+        "hresult".into(),
+        json!(hresult_in(error).map(|code| format!("0x{code:08X}"))),
+    );
+    fields.insert("openWindows".into(), json!(open_windows));
+    fields.insert("buildMs".into(), json!(build_ms));
+    fields
+}
+
+/// The HRESULT a WebView2 error's text carries (`HRESULT(0x80010108)`, as the
+/// `windows` crate prints it), or `None`. O(message length).
+fn hresult_in(error: &str) -> Option<u32> {
+    let digits = error.split_once("HRESULT(0x")?.1.get(..8)?;
+    u32::from_str_radix(digits, 16).ok()
+}
+
 /// Start the recorder's clock and record which build this run is: fixed tokens
 /// only, so a report can tell an x86 session from an x64 one (GH #594). Call
 /// once, first thing in `run()`.
@@ -300,6 +343,13 @@ pub(crate) fn record_panic(info: &std::panic::PanicHookInfo<'_>) {
         return;
     };
     ring.push(line, FLIGHT_MAX_BYTES);
+    // A panic crate code provokes and catches on purpose (an index probe
+    // narrowing a failed build to its bad file, one per probe build) ends no
+    // process: the flusher publishes it, no sync per panic.
+    if tine_core::diag_line::panics_contained() {
+        DIRTY.store(true, Ordering::Release);
+        return;
+    }
     let encoded = ring.encoded();
     drop(ring);
     // The process may be about to die: publish now, but never wait on a lock
@@ -1151,6 +1201,38 @@ mod tests {
     }
 
     #[test]
+    fn window_create_failure_keeps_the_hresult_and_nothing_else_of_the_error() {
+        // GH #713, the reporter's text verbatim (0.9.0-beta.12, Windows).
+        let reported = "runtime error: failed to create webview: WebView2 error: \
+            WindowsError(Error { code: HRESULT(0x80010108), message: \"The object \
+            invoked has disconnected from its clients.\" })";
+        let line = encode(
+            "window.create_failed",
+            window_create_failed_fields("graph", reported, 2, 3277),
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 7);
+        assert_eq!(value["event"], "window.create_failed");
+        assert_eq!(value["window"], "graph");
+        assert_eq!(value["hresult"], "0x80010108");
+        assert_eq!(value["openWindows"], 2);
+        assert_eq!(value["buildMs"], 3277);
+        assert!(!line.contains("disconnected"));
+
+        // Another platform's (or a private) message keeps no text at all.
+        for error in [
+            "failed to create webview: /home/someone/Private Graph",
+            "WebView2 error: HRESULT(0x8001",
+            "HRESULT(0xZZZZZZZZ)",
+        ] {
+            let fields = window_create_failed_fields("workspace", error, 1, 5);
+            assert_eq!(fields["hresult"], Value::Null, "{error}");
+            assert!(!serde_json::to_string(&fields).unwrap().contains("Private"));
+        }
+    }
+
+    #[test]
     fn renderer_export_bounds_samples_and_redacts_script_paths() {
         let sample = json!({"kind":"loaf", "startTime":1, "duration":200,
             "scripts": (0..12).map(|_| json!({"source":"/private/graph.js", "duration":100})).collect::<Vec<_>>()});
@@ -1730,6 +1812,22 @@ mod tests {
                 crate::debug::install_panic_logger();
                 std::panic::panic_any(String::from("PRIVATE_PROBE_PAYLOAD"));
             }
+            "contained-panic" => {
+                crate::debug::install_panic_logger();
+                let contained = tine_core::diag_line::ContainedPanics::enter();
+                let caught = std::panic::catch_unwind(|| {
+                    std::panic::panic_any(String::from("PRIVATE_PROBE_PAYLOAD"))
+                });
+                drop(contained);
+                let ring = (FLIGHT.lock().unwrap().lines.iter())
+                    .any(|line| line.contains("runtime.panic"));
+                let dirty = DIRTY.load(Ordering::Acquire);
+                println!(
+                    "PROBE-CONTAINED caught={} ring={ring} dirty={dirty}",
+                    caught.is_err()
+                );
+                std::process::abort();
+            }
             "flood" => {
                 for pages in 0..40_000 {
                     record_watcher_batch(pages, pages % 2 == 0, None);
@@ -1749,7 +1847,7 @@ mod tests {
     }
 
     fn launch_output(dir: &std::path::Path, mode: &str) -> String {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(tine_store::test_binary::own_test_binary())
             .args([
                 "--exact",
                 "flight::tests::persisted_run_child_probe",
@@ -1841,6 +1939,25 @@ mod tests {
         let history = std::fs::read_to_string(dir.join(crate::flight_store::HISTORY_FILE));
         assert!(!report.to_string().contains("PRIVATE_PROBE_PAYLOAD"));
         assert!(!history.unwrap().contains("PRIVATE_PROBE_PAYLOAD"));
+    }
+
+    /// An index probe provokes and catches one panic
+    /// per probe build, and each rewrote and synced the history under the
+    /// graph's writer. A contained panic waits in the ring for the flusher.
+    #[test]
+    fn a_contained_panic_waits_for_the_flusher_instead_of_syncing() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("diagnostics");
+        let output = launch_output(&dir, "contained-panic");
+        let report = launch(&dir, "report").expect("report after the run");
+        assert!(
+            !events(&report, "previous").contains(&"runtime.panic"),
+            "the contained panic was synced at once"
+        );
+        assert!(
+            output.contains("PROBE-CONTAINED caught=true ring=true dirty=true"),
+            "kept for the flusher: {output}"
+        );
     }
 
     #[test]

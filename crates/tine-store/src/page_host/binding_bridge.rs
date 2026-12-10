@@ -16,9 +16,7 @@ pub(super) struct Bridge {
 impl Sink for Bridge {
     /// Under the writer, which orders this against every other index writer
     /// and excludes a running reconcile: claimed keys leave the watcher,
-    /// publications apply in host order unless a reservation took their key
-    /// (its transaction publishes; checked under the writer, so it cannot
-    /// commit before a publication applied here), and evicted keys the
+    /// publications apply in host order, and evicted keys the
     /// consumer still does not own return to the watcher.
     fn deliver(
         &mut self,
@@ -38,6 +36,10 @@ impl Sink for Bridge {
             || !delivery.publications.is_empty()
             || !delivery.evicted.is_empty()
             || !delivery.confirmed.is_empty();
+        #[cfg(test)]
+        if !delivery.publications.is_empty() {
+            crate::store::pause_at_hook(&store.host_publication_pause);
+        }
         // All or nothing: a delivery whose writer is held comes back whole.
         let writer = match indexes {
             false => None,
@@ -56,12 +58,15 @@ impl Sink for Bridge {
                 for publication in delivery.publications {
                     #[cfg(feature = "test-faults")]
                     crate::cost_counters::host_publication_probes(1);
-                    let started = crate::bench_events::enabled().then(std::time::Instant::now);
-                    let indexing = match owner(&publication.key) {
-                        #[cfg(test)]
-                        _ if self.fault() => Indexing::Failed,
-                        _ if index(store, &publication) => Indexing::Indexed,
-                        _ => Indexing::Failed,
+                    let started =
+                        crate::bench_events::enabled().then(tine_core::clock::Instant::now);
+                    #[cfg(test)]
+                    let fault = self.fault();
+                    #[cfg(not(test))]
+                    let fault = false;
+                    let indexing = match fault {
+                        true => Indexing::Failed,
+                        false => index(store, &publication),
                     };
                     if let Some(started) = started {
                         crate::bench_events::mark("index_us", started.elapsed().as_micros() as u64);
@@ -105,22 +110,29 @@ impl Bridge {
 /// Publish `publication` to the index (§5): the index part of a
 /// transaction's publication (cache, names, references, `GraphChange`),
 /// with the R8 Document when it matched. Bytes the index already holds only
-/// align the watcher's snapshot. The caller holds the writer. False when
-/// the store has closed.
-pub(super) fn index(store: &Store, publication: &Publication) -> bool {
+/// align the watcher's snapshot. The caller holds the writer. Indexed with
+/// the bytes' revision, hashed here once; failed when the store has closed.
+pub(super) fn index(store: &Store, publication: &Publication) -> Indexing {
     if store.is_closed() {
-        return false;
+        return Indexing::Failed;
     }
     let graph = &store.graph;
     let path = graph.root.join(&publication.spelling);
     let id = FileId::from(publication.spelling.clone());
     let bytes = publication.bytes.as_deref();
     let rev = bytes.map(FileRev::from_bytes);
+    let indexed = Indexing::Indexed(rev.clone());
     let cached = graph.cached_rev(&path);
     let text = bytes.and_then(|bytes| std::str::from_utf8(bytes).ok());
+    // What a deferred change already says of this file (`store/first_view.rs`).
+    let pending = store.first_view_pending();
+    let deferred = pending.then(|| store.deferred_rev(&id)).flatten();
     // A new hold retired the page's rows (R1): the published snapshot still
-    // knows it.
-    let known = cached.is_some() || store.snapshot_knows(&path);
+    // knows it. So does a deferred save, and an own removal found it on disk.
+    let known = cached.is_some()
+        || store.snapshot_knows(&path)
+        || deferred.as_ref().is_some_and(Option::is_some)
+        || (pending && bytes.is_none() && publication.own.is_some());
     let kind = match (known, bytes) {
         _ if cached.is_some() && text.map(content_rev) == cached => None,
         (false, None) => None,
@@ -141,7 +153,7 @@ pub(super) fn index(store: &Store, publication: &Publication) -> bool {
         graph.transaction_clear_page_marker(&path);
         let raced = store.watch.note_own_observed(&[(id, rev)], &stamps);
         store.watch.reconcile_raced(&raced);
-        return true;
+        return indexed;
     };
     let before = graph.cache_generation();
     let entry = match &owned {
@@ -151,11 +163,23 @@ pub(super) fn index(store: &Store, publication: &Publication) -> bool {
             bytes,
             document,
             kind != ChangeKind::Modified,
-            false,
         ),
     };
     if graph.cache_generation() == before {
         graph.transaction_bump_generation(&[&path]);
+    }
+    // Before the first view the launch pass reads every file and announces
+    // what changed since open: an owner's first reading is no change (BqbeQ).
+    // It defers as a publication does, which keeps a launch checkpoint declined.
+    if pending && publication.own.is_none() && bytes.is_some() && deferred.is_none() {
+        store.defer_retired();
+        let journals = format!("{}/", store.config().journals_dir);
+        if kind == ChangeKind::Created && id.as_str().starts_with(&journals) {
+            store.refresh_journal_names();
+        }
+        let raced = store.watch.note_own_observed(&[(id, rev)], &stamps);
+        store.watch.reconcile_raced(&raced);
+        return indexed;
     }
     let files = vec![(id.clone(), kind, rev)];
     let mut observations = PublishedObservations {
@@ -180,7 +204,7 @@ pub(super) fn index(store: &Store, publication: &Publication) -> bool {
             .collect();
         store.publish_transaction_change(Origin::External, files, pages, observations);
     }
-    true
+    indexed
 }
 
 fn page_mail(store: &Store, key: PageKey, mail: Mail, facts: MailFacts) -> PageMail {

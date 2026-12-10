@@ -1,17 +1,22 @@
 import { shortcutKey } from "./shortcutKey";
+import { requestAppQuit } from "./appQuit";
+import { bindingAlternatives, type ShortcutBinding } from "./shortcutBindings";
 import { installMouseHistory } from "./mouseHistory";
 import { setCurrentPageCollapsed, toggleCurrentPageCollapsed } from "./pageCollapse";
 import { ensureSeenAvailability, markGraphSeenNow, markPageSeenNow, seenAvailable } from "./seen/seenState";
 import { seenStepAvailable, stepSeenChange } from "./seen/stepper";
 import { changeCodeWrapping, codeWrapping } from "./codeDisplay";
 import { openWorkspaceCreation } from "./workspaceCreation";
+import { showWorkspaces } from "./navSettings";
 import { adjustSidebarWidth } from "./sidebarSizing";
+import { openTodayInSidebar } from "./journalsNavigation";
 import { openCssEditor, openCssInDefaultApp } from "./cssEditor";
 import { isMobilePlatform } from "./nativeChrome";
 import { openWorkspaceWindow, workspaceWindowsSupported } from "./workspaceWindows";
 import { browserPlatform } from "./browserPlatform";
 // Configurable keyboard shortcuts. Defaults mirror OG Logseq command ids and
 // bindings; users override them via config.edn `:shortcuts {:cmd "binding"}`
+// or OG vectors such as `:shortcuts {:cmd ["mod+k" "mod+j"]}`.
 // (delivered in GraphMeta.shortcuts). "mod" = Ctrl (Cmd on macOS). Bindings may
 // be a single chord ("mod+k") or a sequence of chords ("g j").
 //
@@ -19,20 +24,26 @@ import { browserPlatform } from "./browserPlatform";
 // (Block.tsx) resolve keys through the same merged binding table, so every
 // listed command is remappable from config.edn.
 
-import { openSwitcher, closeSwitcher, openCommandPalette, openDevtools, toggleTheme, toggleSidebar, openSettings, toggleHelpPopup, toggleRightSidebar, toggleWideMode, toggleDocumentMode, toggleFocusMode, toggleDimInactiveBlocks, focusMode, exitFocusMode, carryDays, showBrackets, changeShowBrackets, openPdfExport, dismissMobileDrawer } from "./ui";
+import { openSwitcher, closeSwitcher, openCommandPalette, openDevtools, toggleTheme, toggleSidebar, openSettings, toggleHelpPopup, toggleRightSidebar, toggleWideMode, toggleDocumentMode, toggleFocusMode, toggleDimInactiveBlocks, focusMode, exitFocusMode, carryDays, showBrackets, changeShowBrackets, openPdfExport, dismissMobileDrawer, openPageInSidebar } from "./ui";
 import { pushToast } from "./toasts";
 import { msg, render, renderEnglish, type UiText, type Msg } from "./i18n";
 import { customCssDisabled, setCustomCssDisabled } from "./customCss";
+import { KNOBS, setKnob, styleKnobValues } from "./styleKnobs";
 import { restoreDrawerFocus } from "./mobileDrawers";
+import { isTauri } from "./backend";
 import { zoomReset } from "./zoom";
-import { activeWindowId, MAIN_WINDOW_ID, onEachWindow, queryAllWindows } from "./windowRealm";
-import { dismissTopTransient } from "./transientLayers";
+import { zoomInOnTarget, zoomOutOneLevel } from "./zoomCommands";
+import { activeWindowId, documentOf, isElementNode, MAIN_WINDOW_ID, onEachWindow, queryAllWindows, selectionOf } from "./windowRealm";
+import { dismissTopTransient, topTransientLayer } from "./transientLayers";
+import { outlineSelectionAt, selectAllDialogs, selectAllFields } from "./outlineSelectionTarget";
+import { DRAG_THRESHOLD_PX } from "./components/blockGestures";
 import { carryDaysBack } from "./carry";
 import {
   openJournals,
   openAllGraphs,
   openQueryInNewTab,
   openPage,
+  pageTargetFromRoute,
   goBack,
   goForward,
   closeActiveTab,
@@ -42,17 +53,23 @@ import {
   route,
 } from "./router";
 import { journalTitle, parseJournalTitle, appNow } from "./journal";
-import { undo, redo, hasSelection, moveSelection, cycleSelectionTasks, expandBlockSelection, moveSelectionItems, indentSelection, outdentSelection, deleteSelection, selectionMarkdown, clearSelection, selectedIds, blockIsGridView, pageVisibleOrder, selectBlock, visibleOrder, toggleUndoRedoMode, buildClipboardPayload, node as docNode, loadedPage } from "./document";
+import { undo, redo, blankOutlineSelection, selectionClaim, hasSelection, moveSelection, cycleSelectionTasks, expandBlockSelection, moveSelectionItems, indentSelection, outdentSelection, deleteSelection, selectionMarkdown, selectionScope, clearSelection, selectedIds, singleSelectedId, topSelected, blockIsGridView, pageVisibleOrder, selectBlock, visibleOrder, toggleUndoRedoMode, buildClipboardPayload, node as docNode, loadedPage } from "./document";
 import { editingId, startEditing } from "./editorController";
 import { copyBlockOutline } from "./clipboard";
 import { cutBlocks } from "./cut";
-import { deleteRenderedTextSelection } from "./editor/renderedSelectionDelete";
+import { openRenderedSelectionInEditor, releaseHeldHandoffKey, swallowHeldHandoffRepeat } from "./editor/renderedSelectionDelete";
 import { followLinkUnderCaret, openLinkUnderCaretInSidebar } from "./followLink";
 import { openInPageFind } from "./inpageFind";
 import { toggleCommentMargin } from "./commentMargin";
+import { stepPageComment } from "./commentReview";
+import { openCommentReviewForFocusedPage, openCommentReviewInSidebar } from "./commentReviewQuery";
+import { toggleAuthorMarks } from "./authorMarksPref";
 import { commentOnPaletteSelection, rememberEditorSelectionForPalette } from "./commentActions";
-import { cellSel, enterGridSelection, handleCellSelectionKey, handleSheetPasteEvent, outlinedGridSelectionId } from "./sheet/selection";
+import { cellBlockId, cellSel, handleCellSelectionKey, handleSheetPasteEvent, outlinedGridSelectionId } from "./sheet/selection";
+import { enterGridEdit, openGridTarget } from "./sheet/gridEditMove";
+import { containingGridCell } from "./sheet/gridNeighbour";
 import { decodeNavIntent } from "./navProtocol";
+import { ctrlArrowAlias } from "./ctrlArrowAlias";
 import {
   closePane,
   adjustPaneSize,
@@ -82,8 +99,9 @@ import {
   type PaneDirection,
 } from "./paneSelect";
 import { openGuide } from "./guide";
-import { copyTargetBlockRefs, duplicateTargetBlocks, insertChildIntoTarget, searchSelectedText, setTargetChildrenCollapsed } from "./blockRefActions";
+import { copyTargetBlockRefs, duplicateTargetBlocks, insertChildIntoTarget, mergeSelectedBlocks, searchSelectedText, runSetDepth, setTargetChildrenCollapsed, removeAuthor } from "./blockRefActions";
 import { dispatchFocusedEditorCommand } from "./editorCommandBridge";
+import { installPlainPasteMenu } from "./editor/plainPasteMenu";
 import { goHome } from "./homePage";
 import { pluginManager } from "./plugins/manager";
 import { bindPluginBlockSnapshot, capturePluginGraphOwner, isPluginGraphOwnerCurrent, type OwnedPluginBlockSnapshot } from "./plugins/ownership";
@@ -135,6 +153,8 @@ export type ShortcutScope = "global" | "editor" | "select";
 interface CommandDef {
   /** Keep bindable commands in Shortcuts while omitting them from launchers. */
   paletteHidden?: boolean;
+  /** A hidden feature omits its command from launchers and shortcut settings. */
+  hidden?: () => boolean;
   id: string;
   binding: string;
   /** Human label for the palette and the Settings reference: a catalog message
@@ -168,10 +188,23 @@ function focusPaneByNumber(n: number) {
 }
 
 function editSelectedBlock(): boolean {
-  const ids = selectedIds();
-  if (ids.length !== 1 || !docNode(ids[0])) return false;
+  const id = singleSelectedId();
+  if (!id || !docNode(id)) return false;
+  if (editSelectedGridChild(id, "start")) return true;
   clearSelection();
-  startEditing(ids[0]);
+  startEditing(id);
+  return true;
+}
+
+function editSelectedGridChild(id: string, caret: "start" | "end"): boolean {
+  const scope = selectionScope();
+  // A cell scope excludes its fixed host; an ordinary zoom includes its root.
+  if (!scope?.forceExpandedRoot || scope.roots.includes(scope.forceExpandedRoot)) return false;
+  const cell = containingGridCell(id);
+  if (!cell || cellBlockId(cell) !== scope.forceExpandedRoot) return false;
+  const surface = focusedGridSurface(cell.gridId);
+  if (surface === null) return false;
+  openGridTarget({ blockId: id, cell: { ...cell, surfaceId: surface }, caret });
   return true;
 }
 
@@ -198,6 +231,12 @@ function seenRoutedPage(): string | null {
   return route.kind === "page" ? route.name : null;
 }
 
+/** The page menu's "Open in sidebar" (`openPageInSidebar(target)`) for the focused pane's page. */
+function openCurrentPageInSidebar(): void {
+  const target = pageTargetFromRoute(route());
+  if (target) openPageInSidebar(target);
+}
+
 function firstVisibleBlockInFocusedPane(): string | null {
   const currentRoute = paneRouter(focusedPaneId()).route();
   return currentRoute.kind === "page"
@@ -208,7 +247,7 @@ function firstVisibleBlockInFocusedPane(): string | null {
 function restoreBlockSelectionAfterPaneReturn(previous: string | null) {
   if (hasSelection()) return;
   const target = previous && docNode(previous) ? previous : firstVisibleBlockInFocusedPane();
-  if (target) selectBlock(target);
+  if (target) selectBlock(target, null, focusedPaneId() === "main" ? "main" : `pane:${focusedPaneId()}`);
 }
 
 // Materialize a split at the selected seam/edge. Two flavors (Martin's Jul 8
@@ -298,6 +337,10 @@ function openSwitcherKeepingSelection(opts: Parameters<typeof openSwitcher>[0]):
 
 // Default command table. Editor command ids mirror OG Logseq where practical.
 const COMMANDS: CommandDef[] = [
+  // OG 6e7afa8eb uses Electron's native Quit menu role, not a shortcut-table
+  // command. Tine additionally exposes app/quit for remapping. macOS keeps Cmd+Q
+  // in its native menu, with no second default handler here.
+  { id: "app/quit", binding: isMac || isMobilePlatform ? "" : "mod+q", label: msg("command-app-quit"), scope: "global", available: () => isTauri() && !isMobilePlatform, run: () => { if (!isMobilePlatform) requestAppQuit(); }, global: true },
   { id: "ui/toggle-code-block-wrap", binding: "", label: msg("command-ui-toggle-code-block-wrap"), scope: "global", run: () => changeCodeWrapping(!codeWrapping()), global: true },
   { id: "editor/edit-selected-block", binding: "", label: msg("command-editor-edit-selected-block"), scope: "global", run: () => { editSelectedBlock(); }, global: true },
   { id: "go/search", binding: "mod+k", label: msg("command-go-search"), scope: "global", run: () => openSwitcherKeepingSelection({ pluginBlock: pluginFocusedBlock() ?? null }), global: true },
@@ -315,10 +358,18 @@ const COMMANDS: CommandDef[] = [
   // textarea itself and is a no-op when nothing is being edited.
   { id: "editor/follow-link", binding: "mod+o", label: msg("command-editor-follow-link"), scope: "global", run: () => { followLinkUnderCaret(); }, global: true },
   { id: "editor/open-link-in-sidebar", binding: "mod+shift+o", label: msg("command-editor-open-link-in-sidebar"), scope: "global", run: () => { openLinkUnderCaretInSidebar(); }, global: true },
+  // GH #928, unbound by decision. "Today" is OG's `:sidebar/open-today-page` (config.cljs:396, alt+shift+j,
+  // mod+shift+j on mac, which is Toggle devtools here); "current page" is the page menu's "Open in sidebar".
+  { id: "sidebar/open-today", binding: "", label: msg("command-sidebar-open-today"), scope: "global", run: openTodayInSidebar, global: true },
+  { id: "sidebar/open-current-page", binding: "", label: msg("command-sidebar-open-current-page"), scope: "global", available: () => pageTargetFromRoute(route()) !== null, run: openCurrentPageInSidebar, global: true },
   { id: "command-palette/toggle", binding: "mod+shift+p", label: msg("command-command-palette-toggle"), scope: "global", run: () => { rememberEditorSelectionForPalette(); openCommandPalette(pluginFocusedBlock() ?? null); }, global: true },
   // Margin dialogue (vision §3.7): the palette form of Ctrl/Cmd+R. Opening the
   // palette blurs the editor, so the selection is remembered as it opens.
   { id: "comment/on-selection", binding: "", label: msg("command-comment-on-selection"), scope: "global", run: commentOnPaletteSelection, global: true },
+  { id: "comment/next", binding: "", label: msg("command-comment-next"), scope: "global", run: () => stepPageComment(1), global: true },
+  { id: "comment/previous", binding: "", label: msg("command-comment-previous"), scope: "global", run: () => stepPageComment(-1), global: true },
+  { id: "comment/review", binding: "", label: msg("command-comment-review"), scope: "global", run: openCommentReviewForFocusedPage, global: true },
+  { id: "comment/review-graph", binding: "", label: msg("command-comment-review-graph"), scope: "global", run: () => openCommentReviewInSidebar("graph"), global: true },
   // Toggle the WebKit Web Inspector for theme/CSS debugging (GH #31). The usual
   // Ctrl+Shift+I / F12 / Ctrl+Shift+C are all swallowed by WebKitGTK itself (its
   // built-in inspector keys, handled in the web process below where the app can
@@ -327,6 +378,7 @@ const COMMANDS: CommandDef[] = [
   // mod-chord, so it fires even while editing; remap it in Settings if you like.
   { id: "ui/toggle-devtools", binding: "mod+shift+j", label: msg("command-ui-toggle-devtools"), scope: "global", run: openDevtools, global: true },
   { id: "ui/toggle-custom-css", binding: "", label: msg("command-ui-toggle-custom-css"), scope: "global", run: () => setCustomCssDisabled(!customCssDisabled()), global: true },
+  { id: "ui/toggle-embed-breadcrumbs", binding: "", label: msg("command-ui-toggle-embed-breadcrumbs"), scope: "global", run: () => setKnob(KNOBS.find(knob => knob.id === "embed-breadcrumbs")!, styleKnobValues()["embed-breadcrumbs"] !== true), global: true },
   // "Changed since you last looked" (ADR 0079): offered only once a git read answered for this graph.
   { id: "seen/mark-page", binding: "", label: msg("command-seen-mark-page"), scope: "global", available: () => { ensureSeenAvailability(); return seenAvailable() === true && seenRoutedPage() !== null; }, run: () => { const name = seenRoutedPage(); if (name) void markPageSeenNow(name); } },
   { id: "seen/next-change", binding: "", label: msg("command-seen-next-change"), scope: "global", available: () => seenStepAvailable(seenRoutedPage()), run: () => stepSeenChange(seenRoutedPage(), 1) },
@@ -404,6 +456,10 @@ const COMMANDS: CommandDef[] = [
   { id: "pane/move-tab-down", binding: "mod+alt+shift+down", label: msg("command-pane-move-tab-down"), scope: "global", run: () => moveActiveTab("down"), global: true },
   { id: "ui/toggle-theme", binding: "t t", label: msg("command-ui-toggle-theme"), scope: "global", run: toggleTheme },
   { id: "ui/reset-zoom", binding: "", label: msg("command-ui-reset-zoom"), scope: "global", run: zoomReset, global: true },
+  // GH #797: the native webview reload (Ctrl/Cmd+R, F5) is consumed in the app
+  // (see isWebviewReloadChord), so a stray key never reloads Tine.
+  // This is the explicit way to reload, unbound; bind it here to get a reload key.
+  { id: "ui/reload-window", binding: "", label: msg("command-ui-reload-window"), scope: "global", available: () => activeWindowId() === MAIN_WINDOW_ID, run: () => window.location.reload(), global: true },
   { id: "ui/toggle-brackets", binding: "mod+c mod+b", label: msg("command-ui-toggle-brackets"), scope: "global", run: () => changeShowBrackets(!showBrackets()), global: true },
   { id: "ui/toggle-left-sidebar", binding: "t l", label: msg("command-ui-toggle-left-sidebar"), scope: "global", run: toggleSidebar },
   { id: "ui/toggle-right-sidebar", binding: "t r", label: msg("command-ui-toggle-right-sidebar"), scope: "global", run: toggleRightSidebar },
@@ -428,6 +484,7 @@ const COMMANDS: CommandDef[] = [
   { id: "ui/toggle-document-mode", binding: "t d", label: msg("command-ui-toggle-document-mode"), scope: "global", run: toggleDocumentMode },
   // GH #845: the comment margin, a view state like wide and document mode (OG binds no "t m").
   { id: "ui/toggle-comment-margin", binding: "t m", label: msg("command-ui-toggle-comment-margin"), scope: "global", run: toggleCommentMargin },
+  { id: "ui/toggle-author-marks", binding: "", label: msg("command-ui-toggle-author-marks"), scope: "global", run: toggleAuthorMarks },
   { id: "ui/toggle-focus-mode", binding: "t f", label: msg("command-ui-toggle-focus-mode"), scope: "global", run: toggleFocusMode },
   { id: "ui/toggle-dim-blocks", binding: "t b", label: msg("command-ui-toggle-dim-blocks"), scope: "global", run: toggleDimInactiveBlocks },
   // Web KeyboardEvent reports Shift+/ as key "?", so the binding must use the
@@ -436,7 +493,7 @@ const COMMANDS: CommandDef[] = [
   { id: "ui/toggle-help", binding: "shift+?", label: msg("command-ui-toggle-help"), scope: "global", run: toggleHelpPopup },
   // Saved-workspace management belongs to the main window; secondary workspace
   // windows have no switcher or saved-layout registry controls.
-  { id: "workspace/new", binding: "", label: msg("command-workspace-new"), scope: "global", available: () => activeWindowId() === MAIN_WINDOW_ID, run: openWorkspaceCreation },
+  { id: "workspace/new", binding: "", label: msg("command-workspace-new"), scope: "global", hidden: () => !showWorkspaces(), available: () => activeWindowId() === MAIN_WINDOW_ID, run: openWorkspaceCreation },
   // Carry the Settings-configured number of days.
   { id: "task/carry-n", binding: "", label: msg("command-task-carry-n"), scope: "global", run: () => void carryDaysBack(carryDays()) },
   { id: "editor/undo", binding: "mod+z", label: msg("command-editor-undo"), scope: "global", run: undo, global: true },
@@ -461,9 +518,30 @@ const COMMANDS: CommandDef[] = [
   { id: "editor/duplicate-block", binding: "", label: msg("command-editor-duplicate-block"), scope: "global", run: () => void duplicateTargetBlocks(), global: true },
   { id: "editor/duplicate-block-above", binding: "", label: msg("command-editor-duplicate-block-above"), scope: "global", run: () => void duplicateTargetBlocks("above"), global: true },
   { id: "editor/insert-child-block", binding: "", label: msg("command-editor-insert-child-block"), scope: "global", run: () => { insertChildIntoTarget(); }, global: true },
+  // GH #764 (D-20261101-L5): palette and keymap only, no default key. Acts on a block selection.
+  { id: "editor/merge-selected-blocks", binding: "", label: msg("command-editor-merge-selected-blocks"), scope: "global", run: () => { mergeSelectedBlocks(); }, global: true },
+  // GH #918: the block context menu's Remove author. Always listed; with no authored block it says so.
+  { id: "editor/remove-author", binding: "", label: msg("command-editor-remove-author"), scope: "global", run: () => removeAuthor(), global: true },
   { id: "editor/select-embedding-block", binding: "", label: msg("command-editor-select-embedding-block"), scope: "global", run: () => { dispatchFocusedEditorCommand("editor/select-embedding-block"); }, global: true },
   { id: "editor/collapse-children", binding: "", label: msg("command-editor-collapse-children"), scope: "global", run: () => { setTargetChildrenCollapsed(true); }, global: true },
   { id: "editor/expand-children", binding: "", label: msg("command-editor-expand-children"), scope: "global", run: () => { setTargetChildrenCollapsed(false); }, global: true },
+  // GH #794: Set depth 0 to 9 on the block(s) in play. No default chords: Mod+digit is pane focus.
+  ...Array.from({ length: 10 }, (_, depth): CommandDef => ({
+    id: `editor/set-depth-${depth}`,
+    binding: "",
+    label: msg("command-editor-set-depth-n", { depth }),
+    scope: "global",
+    run: () => { runSetDepth(depth); },
+    global: true,
+  })),
+  // GH #799 (OG `:editor/zoom-in` / `:editor/zoom-out`, config.cljs:349-353). OG's
+  // non-Mac chords alt+right / alt+left are Tine's Forward / Back, and its Mac
+  // mod+, is Settings, so Tine binds its own pair: alt+down one level in, alt+up
+  // one level out — down drills into the subtree under the cursor, up climbs back
+  // out (each level keeps its own remembered scroll). Both go through the router's
+  // one zoom path (zoomCommands.ts).
+  { id: "editor/zoom-in", binding: "alt+down", label: msg("command-editor-zoom-in"), scope: "global", run: () => { zoomInOnTarget(); }, global: true },
+  { id: "editor/zoom-out", binding: "alt+up", label: msg("command-editor-zoom-out"), scope: "global", run: () => { zoomOutOneLevel(); }, global: true },
   { id: "editor/toggle-open-blocks", binding: "t o", label: msg("command-editor-toggle-open-blocks"), scope: "global", run: toggleCurrentPageCollapsed },
   { id: "editor/collapse-all", binding: "", label: msg("command-editor-collapse-all"), scope: "global", run: () => setCurrentPageCollapsed(true), global: true },
   { id: "editor/expand-all", binding: "", label: msg("command-editor-expand-all"), scope: "global", run: () => setCurrentPageCollapsed(false), global: true },
@@ -491,6 +569,9 @@ const COMMANDS: CommandDef[] = [
   // Ctrl/Cmd+A ladder (GH #262): first press selects the block's text natively,
   // then the block's subtree, then each ancestor's subtree, then the outline.
   { id: "editor/select-all", binding: "mod+a", label: msg("command-editor-select-all"), scope: "editor" },
+  // GH #818: a new block at this block's level after its whole subtree. Alt+Enter is free in
+  // OG and in Tine's block editors (sheet cells keep their own Alt+Enter, "add a child").
+  { id: "editor/new-sibling-after-subtree", binding: "alt+enter", label: msg("command-editor-new-sibling-after-subtree"), scope: "editor" },
   { id: "editor/cycle-todo", binding: "mod+enter", label: msg("command-editor-cycle-todo"), scope: "editor" },
   // Quick-capture mini-window only: file the capture to today's journal. Acts
   // only when CaptureCtx is present (Block.tsx); a no-op in the main app. Default
@@ -509,14 +590,16 @@ const COMMANDS: CommandDef[] = [
   // GH #279: the embed counterpart of builtin Mod+C (copy block ref) — with a
   // text selection the handler declines so the platform's ordinary copy runs.
   { id: "editor/copy-embed", binding: "mod+shift+c", label: msg("command-editor-copy-embed"), scope: "editor" },
-  { id: "editor/clear-block", binding: "alt+l", label: msg("command-editor-clear-block"), scope: "editor" },
-  // Emacs-style cursor/kill motions.
-  { id: "editor/kill-line-before", binding: "alt+u", label: msg("command-editor-kill-line-before"), scope: "editor" },
-  { id: "editor/kill-line-after", binding: "alt+k", label: msg("command-editor-kill-line-after"), scope: "editor" },
-  { id: "editor/backward-word", binding: "alt+b", label: msg("command-editor-backward-word"), scope: "editor" },
-  { id: "editor/forward-word", binding: "alt+f", label: msg("command-editor-forward-word"), scope: "editor" },
-  { id: "editor/backward-kill-word", binding: "alt+w", label: msg("command-editor-backward-kill-word"), scope: "editor" },
-  { id: "editor/forward-kill-word", binding: "alt+d", label: msg("command-editor-forward-kill-word"), scope: "editor" },
+  // Clear block and the Emacs-style cursor/kill motions, with OG's chords (config.cljs). On macOS
+  // Option+letter types a symbol (¬, ∑, ∂ …) and Control+K already kills to the
+  // line's end, so the Mac keys are OG's Control chords or none (GH #1040).
+  { id: "editor/clear-block", binding: isMac ? "ctrl+l" : "alt+l", label: msg("command-editor-clear-block"), scope: "editor" },
+  { id: "editor/kill-line-before", binding: isMac ? "ctrl+u" : "alt+u", label: msg("command-editor-kill-line-before"), scope: "editor" },
+  { id: "editor/kill-line-after", binding: isMac ? "" : "alt+k", label: msg("command-editor-kill-line-after"), scope: "editor" },
+  { id: "editor/backward-word", binding: isMac ? "ctrl+shift+b" : "alt+b", label: msg("command-editor-backward-word"), scope: "editor" },
+  { id: "editor/forward-word", binding: isMac ? "ctrl+shift+f" : "alt+f", label: msg("command-editor-forward-word"), scope: "editor" },
+  { id: "editor/backward-kill-word", binding: isMac ? "" : "alt+w", label: msg("command-editor-backward-kill-word"), scope: "editor" },
+  { id: "editor/forward-kill-word", binding: isMac ? "ctrl+w" : "alt+d", label: msg("command-editor-forward-kill-word"), scope: "editor" },
 ];
 
 export interface BuiltinKeyDef {
@@ -566,7 +649,7 @@ export const BUILTIN_KEYS: BuiltinKeyDef[] = [
   {
     id: "builtin/editor/arrow-cross-block",
     scope: "editor",
-    binding: "up / down",
+    binding: "up / down / ctrl+p / ctrl+n",
     label: msg("command-builtin-editor-arrow-cross-block"),
     details: msg("commands-from-the-first-or-last-visual-row"),
   },
@@ -581,14 +664,14 @@ export const BUILTIN_KEYS: BuiltinKeyDef[] = [
   {
     id: "builtin/editor/paste-plain",
     scope: "editor",
-    binding: "mod+shift+v",
+    binding: isMac ? "mod+shift+v / alt+mod+shift+v" : "mod+shift+v",
     label: msg("command-builtin-editor-paste-plain"),
     details: msg("commands-inserts-the-clipboard-s-plain-text-as-typed"),
   },
   {
     id: "builtin/editor/ac-nav",
     scope: "editor",
-    binding: "up / down",
+    binding: "up / down / ctrl+p / ctrl+n",
     label: msg("command-builtin-editor-ac-nav"),
   },
   {
@@ -612,7 +695,7 @@ export const BUILTIN_KEYS: BuiltinKeyDef[] = [
   {
     id: "builtin/select/move",
     scope: "select",
-    binding: "up / down",
+    binding: "up / down / ctrl+p / ctrl+n",
     label: msg("command-builtin-select-move"),
   },
   {
@@ -795,8 +878,17 @@ function chordEq(a: Chord, b: Chord): boolean {
 
 // Merged binding table (defaults + config overrides), populated by
 // installKeybindings and consulted by matchesCommand.
-let bindings: Record<string, Chord[]> = {};
-let overridesApplied: Record<string, string> = {};
+let bindings: Record<string, Chord[][]> = {};
+let overridesApplied: Record<string, ShortcutBinding> = {};
+
+/** Compare every alternative using the dispatcher's platform/key normalization.
+ * A sequence prefix conflicts too: its shorter command would consume the key. */
+export function shortcutBindingsConflict(a: ShortcutBinding, b: ShortcutBinding): boolean {
+  return bindingAlternatives(a).some((left) => bindingAlternatives(b).some((right) => {
+    const x = parseBinding(left), y = parseBinding(right);
+    return x.slice(0, Math.min(x.length, y.length)).every((chord, i) => chordEq(chord, y[i]));
+  }));
+}
 
 // When true, the global dispatcher ignores all keys — used while the Settings
 // modal is recording a new binding so chords like "mod+k" get captured instead
@@ -809,8 +901,7 @@ export function setKeybindingsSuspended(b: boolean) {
 /** Does the event match the configured binding for `id`? (single-chord only). */
 export function matchesCommand(e: KeyboardEvent, id: string): boolean {
   const cs = bindings[id];
-  if (!cs || cs.length !== 1) return false;
-  return chordEq(eventToChord(e), cs[0]);
+  return cs?.some((chords) => chords.length === 1 && chordEq(eventToChord(e), chords[0])) ?? false;
 }
 
 /** The editor-scoped command id whose configured (single-chord) binding matches
@@ -821,7 +912,7 @@ export function editorCommandFor(e: KeyboardEvent): string | null {
   for (const c of COMMANDS) {
     if (c.scope !== "editor") continue;
     const cs = bindings[c.id];
-    if (cs && cs.length === 1 && chordEq(chord, cs[0])) return c.id;
+    if (cs?.some((chords) => chords.length === 1 && chordEq(chord, chords[0]))) return c.id;
   }
   return null;
 }
@@ -829,36 +920,54 @@ export function editorCommandFor(e: KeyboardEvent): string | null {
 /** Runnable global commands for the command palette / Ctrl-K Commands group:
  *  every global command with a run handler, with its effective binding. The
  *  switcher itself is excluded (no point launching the launcher). */
+export interface ExternalPaletteCommand {
+  id: string;
+  label: string;
+  english: string;
+  binding: string;
+  run: () => void;
+}
+
+/** Host-provided commands (Obsidian's own command registry, in the embedded
+ *  build) appended to the palette. Kept as a provider rather than a snapshot so
+ *  the host can refresh the catalog without rebuilding Tine's command table. */
+let externalPaletteCommandSource: (() => ExternalPaletteCommand[]) | null = null;
+
+export function setExternalPaletteCommandSource(
+  source: (() => ExternalPaletteCommand[]) | null,
+): void {
+  externalPaletteCommandSource = source;
+}
+
 export function paletteCommands(
   focusedPluginBlock: OwnedPluginBlockSnapshot | null = pluginFocusedBlock() ?? null
 ): { id: string; label: string; english: string; binding: string; run: () => void }[] {
-  const builtIn = COMMANDS.filter((c) => c.scope === "global" && c.run && !c.paletteHidden && c.id !== "go/search" && (!c.available || c.available()))
+  const builtIn = COMMANDS.filter((c) => c.scope === "global" && c.run && !c.paletteHidden && !c.hidden?.() && c.id !== "go/search" && (!c.available || c.available()))
     .map((c) => ({
       id: c.id,
       label: render(c.label),
       english: renderEnglish(c.label),
-      binding: (overridesApplied[c.id] ?? c.binding) === "false" ? "" : overridesApplied[c.id] ?? c.binding,
+      binding: bindingAlternatives(overridesApplied[c.id] ?? c.binding).join(", "),
       run: c.run!,
     }));
   const plugins = pluginManager.commands().map(({ pluginId, contribution }) => ({
     id: `plugin:${pluginId}:${contribution.id}`,
     label: contribution.title,
     english: contribution.title,
-    binding: overridesApplied[`plugin:${pluginId}:${contribution.id}`] === "false"
-      ? ""
-      : overridesApplied[`plugin:${pluginId}:${contribution.id}`] ?? contribution.defaultBinding ?? "",
+    binding: bindingAlternatives(overridesApplied[`plugin:${pluginId}:${contribution.id}`] ?? contribution.defaultBinding ?? "").join(", "),
     run: () => {
       void pluginManager
         .invokeCommand(pluginId, contribution.id, focusedPluginBlock ?? undefined)
         .catch((error) => pushToast(msg("commands-plugin-command-failed", { error: String(error) }), "error"));
     },
   }));
-  return [...builtIn, ...plugins];
+  const external = externalPaletteCommandSource?.() ?? [];
+  return [...builtIn, ...plugins, ...external];
 }
 
 export function runGlobalCommand(id: string): boolean {
   const cmd = COMMANDS.find((c) => c.id === id && c.scope === "global" && c.run);
-  if (!cmd?.run) return false;
+  if (!cmd?.run || cmd.hidden?.()) return false;
   cmd.run();
   return true;
 }
@@ -868,7 +977,7 @@ export function runGlobalCommand(id: string): boolean {
  *  config.edn and the user's local overrides. Call from a reactive consumer:
  *  `label` is in the active UI language, `english` is for search. */
 export function commandDefaults(): { id: string; label: string; english: string; binding: string; alias?: string; scope: ShortcutScope }[] {
-  return [...COMMANDS, ...pluginCommandDefs()].map((c) => ({ id: c.id, label: render(c.label), english: renderEnglish(c.label), binding: c.binding, alias: c.alias, scope: shortcutScope(c) }));
+  return [...COMMANDS, ...pluginCommandDefs()].filter(c => !c.hidden?.()).map((c) => ({ id: c.id, label: render(c.label), english: renderEnglish(c.label), binding: c.binding, alias: c.alias, scope: shortcutScope(c) }));
 }
 
 /** Turn a keyboard event into a binding string like "mod+shift+down". Returns
@@ -891,12 +1000,30 @@ function isEditableTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   if (!el) return false;
   const tag = el.tagName;
-  return tag === "TEXTAREA" || tag === "INPUT" || el.isContentEditable;
+  return tag === "TEXTAREA" || tag === "INPUT" || el.isContentEditable
+    || !!el.closest?.('[data-block-editor="cm6"]');
+}
+
+const CARET_INPUT_TYPES = new Set(["text", "search", "url", "tel", "email", "password", "number"]);
+
+/** A field with a text caret: a textarea, a text-like input, or editable content
+ *  (CodeMirror's). The target itself, not its editor wrapper: a button inside an
+ *  editor has no caret. */
+const HISTORY_COMMANDS = ["go/backward", "go/forward"];
+
+function isTextCaretTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el?.tagName) return false;
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName === "INPUT") return CARET_INPUT_TYPES.has((el as HTMLInputElement).type);
+  // isContentEditable, with the nearest contenteditable attribute where it is missing.
+  return el.isContentEditable ?? (el.closest?.("[contenteditable]")?.getAttribute("contenteditable") ?? "false") !== "false";
 }
 
 function isOutlineBlockEditorTarget(t: EventTarget | null): boolean {
-  const el = t as { tagName?: unknown; classList?: { contains?: (name: string) => boolean } } | null;
-  return el?.tagName === "TEXTAREA" && el.classList?.contains?.("block-editor") === true;
+  const el = t as HTMLElement | null;
+  return el?.tagName === "TEXTAREA" && el.classList?.contains?.("block-editor") === true
+    || !!el?.closest?.('[data-block-editor="cm6"]');
 }
 
 function focusedGridSurface(gridId: string): string | null {
@@ -915,6 +1042,23 @@ function focusedGridSurface(gridId: string): string | null {
   return surfaces.size === 1 ? [...surfaces][0] : null;
 }
 
+function writeSelectionToClipboard(cut: boolean, blank: object | null = null): void {
+  const ids = selectedIds();
+  // Nothing left to copy (its roots disappeared): an empty Cut must not remove a later selection.
+  if (!ids.length) return void (blank && clearSelection());
+  const text = selectionMarkdown();
+  if (cut) {
+    const owns = selectionClaim();
+    void cutBlocks(ids, text, () => owns() ? selectionMarkdown() : "", () => deleteSelection())
+      .catch(() => pushToast(msg("commands-couldn-t-cut-selection-clipboard-write-failed"), "error"))
+      .finally(() => { if (blank && blank === blankOutlineSelection()) clearSelection(); });
+  } else {
+    void copyBlockOutline("copy", text, buildClipboardPayload(ids))
+      .catch(() => pushToast(msg("commands-couldn-t-copy-selection-clipboard-write-failed"), "error"));
+    if (blank) clearSelection();
+  }
+}
+
 // Keyboard handling while in block-selection mode (no editor focused).
 function handleSelectionKey(e: KeyboardEvent): boolean {
   if (matchesCommand(e, "editor/edit-selected-block")) return editSelectedBlock();
@@ -928,41 +1072,26 @@ function handleSelectionKey(e: KeyboardEvent): boolean {
   if (matchesCommand(e, "editor/move-block-down")) return moveSelectionItems(1), true;
   if (matchesCommand(e, "editor/move-block-up")) return moveSelectionItems(-1), true;
   if (e.key === "Enter" || e.key === "ArrowRight") {
-    const ids = selectedIds();
+    const ids = topSelected();
     const gridId = ids.length === 1 && blockIsGridView(ids[0]) ? ids[0] : ids.length === 0 ? outlinedGridSelectionId() : null;
     if (gridId) {
       const surface = focusedGridSurface(gridId);
-      if (surface !== null && enterGridSelection(gridId, surface)) return true;
+      if (surface !== null && enterGridEdit(gridId, surface)) return true;
     }
+    if (ids.length === 1 && editSelectedGridChild(ids[0], "end")) return true;
   }
-  if (e.key === "ArrowDown") return moveSelection(1, e.shiftKey), true;
-  if (e.key === "ArrowUp") return moveSelection(-1, e.shiftKey), true;
+  const arrow = ctrlArrowAlias(e).key; // GH #986: Ctrl+P / Ctrl+N are Up / Down
+  if (arrow === "ArrowDown") return moveSelection(1, e.shiftKey), true;
+  if (arrow === "ArrowUp") return moveSelection(-1, e.shiftKey), true;
   if (e.key === "Backspace" || e.key === "Delete") return deleteSelection(), true;
   const mod = isMac ? e.metaKey : e.ctrlKey;
-  if (mod && shortcutKey(e) === "c") {
-    const ids = selectedIds();
-    const text = selectionMarkdown();
-    void copyBlockOutline("copy", text, buildClipboardPayload(ids))
-      .catch(() => pushToast(msg("commands-couldn-t-copy-selection-clipboard-write-failed"), "error"));
-    return true;
-  }
-  if (mod && shortcutKey(e) === "x") {
-    const ids = selectedIds();
-    // Cut deletes whole subtrees, so its public text carries them regardless of the copy preference.
-    const text = selectionMarkdown(true);
-    void cutBlocks(ids, text, () =>
-      JSON.stringify(selectedIds()) === JSON.stringify(ids) ? selectionMarkdown(true) : "",
-      () => deleteSelection())
-      .catch(() => pushToast(msg("commands-couldn-t-cut-selection-clipboard-write-failed"), "error"));
-    return true;
-  }
-  if (mod && !e.shiftKey && !e.altKey && shortcutKey(e) === "a") {
-    return expandBlockSelection(), true;
-  }
+  if (mod && shortcutKey(e) === "c") return writeSelectionToClipboard(false), true;
+  if (mod && shortcutKey(e) === "x") return writeSelectionToClipboard(true), true;
+  if (mod && !e.shiftKey && !e.altKey && shortcutKey(e) === "a") return expandBlockSelection(), true;
   if (e.key === "Enter") {
-    const ids = selectedIds();
+    const ids = topSelected();
     const last = ids[ids.length - 1];
-    if (last) startEditing(last, 1e9);
+    if (last && !editSelectedGridChild(last, "end")) startEditing(last, 1e9);
     return true;
   }
   return false;
@@ -975,16 +1104,19 @@ export interface Command {
   global?: boolean;
 }
 
-/** The second chord dispatch honours for a command under `overrides` (the graph's config.edn shortcuts merged with
- *  the device's): its default alias, gone once either binds the command at all (a remap, `false`, an empty binding,
- *  even the default chord). The dispatcher and Settings → Shortcuts both ask this (GH #1044). O(1). */
-export function activeAlias(command: { id: string; alias?: string }, overrides: Record<string, string>): string | undefined {
-  return command.alias && !(command.id in overrides) ? command.alias : undefined;
+/** The webview's own reload chords: Ctrl/Cmd+R, Ctrl/Cmd+Shift+R and F5 (any
+ *  modifier but Alt). WebView2 on Windows reloads the whole app on them, so a stray
+ *  press while using other hotkeys discarded the UI state (GH #797). Tine consumes
+ *  them in the Tauri app and offers the explicit `ui/reload-window` command. */
+export function isWebviewReloadChord(e: KeyboardEvent): boolean {
+  if (e.altKey) return false;
+  if (e.key === "F5" || e.code === "F5") return true;
+  return (e.ctrlKey || e.metaKey) && (e.code === "KeyR" || e.key.toLowerCase() === "r");
 }
 
 /** Install the global shortcut handler, merging config overrides over defaults.
  *  Returns a disposer. */
-export function installKeybindings(overrides: Record<string, string> = {}): () => void {
+export function installKeybindings(overrides: Record<string, ShortcutBinding> = {}): () => void {
   overridesApplied = overrides;
   bindings = {};
   const allCommands = [...COMMANDS, ...pluginCommandDefs()];
@@ -996,22 +1128,22 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
   }
   for (const c of allCommands) {
     const b = overrides[c.id] ?? c.binding;
-    if (b !== "false") bindings[c.id] = parseBinding(b);
+    bindings[c.id] = bindingAlternatives(b).map(parseBinding);
   }
 
   // Global dispatch list (sequences + global chords). Aliases come last, so a
   // primary binding always wins a collision, and are dropped for any command the
   // user has bound themselves.
   const primary = allCommands.filter((c) => c.scope === "global" && c.run)
-    .map((c) => ({ ...c, chords: bindings[c.id] }))
-    .filter((c) => c.chords);
+    .flatMap((c) => bindings[c.id].map((chords) => ({ ...c, chords })));
   const aliased = allCommands
-    .filter((c) => c.scope === "global" && c.run && activeAlias(c, overrides))
-    .map((c) => ({ ...c, chords: parseBinding(activeAlias(c, overrides)!) }));
+    .filter((c) => c.scope === "global" && c.run && c.alias && !(c.id in overrides))
+    .map((c) => ({ ...c, chords: parseBinding(c.alias!) }));
   const commands = [...primary, ...aliased];
 
   let seq: Chord[] = [];
   let seqTimer: ReturnType<typeof setTimeout> | null = null;
+  const outlineHits = new WeakMap<Document, NonNullable<ReturnType<typeof outlineSelectionAt>>>();
   const resetSeq = () => {
     seq = [];
     if (seqTimer) clearTimeout(seqTimer);
@@ -1019,14 +1151,32 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
   };
 
   const handler = (e: KeyboardEvent) => {
+    if (swallowHeldHandoffRepeat(e)) return; // ahead of every editor
     // IME composition owns Escape.  It must not fall through to a transient,
     // shortcut recorder, editor, or pane handler.
     if (e.isComposing || e.keyCode === 229) return;
+    // GH #797: never let the webview reload the app on a stray key. The key still
+    // dispatches below, so a command the user bound to it (the editor's
+    // Comment, or Reload window) runs; with nothing bound it does nothing.
+    if (isTauri() && isWebviewReloadChord(e)) e.preventDefault();
     // Ignore bare modifier presses (incl. Super/Windows).
     if (isModifierKey(e)) return;
-
     const chord = eventToChord(e);
     const editing = isEditableTarget(e.target);
+    const modKey = chord.mod && !chord.shift && !chord.alt && !chord.ctrl && !chord.meta ? chord.key : "";
+    const doc = documentOf(e);
+    const hit = modKey === "a" ? outlineHits.get(doc) : undefined;
+    outlineHits.delete(doc);
+    const blank = blankOutlineSelection();
+    const blankClipboard = modKey === "c" || modKey === "x";
+    const blankDelete = (e.key === "Delete" || e.key === "Backspace")
+      && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+    if (blank && (editing || suspended || !(modKey === "a" || blankClipboard || blankDelete))) clearSelection();
+    // Native buttons own activation even when a block selection is still present (GH #879).
+    if ((e.key === "Enter" || e.key === " ") && !e.ctrlKey && !e.metaKey && !e.altKey
+        && (e.target as HTMLElement | null)?.tagName === "BUTTON") {
+      resetSeq(); return;
+    }
 
     // Escape, in priority order, so focus mode peels off one layer at a time
     // (Logseq-like): overlays first; then if editing a block's text let the
@@ -1040,6 +1190,9 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
       if (dismissMobileDrawer("escape")) {
         restoreDrawerFocus("escape");
         e.preventDefault(); e.stopImmediatePropagation(); resetSeq(); return;
+      }
+      if (blank) {
+        e.preventDefault(); resetSeq(); return;
       }
       // Settings shortcut recording suspends only the ordinary shortcut/editor/
       // pane ladder. Escape's transient/drawer prefix above remains available,
@@ -1061,7 +1214,7 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
         if (matchesCommand(e, "editor/edit-selected-block") && editSelectedBlock()) {
           e.preventDefault(); resetSeq(); return;
         }
-        const previous = selectedIds().at(-1) ?? null;
+        const previous = topSelected().at(-1) ?? null;
         if (!focusMode()) rememberBlockSelectionForPaneReturn(previous);
         clearSelection();
         // Martin's 2-rung ladder (Jul 8): block-select climbs STRAIGHT to
@@ -1097,6 +1250,18 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
       return;
     }
 
+    // GH #1040: on macOS Option+Left/Right is a text field's word motion. Back
+    // and Forward's default keys leave a field with a text caret alone, before
+    // either dispatch path below (this test, the global list) can take them. A
+    // chord the user saved for Back or Forward still navigates, also when it is
+    // the other one's default key. The Cmd+[ / ] aliases are not touched here.
+    if (isMac && isTextCaretTarget(e.target)
+        && HISTORY_COMMANDS.some((id) => matchesCommand(e, id))
+        && !HISTORY_COMMANDS.some((id) => id in overrides && matchesCommand(e, id))) {
+      resetSeq();
+      return;
+    }
+
     // Browser-style history nav, handled BEFORE the while-editing guard so
     // Alt+Left / Alt+Right work from inside a block too (like a browser navigating
     // from a focused field). preventDefault stops the textarea's own alt-arrow.
@@ -1122,6 +1287,42 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
       }
     }
 
+    if (modKey === "a") {
+      const target = e.target;
+      const field = isElementNode(target) && target.closest(selectAllFields);
+      const owner = !editing && !editingId() ? hit?.() : undefined;
+      if (field && !isOutlineBlockEditorTarget(target)) {
+        if (blank) clearSelection();
+        resetSeq();
+        return;
+      }
+      if (owner) {
+        const dialog = isElementNode(target) && target.closest(selectAllDialogs);
+        const top = topTransientLayer()?.root?.();
+        if ((dialog && !dialog.contains(owner.host)) || (top?.matches(selectAllDialogs) && !top.contains(owner.host))) {
+          resetSeq();
+          return;
+        }
+      }
+      if (!editing && (blank || owner)) {
+        if (blank || (owner?.outline && expandBlockSelection(owner.outline))) {
+          selectionOf(e)?.removeAllRanges();
+          e.preventDefault();
+        } else clearSelection(); // a hit with no live rows never leaves another outline selected
+
+        resetSeq();
+        return;
+      }
+    }
+
+    if (blank && !editing && (blankClipboard || blankDelete)) {
+      if (blankClipboard) writeSelectionToClipboard(modKey === "x", blank);
+      else deleteSelection();
+      e.preventDefault();
+      resetSeq();
+      return;
+    }
+
     // Block-selection mode keys (no editor focused).
     if (!editing && hasSelection()) {
       if (handleSelectionKey(e)) {
@@ -1131,11 +1332,11 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
       }
     }
 
-    // OG contenteditable parity: Delete/Backspace over a RENDERED (not-editing)
-    // text selection deletes that text from the block's source; without this the
+    // Delete/Backspace over a RENDERED (not-editing) text selection opens the
+    // block's editor with that range selected; without this the
     // keypress reaches no editor and dies silently.
     if (!editing && (e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
-        && deleteRenderedTextSelection()) {
+        && openRenderedSelectionInEditor(e.key)) {
       e.preventDefault();
       resetSeq();
       return;
@@ -1162,6 +1363,8 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
     seqTimer = setTimeout(resetSeq, 800);
 
     for (const cmd of commands) {
+      // A hidden command keeps no live shortcut: Settings and conflict checks omit it (#927).
+      if (cmd.hidden?.()) continue;
       const cs = cmd.chords;
       if (cs.length > seq.length) continue;
       const tail = seq.slice(seq.length - cs.length);
@@ -1203,6 +1406,7 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
     else goForward();
   };
   let disposed = false;
+  const uninstallPlainPasteMenu = installPlainPasteMenu();
   let unlistenNativeMouseHistory = () => {};
   if ("__TAURI_INTERNALS__" in window) {
     void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/window")]).then(
@@ -1227,11 +1431,60 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
   // in a workspace window reaches the same handler, and its window's listeners
   // go away with it.
   const uninstallWindows = onEachWindow((win, id) => {
+    const retireBlankSelection = () => {
+      outlineHits.delete(win.document);
+      if (blankOutlineSelection()) clearSelection();
+    };
+    // A click is a blank hit only if its primary press started on the clicked element
+    // and never moved beyond the drag threshold or was cancelled (GH #793).
+    let press: { id: number; at: EventTarget | null; up?: EventTarget | null; x: number; y: number; moved: boolean } | undefined;
+    const modified = (e: MouseEvent) => e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey;
+    const pressed = (e: PointerEvent) => {
+      retireBlankSelection();
+      press = { id: e.pointerId, at: e.target, x: e.clientX, y: e.clientY, moved: modified(e) };
+    };
+    const released = (e: PointerEvent) => {
+      if (!press || e.pointerId !== press.id) return;
+      moving(e);
+      // Pointer capture can retarget the release; ask where it physically happened
+      // (nothing there, e.g. outside the view, is no match).
+      const at = documentOf(e);
+      press.up = at.elementFromPoint ? at.elementFromPoint(e.clientX, e.clientY) : e.target;
+      if (modified(e)) press.moved = true;
+    };
+    const moving = (e: PointerEvent) => {
+      if (press && !press.moved && e.pointerId === press.id) {
+        press.moved = Math.abs(e.clientX - press.x) > DRAG_THRESHOLD_PX || Math.abs(e.clientY - press.y) > DRAG_THRESHOLD_PX;
+      }
+    };
+    const unpress = () => { if (press) press.moved = true; };
+    const rememberOutlineHit = (e: MouseEvent) => {
+      retireBlankSelection();
+      const at = e.target, p = press;
+      press = undefined;
+      if (p && (p.moved || p.at !== at || p.up !== at)) return;
+      if (e.button !== 0 || !isElementNode(at) || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || paneSel()) return;
+      // Click follows native focus routing. The hit is used by the next key only.
+      const hit = outlineSelectionAt(at);
+      if (hit) outlineHits.set(win.document, hit);
+    };
+    win.addEventListener("pointerdown", pressed, true);
+    win.addEventListener("pointermove", moving, { capture: true, passive: true });
+    win.addEventListener("pointerup", released, true);
+    win.addEventListener("pointercancel", unpress, true);
+    win.addEventListener("dragstart", unpress, true);
+    win.addEventListener("focusin", retireBlankSelection, true);
+    win.addEventListener("focusout", retireBlankSelection, true);
+    win.addEventListener("wheel", retireBlankSelection, { capture: true, passive: true });
+    win.addEventListener("click", rememberOutlineHit, true);
+    win.addEventListener("blur", retireBlankSelection);
     win.addEventListener("keydown", handler, true);
     win.addEventListener("paste", pasteHandler, true);
     win.addEventListener("keydown", superTracker, true);
     win.addEventListener("keyup", superTracker, true);
     win.addEventListener("blur", clearSuper);
+    win.addEventListener("keyup", releaseHeldHandoffKey, true);
+    win.addEventListener("blur", releaseHeldHandoffKey);
     // GTK consumes graph-webview presses before they can reach the DOM.
     // On Windows the native hook filters commands forwarded from WebView2.
     const gtkMainHistory = nativeMainHistory && !webview2MouseHistory && id === MAIN_WINDOW_ID;
@@ -1239,17 +1492,31 @@ export function installKeybindings(overrides: Record<string, string> = {}): () =
     const disposeMouse = installMouseHistory(win, win.document, navigateMouseHistory, historySource);
     if (id === MAIN_WINDOW_ID) mainMouse = disposeMouse;
     return () => {
+      win.removeEventListener("pointerdown", pressed, true);
+      win.removeEventListener("pointermove", moving, true);
+      win.removeEventListener("pointerup", released, true);
+      win.removeEventListener("pointercancel", unpress, true);
+      win.removeEventListener("dragstart", unpress, true);
+      win.removeEventListener("focusin", retireBlankSelection, true);
+      win.removeEventListener("focusout", retireBlankSelection, true);
+      win.removeEventListener("wheel", retireBlankSelection, true);
+      win.removeEventListener("click", rememberOutlineHit, true);
+      win.removeEventListener("blur", retireBlankSelection);
+      retireBlankSelection();
       win.removeEventListener("keydown", handler, true);
       win.removeEventListener("paste", pasteHandler, true);
       win.removeEventListener("keydown", superTracker, true);
       win.removeEventListener("keyup", superTracker, true);
       win.removeEventListener("blur", clearSuper);
+      win.removeEventListener("keyup", releaseHeldHandoffKey, true);
+      win.removeEventListener("blur", releaseHeldHandoffKey);
       if (mainMouse === disposeMouse) mainMouse = undefined;
       disposeMouse();
     };
   });
   return () => {
     disposed = true;
+    uninstallPlainPasteMenu();
     unlistenNativeMouseHistory();
     uninstallWindows();
   };

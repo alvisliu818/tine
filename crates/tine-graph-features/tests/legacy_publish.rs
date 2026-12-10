@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tine_graph_features::print;
 use tine_graph_features::print::PrintOpts;
-use tine_graph_features::{print, publish};
 use tine_store::Store;
 
 fn publish_graph(store: &Store) -> std::io::Result<(String, usize)> {
-    publish::publish_html(store)
+    crate::published_site(store)
 }
 
 const PRINT_ASSET_MAX_BYTES: u64 = 12 * 1024 * 1024;
@@ -26,11 +26,7 @@ fn atomic_fixture_write(path: &Path, bytes: impl AsRef<[u8]>) {
 #[test]
 fn publication_snapshot_uses_live_file_runtime_identity() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "tine-publish-runtime-identity-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-runtime-identity-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -40,7 +36,7 @@ fn publication_snapshot_uses_live_file_runtime_identity() {
     let store = Store::open(&dir, Default::default()).unwrap().0;
     let whole = store.whole_graph().unwrap();
     let live_id = whole.backlinks("Target").unwrap()[0].blocks[0].id.clone();
-    let corpus = whole.corpus();
+    let corpus = whole.corpus(None, false);
     let source = corpus
         .pages
         .iter()
@@ -54,8 +50,7 @@ fn publication_snapshot_uses_live_file_runtime_identity() {
 #[test]
 fn publish_emits_sidebar_search_and_block_anchors() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -147,14 +142,18 @@ fn publish_emits_sidebar_search_and_block_anchors() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A public page and a private file that claim one name. The live site renders
+/// from the private build graph (CM step 2, census Q13), which holds only the
+/// exported documents, so the other file is not in it at all: nothing from it,
+/// and no query result for it, can reach the site, and the private file's
+/// existence changes nothing the site says (`published_answers.rs`). The site
+/// publishes the file that owns the name, as the app opens it
+/// (`cm_conformance_published`). The earlier whole-graph export published
+/// neither file; that rule would let a private file decide what is published.
 #[test]
-fn publish_fails_closed_when_public_and_private_files_claim_one_page_identity() {
+fn publish_carries_nothing_of_a_private_file_that_shares_a_public_pages_name() {
     let _integration_guard = crate::integration_lock();
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("tine-publish-ambiguous-{unique}"));
+    let dir = crate::test_support::fresh_dir("tine-publish-ambiguous-");
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -169,21 +168,27 @@ fn publish_fails_closed_when_public_and_private_files_claim_one_page_identity() 
     let graph = Store::open(&dir, Default::default()).unwrap().0;
     let (outdir, count) = publish_graph(&graph).unwrap();
     let out = Path::new(&outdir);
+    // CM-ORDER (D-20261110-CM; CM SPEC §2.2, "journals-directory first, then
+    // unsigned UTF-8 relative path"): `journals/Twin.md` owns `Twin`, so the
+    // losing public file contributes nothing, its `public::` included, and no
+    // Twin page is published. (Superseded: before CM step 2 the pages file
+    // owned the name and was published.)
     assert_eq!(count, 1);
     assert!(!out.join("twin.html").exists());
-    let all = fs::read_to_string(out.join("search-index.js")).unwrap();
-    assert!(!all.contains("PRIVATE SENTINEL"), "{all}");
+    for entry in fs::read_dir(out).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            assert!(!text.contains("PRIVATE SENTINEL"), "{}", path.display());
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn publish_macros_never_expand_private_graph_content() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "tine-publish-private-macros-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-private-macros-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -225,11 +230,7 @@ fn publish_macros_never_expand_private_graph_content() {
 #[test]
 fn publish_uses_one_fresh_snapshot_after_external_visibility_rewrite() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "tine-publish-external-visibility-snapshot-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-external-visibility-snapshot-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -248,7 +249,7 @@ fn publish_uses_one_fresh_snapshot_after_external_visibility_rewrite() {
     .unwrap();
 
     let graph = Store::open(&dir, Default::default()).unwrap().0;
-    graph.whole_graph().unwrap().corpus();
+    graph.whole_graph().unwrap().corpus(None, false);
 
     // Simulate a sync/editor outside Tine changing both visibility and body
     // after the live graph cache was populated. Publication must not combine
@@ -278,12 +279,14 @@ fn publish_uses_one_fresh_snapshot_after_external_visibility_rewrite() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A republish after a page stops being public leaves that page out. The live
+/// site is create-only (each publish writes a new folder, never over an old
+/// one), so nothing stays deployable by being reused; the old folder is the
+/// earlier publication, untouched.
 #[test]
-fn republish_retires_pages_that_are_no_longer_public() {
+fn republish_omits_pages_that_are_no_longer_public() {
     let _integration_guard = crate::integration_lock();
-    let dir =
-        std::env::temp_dir().join(format!("tine-publish-retire-stale-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-retire-stale-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -299,20 +302,24 @@ fn republish_retires_pages_that_are_no_longer_public() {
     .unwrap();
 
     let graph = Store::open(&dir, Default::default()).unwrap().0;
-    let (outdir, count) = publish_graph(&graph).unwrap();
+    let (first, count) = publish_graph(&graph).unwrap();
     assert_eq!(count, 2);
-    let out = std::path::Path::new(&outdir);
-    assert!(out.join("secret.html").exists());
+    let first = std::path::Path::new(&first);
+    assert!(first.join("secret.html").exists());
 
     atomic_fixture_write(&dir.join("pages/Secret.md"), "- stale private token\n");
     let graph = Store::open(&dir, Default::default()).unwrap().0;
-    let (outdir, count) = publish_graph(&graph).unwrap();
+    let (second, count) = publish_graph(&graph).unwrap();
     assert_eq!(count, 1);
-    let out = std::path::Path::new(&outdir);
-    assert!(out.join("visible.html").exists());
+    let second = std::path::Path::new(&second);
+    assert_ne!(
+        first, second,
+        "a publication never reuses an earlier folder"
+    );
+    assert!(second.join("visible.html").exists());
     assert!(
-        !out.join("secret.html").exists(),
-        "a formerly public page must not remain deployable after republish"
+        !second.join("secret.html").exists(),
+        "a formerly public page must not be in the next publication"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -320,8 +327,7 @@ fn republish_retires_pages_that_are_no_longer_public() {
 #[test]
 fn publish_uses_welcome_home_and_public_reverse_block_refs() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-welcome-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-welcome-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -373,8 +379,7 @@ fn publish_gives_distinct_nonempty_files_on_slug_collision() {
     // first) and `日本語` writes a degenerate `.html`. Post-fix every page must
     // get a distinct, nonempty file, and every cross-page link must point at
     // the file its target was actually written to.
-    let dir = std::env::temp_dir().join(format!("tine-publish-collide-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-collide-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -455,8 +460,7 @@ fn publish_gives_distinct_nonempty_files_on_slug_collision() {
 #[test]
 fn page_print_html_is_self_contained_with_inlined_image() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-print-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-print-");
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("assets")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -573,8 +577,7 @@ fn page_print_html_is_self_contained_with_inlined_image() {
 #[test]
 fn publish_begin_query_renders_authored_title_and_results() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-begin-query-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-begin-query-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -738,13 +741,9 @@ fn publish_begin_query_preserves_decoded_title_inputs_and_discards() {
 }
 
 #[test]
-fn publish_begin_query_reports_private_rows_without_leaking_them() {
+fn publish_begin_query_names_no_private_rows_and_leaks_nothing() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "tine-publish-begin-query-private-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-begin-query-private-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -765,9 +764,14 @@ fn publish_begin_query_reports_private_rows_without_leaking_them() {
     let dashboard =
         fs::read_to_string(std::path::Path::new(&outdir).join("dashboard.html")).unwrap();
 
-    assert!(dashboard.contains("class=\"query-omitted\""), "{dashboard}");
+    // The count of results on pages the site leaves out changed with the
+    // reader's private pages, so the site no longer says it
+    // (REG-Q13-PUBLISHED-HTML-PRIVATE-COUNT): the query runs over the
+    // published pages only, and the authored title stays.
+    assert!(dashboard.contains("Private-aware work"), "{dashboard}");
+    assert!(!dashboard.contains("query-omitted"), "{dashboard}");
     assert!(
-        dashboard.contains("1 result on non-public pages omitted."),
+        !dashboard.contains("non-public pages omitted"),
         "{dashboard}"
     );
     assert!(
@@ -780,11 +784,7 @@ fn publish_begin_query_reports_private_rows_without_leaking_them() {
 #[test]
 fn publish_malformed_begin_query_is_inert_and_hides_its_payload() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!(
-        "tine-publish-begin-query-malformed-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-begin-query-malformed-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -854,8 +854,7 @@ fn publish_simple_begin_query_map_returns_task_rows() {
 #[test]
 fn publish_renders_facets_queries_and_embeds() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-facets-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-facets-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -943,8 +942,7 @@ fn publish_renders_facets_queries_and_embeds() {
 #[test]
 fn publish_memoizes_repeated_query_macros() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-query-memo-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-query-memo-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -984,8 +982,7 @@ fn publish_memoizes_repeated_query_macros() {
 #[test]
 fn publish_query_keeps_and_hydrates_a_match_below_a_nonmatching_gap() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-query-gap-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-query-gap-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -1029,8 +1026,7 @@ fn publish_query_keeps_and_hydrates_a_match_below_a_nonmatching_gap() {
 #[test]
 fn publish_reuses_pass1_docs_for_repeated_page_embeds() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-embed-reuse-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-embed-reuse-");
     fs::create_dir_all(dir.join("journals")).unwrap();
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -1142,13 +1138,13 @@ fn gen_sample_export() {
 
 /// og-surface row 2: an export sees every byte on disk. A sync client or a
 /// restore tool can rewrite a page with the same length and put its stamp
-/// back; the stamp-trusting refresh misses that, so `publish_html` refreshes
-/// at `Depth::Bytes` and publishes the new text, not the cached document.
+/// back; the stamp-trusting refresh misses that, so the live export refreshes
+/// at `Depth::Bytes` (`publish_query::export_view`) and publishes the new
+/// text, not the cached document.
 #[test]
 fn publish_sees_a_same_size_rewrite_with_its_stamp_restored() {
     let _integration_guard = crate::integration_lock();
-    let dir = std::env::temp_dir().join(format!("tine-publish-bytes-fresh-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::test_support::fresh_dir("tine-publish-bytes-fresh-");
     fs::create_dir_all(dir.join("pages")).unwrap();
     fs::create_dir_all(dir.join("logseq")).unwrap();
     let page = dir.join("pages/Alpha.md");

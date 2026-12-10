@@ -1,9 +1,9 @@
 import { msg, rawText } from "../../i18n";
 import type { PageDto } from "../../types";
-import { ordered_list_glyph } from "../../render/wasm/lsdoc_wasm.js";
+import { ordered_list_glyph, page_alias_spellings } from "../../render/wasm/lsdoc_wasm.js";
 import { scheduleParts, planningTimestamp } from "../../editor/repeat";
 import { blockRegions, editBlock, parserReady } from "../../render/parse";
-import { bumpCollapseEpochs, doc, formatForBlock, pageByName, setDoc, freshId, writeRaw, type Node, type ReadonlyFeedPage } from "../model";
+import { bumpCollapseEpochs, doc, formatForBlock, pageByName, pageReadOnly, setDoc, freshId, writeRaw, type DocState, type Node, type ReadonlyFeedPage } from "../model";
 import { facetsOf } from "../../render/facets";
 import { propertyKeyNorm } from "../../render/block";
 import { pushUndo } from "../history";
@@ -11,6 +11,7 @@ import { orgRawWithProperty } from "./identity";
 import { markDirty, noteTitleIdentityIntent, pageFrozen } from "../host/wiring";
 import { canonicalPageHeaderDraft, withoutLeadingBlankLines, isPropertiesOnly, splitPagePreamble, isPageHeaderPropertiesOnly, pageHeaderBadLine, splitProps, joinProps, BUILTIN_HIDE, hideKeys, pagePropertyEntries, pagePartsWithProperty, isEditorEmpty } from "../../editor/properties";
 import { produce } from "solid-js/store";
+import { batch } from "solid-js";
 import { type Format } from "../../types";
 import { graphRewriteFrozen } from "../graphRewriteState";
 import { dismissToast, pushToast, toasts } from "../../toasts";
@@ -62,7 +63,7 @@ export function pageWritable(name: string): boolean {
   const page = pageByName(name);
   // A pending delete, transfer endpoint or frozen page takes no input: no
   // mutation may precede markDirty's tombstone guard (audit L9-06).
-  return !graphRewriteFrozen() && !!page && !page.readOnly && !page.guide && !pageFrozen(name);
+  return !graphRewriteFrozen() && !!page && !pageReadOnly(page) && !page.guide && !pageFrozen(name);
 }
 
 export function blockWritable(id: string): boolean {
@@ -70,20 +71,83 @@ export function blockWritable(id: string): boolean {
   return !!node && pageWritable(node.page);
 }
 
-/** Set (or remove, when value is null) a `key:: value` block property. Property
- *  lines live immediately after the first line, before body text, matching OG's
- *  block-property placement and keeping every property writer on one path. */
-export function setBlockProperty(id: string, key: string, value: string | null) {
-  const node = doc.byId[id];
-  if (!node || !blockWritable(id)) return;
+/** What a cell's property write did: written or nothing to change, refused
+ *  because the row holds `otherSpelling` (another spelling Logseq reads as the
+ *  same key), or failed with `error` (already shown as develop's toast). */
+export type CellPropertyWrite = { ok: true } | { ok: false; otherSpelling: string } | { ok: false; error: string };
+
+/** The core's refusal for an exact write; the rest of the message is the other spelling. */
+const OTHER_SPELLING = "property-other-spelling:";
+
+/** Set/remove a block property on one block or a batch. Read-only and unchanged
+ * blocks are skipped. Parser edits cost O(target bytes), the undo snapshot and
+ * guarded save O(affected page bytes): one snapshot and store publication per
+ * batch, one save notification per page. */
+export function setBlockProperty(target: string | readonly string[], key: string, value: string | null) {
+  applyBlockProperty(target, key, value, false);
+}
+
+/** Set/remove a block VIEW property (the remembered scroll position) with the
+ *  same raw rewrite as {@link setBlockProperty}, but no undo entry: a reading
+ *  position is not an edit, so scrolling must not fill the undo stack and
+ *  restoring a position must never consume Ctrl+Z. Still a real edit that marks
+ *  the page dirty and saves. */
+export function setBlockViewProperty(target: string, key: string, value: string | null) {
+  const node = doc.byId[target];
+  if (!node || !blockWritable(target)) return;
   let raw: string;
   try {
-    raw = editBlock(node.raw,formatForBlock(id),{kind:"property",key,value});
-  } catch (e) { pushToast(rawText(String(e)),"error"); return; }
+    raw = editBlock(node.raw, formatForBlock(target), { kind: "property", key, value });
+  } catch (e) {
+    pushToast(rawText(String(e)), "error");
+    return;
+  }
   if (raw === node.raw) return;
-  pushUndo(`prop:${id}:${key}`, [node.page]);
-  setDoc("byId",id,"raw",raw);
-  markDirty(node.page,"save-block");
+  setDoc("byId", target, "raw", raw);
+  markDirty(node.page, "save-block");
+}
+
+/** A table or board cell's write of property `key`: {@link setBlockProperty},
+ *  except that a row holding another spelling of `key` (the core's
+ *  `other_spelling`) is refused and nothing is written, so a cell never
+ *  changes a line it does not show. Same cost: one `editBlock`. */
+export function setCellProperty(id: string, key: string, value: string | null): CellPropertyWrite {
+  return applyBlockProperty(id, key, value, true);
+}
+
+function applyBlockProperty(target: string | readonly string[], key: string, value: string | null, exact: boolean): CellPropertyWrite {
+  const ids = typeof target === "string" ? [target] : target;
+  const changes: { id: string; page: string; raw: string }[] = [];
+  try {
+    for (const id of ids) {
+      const node = doc.byId[id];
+      if (!node || !blockWritable(id)) continue;
+      const raw = editBlock(node.raw, formatForBlock(id), { kind: "property", key, value, exact });
+      if (raw !== node.raw) changes.push({ id, page: node.page, raw });
+    }
+  } catch (e) {
+    const error = String(e);
+    if (exact && error.startsWith(OTHER_SPELLING)) return { ok: false, otherSpelling: error.slice(OTHER_SPELLING.length) };
+    pushToast(rawText(error), "error");
+    return { ok: false, error };
+  }
+  if (!changes.length) return { ok: true };
+  const pages = [...new Set(changes.map(change => change.page))];
+  pushUndo(`prop:${typeof target === "string" ? target : "selection"}:${key}`, pages);
+  // Raw-field writes only: a whole-state producer would republish the page index
+  // and advance the global structure revision, making unrelated mounted outlines
+  // rescan (merge review F1). One Solid batch keeps it one reactive publication.
+  batch(() => { for (const change of changes) setDoc("byId", change.id, "raw", change.raw); });
+  for (const page of pages) markDirty(page, "save-block");
+  return { ok: true };
+}
+
+/** The first root of a Markdown page when it is the page header (a transient
+ *  header editor, or a properties-only root), else null: the one answer for
+ *  which root holds page properties. O(first root bytes). */
+export function pageHeaderRoot(page: ReadonlyFeedPage): Node | null {
+  const first = page.format === "md" ? doc.byId[page.roots[0]] : undefined;
+  return first && (first.originatedFromPageHeader || isPropertiesOnly(first.raw)) ? first : null;
 }
 
 /** Where a page's properties are read from and written to, in file order:
@@ -93,14 +157,14 @@ export function setBlockProperty(id: string, key: string, value: string | null) 
  *  whole source: the pre-block then holds only the post-header remainder.
  *  `exclude` names a root the caller shows as an ordinary block instead. */
 type PropertyPart = { kind: "preBlock"; text: string } | { kind: "root"; id: string; text: string };
-function pagePropertyParts(page: ReadonlyFeedPage, exclude: string | null): PropertyPart[] {
-  const first = page.format === "md" ? doc.byId[page.roots[0]] : undefined;
-  const root = first && first.id !== exclude && (first.originatedFromPageHeader || isPropertiesOnly(first.raw)) ? first : null;
+function pagePropertyParts(page: ReadonlyFeedPage, exclude: string | null, first: Node | null = pageHeaderRoot(page)): PropertyPart[] {
+  const root = first && first.id !== exclude ? first : null;
   // A header draft's leading blank lines (Enter at its start) are not part of
   // it, as the save drops them (`canonicalPageHeaderDraft`, GH #210 F1).
   const text = root?.originatedFromPageHeader ? withoutLeadingBlankLines(root.raw) : root?.raw ?? "";
   const rootPart: PropertyPart[] = root ? [{ kind: "root", id: root.id, text }] : [];
-  if (root?.originatedFromPageHeader) return rootPart;
+  // A header editor's pre-block is the opening text after it, never a header.
+  if (first?.originatedFromPageHeader) return rootPart;
   return page.preBlock || !root ? [{ kind: "preBlock", text: page.preBlock ?? "" }, ...rootPart] : rootPart;
 }
 
@@ -134,6 +198,21 @@ export function readPageProperties(pageName: string): [string, string][] {
   return pageHeaderProperties(page).filter(([key]) => !seen.has(key.toLowerCase()) && !!seen.add(key.toLowerCase()));
 }
 
+/** The alias spellings this loaded page declares, as the page header lists
+ *  them: the store's own answer (`page_alias_spellings`, the wasm build of
+ *  tine-core `page_header::page_alias_spellings`, census Q7: the pre-block, else
+ *  a properties-only first root; `alias::` and `aliases::`, every line; quoted
+ *  values skipped), over the live text: a marked header draft
+ *  (`beginPageHeaderEdit`) is the whole header, as it will be saved. The main
+ *  pane and the right sidebar both show this. Reactive. O(header bytes). */
+export function pageAliasNames(page: ReadonlyFeedPage): string[] {
+  if (!parserReady()) return [];
+  const isOrg = page.format === "org";
+  const first = page.roots.length ? doc.byId[page.roots[0]] : undefined;
+  if (first?.originatedFromPageHeader) return page_alias_spellings(withoutLeadingBlankLines(first.raw), undefined, isOrg);
+  return page_alias_spellings(page.preBlock || undefined, first?.raw, isOrg);
+}
+
 /** Value of page property `key` (case-insensitive) as {@link readPageProperties}
  *  lists it, or null. Cost as readPageProperties. */
 export function readPageProperty(pageName: string, key: string): string | null {
@@ -148,17 +227,41 @@ export function readPageProperty(pageName: string, key: string): string | null {
  *  no-op writes are ignored. Records undo and schedules a guarded page save.
  *  Cost O(property text) now, then one page save. A childed transient header
  *  remains intact if its last key clears; that invalid draft cannot save until
- *  its children move out. */
-export function setPageProperty(pageName: string, key: string, value: string | null) {
-  const idx = doc.pages.findIndex((x) => x.name === pageName);
-  if (idx < 0 || !pageWritable(pageName)) return;
-  const page = doc.pages[idx];
-  const parts = pagePropertyParts(page, null);
-  const next = pagePartsWithProperty(parts.map((part) => part.text), page.format, key, value);
-  if (next.every((text, i) => text === parts[i].text)) return;
+ *  its children move out. `header`: as {@link pagePropertyEdit}'s, by id
+ *  (null: no header root; a header since deleted counts as none). */
+export function setPageProperty(pageName: string, key: string, value: string | null, header?: string | null) {
+  const edit = pagePropertyEdit(pageName, key, value, header === undefined ? undefined : header ? doc.byId[header] ?? null : null);
+  if (!edit) return;
   if (key.toLowerCase() === "title") noteTitleIdentityIntent(pageName);
   pushUndo(`pageprop:${pageName}:${key}`, [pageName]);
-  setDoc(produce((s) => {
+  setDoc(produce(edit));
+  markDirty(pageName, "save-block");
+}
+
+/** {@link setPageProperty} without an undo entry, for view state kept in a page
+ *  property (the page's own remembered scroll). Same text change, dirty mark and
+ *  guarded save. */
+export function setPageViewProperty(pageName: string, key: string, value: string | null) {
+  const edit = pagePropertyEdit(pageName, key, value);
+  if (!edit) return;
+  setDoc(produce(edit));
+  markDirty(pageName, "save-block");
+}
+
+/** {@link setPageProperty}'s text change alone, against the page as it stands
+ *  now, for a caller that applies it with `setDoc(produce(edit))` in the same
+ *  tick inside its own edit (no undo step, dirty mark or save of its own).
+ *  `header`: the page-header root a caller decided earlier (the day move's
+ *  plan, which an edit since may have emptied), instead of {@link pageHeaderRoot} now.
+ *  Null: no change, or the page is missing or read-only. O(property text). */
+export function pagePropertyEdit(pageName: string, key: string, value: string | null, header?: Node | null): ((s: DocState) => void) | null {
+  const idx = doc.pages.findIndex((x) => x.name === pageName);
+  if (idx < 0 || !pageWritable(pageName)) return null;
+  const page = doc.pages[idx];
+  const parts = pagePropertyParts(page, null, header);
+  const next = pagePartsWithProperty(parts.map((part) => part.text), page.format, key, value);
+  if (next.every((text, i) => text === parts[i].text)) return null;
+  return (s) => {
     parts.forEach((part, i) => {
       if (next[i] === part.text) return;
       if (part.kind === "preBlock") {
@@ -171,8 +274,20 @@ export function setPageProperty(pageName: string, key: string, value: string | n
         delete s.byId[part.id];
       } else writeRaw(s, part.id, next[i]);
     });
-  }));
-  markDirty(pageName, "save-block");
+  };
+}
+
+/** Where page `page`'s header ends, as the parser answered it (D-20261119-PG):
+ *  its header text and its opening text, the prose before the first block,
+ *  shown as written. While `beginPageHeaderEdit`'s root is the header, the
+ *  header text is that root's draft and the opening text the one the parser
+ *  found then; the pre-block it left is never split a second time.
+ *  O(pre-block bytes). */
+export function pageOpening(page: ReadonlyFeedPage): { properties: string | null; content: string | null } {
+  const first = page.format === "md" ? doc.byId[page.roots[0]] : undefined;
+  if (first?.originatedFromPageHeader) return { properties: withoutLeadingBlankLines(first.raw) || null, content: first.headerOpening ?? null };
+  const { properties, content } = splitPagePreamble(page.preBlock, page.format);
+  return { properties, content };
 }
 
 /** Materialize an existing canonical Markdown page header as Tine's ordinary
@@ -201,6 +316,7 @@ export function beginPageHeaderEdit(pageName: string): string | null {
         page: pageName,
         children: [],
         originatedFromPageHeader: true,
+        headerOpening: split.content,
       };
       s.pages[index].roots.unshift(id);
     })
@@ -245,7 +361,7 @@ function dropHeaderLeadingBlankLines(id: string): void {
  * terminal newlines are an authoring artifact the disk firewall tolerates. */
 export type PageHeaderDraftProblem =
   | { kind: "children" }
-  | { kind: "line"; line: number; text: string }
+  | { kind: "line"; line: number; text: string; afterBlank: boolean }
   | { kind: "invalid" };
 export function pageHeaderDraftProblem(node: Node): PageHeaderDraftProblem | null {
   if (node.children.length > 0) return { kind: "children" };
@@ -290,8 +406,10 @@ export function reportInvalidPageHeaderOnExit(id: string): void {
     show = () => pushToast(msg("properties-page-header-has-child-blocks"), "error");
   } else if (problem.kind === "line") {
     const line = problem.text.length > BAD_LINE_SHOWN ? `${problem.text.slice(0, BAD_LINE_SHOWN)}…` : problem.text;
-    said = `line ${problem.line} ${line}`;
-    show = () => pushToast(msg("properties-page-header-bad-line", { line: problem.line, text: line }), "error");
+    said = `line ${problem.line} ${problem.afterBlank} ${line}`;
+    show = problem.afterBlank
+      ? () => pushToast(msg("properties-page-header-blank-line-before", { line: problem.line, text: line }), "error")
+      : () => pushToast(msg("properties-page-header-bad-line", { line: problem.line, text: line }), "error");
   } else {
     said = "invalid";
     show = () => pushToast(msg("properties-page-header-properties-must-contain-only-valid-key"), "error");
@@ -312,23 +430,25 @@ export function adoptFoldedPageHeader(pageName: string, preBlock: string): void 
   setDoc("byId", first.id, "originatedFromPageHeader", true);
 }
 
-/** Turn ordinary text before the first Markdown bullet into a real first block
+/** Turn ordinary text before the first outline block into a real first block
  * only when the user chooses to edit it (GH #85). Until then the preamble stays
  * byte-preserved and an unrelated save cannot silently add an outline marker. */
 export function promotePagePreamble(pageName: string): string | null {
   const page = pageByName(pageName);
-  if (!page || page.format !== "md" || !pageWritable(pageName)) return null;
-  const { properties, content } = splitPagePreamble(page.preBlock);
+  if (!page || !pageWritable(pageName)) return null;
+  const { properties, content } = pageOpening(page);
   if (!content) return null;
   pushUndo(`promote-preamble:${pageName}`, [pageName]);
   const id = freshId();
   setDoc(
     produce((s) => {
       const index = s.pages.findIndex((p) => p.name === pageName);
-      s.pages[index].preBlock = properties;
+      const header = s.byId[s.pages[index].roots[0]];
+      // A header editor's root keeps the header; its pre-block is this text.
+      s.pages[index].preBlock = header?.originatedFromPageHeader ? null : properties;
       s.byId[id] = { id, raw: content, collapsed: false, parent: null, page: pageName, children: [] };
-      const markedHeader = s.byId[s.pages[index].roots[0]]?.originatedFromPageHeader;
-      s.pages[index].roots.splice(markedHeader ? 1 : 0, 0, id);
+      if (header?.originatedFromPageHeader) header.headerOpening = null;
+      s.pages[index].roots.splice(header?.originatedFromPageHeader ? 1 : 0, 0, id);
     })
   );
   markDirty(pageName, ["save-block", "insert-blocks"]);
@@ -369,15 +489,6 @@ export function rawWithOrderListType(raw: string, value: string | null, format: 
   if (value === null) return visible;
   const property = format === "org" ? `:${ORDER_KEY}: ${value}` : `${ORDER_KEY}:: ${value}`;
   return joinProps(visible, property, format);
-}
-
-/** Preserve a source's explicit list type; otherwise inherit the target's.
- * This is OG's common move/insert rule (`outliner/core.cljs:420-433,536-555`
- * at 6e7afa8eb), shared by drag and every structural outline insertion below. */
-export function rawWithInheritedOrderListType(raw: string, format: Format, targetId: string | null | undefined): string {
-  if (orderListTypeFromRaw(raw, format) !== null) return raw;
-  const targetType = targetId ? blockProperty(targetId, ORDER_KEY) : null;
-  return targetType === null ? raw : rawWithOrderListType(raw, targetType, format);
 }
 
 function setOwnNumberedList(id: string, enabled: boolean, visibleText?: string): boolean {

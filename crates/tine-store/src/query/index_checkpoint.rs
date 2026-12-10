@@ -23,9 +23,9 @@ struct FactsParts(
     Vec<(String, u64)>,
     Option<String>,
     Vec<String>,
-    /// The header page-property block as raw text, format flag and its
-    /// page-scoped identity; the projection is rebuilt on first use.
-    Option<(String, bool, String)>,
+    /// Header and prose blocks as raw text, format flag and page-scoped
+    /// identity; their projections are rebuilt on first use.
+    Vec<(String, bool, String)>,
 );
 
 #[derive(Serialize, Deserialize)]
@@ -156,9 +156,16 @@ impl Serialize for IndexState {
                         f.keys.to_vec(),
                         f.declares.clone(),
                         f.refs.to_vec(),
-                        f.page_property_block.as_ref().map(|block| {
-                            (block.raw().to_owned(), block.is_org(), block.uuid.clone())
-                        }),
+                        f.pre_blocks
+                            .iter()
+                            .map(|block| {
+                                (
+                                    block.raw().to_owned(),
+                                    block.is_org(),
+                                    block.uuid.to_string(),
+                                )
+                            })
+                            .collect(),
                     )
                 });
                 (path, facts)
@@ -196,15 +203,17 @@ impl<'de> Deserialize<'de> for IndexState {
             .facts
             .into_iter()
             .filter_map(|(path, facts)| {
-                let FactsParts(properties, tags, keys, declares, refs, page_property_block) =
-                    facts?;
-                let page_property_block = page_property_block.map(|(raw, is_org, uuid)| {
-                    let mut block = DocBlock::new(raw);
-                    block.set_org(is_org);
-                    block.set_property_ref_config(&parts.parse_config);
-                    block.uuid = uuid;
-                    block
-                });
+                let FactsParts(properties, tags, keys, declares, refs, pre_blocks) = facts?;
+                let pre_blocks = pre_blocks
+                    .into_iter()
+                    .map(|(raw, is_org, uuid)| {
+                        let mut block = DocBlock::new(raw);
+                        block.set_org(is_org);
+                        block.set_property_ref_config(&parts.parse_config);
+                        block.uuid = uuid.into();
+                        block
+                    })
+                    .collect();
                 Some((
                     path,
                     Arc::new(PageFacts {
@@ -213,7 +222,7 @@ impl<'de> Deserialize<'de> for IndexState {
                         keys: keys.into_boxed_slice(),
                         declares,
                         refs: refs.into_boxed_slice(),
-                        page_property_block,
+                        pre_blocks,
                     }),
                 ))
             })
@@ -244,4 +253,66 @@ impl<'de> Deserialize<'de> for IndexState {
             pending,
         })))
     }
+}
+
+/// PC-7 unit-cost probe for the receipt: what the `tine.*` keys add to the
+/// checkpointed key table (FORMAT 29). Ignored: `TINE_KEY_PROBE_ROOT=<copy of
+/// a generated graph>`, run alone. Prints the index's encoded size, the whole
+/// checkpoint's, and the `tine.*` share: their digest entries and posting
+/// members, encoded (postcard, as written) and retained (slot sizes plus heap
+/// string bytes; persistent-map node overhead not counted).
+#[cfg(test)]
+#[test]
+#[ignore]
+fn tine_key_table_unit_cost() {
+    let root = std::path::PathBuf::from(std::env::var("TINE_KEY_PROBE_ROOT").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let opts = crate::OpenOptions {
+        launch_checkpoint: Some(dir.path().join("checkpoint.bin")),
+        ..Default::default()
+    };
+    let store = crate::Store::open(&root, opts).unwrap().0;
+    let whole = store.whole_graph().unwrap();
+    let index = whole.graph.query_index();
+    let extra = |key: &str| key.starts_with("tine.") && key != DECLARED_TYPE_KEY;
+    let encoded = postcard::to_stdvec(&IndexState(Arc::clone(&index))).unwrap();
+    let compressed = zstd::encode_all(encoded.as_slice(), 3).unwrap().len();
+    let facts = flat(&index.facts.base, &index.facts.delta);
+    let digests: Vec<(String, u64)> = facts
+        .iter()
+        .filter_map(|(_, facts)| facts.as_ref())
+        .flat_map(|facts| facts.keys.iter().filter(|(key, _)| extra(key)).cloned())
+        .collect();
+    let postings: Vec<(String, Vec<String>)> = postings_parts(&index.key_pages)
+        .into_iter()
+        .filter(|(key, _)| extra(key))
+        .collect();
+    let members: usize = postings.iter().map(|(_, paths)| paths.len()).sum();
+    let encoded_extra = postcard::to_stdvec(&digests).unwrap().len()
+        + postcard::to_stdvec(&postings).unwrap().len();
+    let string = std::mem::size_of::<String>();
+    let retained = digests
+        .iter()
+        .map(|(key, _)| std::mem::size_of::<(String, u64)>() + key.len())
+        .sum::<usize>()
+        + postings
+            .iter()
+            .map(|(key, paths)| {
+                string + key.len() + paths.iter().map(|path| string + path.len()).sum::<usize>()
+            })
+            .sum::<usize>();
+    let written = store.write_checkpoint_now();
+    println!(
+        "KEYTABLE pages={} keys={} index_raw={} index_zstd={} checkpoint={written:?} \
+         tine_digests={} tine_keys={} tine_members={members} tine_encoded={encoded_extra} \
+         tine_retained={retained}",
+        facts.len(),
+        postings_parts(&index.key_pages).len(),
+        encoded.len(),
+        compressed,
+        digests.len(),
+        postings.len(),
+    );
+    drop(whole);
+    store.close();
 }

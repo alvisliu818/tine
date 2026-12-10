@@ -1,8 +1,9 @@
 //! Open, read, observe, and safely change a Logseq graph rooted on disk.
 //!
 //! [`Store::open`] returns after listing graph files and starts parsing in the
-//! background. [`Store::whole_graph`] waits for that first parse and returns a
-//! stable view for graph-wide queries. [`Store::page`] reads one page;
+//! background. [`Store::whole_graph`] returns a stable view for graph-wide
+//! queries, waiting for that first parse unless a launch checkpoint can answer
+//! first (destructive planners use [`Store::whole_graph_reconciled`]). [`Store::page`] reads one page;
 //! [`Store::read`] and [`Store::open_read`] provide raw file data. These calls
 //! are synchronous and should run off a UI thread.
 //!
@@ -42,10 +43,11 @@
 //! can also make an edit copy O(P) in-memory page pointers.
 //!
 //! Hostile-input contract (I-22): page and config inputs are capped at 64 MiB.
-//! Pages admit at most 512 outline/list levels, 512 nested closed callouts,
-//! 1,024 parsed-tree levels, and 512 matched inline delimiter levels within one
-//! source line; exactly 512 outline levels are allowed. Org headlines also
-//! stop at level 512, including empty and tab-separated headings. Long runs
+//! Pages admit at most 128 outline/list levels, 128 nested closed callouts,
+//! and 128 matched inline delimiter levels within one source line
+//! (`model::PARSE_INPUT_MAX_DEPTH`, the outline kernel's
+//! `OUTLINE_MAX_DEPTH`); exactly 128 outline levels are allowed. Org headlines
+//! also stop at level 128, including empty and tab-separated headings. Long runs
 //! of Org quote markers are refused before projection. Unmatched punctuation
 //! across lines does not accumulate depth. The EDN parser has its own 128-level
 //! value bound. The `tine-graph-features` export renderer flattens descendants
@@ -60,6 +62,12 @@
 //! unsafe layouts still fail. The fallback costs O(path components).
 #![deny(missing_docs)]
 
+#[cfg(test)]
+#[path = "../../test-support/temp_dir.rs"]
+mod test_support;
+
+#[cfg(test)]
+mod cm_conformance_tests;
 #[cfg(test)]
 mod derived_cache_fuzz_tests;
 pub use tine_outline::edit_kind;
@@ -85,7 +93,7 @@ mod outside_roots_tests;
 #[cfg(test)]
 mod upcoming_query_tests;
 pub use file_kind::{is_asset_sidecar, is_graph_text};
-pub use model::{parse_input_depth_within_limit, PARSE_INPUT_MAX_BYTES};
+pub use model::{not_utf8, parse_input_depth_within_limit, PARSE_INPUT_MAX_BYTES};
 mod asset_watch;
 mod atomic_file;
 pub mod bench_events;
@@ -106,53 +114,75 @@ mod root_binding;
 #[cfg(feature = "test-faults")]
 pub use page_host::faults as host_faults;
 pub use page_host::{
-    ApplyRefusal, DiskToken, DraftStatus, Effect as HostEffect, Expected as HostExpected, HostOp,
-    HostRead, HostReadError, Input, Opened, PageHost, PageMail, PageOperation, PageRefusal,
-    Reloaded, RenameRefusal, StopMode, StopState, Stopped,
+    ApplyRefusal, DiskToken, DraftOwnership, DraftStatus, Effect as HostEffect,
+    Expected as HostExpected, HostInputs, HostOp, HostRead, HostReadError, Input, Opened, PageHost,
+    PageMail, PageOperation, PageRefusal, PublishedRevision, Reloaded, Saved as HostSaved,
+    StopMode, StopState, Stopped,
 };
 pub use root_binding::BoundDirectory;
+#[cfg(test)]
+mod merge_reader_guard_tests;
 #[cfg(test)]
 mod page_state;
 mod path_identity;
 mod platform_step;
 #[cfg(test)]
 mod production_index_guard_tests;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod publish;
 pub mod query;
 pub mod query_plan;
+mod regular_file;
+pub use regular_file::{open_regular_file, FinalSymlink, OpenRegularError};
+#[cfg(not(target_arch = "wasm32"))]
 pub mod restore;
 #[cfg(test)]
 mod search_edit_tests;
 pub mod store;
+#[cfg(any(test, feature = "test-faults"))]
+pub mod test_binary;
 #[cfg(test)]
 mod test_cfg;
 #[cfg(test)]
 mod test_config_client;
 #[cfg(test)]
 mod test_fixture_io;
+#[cfg(test)]
+use crate as store_crate;
+#[cfg(test)]
+mod test_host_writer;
+#[cfg(test)]
+mod test_host_writer_ext;
+#[cfg(test)]
+mod thread_local_hosts_guard;
 pub mod transaction;
 mod transliteration;
 mod watch;
+#[cfg(not(target_arch = "wasm32"))]
 pub use publish::{PublishDest, PublishFailed, PublishReceipt, SiteWriter};
+#[cfg(not(target_arch = "wasm32"))]
 pub use restore::{RestoreFailed, RestoreFile, RestoreReport};
 pub use store::change_summary::{QueryRegistration, QuerySubscription};
 #[cfg(any(test, feature = "test-faults"))]
 pub use store::checkpoint::CheckpointWrite;
 pub use store::{
-    Area, Budget, Cancel, Change, ChangeKind, ConfigState, Day, Depth, FacetPolicy, FileEntry,
-    FileId, FileMeta, FileRev, GraphAccessInspection, GraphRev, Inventory, InventoryEntry,
-    InventoryScope, IrAnswer, IrRequest, Listing, LoadError, OpenError, OpenOptions, Origin,
-    PageId, PageRead, PageReadSource, QueryError, Resolved, SaveBase, SaveOutcome, SearchRequest,
-    Store, StoreError, Subscription, SubscriptionEnd, TrashKind, WatchBatch, WatchMode, WholeGraph,
+    Area, Budget, Cancel, Change, ChangeKind, ConfigState, CorpusScope, Day, Depth, FacetPolicy,
+    FileEntry, FileId, FileMeta, FileRev, GraphAccessInspection, GraphRev, Inventory,
+    InventoryEntry, InventoryScope, IrAnswer, IrRequest, LinkTarget, Listing, LoadError,
+    NameOwners, OpenError, OpenOptions, Origin, PageId, PageRead, PageReadSource, QueryError,
+    Resolved, SaveBase, SearchRequest, Store, StoreError, Subscription, SubscriptionEnd, TrashKind,
+    WatchBatch, WatchMode, WholeGraph,
 };
 #[cfg(any(test, feature = "test-faults"))]
 pub use store::{QueryDialect, QueryResult};
 #[cfg(any(test, feature = "test-faults"))]
 pub use transaction::FaultPoint;
 pub use transaction::{
-    Content, IoError, PagePlan, Refusal, RenameMap, RewriteEffect, Rollback, StepResult,
-    TitleRebind, Transaction, TrashIf, TxOutcome, Why,
+    CheckPlan, Content, Guarantee, IoError, MoveRewrite, PagePlan, Refusal, RenameCheck, RenameMap,
+    RewriteEffect, Rollback, StepResult, TitleRebind, Transaction, TrashIf, TxOutcome, Why,
 };
+#[cfg(test)]
+mod block_pages_work_tests;
 #[cfg(test)]
 mod resolve_blocks_work_tests;
 

@@ -13,7 +13,7 @@
 
 use crate::block_regions;
 use crate::edit_kind::EditKind;
-use crate::editor_text::{self, js_blank, HidePolicy};
+use crate::editor_text::{self, js_blank, js_trim, HidePolicy};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -21,6 +21,7 @@ mod apply;
 mod header;
 pub use apply::apply_with_policy;
 mod insert;
+mod merge_many;
 mod outdent;
 use header::header_root_kept;
 use insert::insert_outline;
@@ -252,6 +253,15 @@ pub enum Verb {
         #[serde(default)]
         absorbed_referenced: bool,
     },
+    /// Merge selected blocks (GH #764): append each of `absorbed`, in order, to
+    /// `survivor` with a line break between the texts. `referenced` names the
+    /// absorbed blocks whose `id::` the host's reference index says is used.
+    MergeMany {
+        survivor: Key,
+        absorbed: Vec<Key>,
+        #[serde(default)]
+        referenced: Vec<Key>,
+    },
     /// Tab on one block or a selection: `keys` (top-level, document order)
     /// become the last children of the first key's previous sibling.
     Indent { keys: Vec<Key> },
@@ -326,6 +336,13 @@ impl Verb {
             Verb::Merge {
                 survivor, absorbed, ..
             } => vec![read(survivor, false), read(absorbed, true)],
+            Verb::MergeMany {
+                survivor, absorbed, ..
+            } => {
+                let mut reads = vec![read(survivor, false)];
+                reads.extend(absorbed.iter().map(|k| read(k, true)));
+                reads
+            }
             Verb::Indent { keys } | Verb::Outdent { keys, .. } | Verb::Delete { keys } => {
                 whole(keys)
             }
@@ -742,6 +759,7 @@ pub fn raw_expanded(raw: &str, format: Format) -> Result<String, Reason> {
         let edit = block_regions::Edit::Property {
             key: "collapsed".into(),
             value: None,
+            exact: false,
         };
         return block_regions::edit(raw, true, edit).map_err(|_| Reason::Unparseable);
     }
@@ -825,6 +843,10 @@ fn split(
     let before = &et.visible[..split_before];
     let after = &et.visible[split_after..];
     let head = js_blank(before) && !js_blank(after);
+    // Enter at the start of a planning line under an empty first line keeps
+    // that line: a block's first line is its title, and Logseq reads no date
+    // there (planning is written below an empty title for that reason).
+    let keeps_title_line = head && regions.planning.iter().any(|p| p.line.0 == raw_offset);
     // The page header is one text field (GH #210 F1; `header::newline_in_header`).
     let is_header = header::is_first_root_header(&cx.txs[t], key);
     if is_header && (head || !js_blank(after)) {
@@ -856,7 +878,7 @@ fn split(
         // The original keeps its key. At a later line boundary the blank prefix
         // and its separator become the new block, so the original keeps only
         // the text after the boundary.
-        if offset > 0 {
+        if offset > 0 && !keeps_title_line {
             tx.block_mut(key)?.raw =
                 editor_text::join_preserving(after, &et.hidden, format.is_org(), &node.raw, hide)
                     .map_err(|_| Reason::Unparseable)?;
@@ -879,7 +901,7 @@ fn split(
                 .ok_or(Reason::Incomplete)?;
             sibs.insert(at, new_key.clone());
         }
-        tx.kind(if offset > 0 {
+        tx.kind(if offset > 0 && !keeps_title_line {
             &[EditKind::InsertBlocks, EditKind::SaveBlock]
         } else {
             &[EditKind::InsertBlocks]
@@ -947,12 +969,20 @@ fn merge(
     if !all_fit(&gone.children, |c| tx.subtree_fits(c, Some(survivor)))? {
         return Err(Reason::DepthCap);
     }
-    let keep = editor_text::split(&keep_raw, format.is_org(), cx.hide);
-    let lost = editor_text::split(&gone.raw, format.is_org(), cx.hide);
-    let survivor_has_id = block_regions::parse(&keep_raw, format.is_org())
-        .id
-        .is_some_and(|p| !p.value.trim().is_empty());
-    let absorbed_id = block_regions::parse(&gone.raw, format.is_org())
+    let keep_regions = block_regions::parse(&keep_raw, format.is_org());
+    let gone_regions = block_regions::parse(&gone.raw, format.is_org());
+    // An opaque drawer shows as text, so the joined text would read it as the
+    // survivor's own drawer and drop the survivor's hidden rows (its id).
+    if [&keep_regions, &gone_regions]
+        .iter()
+        .any(|r| !r.opaque_regions.is_empty())
+    {
+        return Err(Reason::Unparseable);
+    }
+    let keep = editor_text::split_with(&keep_raw, format.is_org(), &keep_regions, cx.hide);
+    let lost = editor_text::split_with(&gone.raw, format.is_org(), &gone_regions, cx.hide);
+    let survivor_has_id = keep_regions.id.is_some_and(|p| !p.value.trim().is_empty());
+    let absorbed_id = gone_regions
         .id
         .filter(|p| !p.value.trim().is_empty())
         .map(|p| js_trim(p.line.slice(&gone.raw)).to_string());
@@ -1380,12 +1410,6 @@ fn insert_empty_child(cx: &mut Cx, parent: &str, at: usize) -> Result<(), Reason
         raw_offset: Some(0),
     });
     Ok(())
-}
-
-/// JavaScript's `String.prototype.trim()` (see [`js_blank`]).
-fn js_trim(s: &str) -> &str {
-    let blank = |c: char| js_blank(c.encode_utf8(&mut [0; 4]));
-    s.trim_matches(blank)
 }
 
 #[cfg(test)]

@@ -10,7 +10,6 @@ import { openPage } from "../router";
 import { paneRouter, resetPaneLayoutToSingle } from "../panes";
 import {
   applySidebarSession,
-  pageIdentityKey,
   closeContextMenu,
   contextMenu,
   rightSidebar,
@@ -18,6 +17,7 @@ import {
   setRightSidebar,
   setRightSidebarOpen,
 } from "../ui";
+import { pageIdentityKey } from "../pageIdentity";
 import { Sidebar } from "./Sidebar";
 import { LinkedReferences } from "./LinkedReferences";
 import { UnlinkedReferences } from "./UnlinkedReferences";
@@ -28,6 +28,7 @@ import { RightSidebar } from "./RightSidebar";
 import { PageView } from "./Page";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, QueryExecution } from "../types";
+import { withOrdinaryParent } from "../namespaceInventory.test.support";
 import { LONG_PRESS_DELAY } from "../render/longPress";
 import { backendReadsQueries } from "../tests/queryReadingsTestkit";
 import { blockRunResult } from "../tests/queryReadingsTestkit";
@@ -133,7 +134,20 @@ async function seedNamespaceInventory(names: string[]) {
     key: pageIdentityKey(name), name, is_journal: false, day: null,
     target: { kind: "existing", id: `pages/${name.replaceAll("/", "___")}.md`, others: [] },
   }));
-  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries });
+  // The namespace parents the backend lists (CM step 2 batch 10, model rule 1).
+  const listed = new Set(entries.map((entry) => entry.key));
+  for (const name of names) {
+    const segs = name.split("/");
+    for (let k = 1; k < segs.length; k++) {
+      const prefix = segs.slice(0, k).join("/");
+      const key = pageIdentityKey(prefix);
+      if (listed.has(key)) continue;
+      listed.add(key);
+      entries.push({ key, name: prefix, is_journal: false, day: null, namespace_parent: true, target: { kind: "absent", id: `pages/${prefix.replaceAll("/", "___")}.md` } });
+    }
+  }
+  // Each row carries the tree parent the store answers.
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: entries.map(withOrdinaryParent) });
   resetPageIndex();
   await refreshPageIndex();
 }
@@ -495,6 +509,39 @@ describe("query search-presentation rows follow the gesture contract (GH #207)",
       click(row, { shiftKey: true });
       expect(sidebarPageNames()).toContain("Twin");
       expect(activeRouteName()).toBe("Elsewhere");
+    } finally {
+      m.dispose();
+    }
+  });
+
+  it("COMMENT-OUT-V2: a saved search's page hit matched in a comment carries the comment cue; a body match does not", async () => {
+    const pageHit = (name: string, is_comment: boolean) => ({
+      entity: "page" as const,
+      page: { name, kind: "page", date_key: null, path: `pages/${name}.md` },
+      display_text: `${name} needle`,
+      evidence: [],
+      score: 1,
+      is_comment,
+    });
+    const execution = {
+      hits: [pageHit("Annotated", true), pageHit("Plain", false)],
+      diagnostics: [],
+      explanation: { branches: [] },
+      cancelled: false,
+    } as unknown as QueryExecution;
+    vi.spyOn(backend(), "runGraphSearch").mockResolvedValue(execution);
+    loadQueryDoc('{{query (search "needle")}}\ntine.view:: search');
+    const m = mount(() => <Block id="query" />);
+    try {
+      const rows = await vi.waitFor(() => {
+        const els = [...m.root.querySelectorAll<HTMLElement>(".query-search-page")];
+        expect(els).toHaveLength(2);
+        return els;
+      });
+      const kinds = (el: HTMLElement) => [...el.querySelectorAll(".switcher-kind")].map((k) => k.textContent);
+      expect(kinds(rows[0])).toContain("comment");
+      expect(kinds(rows[1])).not.toContain("comment");
+      expect(rows[1].textContent).toContain("Plain needle");
     } finally {
       m.dispose();
     }

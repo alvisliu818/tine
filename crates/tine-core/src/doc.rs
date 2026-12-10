@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::outline::{self, OutlineFormat};
 
+pub mod native;
+mod search;
+
 /// Recognized task markers (leading keyword of a block).
 pub const MARKERS: &[&str] = &[
     "TODO",
@@ -45,6 +48,11 @@ pub struct Document {
     pub pre_block: Option<String>,
     /// Top-level blocks in document order.
     pub roots: Vec<DocBlock>,
+    /// Whether the file is Org: the reader's format, set by the one that
+    /// read it ([`parse`] or [`crate::org::parse_org`]), never inferred from
+    /// the text (a Markdown page can hold `#+` lines; REG-CM-MD-PAGE-READ-AS-ORG).
+    #[serde(default)]
+    pub org: bool,
 }
 
 /// One parsed block with raw text and nested children.
@@ -52,7 +60,7 @@ pub struct Document {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DocBlock {
     /// Dedented block body: first line + continuation lines joined with `\n`.
-    pub(crate) raw: String,
+    pub(crate) raw: Box<str>,
     /// Child blocks in document order.
     pub children: Vec<DocBlock>,
     /// Runtime/store identity assigned from the document's physical owner and
@@ -62,7 +70,7 @@ pub struct DocBlock {
     /// string until a parse assigns runtime identities. It is not part of block content, so it is excluded
     /// from equality. Store write conflicts use raw-byte `FileRev` guards.
     #[serde(default, skip_serializing)]
-    pub uuid: String,
+    pub uuid: crate::block_id::BlockId,
     /// Whether this block's page is Org (vs Markdown) — the format lsdoc needs to
     /// parse inline refs correctly (e.g. org `[[target][alias]]`). Page-level
     /// metadata, not content, so excluded from equality (like `uuid`); set at
@@ -78,56 +86,30 @@ pub struct DocBlock {
     pub(crate) proj: std::sync::OnceLock<BlockProjection>,
 }
 
-/// Parsed values derived from a block's current raw text.
-// Memoization avoids reparsing each block during whole-graph scans.
-//
-// Memory shape (GH #623): this slot is paid inline by every block, so it holds only what
-// every block has. Facets set on a minority of blocks live in one `Option<Box<..>>`, and
-// text that equals another stored text is not stored again: `visible` is `None` when it
-// equals the block's `raw`, `visible_lower` is `None` when it equals `visible`. Those
-// fallbacks need the block's `raw`, so the ONLY readers are `DocBlock::visible_text` and
-// `DocBlock::visible_folded`; the fields are private so no caller can re-implement the
-// fallback. Unrelated to behaviour: every accessor returns what the eager form returned.
-#[deny(missing_docs)]
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct BlockProjection {
-    /// Parser-owned raw byte regions from the same cached single-block AST.
-    /// Sparse edit data stays out of the inline block; empty regions are shared.
-    #[serde(deserialize_with = "deserialize_shared_regions")]
-    pub regions: std::sync::Arc<crate::block_regions::BlockRegions>,
-    /// Visible (non-property) text, original case — `raw` minus the byte ranges lsdoc
-    /// recognized as `Properties` blocks. `None` when identical to `raw`.
-    visible: Option<Box<str>>,
-    /// `visible` folded with accent-removing `canonical_fold`, independent of graph
-    /// policy. `None` when identical to the visible text.
-    visible_lower: Option<Box<str>>,
-    /// Lazy accent-sensitive fold, populated only when that graph policy is used;
-    /// the inner `None` means identical to the visible text. Checkpointed in
-    /// whatever state it is in (built or not), like every lazy answer.
-    #[serde(with = "once_cell_as_option")]
-    visible_literal: std::sync::OnceLock<Option<Box<str>>>,
-    /// Byte ranges of `raw` eligible for plain-text (unlinked) reference matching.
-    plain_ranges: Vec<std::ops::Range<usize>>,
-    /// Facets set on a minority of blocks; `None` when the block has none of them.
-    extra: Option<Box<ProjectionExtra>>,
-}
+mod compact_projection;
+mod projection;
+pub use compact_projection::BlockProjection;
+use compact_projection::{PlainRanges, VisibleTexts};
 
 /// The facets of a [`BlockProjection`] that most blocks do not have (g13k: 80% of blocks
 /// have none of them), kept behind one pointer so an ordinary block does not pay for them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct ProjectionExtra {
-    refs_norm: Vec<String>,
-    refs_page: Vec<String>,
-    block_refs: Vec<String>,
-    marker: Option<String>,
-    priority: Option<String>,
+    // Friendly search is runtime-only: no checkpoint shape or meaning changes.
+    #[serde(skip)]
+    search: std::sync::OnceLock<Option<search::SearchProjection>>,
+    refs_norm: Box<[String]>,
+    refs_page: Box<[String]>,
+    block_refs: Box<[String]>,
+    marker: Option<Box<str>>,
+    priority: Option<Box<str>>,
     heading_level: Option<u8>,
-    properties: Vec<(String, String)>,
-    scheduled: Option<String>,
-    deadline: Option<String>,
-    tags: Vec<String>,
-    explicit: Vec<crate::reference_evidence::ProjectedPageRef>,
-    withheld_ranges: Vec<std::ops::Range<usize>>,
+    properties: Box<[(String, String)]>,
+    scheduled: Option<Box<str>>,
+    deadline: Option<Box<str>>,
+    tags: Box<[String]>,
+    explicit: Box<[crate::reference_evidence::ProjectedPageRef]>,
+    withheld_ranges: Box<[std::ops::Range<usize>]>,
 }
 
 impl ProjectionExtra {
@@ -145,24 +127,15 @@ impl ProjectionExtra {
             && self.explicit.is_empty()
             && self.withheld_ranges.is_empty()
     }
-
-    /// Exact-size buffers: the build grows these Vecs by doubling, and a
-    /// projection lives as long as its page (GH #623, ~98 MiB of slack on g13k).
-    fn shrink(&mut self) {
-        self.refs_norm.shrink_to_fit();
-        self.refs_page.shrink_to_fit();
-        self.block_refs.shrink_to_fit();
-        self.properties.shrink_to_fit();
-        self.tags.shrink_to_fit();
-        self.explicit.shrink_to_fit();
-        self.withheld_ranges.shrink_to_fit();
-    }
 }
 
 impl BlockProjection {
     /// Visible text; `raw` must be the raw body this projection was built from.
     fn visible_text<'a>(&'a self, raw: &'a str) -> &'a str {
-        self.visible.as_deref().unwrap_or(raw)
+        self.texts
+            .as_ref()
+            .and_then(|texts| texts.visible.as_deref())
+            .unwrap_or(raw)
     }
 
     /// Visible text folded for the graph's search policy. The accent-sensitive
@@ -170,16 +143,29 @@ impl BlockProjection {
     fn visible_folded<'a>(&'a self, raw: &'a str, remove_accents: bool) -> &'a str {
         let visible = self.visible_text(raw);
         if remove_accents {
-            self.visible_lower.as_deref().unwrap_or(visible)
+            self.texts
+                .as_ref()
+                .and_then(|texts| texts.visible_lower.as_deref())
+                .unwrap_or(visible)
         } else {
             self.visible_literal
                 .get_or_init(|| {
                     let folded = crate::search_query::literal_fold(visible);
-                    (folded != visible).then(|| folded.into_boxed_str())
+                    (folded != visible).then(|| Box::new(folded.into_boxed_str()))
                 })
-                .as_deref()
-                .unwrap_or(visible)
+                .as_ref()
+                .map_or(visible, |folded| &***folded)
         }
+    }
+
+    #[cfg(test)]
+    fn stored_visible(&self) -> Option<&str> {
+        self.texts.as_ref().and_then(|t| t.visible.as_deref())
+    }
+
+    #[cfg(test)]
+    fn stored_lower(&self) -> Option<&str> {
+        self.texts.as_ref().and_then(|t| t.visible_lower.as_deref())
     }
 
     fn extra(&self) -> Option<&ProjectionExtra> {
@@ -187,6 +173,7 @@ impl BlockProjection {
     }
 
     /// Whether this block references page `name` under page-name normalization.
+    #[cfg(any(test, feature = "test-faults"))]
     pub fn refs_contains(&self, name: &str) -> bool {
         self.refs_contains_norm(&crate::refs::normalize(name))
     }
@@ -194,6 +181,7 @@ impl BlockProjection {
     /// Like [`Self::refs_contains`] but takes an already-[`crate::refs::normalize`]d
     /// target — for hot loops testing ONE target against every block, so the
     /// normalize is hoisted out of the per-block loop instead of repeated.
+    #[cfg(any(test, feature = "test-faults"))]
     pub fn refs_contains_norm(&self, normalized: &str) -> bool {
         self.refs_norm().iter().any(|r| r == normalized)
     }
@@ -266,7 +254,7 @@ impl BlockProjection {
         let extra = self.extra();
         crate::reference_evidence::ReferenceSource {
             explicit: extra.map_or(&[], |e| &e.explicit),
-            plain_ranges: &self.plain_ranges,
+            plain_ranges: self.plain_ranges.view(),
             withheld_ranges: extra.map_or(&[], |e| &e.withheld_ranges),
         }
     }
@@ -306,9 +294,9 @@ pub const TEST_PROJECTION_PANIC_SENTINEL: &str = "__TINE_TEST_PROJECTION_PANIC__
 impl DocBlock {
     pub fn new(raw: impl Into<String>) -> Self {
         DocBlock {
-            raw: raw.into(),
+            raw: raw.into().into_boxed_str(),
             children: Vec::new(),
-            uuid: String::new(),
+            uuid: Default::default(),
             is_org: false,
             property_ref_config: None,
             proj: std::sync::OnceLock::new(),
@@ -322,8 +310,14 @@ impl DocBlock {
 
     /// Replace the block body and invalidate its derived projection.
     pub fn set_raw(&mut self, raw: impl Into<String>) {
-        self.raw = raw.into();
+        self.raw = raw.into().into_boxed_str();
         self.proj = std::sync::OnceLock::new();
+    }
+
+    /// Release only the memoized projection for an isolated heap probe.
+    #[cfg(feature = "test-faults")]
+    pub fn clear_projection_for_tests(&mut self) {
+        self.proj.take();
     }
 
     /// Whether this block is parsed with Org inline syntax.
@@ -348,98 +342,7 @@ impl DocBlock {
     /// Visible text, references, and facets derived from the current raw body.
     /// [`Self::set_raw`] clears this cache when the body changes.
     pub fn projection(&self) -> &BlockProjection {
-        self.proj.get_or_init(|| {
-            // Test-only fault: a block projection (the lsdoc parse every index
-            // reads) that panics, for the load's one-bad-file isolation tests.
-            #[cfg(feature = "test-faults")]
-            if self.raw.contains(TEST_PROJECTION_PANIC_SENTINEL) {
-                panic!("deterministic test sentinel for a block projection panic");
-            }
-            // ONE lsdoc parse of the block body yields every header facet (marker,
-            // heading level, properties, scheduled/deadline) AND the visible text —
-            // so `doc.rs`, the TS `blockView`, and lsdoc can no longer disagree
-            // about a block's grammar.
-            // ONE lsdoc parse yields AST, facets and refs; region ownership also
-            // recovers an author swallowed by a final quote (GH #895).
-            let proj = crate::render::parse_projection(&self.raw, self.is_org);
-            let (marker, priority, heading_level, mut properties) = header_facets(&proj.blocks);
-            let (scheduled, deadline) = planning_dates(&proj.blocks, &self.raw);
-            let tags = tags_from_blocks(&proj.blocks);
-            let regions = crate::block_regions::from_blocks(&self.raw, self.is_org, &proj.blocks);
-            crate::block_regions::extend_author_facet(&mut properties, &regions);
-            let visible = regions
-                .apply(&self.raw, self.is_org, crate::block_regions::Edit::Visible)
-                .expect("parsed regions");
-            let regions = shared_regions(regions);
-            let visible_lower = crate::search_query::canonical_fold(&visible);
-            let reference_source = crate::reference_evidence::project_with_config(
-                &self.raw,
-                self.is_org,
-                &proj.blocks,
-                &regions,
-                self.property_ref_config
-                    .as_deref()
-                    .unwrap_or_else(|| crate::query::atom::ParseConfig::default_ref()),
-            );
-            // OG 0.10.9 with-page-refs includes headline tags and linkable
-            // property atoms. Queries use the same evidence as backlinks.
-            let mut refs_page = proj.refs.page;
-            let tag_refs = reference_source
-                .explicit
-                .iter()
-                .filter(|r| r.rule == "explicit_tag" || r.rule == "implicit_linkable_property");
-            if tag_refs.clone().next().is_some() {
-                refs_page.extend(tag_refs.map(|r| r.name.clone()));
-                refs_page.sort();
-                refs_page.dedup();
-            }
-            // OG `with-page-refs` also puts the block's marker and priority in its
-            // refs, so `[[A]]` / `[[TODO]]` queries find them. They stay out of
-            // `refs_page`, the virtual-page list behind `[[` autocomplete: Tine
-            // does not offer a page per marker or priority letter.
-            let mut refs_norm: Vec<String> = refs_page
-                .iter()
-                .map(|r| crate::refs::normalize(r))
-                .collect();
-            for r in reference_source
-                .explicit
-                .iter()
-                .filter(|r| r.rule == "explicit_task_marker" || r.rule == "explicit_priority")
-            {
-                let key = crate::refs::normalize(&r.name);
-                if !refs_norm.contains(&key) {
-                    refs_norm.push(key);
-                }
-            }
-            let mut plain_ranges = reference_source.plain_ranges;
-            plain_ranges.shrink_to_fit();
-            let mut extra = ProjectionExtra {
-                refs_norm,
-                refs_page,
-                block_refs: proj.refs.block,
-                marker,
-                priority,
-                heading_level,
-                properties,
-                scheduled,
-                deadline,
-                tags,
-                explicit: reference_source.explicit,
-                withheld_ranges: reference_source.withheld_ranges,
-            };
-            extra.shrink();
-            let extra = (!extra.is_empty()).then(|| Box::new(extra));
-            let visible_lower = (visible_lower != visible).then(|| visible_lower.into_boxed_str());
-            let visible = (visible != self.raw).then(|| visible.into_boxed_str());
-            BlockProjection {
-                regions,
-                visible,
-                visible_lower,
-                visible_literal: std::sync::OnceLock::new(),
-                plain_ranges,
-                extra,
-            }
-        })
+        self.projection_with_slots(None)
     }
 
     /// `key:: value` block properties as lsdoc projects them (md trailer / org
@@ -507,13 +410,24 @@ impl DocBlock {
 }
 
 fn shared_regions(
-    regions: crate::block_regions::BlockRegions,
+    mut regions: crate::block_regions::BlockRegions,
 ) -> std::sync::Arc<crate::block_regions::BlockRegions> {
     static EMPTY: std::sync::OnceLock<std::sync::Arc<crate::block_regions::BlockRegions>> =
         std::sync::OnceLock::new();
     if regions == crate::block_regions::BlockRegions::default() {
         std::sync::Arc::clone(EMPTY.get_or_init(|| std::sync::Arc::new(Default::default())))
     } else {
+        // Published projections only borrow these buffers. Release parser
+        // growth capacity once, before sharing them for the page's lifetime.
+        regions.literals.shrink_to_fit();
+        regions.property_regions.shrink_to_fit();
+        regions.properties.shrink_to_fit();
+        regions.planning.shrink_to_fit();
+        regions.drawers.shrink_to_fit();
+        regions.literal_blocks.shrink_to_fit();
+        for drawer in &mut regions.drawers {
+            drawer.clocks.shrink_to_fit();
+        }
         std::sync::Arc::new(regions)
     }
 }
@@ -658,77 +572,6 @@ fn header_facets(
     (marker, priority, heading_level, properties)
 }
 
-struct PlanningSourceLine<'a> {
-    text: &'a str,
-    has_trailing_body: bool,
-}
-
-/// Map a parser span from the re-bulleted input (`"- " + raw.trim_start()`) to
-/// its original raw slice, but only when the span starts its source line (with
-/// optional horizontal whitespace before it). Text after the span is ordinary
-/// body content. Deliberate OG divergence: a parser-recognized mid-text
-/// `Discuss SCHEDULED: <…>` remains content in Tine rather than header chrome.
-fn standalone_source_line<'a>(
-    raw: &'a str,
-    span: &lsdoc::ast::Span,
-) -> Option<PlanningSourceLine<'a>> {
-    let lead = raw.len() - raw.trim_start().len();
-    let start = span.0.checked_sub(2)?.checked_add(lead)?;
-    let end = span.1.checked_sub(2)?.checked_add(lead)?;
-    let source = raw.get(start..end)?;
-    let line_start = raw[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = raw[end..].find('\n').map_or(raw.len(), |i| end + i);
-    if !raw[line_start..start].trim().is_empty() {
-        return None;
-    }
-    Some(PlanningSourceLine {
-        text: source,
-        has_trailing_body: !raw[end..line_end].trim().is_empty(),
-    })
-}
-
-/// SCHEDULED / DEADLINE display text (`<…>` content) for parser-recognized
-/// Timestamp nodes that start a source line. lsdoc can put same-line or next-line
-/// trailing body text in the SAME Paragraph as the planning timestamp (#75), so
-/// the older whole-AST-block `is_standalone_planning` check rejected genuine
-/// planning lines.
-fn planning_dates(blocks: &[lsdoc::ast::Block], raw: &str) -> (Option<String>, Option<String>) {
-    use lsdoc::ast::{Block, Inline};
-    let mut scheduled = None;
-    let mut deadline = None;
-    for b in blocks {
-        let inlines = match b {
-            Block::Bullet { inline, .. }
-            | Block::Heading { inline, .. }
-            | Block::Paragraph { inline, .. } => inline,
-            _ => continue,
-        };
-        for i in inlines {
-            let Inline::Timestamp {
-                ts,
-                span: Some(span),
-                ..
-            } = i
-            else {
-                continue;
-            };
-            let slot = match ts.as_str() {
-                "Scheduled" => &mut scheduled,
-                "Deadline" => &mut deadline,
-                _ => continue,
-            };
-            if slot.is_some() {
-                continue;
-            }
-            let Some(line) = standalone_source_line(raw, span) else {
-                continue;
-            };
-            *slot = angle_after(line.text, ts);
-        }
-    }
-    (scheduled, deadline)
-}
-
 fn inline_is_break(i: &lsdoc::ast::Inline) -> bool {
     matches!(
         i,
@@ -736,9 +579,12 @@ fn inline_is_break(i: &lsdoc::ast::Inline) -> bool {
     )
 }
 
+fn inline_is_blank_text(i: &lsdoc::ast::Inline) -> bool {
+    matches!(i, lsdoc::ast::Inline::Plain { text, .. } if tine_outline::editor_text::js_blank(text))
+}
+
 fn inline_is_empty(i: &lsdoc::ast::Inline) -> bool {
-    use lsdoc::ast::Inline;
-    inline_is_break(i) || matches!(i, Inline::Plain { text, .. } if text.trim().is_empty())
+    inline_is_break(i) || inline_is_blank_text(i)
 }
 
 /// Remove parser-confirmed line-leading planning timestamps from the body AST
@@ -749,8 +595,16 @@ pub fn strip_planning_lines(
     mut blocks: Vec<lsdoc::ast::Block>,
     raw: &str,
 ) -> Vec<lsdoc::ast::Block> {
-    use lsdoc::ast::{Block, Inline};
+    use lsdoc::ast::{Block, Inline, Span};
     if !raw.contains("SCHEDULED:") && !raw.contains("DEADLINE:") {
+        return blocks;
+    }
+    let planning = crate::block_regions::top_level_render_planning(raw, &blocks);
+    let by_start: std::collections::HashMap<_, _> = planning
+        .iter()
+        .map(|token| (token.span_start, token))
+        .collect();
+    if by_start.is_empty() {
         return blocks;
     }
     blocks.retain_mut(|b| {
@@ -760,18 +614,20 @@ pub fn strip_planning_lines(
             | Block::Heading { inline, .. } => inline,
             _ => return true,
         };
-        let planning: Vec<(usize, bool)> = inlines
+        let planning: Vec<_> = inlines
             .iter()
             .enumerate()
-            .filter_map(|(index, i)| match i {
-                Inline::Timestamp {
-                    ts,
-                    span: Some(span),
+            .filter_map(|(index, inline)| {
+                let Inline::Timestamp {
+                    span: Some(Span(start, _)),
                     ..
-                } if ts == "Scheduled" || ts == "Deadline" => {
-                    standalone_source_line(raw, span).map(|line| (index, line.has_trailing_body))
-                }
-                _ => None,
+                } = inline
+                else {
+                    return None;
+                };
+                by_start
+                    .get(start)
+                    .map(|token| (index, token.line_start, token.has_trailing_body))
             })
             .collect();
         if planning.is_empty() {
@@ -779,8 +635,20 @@ pub fn strip_planning_lines(
         }
 
         let mut remove = vec![false; inlines.len()];
-        for (index, has_trailing_body) in planning {
+        let mut previous: Option<(usize, usize)> = None; // (index, line_start)
+        for (index, line_start, has_trailing_body) in planning {
             remove[index] = true;
+            // The blanks between two timestamps of one line go with them.
+            if let Some((before, before_line)) = previous {
+                if before_line == line_start {
+                    for k in before + 1..index {
+                        if inline_is_blank_text(&inlines[k]) {
+                            remove[k] = true;
+                        }
+                    }
+                }
+            }
+            previous = Some((index, line_start));
             if has_trailing_body {
                 continue;
             }
@@ -801,19 +669,6 @@ pub fn strip_planning_lines(
     blocks
 }
 
-/// The `<…>` content following a `SCHEDULED:` / `DEADLINE:` keyword in `slice`.
-fn angle_after(slice: &str, ts: &str) -> Option<String> {
-    let kw = if ts == "Scheduled" {
-        "SCHEDULED:"
-    } else {
-        "DEADLINE:"
-    };
-    let after = &slice[slice.find(kw)? + kw.len()..];
-    let lt = after.find('<')?;
-    let gt = after[lt + 1..].find('>')?;
-    Some(after[lt + 1..lt + 1 + gt].to_string())
-}
-
 pub fn property_key_norm(key: &str) -> String {
     key.trim().to_ascii_lowercase().replace([' ', '_'], "-")
 }
@@ -829,6 +684,48 @@ pub fn normalize_line_endings(content: &str) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Owned(content.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
         std::borrow::Cow::Borrowed(content)
+    }
+}
+
+/// The terminator a new line gets in `existing` text: CRLF when it has any,
+/// else `\r` when it has a lone one, else LF. Reused lines keep their own.
+/// One answer for the Markdown writers (store saves, page merge). O(n).
+pub fn line_convention(existing: &str) -> &'static str {
+    if existing.contains("\r\n") {
+        "\r\n"
+    } else if existing.contains('\r') {
+        "\r"
+    } else {
+        "\n"
+    }
+}
+
+/// The physical lines of page text, each with its terminator (CRLF, LF or a
+/// lone CR, as [`normalize_line_endings`] reads them; the last may have none).
+/// The one answer to "which bytes end a line" for the physical writers (page
+/// merge, outline offsets). Concatenated, they are `text`. O(n), no copy.
+pub fn physical_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let end = rest.find(['\r', '\n']).map_or(rest.len(), |at| {
+            at + if rest[at..].starts_with("\r\n") { 2 } else { 1 }
+        });
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        (!line.is_empty()).then_some(line)
+    })
+}
+
+/// The terminator `line` ends with: `"\r\n"`, `"\n"`, `"\r"` or `""`. O(1).
+pub fn line_terminator(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else if line.ends_with('\n') {
+        "\n"
+    } else if line.ends_with('\r') {
+        "\r"
+    } else {
+        ""
     }
 }
 
@@ -852,7 +749,7 @@ pub fn normalize_line_endings(content: &str) -> std::borrow::Cow<'_, str> {
 /// text is the pre-block, so a save writes it back unchanged. Pure,
 /// infallible; one lsdoc parse, O(page bytes).
 pub fn parse(content: &str) -> Document {
-    parse_document_with(content, |_, _, _| ()).0
+    parse_outlined(content, false, false).document
 }
 
 /// Parse a Markdown page and infer its serialization layout from the SAME
@@ -861,34 +758,84 @@ pub fn parse(content: &str) -> Document {
 /// Pure, infallible; one lsdoc outline parse, O(page bytes). Line terminators
 /// are normalized for parsing; the store restores them when writing.
 pub fn parse_with_opts(content: &str) -> (Document, SerializeOpts) {
-    parse_document_with(content, SerializeOpts::from_outline)
+    let content = &normalize_line_endings(content);
+    let headers = outline::headers_or_none(content, OutlineFormat::Markdown);
+    let (document, lines, _) = document_of(content, &headers, false, None);
+    (
+        document,
+        SerializeOpts::from_outline(content, &lines, &headers),
+    )
 }
 
-fn parse_document_with<T>(
-    content: &str,
-    layout: impl FnOnce(&str, &[&str], &[outline::Header]) -> T,
-) -> (Document, T) {
+pub use crate::outline::SourceMap;
+
+/// One read of native page text: [`parse`] (or, `is_org`,
+/// [`crate::org::parse_org`]), the outline headers it found and, when
+/// `mapped`, the reader's [`SourceMap`] of the same pass. The rename writer
+/// reads the same outline and blocks, and a physical writer places the mapped
+/// ranges, so one outline parse serves all three. O(page bytes).
+pub(crate) struct Outlined<'a> {
+    pub lf: std::borrow::Cow<'a, str>,
+    pub document: Document,
+    pub headers: Vec<outline::Header>,
+    pub map: Option<SourceMap>,
+}
+
+pub(crate) fn parse_outlined(text: &str, is_org: bool, mapped: bool) -> Outlined<'_> {
     // A stray `\r` in the model would pollute property / `id::` values.
-    let normalized = normalize_line_endings(content);
-    let content: &str = &normalized;
-    let body = content.strip_suffix('\n').unwrap_or(content);
+    let lf = normalize_line_endings(text);
+    let format = if is_org {
+        OutlineFormat::Org
+    } else {
+        OutlineFormat::Markdown
+    };
+    let headers = outline::headers_or_none(&lf, format);
+    let mut removed = Vec::new();
+    let (document, lines, pre) = document_of(&lf, &headers, is_org, mapped.then_some(&mut removed));
+    let map = mapped.then(|| SourceMap::new(text, &lines, removed, &headers, pre));
+    Outlined {
+        lf,
+        document,
+        headers,
+        map,
+    }
+}
+
+/// The reader's split of LF `content` with its outline `headers`: the
+/// document, its lines and the pre-block's line count. Markdown reads the
+/// text without its final line break and drops the pre-block's trailing blank
+/// lines; Org reads it without any final line breaks. `removed` collects the
+/// bytes removed in front of each line (see [`SourceMap`]).
+pub(crate) fn document_of<'a>(
+    content: &'a str,
+    headers: &[outline::Header],
+    is_org: bool,
+    removed: Option<&mut Vec<usize>>,
+) -> (Document, Vec<&'a str>, usize) {
+    let body = if is_org {
+        content.trim_end_matches('\n')
+    } else {
+        content.strip_suffix('\n').unwrap_or(content)
+    };
     let lines: Vec<&str> = if body.is_empty() {
         Vec::new()
     } else {
         body.split('\n').collect()
     };
-    let headers = outline::headers_or_none(content, OutlineFormat::Markdown);
-    let first = headers.first().map_or(lines.len(), |header| header.line);
-    let mut pre_end = first;
-    while pre_end > 0 && lines[pre_end - 1].trim().is_empty() {
-        pre_end -= 1;
+    let mut pre = headers.first().map_or(lines.len(), |header| header.line);
+    while !is_org && pre > 0 && lines[pre - 1].trim().is_empty() {
+        pre -= 1;
     }
-    let opts = layout(content, &lines, &headers);
+    let removed = removed.map(|r| {
+        r.resize(lines.len(), 0);
+        r.as_mut_slice()
+    });
     let document = Document {
-        pre_block: (pre_end > 0).then(|| lines[..pre_end].join("\n")),
-        roots: outline::blocks(&lines, &headers, false),
+        pre_block: (pre > 0).then(|| lines[..pre].join("\n")),
+        roots: outline::blocks(&lines, headers, is_org, removed),
+        org: is_org,
     };
-    (document, opts)
+    (document, lines, pre)
 }
 
 /// Whether lsdoc reads `line` alone as an unbulleted Markdown ATX heading
@@ -1057,6 +1004,10 @@ fn emit_block(block: &DocBlock, level: usize, unit: &str, out: &mut Vec<String>)
 mod property_fence_tests;
 
 #[cfg(test)]
+#[path = "doc/line_layout_tests.rs"]
+mod line_layout_tests;
+
+#[cfg(test)]
 #[path = "doc/unclosed_fence_tests.rs"]
 mod unclosed_fence_outline_tests;
 
@@ -1093,7 +1044,7 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_QUOTE\n- Today\n- Tomorrow\n#+END_QUOTE"
         );
     }
@@ -1105,7 +1056,7 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_EXAMPLE\n    - a\n       - b\n          - c\n          - d\n#+END_EXAMPLE"
         );
     }
@@ -1117,7 +1068,7 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_QUOTE\n- x\n#+END_QUOTE_EXTRA trailing"
         );
     }
@@ -1129,7 +1080,7 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "  #+begin_note options\n  - x\n#+eNd_NoTeSuffix trailing"
         );
     }
@@ -1141,7 +1092,7 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_QUOTE\n#+END\n- x\n#+END_\n- y\ntext #+END_QUOTE\n- z\n#+END_QUOTE"
         );
 
@@ -1149,8 +1100,8 @@ mod org_container_outline_tests {
         let doc = parse_round_trip(empty_name);
         assert_eq!(doc.roots.len(), 1);
         assert_eq!(doc.roots[0].children.len(), 1);
-        assert_eq!(doc.roots[0].raw, "#+BEGIN_ \nx\n#+END_");
-        assert_eq!(doc.roots[0].children[0].raw, "child");
+        assert_eq!(doc.roots[0].raw(), "#+BEGIN_ \nx\n#+END_");
+        assert_eq!(doc.roots[0].children[0].raw(), "child");
     }
 
     #[test]
@@ -1158,10 +1109,10 @@ mod org_container_outline_tests {
         let input = "- #+BEGIN_QUOTE\n  - a\n- sibling";
         let doc = parse_round_trip(input);
         assert_eq!(doc.roots.len(), 2);
-        assert_eq!(doc.roots[0].raw, "#+BEGIN_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "#+BEGIN_QUOTE");
         assert_eq!(doc.roots[0].children.len(), 1);
-        assert_eq!(doc.roots[0].children[0].raw, "a");
-        assert_eq!(doc.roots[1].raw, "sibling");
+        assert_eq!(doc.roots[0].children[0].raw(), "a");
+        assert_eq!(doc.roots[1].raw(), "sibling");
     }
 
     #[test]
@@ -1172,7 +1123,7 @@ mod org_container_outline_tests {
         let doc = parse_structural_round_trip(input);
         assert_eq!(doc.roots.len(), 1);
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "parent\n#+BEGIN_QUOTE\n- sibling\n#+END_QUOTE"
         );
         assert!(doc.roots[0].children.is_empty());
@@ -1184,13 +1135,13 @@ mod org_container_outline_tests {
         let doc = parse_structural_round_trip(tabbed);
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[0].raw, "#+BEGIN_QUOTE\n- child\n #+END_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "#+BEGIN_QUOTE\n- child\n #+END_QUOTE");
 
         let spaced = "- #+BEGIN_QUOTE\n  - child\n    #+END_QUOTE";
         let doc = parse_structural_round_trip(spaced);
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[0].raw, "#+BEGIN_QUOTE\n- child\n  #+END_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "#+BEGIN_QUOTE\n- child\n  #+END_QUOTE");
     }
 
     #[test]
@@ -1199,7 +1150,7 @@ mod org_container_outline_tests {
         let doc = parse_structural_round_trip(input);
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[0].raw, "\t#+BEGIN_QUOTE\n- x\n #+END_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "\t#+BEGIN_QUOTE\n- x\n #+END_QUOTE");
     }
 
     #[test]
@@ -1208,7 +1159,7 @@ mod org_container_outline_tests {
         let doc = parse_structural_round_trip(input);
         assert_eq!(doc.roots.len(), 1);
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[0].raw, "p\n\t#+BEGIN_QUOTE\n- x\n #+END_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "p\n\t#+BEGIN_QUOTE\n- x\n #+END_QUOTE");
     }
 
     #[test]
@@ -1216,9 +1167,9 @@ mod org_container_outline_tests {
         let input = "-    #+BEGIN_QUOTE\n  - x\n    \x1a#+END_QUOTE";
         let doc = parse_round_trip(input);
         assert_eq!(doc.roots.len(), 1);
-        assert_eq!(doc.roots[0].raw, "   #+BEGIN_QUOTE");
+        assert_eq!(doc.roots[0].raw(), "   #+BEGIN_QUOTE");
         assert_eq!(doc.roots[0].children.len(), 1);
-        assert_eq!(doc.roots[0].children[0].raw, "x\n\x1a#+END_QUOTE");
+        assert_eq!(doc.roots[0].children[0].raw(), "x\n\x1a#+END_QUOTE");
     }
 
     #[test]
@@ -1228,10 +1179,10 @@ mod org_container_outline_tests {
         assert_eq!(doc.roots.len(), 2);
         assert!(doc.roots[0].children.is_empty());
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_QUOTE\n#+BEGIN_QUOTE\n#+END_QUOTE"
         );
-        assert_eq!(doc.roots[1].raw, "outside\n#+END_QUOTE");
+        assert_eq!(doc.roots[1].raw(), "outside\n#+END_QUOTE");
     }
 
     #[test]
@@ -1239,9 +1190,9 @@ mod org_container_outline_tests {
         let input = "- #+BEGIN_QUOTE\n  ```\n  #+END_QUOTE\n  ```\n- sibling";
         let doc = parse_round_trip(input);
         assert_eq!(doc.roots.len(), 2);
-        assert_eq!(doc.roots[0].raw, "#+BEGIN_QUOTE\n```\n#+END_QUOTE\n```");
+        assert_eq!(doc.roots[0].raw(), "#+BEGIN_QUOTE\n```\n#+END_QUOTE\n```");
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[1].raw, "sibling");
+        assert_eq!(doc.roots[1].raw(), "sibling");
     }
 
     #[test]
@@ -1250,11 +1201,11 @@ mod org_container_outline_tests {
         let doc = parse_round_trip(input);
         assert_eq!(doc.roots.len(), 2);
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "```\n#+BEGIN_QUERY\n- literal\n#+END_QUERY\n```"
         );
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[1].raw, "sibling");
+        assert_eq!(doc.roots[1].raw(), "sibling");
     }
 
     #[test]
@@ -1264,11 +1215,11 @@ mod org_container_outline_tests {
         let doc = parse_round_trip(input);
         assert_eq!(doc.roots.len(), 2);
         assert_eq!(
-            doc.roots[0].raw,
+            doc.roots[0].raw(),
             "#+BEGIN_SRC\n- x\n#+BEGIN_QUERY\n- y\n#+END_QUERY\n#+END_SRC"
         );
         assert!(doc.roots[0].children.is_empty());
-        assert_eq!(doc.roots[1].raw, "sibling");
+        assert_eq!(doc.roots[1].raw(), "sibling");
     }
 
     #[test]
@@ -1287,258 +1238,7 @@ mod org_container_outline_tests {
 }
 
 #[cfg(test)]
-mod projection_tests {
-    use super::*;
-
-    #[test]
-    fn runtime_uuid_is_not_serialized() {
-        let mut block = DocBlock::new("body");
-        block.uuid = "runtime-only".into();
-        let value = serde_json::to_value(&block).unwrap();
-        assert!(value.get("uuid").is_none());
-    }
-
-    #[test]
-    fn editing_raw_invalidates_projection() {
-        let mut block = DocBlock::new("before [[Old]]");
-        assert!(block.projection().refs_contains("Old"));
-        block.set_raw("after [[New]]");
-        assert_eq!(block.visible_text(), "after [[New]]");
-        assert!(block.projection().refs_contains("New"));
-        assert!(!block.projection().refs_contains("Old"));
-    }
-
-    #[test]
-    fn projection_matches_direct_computation() {
-        let b = DocBlock::new("TODO ship [[Foo Bar]] and #tag\nid:: abc\nprop:: secret");
-        let p = b.projection();
-        // visible_lower == canonical_fold(visible_text(raw)): property lines dropped
-        assert_eq!(b.visible_folded(true), "todo ship [[foo bar]] and #tag");
-        assert!(
-            !b.visible_folded(true).contains("secret"),
-            "property values excluded"
-        );
-        // refs_contains ≡ references_page (case-insensitive, normalized)
-        assert!(p.refs_contains("foo bar"));
-        assert!(p.refs_contains("TAG"));
-        assert!(!p.refs_contains("nope"));
-        // memoized (stable across calls); a clone recomputes to an equal projection
-        assert_eq!(
-            b.projection().visible_folded(&b.raw, true),
-            b.visible_folded(true)
-        );
-        assert_eq!(b.clone().projection().refs_norm(), p.refs_norm());
-    }
-
-    #[test]
-    fn facets_read_off_one_lsdoc_parse() {
-        // marker / heading / properties all come off lsdoc's single parse now.
-        let b = DocBlock::new("TODO finish it\nfoo:: bar\nid:: 123");
-        assert_eq!(b.marker(), Some("TODO"));
-        assert_eq!(b.property("foo").as_deref(), Some("bar"));
-        assert_eq!(b.property("id").as_deref(), Some("123"));
-        assert_eq!(b.heading_level(), None);
-        // STARTED is an mldoc/lsdoc marker (in the recognized set).
-        assert_eq!(DocBlock::new("STARTED x").marker(), Some("STARTED"));
-        // ATX-heading bullet → level off lsdoc `Bullet.size`.
-        assert_eq!(DocBlock::new("## A heading").heading_level(), Some(2));
-        assert_eq!(DocBlock::new("plain text").heading_level(), None);
-    }
-
-    #[test]
-    fn priority_is_header_position_only() {
-        // audit C3: lsdoc only treats a header-position `[#A]` as priority; the old
-        // `[#A]`-anywhere scanner disagreed with the chip on load.
-        assert_eq!(DocBlock::new("TODO [#A] task").priority(), Some("A"));
-        assert_eq!(DocBlock::new("Discuss [#A] tags").priority(), None); // mid-text
-        assert_eq!(DocBlock::new("TODO task [#A] later").priority(), None); // not after marker
-    }
-
-    /// GH #623: the fallback storage is invisible to readers. A plain block stores
-    /// neither visible text; a block with a property trailer stores `visible`; a block
-    /// whose fold differs (case/accents) stores `visible_lower`; each reads back the
-    /// text the eager form returned.
-    #[test]
-    fn visible_text_fallbacks_store_only_what_differs() {
-        let plain = DocBlock::new("plain lowercase text");
-        assert_eq!(plain.visible_text(), "plain lowercase text");
-        assert_eq!(plain.visible_folded(true), "plain lowercase text");
-        assert_eq!(plain.visible_folded(false), "plain lowercase text");
-        let p = plain.projection();
-        assert!(p.visible.is_none() && p.visible_lower.is_none());
-
-        let cased = DocBlock::new("Caf\u{e9} Ship");
-        assert_eq!(cased.visible_text(), "Caf\u{e9} Ship");
-        assert_eq!(cased.visible_folded(true), "cafe ship");
-        assert_eq!(cased.visible_folded(false), "caf\u{e9} ship");
-        let p = cased.projection();
-        assert!(p.visible.is_none() && p.visible_lower.is_some());
-
-        let props = DocBlock::new("Body Text\nid:: abc\nkey:: v");
-        assert_eq!(props.visible_text(), "Body Text");
-        assert_eq!(props.visible_folded(true), "body text");
-        assert!(props.projection().visible.is_some());
-
-        let mut edited = DocBlock::new("Caf\u{e9}");
-        assert_eq!(edited.visible_folded(true), "cafe");
-        edited.set_raw("plain");
-        assert_eq!(edited.visible_text(), "plain");
-        assert_eq!(edited.visible_folded(true), "plain");
-        assert!(edited.projection().visible_lower.is_none());
-    }
-
-    /// GH #623: an ordinary block (no refs, properties, planning, tags, marker) carries
-    /// no `extra` allocation, and the inline projection slot stays small. The bound
-    /// is the point: the slot is paid by every block of every open graph.
-    #[test]
-    fn ordinary_block_projection_stays_small() {
-        assert!(
-            std::mem::size_of::<BlockProjection>() <= 112,
-            "BlockProjection grew to {} B; every block pays this inline (GH #623). \
-             Put rarely-set facets in ProjectionExtra.",
-            std::mem::size_of::<BlockProjection>()
-        );
-        let plain = DocBlock::new("nothing special here");
-        assert!(plain.projection().extra.is_none());
-        let rich = DocBlock::new("TODO [[Page]] #tag\nkey:: v");
-        assert!(rich.projection().extra.is_some());
-        // page, tag, and (OG `with-page-refs`) the task marker's page "todo".
-        assert_eq!(rich.projection().refs_norm().len(), 3);
-        assert_eq!(rich.projection().refs_page().len(), 2);
-        assert_eq!(rich.marker(), Some("TODO"));
-    }
-
-    #[test]
-    fn accent_sensitive_projection_cache_rebuilds_after_edit() {
-        let mut block = DocBlock::new("café");
-        assert_eq!(block.visible_folded(true), "cafe");
-        assert_eq!(block.visible_folded(false), "café");
-        block.set_raw("cafe");
-        assert_eq!(block.visible_folded(false), "cafe");
-    }
-
-    #[test]
-    fn visible_text_drops_properties_utf8_safe() {
-        // Multi-byte body before a trailing property block: the span→raw byte
-        // mapping (`span - 2 + lead`) must land on char boundaries, not split UTF-8.
-        let b = DocBlock::new("Über café résumé\nid:: 123\nkey:: v");
-        assert_eq!(b.visible_text(), "Über café résumé");
-        assert_eq!(b.visible_folded(true), "uber cafe resume");
-        // leading whitespace in raw (lead > 0) still maps correctly.
-        let b2 = DocBlock::new("  héllo\nid:: 9");
-        assert_eq!(b2.visible_text().trim(), "héllo");
-    }
-
-    #[test]
-    fn planning_dates_off_lsdoc_timestamp_code_robust() {
-        // Real planning lines → faithful `<…>` date text off lsdoc's Timestamp.
-        let b =
-            DocBlock::new("TODO ship it\nSCHEDULED: <2026-06-28 Sun>\nDEADLINE: <2026-07-01 Wed>");
-        assert_eq!(b.scheduled(), Some("2026-06-28 Sun"));
-        assert_eq!(b.deadline(), Some("2026-07-01 Wed"));
-        // The robustness fix: a `DEADLINE:` inside inline code is `Code`, not a
-        // Timestamp — so it is NEVER badged (the old regex wrongly badged it).
-        let code = DocBlock::new("look at `DEADLINE: <2026-06-28 Sun>` here");
-        assert_eq!(
-            code.deadline(),
-            None,
-            "code-embedded planning is not badged"
-        );
-        assert_eq!(DocBlock::new("plain block").scheduled(), None);
-    }
-
-    #[test]
-    fn schedule_stays_a_facet_when_body_text_follows() {
-        let b = DocBlock::new("Task\nSCHEDULED: <2026-07-13 Mon>\nnotes after the schedule");
-        assert_eq!(b.scheduled(), Some("2026-07-13 Mon"));
-        let utf8 = DocBlock::new("Überblick\nSCHEDULED: <2026-07-14 Tue>\n続き");
-        assert_eq!(utf8.scheduled(), Some("2026-07-14 Tue"));
-        let mid =
-            DocBlock::new("Discuss SCHEDULED: <2026-07-13 Mon> inline\nnotes after the timestamp");
-        assert_eq!(mid.scheduled(), None);
-    }
-
-    #[test]
-    fn line_leading_planning_timestamp_keeps_trailing_body_text() {
-        for (tag, date) in [
-            ("DEADLINE", "2026-07-30 Thu"),
-            ("SCHEDULED", "2026-07-29 Wed"),
-        ] {
-            let raw = format!("TODO x\n{tag}: <{date}>tail");
-            let b = DocBlock::new(raw.clone());
-            if tag == "DEADLINE" {
-                assert_eq!(b.deadline(), Some(date));
-            } else {
-                assert_eq!(b.scheduled(), Some(date));
-            }
-            let body = format!(
-                "{:?}",
-                strip_planning_lines(crate::render::parse_block(&raw, false), &raw)
-            );
-            assert!(body.contains("x"), "title remains body content: {body}");
-            assert!(body.contains("tail"), "suffix remains body content: {body}");
-            assert!(
-                !body.contains(date),
-                "timestamp is removed from body: {body}"
-            );
-            assert_eq!(b.raw, raw, "facet projection never rewrites raw");
-        }
-
-        let indented = DocBlock::new("TODO x\n  DEADLINE: <2026-07-30 Thu>tail");
-        assert_eq!(indented.deadline(), Some("2026-07-30 Thu"));
-
-        // Deliberate OG divergence: only a line-leading timestamp is planning
-        // chrome; a mid-text timestamp remains ordinary body content in Tine.
-        let mid = DocBlock::new("Discuss DEADLINE: <2026-07-30 Thu> inline");
-        assert_eq!(mid.deadline(), None);
-
-        let inline_code = DocBlock::new("`DEADLINE: <2026-07-30 Thu>`");
-        assert_eq!(inline_code.deadline(), None);
-        let fenced = DocBlock::new("```\nDEADLINE: <2026-07-30 Thu>\n```");
-        assert_eq!(fenced.deadline(), None);
-    }
-
-    #[test]
-    fn org_properties_from_drawer_not_key_colons() {
-        // lsdoc correction: in ORG, `key:: val` is plain text (NOT a property);
-        // org properties live in a `:PROPERTIES:` drawer. Tine's old line-scan
-        // wrongly read org `key::` as a property — routing through lsdoc fixes it.
-        let mut drawer = DocBlock::new("task\n:PROPERTIES:\n:id: 6679-abc\n:END:");
-        drawer.is_org = true;
-        assert_eq!(drawer.property("id").as_deref(), Some("6679-abc"));
-        let mut plain = DocBlock::new("note\nfoo:: bar");
-        plain.is_org = true;
-        assert_eq!(plain.property("foo"), None, "org key:: is not a property");
-        assert!(
-            plain.visible_text().contains("foo:: bar"),
-            "org key:: stays visible"
-        );
-    }
-}
-
-/// A `OnceLock` in the launch-checkpoint form: its value when built, else
-/// `None`; a `None` loads back unbuilt.
-mod once_cell_as_option {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::sync::OnceLock;
-
-    pub(super) fn serialize<T: Serialize, S: Serializer>(
-        cell: &OnceLock<T>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        cell.get().serialize(s)
-    }
-
-    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<OnceLock<T>, D::Error> {
-        let cell = OnceLock::new();
-        if let Some(value) = Option::<T>::deserialize(d)? {
-            let _ = cell.set(value);
-        }
-        Ok(cell)
-    }
-}
+mod projection_tests;
 
 fn deserialize_shared_regions<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -1588,19 +1288,12 @@ impl CheckpointBlock {
             let _ = proj.set(projection);
         }
         DocBlock {
-            raw,
+            raw: raw.into_boxed_str(),
             children: children.into_iter().map(Self::into_block).collect(),
-            uuid: String::new(),
+            uuid: Default::default(),
             is_org,
             property_ref_config: None,
             proj,
         }
-    }
-}
-
-impl DocBlock {
-    /// Whether this block's projection memo is populated.
-    pub fn projection_is_built(&self) -> bool {
-        self.proj.get().is_some()
     }
 }

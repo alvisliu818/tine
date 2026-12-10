@@ -2,10 +2,9 @@
 //! is its opens. QF3 measured eight successful read opens per rewritten
 //! referrer and a planner that built the whole-graph name inventory. og's
 //! contract: the planner's name work does not grow with the page count, each
-//! referrer's references are rewritten once (not again under the writer
-//! lock), and each rewritten referrer is opened a constant four times: the
-//! planner's read, the preflight base-revision stage, the final pre-rename
-//! guard, and the publication read (I-13, I-25).
+//! referrer's references are rewritten once outside the writer. R5/D4R keeps
+//! five opens: selection, PagePlan preflight, host admission load, final
+//! pre-rename guard and publication. Staged-byte preflight is deferred.
 use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -54,6 +53,14 @@ fn rename(pages_count: usize, referrers: usize) -> Counts {
 /// As [`rename`]; `Drained` includes a further watcher drain after the host
 /// stops; `Stopped` isolates publication from independent watcher echoes.
 fn rename_then(pages_count: usize, referrers: usize, watcher: Watcher) -> Counts {
+    rename_measured(pages_count, referrers, watcher).0
+}
+
+fn rename_measured(
+    pages_count: usize,
+    referrers: usize,
+    watcher: Watcher,
+) -> (Counts, Vec<cost_counters::WatcherReadCycle>) {
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let temp = tempfile::Builder::new()
         .prefix("rename-io-")
@@ -71,7 +78,7 @@ fn rename_then(pages_count: usize, referrers: usize, watcher: Watcher) -> Counts
     for index in 0..referrers {
         files.push((
             format!("pages/Ref{index:05}.md"),
-            format!("- links [[Target]] {index}\n"),
+            format!("- links [[Target]] [[Target/ghost]] {index}\n"),
         ));
     }
     files.push(("pages/Target.md".into(), "- the target\n".into()));
@@ -92,10 +99,14 @@ fn rename_then(pages_count: usize, referrers: usize, watcher: Watcher) -> Counts
         store.stop_watcher_for_tests();
     }
     cost_counters::reset();
-    hosted(&store, watcher, |host| {
-        pages::rename_page_expected(&store, host, "Target", "Renamed", None)
+    cost_counters::start_watcher_read_trace();
+    let report = hosted(&store, watcher, |host| {
+        pages::rename_or_merge_page(&store, host, "Target", "Renamed", None, None, &[])
     })
     .unwrap();
+    assert!(report.renamed.iter().any(|page| page.from == "Target/ghost"
+        && page.to == "Renamed/ghost"
+        && page.path.is_none()));
     if watcher == Watcher::Drained {
         // After the host stopped: the watcher's re-reads of what the rename
         // wrote (contract §5.4, REVIEW-3b-P2b-2 N3).
@@ -105,18 +116,19 @@ fn rename_then(pages_count: usize, referrers: usize, watcher: Watcher) -> Counts
         );
     }
     let counts = cost_counters::snapshot();
+    let cycles = cost_counters::take_watcher_read_trace();
     assert!(root.join("pages/Renamed.md").exists());
     assert_eq!(
         fs::read_to_string(root.join("pages/Ref00001.md")).unwrap(),
-        "- links [[Renamed]] 1\n"
+        "- links [[Renamed]] [[Renamed/ghost]] 1\n"
     );
     store.close();
-    counts
+    (counts, cycles)
 }
 
 #[test]
 fn rename_planner_name_work_is_flat_in_graph_size() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let small = rename(60, 2);
     let large = rename(600, 2);
     assert_eq!(
@@ -130,7 +142,7 @@ fn rename_planner_name_work_is_flat_in_graph_size() {
 
 #[test]
 fn rename_rewrites_each_referrer_once_outside_the_writer() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let few = rename(60, 2);
     let many = rename(60, 30);
     assert_eq!(
@@ -143,13 +155,13 @@ fn rename_rewrites_each_referrer_once_outside_the_writer() {
 
 #[test]
 fn rename_reads_each_referrer_once_per_guard() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let few = rename(60, 2);
     let many = rename(60, 30);
     assert!(
-        many.full_reads - few.full_reads <= 3 * 28,
-        "GH #623/I-25: each extra referrer costs three whole-file reads under the writer: \
-         the preflight base-revision stage, the final pre-rename guard and the publication \
+        many.full_reads - few.full_reads <= 4 * 28,
+        "GH #623/I-25/R5: each extra referrer costs four whole-file reads under the writer: \
+         PagePlan staging, host admission load, final pre-rename guard and publication \
          read; a separate stage-2 verify of a changing rewrite repeated the pre-rename \
          guard's comparison (exemplar transaction/read_checks.rs): {few:?} vs {many:?}"
     );
@@ -174,7 +186,7 @@ fn rename_reads_each_referrer_once_per_guard() {
 /// successful read to bill as `observation_reads` (contract §5.4).
 #[test]
 fn rename_publication_reopens_no_referrer() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let few = rename_then(60, 2, Watcher::Stopped);
     let many = rename_then(60, 30, Watcher::Stopped);
     eprintln!("rename publication: few={few:?}; many={many:?}");
@@ -200,9 +212,9 @@ fn rename_publication_reopens_no_referrer() {
 /// Keep the live watcher's cost independent of the publication comparison.
 #[test]
 fn rename_watcher_echo_cost_is_linear_in_written_files() {
-    let _integration_guard = crate::integration_lock();
-    let few = rename_then(60, 2, Watcher::Drained);
-    let many = rename_then(60, 30, Watcher::Drained);
+    let _integration_guard = crate::exclusive_integration_lock();
+    let few = rename_measured(60, 2, Watcher::Drained);
+    let many = rename_measured(60, 30, Watcher::Drained);
     // Linear in the files the operation wrote (`files_written`: each page
     // and its draft record), never in the graph. A written page is read at
     // most twice: by the cycle its echo lands in (path-scoped), and once
@@ -218,15 +230,24 @@ fn rename_watcher_echo_cost_is_linear_in_written_files() {
     // What the bound guards: a re-read that grows with the graph. The same
     // rename in a graph ten times larger stays inside the same bound, which
     // a single graph-wide re-read (631 pages) would exceed ninefold.
-    let large = rename_then(600, 30, Watcher::Drained);
-    for counts in [few, many, large] {
+    let large = rename_measured(600, 30, Watcher::Drained);
+    for (pages_count, (counts, cycles)) in [(60, few), (60, many), (600, large)] {
         let bound = per_file * counts.files_written + 4;
+        // Printed on success too: the hosted Windows flake is intermittent,
+        // and the per-pass split of a passing run shows how close it runs.
+        eprintln!(
+            "rename_io watcher trace: unrelated pages={pages_count} reads={} stamps={} \
+             bound={bound} cycles={cycles:?}",
+            counts.watcher_reads, counts.watcher_stamps_by_path
+        );
         assert!(
             counts.watcher_reads <= bound && counts.watcher_stamps_by_path <= bound,
             "contract §5.4: once settled, the watcher's re-reads and re-stamps of what an \
              operation wrote are at most twice the files it wrote plus a small constant; a \
              re-read that grows with the graph is not the accepted cost \
-             (exemplar watch/reconcile.rs racy::hash_settled): {counts:?}"
+             (exemplar watch/reconcile.rs racy::hash_settled), \
+             unrelated pages={pages_count}, bound={bound}: {counts:?}; \
+             cycle reads=[initial hash, racy rehash, metadata retry, other]: {cycles:#?}"
         );
     }
 }
@@ -238,7 +259,7 @@ fn rename_watcher_echo_cost_is_linear_in_written_files() {
 /// the rename's measured window and broke its publishing bound.
 #[test]
 fn a_forwarded_echo_bills_as_an_observation_read() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("graph");
@@ -259,6 +280,7 @@ fn a_forwarded_echo_bills_as_an_observation_read() {
         &store,
         &temp.path().join("app"),
         "graph",
+        tine_store::DraftOwnership::Owned,
         |_, _| {},
         move |m| {
             let _ = sender.send(serde_json::to_value(m).unwrap());

@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import "./test-macos-updater.mjs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,6 +21,7 @@ import {
   windowsWebviewProfileSnapshot,
 } from "./e2e-capabilities.mjs";
 import { candidateProblems, releaseLayout, RELEASE_LANES } from "./release-layout.mjs";
+import { fixtureSignature } from "./lib/release-signature-fixture.mjs";
 
 const version = "0.5.6";
 const commit = "a".repeat(40);
@@ -65,16 +67,24 @@ const receiptHelper = fs.readFileSync(path.join(process.cwd(), "scripts/build-e2
 const buildInputs = fs.readFileSync(path.join(process.cwd(), "scripts/build-e2e-inputs.mjs"), "utf8");
 const printSecurity = fs.readFileSync(path.join(process.cwd(), "scripts/e2e-print-security.mjs"), "utf8");
 const referenceParity = fs.readFileSync(path.join(process.cwd(), "scripts/e2e-og-parity-references.mjs"), "utf8");
-const windowsScenarios = [
-  "e2e-windows-smoke.mjs",
-  "e2e-windows-portable.mjs",
-  "e2e-og-parity-references.mjs",
-  "e2e-page-properties.mjs",
-  "e2e-page-trailing-block.mjs",
-  "e2e-pdf-logseq.mjs",
-  "e2e-print-security.mjs",
-  "e2e-tab-overflow.mjs",
-];
+// The E2E registry in scripts/run-e2e.mjs is the one owner of which scenarios a
+// suite has and fans out to (AR-1); ask it instead of keeping a list here.
+function e2eRegistry(suite, query) {
+  const run = spawnSync(process.execPath, [path.join(process.cwd(), "scripts/run-e2e.mjs"), suite, query], { encoding: "utf8" });
+  assert.equal(run.status, 0, `run-e2e ${suite} ${query} failed: ${run.stderr}`);
+  return JSON.parse(run.stdout);
+}
+const windowsFanOut = e2eRegistry("windows-smoke", "--fan-out");
+const windowsScenarios = e2eRegistry("windows-smoke", "--scripts").map((script) => path.basename(script));
+assert.match(releaseWorkflow,
+  /\$appId = node --input-type=module -e 'import \{ APP_ID \} from "\.\/scripts\/lib\/app-identity\.mjs"; console\.log\(APP_ID\)'[\s\S]*?"E2E_CLASSIC_SETTINGS_DIR=\$\(\$exe\.DirectoryName\)\\tine-data\\\$appId\\roaming" \| Out-File -FilePath \$env:GITHUB_ENV/,
+  "portable Windows release journeys must seed the executable's settings, rather than unused host AppData");
+// A scenario that refuses to start off Windows cannot be in the Linux suite: the nightly
+// ran windows-core there and went red with "windows smoke must run on Windows".
+for (const script of e2eRegistry("linux-release", "--scripts")) {
+  assert.doesNotMatch(fs.readFileSync(path.join(process.cwd(), script), "utf8"), /process\.platform !== "win32"\) throw/,
+    `${script} is Windows-only and must not be in the linux-release suite`);
+}
 
 const successfulFullCiRun = {
   id: 1234,
@@ -104,8 +114,8 @@ assert.match(releaseWorkflow,
 
 assert.equal(layout.allAssets.length, 30, "release layout includes the generation-1 viewer");
 assert.equal(layout.platformAssets.length, 29, "release assets include the viewer alongside platform bundles");
-assert.deepEqual(layout.lanes["quick-share-viewer-g1"], {
-  assets: ["quick-share-viewer-g1.zip"], platforms: {}, sourceAssets: { "quick-share-viewer-g1.zip": "quick-share-viewer-g1.zip" },
+assert.deepEqual(layout.lanes["quick-share-viewer-g2"], {
+  assets: ["quick-share-viewer-g2.zip"], platforms: {}, sourceAssets: { "quick-share-viewer-g2.zip": "quick-share-viewer-g2.zip" },
 });
 assert.equal(
   Object.keys(layout.updaterPlatforms).length,
@@ -343,11 +353,36 @@ assert.match(
   /windows-smoke:\n    needs: \[preflight, build\][\s\S]*?if: \$\{\{ always\(\) && needs\.preflight\.result == 'success' && needs\.build\.result != 'cancelled' \}\}[\s\S]*?continue-on-error: true[\s\S]*?name: release-windows-x64[\s\S]*?name: release-e2e-frontend-windows-x64[\s\S]*?npm run e2e:windows:smoke -- --scenario=\$\{\{ matrix\.scenario \}\}/,
   "Windows advisory scenarios do not consume the staged app independently of assembly"
 );
+// No workflow keeps its own copy of the Windows fan-out: the focused UI workflow and
+// the release preflight read it from the registry, and the matrix takes that output.
+assert.ok(windowsFanOut.length > 0 && windowsFanOut.every((id) => typeof id === "string" && id));
 assert.match(
   uiE2eWorkflow,
-  /windows_scenario == 'all'[\s\S]*?\["windows-core","page-properties","page-trailing-block","pdf-logseq","print-security","tab-overflow"\]/,
-  "the focused UI workflow cannot fan out all Windows scenarios explicitly"
+  /windows-scenarios:[\s\S]*?outputs:\s+all: \$\{\{ steps\.registry\.outputs\.all \}\}[\s\S]*?id: registry\n\s+run: \|\n\s+list=\$\(node scripts\/run-e2e\.mjs windows-smoke --fan-out\)\n\s+echo "all=\$list" >> "\$GITHUB_OUTPUT"/,
+  "the focused UI workflow does not read the Windows fan-out from the E2E registry"
 );
+assert.match(
+  uiE2eWorkflow,
+  /windows-smoke:\n    name:[^\n]*\n    needs: windows-scenarios\n[\s\S]*?scenario: \$\{\{ fromJSON\(\(inputs\.windows_scenario == '' \|\| inputs\.windows_scenario == 'all'\) && needs\.windows-scenarios\.outputs\.all \|\| format\(/,
+  "the focused UI workflow cannot fan out all Windows scenarios from the registry's list"
+);
+assert.match(
+  releaseWorkflow,
+  /windows_scenarios: \$\{\{ steps\.windows-scenarios\.outputs\.list \}\}[\s\S]*?id: windows-scenarios\n[\s\S]*?run: \|\n\s+list=\$\(node scripts\/run-e2e\.mjs windows-smoke --fan-out\)\n\s+echo "list=\$list" >> "\$GITHUB_OUTPUT"/,
+  "the release preflight does not read the Windows fan-out from the E2E registry"
+);
+assert.match(
+  releaseWorkflow,
+  /windows-smoke:\n    needs: \[preflight, build\][\s\S]*?scenario: \$\{\{ fromJSON\(needs\.preflight\.outputs\.windows_scenarios\) \}\}/,
+  "the release Windows scenarios do not take the registry's list from preflight"
+);
+for (const file of fs.readdirSync(path.join(process.cwd(), ".github/workflows")).filter((name) => /\.ya?ml$/.test(name))) {
+  const text = fs.readFileSync(path.join(process.cwd(), ".github/workflows", file), "utf8");
+  for (const id of windowsFanOut) {
+    assert.ok(!text.includes(`"${id}"`) && !new RegExp(`^\\s*- ${id}\\s*$`, "m").test(text),
+      `${file} keeps its own copy of the Windows scenario ${id}; read it from scripts/run-e2e.mjs`);
+  }
+}
 assert.doesNotMatch(
   uiE2eWorkflow,
   /name: Run Windows WebView2 smoke\n\s+continue-on-error:/,
@@ -545,7 +580,7 @@ assert.match(
 );
 assert.match(preflight, /check-bench-policy\.mjs/, "release preflight omits the performance-baseline currency guard");
 
-function makeInput(base) {
+function makeInput(base, signatureFor = (name) => fixtureSignature(name.slice(0, -4), version)) {
   const input = path.join(base, "input");
   fs.mkdirSync(input, { recursive: true });
   for (const lane of RELEASE_LANES) {
@@ -553,7 +588,7 @@ function makeInput(base) {
     fs.mkdirSync(directory, { recursive: true });
     const assets = [];
     for (const name of layout.lanes[lane].assets) {
-      const contents = name.endsWith(".sig") ? `signature-${name}\n` : `fixture-${name}\n`;
+      const contents = name.endsWith(".sig") ? `${signatureFor(name)}\n` : `fixture-${name}\n`;
       fs.writeFileSync(path.join(directory, name), contents);
       const bytes = Buffer.from(contents);
       assets.push({ name, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
@@ -614,12 +649,15 @@ try {
   assert.ok(profileSnapshot.files.some((entry) => entry.path === "fixture-session/EBWebView/DevToolsActivePort"));
   if (priorWebviewRoot === undefined) delete process.env.E2E_WEBVIEW_USER_DATA_ROOT;
   else process.env.E2E_WEBVIEW_USER_DATA_ROOT = priorWebviewRoot;
+  // Every scenario the Windows suite lists (by name too) starts and stops the app
+  // through the same WebView2 helpers.
   for (const script of windowsScenarios) {
     const source = fs.readFileSync(path.join(process.cwd(), "scripts", script), "utf8");
-    assert.match(source, /import \{[^}]*tauriCapabilities[^}]*\} from "\.\/e2e-capabilities\.mjs";/);
-    assert.match(source, /startWebdriverApplication\(APP,/);
-    assert.match(source, /capabilities: tauriCapabilities\(APP,[^\n]*webviewTarget\.debuggerAddress/);
-    assert.match(source, /stopWebdriverApplication\(webviewTarget\)/);
+    const at = `${script} must attach to WebView2 through e2e-capabilities.mjs`;
+    assert.match(source, /import \{[^}]*tauriCapabilities[^}]*\} from (["'])\.\/e2e-capabilities\.mjs\1;/, at);
+    assert.match(source, /startWebdriverApplication\(\w+,/, at);
+    assert.match(source, /capabilities: tauriCapabilities\(\w+,[^\n]*\.debuggerAddress/, at);
+    assert.match(source, /stopWebdriverApplication\(\w+\)/, at);
   }
 
   {
@@ -665,6 +703,26 @@ try {
     fragment.version = "0.5.7";
     fs.writeFileSync(fragmentPath, JSON.stringify(fragment));
     assert.throws(() => assemble(input, path.join(base, "output")), /version 0\.5\.7, expected 0\.5\.6/);
+  }
+  // An updater signature must name the version latest.json offers, or the app
+  // (requireSignedVersion) refuses the update: assembly refuses it first. The
+  // check looks at the third line, so a version on another line does not count,
+  // and a CRLF line ending does not change the version. It does not verify the
+  // signature; the app's verifier refuses wrapped or malformed ones.
+  const windowsSignature = [
+    ["unversioned", fixtureSignature("Tine-setup.exe", undefined)],
+    ["empty", fixtureSignature("Tine-setup.exe", "")],
+    ["older", fixtureSignature("Tine-setup.exe", "0.5.5")],
+    ["earlier-line", Buffer.from(`trusted comment: version:${version}\nRUQfixture\ntrusted comment: timestamp:1\nfixture\n`).toString("base64")],
+    ["crlf", Buffer.from(Buffer.from(fixtureSignature("Tine-setup.exe", version), "base64").toString().replaceAll("\n", "\r\n")).toString("base64")],
+  ];
+  for (const [label, signature] of windowsSignature) {
+    const base = path.join(temporary, `${label}-signature`);
+    const input = makeInput(base, (name) => name.endsWith("-setup.exe.sig") ? signature
+      : fixtureSignature(name.slice(0, -4), version));
+    const run = () => assemble(input, path.join(base, "output"));
+    if (label === "crlf") run();
+    else assert.throws(run, /latest\.json windows-x86_64 signature is not signed for version 0\.5\.6/, label);
   }
   {
     const base = path.join(temporary, "duplicate-platform");

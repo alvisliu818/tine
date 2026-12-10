@@ -23,10 +23,10 @@
 //!    de-duplicated by [`atom_key`] with first occurrence winning.
 //! 4. else: keep the trimmed value as one `Plain` atom (Martin D2, 2026-10-04).
 //!
-//! The value is parsed with `lsdoc::inline(value, format)` (through the bounded
-//! door `render::parse_inline_bounded`, I-22) — the transcription
-//! of OG parsing the value with mldoc in `extract-refs-by-commas` /
-//! `extract-refs-from-mldoc-ast`. It is **not** read off
+//! The refs and segments are the value's members from the one owner,
+//! `tine_outline::property_refs::members` — the transcription of OG parsing
+//! the value with mldoc in `extract-refs-by-commas` /
+//! `extract-refs-from-mldoc-ast`. They are **not** read off
 //! `BlockProjection.refs_page`, which aggregates the whole block's refs without
 //! saying which property value produced each (K11).
 
@@ -35,27 +35,24 @@ use crate::doc::property_key_norm;
 use crate::query::ir::ObservedType;
 use unicode_normalization::UnicodeNormalization;
 
+mod parse_config;
+pub use parse_config::is_editable_linkable_built_in;
+pub use parse_config::ParseConfig;
+use parse_config::EDITABLE_LINKABLE_BUILT_IN_PROPERTIES;
+pub(crate) use parse_config::{reference_parsing_suppressed, separated_by_commas};
+
 /// The comparison form of an atom's text: NFC-lowercased and trimmed.
 pub fn atom_key(text: &str) -> String {
     text.trim().to_lowercase().nfc().collect()
 }
 
-/// The parse-relevant slice of the graph config the atomizer and registry
-/// read (master `config::ParseConfig`, SPEC §5.8), filled from `config.edn`
-/// by [`ParseConfig::from_config`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ParseConfig {
-    pub separated_by_commas: Vec<String>,
-    pub ignored_page_references_keywords: Vec<String>,
-    pub hidden_properties: Vec<String>,
-    pub journal_page_title_format: Option<String>,
-    pub journal_file_name_format: Option<String>,
-}
-
 impl ParseConfig {
-    pub(crate) fn default_ref() -> &'static Self {
-        static DEFAULT: std::sync::OnceLock<ParseConfig> = std::sync::OnceLock::new();
-        DEFAULT.get_or_init(Self::default)
+    /// The graph's journal date answerer, as [`crate::config::Config::journal_format`].
+    pub fn journal_format(&self) -> crate::date::JournalFormat {
+        crate::date::JournalFormat::new(
+            self.journal_file_name_format.as_deref(),
+            self.journal_page_title_format.as_deref(),
+        )
     }
 
     /// The parse-relevant slice of `config`. O(configured keys).
@@ -67,12 +64,6 @@ impl ParseConfig {
             journal_page_title_format: config.journal_page_title_format.clone(),
             journal_file_name_format: config.journal_file_name_format.clone(),
         }
-    }
-}
-
-impl Default for ParseConfig {
-    fn default() -> Self {
-        ParseConfig::from_config(&crate::config::Config::default())
     }
 }
 
@@ -90,15 +81,6 @@ impl From<crate::model::Format> for AtomFormat {
         match format {
             crate::model::Format::Org => AtomFormat::Org,
             crate::model::Format::Md => AtomFormat::Markdown,
-        }
-    }
-}
-
-impl AtomFormat {
-    fn lsdoc_name(self) -> &'static str {
-        match self {
-            AtomFormat::Markdown => "markdown",
-            AtomFormat::Org => "org",
         }
     }
 }
@@ -130,63 +112,6 @@ pub struct Atom {
     pub ordinal: u32,
 }
 
-/// OG `gp-property/unparsed-built-in-properties` (`property.cljs:110-121`):
-/// `(hidden-built-in ∪ editable-built-in) − built-in-extended(∅) −
-/// editable-linkable − keys(built-in-property-types)`, expanded here because
-/// Tine has no Clojure set algebra at runtime. Names are `(name k)` of the
-/// keyword, i.e. what a `key::` line spells.
-const UNPARSED_BUILT_IN_PROPERTIES: &[&str] = &[
-    // from hidden-built-in-properties (`property.cljs:68-79`)
-    "id",
-    "custom-id",
-    "background-color",
-    "background_color",
-    "query-properties",
-    "query-sort-by",
-    "ls-type",
-    "hl-type",
-    "hl-color",
-    "logseq.macro-name",
-    "logseq.macro-arguments",
-    "logseq.order-list-type",
-    "logseq.tldraw.page",
-    "logseq.tldraw.shape",
-    // from editable-built-in-properties (`property.cljs:58-66`)
-    "title",
-    "icon",
-    "template",
-    "filters",
-    "macro",
-    "filetags",
-    "logseq.color",
-    "logseq.table.version",
-    "logseq.table.compact",
-    "logseq.table.headers",
-    "logseq.table.hover",
-    "logseq.table.borders",
-    "logseq.table.stripes",
-    "logseq.table.max-width",
-];
-
-/// OG `gp-property/editable-linkable-built-in-properties` (`property.cljs:46-48`).
-const EDITABLE_LINKABLE_BUILT_IN_PROPERTIES: &[&str] = &["alias", "aliases", "tags"];
-
-fn contains_key(list: &[&str], key: &str) -> bool {
-    list.iter()
-        .any(|candidate| property_key_norm(candidate) == key)
-}
-
-fn contains_config_key(list: &[String], key: &str) -> bool {
-    list.iter()
-        .any(|candidate| property_key_norm(candidate.trim_start_matches(':')) == key)
-}
-
-/// OG `separated-by-commas?` (`text.cljs:141-146`).
-pub(crate) fn separated_by_commas(key: &str, config: &ParseConfig) -> bool {
-    contains_key(EDITABLE_LINKABLE_BUILT_IN_PROPERTIES, key)
-        || contains_config_key(&config.separated_by_commas, key)
-}
-
 /// The normalized keys whose value shows each comma item as a page link on
 /// screen: [`separated_by_commas`] keys that [`reference_parsing_suppressed`]
 /// does not exclude (OG `property-cp` renders a ref set only for a parsed
@@ -208,32 +133,15 @@ pub fn linkable_property_keys(config: &ParseConfig) -> Vec<String> {
     keys
 }
 
-/// Step 1's key test: OG `parse-property`'s first `cond` branch
-/// (`text.cljs:169-176`).
-pub(crate) fn reference_parsing_suppressed(key: &str, config: &ParseConfig) -> bool {
-    contains_key(UNPARSED_BUILT_IN_PROPERTIES, key)
-        || contains_config_key(&config.ignored_page_references_keywords, key)
-}
-
 /// OG `gp-util/wrapped-by-quotes?`: a trimmed value of length > 1 starting and
 /// ending with `"`.
 fn wrapped_by_quotes(value: &str) -> bool {
     value.len() > 1 && value.starts_with('"') && value.ends_with('"')
 }
 
-/// OG `sep-by-comma` (`text.cljs:132-139`): split on one `,` or `，`, trim, drop
-/// blanks. OG returns a set; Tine keeps text order (K19).
-fn sep_by_comma(value: &str) -> Vec<&str> {
-    value
-        .split(crate::refs::is_linkable_property_separator)
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
-        .collect()
-}
-
-/// OG `get-ref-from-ast` (`text.cljs:100-119`) over one lsdoc inline node: a
-/// `Link` whose url is `Page_ref` or `Search`, a `Nested_link`, or a `Tag`.
-use tine_outline::property_refs::{plain_segments, ref_from_inline};
+/// The value's members: OG `parse-property-refs` (`text.cljs:100-163`), from
+/// the one owner. OG returns a set; Tine keeps text order (K19).
+use tine_outline::property_refs::{members, Grammar, Kind};
 
 /// The ONE atomizer (SPEC §6.2), as Tine runs it. `key` is the raw source key;
 /// it is normalized with the existing [`property_key_norm`] before every rule
@@ -301,20 +209,17 @@ fn refs_and_segments(
     format: AtomFormat,
     config: &ParseConfig,
 ) -> (Vec<String>, Vec<String>) {
-    let nodes =
-        crate::render::parse_inline_bounded(trimmed, format.lsdoc_name()).unwrap_or_default();
-    let mut refs: Vec<String> = Vec::new();
-    for node in &nodes {
-        ref_from_inline(node, &mut refs);
-    }
-    let mut segments: Vec<String> = Vec::new();
-    if separated_by_commas(key_norm, config) {
-        let mut plains: Vec<String> = Vec::new();
-        plain_segments(&nodes, &mut plains);
-        for plain in &plains {
-            for segment in sep_by_comma(plain) {
-                segments.push(segment.to_string());
-            }
+    let grammar = if separated_by_commas(key_norm, config) {
+        Grammar::Linkable
+    } else {
+        Grammar::Parsed
+    };
+    let (mut refs, mut segments) = (Vec::new(), Vec::new());
+    for member in members(trimmed, format == AtomFormat::Org, grammar) {
+        if member.kind == Kind::Plain {
+            segments.push(member.name);
+        } else {
+            refs.push(member.name);
         }
     }
     (refs, segments)
@@ -526,6 +431,16 @@ pub fn format_number(number: f64) -> String {
 mod tests {
     use super::*;
 
+    /// `ParseConfig`'s derived default (it compiles into wasm, without
+    /// `Config`) is the slice of `Config::default()`.
+    #[test]
+    fn the_default_parse_config_is_the_default_configs_slice() {
+        assert_eq!(
+            ParseConfig::default(),
+            ParseConfig::from_config(&crate::config::Config::default())
+        );
+    }
+
     fn config() -> ParseConfig {
         ParseConfig::default()
     }
@@ -648,6 +563,17 @@ mod tests {
     }
 
     // --- SPEC §6.2 frozen fixture vectors ---------------------------------
+
+    /// mldoc's macro-disabled property parse keeps no top-level reference
+    /// here (the bold run spans the macro's end), so OG `parse-property`
+    /// keeps the value as one string; the block's references to `b` are not
+    /// the value's atoms.
+    #[test]
+    fn a_value_with_no_member_is_one_string_atom() {
+        let atoms = md("k", "{{x **[[a]]}} [[b]]**", &config());
+        let atoms: Vec<_> = atoms.iter().map(|a| (a.text.as_str(), a.origin)).collect();
+        assert_eq!(atoms, [("{{x **[[a]]}} [[b]]**", AtomOrigin::Plain)]);
+    }
 
     #[test]
     fn plain_value_is_one_plain_atom() {

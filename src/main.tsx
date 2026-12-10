@@ -1,4 +1,4 @@
-import { msg } from "./i18n";
+import { msg, t } from "./i18n";
 import { render } from "solid-js/web";
 import { App } from "./App";
 import "./session";
@@ -11,7 +11,7 @@ import { startCommunityExtensions } from "./plugins/startup";
 import { backend, isTauri } from "./backend";
 import { startUiLanguage } from "./i18n/preference";
 import { installBackendClock } from "./journal";
-import { isPublishedExport, isQuickShareViewer, loadPublishedSnapshot } from "./publishedBackend";
+import { isPublishedExport, isQuickShareViewer, loadPublishedGraph } from "./publishedBackend";
 import { QuickShareFailure, QuickShareBanner } from "./quickShare/viewer";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { installWorkspaceWindows, installWorkspaceWindowShell } from "./workspaceWindows";
@@ -35,6 +35,8 @@ import { installMiddleClickPasteGuard } from "./middleClickPaste";
 import { installRenderStallMonitor } from "./renderStalls";
 import "./styles/editableEmoji.css";
 import "./styles/app.css";
+import "./styles/settingsRows.css"; // right after app.css: its Settings row primitives, split out
+import "./styles/guideLevels.css"; // after app.css: reads its .block-children rule
 import "./styles/touchGestures.css"; // after app.css: its .sel-toolbar-mobile overrides .sel-toolbar
 import "./styles/topbar.css";
 import "./styles/readiness.css";
@@ -45,6 +47,7 @@ import "./styles/query.css";
 import "./styles/query-calm.css";
 import "./styles/conflicts.css";
 import "./styles/allPages.css";
+import "./styles/namespacesView.css";
 import "./styles/comments.css";
 import "./styles/region-failure.css";
 import "./styles/published.css";
@@ -94,47 +97,57 @@ async function revealMainWindowAfterStableFrame(): Promise<void> {
   await getCurrentWindow().show();
 }
 
+const root = document.getElementById("root")!;
 const mount = () => {
-  const root = document.getElementById("root")!;
   // index.html owns the immediate, dependency-free readiness frame. Remove it
   // only when Solid is ready to synchronously install the real application.
   root.replaceChildren();
-  render(() => <App />, root);
+  const dispose = render(() => <App />, root);
+  let disposeBanner: (() => void) | undefined;
   if (isQuickShareViewer()) {
     const banner = document.createElement("div");
     document.body.prepend(banner);
-    render(() => <QuickShareBanner />, banner);
+    const dispose = render(() => <QuickShareBanner />, banner);
+    disposeBanner = () => { dispose(); banner.remove(); };
   }
   void revealMainWindowAfterStableFrame().catch((error) =>
     console.error("failed to reveal the main window")
   );
+  return () => { dispose(); disposeBanner?.(); };
 };
-const publishedSnapshotReady = isPublishedExport()
-  ? loadPublishedSnapshot().then(() => undefined, (error) => {
-      if (isQuickShareViewer()) {
-        // Await language selection before rendering the refusal. No raw error is logged.
-        void startUiLanguage().then(() => {
-          const root = document.getElementById("root")!;
-          root.replaceChildren();
-          render(() => <><QuickShareBanner /><QuickShareFailure error={error} /></>, root);
-        });
-        throw error;
-      }
-      console.error("published snapshot unavailable");
-      document.getElementById("root")!.textContent = "Couldn't load snapshot.json — serve this folder over HTTP";
-      throw error;
-    })
-  : Promise.resolve();
+function PublishedGraphFailure(props: { error: unknown }) {
+  return <p role="alert">{t("published-graph-unavailable", { error: String(props.error) })}</p>;
+}
+
+function showPublicationFailure(error: unknown) {
+  root.replaceChildren();
+  if (isQuickShareViewer()) render(() => <><QuickShareBanner /><QuickShareFailure error={error} /></>, root);
+  else render(() => <PublishedGraphFailure error={error} />, root);
+}
+
+const publishedGraphReady = isPublishedExport() ? loadPublishedGraph() : Promise.resolve(undefined);
 // Init the in-browser wasm parser before first paint so blocks render
 // synchronously (no IPC, no fallback flash). A parser-init failure is caught so
 // it can't block startup. Session restore starts only after init settles:
 // restoring parses saved query views through the synchronous WASM page-identity
 // and group-field owners (OG-DUPF05), which must not run before init.
 const parserSettled = initParser().catch(() => console.error("lsdoc-wasm init failed"));
+const languageReady = startUiLanguage().catch(() => console.error("ui language unavailable"));
 void Promise.all([
   parserSettled,
   isPublishedExport() ? Promise.resolve() : parserSettled.then(() => Promise.race([restoreSession(), new Promise((r) => setTimeout(r, 1500))])),
   communityExtensionsReady,
-  publishedSnapshotReady,
-  startUiLanguage(),
-]).then(mount, () => { if (!isPublishedExport()) mount(); else console.error("published app startup failed"); });
+  publishedGraphReady,
+  languageReady,
+]).then(([, , , publication]) => {
+  const dispose = mount();
+  void publication?.failure.then(error => {
+    dispose();
+    showPublicationFailure(error);
+  });
+}, async (error: unknown) => {
+  if (isPublishedExport()) {
+    await languageReady;
+    showPublicationFailure(error);
+  } else mount();
+});

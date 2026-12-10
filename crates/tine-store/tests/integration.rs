@@ -1,17 +1,39 @@
 //! One integration executable; module names retain each source suite in test filters.
 
 mod host_only_writer;
+mod search_properties;
+#[path = "../../test-support/temp_dir.rs"]
+mod test_support;
+mod test_temp_dirs;
 
-// Store cost/fault probes are process-global. Every case takes this lock so
-// ordinary graph activity cannot contaminate a measurement in another suite.
+// Store cost probes are process-global: the cost counters and the process's
+// thread, file-descriptor and allocation totals. A case that reads them takes
+// `exclusive_integration_lock`, so no other case's graph activity runs beside
+// its measurement. Every other case takes the shared `integration_lock` and
+// runs in parallel with the rest (scripts/test-rust-integration-layout.mjs
+// checks that every case takes one). Fault plants are per thread
+// (`host_faults`), so they need no lock.
 // Child workers start a fresh executable and therefore have their own lock.
-fn integration_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+static INTEGRATION_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn integration_lock() -> std::sync::RwLockReadGuard<'static, ()> {
+    INTEGRATION_LOCK
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn exclusive_integration_lock() -> std::sync::RwLockWriteGuard<'static, ()> {
+    INTEGRATION_LOCK
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[path = "../src/test_cfg.rs"]
 pub(crate) mod test_cfg;
+
+use tine_store as store_crate;
+#[path = "../src/test_host_writer.rs"]
+mod test_host_writer;
 
 // Process-wide allocation probes must also exclude libtest's own thread and
 // output bookkeeping, which runs outside integration_lock.
@@ -20,7 +42,7 @@ fn isolated_case(name: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(name) {
         return false;
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = std::process::Command::new(tine_store::test_binary::own_test_binary())
         .args(["--exact", name, "--nocapture"])
         .env(CHILD, name)
         .output()
@@ -37,6 +59,12 @@ fn isolated_case(name: &str) -> bool {
 #[path = "date_page_link.rs"]
 mod date_page_link;
 
+#[path = "clock_guard.rs"]
+mod clock_guard;
+
+#[path = "cm_day_files.rs"]
+mod cm_day_files;
+
 #[path = "assumption_ledger.rs"]
 mod assumption_ledger;
 
@@ -48,6 +76,8 @@ mod asset_watch;
 
 #[path = "bare_task_hidden_rows.rs"]
 mod bare_task_hidden_rows;
+#[path = "untitled_planning_save.rs"]
+mod untitled_planning_save;
 
 #[path = "b_query.rs"]
 mod b_query;
@@ -64,6 +94,9 @@ mod b_tail_filename_guard;
 #[path = "bench_events_off.rs"]
 mod bench_events_off;
 
+#[path = "cb1_temp_recipe.rs"]
+mod cb1_temp_recipe;
+
 #[path = "c3w_long_names.rs"]
 mod c3w_long_names;
 
@@ -73,6 +106,9 @@ mod c3y_derived_names_guard;
 #[path = "c3y_property_separator_guard.rs"]
 mod c3y_property_separator_guard;
 
+#[path = "temp_name_owner_guard.rs"]
+mod temp_name_owner_guard;
+
 #[path = "client_root_boundary.rs"]
 mod client_root_boundary;
 
@@ -81,6 +117,9 @@ mod cold_search_cost;
 
 #[path = "config_live_reload.rs"]
 mod config_live_reload;
+
+#[path = "og_perf_publish.rs"]
+mod og_perf_publish;
 
 #[path = "conformance_f3.rs"]
 mod conformance_f3;
@@ -214,6 +253,9 @@ mod og_q617_page_property_blocks;
 #[path = "og_q617b_query_semantics.rs"]
 mod og_q617b_query_semantics;
 
+#[path = "cm_query_leaves.rs"]
+mod cm_query_leaves;
+
 #[path = "og_qd8_query_decisions.rs"]
 mod og_qd8_query_decisions;
 
@@ -283,6 +325,9 @@ mod scan_area;
 #[path = "shallow_ratchet.rs"]
 mod shallow_ratchet;
 
+#[path = "sorted_search_budget.rs"]
+mod sorted_search_budget;
+
 #[path = "whole_graph.rs"]
 mod whole_graph;
 
@@ -291,3 +336,8 @@ mod page_set_changes;
 
 #[path = "og_b_store_move.rs"]
 mod og_b_store_move;
+
+#[path = "own_test_binary.rs"]
+mod own_test_binary;
+
+mod disabled_doctests;

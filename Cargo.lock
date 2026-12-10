@@ -616,8 +616,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -2585,13 +2587,30 @@ checksum = "953f07c43838f8e6f9758cab68bf5bed85465e7587ebe0b823f1bcd81978ad3a"
 
 [[package]]
 name = "lsdoc"
-version = "0.5.11"
-source = "git+https://github.com/martinkoutecky/lsdoc?tag=v0.5.11#3a19b85ae6c088729124ac6245bc67ff6e6fad0a"
+version = "0.5.13"
+source = "git+https://github.com/martinkoutecky/lsdoc?tag=v0.5.13#0b498d305e91ac81e80d59a6a1f4fad4f71ca657"
 dependencies = [
  "memchr",
  "phf 0.11.3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lsdoc-wasm"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "lsdoc",
+ "serde",
+ "serde_json",
+ "tine-core",
+ "tine-graph-features",
+ "tine-outline",
+ "tine-search",
+ "tine-store",
+ "unicode-normalization",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -5075,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "tine"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -5116,6 +5135,7 @@ dependencies = [
  "tempfile",
  "tine-core",
  "tine-graph-features",
+ "tine-guide",
  "tine-ios-folder-picker-native",
  "tine-ios-native-integrations",
  "tine-store",
@@ -5129,29 +5149,33 @@ dependencies = [
 
 [[package]]
 name = "tine-core"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "ammonia",
  "chrono",
  "libc",
  "lsdoc",
  "memchr",
+ "postcard",
  "pretty_assertions",
  "regex",
  "serde",
  "serde_json",
  "sha2",
  "sqlparser",
+ "tine-core",
  "tine-outline",
  "tine-search",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
 name = "tine-graph-features"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -5164,12 +5188,22 @@ dependencies = [
  "time",
  "tine-core",
  "tine-graph-features",
+ "tine-guide",
  "tine-store",
 ]
 
 [[package]]
+name = "tine-guide"
+version = "0.10.0-beta.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tine-core",
+]
+
+[[package]]
 name = "tine-ios-folder-picker-native"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5177,7 +5211,7 @@ dependencies = [
 
 [[package]]
 name = "tine-ios-native-integrations"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5185,7 +5219,7 @@ dependencies = [
 
 [[package]]
 name = "tine-outline"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "lsdoc",
  "serde",
@@ -5202,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "tine-search"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "regex",
  "serde_json",
@@ -5212,9 +5246,10 @@ dependencies = [
 
 [[package]]
 name = "tine-store"
-version = "0.9.3"
+version = "0.10.0-beta.2"
 dependencies = [
  "cap-std",
+ "indexmap 2.14.0",
  "libc",
  "memchr",
  "notify",

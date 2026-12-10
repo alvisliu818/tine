@@ -18,6 +18,7 @@ import {
 import { ensureMainWindow } from "./lib/e2e-main-window.mjs";
 import { APP_ID } from "./lib/app-identity.mjs";
 import { openPageByName } from "./lib/e2e-navigation.mjs";
+import { editorSelector, withEditor } from "./lib/e2e-block-editor.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP = process.env.TINE_APP || path.join(ROOT, process.platform === "win32" ? "target/release/tine.exe" : "target/release/tine");
@@ -603,7 +604,9 @@ function ednHighlightEntry(content, id, color) {
 }
 
 function ednBounding(entry) {
-  const match = entry.match(/:bounding \{:x1 ([^ ]+) :y1 ([^ ]+) :x2 ([^ ]+) :y2 ([^ ]+) :width ([^ ]+) :height ([^ }\n]+)/);
+  // EDN separates entries with spaces, commas or newlines: Logseq's Fipp layout (written
+  // for new records since #954) wraps one key per line with trailing commas.
+  const match = entry.match(/:bounding \{:x1[\s,]+([^\s,}]+)[\s,]+:y1[\s,]+([^\s,}]+)[\s,]+:x2[\s,]+([^\s,}]+)[\s,]+:y2[\s,]+([^\s,}]+)[\s,]+:width[\s,]+([^\s,}]+)[\s,]+:height[\s,]+([^\s,}]+)/);
   if (!match) throw new Error(`sidecar highlight has no Logseq bounding geometry: ${entry}`);
   const [x1, y1, x2, y2, width, height] = match.slice(1).map(Number);
   if (![x1, y1, x2, y2, width, height].every(Number.isFinite)) {
@@ -719,7 +722,7 @@ async function reopenCurrentPagePdf(filename, label, id) {
 
 async function uploadOnCurrentPage(source, stored, expectedMarkup, receiptKey) {
   await nativeClickSelector(".page-blocks .ls-block .block-content-wrapper", `${receiptKey}-editor`);
-  const editor = await browser.$(".page-blocks textarea.block-editor");
+  const editor = await browser.$(editorSelector(".page-blocks"));
   await editor.waitForExist({ timeout: 5000 });
   await browser.keys(["End"]);
   await typeKeys(" /upload");
@@ -755,11 +758,11 @@ async function uploadOnCurrentPage(source, stored, expectedMarkup, receiptKey) {
       timeoutMsg: `${receiptKey} page did not render its exact uploaded PDF link`,
     });
   } catch (error) {
-    const diagnostic = await browser.execute(() => ({
+    const diagnostic = await withEditor(browser, "", editor => ({
       title: document.querySelector("h1.page-title")?.textContent,
       blocks: [...document.querySelectorAll(".page-blocks")].map((page) => page.innerHTML.slice(0, 4000)),
       links: [...document.querySelectorAll(".page-blocks .pdf-link")].map((link) => link.outerHTML),
-      editor: document.querySelector("textarea.block-editor")?.value,
+      editor: editor?.value,
     }));
     fs.writeFileSync(path.join(ARTIFACTS, `${receiptKey}-upload-render-diagnostic.json`), JSON.stringify(diagnostic, null, 2));
     throw new Error(`${error.message}: ${JSON.stringify(diagnostic)}`, { cause: error });
@@ -1109,6 +1112,7 @@ async function proveNativeUploadsThemesAndHighlights() {
   if (selected.text !== HIGHLIGHT_TEXT || selected.page !== 1 || !Number.isFinite(selected.zoom) || selected.rects.length !== 1) {
     throw new Error(`native pointer selection was not the exact deterministic line: ${JSON.stringify(selected)}`);
   }
+  await browser.saveScreenshot(path.join(ARTIFACTS, "pdf-text-selection.png"));
   const beforeTextIds = fs.existsSync(ORG_SIDECAR) ? ednIds(fs.readFileSync(ORG_SIDECAR, "utf8")) : [];
   await nativeClickIndexed(".pdf-color-swatch", 4, "pdf-text-highlight-purple");
   await browser.$(".pdf-color-menu").waitForExist({ reverse: true, timeout: 5_000 });
@@ -1121,6 +1125,7 @@ async function proveNativeUploadsThemesAndHighlights() {
       && written.includes(':properties {:color "purple"}')
       && fs.readFileSync(ORG_HLS_PAGE, "utf8").includes(`:id: ${textHighlightId}`);
   }, { timeout: 15_000, timeoutMsg: "native purple text selection did not persist a matching sidecar and hls annotation" });
+  await browser.saveScreenshot(path.join(ARTIFACTS, "pdf-text-highlight.png"));
   const textSidecar = fs.readFileSync(ORG_SIDECAR, "utf8");
   const textHls = fs.readFileSync(ORG_HLS_PAGE, "utf8");
   const textEntry = ednHighlightEntry(textSidecar, textHighlightId, "purple");
@@ -1155,7 +1160,7 @@ async function proveNativeUploadsThemesAndHighlights() {
   await closePdfWithNativePointer("org-close-for-clipboard-paste");
   await routeToPage("PDF Paste");
   await nativeClickSelector(".page-blocks .ls-block .block-content-wrapper", "pdf-ref-paste-editor");
-  const pasteEditor = await browser.$(".page-blocks textarea.block-editor");
+  const pasteEditor = await browser.$(editorSelector(".page-blocks"));
   await pasteEditor.waitForExist({ timeout: 5_000 });
   await browser.keys(["End"]);
   await nativeKeyChord("\uE009", "v", "pdf-generated-ref-native-paste");
@@ -1463,15 +1468,35 @@ try {
   // the major upgrade, in addition to the transient-owner checks below.
   const findSidecarBefore = fs.readFileSync(sidecar, "utf8");
   await browser.$(".pdf-find-input").setValue("viewer");
-  await browser.waitUntil(() => browser.execute(() =>
-    window.getSelection()?.toString().toLowerCase() === "viewer"
-      && /1.*1/.test(document.querySelector(".pdf-find-count")?.textContent ?? "")), {
+  // The current match is painted with a CSS highlight and no longer selected
+  // (GH #1037: selecting it took the keyboard from the find box). A runtime
+  // without CSS highlights still marks it with the selection.
+  await browser.waitUntil(() => browser.execute(() => {
+    const painted = globalThis.CSS?.highlights && globalThis.Highlight
+      ? [...(globalThis.CSS.highlights.get("tine-pdf-find") ?? [])].map((range) => range.toString()).join("")
+      : window.getSelection()?.toString() ?? "";
+    return painted.toLowerCase() === "viewer"
+      && /1.*1/.test(document.querySelector(".pdf-find-count")?.textContent ?? "");
+  }), {
     timeout: 10_000,
     timeoutMsg: "PDF Find did not locate and select the fixture's text",
   });
   if (fs.readFileSync(sidecar, "utf8") !== findSidecarBefore) throw new Error("PDF Find changed annotation bytes");
-  await browser.$(".pdf-find-input").clearValue();
-  await browser.waitUntil(() => browser.execute(() => !window.getSelection()?.toString()), { timeout: 5000 });
+  // Emptied as a user empties it. The driver's own clear left the query, and
+  // so its painted match, in place in this runtime; while the match was the
+  // selection, focusing the box hid that.
+  await browser.$(".pdf-find-input").click();
+  await browser.keys(["Control", "a"]);
+  await browser.keys(["Backspace"]);
+  await browser.waitUntil(async () => (await browser.$(".pdf-find-input").getValue()) === "", {
+    timeout: 5000,
+    timeoutMsg: "select all and Backspace did not empty the PDF Find box",
+  });
+  await browser.waitUntil(() => browser.execute(() =>
+    !globalThis.CSS?.highlights?.has("tine-pdf-find") && !window.getSelection()?.toString()), {
+    timeout: 5000,
+    timeoutMsg: "clearing the PDF Find box left its match marked",
+  });
   const transientSidecarBefore = fs.readFileSync(sidecar, "utf8");
   const transientViewBefore = await browser.execute(() => ({
     filename: document.querySelector(".pdf-viewer")?.getAttribute("data-pdf-filename"),

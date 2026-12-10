@@ -1,4 +1,6 @@
 import { msg } from "./i18n";
+import { configUnreadableText, errorFamily } from "./errorFamily";
+import type { ShortcutBinding } from "./shortcutBindings";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reportUiFailure, reportUnreadableFiles } from "./uiFailure";
@@ -18,20 +20,21 @@ import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedR
 import { route, focusBlock, scheduleSessionSave, openPageTarget } from "./routerBridge";
 import { beginConflictRefresh, conflictQueue, conflictRefreshCurrent, forgetArrivalNotice, setConflictInventory, trackArrivalNotice } from "./conflictQueue";
 export { conflictQueue, settleArtifactConflict, syncConflicts, setSyncConflicts } from "./conflictQueue";
-import { parseBlockPos, type PageTarget } from "./routeTypes";
+import { parseBlockPos, type PageFollower, type PageTarget } from "./routeTypes";
 import { PaneContext } from "./paneContext";
 import { exitPaneSelect } from "./paneSelect";
 import { DEFAULT_TITLE_FORMAT, setJournalTitleFormat } from "./journal";
-import { pageIdentityKey } from "./pageIdentity";
 import { clearDrawerOpener, mobileDrawerMode, captureDrawerOpener, restoreDrawerFocus, type DrawerSide } from "./mobileDrawers";
-import { navigationName } from "./pageIndex";
-import { forgetDeletedFavorite, renameFavorite } from "./favorites";
+import { navigationTarget } from "./pageIndex";
+import { forgetDeletedFavorite } from "./favorites";
 import { changeGraphSetting } from "./graphPreferences";
 
 export { appearancePreference, theme, resolveTheme, applyTheme, setAppearancePreference } from "./themePreference";
 export type { ThemePreference } from "./themePreference";
 import { theme, setAppearancePreference } from "./themePreference";
 import { isHTMLElementNode, onEachWindow, windowOf } from "./windowRealm";
+import { sameSidebarQuery, sidebarQueryKey, validSidebarQuery, type SidebarQuery } from "./sidebarQuery";
+export type { SidebarQuery };
 
 export { workflow, setWorkflow, applyTaskWorkflow, changeWorkflow } from "./taskWorkflow";
 
@@ -44,7 +47,7 @@ export function logbookWithSecondSupport(): boolean {
 }
 
 export function changeTimetrackingEnabled(enabled: boolean) {
-  changeGraphSetting("enable_timetracking", enabled, (next) => backend().setTimetrackingEnabled(next!), "time tracking preference");
+  changeGraphSetting("enable_timetracking", enabled, (next) => backend().setTimetrackingEnabled(next), msg("toast-save-time-tracking-failed"));
 }
 
 export function showBrackets(): boolean {
@@ -52,7 +55,7 @@ export function showBrackets(): boolean {
 }
 
 export function changeShowBrackets(on: boolean) {
-  changeGraphSetting("show_brackets", on, (next) => backend().setShowBrackets(next), "bracket display preference");
+  changeGraphSetting("show_brackets", on, (next) => backend().setShowBrackets(next), msg("toast-save-brackets-failed"));
 }
 
 /** In document mode, should plain Enter retain the ordinary structural split?
@@ -63,7 +66,7 @@ export function docModeEnterForNewBlock(): boolean {
 }
 
 export function changeDocModeEnterForNewBlock(on: boolean) {
-  changeGraphSetting("doc_mode_enter_for_new_block", on, (next) => backend().setDocModeEnterForNewBlock(next!), "document mode Enter preference");
+  changeGraphSetting("doc_mode_enter_for_new_block", on, (next) => backend().setDocModeEnterForNewBlock(next), msg("toast-save-document-enter-failed"));
 }
 
 /** Logical (Roam-like) outdenting leaves following siblings under their current
@@ -74,7 +77,7 @@ export function logicalOutdenting(): boolean {
 }
 
 export function changeLogicalOutdenting(on: boolean) {
-  changeGraphSetting("logical_outdenting", on, (next) => backend().setLogicalOutdenting(next!), "logical outdenting preference");
+  changeGraphSetting("logical_outdenting", on, (next) => backend().setLogicalOutdenting(next), msg("toast-save-outdenting-failed"));
 }
 
 // --- appearance: accent color, wide mode, document mode (all persisted) ---
@@ -140,23 +143,23 @@ export function toggleDocumentMode() {
 
 // --- typographic replacements (a "Differs from Logseq" opinion): render `->` as
 // `→`, `--` as `–`, `---` as `—`, etc.
-//   "render" = source keeps the ASCII, only the rendered view shows glyphs
-//              (opt-in; mirrors how \Delta→Δ works).
+//   "render" = the file keeps the ASCII; the view and the CodeMirror editor draw
+//              the glyphs, the editor showing the ASCII where the caret touches it
+//              (the default; mirrors how \Delta→Δ works).
 //   "type"   = rewrite the SOURCE as you type (the .md itself gets the glyphs);
 //              the render pass is then off since the source already holds them.
-//   "off"    = leave the ASCII everywhere (default: text renders as typed, as in
-//              Logseq, GH #583. Only the non-default modes are stored).
-// Local appearance pref, like wide/document mode. ---
+//   "off"    = leave the ASCII everywhere, as in Logseq. Only non-default modes are
+// stored; an absent key (also the old default "off", GH #583) reads as "render". ---
 export type TypographyMode = "off" | "render" | "type";
 const TYPO_KEY = "logseq-claude.typography";
 function loadTypographyMode(): TypographyMode {
   const v = loadStr(TYPO_KEY);
-  return v === "render" ? "render" : v === "type" ? "type" : "off";
+  return v === "off" ? "off" : v === "type" ? "type" : "render";
 }
 export const [typographyMode, setTypographyModeSig] =
   createSignal<TypographyMode>(loadTypographyMode());
 export function setTypographyMode(m: TypographyMode) {
-  if (!saveStr(TYPO_KEY, m === "off" ? null : m)) return;
+  if (!saveStr(TYPO_KEY, m === "render" ? null : m)) return;
   setTypographyModeSig(m);
   bumpGraphEpoch(); // re-render open pages so the change is immediate
 }
@@ -190,13 +193,13 @@ export function firstDayOfWeek(): number {
  *  immediately; invalid indexes clamp to 0..6 and failed writes roll back with a toast. */
 export function changeStartOfWeek(l: number) {
   const n = Math.min(6, Math.max(0, Math.floor(l)));
-  changeGraphSetting("start_of_week", n, (next) => backend().setStartOfWeek(next), "start of week");
+  changeGraphSetting("start_of_week", n, (next) => backend().setStartOfWeek(next), msg("toast-save-week-start-failed"));
 }
 
 /** Persist new-page format and update graphMeta optimistically. Existing files
  * keep their format; failed writes roll back with a toast. */
 export function changePreferredFormat(fmt: "md" | "org") {
-  changeGraphSetting("preferred_format", fmt, (next) => backend().setPreferredFormat(next), "preferred page format");
+  changeGraphSetting("preferred_format", fmt, (next) => backend().setPreferredFormat(next), msg("toast-save-page-format-failed"));
 }
 
 const journalTitleFormatScope = {};
@@ -234,7 +237,9 @@ export function changeJournalTitleFormat(fmt: string) {
 export function journalMigrationSkipMessage(result: import("./types").JournalMigrationResult): string | null {
   const count = result.skipped.length;
   if (!count) return null;
-  return `${count} journal file${count === 1 ? "" : "s"} skipped during migration: ${result.skipped.map(({ file, reason }) => `${file} (${reason})`).join("; ")}`;
+  // A graph read-only for an unreadable config.edn skips every file for that one reason.
+  const why = (reason: string) => errorFamily(reason) === "config-unreadable" ? configUnreadableText(reason) : reason;
+  return `${count} journal file${count === 1 ? "" : "s"} skipped during migration: ${result.skipped.map(({ file, reason }) => `${file} (${why(reason)})`).join("; ")}`;
 }
 
 // --- duplicate journal days (a date with >1 file, e.g. a date-stem file + a
@@ -527,16 +532,16 @@ export function closePageProps() {
 
 // "Copy / export as" modal — a live-preview text export of a block subtree or a
 // multi-block selection, with indent-style + remove options (mirrors OG Logseq).
-export type ExportRequest = { ids: string[] } | { nodes: import("./editor/exportText").ExportNode[]; count: number };
+export type ExportRequest = { ids: string[] } | { nodes: import("./editor/exportText").ExportNode[]; count: number; groupedDepth?: true };
 export const [exportModal, setExportModal] = graphScopedSignal<ExportRequest>();
 /** Open the shared export modal for a selection of document block ids. */
 export function openExportModal(ids: string[]) {
   if (ids.length) setExportModal({ ids });
 }
-/** Open the shared export modal for an already materialized, read-only forest.
- * The caller supplies its visible block count; this does not write graph data. */
-export function openExportNodesModal(nodes: import("./editor/exportText").ExportNode[], count: number) {
-  if (nodes.length) setExportModal({ nodes, count });
+/** Open the shared export modal for a read-only forest with its visible block
+ * count. With grouped depth, the page labels sit above level 1. */
+export function openExportNodesModal(nodes: import("./editor/exportText").ExportNode[], count: number, groupedDepth?: true) {
+  if (nodes.length) setExportModal({ nodes, count, ...(groupedDepth && { groupedDepth }) });
 }
 export function closeExportModal() {
   setExportModal(null);
@@ -670,10 +675,13 @@ export function removeDeletedPageFromNavigation(targetOrName: PageTarget | strin
   const target: PageTarget = typeof targetOrName === "string"
     ? { name: targetOrName, pageKind: kind! }
     : targetOrName;
-  const name = target.name;
-  kind = target.pageKind;
-  forgetDeletedFavorite(name, kind);
+  forgetDeletedFavorite(target.name, target.pageKind);
+  removeDeletedFileFromNavigation(target);
+}
 
+/** Recents and sidebar only: a deleted file whose name lives on keeps its favorite (GH #978). */
+export function removeDeletedFileFromNavigation(target: PageTarget): void {
+  const { name, pageKind: kind } = target;
   const nextRecents = recentPages().filter((r) => !(
     r.name === name && r.kind === kind && (target.path === undefined || r.path === target.path)
   ));
@@ -681,7 +689,6 @@ export function removeDeletedPageFromNavigation(targetOrName: PageTarget | strin
     setRecentPages(nextRecents);
     scheduleSessionSave();
   }
-
   const nextSidebar = rightSidebar().filter((item) => {
     const sameLogical = item.kind === "page"
       ? item.name === name && item.pageKind === kind
@@ -691,28 +698,27 @@ export function removeDeletedPageFromNavigation(targetOrName: PageTarget | strin
   if (nextSidebar.length !== rightSidebar().length) setRightSidebar(nextSidebar);
 }
 
-/** After backend rename, re-key favorite, recent and sidebar entries in order,
- * deduplicating destinations even if source is absent. Only changed stores
- * schedule persistence; writes need not finish before a later openPage. Does
- * not rename or open a page. O(favorites + recents² + sidebar items).
- * A pathless `from` matches every file of that name, unless `exactPath`
- * restricts it to entries without a path (other files' entries keep their owner). */
-type NavigationRenameOptions = { favorites?: boolean; exactPath?: boolean };
-export function renamePageInNavigation(from: PageTarget, to: PageTarget, opts?: NavigationRenameOptions): void;
-export function renamePageInNavigation(from: string, to: string, opts?: NavigationRenameOptions): void;
-export function renamePageInNavigation(fromOrName: PageTarget | string, toOrName: PageTarget | string, opts: NavigationRenameOptions = {}) {
+/** Re-key one resolved page identity in Recent and the sidebar, deduplicating
+ * destinations even if the source is absent. O(recents² + sidebar items). */
+export function renamePageInNavigation(from: PageTarget, to: PageTarget): void;
+export function renamePageInNavigation(from: string, to: string): void;
+export function renamePageInNavigation(fromOrName: PageTarget | string, toOrName: PageTarget | string) {
   const from: PageTarget = typeof fromOrName === "string"
     ? { name: fromOrName, pageKind: "page" }
     : fromOrName;
   const to: PageTarget = typeof toOrName === "string"
     ? { name: toOrName, pageKind: from.pageKind }
     : toOrName;
-  if (opts.favorites !== false) renameFavorite(from, to);
+  followPagesInNavigation((page) => page.pageKind === from.pageKind && page.name === from.name
+    && (from.path === undefined || page.path === from.path) ? to : null);
+}
 
+/** Re-key the recent and sidebar entries of every page `follow` moved (a
+ * rename's `followRename` map). O(recents² + sidebar items). */
+export function followPagesInNavigation(follow: PageFollower): void {
   const nextRecents = recentPages().reduce<RecentItem[]>((out, item) => {
-    const matches = item.kind === from.pageKind && item.name === from.name
-      && ((from.path === undefined && !opts.exactPath) || item.path === from.path);
-    const next = matches
+    const to = follow({ name: item.name, pageKind: item.kind, path: item.path });
+    const next = to
       ? { name: to.name, kind: to.pageKind, ...(to.path ? { path: to.path } : {}) }
       : item;
     if (!out.some((seen) => seen.kind === next.kind && seen.name === next.name)) out.push(next);
@@ -726,10 +732,8 @@ export function renamePageInNavigation(fromOrName: PageTarget | string, toOrName
   const seenSidebar = new Set<string>();
   const nextSidebar: SidebarItem[] = [];
   for (const item of rightSidebar()) {
-    const matches = item.kind === "page"
-      ? item.name === from.name && item.pageKind === from.pageKind && ((from.path === undefined && !opts.exactPath) || item.path === from.path)
-      : item.page === from.name && item.pageKind === from.pageKind && ((from.path === undefined && !opts.exactPath) || item.path === from.path);
-    const next: SidebarItem = !matches ? item : item.kind === "page"
+    const to = follow({ name: item.kind === "page" ? item.name : item.page, pageKind: item.pageKind, path: item.path });
+    const next: SidebarItem = !to ? item : item.kind === "page"
       ? { ...item, name: to.name, pageKind: to.pageKind, path: to.path }
       : { ...item, page: to.name, pageKind: to.pageKind, path: to.path };
     const key = sidebarItemKey(next);
@@ -746,7 +750,7 @@ export function renamePageInNavigation(fromOrName: PageTarget | string, toOrName
  * follow; opening a page never rewrites the favorites config (D11), and a case
  * variant is already the same favorite by `favoriteKey`. */
 export function adoptResolvedPageName(from: string, to: string): void {
-  renamePageInNavigation(from, to, { favorites: false });
+  renamePageInNavigation(from, to);
 }
 // Recently-visited pages (navigation history), newest first. Unlike Favorites,
 // Recent is graph-scoped session state and may retain one exact physical owner.
@@ -807,9 +811,9 @@ export function pushRecent(targetOrName: PageTarget | string, kind: PageKind = "
 
 // User keyboard-shortcut overrides set from the Settings modal. Persisted
 // locally and layered on top of config.edn `:shortcuts` (which is itself on top
-// of the built-in defaults). Map of command id -> binding string.
+// of the built-in defaults). Values use OG's string or vector of alternatives.
 const SHORTCUTS_KEY = "logseq-claude.shortcuts";
-function loadShortcutOverrides(): Record<string, string> {
+function loadShortcutOverrides(): Record<string, ShortcutBinding> {
   try {
     const v = JSON.parse(localStorage.getItem(SHORTCUTS_KEY) ?? "{}");
     return v && typeof v === "object" ? v : {};
@@ -818,14 +822,14 @@ function loadShortcutOverrides(): Record<string, string> {
   }
 }
 export const [shortcutOverrides, setShortcutOverrides] =
-  createSignal<Record<string, string>>(loadShortcutOverrides());
-function persistShortcuts(next: Record<string, string>) {
+  createSignal<Record<string, ShortcutBinding>>(loadShortcutOverrides());
+function persistShortcuts(next: Record<string, ShortcutBinding>) {
   // Like changeAccent: a refused write is announced and NOT applied, so the
   // shortcut the user sees is the one that will still be there after a restart.
   if (!saveStr(SHORTCUTS_KEY, JSON.stringify(next), "keyboard shortcuts")) return;
   setShortcutOverrides(next);
 }
-export function setShortcutOverride(id: string, binding: string) {
+export function setShortcutOverride(id: string, binding: ShortcutBinding) {
   persistShortcuts({ ...shortcutOverrides(), [id]: binding });
 }
 export function resetShortcutOverride(id: string) {
@@ -919,7 +923,7 @@ export interface SidebarBlock {
   blockPos?: number[];
   collapsed?: boolean;
 }
-export type SidebarItem = SidebarPage | SidebarBlock;
+export type SidebarItem = SidebarPage | SidebarBlock | SidebarQuery;
 
 export interface HistorySidebarContext {
   open: boolean;
@@ -930,6 +934,7 @@ export interface HistorySidebarContext {
  * array index, it survives closing a neighbor and page renames are re-keyed by
  * renamePageInNavigation. */
 export function sidebarItemKey(item: SidebarItem): string {
+  if (item.kind === "query") return sidebarQueryKey(item);
   return item.kind === "page"
     ? `page:${item.pageKind}:${item.name}`
     : `block:${item.uuid}`;
@@ -946,6 +951,7 @@ function sameSidebarItems(left: readonly SidebarItem[], right: readonly SidebarI
     if (item.kind === "page" && other.kind === "page") {
       return item.name === other.name && item.pageKind === other.pageKind && item.path === other.path;
     }
+    if (item.kind === "query") return other.kind === "query" && sameSidebarQuery(item, other);
     return item.kind === "block" && other.kind === "block"
       && item.uuid === other.uuid && item.page === other.page && item.pageKind === other.pageKind
       && item.path === other.path && sameBlockPos(item.blockPos, other.blockPos);
@@ -968,6 +974,7 @@ function validSidebarItem(i: unknown): i is SidebarItem {
     return typeof o.uuid === "string" && typeof o.page === "string"
       && (o.blockPos === undefined || parseBlockPos(o.blockPos) !== null);
   }
+  if (o.kind === "query") return validSidebarQuery(o);
   return false;
 }
 export function parseStoredSidebarItems(raw: string | null): SidebarItem[] {
@@ -1105,7 +1112,7 @@ export function openPageInSidebar(
     : targetOrName;
   pageKind = kind;
   path = targetPath;
-  if (pageKind === "page" && !path) name = navigationName(name);
+  if (pageKind === "page" && !path) ({ name, kind: pageKind } = navigationTarget(name));
   setRightSidebarOpen(true);
   // The working set is intentionally name-keyed. A duplicate physical file with
   // the same logical page name therefore replaces that one live sidebar slot;
@@ -1407,7 +1414,7 @@ export function requestBlockReferences(id: string) {
   setBlockReferencesRequest({ id, token: ++blockReferencesRequestToken });
 }
 
-export type SettingsTabId = "appearance" | "editor" | "journals" | "files" | "backups" | "graph" | "sharing" | "plugins" | "diagnostics" | "shortcuts" | "about";
+export type SettingsTabId = "appearance" | "themes" | "editor" | "journals" | "files" | "backups" | "graph" | "sharing" | "plugins" | "diagnostics" | "shortcuts" | "about";
 
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 
@@ -1415,8 +1422,8 @@ export const [settingsOpen, setSettingsOpen] = createSignal(false);
 // current editor has been committed and no UI interaction may create another
 // mutation until the transition either installs the new graph or aborts.
 export const [graphTransitioning, setGraphTransitioning] = createSignal(false);
-export const [settingsTabRequest, setSettingsTabRequest] = createSignal<SettingsTabId | null>(null);
-export function openSettings(tab?: SettingsTabId) {
+export const [settingsTabRequest, setSettingsTabRequest] = createSignal<SettingsTabId | "toolbar" | null>(null);
+export function openSettings(tab?: SettingsTabId | "toolbar") {
   if (tab) setSettingsTabRequest(tab);
   setSettingsOpen(true);
 }
@@ -1464,8 +1471,6 @@ export function openLightbox(src: string, gallery?: string[]) {
 // display filename. Null = closed.
 export const [audioPlayer, setAudioPlayer] =
   createSignal<{ url: string; name: string } | null>(null);
-
-export { pageIdentityKey };
 
 export const [switcherOpen, setSwitcherOpen] = createSignal(false);
 export const [switcherPluginBlock, setSwitcherPluginBlock] = createSignal<OwnedPluginBlockSnapshot | null>(null);
@@ -1521,5 +1526,5 @@ export function closePdfExport() {
 
 /** Effective graph-local OG accent-removal setting for frontend search views. */
 export function searchRemoveAccents(): boolean {
-  return graphMeta()?.enable_search_remove_accents !== false;
+  return graphMeta()?.enable_search_remove_accents ?? true;
 }

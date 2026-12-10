@@ -4,13 +4,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.hoisted(() => Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" }));
 
 import { render } from "solid-js/web";
-import { editorIn, type EditorDriver } from "../tests/editorDriver";
+import { editorIn, type EditorDriver, type EditorKind } from "../tests/editorDriver";
+import { useEditorKind } from "../tests/editorKind";
 import { initParser } from "../render/parse";
 import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { doc } from "../document/model";
 import { endEdit, startEditing } from "../editorController";
 import { installKeybindings } from "../keybindings";
+import type { ShortcutBinding } from "../shortcutBindings";
 import { Block } from "./Block";
 
 // GH #1044: Redo answers Logseq's two keys, mod+shift+z and mod+y: on a Mac,
@@ -33,7 +35,7 @@ const cmd = (key: string, shiftKey = false) => ({ key, code: `Key${key.toUpperCa
 
 /** A block being edited, " beta" typed after "alpha" and taken back by Cmd+Z.
  *  Returns the block's editor as mounted now: Undo can remount it. */
-function typedThenUndone(overrides: Record<string, string> = {}): () => EditorDriver {
+function typedThenUndone(overrides: Record<string, ShortcutBinding> = {}): () => EditorDriver {
   const disposeKeys = installKeybindings(overrides);
   loadSingle({ name: "Redo keys", kind: "page", title: "Redo keys", pre_block: null, blocks: [
     { id: ID, raw: "alpha", collapsed: false, children: [] },
@@ -54,8 +56,8 @@ function typedThenUndone(overrides: Record<string, string> = {}): () => EditorDr
   return editor;
 }
 
-// Stable has the textarea editor only (develop also runs these on CM6).
-describe("GH #1044 Redo keys on macOS", () => {
+describe.each<EditorKind>(["textarea", "cm6"])("GH #1044 Redo keys on macOS (%s)", kind => {
+  useEditorKind(kind);
   beforeEach(() => { expect(navigator.platform).toBe("MacIntel"); });
 
   it("Cmd+Y brings back the typing Undo took back (the report)", () => {

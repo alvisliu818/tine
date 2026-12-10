@@ -9,6 +9,7 @@ use tine_core::query::{
     ir::{ExecutionContext, Query},
 };
 use tine_core::refs::page_key;
+use tine_core::BlockId;
 
 /// In-memory, binding-owned readers. These never enter a checkpoint.
 #[derive(Clone, serde::Deserialize)]
@@ -123,8 +124,15 @@ impl QueryTarget {
             QuerySubscription::Query { query, context } => {
                 let today = tine_core::date::JournalDate::today();
                 let resolved = tine_core::query::resolve_for_execution(query, context, today);
-                (!resolved.query().is_invalid())
-                    .then(|| crate::query::exec::plan(graph, resolved.query(), today, false))
+                (!resolved.query().is_invalid()).then(|| {
+                    crate::query::exec::plan(
+                        graph,
+                        resolved.query(),
+                        today,
+                        false,
+                        !resolved.keeps_block_children(),
+                    )
+                })
             }
             QuerySubscription::Source { source, dialect } => {
                 let parsed = graph.with_pages(|pages| {
@@ -300,6 +308,7 @@ pub(super) struct ChangeSummary {
     text_to: BTreeSet<String>,
     tags_to: BTreeSet<String>,
     tag_table_to: BTreeSet<String>,
+    tag_table_membership_to: BTreeSet<String>,
     refs_to: BTreeSet<String>,
     query_to: BTreeSet<String>,
     days: bool,
@@ -323,7 +332,157 @@ impl ChangeSummary {
     }
 }
 
+/// A publication changing more paths than this publishes `full`; a page
+/// lifecycle decides that before any per-path preparation (`snapshot.rs`).
+pub(super) const PRECISE_PATHS: usize = 32;
+
+/// One page's active entry and document on one side of a publication.
+type PageSide = (PageEntry, Arc<Document>);
+
+/// A publication that moved page names, as the edit list the summary already
+/// reads: a page that left is an edit to the empty document, one that came
+/// is an edit from it, so its own blocks, references, properties, tags and
+/// templates are named as for any edit (one producer, AR-1).
+struct Lifecycle {
+    edits: Vec<(PageEntry, Arc<Document>, Arc<Document>)>,
+    /// Per edit: a page that came or left, which counts as changed even with
+    /// an empty document (a created empty page still changes its readers).
+    moved: Vec<bool>,
+    /// The entries whose name came (`true`, this generation) or left.
+    names: Vec<(bool, PageEntry)>,
+}
+
+impl Lifecycle {
+    fn of(changes: &[(Option<PageSide>, Option<PageSide>)]) -> Self {
+        let empty = Arc::new(Document::default());
+        let mut lifecycle = Lifecycle {
+            edits: Vec::new(),
+            moved: Vec::new(),
+            names: Vec::new(),
+        };
+        for change in changes {
+            match change {
+                (Some((was, before)), Some((now, after)))
+                    if was.name == now.name && was.kind == now.kind =>
+                {
+                    lifecycle
+                        .edits
+                        .push((now.clone(), Arc::clone(before), Arc::clone(after)));
+                    lifecycle.moved.push(false);
+                }
+                (before, after) => {
+                    if let Some((was, doc)) = before {
+                        lifecycle
+                            .edits
+                            .push((was.clone(), Arc::clone(doc), Arc::clone(&empty)));
+                        lifecycle.moved.push(true);
+                        lifecycle.names.push((false, was.clone()));
+                    }
+                    if let Some((now, doc)) = after {
+                        lifecycle
+                            .edits
+                            .push((now.clone(), Arc::clone(&empty), Arc::clone(doc)));
+                        lifecycle.moved.push(true);
+                        lifecycle.names.push((true, now.clone()));
+                    }
+                }
+            }
+        }
+        lifecycle
+    }
+
+    /// An ordinary edit list, owned so fileless rows can join it.
+    fn of_edits(edits: &[(PageEntry, Arc<Document>, Arc<Document>)]) -> Self {
+        Lifecycle {
+            moved: vec![false; edits.len()],
+            edits: edits.to_vec(),
+            names: Vec::new(),
+        }
+    }
+}
+
+/// The pages without a file a publication brought or removed, in canonical
+/// key order as `(came, row)`: a child brings its parent and its last removes it, a
+/// page's references bring reference-only pages, and a file taking or leaving
+/// a name removes or brings that name's fileless row (review F1). Candidates:
+/// a moved page's name and references, an edited page's references that came
+/// or went, and their namespace prefixes, including a child's prefixes when
+/// it gains or loses its last text. Each is looked up on both sides. No probes
+/// for ordinary typing. `None` when there are candidates but a
+/// side's fileless inputs are not resident (never built here): the caller then
+/// treats every reader that can list one as touched.
+fn fileless_changes(
+    old: &ReadSnapshot,
+    new: &ReadSnapshot,
+    edits: &[(PageEntry, Arc<Document>, Arc<Document>)],
+    moved: impl Fn(usize) -> bool,
+) -> Option<Vec<(bool, crate::model::fileless_names::FilelessName)>> {
+    let mut spellings = BTreeSet::new();
+    for (i, (entry, before, after)) in edits.iter().enumerate() {
+        let moved = moved(i);
+        if before == after && !moved {
+            continue;
+        }
+        let refs = |graph: &ReadSnapshot, doc: &Document| -> BTreeSet<String> {
+            crate::model::collect_document_referenced_names(doc, graph.config())
+                .into_iter()
+                .collect()
+        };
+        let (was, now) = (refs(old, before), refs(new, after));
+        let mut names: Vec<String> = if moved {
+            was.union(&now).cloned().collect()
+        } else {
+            was.symmetric_difference(&now).cloned().collect()
+        };
+        if moved {
+            names.push(entry.name.clone());
+        }
+        if crate::model::namespace_parents::document_supplies_parents(before)
+            != crate::model::namespace_parents::document_supplies_parents(after)
+        {
+            spellings.extend(
+                crate::model::namespace_parents::parent_prefixes(&entry.name)
+                    .map(|(prefix, _)| prefix.to_owned()),
+            );
+        }
+        for name in names {
+            spellings.extend(
+                crate::model::namespace_parents::parent_prefixes(&name)
+                    .map(|(prefix, _)| prefix.to_owned()),
+            );
+            spellings.insert(name);
+        }
+    }
+    if spellings.is_empty() {
+        return Some(Vec::new());
+    }
+    let rows = |graph: &ReadSnapshot| {
+        let mut rows = BTreeMap::new();
+        for name in &spellings {
+            #[cfg(feature = "test-faults")]
+            crate::cost_counters::lifecycle_probe();
+            if let Some(row) = graph.resident_reference_only_page(name)? {
+                rows.insert(page_key(&row.name), row);
+            }
+        }
+        Some(rows)
+    };
+    let (was, now) = (rows(old)?, rows(new)?);
+    let mut changes = Vec::new();
+    for key in was.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
+        let (was, now) = (was.get(key), now.get(key));
+        if was != now {
+            changes.extend(was.map(|row| (false, row.clone())));
+            changes.extend(now.map(|row| (true, row.clone())));
+        }
+    }
+    Some(changes)
+}
+
 impl Snapshot {
+    /// `page_changes`: when `names_changed`, both sides of every changed path
+    /// (`ReadSnapshot::page_changes`); `None` publishes `full`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn change_summary(
         &self,
         old: Option<&Self>,
@@ -337,13 +496,15 @@ impl Snapshot {
                 Arc<tine_core::doc::Document>,
             )],
         >,
+        page_changes: Option<&[(Option<PageSide>, Option<PageSide>)]>,
         unlinked_targets: &[String],
         query_targets: &[(String, Arc<Mutex<QueryTarget>>)],
     ) -> ChangeSummary {
+        let page_changes = page_changes.filter(|_| names_changed);
         let mut summary = ChangeSummary {
             rev: self.rev.0.to_string(),
             inventory_changed,
-            full: names_changed || paths.len() > 32,
+            full: names_changed && page_changes.is_none() || paths.len() > PRECISE_PATHS,
             day: Some(tine_core::date::JournalDate::today().ordinal_key()),
             ..Default::default()
         };
@@ -356,11 +517,92 @@ impl Snapshot {
             return summary;
         };
         summary.full |= old.answers.2.day != summary.day || self.unreadable != old.unreadable;
-        let Some(edits) = edits else {
+        for name in self.graph.path_reference_membership_changes(&old.graph) {
+            for graph in [&old.graph, &self.graph] {
+                summary
+                    .tag_table_membership_to
+                    .extend(crate::query::reference_invalidation_names(graph, name));
+            }
+        }
+        let mut lifecycle = page_changes.map(Lifecycle::of);
+        let Some(current) = lifecycle.as_ref().map_or(edits, |l| Some(&l.edits[..])) else {
             summary.full = true; // create, delete, rename, or unavailable old bytes
             dirty_query_plans(query_targets);
             return summary;
         };
+        // One fileless delta for both memo eviction and mounted queries.
+        // Synthetic edits also name the other page readers. A full summary
+        // skips comparison but still retires possibly stale page-query memos.
+        let fileless = if summary.full {
+            None
+        } else {
+            fileless_changes(&old.graph, &self.graph, current, |i| {
+                lifecycle.as_ref().is_some_and(|l| l.moved[i])
+            })
+        };
+        let fileless_keys = fileless.as_ref().map(|rows| {
+            let mut keys: Vec<_> = rows.iter().map(|(_, row)| page_key(&row.name)).collect();
+            keys.dedup();
+            keys
+        });
+        self.graph.drop_fileless_listings(fileless_keys.as_deref());
+        if let Some(rows) = fileless.filter(|rows| !rows.is_empty()) {
+            if lifecycle.is_none() {
+                lifecycle = edits.map(Lifecycle::of_edits);
+            }
+            let lifecycle = lifecycle.as_mut().expect("an edit list");
+            let empty = Arc::new(Document::default());
+            for (came, row) in rows {
+                let entry = row.page_entry();
+                lifecycle
+                    .edits
+                    .push((entry.clone(), Arc::clone(&empty), Arc::clone(&empty)));
+                lifecycle.moved.push(true);
+                lifecycle.names.push((came, entry));
+            }
+        }
+        let edits = lifecycle
+            .as_ref()
+            .map_or_else(|| edits.unwrap_or_default(), |l| &l.edits[..]);
+        let moved = |i: usize| lifecycle.as_ref().is_some_and(|l| l.moved[i]);
+        // An alias edit regroups pages: a reference query matches a page's
+        // whole alias group (D-20261019-Q8), so it can change an answer on a
+        // page the edit never touched. Decided before the query readers are
+        // classified, so they fire and renew their plans (CM step 2 batch 9).
+        summary.full |= edits.iter().any(|(_, before, after)| {
+            crate::query::document_alias_spellings(before)
+                != crate::query::document_alias_spellings(after)
+        });
+        // A name that came or left. Its own page's readers, and every reader
+        // of a name in its group (old and new generation), are named; an
+        // alias another page declares for it regroups pages (`full`, as an
+        // alias edit). A name that spells a journal day (a journal, or an
+        // ordinary page named like a date) reshapes the day classes that
+        // reference queries hold (`ref_classes.rs`), so those plans renew.
+        let mut day_keys = Vec::new();
+        for (_, entry) in lifecycle.iter().flat_map(|l| &l.names) {
+            let key = page_key(&entry.name);
+            summary.full |= [&old.graph, &self.graph]
+                .iter()
+                .any(|graph| graph.alias_edges().neighbors(&key).next().is_some());
+            // A fileless day is a virtual journal: a day, not a journal file.
+            let day =
+                entry.kind == PageKind::Journal || self.journal_format.parse(&entry.name).is_some();
+            let journal = entry.kind == PageKind::Journal && entry.rel_path.is_some();
+            if day {
+                day_keys.push(key.clone());
+            }
+            summary.journals |= journal;
+            summary.days |= day;
+            summary.pages.insert(key);
+            for graph in [&old.graph, &self.graph] {
+                for name in crate::query::reference_invalidation_names(graph, &entry.name) {
+                    summary.links_to.insert(name.clone());
+                    summary.text_to.insert(name.clone());
+                    summary.tags_to.insert(name);
+                }
+            }
+        }
         let config = ParseConfig::from_config(self.graph.config());
         // No query work when no reader is registered. Otherwise derive one
         // facts pair per edited page, shared by all mounted queries.
@@ -383,20 +625,26 @@ impl Snapshot {
                 continue;
             }
             let dirty = summary.full
+                || !day_keys.is_empty()
+                    && target.plan.as_ref().is_some_and(|plan| {
+                        plan.reference_classes_reshaped_by(&old.graph, &day_keys)
+                    })
                 || facts.iter().any(|(was, now)| {
                     target.plan.as_ref().is_some_and(|plan| {
                         plan.registry().is_some() && was.registry_rows_differ(now)
                             || plan.reads_tag_targets() && was.tags() != now.tags()
                     })
                 });
+            // The same changed fileless keys that retired carried memos.
+            let listed = target.plan.as_ref().is_some_and(|plan| {
+                plan.may_list_fileless(fileless_keys.as_deref(), &self.journal_format)
+            });
             // Time can change a displayed answer even when this publication
             // has no changed document to pass to the shared edit predicate.
             let touched = target.plan.as_ref().is_some_and(Plan::reads_clock)
-                || edits
-                    .iter()
-                    .zip(&facts)
-                    .any(|((entry, before, after), (was, now))| {
-                        if before == after {
+                || edits.iter().zip(&facts).enumerate().any(
+                    |(i, ((entry, before, after), (was, now)))| {
+                        if before == after && !moved(i) {
                             return false;
                         }
                         match &target.request {
@@ -409,13 +657,25 @@ impl Snapshot {
                                 })
                             }
                             QuerySubscription::Query { .. } | QuerySubscription::Source { .. } => {
-                                target.plan.as_ref().is_none_or(|plan| {
-                                    plan.touches_edit(entry, before, after, was, now, &config)
-                                })
+                                // Fileless rows use `listed`, including rows
+                                // absent from the generation evaluated here.
+                                entry.rel_path.is_some()
+                                    && target.plan.as_ref().is_none_or(|plan| {
+                                        plan.touches_edit(
+                                            &self.graph,
+                                            entry,
+                                            before,
+                                            after,
+                                            was,
+                                            now,
+                                            &config,
+                                        )
+                                    })
                             }
                         }
-                    });
-            if touched || target.dirty || dirty {
+                    },
+                );
+            if touched || listed || target.dirty || dirty {
                 summary.query_to.insert(id.clone());
             }
             // A stale global dependency cannot classify future edits safely.
@@ -423,14 +683,24 @@ impl Snapshot {
             // particular, never rebuild the O(graph) tag-target set here.
             target.dirty |= dirty;
         }
-        for (entry, before, after) in edits {
-            if before == after {
+        for (i, (entry, before, after)) in edits.iter().enumerate() {
+            if before == after && !moved(i) {
                 continue;
             }
             let key = page_key(&entry.name);
             summary.pages.insert(key.clone());
-            summary.journals |= entry.kind == PageKind::Journal;
-            summary.days |= summary.journals;
+            let day = entry.kind == PageKind::Journal;
+            // `journals` means journal files (the calendar dots); a fileless
+            // day row is a virtual journal and sets only `days`.
+            summary.journals |= day && entry.rel_path.is_some();
+            // `days` is the feed's day set and Upcoming (files listed, days
+            // referenced, planning). Editing an existing journal changes none
+            // of them by itself; its body reaches a loaded feed day through
+            // the page's own reload (D-20261102-PERF, audit row 9). A journal
+            // page that came or left (create, delete, rename, or a fileless
+            // day row) changes the listed days.
+            summary.days |= day && moved(i);
+            //
             // Inspect parsed facts of this edited page only, on both sides so
             // removing planning/template metadata invalidates its old answer.
             for doc in [before, after] {
@@ -449,8 +719,6 @@ impl Snapshot {
                 }
             }
             changed_blocks(&before, &after, &mut summary.blocks);
-            summary.full |= crate::query::document_alias_spellings(&before)
-                != crate::query::document_alias_spellings(&after);
             let properties = |doc: &Document| {
                 let mut result: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 for (key, value) in crate::query::page_properties::page_facets(doc).0 {
@@ -515,11 +783,7 @@ impl Snapshot {
                 );
                 for target in unlinked_targets {
                     if crate::query::changed_page_affects_unlinked(
-                        graph,
-                        target,
-                        entry,
-                        &selected,
-                        header.as_ref(),
+                        graph, target, entry, &selected, &header,
                     ) {
                         summary.text_to.insert(page_key(target));
                     }
@@ -728,17 +992,17 @@ impl Store {
 fn changed_blocks(before: &Document, after: &Document, out: &mut BTreeSet<String>) {
     fn flatten<'a>(
         roots: &'a [DocBlock],
-        parent: &'a str,
-        map: &mut HashMap<&'a str, (&'a DocBlock, &'a str, usize)>,
+        parent: Option<&'a BlockId>,
+        map: &mut HashMap<&'a BlockId, (&'a DocBlock, Option<&'a BlockId>, usize)>,
     ) {
         for (position, block) in roots.iter().enumerate() {
             map.insert(&block.uuid, (block, parent, position));
-            flatten(&block.children, &block.uuid, map);
+            flatten(&block.children, Some(&block.uuid), map);
         }
     }
     let (mut was, mut now) = (HashMap::new(), HashMap::new());
-    flatten(&before.roots, "", &mut was);
-    flatten(&after.roots, "", &mut now);
+    flatten(&before.roots, None, &mut was);
+    flatten(&after.roots, None, &mut now);
     let mut changed = HashSet::new();
     for id in was.keys().chain(now.keys()) {
         let equal = match (was.get(id), now.get(id)) {
@@ -758,12 +1022,12 @@ fn changed_blocks(before: &Document, after: &Document, out: &mut BTreeSet<String
             changed.insert(*id);
         }
     }
-    fn emit(roots: &[DocBlock], changed: &HashSet<&str>, out: &mut BTreeSet<String>) -> bool {
+    fn emit(roots: &[DocBlock], changed: &HashSet<&BlockId>, out: &mut BTreeSet<String>) -> bool {
         let mut any = false;
         for block in roots {
             let descendants = emit(&block.children, changed, out);
-            if descendants || changed.contains(block.uuid.as_str()) {
-                out.insert(block.uuid.clone());
+            if descendants || changed.contains(&block.uuid) {
+                out.insert(block.uuid.to_string());
                 if let Some(id) = tine_core::refs::block_id(block.raw(), block.is_org()) {
                     out.insert(id);
                 }

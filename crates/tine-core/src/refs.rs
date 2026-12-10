@@ -5,8 +5,13 @@
 use crate::config::FileNameFormat;
 
 #[path = "page_identity.rs"]
-mod page_identity;
+pub(crate) mod page_identity;
+pub use page_identity::fold_file_name;
 pub use page_identity::page_key;
+
+#[path = "refs_label.rs"]
+pub(crate) mod label;
+pub use label::{markdown_page_link, FileLabel};
 
 /// Comparison form for page identity. NFC composition requires allocation; this
 /// deliberately delegates to the canonical key so cache scans cannot drift.
@@ -20,14 +25,139 @@ pub fn normalize(name: &str) -> String {
     page_key(name)
 }
 
-/// OG's page-reference closure: the name and each nonempty namespace ancestor.
-/// Inputs retain their spelling; callers fold page identity before comparing.
-/// Work and output depend only on this name, never on graph size.
+/// Whether `name` is a namespace name: OG `text.cljs namespace-page?`
+/// (`deps/graph-parser/src/logseq/graph_parser/text.cljs:79`, logseq/logseq
+/// 6e7afa8eb). It contains `/`, does not start with `./` or `../`, and is not a
+/// URL (`util.cljs url?`: `new URL(s)` parses and its origin is not `"null"`,
+/// which holds for `http`, `https`, `ws`, `wss`, `ftp` and a `blob:` of one of
+/// them, not for `mailto:`, `file:` or an unknown scheme). Every consumer of
+/// "which namespace pages does this name give" asks this, through
+/// [`namespace_refs`]: a page's namespace parents, Linked References' namespace
+/// closure, the queries' namespace closure; and directly the rename's moved
+/// subtree and own-child guard (model round 10, S15) and the inventory wire's
+/// `not_namespace` flag the namespace views read. The URL parse runs only for
+/// a name with both `/` and `:`.
+pub fn is_namespace_name(name: &str) -> bool {
+    name.contains('/')
+        && !name.starts_with("../")
+        && !name.starts_with("./")
+        && !url_has_origin(name)
+}
+
+/// OG `gp-util/url?` (`util.cljs:82`): `name` parses as a WHATWG URL whose
+/// origin is not opaque (`"null"`). Only [`is_namespace_name`] asks it (and the
+/// conformance harness, which hands it to the model as `urlHasOrigin`). Cheap
+/// for a name without `:` (no parse).
+pub fn url_has_origin(name: &str) -> bool {
+    name.contains(':') && url::Url::parse(name).is_ok_and(|parsed| parsed.origin().is_tuple())
+}
+
+/// OG's page-reference closure: the name and each nonempty namespace ancestor
+/// (only the name itself when it is not a namespace name,
+/// [`is_namespace_name`]). Inputs retain their spelling; callers fold page
+/// identity before comparing. Work and output depend only on this name, never
+/// on graph size.
 pub fn namespace_refs(name: &str) -> impl Iterator<Item = &str> {
-    name.match_indices('/')
+    let prefixes = if is_namespace_name(name) { name } else { "" };
+    prefixes
+        .match_indices('/')
         .map(move |(at, _)| &name[..at])
         .chain(std::iter::once(name))
         .filter(|name| !name.is_empty())
+}
+
+/// How a rename spells the names it writes: the graph's file-name format
+/// (Org `file:` link stems) and its journal format, whose days are never
+/// respelled (model O2: "Days ... are never respelled"; D-20261106-R13 C2C3).
+/// A bare [`FileNameFormat`] converts with no journal format, for a text that
+/// holds no day (the bundled Guide's links, tests).
+#[derive(Clone, Copy)]
+pub struct RenameFormat<'a> {
+    pub names: FileNameFormat,
+    pub days: Option<&'a crate::date::JournalFormat>,
+}
+
+impl<'a> RenameFormat<'a> {
+    /// A graph's rename spelling: its file-name and journal formats.
+    pub fn new(names: FileNameFormat, days: &'a crate::date::JournalFormat) -> Self {
+        Self {
+            names,
+            days: Some(days),
+        }
+    }
+}
+
+impl From<FileNameFormat> for RenameFormat<'_> {
+    fn from(names: FileNameFormat) -> Self {
+        Self { names, days: None }
+    }
+}
+
+/// [`renamed_page_name`] for one name site a rename writes, through
+/// [`pinned_site`]. The rewriter's page sites and the store's title check
+/// share it.
+pub fn renamed_site_name<'a>(
+    name: &str,
+    pages: &'a std::collections::HashMap<String, String>,
+    days: Option<&crate::date::JournalFormat>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    pinned_site(name, days, || renamed_page_name(name, pages))
+}
+
+/// The day pin, the one answer for every site a rename writes (a page name, a
+/// property key, a query argument): `rename` answers a site's new spelling,
+/// and a site spelled as a day (the graph's one date answer,
+/// `JournalFormat::parse`, accepts the whole site name) keeps its spelling (O2
+/// "days are never respelled"; O4 "a day under the source ... stays, and the
+/// rename proceeds"). The day test runs only for a site the rename would
+/// otherwise respell.
+pub fn pinned_site<T>(
+    name: &str,
+    days: Option<&crate::date::JournalFormat>,
+    rename: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    rename().filter(|_| days.is_none_or(|days| days.parse(name).is_none()))
+}
+
+/// The renamed spelling of a page name, including unclaimed namespace
+/// members. `pages` maps old page keys to new display names. O(namespace
+/// depth). A rename's sites use [`renamed_site_name`]; a property key uses it
+/// over the property-key fold of the same map (`refs_rename::Renames::key`).
+pub fn renamed_page_name<'a, V: AsRef<str>>(
+    name: &str,
+    pages: &'a std::collections::HashMap<String, V>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    renamed_page_destination(name, pages).map(|(to, prefix)| {
+        if prefix == name.len() {
+            std::borrow::Cow::Borrowed(to)
+        } else {
+            std::borrow::Cow::Owned(format!("{to}{}", &name[prefix..]))
+        }
+    })
+}
+
+/// O1's substituted prefix, shared by title parts and retained inner sites.
+pub(crate) fn renamed_site_prefix(
+    name: &str,
+    pages: &std::collections::HashMap<String, String>,
+    days: Option<&crate::date::JournalFormat>,
+) -> usize {
+    pinned_site(name, days, || renamed_page_destination(name, pages))
+        .map_or(0, |(_, prefix)| prefix)
+}
+
+fn renamed_page_destination<'a, V: AsRef<str>>(
+    name: &str,
+    pages: &'a std::collections::HashMap<String, V>,
+) -> Option<(&'a str, usize)> {
+    if let Some(to) = pages.get(&page_key(name)) {
+        return Some((to.as_ref(), name.len()));
+    }
+    namespace_refs(name)
+        .filter(|prefix| prefix.len() < name.len())
+        .filter_map(|prefix| pages.get(&page_key(prefix)).map(|to| (prefix, to)))
+        .last()
+        .map(|(prefix, to)| (to.as_ref(), prefix.len()))
 }
 
 /// Pages whose text is never a reference source: the target page itself (OG
@@ -56,104 +186,13 @@ impl ReferenceSourceExclusions {
     }
 }
 
-fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.')
-}
-
-/// Whether byte `pos` is inside a code range, using a monotone cursor. The callers
-/// (`rename_refs_multi`, `rename_tags_property`) scan left-to-right with a monotonically
-/// increasing `pos`, and `ranges` are ascending + non-overlapping (see
-/// `code_ranges_for`), so we advance `cursor` past spent ranges instead of scanning
-/// ALL ranges for every byte — making rename O(n) instead of O(n·ranges).
-fn in_code_at(pos: usize, ranges: &[std::ops::Range<usize>], cursor: &mut usize) -> bool {
-    while *cursor < ranges.len() && ranges[*cursor].end <= pos {
-        *cursor += 1;
-    }
-    ranges.get(*cursor).is_some_and(|r| r.contains(&pos))
-}
-
-/// Parser-owned literal bytes, including nested blocks and Org inline literals.
-fn code_ranges_for(raw: &str, is_org: bool) -> Vec<std::ops::Range<usize>> {
-    crate::block_regions::parse(raw, is_org)
-        .literals
-        .into_iter()
-        .map(|r| r.0..r.1)
-        .collect()
-}
-
-/// Ask lsdoc once for tag names and exact source extents. Parsing a suffix at
-/// every `#` would make namespace rename quadratic. Mask the existing literal
-/// ranges first, retaining byte offsets and line breaks, so inline parsing
-/// cannot pair code delimiters across separate fenced blocks.
-/// OG 0.10.9 `replace-tag-ref!` only allows trailing commas/dots; the rename
-/// contract here follows lsdoc's complete token, including its other delimiters.
-fn tag_tokens_for(
-    raw: &str,
-    is_org: bool,
-    code: &[std::ops::Range<usize>],
-    properties: &[crate::block_regions::Property],
-) -> std::collections::HashMap<usize, (usize, String)> {
-    use lsdoc::ast::{Inline, Span};
-    let mut masked = raw.as_bytes().to_vec();
-    // Inline parsing must not turn parser-owned Org directive names (such as
-    // `#+TITLE:`) into bare tags when renaming a page named `+TITLE`.
-    let directives = properties
-        .iter()
-        .filter(|p| p.directive)
-        .map(|p| p.line.0..p.value_range.0);
-    for range in code.iter().cloned().chain(directives) {
-        for byte in &mut masked[range] {
-            if !matches!(*byte, b'\n' | b'\r') {
-                *byte = b' ';
-            }
-        }
-    }
-    let masked = String::from_utf8(masked).expect("literal masks preserve UTF-8");
-    let inline = crate::render::parse_inline_bounded(&masked, if is_org { "org" } else { "md" })
-        .unwrap_or_default();
-    let mut pending = vec![inline.as_slice()];
-    let mut tokens = std::collections::HashMap::new();
-    while let Some(nodes) = pending.pop() {
-        for node in nodes {
-            match node {
-                Inline::Tag {
-                    children,
-                    span: Some(Span(start, end)),
-                } => {
-                    let mut name = String::new();
-                    crate::doc::tag_text(children, &mut name);
-                    tokens.insert(*start, (*end, normalize(&name)));
-                }
-                Inline::Emphasis { children, .. }
-                | Inline::Subscript { children, .. }
-                | Inline::Superscript { children, .. } => pending.push(children),
-                Inline::Link { label, .. } => pending.push(label),
-                _ => {}
-            }
-        }
-    }
-    tokens
-}
-
-/// A `#tag` is only a tag at a word boundary: `#` at the start, or preceded by a
-/// char that isn't itself tag-body material. So `word#x`, `ex.com#x`, `path/#x`
-/// (URL fragments) are NOT tags — matching OG — while ` #x`, `(#x`, `]#x` are.
-/// (`[[name]]` links don't need this; they're bracket-delimited.)
-fn tag_boundary(raw: &str, i: usize) -> bool {
-    i == 0
-        || raw[..i]
-            .chars()
-            .next_back()
-            .map_or(true, |c| !is_tag_char(c))
-}
-
 // NOTE: the OG-faithful page/block ref EXTRACTORS live in lsdoc (see
 // `render::block_refs` → `doc.rs` `projection()`, consumed by every query/backlink).
 // The hand-rolled `page_refs`/`block_refs`/`block_ref_ids`/`references_page` that
 // used to sit here were a dead second copy (only tests called them) — a "fix the
 // wrong file" trap — and were removed. What remains in this file is the LIVE half:
-// `normalize`, `rename_*`, `block_id`, the bracket-link/block-ref helpers (shared
-// with `publish.rs`), and parser-owned literal masks.
+// `normalize`, `rename_*` (whose sites come from the same evidence, `refs_rename.rs`),
+// `block_id` and the bracket-link/block-ref helpers.
 
 /// A block's `id::` property value (its uuid), if any.
 pub fn block_id(raw: &str, is_org: bool) -> Option<String> {
@@ -166,6 +205,7 @@ pub fn block_id(raw: &str, is_org: bool) -> Option<String> {
 /// BALANCED parens, so a URL that contains parens — `((uuid))`, `…/Foo_(bar)` — is
 /// captured whole instead of stopping at the first `)`. Returns (label, target,
 /// bytes consumed); only ASCII brackets are matched, so byte slicing is safe.
+#[cfg(test)]
 pub fn read_bracket_link(rest: &str) -> Option<(&str, &str, usize)> {
     let bytes = rest.as_bytes();
     if bytes.first() != Some(&b'[') {
@@ -198,6 +238,7 @@ pub fn read_bracket_link(rest: &str) -> Option<(&str, &str, usize)> {
 }
 
 /// The inner uuid if `url` is exactly a `((uuid))` block-ref target.
+#[cfg(test)]
 pub fn as_block_ref(url: &str) -> Option<&str> {
     url.trim()
         .strip_prefix("((")
@@ -205,281 +246,249 @@ pub fn as_block_ref(url: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// Rewrite every reference to ANY page in `renames` (keyed by `normalize(from)`,
-/// valued by the display `to`) in a SINGLE left-to-right pass, computing the
-/// code/fence ranges ONCE. This is the namespace-rename hot path: a primary page
-/// with K file-backed descendants used to rescan every graph file K times (once
-/// per `(old,new)` pair); now each file is scanned once against the whole rename
-/// set. Each matched ref is mapped by its own normalized name (no chaining — a
-/// reference to `A` always becomes `renames[A]`, even if some other pair renames
-/// to `A`). Org `[[file:…]]` links decode and re-encode their target stem
-/// through the graph's `file_name_format`, the codec the page move itself uses
-/// (master b8f73b9af107), so legacy, triple-lowbar and reserved-character
-/// targets name the renamed file.
-pub fn rename_refs_multi(
-    raw: &str,
-    renames: &std::collections::HashMap<String, String>,
-    is_org: bool,
-    file_name_format: FileNameFormat,
-) -> String {
-    let regions = crate::block_regions::parse(raw, is_org);
-    let code: Vec<_> = regions.literals.iter().map(|r| r.0..r.1).collect();
-    let tags = tag_tokens_for(raw, is_org, &code, &regions.properties);
-    let mut code_cur = 0usize; // monotone cursor into `code` (i only increases)
-    let mut out = String::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        let rest = &raw[i..];
-        // Inside a code fence / inline-code span, refs are literal — copy verbatim,
-        // never rewrite, so code examples aren't corrupted by a rename.
-        if !in_code_at(i, &code, &mut code_cur) {
-            // Org file link: `[[file:…/<stem>.org][desc]]` / `[[file:…/<stem>.org]]`.
-            // Its target is a path, not a `[[name]]`, so the generic handler below
-            // can't match it — rewrite the filename stem so the link survives the
-            // rename (L1). Only for org; markdown has no `file:` page links.
-            if is_org && rest.starts_with("[[") {
-                if let Some(end) = link_end(&rest[2..]) {
-                    if let Some(rw) =
-                        rewrite_org_file_link(&rest[2..2 + end], renames, file_name_format)
-                    {
-                        out.push_str(&rw);
-                        i += 2 + end + 2;
-                        continue;
-                    }
-                }
-            }
-            if let Some(after) = rest.strip_prefix("[[") {
-                if let Some(end) = link_end(after) {
-                    if let Some(to) = renames.get(&normalize(&after[..end])) {
-                        out.push_str(&format!("[[{to}]]"));
-                    } else {
-                        out.push_str(&raw[i..i + 2 + end + 2]);
-                    }
-                    i += 2 + end + 2;
-                    continue;
-                }
-            }
-            if tag_boundary(raw, i) {
-                if let Some(after) = rest.strip_prefix("#[[") {
-                    if let Some(end) = link_end(after) {
-                        if let Some(to) = renames.get(&normalize(&after[..end])) {
-                            out.push_str(&tag_for(to));
-                        } else {
-                            out.push_str(&raw[i..i + 3 + end + 2]);
-                        }
-                        i += 3 + end + 2;
-                        continue;
-                    }
-                }
-            }
-            // Bracketed tags keep the recovery above: an unmatched `#[[` must
-            // not swallow a later valid reference (C3W W3).
-            if rest.starts_with('#') && !rest.starts_with("#[[") && tag_boundary(raw, i) {
-                if let Some((end, name)) = tags.get(&i) {
-                    if let Some(to) = renames.get(name) {
-                        out.push_str(&tag_for(to));
-                    } else {
-                        out.push_str(&raw[i..*end]);
-                    }
-                    i = *end;
-                    continue;
-                }
-            }
-        }
-        // Only '[' and '#' can start a reference (master db17142fdf03, GH #406).
-        // Copy the intervening literal run at once; the next opener still checks
-        // its exact code-range position. Consume this character first so an
-        // unmatched opener also makes progress.
-        let first = rest.chars().next().unwrap().len_utf8();
-        let end = first + rest[first..].find(['[', '#']).unwrap_or(rest.len() - first);
-        out.push_str(&rest[..end]);
-        i += end;
-    }
-    out
-}
-
-/// End of a `[[…]]` body (the offset of its first `]]`), unless another `[[`
-/// opens before it. That opener is then not a link for rename: OG rewrites a
-/// literal `[[Old]]` wherever it stands (`replace-page-ref!`), so the scan
-/// resumes after one `[` and still finds `[[Old]]` in `use [[ to link [[Old]]`
-/// and inside a nested `[[a [[Old]] c]]` (C3W W3, L03), where taking the span to
-/// the first `]]` used to swallow the real reference and leave it stale.
-fn link_end(after: &str) -> Option<usize> {
-    let end = after.find("]]")?;
-    (!after[..end].contains("[[")).then_some(end)
-}
-
 pub use crate::block_regions::is_linkable_property_separator;
 
-/// Rewrite an org `[[file:…]]` link's inner text if its target file's basename
-/// (namespace-decoded `___`→`/`, extension stripped) normalizes to a key in
-/// `renames`. Returns the full replacement `[[file:…]]` (preserving dir,
-/// extension, and any `[desc]`), or `None` if it isn't a matching file link.
-/// Decodes and re-encodes through the graph's shared filename policy so legacy,
-/// triple-lowbar, and reserved-character targets match the transactional move.
-fn rewrite_org_file_link(
-    inner: &str,
-    renames: &std::collections::HashMap<String, String>,
-    file_name_format: FileNameFormat,
-) -> Option<String> {
-    let body = inner.strip_prefix("file:")?;
-    let (path_part, desc) = match body.find("][") {
-        Some(s) => (&body[..s], Some(&body[s + 2..])),
-        None => (body, None),
-    };
-    let slash = path_part.rfind('/').map(|p| p + 1).unwrap_or(0);
-    let (dir, file) = path_part.split_at(slash);
-    let (stem, ext) = match file.rsplit_once('.') {
-        Some((s, e)) => (s, format!(".{e}")),
-        None => (file, String::new()),
-    };
-    let decoded = crate::model::decode_page_name(stem, file_name_format);
-    let to = renames.get(&normalize(&decoded))?;
-    let new_stem = crate::model::encode_page_name(to, file_name_format);
-    let desc_part = desc.map(|d| format!("][{d}")).unwrap_or_default();
-    Some(format!("[[file:{dir}{new_stem}{ext}{desc_part}]]"))
-}
+#[path = "refs_rename.rs"]
+pub(crate) mod rename;
 
-/// `#to` if `to` is a bare-tag-safe name, else `#[[to]]`.
-fn tag_for(to: &str) -> String {
-    if to.chars().all(is_tag_char) && !to.is_empty() {
-        format!("#{to}")
-    } else {
-        format!("#[[{to}]]")
-    }
-}
-
-/// Rewrite **bare** page-name refs in `tags::` property values from `from` to
-/// `to`. `page_refs`/`rename_refs_multi` only see inline `[[..]]`/`#..`, so bare
-/// comma-separated tag names (`tags:: Old, Foo`) are invisible to them — yet
-/// Logseq indexes those as real references, so a rename must update them too.
-/// Bracketed (`[[..]]`) and `#`-prefixed values are left to `rename_refs_multi`.
-/// `tags::` lines inside a code fence are skipped (literal text, like inline
-/// refs in code). Whitespace, commas, and the `key::` prefix are preserved
-/// verbatim for byte-exact round-tripping of everything but the matched name.
-pub fn rename_tags_property(raw: &str, from: &str, to: &str, is_org: bool) -> String {
-    let mut map = std::collections::HashMap::with_capacity(1);
-    map.insert(normalize(from), to.to_string());
-    rename_tags_property_multi(raw, &map, is_org)
-}
-
-/// The one reference rewrite a page rename applies to a file's text:
-/// `renames`' links, tags and embeds ([`rename_refs_multi`]), then bare
-/// `tags::` values ([`rename_tags_property_multi`]), then the page selectors of
-/// export definition blocks, which name a page inside a query and so are no
-/// reference ([`crate::export_definition`]). Keys are raw old names,
-/// normalized here; values are display names. The store's rename steps and the
-/// rename planner both call this, so they cannot disagree on whether a rename
-/// changes a file. Pure, O(text).
-pub fn rename_rewrite(
+/// The one reference rewrite a page rename applies to a page's text: every
+/// place the reference evidence says names a renamed page (links, tags,
+/// embeds, nested-link names, linkable property members, property keys) and
+/// every page-name argument of a query or macro, respelled for the new name;
+/// every other byte is kept ([`rename`] has the classes and the declared OG
+/// differences). Keys are raw old names, normalized here; values are display
+/// names. The store's rename steps and the rename planner both call this, so
+/// they cannot disagree on whether a rename changes a file. Pure, O(text).
+pub fn rename_rewrite<'f>(
     text: &str,
     is_org: bool,
     renames: &[(String, String)],
-    file_name_format: FileNameFormat,
+    file_name_format: impl Into<RenameFormat<'f>>,
+) -> String {
+    rename_rewrite_recording(text, is_org, renames, file_name_format, None)
+}
+
+/// [`rename_rewrite`] that also records its edits: if supplied, `rewritten`
+/// receives distinct old/new logical-name pairs of edits actually spliced into
+/// the text (including macro/query/file-link targets). Rejected, overlapping
+/// and byte-identical edits contribute nothing. Recording costs O(name bytes)
+/// per proposed edit and retains unique pairs, with no additional parse or I/O.
+pub fn rename_rewrite_recording<'f>(
+    text: &str,
+    is_org: bool,
+    renames: &[(String, String)],
+    file_name_format: impl Into<RenameFormat<'f>>,
+    rewritten: Option<&mut std::collections::HashSet<(String, String)>>,
 ) -> String {
     let renames: std::collections::HashMap<String, String> = renames
         .iter()
         .map(|(from, to)| (normalize(from), to.clone()))
         .collect();
-    let renamed = rename_tags_property_multi(
-        &rename_refs_multi(text, &renames, is_org, file_name_format),
-        &renames,
+    rename::rewrite_page(
+        text,
         is_org,
-    );
-    crate::export_definition::rename_selectors(&renamed, is_org, &renames).unwrap_or(renamed)
+        &rename::Renames::new(&renames, file_name_format.into(), rewritten.is_some()),
+        rewritten,
+    )
 }
 
-/// Multi-target `rename_tags_property`: rewrite bare `tags::` values that
-/// normalize to ANY key in `renames` in a single pass (code ranges computed once).
-/// The namespace-rename companion to [`rename_refs_multi`].
-pub fn rename_tags_property_multi(
-    raw: &str,
-    renames: &std::collections::HashMap<String, String>,
+pub use rename::{RenameProposal, Site, SiteKind, Unrealized};
+
+/// Test oracle for native ranges from the outline authority. Merge inputs use
+/// their already-read native description; this independent entry remains for
+/// reader-coordinate tests. Tuples are (block, content start, level, indent).
+#[cfg(any(test, feature = "test-faults"))]
+pub fn physical_outline(
+    text: &str,
     is_org: bool,
+) -> Vec<(std::ops::Range<usize>, usize, u32, usize)> {
+    let format = if is_org {
+        crate::outline::OutlineFormat::Org
+    } else {
+        crate::outline::OutlineFormat::Markdown
+    };
+    let headers =
+        crate::outline::headers(&crate::org::lone_cr_to_lf(text), format).unwrap_or_default();
+    let map = crate::doc::SourceMap::new(text, &[], Vec::new(), &headers, 0);
+    (headers.iter().enumerate())
+        .map(|(i, h)| {
+            let start = map.block_start(i).unwrap();
+            let end = map.block_start(i + 1).unwrap_or(text.len());
+            (start..end, start + h.prefix_len, h.level, h.content_indent)
+        })
+        .collect()
+}
+
+/// Prepare the physical span rewrite with its checked complete-text certificate
+/// and covered sites that could not be realized. O(page bytes), no I/O.
+pub fn rename_proposal<'f>(
+    text: &str,
+    is_org: bool,
+    renames: &std::collections::HashMap<String, String>,
+    format: impl Into<RenameFormat<'f>>,
+) -> Result<RenameProposal, crate::text_trace::TraceError> {
+    rename::proposal(
+        text,
+        is_org,
+        &rename::Renames::new(renames, format.into(), true),
+    )
+}
+
+/// A rename proposal and native reader coordinates from its same input parse.
+/// Merge allocation needs both; neither caller parses the input again.
+/// O(file bytes + projections), transient file-local data, no I/O.
+pub fn rename_described_proposal<'f>(
+    text: &str,
+    is_org: bool,
+    renames: &std::collections::HashMap<String, String>,
+    format: impl Into<RenameFormat<'f>>,
+) -> Result<(RenameProposal, crate::doc::native::NativeDocument), crate::text_trace::TraceError> {
+    rename::described_proposal(
+        text,
+        is_org,
+        &rename::Renames::new(renames, format.into(), true),
+    )
+}
+
+/// [`rename_rewrite`] with the renames already keyed by `normalize(old)`.
+pub fn rename_rewrite_keyed<'f>(
+    text: &str,
+    is_org: bool,
+    renames: &std::collections::HashMap<String, String>,
+    file_name_format: impl Into<RenameFormat<'f>>,
 ) -> String {
-    // The property parser requires this literal separator.
-    if !raw.contains("::") {
-        return raw.to_owned();
-    }
-    let code = code_ranges_for(raw, is_org);
-    let mut code_cur = 0usize; // monotone cursor (line_start only increases)
-    let mut out = String::with_capacity(raw.len());
-    let mut pos = 0usize;
-    for line in raw.split_inclusive('\n') {
-        let line_start = pos;
-        pos += line.len();
-        let content = line.strip_suffix('\n').unwrap_or(line);
-        if !in_code_at(line_start, &code, &mut code_cur) {
-            if let Some(vstart) = tags_value_start(content) {
-                out.push_str(&content[..vstart]);
-                out.push_str(&rewrite_bare_tags(&content[vstart..], renames));
-                out.push_str(&line[content.len()..]); // trailing '\n', if any
-                continue;
-            }
-        }
-        out.push_str(line);
-    }
-    out
+    rename::rewrite_page(
+        text,
+        is_org,
+        &rename::Renames::new(renames, file_name_format.into(), false),
+        None,
+    )
 }
 
-/// Byte offset where a `tags::` property line's value begins (just after `::`),
-/// or `None` if `line` isn't a `tags::` property line.
-fn tags_value_start(line: &str) -> Option<usize> {
-    let (k, _) = crate::doc::parse_property_line(line)?;
-    if !k.eq_ignore_ascii_case("tags") {
-        return None;
-    }
-    line.find("::").map(|i| i + 2)
+/// [`rename_rewrite_keyed`] for one held block's raw body.
+/// `rewritten` records applied edits as [`rename_rewrite_recording`] does.
+pub fn rename_block_raw<'f>(
+    raw: &str,
+    is_org: bool,
+    renames: &std::collections::HashMap<String, String>,
+    file_name_format: impl Into<RenameFormat<'f>>,
+    rewritten: Option<&mut std::collections::HashSet<(String, String)>>,
+) -> String {
+    rename::rewrite_block(
+        raw,
+        is_org,
+        &rename::Renames::new(renames, file_name_format.into(), rewritten.is_some()),
+        rewritten,
+    )
 }
 
-/// Rewrite a `tags::` value (the part after `::`): for each comma-separated
-/// segment whose trimmed, **bare** name normalizes to `target`, swap the name
-/// for `to`, keeping the segment's surrounding whitespace.
-fn rewrite_bare_tags(valpart: &str, renames: &std::collections::HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(valpart.len());
-    let mut rest = valpart;
-    loop {
-        let (seg, sep) = match rest.find(is_linkable_property_separator) {
-            Some(at) => {
-                let len = rest[at..].chars().next().map_or(1, char::len_utf8);
-                (&rest[..at], Some(&rest[at..at + len]))
-            }
-            None => (rest, None),
-        };
-        let trimmed = seg.trim();
-        let to = (!trimmed.is_empty() && !trimmed.starts_with("[[") && !trimmed.starts_with('#'))
-            .then(|| renames.get(&normalize(trimmed)))
-            .flatten(); // empty, or handled by rename_refs
-        match to {
-            Some(to) => {
-                let lead = seg.len() - seg.trim_start().len();
-                let trail = seg.trim_end().len();
-                out.push_str(&seg[..lead]);
-                out.push_str(to);
-                out.push_str(&seg[trail..]);
-            }
-            None => out.push_str(seg),
-        }
-        match sep {
-            Some(sep) => {
-                out.push_str(sep);
-                rest = &rest[seg.len() + sep.len()..];
-            }
-            None => return out,
-        }
-    }
+/// [`rename_rewrite_keyed`] for a held page DTO's `pre_block`: its page
+/// properties. `rewritten` records applied edits as
+/// [`rename_rewrite_recording`] does.
+pub fn rename_pre_block<'f>(
+    pre: &str,
+    is_org: bool,
+    renames: &std::collections::HashMap<String, String>,
+    file_name_format: impl Into<RenameFormat<'f>>,
+    rewritten: Option<&mut std::collections::HashSet<(String, String)>>,
+) -> String {
+    rename::rewrite_pre_block(
+        pre,
+        is_org,
+        &rename::Renames::new(renames, file_name_format.into(), rewritten.is_some()),
+        rewritten,
+    )
+}
+
+/// Whether a held block or pre-block needs a rename write or an O7 report.
+/// Target-only sites (macro arguments, queries, Org file stems) may have no
+/// reference selecting their page; unspellable ones still need a report.
+/// Reuses the local rewrite walk and its spelling decisions, O(text bytes),
+/// without a page parse, graph scan or I/O.
+pub fn rename_target_needs_report_or_write(
+    raw: &str,
+    org: bool,
+    pre_block: bool,
+    pages: &std::collections::HashMap<String, String>,
+    format: RenameFormat<'_>,
+) -> bool {
+    let renames = rename::Renames::new(pages, format, false);
+    rename::target_needs_report_or_write(raw, org, pre_block, &renames)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Single-target rewrite: the one-entry case of [`rename_refs_multi`], so the
-    /// tests exercise the same rewriter the graph rename uses.
+    /// CM step 2 batch 14 (S8 follow-up): OG `namespace-page?` excludes `./x`,
+    /// `../x` and URLs, so such a name gives no namespace parents and no
+    /// namespace-closure reference (`[[./x]]` is not a reference to page `.`).
+    #[test]
+    fn namespace_refs_follow_og_namespace_page() {
+        fn refs(name: &str) -> Vec<&str> {
+            namespace_refs(name).collect()
+        }
+        // Control: an ordinary namespaced name, and one with no `/`.
+        assert_eq!(refs("a/b"), ["a", "a/b"]);
+        assert_eq!(refs("a/b/c"), ["a", "a/b", "a/b/c"]);
+        assert_eq!(refs("plain"), ["plain"]);
+        assert_eq!(refs("a/./b"), ["a", "a/.", "a/./b"]);
+        assert_eq!(refs(".hidden/x"), [".hidden", ".hidden/x"]);
+        assert_eq!(refs("/lead"), ["/lead"]);
+        // Excluded: relative paths and URLs are plain names.
+        for name in [
+            "./x",
+            "./x/y",
+            "../x",
+            "../x/y",
+            "https://a.b/c",
+            "HTTPS://a.b/c/d",
+            "http://x/y/z",
+            "ftp://h/p",
+            "ws://h/p",
+            "wss://h/p",
+            "blob:https://a.b/uuid",
+            "https:/x/y",
+        ] {
+            assert_eq!(refs(name), [name], "{name}");
+            assert!(!is_namespace_name(name), "{name}");
+        }
+        // OG's `url?` tests the origin, so these are namespaces.
+        for name in [
+            "mailto:a@b/c",
+            "Work: Plan/x",
+            "file:///a/b",
+            "a://b/c",
+            "tel:1/2",
+            "C:/x/y",
+            "blob:foo/bar",
+        ] {
+            assert!(is_namespace_name(name), "{name}");
+            assert!(refs(name).len() > 1, "{name}");
+        }
+    }
+
+    /// Single-target rewrite of a page's text: the one-entry case of
+    /// [`rename_rewrite`], the rewriter the graph rename uses.
     fn rename_refs(raw: &str, from: &str, to: &str, is_org: bool) -> String {
+        rename_rewrite(
+            raw,
+            is_org,
+            &[(from.to_owned(), to.to_owned())],
+            FileNameFormat::TripleLowbar,
+        )
+    }
+
+    /// The same rewrite of one block's body (the text after its bullet).
+    fn rename_in_block(raw: &str, from: &str, to: &str, is_org: bool) -> String {
         let mut map = std::collections::HashMap::with_capacity(1);
         map.insert(normalize(from), to.to_string());
-        rename_refs_multi(raw, &map, is_org, FileNameFormat::TripleLowbar)
+        rename_block_raw(raw, is_org, &map, FileNameFormat::TripleLowbar, None)
+    }
+
+    /// The rewrite of a page whose text starts with page properties.
+    fn rename_tags_property(raw: &str, from: &str, to: &str, is_org: bool) -> String {
+        rename_refs(raw, from, to, is_org)
     }
 
     #[test]
@@ -529,14 +538,17 @@ mod tests {
             "#+TITLE: Example\n* see #New\n"
         );
         for is_org in [false, true] {
+            // mldoc 1.5.9 (lsdoc harness) and Tine's renderer read ONE tag
+            // named ` opener then #[[foo`, which does not reference `foo`; OG's
+            // `rename-update-refs!` only rewrites the renamed page's referrers.
             assert_eq!(
-                rename_refs("a tag #[[ opener then #[[foo]] too", "foo", "New", is_org),
-                "a tag #[[ opener then #New too"
+                rename_in_block("a tag #[[ opener then #[[foo]] too", "foo", "New", is_org),
+                "a tag #[[ opener then #[[foo]] too"
             );
             let raw = "[[foo]] #foo #[[foo]] #food https://ex.com/#foo";
             assert_eq!(
-                rename_refs(raw, "foo", "New", is_org),
-                "[[New]] #New #New #food https://ex.com/#foo"
+                rename_in_block(raw, "foo", "New", is_org),
+                "[[New]] #New #[[New]] #food https://ex.com/#foo"
             );
             let (raw, expected) = if is_org {
                 (
@@ -584,10 +596,10 @@ mod tests {
         let literal = "é猫 ordinary prose ".repeat(100);
         let raw = format!("{literal}`literal code` [[Old]]\n```\n{literal}[[Old]]\n```\n{literal}#Old [broken [ [[Old]]");
         let expected = format!("{literal}`literal code` [[New]]\n```\n{literal}[[Old]]\n```\n{literal}#New [broken [ [[New]]");
-        assert_eq!(rename_refs(&raw, "Old", "New", false), expected);
+        assert_eq!(rename_in_block(&raw, "Old", "New", false), expected);
         let org = format!("{literal}\n#+BEGIN_SRC\n[[Old]]\n#+END_SRC\n{literal}[[Old]]");
         assert_eq!(
-            rename_refs(&org, "Old", "New", true),
+            rename_in_block(&org, "Old", "New", true),
             format!("{literal}\n#+BEGIN_SRC\n[[Old]]\n#+END_SRC\n{literal}[[New]]")
         );
     }
@@ -623,7 +635,7 @@ mod tests {
     fn rename_leaves_url_fragments_alone() {
         // `#Old` inside a URL isn't a tag → untouched; the real tag is renamed
         assert_eq!(
-            rename_refs(
+            rename_in_block(
                 "visit https://ex.com/docs#Old and tag #Old",
                 "Old",
                 "New",
@@ -637,12 +649,12 @@ mod tests {
     fn rename_skips_refs_in_code() {
         // inline code is preserved verbatim; the prose ref is renamed
         assert_eq!(
-            rename_refs("see [[Old]] and `[[Old]]`", "Old", "New", false),
+            rename_in_block("see [[Old]] and `[[Old]]`", "Old", "New", false),
             "see [[New]] and `[[Old]]`"
         );
         // fenced code is preserved verbatim; refs outside are renamed
         let raw = "before [[Old]]\n```js\nconst x = \"[[Old]]\"; // #Old\n```\nafter #Old";
-        let got = rename_refs(raw, "Old", "New", false);
+        let got = rename_in_block(raw, "Old", "New", false);
         assert!(got.contains("before [[New]]"), "prose ref renamed: {got}");
         assert!(got.contains("after #New"), "trailing tag renamed: {got}");
         assert!(
@@ -674,14 +686,14 @@ mod tests {
         // `#+BEGIN_SRC … #+END_SRC` block must NOT be rewritten (it's source text),
         // while a real ref outside the block still is.
         let raw = "see [[Old]] here\n#+BEGIN_SRC clojure\n(def s \"[[Old]]\") ; #Old\n#+END_SRC\nand [[Old]] again\n";
-        let out = rename_refs(raw, "Old", "New", true);
+        let out = rename_in_block(raw, "Old", "New", true);
         assert_eq!(
             out,
             "see [[New]] here\n#+BEGIN_SRC clojure\n(def s \"[[Old]]\") ; #Old\n#+END_SRC\nand [[New]] again\n"
         );
         // mldoc 1.5.9 emits Src for this input in Markdown too. The same
         // parser-owned literal protection applies in both formats.
-        let md = rename_refs(raw, "Old", "New", false);
+        let md = rename_in_block(raw, "Old", "New", false);
         assert_eq!(md, out);
     }
 
@@ -690,23 +702,23 @@ mod tests {
         // L1: org `[[file:…/<stem>.org][desc]]` / `[[file:…]]` targets the renamed
         // file's stem — rewrite it (org only), preserving dir, extension, and desc.
         let raw = "[[file:./pages/Old.org][The Old]] and [[file:./pages/Old.org]] and [[Old]]\n";
-        let out = rename_refs(raw, "Old", "New", true);
+        let out = rename_in_block(raw, "Old", "New", true);
         assert_eq!(
             out,
             "[[file:./pages/New.org][The Old]] and [[file:./pages/New.org]] and [[New]]\n"
         );
         // Namespaced stem (`/`→`___`) and a non-matching file link are handled.
         assert_eq!(
-            rename_refs("[[file:./pages/a___Old.org][x]]", "a/Old", "New/Sub", true),
+            rename_in_block("[[file:./pages/a___Old.org][x]]", "a/Old", "New/Sub", true),
             "[[file:./pages/New___Sub.org][x]]"
         );
         assert_eq!(
-            rename_refs("[[file:./pages/Keep.org][k]]", "Old", "New", true),
+            rename_in_block("[[file:./pages/Keep.org][k]]", "Old", "New", true),
             "[[file:./pages/Keep.org][k]]"
         );
         // Markdown (is_org=false) leaves file links alone (no org file-page links).
         assert_eq!(
-            rename_refs("[[file:./pages/Old.org]]", "Old", "New", false),
+            rename_in_block("[[file:./pages/Old.org]]", "Old", "New", false),
             "[[file:./pages/Old.org]]"
         );
     }
@@ -734,7 +746,10 @@ mod tests {
                 "[[file:./pages/{}.org][page]]",
                 crate::model::encode_page_name(new_title, format)
             );
-            assert_eq!(rename_refs_multi(&raw, &renames, true, format), expected);
+            assert_eq!(
+                rename_block_raw(&raw, true, &renames, format, None),
+                expected
+            );
         }
     }
 
@@ -751,7 +766,10 @@ mod tests {
         assert!(same_page("Café", "Cafe\u{301}"));
         assert_eq!(page_key("/CAFÉ/"), page_key("Cafe\u{301}"));
         assert_ne!(page_key("Σ"), page_key("S")); // Greek sigma is not Latin S
-                                                  // normalize is the same fold as page_key (single source).
+                                                  // No compatibility folding: fullwidth letters name another page
+                                                  // (moved from tine-search `identity_fold`, deleted as a second key).
+        assert_ne!(page_key("Ｔｉｎｅ"), page_key("Tine"));
+        // normalize is the same fold as page_key (single source).
         assert_eq!(normalize("Über"), page_key("Über"));
         // `str::to_lowercase` applies Unicode's contextual final-sigma rule.
         // The frontend navigation key mirrors this exact result.
@@ -765,7 +783,7 @@ mod tests {
         // a later real ref or wrongly rewriting one inside code.
         let raw = "[[Old]] `[[Old]]` mid [[Old]] `x [[Old]]` end [[Old]]";
         assert_eq!(
-            rename_refs(raw, "Old", "New", false),
+            rename_in_block(raw, "Old", "New", false),
             "[[New]] `[[Old]]` mid [[New]] `x [[Old]]` end [[New]]"
         );
     }
@@ -782,10 +800,10 @@ mod tests {
             rename_tags_property("tags:: old", "Old", "New", false),
             "tags:: New"
         );
-        // bracketed / #-prefixed values are left for rename_refs (no double-rewrite)
+        // bracketed / #-prefixed values are references too, each rewritten once
         assert_eq!(
             rename_tags_property("tags:: [[Old]], #Old", "Old", "New", false),
-            "tags:: [[Old]], #Old"
+            "tags:: [[New]], #New"
         );
         // a non-tags property is untouched
         assert_eq!(
@@ -801,6 +819,299 @@ mod tests {
     }
 }
 #[cfg(test)]
+mod rename_site_tests {
+    //! Conceptual model step 2, batch 6: the rename rewrites what the one
+    //! reference answer says names the page, plus query page-name arguments.
+    use super::*;
+
+    fn rename(text: &str, org: bool, from: &str, to: &str) -> String {
+        rename_rewrite(
+            text,
+            org,
+            &[(from.to_owned(), to.to_owned())],
+            FileNameFormat::TripleLowbar,
+        )
+    }
+
+    /// REG-CM-RENAME-FENCE-ON-BULLET-LINE: a code fence that opens on the
+    /// bullet's own line is code, so a rename leaves its body alone.
+    #[test]
+    fn a_fence_opening_on_the_bullet_line_stays_literal() {
+        let text = "- ```\n  [[Old]] #Old\n  ```\n- [[Old]]\n";
+        assert_eq!(
+            rename(text, false, "Old", "New"),
+            "- ```\n  [[Old]] #Old\n  ```\n- [[New]]\n"
+        );
+    }
+
+    /// REG-CM-RENAME-URL-NESTED-ARRAY: nested arrays in a URL's query string
+    /// are part of the URL, not links, so no page they seem to spell follows a
+    /// rename.
+    #[test]
+    fn brackets_inside_a_url_are_no_link() {
+        let text = "- see https://ex.com/q?[[[Old],[2]],[[Old],[3]]]\n";
+        assert_eq!(rename(text, false, "[Old],[2", "New"), text);
+        assert_eq!(rename(text, false, "Old", "New"), text);
+    }
+
+    /// Q4 (manager ruling 2026-11-03): Org labelled links, headline tags and
+    /// drawer `:tags:` are references and follow.
+    #[test]
+    fn org_labelled_links_headline_tags_and_drawer_tags_follow() {
+        let text = "* see [[Old][a label]] :Old:other:\n:PROPERTIES:\n:tags: Old, keep\n:END:\n";
+        assert_eq!(
+            rename(text, true, "Old", "New"),
+            "* see [[New][a label]] :New:other:\n:PROPERTIES:\n:tags: New, keep\n:END:\n"
+        );
+        // A name a headline tag cannot hold keeps the tag; the link follows.
+        assert_eq!(
+            rename(text, true, "Old", "New page"),
+            "* see [[New page][a label]] :Old:other:\n:PROPERTIES:\n:tags: New page, keep\n:END:\n"
+        );
+    }
+
+    /// Q3: `word#Old` is a tag to lsdoc, mldoc and the evidence, so it follows
+    /// (OG's `replace-tag-ref!` regex refuses it and leaves it stale).
+    #[test]
+    fn an_in_word_tag_follows() {
+        assert_eq!(
+            rename("- word#Old and #Old\n", false, "Old", "New"),
+            "- word#New and #New\n"
+        );
+    }
+
+    /// Q1: a property key that names the page is rewritten as OG's
+    /// `replace-property-ref!` does (lower-cased, hyphenated); a bare alias
+    /// member follows too (D-20261105-CM13, deliberate OG difference).
+    #[test]
+    fn property_keys_and_alias_members_follow() {
+        assert_eq!(
+            rename(
+                "- block\n  Old:: value\n  alias:: Old, [[Old]]\n",
+                false,
+                "Old",
+                "New Page"
+            ),
+            "- block\n  new-page:: value\n  alias:: New Page, [[New Page]]\n"
+        );
+        assert_eq!(
+            rename(
+                "* block\n:PROPERTIES:\n:Old: value\n:END:\n",
+                true,
+                "Old",
+                "New"
+            ),
+            "* block\n:PROPERTIES:\n:new: value\n:END:\n"
+        );
+    }
+
+    /// CM13: preserve separators and unrelated values, use the existing
+    /// linkable-property spelling when a new member contains a comma.
+    #[test]
+    fn bare_alias_values_follow_in_markdown_and_org() {
+        for (org, text, expected) in [
+            (
+                false,
+                "aliases::  oLD ,keep, Old/sub\n\n- body\n",
+                "aliases::  New ,keep, New/sub\n\n- body\n",
+            ),
+            (
+                true,
+                "#+alias:  oLD ,keep, Old/sub\n\n* body\n",
+                "#+alias:  New ,keep, New/sub\n\n* body\n",
+            ),
+            (
+                false,
+                "alias:: Old, keep\n",
+                "alias:: [[New, Page]], keep\n",
+            ),
+        ] {
+            let new = if expected.contains("New, Page") {
+                "New, Page"
+            } else {
+                "New"
+            };
+            assert_eq!(rename(text, org, "Old", new), expected);
+        }
+        assert_eq!(
+            rename(
+                "alias:: O\u{308}ld/sub\r\n\r\n- [[Öld/sub]] [[./Öld/sub]]\r\n",
+                false,
+                "Öld",
+                "New"
+            ),
+            "alias:: New/sub\r\n\r\n- [[New/sub]] [[./Öld/sub]]\r\n"
+        );
+    }
+
+    /// Page properties (the pre-block) follow, mapped back to their own bytes.
+    #[test]
+    fn page_properties_follow_in_place() {
+        assert_eq!(
+            rename(
+                "tags::  Old ,keep\nOld:: v\n\n- [[Old]]\n",
+                false,
+                "Old",
+                "New"
+            ),
+            "tags::  New ,keep\nnew:: v\n\n- [[New]]\n"
+        );
+    }
+
+    /// Q2 (declared OG difference): a `[[Old]]` the parser does not read as a
+    /// reference stays, where OG's literal replace would rewrite it.
+    #[test]
+    fn non_references_stay() {
+        for text in [
+            "- $[[Old]]$ and <!-- [[Old]] --> and \\[[Old]]\n",
+            "- task\n  :LOGBOOK:\n  CLOCK: [[Old]]\n  :END:\n",
+            "- `[[Old]]`\n",
+        ] {
+            assert_eq!(rename(text, false, "Old", "New"), text, "{text:?}");
+        }
+    }
+
+    /// D-20261031-CMQ: a query's page-name arguments follow like links, on
+    /// every page; its search text stays.
+    #[test]
+    fn query_page_names_follow_and_search_text_stays() {
+        let text = "- {{query (and [[Old]] (page \"Old\") (page-ref Old) #Old \"Old\")}}\n";
+        assert_eq!(
+            rename(text, false, "Old", "New name"),
+            "- {{query (and [[New name]] (page \"New name\") (page-ref \"New name\") #[[New name]] \"Old\")}}\n"
+        );
+        let tql = "- {{tine-query @page name = 'Old' and content = 'Old'}}\n";
+        assert_eq!(
+            rename(tql, false, "Old", "New"),
+            "- {{tine-query @page name = 'New' and content = 'Old'}}\n"
+        );
+        // A query macro inside code is no macro.
+        let code = "- ```\n  {{query [[Old]]}}\n  ```\n";
+        assert_eq!(rename(code, false, "Old", "New"), code);
+    }
+
+    /// REG-QS-RENAME-CODE-IN-DEFINITION: code is literal text, so a
+    /// `{{tine-query}}` in an inline code span or a fence is no query macro
+    /// and a rename leaves it, in a block's text and in a property's value
+    /// (the parser keeps a property line as one node; the app shows each value
+    /// as inline text), while the real macro beside it follows.
+    #[test]
+    fn a_tine_query_in_code_inside_a_definition_stays() {
+        let def = "{{tine-query @page and name = 'Old'}}";
+        let to = "{{tine-query @page and name = 'New'}}";
+        let og = "{{query (page \"Old\")}}";
+        let og_to = "{{query (page \"New\")}}";
+        for (text, want) in [
+            // In the block's text.
+            (
+                format!("- {def}\n  tine.export:: out\n  `{def}`\n"),
+                format!("- {to}\n  tine.export:: out\n  `{def}`\n"),
+            ),
+            (
+                format!("- {def}\n  tine.export:: out\n  ```\n  {def}\n  ```\n"),
+                format!("- {to}\n  tine.export:: out\n  ```\n  {def}\n  ```\n"),
+            ),
+            (
+                format!("- x\n  tine.export:: out\n  ~~~\n  {def}\n  ~~~\n  {def}\n"),
+                format!("- x\n  tine.export:: out\n  ~~~\n  {def}\n  ~~~\n  {to}\n"),
+            ),
+            (
+                format!("- x\n  tine.export:: out\n  ``{def}`` {def}\n"),
+                format!("- x\n  tine.export:: out\n  ``{def}`` {to}\n"),
+            ),
+            (
+                format!("- `{def}` and {def}\n  tine.share:: a/b\n"),
+                format!("- `{def}` and {to}\n  tine.share:: a/b\n"),
+            ),
+            // In a block property's value, a macro outside code still follows.
+            (
+                format!("- x\n  q:: `{def}`\n"),
+                format!("- x\n  q:: `{def}`\n"),
+            ),
+            (
+                format!("- {def}\n  tine.export:: `{def}`\n"),
+                format!("- {to}\n  tine.export:: `{def}`\n"),
+            ),
+            (
+                format!("- x\n  q:: `{og}` {og}\n"),
+                format!("- x\n  q:: `{og}` {og_to}\n"),
+            ),
+            (format!("- x\n  q:: {def}\n"), format!("- x\n  q:: {to}\n")),
+            // In a page property's value.
+            (
+                format!("tags:: `{def}`\n\n- x\n"),
+                format!("tags:: `{def}`\n\n- x\n"),
+            ),
+            (
+                format!("type:: `{def}` and {def}\n\n- x\n"),
+                format!("type:: `{def}` and {to}\n\n- x\n"),
+            ),
+            (
+                format!("type:: {def}\n\n- x\n"),
+                format!("type:: {to}\n\n- x\n"),
+            ),
+        ] {
+            assert_eq!(rename(&text, false, "Old", "New"), want, "{text:?}");
+        }
+        let org = format!(
+            "* {def}\n:PROPERTIES:\n:tine.export: out\n:Q: ~{def}~ {def}\n:END:\n#+BEGIN_SRC\n{def}\n#+END_SRC\n=a {def}=\n~{def}~\n"
+        );
+        let org_want = org.replacen("'Old'", "'New'", 1).replacen(
+            &format!("~{def}~ {def}"),
+            &format!("~{def}~ {to}"),
+            1,
+        );
+        assert_eq!(rename(&org, true, "Old", "New"), org_want, "{org:?}");
+    }
+
+    /// Item 2 of qs-leftovers-1109: a double-quoted TQL operand is an
+    /// identifier, not a name (the query is invalid and shares nothing), so its
+    /// bytes stay; the single-quoted spelling in the next macro follows, and the
+    /// OG DSL's quoted `(page "Old")` follows in its own spelling.
+    #[test]
+    fn a_double_quoted_tql_operand_stays_and_the_readable_spellings_follow() {
+        for (text, want) in [
+            (
+                "- {{tine-query @page and name = \"Old\"}}\n",
+                "- {{tine-query @page and name = \"Old\"}}\n",
+            ),
+            (
+                "- {{tine-query @page and name = 'Old'}} {{tine-query @page and name = \"Old\"}}\n",
+                "- {{tine-query @page and name = 'New'}} {{tine-query @page and name = \"Old\"}}\n",
+            ),
+            (
+                "- {{query (and (page \"Old\") (page-ref Old))}}\n",
+                "- {{query (and (page \"New\") (page-ref New))}}\n",
+            ),
+        ] {
+            assert_eq!(rename(text, false, "Old", "New"), want, "{text:?}");
+        }
+    }
+
+    /// CRLF pages keep their line ends; only the names change.
+    #[test]
+    fn a_crlf_page_is_rewritten_in_place() {
+        assert_eq!(
+            rename("- a\r\n  - [[Old]] #Old\r\n", false, "Old", "New"),
+            "- a\r\n  - [[New]] #New\r\n"
+        );
+    }
+
+    /// Markers and priorities name a page but never follow (D-20261019-M2(4)).
+    #[test]
+    fn markers_and_priorities_stay() {
+        assert_eq!(
+            rename("- TODO [#A] [[TODO]]\n", false, "TODO", "Task"),
+            "- TODO [#A] [[Task]]\n"
+        );
+        assert_eq!(
+            rename("- TODO [#A] x\n", false, "A", "B"),
+            "- TODO [#A] x\n"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tql_near_seed_rename_tests {
     /// docs/contracts/tql-links-near.md "Renames": a bracketed seed inside a
     /// `near(...)` follows a rename through the ordinary reference rewrite.
@@ -812,10 +1123,10 @@ mod tql_near_seed_rename_tests {
                 .into_iter()
                 .collect();
         assert_eq!(
-            super::rename_refs_multi(
+            super::rename_rewrite_keyed(
                 raw,
-                &renames,
                 false,
+                &renames,
                 crate::config::FileNameFormat::TripleLowbar
             ),
             "- {{tine-query @page and near(name in ([[Project archive]], [[Notes]]), 2)}}\n"

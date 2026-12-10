@@ -37,7 +37,6 @@ impl PagePlan<'_> {
             old: None,
             new: None,
             new_rev: None,
-            opaque_rev: None,
             created: false,
             moved: false,
         };
@@ -51,7 +50,7 @@ impl PagePlan<'_> {
                 case_only(Path::new(from.as_str()), Path::new(to.as_str()))
                     && matches!(fs::symlink_metadata(&dst),
                     Err(error) if error.kind() == io::ErrorKind::NotFound);
-            if !self.destination_is_source_spelling(from, to)? && !absent_case_destination {
+            if !self.destination_is_source_spelling(from, &dst)? && !absent_case_destination {
                 return Err(Why::Conflict {
                     file: to.clone(),
                     disk: disk_rev(&dst),
@@ -102,23 +101,16 @@ impl PagePlan<'_> {
             dst: Some(to.clone()),
             old: Some(bytes.to_vec()),
             new: Some(bytes.to_vec()),
-            saved_page: None,
             opaque_rev: None,
+            parsed: None,
         };
         let before = BTreeMap::from([
             (from.as_str().to_owned(), Some(bytes.to_vec())),
             (to.as_str().to_owned(), None),
         ]);
         let starting = self.store.graph.cache_generation();
-        let publication = self.publish_final_files(
-            &[plan],
-            &[],
-            &before,
-            false,
-            &mut Rollback::default(),
-            &[],
-            &[],
-        );
+        let publication =
+            self.publish_final_files(&[plan], &[], &before, false, &mut Rollback::default(), &[]);
         if publication.changed_any && self.store.graph.cache_generation() == starting {
             let root = &self.store.graph.root;
             self.store
@@ -137,15 +129,7 @@ impl PagePlan<'_> {
     // the requested spelling while retaining that door's target validation.
     pub(super) fn spelled_path(&self, file: &FileId) -> Result<PathBuf, Why> {
         self.path(file)?;
-        let candidate = self.store.graph.root.join(file.as_str());
-        let parent = candidate.parent().unwrap();
-        // Resolve the parent, never a final symlink's target: a separately
-        // listed destination must remain occupied at its requested location.
-        let (existing, resolved) =
-            crate::model::canonical_existing_ancestor(parent).map_err(failed)?;
-        Ok(resolved
-            .join(parent.strip_prefix(existing).unwrap())
-            .join(candidate.file_name().unwrap()))
+        self.store.spelled_destination(file).map_err(failed)
     }
 
     pub(super) fn spelling_move(plan: &Prepared) -> bool {
@@ -178,10 +162,10 @@ impl PagePlan<'_> {
 
     /// Same-file equality alone also accepts two hard links. Only an absent
     /// destination directory entry can be an alternate spelling of the source.
-    fn destination_is_source_spelling(&self, from: &FileId, to: &FileId) -> Result<bool, Why> {
+    /// `dst` is the destination's [`Self::spelled_path`].
+    fn destination_is_source_spelling(&self, from: &FileId, dst: &Path) -> Result<bool, Why> {
         let src = self.path(from)?;
-        let dst = self.spelled_path(to)?;
-        self.source_spelling_alias(&src, &dst, &dst).map_err(failed)
+        self.source_spelling_alias(&src, dst, dst).map_err(failed)
     }
 
     fn source_spelling_alias(
@@ -200,16 +184,28 @@ impl PagePlan<'_> {
         }
     }
 
-    pub(super) fn available_move_destination(&self, from: &FileId, to: &FileId) -> Result<(), Why> {
-        if self.destination_is_source_spelling(from, to)? {
-            Ok(())
+    pub(super) fn available_move_destination(
+        &self,
+        from: &FileId,
+        to: &FileId,
+    ) -> Result<bool, Why> {
+        let dst = self.spelled_path(to)?;
+        if self.destination_is_source_spelling(from, &dst)? {
+            Ok(false)
         } else {
-            self.absent(to)
+            // Which entry occupies `to` is `Store::move_occupant`'s answer,
+            // probed here at the guard's already checked spelling; the rename
+            // planner names the same occupant in its refusal. An occupant's
+            // revision (through a link, as before) makes the conflict.
+            if self.store.occupant_at(to, &dst).map_err(failed)?.is_some() {
+                self.absent(to)?;
+            }
+            Ok(true)
         }
     }
 
     fn verify_move_destination(&self, from: &FileId, to: &FileId, index: usize) -> Result<(), Why> {
-        if self.destination_is_source_spelling(from, to)? {
+        if self.destination_is_source_spelling(from, &self.spelled_path(to)?)? {
             Ok(())
         } else {
             self.verify(to, None, index)
@@ -442,8 +438,8 @@ impl PagePlan<'_> {
                 dst: None,
                 old: None,
                 new: Some(bytes),
-                saved_page: None,
                 opaque_rev: None,
+                parsed: None,
             };
             let before = BTreeMap::from([(id.as_str().to_owned(), None)]);
             let starting = self.store.graph.cache_generation();
@@ -453,7 +449,6 @@ impl PagePlan<'_> {
                 &before,
                 false,
                 &mut Rollback::default(),
-                &[],
                 &[],
             );
             if publication.changed_any && self.store.graph.cache_generation() == starting {
@@ -481,28 +476,6 @@ impl PagePlan<'_> {
         Ok(false)
     }
 
-    pub(super) fn undo_opaque_move(
-        &self,
-        record: &Undo,
-        dst_id: &FileId,
-        dst: &Path,
-        live: &Path,
-    ) -> io::Result<()> {
-        let mut undo = Undo {
-            kind: UndoKind::Rename,
-            src: dst_id.clone(),
-            dst: Some(record.src.clone()),
-            trash: None,
-            old: None,
-            new: None,
-            new_rev: None,
-            opaque_rev: record.opaque_rev.clone(),
-            created: false,
-            moved: false,
-        };
-        self.publish_move(&mut undo, dst, live)
-    }
-
     pub(super) fn apply_move(
         &self,
         plan: &Prepared,
@@ -512,37 +485,6 @@ impl PagePlan<'_> {
         let src = self.path(&plan.src)?;
         let dst_id = plan.dst.as_ref().expect("move destination");
         let dst = self.spelled_path(dst_id)?;
-        if let Some(rev) = &plan.opaque_rev {
-            self.verify_opaque(&plan.src, rev)?;
-            self.verify_move_destination(&plan.src, dst_id, index)?;
-            if let Some(parent) = dst.parent() {
-                crate::directory_durability::create_dir_all_durable(
-                    parent,
-                    self.store.graph.creation_bound(parent),
-                    &self.store.graph.root_binding,
-                )
-                .map_err(failed)?;
-            }
-            undo.kind = UndoKind::Rename;
-            undo.opaque_rev = Some(rev.clone());
-            self.fault_collision(&dst);
-            self.publish_move(undo, &src, &dst)
-                .map_err(|error| collision(dst_id, error, &dst))?;
-            undo.created = true;
-            self.fault_mid_step(index)?;
-            self.fault_twin(dst_id);
-            if let Some(twin) = self.disk_twin(dst_id)? {
-                return Err(Why::Conflict {
-                    file: twin.clone(),
-                    disk: disk_rev(&self.path(&twin)?),
-                });
-            }
-            self.verify_opaque(dst_id, rev)?;
-            return Ok(StepResult::Moved {
-                to: dst_id.clone(),
-                rev: rev.clone(),
-            });
-        }
         let old = plan.old.as_deref().expect("move baseline");
         let new = plan.new.as_ref().expect("move bytes");
         self.verify(&plan.src, Some(old), index)?;
@@ -561,24 +503,11 @@ impl PagePlan<'_> {
             // destination and writes the baseline back under `src`.
             undo.kind = UndoKind::Rename;
             undo.new = Some(Expected::Bytes(old.to_vec()));
-            if self.page(dst_id) {
-                self.store.graph.transaction_note_page(&dst, old);
-            }
-            if self.page(&plan.src) {
-                self.store.graph.transaction_note_delete(&src);
-            }
             self.fault_collision(&dst);
             self.publish_move(undo, &src, &dst)
                 .map_err(|error| collision(dst_id, error, &dst))?;
             undo.created = true;
             self.fault_mid_step(index)?;
-            self.fault_twin(dst_id);
-            if let Some(twin) = self.disk_twin(dst_id)? {
-                return Err(Why::Conflict {
-                    file: twin.clone(),
-                    disk: disk_rev(&self.path(&twin)?),
-                });
-            }
             if fs::read(&dst).map_err(failed)? != old {
                 return Err(Why::Conflict {
                     file: plan.src.clone(),
@@ -596,12 +525,6 @@ impl PagePlan<'_> {
         undo.kind = UndoKind::Rename;
         undo.new = Some(Expected::Bytes(old.to_vec()));
         self.fault_collision(&dst);
-        if self.page(dst_id) {
-            self.store.graph.transaction_note_page(&dst, new);
-        }
-        if self.page(&plan.src) {
-            self.store.graph.transaction_note_delete(&src);
-        }
         self.publish_move(undo, &src, &dst)
             .map_err(|error| collision(dst_id, error, &dst))?;
         undo.created = true;
@@ -640,13 +563,6 @@ impl PagePlan<'_> {
             std::process::abort();
         }
         self.fault_mid_step(index)?;
-        self.fault_twin(dst_id);
-        if let Some(twin) = self.disk_twin(dst_id)? {
-            return Err(Why::Conflict {
-                file: twin.clone(),
-                disk: disk_rev(&self.path(&twin)?),
-            });
-        }
         if fs::read(&trash).map_err(failed)? != old {
             return Err(Why::Conflict {
                 file: plan.src.clone(),
@@ -720,7 +636,6 @@ mod spelling_tests {
             old: None,
             new: None,
             new_rev: None,
-            opaque_rev: None,
             created: false,
             moved: false,
         };
@@ -757,7 +672,6 @@ mod spelling_tests {
             old: None,
             new: None,
             new_rev: None,
-            opaque_rev: None,
             created: false,
             moved: false,
         };
@@ -813,6 +727,10 @@ mod spelling_tests {
             fs::write(path, text).unwrap();
         }
         let store = std::sync::Arc::new(Store::open(dir.path(), Default::default()).unwrap().0);
+        // Establish the pre-recovery snapshot before launch moves the entry.
+        // Recovery must publish into that view; racing initial loading made
+        // snapshot_knows depend on whether the first snapshot existed yet.
+        store.whole_graph().unwrap();
         let app_data = tempfile::tempdir().unwrap();
         let host = crate::PageHost::start_for_tests(&store, app_data.path()).unwrap();
         drop(host);
@@ -1018,7 +936,6 @@ mod spelling_tests {
                 old: None,
                 new: None,
                 new_rev: None,
-                opaque_rev: None,
                 created: false,
                 moved: false,
             };

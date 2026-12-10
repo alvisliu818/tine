@@ -84,5 +84,12 @@ it.each(["> some quoted text", "> first\n> second", "> [!TIP]\n> helpful", "Titl
 
 it.each(["> tine.author:: quoted example", "> quote\n> tine.author:: quoted example", "```\ntine.author:: example\n```", "> quote\nuser.author:: example"])("authorship lookalikes stay editable content: %j", raw => {
   const root = mount(raw); startEditing("p", 0);
-  expect(editorIn(root).value()).toBe(raw);
+  const editor = editorIn(root);
+  // Block entry opens source in both editors; property-looking code stays text.
+  expect(editor.value()).toBe(raw);
+  const at = raw.indexOf("example");
+  editor.select(at, at + "example".length);
+  editor.type("revised example");
+  endEdit("page-navigation");
+  expect(doc.byId.p.raw).toBe(raw.replace("example", "revised example"));
 });

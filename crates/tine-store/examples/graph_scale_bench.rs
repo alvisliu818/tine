@@ -416,7 +416,7 @@ fn bench_scale(scale: usize, root: &Path, generated: GeneratedGraph) -> io::Resu
     for _ in 0..CACHE_BUILD_RUNS {
         let store = open_store(root)?;
         let started = Instant::now();
-        let page_count = store.whole_graph().unwrap().corpus().pages.len();
+        let page_count = store.whole_graph().unwrap().corpus(None, false).pages.len();
         cache_build.push(started.elapsed());
         assert_eq!(page_count, generated.pages + generated.journals);
         black_box(page_count);
@@ -530,12 +530,20 @@ fn bench_publish(root: &Path) -> io::Result<(f64, usize)> {
         let store = open_store(root)?;
         let page_count = page_count(&store);
         black_box(page_count);
+        let parent = tempfile::tempdir()?;
         let started = Instant::now();
-        let (out, count) = tine_graph_features::publish::publish_html(&store)?;
+        let receipt = tine_graph_features::publish_query::publish_static(
+            &store,
+            parent.path(),
+            "site",
+            store.config().all_pages_public,
+            true,
+        )?;
         durations.push(started.elapsed());
-        assert!(count > 0, "publish_graph returned no pages");
+        let count = receipt.pages;
+        assert!(count > 0, "publish_static returned no pages");
         publish_pages = count;
-        black_box(out.len());
+        black_box(receipt.path.len());
         black_box(count);
     }
     Ok((ms(median(&durations)), publish_pages))

@@ -328,9 +328,9 @@ fn the_config_key_is_exactly_what_the_build_reads() {
     );
 }
 
-/// The `GraphMeta::from_config` exemption: in shipped code tine-store builds
-/// `GraphMeta` only to return it from `Store::open` (`Graph::meta` is
-/// test-only), and reads no `GraphMeta` back.
+/// The `GraphMeta::from_config` exemption: tine-store builds `GraphMeta`
+/// to return it from `Store::open` and `WholeGraph::subgraph`, and reads
+/// no `GraphMeta` back.
 #[test]
 fn graph_meta_stays_out_of_the_generation() {
     struct Users {
@@ -382,7 +382,7 @@ fn graph_meta_stays_out_of_the_generation() {
     }
     assert_eq!(
         users.users,
-        BTreeSet::from(["open".to_owned()]),
+        BTreeSet::from(["open", "subgraph"].map(str::to_owned)),
         "{RULE}: a new GraphMeta use in tine-store may carry display settings into the generation"
     );
     assert_eq!(users.meta_calls, 0, "{RULE}: tine-store reads no GraphMeta");
@@ -431,6 +431,7 @@ fn lazy_marks_cover_every_lazy_slot_the_checkpoint_writes() {
     // Built with the generation at publication, never by a read.
     let eager: BTreeSet<String> = [
         "pages",
+        "physical_pages",
         "cache_generation",
         "observed_mtimes",
         "list",

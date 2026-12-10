@@ -1,8 +1,11 @@
-import { beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { backend, type GraphConfigChange } from "./backend";
 import { cycleMarkerSmart } from "./editor/repeat";
 import { setWorkflow, workflow } from "./ui";
+import { pushToast, toasts } from "./toasts";
+import { msg } from "./i18n";
 import type { GraphMeta } from "./types";
+import { disposeCapture, mountCapture } from "./tests/captureApp";
 
 const h = vi.hoisted(() => ({
   listeners: new Map<string, (e: { payload: unknown }) => void>(),
@@ -32,10 +35,23 @@ beforeAll(async () => {
   vi.spyOn(backend(), "onGraphConfigChanged").mockImplementation(async cb => { h.config = cb; return () => {}; });
   vi.spyOn(backend(), "getCaptureEnterFiles").mockResolvedValue(false);
   vi.spyOn(backend(), "captureTarget").mockResolvedValue("main");
-  const root = document.createElement("div"); root.id = "capture-root"; document.body.append(root);
-  await import("./capture");
+  await mountCapture();
   await vi.waitFor(() => expect(h.listeners.has("capture-shown")).toBe(true));
   await vi.waitFor(() => expect(backend().bindCaptureGraph).toHaveBeenCalled());
+});
+
+// The capture app mounts at import and is never disposed, so its re-fit timers
+// (resettle: 80 and 220 ms) can fire after jsdom is torn down and throw
+// "document is not defined" as an unhandled error that fails the whole run.
+// Let them drain, then dispose the app: with its <Toasts/> renderer gone, a
+// toast pushed by any async work still in flight (a settings read, a retry)
+// only changes the toast store and cannot touch a document that no longer exists.
+afterAll(async () => {
+  await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  disposeCapture();
+  pushToast(msg("toast-copied"), "success");
+  expect(document.querySelector(".toast")).toBeNull();
+  expect(toasts()).toHaveLength(1);
 });
 
 function sequence() {

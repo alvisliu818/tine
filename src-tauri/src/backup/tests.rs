@@ -47,6 +47,15 @@ impl Graph {
     }
 
     fn snap_waiting(&self, suffix: &str, keep: usize, wait: std::time::Duration) -> BackupOutcome {
+        self.snap_keeping(suffix, Some(keep), wait)
+    }
+
+    fn snap_keeping(
+        &self,
+        suffix: &str,
+        keep: Option<usize>,
+        wait: std::time::Duration,
+    ) -> BackupOutcome {
         write_snapshot(
             &self.base,
             &self.store,
@@ -626,7 +635,7 @@ fn backup_writer_child() {
         source,
         "",
         &|| false,
-        1,
+        Some(1),
         std::time::Duration::from_secs(30),
     );
     println!(
@@ -655,7 +664,7 @@ fn two_processes_exclude_each_other_and_a_dead_writer_is_recovered() {
         }
         let before = g.zip_names();
         write(&g.graph.join("pages/A.md"), "- 3\n");
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut command = std::process::Command::new(tine_store::test_binary::own_test_binary());
         command
             .args([
                 "backup::tests::backup_writer_child",
@@ -1047,6 +1056,44 @@ fn an_unchanged_launch_applies_a_keep_count_a_busy_prune_left() {
     g.close();
 }
 
+/// GH #1042: a settings file that exists but cannot be read leaves the keep
+/// count unknown, and no retention pass runs: neither a healthy snapshot
+/// over the count it would fall back to nor a damaged one is retired.
+#[test]
+fn an_unreadable_settings_file_never_prunes_a_backup() {
+    let g = Graph::new("backup-zip-unknown-keep");
+    let settings = g.root.join("tine-settings.json");
+    for n in 0..=BACKUP_KEEP_DEFAULT {
+        write(&g.graph.join("pages/A.md"), &format!("- {n}\n"));
+        assert!(g.snap("", 40).failure.is_none());
+    }
+    write(&settings, "{\"backup_keep\": 40");
+    let torn = g.zips().join("2026-09-05_00-00-00.zip");
+    std::fs::write(&torn, b"torn").unwrap();
+    write(&g.graph.join("pages/A.md"), "- last\n");
+    let long = std::time::Duration::from_secs(30);
+    assert!(g
+        .snap_keeping("", retention_keep_at(&settings), long)
+        .failure
+        .is_none());
+    assert_eq!(
+        g.zip_names().len(),
+        BACKUP_KEEP_DEFAULT + 3,
+        "{:?}",
+        g.zip_names()
+    );
+    assert!(torn.exists(), "a damaged snapshot is not retired either");
+    // A readable file is obeyed, with or without a byte-order mark.
+    write(&settings, "\u{feff}{\"backup_keep\": 2}");
+    write(&g.graph.join("pages/A.md"), "- after\n");
+    assert!(g
+        .snap_keeping("", retention_keep_at(&settings), long)
+        .failure
+        .is_none());
+    assert_eq!(g.zip_names().len(), 2, "{:?}", g.zip_names());
+    g.close();
+}
+
 /// D2 (F4): a deletion that failed is retried by the next unchanged launch.
 #[test]
 fn a_failed_prune_delete_is_retried_by_the_next_unchanged_launch() {
@@ -1393,7 +1440,15 @@ fn launch_backup_cost_on_corpus() {
         let rss_before = proc_status_kib("VmRSS");
         let started = std::time::Instant::now();
         let base = backups.join(root_backup_id(&source.root));
-        let outcome = write_snapshot(&base, &store, source, "", &|| false, keep, BACKUP_LOCK_WAIT);
+        let outcome = write_snapshot(
+            &base,
+            &store,
+            source,
+            "",
+            &|| false,
+            Some(keep),
+            BACKUP_LOCK_WAIT,
+        );
         let elapsed = started.elapsed();
         let peak = proc_status_kib("VmHWM");
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
@@ -1907,7 +1962,7 @@ mod launch_schedule_tests {
 
 mod idle_signal_tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn warm_completion_quiet_deadline_and_revocation_own_the_backup_wait() {
@@ -1925,17 +1980,29 @@ mod idle_signal_tests {
         );
         let (sent, received) = std::sync::mpsc::channel();
         let waiting = slot.clone();
+        let quiet = Duration::from_millis(80);
         let worker = std::thread::spawn(move || {
-            sent.send(waiting.wait_startup_idle(Duration::from_millis(80), Duration::from_secs(5)))
-                .unwrap();
+            // Only the completion can release this wait: the deadline is the
+            // app's (the missed-signal case below covers it), so a stalled
+            // runner cannot end the wait before the test completes the warm.
+            let released = waiting.wait_startup_idle(quiet, LAUNCH_BACKUP_DEADLINE);
+            sent.send((released, Instant::now())).unwrap();
         });
         assert!(received.recv_timeout(Duration::from_millis(20)).is_err());
+        let finished = Instant::now();
         slot.finish_startup_warm(current);
+        // A hang guard, not a budget.
+        let (released, at) = received.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(released);
+        // An order on the clock, not a sampling window: the release comes a
+        // whole quiet turn after the completion, however late the runner
+        // lets either thread run (flakes-1110: a 20 ms window failed on
+        // hosted macOS).
         assert!(
-            received.recv_timeout(Duration::from_millis(20)).is_err(),
-            "completion must retain a quiet turn"
+            at.duration_since(finished) >= quiet,
+            "completion must retain a quiet turn: released {:?} after it",
+            at.duration_since(finished)
         );
-        assert!(received.recv_timeout(Duration::from_secs(2)).unwrap());
         worker.join().unwrap();
         // A missed warm signal still preserves the safety net at the deadline.
         slot.begin_startup_warm();

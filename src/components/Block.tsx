@@ -1,58 +1,39 @@
 import { shortcutKey } from "../shortcutKey";
 import { plainTextPaste } from "../editor/plainTextPaste";
+import { autoEmbedVideoLinks } from "../pasteSettings";
 import { bindCollapseCommandSurface } from "../collapseCommandSurface";
 import { msg, t as translate } from "../i18n";
 import { codeWrapping } from "../codeDisplay";
 import { stickyParents } from "../stickyParents";
 import { StickyAncestor } from "./StickyAncestor";
 import { AstBody } from "../render/body";
+import { CodeLanguage, blurToOwnCodeLanguage } from "../render/CodeLanguage";
 import { BlockRenderBoundary } from "./BlockRenderBoundary";
 import { codeFences, caretInFence, caretOnOpeningFence, caretInDisplayMath } from "../editor/fences";
-import { LineGutter } from "../render/LineGutter";
-import { Show, Switch, Match, For, createMemo, createSignal, createContext, useContext, createUniqueId, createEffect, on, untrack, onMount, onCleanup, type JSX } from "solid-js";
-import { autocompleteFacets, backend } from "../backend";
-import { pinyinMatchingEnabled } from "../launcherRanking";
+import { codeGutterStyle, LineGutter } from "../render/LineGutter";
+import { Show, Switch, Match, For, createMemo, createSignal, createContext, useContext, createUniqueId, createEffect, onMount, onCleanup, type JSX } from "solid-js";
+import { editorCompletions, propertyNameInputCaret } from "../editor/editorCompletions";
 import { reportUiFailure } from "../uiFailure";
-import { clearClipboardSlot, normalize, peekClipboardSlot, readClipboardText } from "../clipboard";
+import { clearClipboardPayload, normalizeClipboardText, peekClipboardPayload, readClipboardText } from "../clipboard";
 import {
-  detectTrigger,
-  applyCompletion,
-  refCompletionEnd,
-  withRefCompletionSpace,
   autoPairEdit,
   applyFullWidthRefReplace,
   applyFullWidthCloserThrough,
-  pageInsert,
-  tagInsert,
-  orderAcItems,
-  COMMANDS,
-  advancedBlockInsertion,
-  filterAdvancedBlockCommands,
-  commandScore,
-  codeLanguageItems,
-  fuzzyScore, aliasOfLabel,
-  propertyKeyFold,
-  propertyValueKeyAfterBoundary,
-  type Trigger,
 } from "../editor/autocomplete";
-import { navigationName } from "../pageIndex";
 import { pluginManager } from "../plugins/manager";
-import { bindPluginBlockSnapshot, isPluginGraphOwnerCurrent } from "../plugins/ownership";
 import { autoPairInsertOnInput, wrapSelectionEdit, doubleRefKind, backspacePairEdit, SELECTION_WRAP } from "../editor/autopair";
-import { holdExternalActivity } from "../externalActivity";
 import { typoTypeReplace } from "../render/typography";
 import { rangeInLiteral } from "../editor/inlineLiteral";
-import { linkAutocompletePolicy } from "../editor/linkDefault";
 import { spellcheckEnabled } from "../spellcheckSettings";
 import { restoreMovedSelection, keepCaretThroughRewrite, syncTextareaToStore } from "../editor/restoreMovedSelection";
 import { navigateJournalDown } from "../editor/journalNavigation";
 import { focusMountedEditor } from "../editor/surfaceFocus";
-import { spaceAfterRefCompletion } from "../refCompletionSettings";
-import { pageByName, blockPageReadOnly, blockWritable, setRaw, setBlockProperty, makeOwnNumberedList, removeOwnNumberedList, stopOwnNumberedListOnEmptyEnter, splitBlock, indentBlock, outdentBlock, mergeWithPrev, mergeWithNext, setCollapsed, beginPageHeaderEdit, finishPageHeaderEdit, insertEmptyChildBlock, insertOutlineAfter, replaceEmptyBlockWithOutline, insertOutlineChildren, outlineFits, pasteClipboardPayload, sanitizeOutlineIdsForPaste, deleteBlock, moveBlockFeed, moveItem, selectBlock, selectBlockSubtree, moveSelection, isSelected, persistBlockRefTarget, isBlockMoving, withBlockMoving, orderedListMarker, withUndoUnit, blockIsGridView, trackAssetWrite, formatForBlock, depthOf, setHeading, blockExternalId, pinPageWhileDrafting, blockHasFoldableBody, blockHasPageEmbed, blockHasQueryBody, storedFold, type OutlineScope, node as docNode } from "../document";
-import { openDurableBlock, pasteAsLinkEdit } from "../blockRefActions";
-import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
+import { pageByName, blockPageReadOnly, blockWritable, setRaw, makeOwnNumberedList, removeOwnNumberedList, stopOwnNumberedListOnEmptyEnter, indentBlock, outdentBlock, setCollapsed, beginPageHeaderEdit, finishPageHeaderEdit, exitMultilineBlock, insertOutlineAfter, insertSiblingAfterSubtree, insertEditorOutline, outlineFits, pasteClipboardPayload, sanitizeOutlineIdsForPaste, deleteBlock, moveBlockFeed, moveItem, selectBlock, selectBlockSubtree, isSelected, isBlockMoving, withBlockMoving, orderedListMarker, depthOf, blockExternalId, pinPageWhileDrafting, blockHasFoldableBody, blockHasPageEmbed, blockHasQueryBody, type OutlineScope, node as docNode } from "../document";
+import { pasteAsLinkEdit } from "../blockRefActions";
+import { BlockBullet } from "./BlockBullet";
 import {
   editingId,
+  isEditingId,
   editingOwner,
   captureEditIntent,
   editingSurface,
@@ -61,6 +42,7 @@ import {
   registerHistoryEditorTarget,
   startEditing,
   takeCaretFor,
+  type CaretPos,
   takeHistoryEditorSelectionFor,
 } from "../editorController";
 import { OUTLINE_MAX_SOURCE_CHARS, pastedPlainBlocks, type OutlineNode } from "../editor/outline";
@@ -71,62 +53,42 @@ import {
   wrapLink,
   isPasteableUrl,
   videoPasteMacro,
-  killLineBefore,
-  killLineAfter,
-  wordForward,
-  wordBackward,
-  killWordForward,
-  killWordBackward,
-  setPriority,
   type Edit,
   type InlineFormat,
 } from "../editor/format";
+import { textCommandHandlers } from "../editor/textCommands";
+import { captureKeyIntent } from "../editor/captureKeys";
 import {
   essentialSelectionActions,
   secondarySelectionActions,
   type SelectionAction,
 } from "../editor/selectionActions";
 import { selectionActionLabel } from "./SelectionActionLabel";
-import { effectiveHeadingLevel, facetsOf, EMPTY_FACETS, type Facets } from "../render/facets";
+import { effectiveHeadingLevel, facetsOf, headingPropertyFacets, EMPTY_FACETS, type Facets } from "../render/facets";
 import { CopyButton } from "../render/inline";
-import {
-  assetMarkdown,
-  assetFileName,
-  captureAssetFileName,
-  recordingExt,
-} from "../media";
-import { MEDIA_EDITORS } from "../mediaEditors";
-import { resolveMediaEditorCommand } from "../mediaEditorSettings";
-import { refreshAssetOnReturn } from "../assetRefresh";
-import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
-import { openJournalDatePicker, runJournalSlash } from "../journalSlash";
+import { openJournalDatePicker } from "../journalSlash";
 import { calcSource, serializeCalcExitCommit, evalCalc } from "../editor/calc";
-import { youtubeTimestampMacroFor, insertYoutubeTimestamp } from "./youtubeTimestampEdit";
+import { insertYoutubeTimestamp } from "./youtubeTimestampEdit";
 import { Rendered, detectMacro } from "./Rendered";
-import { SeenRemoved, useSeenRow } from "../seen/SeenHeader";
+import { SeenRemoved, useSeenRow, useSeenThread } from "../seen/SeenHeader";
 import { CollapseAllBorder, NO_THREAD_LINES, rowDecorationClasses, rowDecorationStyle, threadLineSettings, type ThreadLineDecoration } from "./block/rowChrome";
-import { dbg } from "../debug";
-import { workflow, zoomInto, openContextMenu, openDatePicker, setQueryBuilderAutoOpen, openPageProps, autoPairing, typographyMode, blockReferencesRequest, documentMode, docModeEnterForNewBlock, searchRemoveAccents } from "../ui";
+import { workflow, zoomInto, openContextMenu, openDatePicker, autoPairing, typographyMode, blockReferencesRequest, documentMode, docModeEnterForNewBlock } from "../ui";
 import { ResultWriteTargetContext, liveWriteTarget } from "./queryResultIdentity";
-import { graphEpoch } from "../graphSession";
 import { toggleViewFold, viewFoldSurface } from "./block/readOnlyFold";
-import { changed } from "../changeKeys";
-import { pushToast, dismissToast } from "../toasts";
+import { hostFolded } from "./macroFold";
+import { pushToast } from "../toasts";
 import { copyBlockLink } from "./blockLinkCopy";
-import { seedAssetBlob } from "../assetCache";
-import { assetEditorIsCurrent, captureAssetEditor, importCaptureToOrigin, reportStaleAsset, type AssetEditorToken } from "../assetLanding";
+import { editorAssets } from "../editor/editorAssets";
 import { clipboardEventFlavors } from "../editor/clipboardFlavors";
 import { captureBinding, bindingCurrent } from "../binding";
-import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, writeOwned } from "../owned";
+import { graphOwner, readOwned } from "../owned";
 import { EditorAutocomplete } from "./EditorAutocomplete";
 import { parserReady } from "../render/parse";
 import { BlockReferences } from "./BlockReferences";
 import { editorCommandFor, isPermittedTabGesture, isTabLikeEvent } from "../keybindings";
 import { cycleMarkerSmart } from "../editor/repeat";
-import { leadingMarker, setMarker } from "../editor/marker";
 import { registerTransientLayer } from "../transientLayers";
-import { templateToOutline, prepareTemplateVars } from "../editor/templateVars";
 import {
   caretAtFirstRow,
   caretAtLastRow,
@@ -134,27 +96,21 @@ import {
   caretOffsetOnLastRow,
   textareaCaretLineRect,
 } from "../editor/caretRows";
+import { ctrlArrowAlias, ctrlArrowCaret } from "../ctrlArrowAlias";
 import { revealCaretColumn, revealCaretSettled } from "../editor/caretReveal";
 import { selectionToolbarPlacement } from "./block/selectionToolbarPlacement";
 import { splitProps, BUILTIN_HIDE, SHEET_CELL_HIDE, HIDE_ALL, isEditorEmpty, caretOnPropertyLine, isPropertiesOnly, multilineExitTrim } from "../editor/properties";
 import { propertyEditorSession } from "../editor/propertySession";
 import { blockNodeBinding } from "../editor/nodeBinding";
 import { editorCommitRecovery } from "../editor/commitRecovery";
-import { QUERY_MACRO_SCAFFOLD } from "../editor/queryMacro";
-import { normalizePlanning } from "../editor/planning";
-import { createCodeBodyEditor, reenterCodeBody } from "../editor/codeBodyEditor";
-import { codeBodyExitTrim, codeBodyProjection, codeFenceOnly } from "../editor/codeFence";
+import { commitBlockEditorExit, editorMarkerBaseline } from "../editor/commitExit";
+import { registerOutlineBlankZone } from "../outlineSelectionTarget";
+import { editorWindowFocus } from "../editor/windowFocus";
+import { createCodeBodyEditor } from "../editor/codeBodyEditor";
+import { codeBodyExitTrim, codeBodyProjection, codeLanguageCaret, codeLanguageChange, codeSourceCaret } from "../editor/codeFence";
 import { isAnnotationBlock, annotationInfo } from "../editor/annotation";
 import { inPageFindPreservesEditorBlur } from "../inpageFind";
 import { registerFocusedEditorCommandBridge, type MobileEditorCommandId } from "../editorCommandBridge";
-import {
-  isRecordingAudio,
-  setRecordingAudio,
-  cancelDesktopVoiceRecording,
-  desktopVoiceRecordingActive,
-  startDesktopVoiceRecording,
-  stopDesktopVoiceRecording,
-} from "../mediaCapture";
 import { blockListProps } from "./BlockList";
 import { childrenSheetConfig } from "../sheet/childrenSheet";
 import { SheetCellContext } from "../sheet/context";
@@ -164,42 +120,39 @@ import { forbidsEditEntry } from "../editor/editTargets";
 import { SheetGrid } from "./SheetGrid";
 import { SheetTable } from "./SheetTable";
 import { SheetBoard } from "./SheetBoard";
-import { blockDtoExternalId } from "../blockIdentity";
 import { SheetContainer } from "./SheetContainer";
 import { ownsBlockContextMenu, shouldOpenBlockContextMenu } from "../contextMenuPolicy";
 import { followBlockSwipe } from "./blockSwipeWiring";
 import { bindRowHost, bindRowPosition, type RowHost } from "./block/embedRowHost";
-import { beginDrag, beginEditGesture, bulletDragMoved, dragId, dropInd, renderedClickOffset } from "./blockGestures";
-import { bodyNeighbor, threadRootOf } from "../document";
-import { clipboardSizeAllowed } from "../clipboardImage";
+import { beginEditGesture, dragId, dropInd, renderedClickOffset } from "./blockGestures";
+import { noteInstanceOwner } from "../editor/renderedSelectionDelete";
+import { bodyNeighbor, rawToWrite, type PendingEdit } from "../document";
 import { noticeMoveOutOfView } from "../moveNotice";
 import { captureEditorScrollAnchor } from "../editor/scrollAnchor";
 import { PRIMARY_SELECTION_GUARD_PLACEHOLDER } from "../textareaPrimarySelection";
-import { blockFirstLine, formatForBlockId, isBlockEmbedMacro, listLineAt, nearestScrollableY, resizeBlockEditor, timeStamp } from "./blockParts";
-import { commentFromEditor, replyOnEnter } from "../commentActions";
+import { isBlockEmbedMacro, listLineAt, nearestScrollableY, resizeBlockEditor } from "./blockParts";
+import { commentFromEditor } from "../commentActions";
+import { setCollapsedBlocks } from "../document";
+import { CommentMessages } from "./CommentMessages";
+import { commentKey } from "../editor/commentKeys";
+import { bodyScopeOf } from "../document";
+import { quoteInGroup } from "./CommentGroup";
+import { CommentBelowChip } from "./CommentBelowChip";
 import { AuthorChip, CommentComposer, CommentHeader, CommentQuoteHeader, MarginMarker, QuoteHighlightProvider } from "./CommentParts";
 import { commentEditorHide, commentFacts, marginNavigation, marginOutline } from "./blockComments";
 import { BlockRefCountBadge } from "./BlockRefCountBadge";
-import { documentHasFocus, documentOf, isElementTag, listen, newResizeObserver, nextFrame, onEachWindow, requestFrame, viewportOf, windowOf } from "../windowRealm";
-type SheetSlashView = "grid" | "table" | "board";
-
-export function applySheetViewSlashAction(id: string, view: SheetSlashView): string | null {
-  const node = docNode(id);
-  if (!node) return null;
-  let seededCellId: string | null = null;
-  withUndoUnit(`sheet:view:${view}`, [node.page], () => {
-    const shouldSeedGrid = view === "grid" && (docNode(id)?.children.length ?? 0) === 0;
-    setBlockProperty(id, "tine.view", view);
-    if (view === "board") setBlockProperty(id, "tine.group-by", "state");
-    if (shouldSeedGrid) {
-      const rowId = insertEmptyChildBlock(id, 0);
-      if (rowId) seededCellId = insertEmptyChildBlock(rowId, 0);
-    }
-  });
-  endEdit("select-block");
-  if (seededCellId) startEditing(seededCellId, 0);
-  return seededCellId;
-}
+import { authorMarksHidden } from "../authorMarksPref";
+import type { AuthorNeighbors } from "./authorRuns";
+import { documentHasFocus, documentOf, isElementTag, listen, newResizeObserver, nextFrame, requestFrame, viewportOf } from "../windowRealm";
+import { EditorGate } from "./EditorGate";
+import { cm6EditorEnabled } from "../editor/cm6Setting";
+import { noteLayoutDirAttr } from "../noteLayoutSetting";
+import { arrowLeave, blockDirAttr } from "../render/textDirection";
+import { editsLikeOutline, gridBlocksCommand, gridEditKey, gridNestedBlock, gridOutlineScope, openGridTarget, runGridOutline, structuralWriters } from "../sheet/gridEditMove";
+import { splitBlockInView } from "../editor/splitBlockInView";
+import { sheetFaceGridId, sheetOutlineNeighbor } from "../sheet/outlineNavigation";
+import { gridEntry } from "../sheet/gridNeighbour";
+export { applySheetViewSlashAction } from "./block/sheetViewSlash";
 
 // (The rendered-property hidden predicate is render/block.ts isRenderHiddenProp,
 // shared with body.tsx's renderProps; its list is Rust's render_facets.rs.)
@@ -233,7 +186,7 @@ export const OutlineScopeContext = createContext<OutlineScope | null>(null);
 // block preceding the embed on the host page (OG leaves the embed upward instead
 // of trapping the caret).
 // D-20261030-EMB: `rowHost` names the host a whole-block embed's one root row stands for.
-export const EmbedNavExitContext = createContext<{ hostBlockId: string; firstRoot: () => string | undefined; rowHost: (id: string) => RowHost | null } | null>(null);
+export const EmbedNavExitContext = createContext<{ hostBlockId: string; hostSurface: string; firstRoot: () => string | undefined; rowHost: (id: string) => RowHost | null } | null>(null);
 /** A plain bullet click opens the block here instead of zooming the pane (a
  *  hover preview opens it in a new tab, D-20261023-VQ). */
 export const BulletOpenContext = createContext<((id: string) => void) | null>(null);
@@ -251,7 +204,7 @@ export const CollapseSurfaceContext = createContext<CollapseSurfaceApi | null>(n
 
 /** Render and edit one document block through the document door. Work scales
  * with its visible descendants; a failed structured paste shows fixed text. */
-export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded?: boolean }): JSX.Element {
+export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded?: boolean; authorNeighbors?: AuthorNeighbors }): JSX.Element {
   // Share one node read across this block's derivations.
   const node = createMemo(blockNodeBinding(() => props.id).node);
   const propertySession = propertyEditorSession();
@@ -268,8 +221,9 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
   const viewCollapseSurface = () => viewFoldSurface(props.id, collapseSurface);
   const bulletOpen = useContext(BulletOpenContext);
   const seenRow = useSeenRow(props.id);
+  const seenThread = useSeenThread();
   const editing = () => {
-    if (editingId() !== props.id) return false;
+    if (!isEditingId(props.id)) return false;
     const owner = editingOwner();
     // Scoped (a click): only the exact instance that was clicked edits; every other
     // instance of this uuid stays rendered and reflects the edit live.
@@ -284,39 +238,29 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
     // above.) Matches the sidebar rule: edit where you're editing, render elsewhere.
     return !surfaceKey.startsWith("ref:") && !surfaceKey.startsWith("embed:");
   };
-  const storedFolded = () => storedFold(props.id); // `collapsed::`, else a query's authored `:collapsed? true` (GH #619 Q8)
   const embedRow = useContext(EmbedNavExitContext);
   const rowHost = () => embedRow?.rowHost(props.id) ?? null;
   bindCollapseCommandSurface(props.id, collapseSurface, outlineScope, editing, rowHost);
-  const collapsed = () => viewCollapseSurface()?.collapsed(props.id, storedFolded()) ?? storedFolded();
+  const collapsed = () => hostFolded(collapseSurface, props.id);
   const fmt = createMemo(() => pageByName(node().page)?.format ?? "md");
   const blockFacets = createMemo<Facets>(() => {
     const n = node();
     return n ? propertySession.facets(n.raw, fmt()) : EMPTY_FACETS;
   });
-  // Margin dialogue (vision §3.7): comments leave the main outline for the margin.
-  const { outlineChildren, marginComments } = marginOutline(node, surfaceKey, fmt);
+  const { outlineChildren, marginComments, commentChildren, commentIndex, quoteCoverage } = marginOutline(node, surfaceKey, fmt);
+  const groupedQuote = quoteInGroup(props.id);
   const hasChildren = () => outlineChildren().length > 0;
   const hasFoldableBody = () => hasChildren() || blockHasPageEmbed(props.id) || blockHasQueryBody(props.id); // a query host folds its results (OG; GH #619)
   // The children-source sheet this block owns (a query block's table/board is the macro's).
   const sheet = createMemo(() => childrenSheetConfig(blockFacets().properties, node().raw));
-  // `thread-lines` only decorates the ordinary outline container below this row,
-  // so a leaf (most blocks of a large flat page) does not subscribe to plugin
-  // installation/settings at all. Collapsed parents stay eligible so their
-  // decoration is already current when they expand (master ce9a796fb). A plain
-  // function, not a memo: a memo would allocate a reactive node per block to
-  // answer "false" thousands of times.
-  const threadLineDecoration = (): ThreadLineDecoration => {
-    if (!(hasChildren() && sheet().view === null)) return NO_THREAD_LINES;
+  // Bulletless comments keep their own presentation instead of outline threading.
+  const threadLineDecoration = (withoutBullet: boolean): ThreadLineDecoration => {
+    if (!(hasChildren() && sheet().view === null) || withoutBullet) return NO_THREAD_LINES;
     return threadLineSettings(pluginManager.hasDeclarativeDecoration("thread-lines"),
       key => pluginManager.declarativeDecorationSetting("thread-lines", key));
   };
-  // Heading level of THIS block's first line, so the bullet column can match the
-  // (taller) heading line box and the bullet stays centered on it. Shared with
-  // `Rendered`, so the `depthOf` parent walk happens once per block, not twice.
   const headingLevel = createMemo(() => effectiveHeadingLevel(blockFacets(), depthOf(props.id)));
-  // Editor-only derivations, read solely while THIS block is being edited: lazy,
-  // so a page load never runs `splitProps` over every block's raw text.
+  // Editor-only: page load never runs splitProps over every block's text.
   const editorVisibleValue = () => {
     const n = node();
     if (!n) return "";
@@ -342,48 +286,67 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
   // the host's position (`rowHost`). Page embeds and hosts with text keep theirs.
   const macro = createMemo(() => detectMacro(node().raw, fmt())); // shared with `Rendered`
   const blockEmbedHost = createMemo(() => isBlockEmbedMacro(macro()));
-  const { commentSelector, author, showsAuthor, bulletless, commentClasses } = commentFacts(node, () => blockFacets().properties, fmt);
-  const stickyParent = () => stickyParents() && !bulletless() && hasChildren() && (props.forceExpanded || !collapsed()) && !macro(); // Thread rows have no bullet pins; the spacer would pull the body over its quote.
-  let mainEl: HTMLDivElement | undefined;
-
+  const { commentSelector, storedAuthor, author, showsAuthor, bulletless, commentClasses } = commentFacts(node, () => blockFacets().properties, fmt, {
+    id: () => props.id, neighbours: () => props.authorNeighbors,
+    // A thread runs through the rows drawn: the first child shown, and a prior sibling's last row (fold state as this surface draws it).
+    firstChild: () => (props.forceExpanded || !collapsed()) && sheet().view === null ? outlineChildren()[0] : undefined,
+    folded: id => hostFolded(collapseSurface, id),
+  });
+  const hasCommentIdentity = createMemo(() => author() !== null || bulletless());
+  // GH #893: the author mark is a faint tint behind the row's own text. Comments, replies and the
+  // bulletless host of a whole-block embed keep their own presentation; the source block tints itself.
+  const authorTinted = () => author() !== null && !bulletless() && !blockEmbedHost() && !authorMarksHidden();
+  let mainEl: HTMLDivElement | undefined; const expandThread = () => { const surface = viewCollapseSurface(); if (surface) surface.setMany([props.id], false); else setCollapsedBlocks([props.id], false); };
+  const commentPresentation = createMemo(() => hasCommentIdentity() ? {
+    quote: <CommentQuoteHeader parentId={node().parent} selector={groupedQuote() || !bulletless() ? null : commentSelector()} />,
+    header: <Show when={bulletless()}><CommentHeader id={props.id} author={author()} folded={collapsed()} toggleFold={() => toggleViewFold(props.id, viewCollapseSurface(), collapsed())} /></Show>,
+    composer: <Show when={commentClasses()["comment-card"]}><CommentMessages id={props.id} collapsed={collapsed()} expand={expandThread} /><CommentComposer id={props.id} surface={surfaceKey} card={() => mainEl?.parentElement} collapsed={collapsed} expand={expandThread} /></Show>,
+  } : null);
+  const stickyParent = () => stickyParents() && !bulletless() && (props.forceExpanded || !collapsed()) && (macro() ? blockHasPageEmbed(props.id) && !editing() : hasChildren());
   return (
     <div
       class="ls-block"
+      dir={noteLayoutDirAttr()}
       {...(() => {
-        const thread = threadLineDecoration();
+        const comments = commentClasses(), thread = threadLineDecoration(!!comments["comment-in-thread"]);
         return {
           style: rowDecorationStyle(thread, thread.enabled && thread.levels ? depthOf(props.id) : 0),
           classList: {
             collapsed: collapsed(),
             "block-embed-host": blockEmbedHost(),
-            ...commentClasses(),
+            ...comments,
+            "author-tinted": authorTinted(),
+            // The card of a thread with a message changed since the user last looked (DESIGN §12),
+            // also while the thread is folded to "N replies" and its message rows are not drawn.
+            "comment-seen-changed": !!commentClasses()["comment-card"] && seenThread(props.id),
             ...rowDecorationClasses(thread),
           },
         };
       })()}
-      data-block-id={props.id}
-      ref={(el) => { if (embedRow) bindRowHost(el, rowHost); bindRowPosition(el, () => rowHost() ?? { id: props.id, scope: outlineScope }); }}
+      data-block-id={props.id} data-author={storedAuthor() ?? undefined}
+      ref={(el) => { registerOutlineBlankZone(el); if (embedRow) bindRowHost(el, rowHost); bindRowPosition(el, () => rowHost() ?? { id: props.id, scope: outlineScope, surface: surfaceKey }); }}
       data-sticky-parent={stickyParent() ? "" : undefined}
       data-block-ref={parserReady() ? blockExternalId(props.id, propertySession.identity(node().raw, fmt())) ?? props.id : undefined}
     >
-      <Show when={stickyParent()}><StickyAncestor id={props.id} raw={node().raw} /></Show>
-      <CommentQuoteHeader parentId={node().parent} selector={commentSelector()} />
-      <Show when={bulletless()}><CommentHeader id={props.id} author={author()} /></Show>
+      <Show when={stickyParent() ? macro()?.kind ?? "outline" : false} keyed><StickyAncestor id={props.id} raw={macro()?.kind === "embed" ? macro()!.inner.slice("embed ".length) : node().raw} /></Show>
+      {commentPresentation()?.quote}
+      {commentPresentation()?.header}
       <div
         class="block-main"
         ref={(el) => {
-          mainEl = el;
+          mainEl = el; registerOutlineBlankZone(el);
           // GH #501: touch swipes on the row while a touch input exists, following
           // it if it appears or goes away (src/blockSwipe.ts).
           followBlockSwipe(el, { get id() { return rowHost()?.id ?? props.id; }, get scope() { return rowHost() ? rowHost()!.scope : outlineScope; },
-            editorId: props.id, editing, readOnly: () => blockPageReadOnly(rowHost()?.id ?? props.id) });
+            editorId: props.id, surface: rowHost()?.surface ?? surfaceKey, editing, readOnly: () => blockPageReadOnly(rowHost()?.id ?? props.id) });
         }}
         classList={{
           // Heading level on the row so the bullet column can match the (taller)
           // heading line box and the bullet stays centered on the first line. While
           // editing, apply the same offset only when the hidden-props-stripped editor
-          // value is still a single line; multi-line heading blocks edit at body size.
-          [`bullet-h${headingLevel()}`]: headingLevel() != null && (!editing() || editorIsUniline()),
+          // value is still a single line; multi-line heading blocks edit at body size in the textarea. The CM6
+          // editor sizes the first line whatever follows it.
+          [`bullet-h${headingLevel()}`]: headingLevel() != null && (!editing() || cm6EditorEnabled() || editorIsUniline()),
           "drop-before": dropInd()?.id === props.id && dropInd()?.position === "before",
           "drop-after": dropInd()?.id === props.id && dropInd()?.position === "after",
           "drop-child": dropInd()?.id === props.id && dropInd()?.position === "child",
@@ -401,7 +364,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
         }}
       >
         <Show when={!blockEmbedHost() && !bulletless()}>
-        <div class="block-controls">
+        <div class="block-controls" data-sticky-row={macro()?.kind === "embed" ? "" : undefined}>
           <span
             class="collapse-toggle"
             classList={{ "has-children": hasFoldableBody() }}
@@ -413,42 +376,16 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
               </svg>
             </Show>
           </span>
-          <span
-            class="bullet-container"
-            classList={{ "bullet-closed": collapsed() && hasFoldableBody(), ordered: !!orderMarker() }}
-            title={translate("editor-block-click-to-zoom-shift-click-sidebar-ctrl-cmd-click-or-middle-click-new-tab-alt-click-other-pane-drag-to-move")}
-            onMouseDown={(e) => {
-              // Shared link gesture contract (GH #207): suppress shift-range selection
-              // and middle-button autoscroll / PRIMARY-paste the destinations replace.
-              internalLinkMouseDown(e);
-              const owner = rowHost()?.id ?? props.id; // click/zoom stays the source's (GH #514)
-              if (e.button === 0 && !blockPageReadOnly(owner)) beginDrag(owner, e);
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (bulletDragMoved()) return; // was a drag, not a click
-              // GH #456: the same one decision every internal link uses (GH #283).
-              switch (internalLinkDest(e)) {
-                case "sidebar": openDurableBlock(props.id, "sidebar"); break;
-                case "background": openDurableBlock(props.id, "tab"); break;
-                case "pane": openDurableBlock(props.id, "pane"); break;
-                default: if (bulletOpen) bulletOpen(props.id); else zoomInto(props.id);
-              }
-            }}
-            onAuxClick={(e) => {
-              if (internalLinkAuxClick(e, () => openDurableBlock(props.id, "tab"))) e.stopPropagation();
-            }}
-          >
-            <Show when={orderMarker()} fallback={<span class="bullet" />}>
-              <span class="bullet-order">{orderMarker()}.</span>
-            </Show>
-          </span>
+          <BlockBullet id={props.id} owner={rowHost()?.id ?? props.id} closed={collapsed() && hasFoldableBody()}
+            order={orderMarker()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
         </div>
         </Show>
 
         <div
+          ref={el => noteInstanceOwner(el, instanceId)}
           class="block-content-wrapper"
           classList={{ "read-only": readOnly() }}
+          title={authorTinted() && !editing() ? translate("comment-written-by", { author: author()! }) : undefined}
           onMouseDown={(e) => {
             // Mousedown anywhere in the row (not on a link/chip) arms the same
             // click-or-drag gesture as block content, with an end-of-block caret
@@ -461,7 +398,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
           <Show
             when={editing() ? node() : undefined} keyed
             fallback={
-              <QuoteHighlightProvider parentId={props.id} format={fmt()} when={node().children.length > 0}>
+              <QuoteHighlightProvider parentId={props.id} format={fmt()} when={node().children.length > 0} comments={commentChildren} coverage={quoteCoverage()}>
                 {() => <Rendered
                   id={props.id}
                   node={node}
@@ -472,9 +409,6 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
                   owner={instanceId}
                   outlineScope={outlineScope}
                   refCountBadge={<>
-                    {/* The first right float takes the outer edge. Anchor the
-                        author there, then place the optional count beside it
-                        so referenced blocks keep the same author position (#883). */}
                     <Show when={showsAuthor() && !bulletless()}>
                       <AuthorChip author={author()} menuOf={props.id} />
                     </Show>
@@ -484,20 +418,19 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
               </QuoteHighlightProvider>
             }
           >
-            <div class="authored-editor"><Show when={showsAuthor() && !bulletless()}><AuthorChip author={author()} menuOf={props.id} /></Show><Editor id={props.id} propertySession={propertySession} collapsed={collapsed} /></div>
+            <div class="authored-editor"><Show when={showsAuthor() && !bulletless()}><AuthorChip author={author()} menuOf={props.id} /></Show><Editor id={props.id} propertySession={propertySession} /></div>
           </Show>
         </div>
-        <MarginMarker parentId={props.id} comments={marginComments()} />
+        <Show when={node().children.length > 0}><MarginMarker parentId={props.id} comments={marginComments()} source={commentChildren} coverage={quoteCoverage()} />
+        <CommentBelowChip id={props.id} collapsed={collapsed() && !props.forceExpanded && !bulletless()} expand={() => toggleViewFold(props.id, viewCollapseSurface(), true)} /></Show>
       </div>
       <SeenRemoved first={props.id} />
-
       <Show when={showRefs()}>
         <div class="block-references">
           <BlockReferences id={props.id} />
         </div>
       </Show>
-
-      <Show when={(bulletless() || props.forceExpanded || !collapsed()) && (hasChildren() || sheet().view === "grid" || sheet().view === "table" || sheet().view === "board")}>
+      <Show when={(props.forceExpanded || !collapsed()) && (hasChildren() || sheet().view === "grid" || sheet().view === "table" || sheet().view === "board")}>
         <Switch>
           <Match when={sheet().view === "grid"}>
             <SheetContainer>
@@ -515,16 +448,17 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
             </SheetContainer>
           </Match>
           <Match when={true}>
-            <div class="block-children-container">
+            <div class="block-children-container" ref={registerOutlineBlankZone}>
               <CollapseAllBorder id={props.id} readOnly={readOnly()} surface={viewCollapseSurface()} />
-              <div class="block-children">
-                <For {...blockListProps(outlineChildren)} />
+              <div class="block-children" ref={registerOutlineBlankZone}>
+                <For {...blockListProps(outlineChildren, (id, neighbours) => <Block id={id} authorNeighbors={neighbours} />,
+                  { head: props.id, index: commentIndex, after: () => { const sides = props.authorNeighbors?.(); return sides?.results ? undefined : sides?.next ?? sides?.after; } })} />
               </div>
             </div>
           </Match>
         </Switch>
       </Show>
-      <Show when={commentClasses()["comment-card"]}><CommentComposer id={props.id} surface={surfaceKey} /></Show>
+      {commentPresentation()?.composer}
       <SeenRemoved after={props.id} />
     </div>
   );
@@ -542,84 +476,47 @@ const SHEET_CELL_BLOCKED_EDITOR_COMMANDS = new Set([
   // The grid owns mod+a (whole-grid selection) — a cell editor must not
   // escalate into outline block selection.
   "editor/select-all",
+  // A cell is not an outline sibling; Alt+Enter there appends a child (sheet keys).
+  "editor/new-sibling-after-subtree",
 ]);
 
-interface AcItem {
-  label: string;
-  /** Secondary, dimmer line (e.g. the page a block-ref candidate lives on). */
-  sub?: string;
-  insert?: string;
-  caret?: number;
-  action?: import("../editor/autocomplete").CommandAction;
-  taskMarker?: string;
-  plugin?: { pluginId: string; contributionId: string; insertText?: string };
-  templateNodes?: import("../types").BlockDto[];
-  /** A `((block reference))` candidate. `uuid` finds the target; `externalId` is persisted. */
-  blockRef?: { uuid: string; externalId: string; page: string; kind: import("../types").PageKind };
-  /** Canonical property-name candidate, or a newly folded typed key. */
-  propertyName?: string;
-  /** Existing or newly typed value for the active canonical property. */
-  propertyValue?: string;
-}
 
-// and DTO→outline conversion for insertion.
-// One recorder app-wide: the starting editor's token outlives that editor, so Stop anywhere still stores it.
-let mobileRecordingEditorToken: AssetEditorToken | null = null;
-let templateCache: import("../types").TemplateDto[] | null = null;
-let templateCacheRev = "";
-let templateCacheEpoch = -1;
-async function getTemplates(): Promise<import("../types").TemplateDto[]> {
-  // Re-fetch when the graph has changed since the last fetch,
-  // so a template just created (here or externally) shows up without a reload.
-  const rev = changed("templates"), epoch = graphEpoch();
-  if (templateCache && templateCacheRev === rev && templateCacheEpoch === epoch) return templateCache;
-  const owner = graphOwner(() => changed("templates") === rev && graphEpoch() === epoch);
-  try {
-    const templates = await readOwned(owner, backend().listTemplates());
-    if (templates.kind === "stale") return []; templateCache = templates.value;
-    templateCacheRev = rev;
-    templateCacheEpoch = epoch;
-    if (templateCache.length) await prepareTemplateVars();
-  } catch (error) {
-    // I-9: a failed template listing is reported (sticky red toast with Copy, recorded in the error
-    // log) and the last good list, if any, is kept; it is NOT replaced by "no templates", so the
-    // next `/` retries once the cause is fixed. The slash menu still lists its commands.
-    if (owner()) pushToast(msg("editor-block-couldn-t-load-templates", { detail: String(error) }), "error");
-  }
-  return templateCache ?? [];
-}
 // Block editor for `props.id`. Inside quick capture, CaptureCtx repurposes
 // Enter/Escape when autocomplete is closed to commit or dismiss the capture.
 
-export function Editor(props: { id: string; propertySession?: ReturnType<typeof propertyEditorSession>; collapsed?: () => boolean }): JSX.Element {
+export function Editor(props: { id: string; propertySession?: ReturnType<typeof propertyEditorSession> }): JSX.Element {
+  return <EditorGate {...props} surface={useContext(SurfaceContext)} scope={useContext(OutlineScopeContext)}
+    classic={() => <EditorEngine {...props} />} />;
+}
+
+function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof propertyEditorSession> }): JSX.Element {
   const propertySession = props.propertySession ?? propertyEditorSession();
   propertySession.begin();
   // Non-null only inside the quick-capture window (see CaptureCtx).
   const cap = useContext(CaptureCtx);
-  // GH #835: the capture window has no graph slot of its own, so its pasted/uploaded files go to the
-  // narrow capture asset commands (the graph its show was bound to), never the graph-window commands.
   const sheetCell = useContext(SheetCellContext);
   // Which surface (main pane / a specific sidebar item) this editor lives in —
   // drives edit-focus arbitration when the same block renders in several surfaces.
   const surfaceKey = useContext(SurfaceContext);
-  const outlineScope = useContext(OutlineScopeContext);
+  const inheritedScope = useContext(OutlineScopeContext);
+  const gridCell = !!sheetCell && editsLikeOutline(sheetCell);
+  const outlineScope = gridCell ? gridOutlineScope(sheetCell!) : inheritedScope;
+  const writers = structuralWriters({ records: !!sheetCell && !gridCell });
   const embedNavExit = useContext(EmbedNavExitContext);
   // Inside query results, the editor's pickers write only if no result changed meanwhile (GH #433 review).
   const inResults = useContext(ResultWriteTargetContext);
   const resultTarget = (id: string) => inResults(id) ? liveWriteTarget(id) : undefined;
   const collapseSurface = useContext(CollapseSurfaceContext);
-  // Ref/query arrow navigation stays in the rendered result surface (master
-  // GH #341), while structural edits still target the source outline: a
-  // split/merge destination need not remain a query or backlink result. Embeds
-  // are true transclusions, so both navigation and structural destinations stay
-  // there.
+  // Ref/query navigation and Enter's child stay in the rendered occurrence.
+  // Other structural destinations may leave the results and use the source
+  // outline (GH #341). Embeds keep both in their transclusion.
   const navigationSurface = () =>
     surfaceKey.startsWith("ref:") || surfaceKey.startsWith("embed:") ? surfaceKey : null;
   const editSurface = () => surfaceKey.startsWith("embed:") ? surfaceKey : null;
   // A navOnly display-list scope must never act as a merge/structural topology.
   const structuralScope = outlineScope?.navOnly ? null : outlineScope;
   // Where this row sits: a whole-block embed's root row stands for its host (D-20261030-EMB).
-  const position = (): RowHost => embedNavExit?.rowHost(props.id) ?? { id: props.id, scope: outlineScope };
+  const position = (): RowHost => embedNavExit?.rowHost(props.id) ?? { id: props.id, scope: outlineScope, surface: surfaceKey };
   const setOccurrenceCollapsed = (value: boolean) => {
     if (!collapseSurface) { setCollapsed(props.id, value); return; }
     const n = docNode(props.id);
@@ -631,17 +528,12 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   let ref!: HTMLTextAreaElement;
   let pendingScrollAnchor: ReturnType<typeof captureEditorScrollAnchor> | undefined;
   onCleanup(() => pendingScrollAnchor?.cancel());
-  let pluginSlashInvocation = 0;
   let editorMounted = true;
   onCleanup(() => {
     editorMounted = false;
-    pluginSlashInvocation++;
   });
   const autocompleteLayerId = `block-completion-${createUniqueId()}`;
   const selectionOverflowLayerId = `block-selection-overflow-${createUniqueId()}`;
-  // Caret/selection stashed when the *window* (not this block) loses focus, so
-  // returning to Tine resumes editing exactly where you left off.
-  let savedSel: { start: number; end: number } | null = null;
   const { node, shownNode, live: liveNode, current: editorNodeCurrent, writable: editorNodeWritable } = blockNodeBinding(() => props.id, () => editorMounted);
   const replacedUnderEditor = () => !editorNodeWritable();
   const sheetInitialRaw = sheetCell ? node()?.raw ?? "" : null;
@@ -663,10 +555,16 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   // GH #357: while the buffer IS one whole-block code fence the editor presents
   // as the same mono, no-wrap card the rendered face is (no re-layout jump).
   // Mixed content / ```calc keep their own modes; re-derived per keystroke.
+  // OG parity: `components/editor.cljs get-editor-style-class` takes the level from the block's own `heading::`
+  // property (`(:heading (:block/properties block))`), else from the content's `#` prefix, and gates on the content
+  // being one line (`uniline-block`). The typed text answers the `#` prefix live; the hidden `heading::` property
+  // is not in the editor text, so it comes from the whole block.
   const editorHeadingLevel = createMemo(() => {
     const visible = editorValue();
     if (visible.includes("\n")) return null;
-    return effectiveHeadingLevel(facetsOf(visible, pageFmt()), depthOf(props.id));
+    const typed = effectiveHeadingLevel(facetsOf(visible, pageFmt()), depthOf(props.id));
+    if (typed !== null) return typed;
+    return effectiveHeadingLevel(headingPropertyFacets(propertySession.facets(node().raw, pageFmt()).properties), depthOf(props.id));
   });
   // Live calc preview: when this editor opened on a ```calc fence, show the SAME
   // results panel as the rendered view, recomputed on every keystroke (onInput
@@ -685,29 +583,19 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   });
   const isCalc = editingCalc;
   const calcRows = createMemo(() => (isCalc() ? evalCalc(calcLive() ?? "") : []));
-  let completionOriginalRaw: string | null = null;
-  let completionLease: { pageName: string; blockId: string; originalRaw: string; session: string } | null = null;
-  const releaseLease = (lease: NonNullable<typeof completionLease>) => {
-    // Releasing an ephemeral resource must finish even after its editor dies.
-    void readOwned(ownedWhen(() => true), backend().quickSwitch("", 0, lease, false))
-      .catch(error => dbg(`completion baseline release: ${String(error)}`));
-  };
-  const releaseCompletionLease = () => {
-    const lease = completionLease;
-    completionLease = null;
-    if (lease) releaseLease(lease);
-  };
-  onCleanup(releaseCompletionLease);
   let rawBeforeLastCommit = node().raw;
-  // Keep the last accepted task state while a typed marker passes through
-  // incomplete text (DOING -> D -> DO -> DON -> DONE). All editor entry methods
-  // still use setRaw's single clock writer and the current, reattached history.
-  let markerBaseline = node().raw;
-  const commitRecovery = editorCommitRecovery(() => ref, editorNodeCurrent);
-  const commit = (text: string, opts?: { timetracking?: boolean; calc?: boolean }) => {
+  const markerBaseline = editorMarkerBaseline(node().raw, pageFmt());
+  const commitRecovery = editorCommitRecovery(() => ref, editorNodeCurrent, () => ref.value);
+  /** The write `commit(text)` would make, decided but not made: `raw` is the block's text once written (the
+   *  clock transition settled, so it runs once), `write` writes it. A refused join throws here, as in
+   *  `commit`. A structural gesture that edits the text it acts on (the multiline exit's trim) asks the
+   *  kernel about `raw` and writes only on an answer. */
+  const stage = (text: string, opts?: { timetracking?: boolean; calc?: boolean }): PendingEdit => {
+    const unchanged = (): PendingEdit => ({ raw: node().raw, write() {} });
     // A disposed editor whose block was replaced never writes (see shownNode).
-    if (replacedUnderEditor()) return;
+    if (replacedUnderEditor()) return unchanged();
     const commitAsCalc = opts?.calc ?? isCalc();
+    if (!commitAsCalc && !codeShown()) text = codeLanguageChange(editorValue(), text, pageFmt())?.value ?? text;
     // For calc, `text` is the bare expressions the user sees — re-fence it.
     // Keep any trailing space the user left (or that a `/priority` insert added as
     // a typing convenience) in the live buffer — OG keeps it while you edit and
@@ -720,22 +608,46 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // unchanged, don't rewrite. Needed for org, where reattaching the hidden
     // drawer canonicalizes its position — so `next === raw` alone wouldn't catch
     // a block whose drawer wasn't already canonical, and would churn the file.
-    if (!commitAsCalc && !codeShown() && text === editorValue()) { commitRecovery.applied(); return; }
+    if (!commitAsCalc && !codeShown() && text === editorValue()) { commitRecovery.applied(); return unchanged(); }
     // For a code wrapper `text` is the payload body: re-attach the exact wrapper
     // bytes (GH #412/#413: the body-only projection is reversible).
     const visible = commitAsCalc ? serializeCalcExitCommit(text, editorValue()) : text;
-    const next = commitRecovery.join(() => (!commitAsCalc ? codeWrapCommit(text) : null) ?? propertySession.join(visible, editorParts().hidden, node().raw, hideFn(), pageFmt()), text);
-    if (next === node().raw) return;
+    const next = commitRecovery.join(() => (!commitAsCalc ? codeView.join(text) : null) ?? propertySession.join(visible, editorParts().hidden, node().raw, hideFn(), pageFmt()), text);
+    if (next === node().raw) return unchanged();
     const setRawOpts = opts && "timetracking" in opts ? { timetracking: opts.timetracking } : undefined;
-    // GH #515: capture once for the autosize frame, before live mirrors above react.
-    if (pendingScrollAnchor === undefined) {
-      pendingScrollAnchor = ref && documentOf(ref).activeElement === ref
-        ? captureEditorScrollAnchor(ref, nearestScrollableY(ref)) : null;
-    }
-    autosize();
-    rawBeforeLastCommit = node().raw;
-    if (leadingMarker(node().raw, pageFmt())) markerBaseline = node().raw;
-    keepCaretThroughRewrite(ref, !commitAsCalc && !codeShown() && !compositionActive, () => setRaw(props.id, next, { ...setRawOpts, markerBaseline }));
+    const settled = rawToWrite(props.id, next, { ...setRawOpts, markerBaseline: markerBaseline(node().raw) });
+    return {
+      raw: settled,
+      write() {
+        // GH #515: capture once for the autosize frame, before live mirrors above react.
+        if (pendingScrollAnchor === undefined) {
+          pendingScrollAnchor = ref && documentOf(ref).activeElement === ref
+            ? captureEditorScrollAnchor(ref, nearestScrollableY(ref)) : null;
+        }
+        autosize();
+        rawBeforeLastCommit = node().raw;
+        keepCaretThroughRewrite(ref, !commitAsCalc && !codeShown() && !compositionActive, () => setRaw(props.id, settled, { timetracking: false }));
+      },
+    };
+  };
+  const commit = (text: string, opts?: { timetracking?: boolean; calc?: boolean }) => stage(text, opts).write();
+  /** Taking `from..to` out of the editor and the block, decided but not made: the textarea's counterpart of
+   *  the CodeMirror editor's `deleteSelection`. Enter over a selection and a template completion's trigger
+   *  removal stage it, ask the kernel about the text it leaves and write it only once it has answered. */
+  const deleteRange = (from: number, to: number): PendingEdit => {
+    const text = ref.value.slice(0, from) + ref.value.slice(to);
+    const staged = stage(text);
+    return {
+      raw: staged.raw,
+      write() {
+        staged.write();
+        queueMicrotask(() => {
+          if (!editorMounted) return;
+          syncTextareaToStore(ref, text, textareaValue(), from);
+          autosize();
+        });
+      },
+    };
   };
 
   // Nest/un-nest an in-block list item by ±2 leading spaces (Tab/Shift-Tab when
@@ -757,11 +669,61 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     }
   };
 
-  const [ac, setAc] = createSignal<Trigger | null>(null);
-  const [acItems, setAcItems] = createSignal<AcItem[]>([]);
-  const [acBlockState, setAcBlockState] = createSignal<"pending" | "error" | "ready" | null>(null);
-  const acVisible = () => !!ac() && (acItems().length > 0 || acBlockState() !== null);
-  const [acIndex, setAcIndex] = createSignal(0);
+  const completion = editorCompletions({
+    id: props.id, format: pageFmt,
+    current: () => editorMounted && !!liveNode() && !!ref?.isConnected,
+    composing: () => compositionActive,
+    // CM6-D9: a projected code body is code, as in CM6 (detectTrigger owns the raw-fence rule).
+    suppressTriggers: () => isCalc() || isAnnot() || !!sheetCell || codeShown() !== null,
+    text: () => ref.value, caret: () => ref.selectionStart,
+    selection: () => [ref.selectionStart, ref.selectionEnd],
+    rawBeforeCommit: () => rawBeforeLastCommit, visible: editorValue,
+    stageDelete: deleteRange,
+    apply: (raw, start, end = start, focus = true, restoreGuard) => {
+      commit(raw);
+      queueMicrotask(() => {
+        if (!editorMounted || (restoreGuard && !restoreGuard())) return;
+        syncTextareaToStore(ref, raw, textareaValue(), start, end);
+        if (focus) ref.focus();
+        autosize();
+        updateAcRect();
+      });
+    },
+    replace: (raw, caret, close) => replaceCompletion(raw, caret, close),
+    // DOM selection settles after Solid mirrors the committed text.
+    afterEdit: callback => queueMicrotask(() => { if (editorMounted) { callback(); updateAcRect(); } }),
+    languagePicker: active => { scaffoldLanguagePicker = active; },
+    closed: () => {
+      const scaffold = scaffoldLanguagePicker ? codeBodyProjection(editorValue(), pageFmt()) : null;
+      scaffoldLanguagePicker = false;
+      if (scaffold) {
+        // Map the source selection into the body: input may already be committed there (GH #879).
+        const at = (pos: number) => Math.max(0, Math.min(scaffold.body.length, pos - scaffold.open.length));
+        const start = at(ref.selectionStart), end = at(ref.selectionEnd), direction = ref.selectionDirection;
+        codeView.enter(scaffold.open.length);
+        if (!codeShown()) return;
+        queueMicrotask(() => {
+          ref.value = scaffold.body;
+          ref.setSelectionRange(start, end, direction);
+          autosize();
+        });
+      }
+    },
+    element: () => ref, resultTarget: () => resultTarget(props.id),
+    openJournal: () => queueMicrotask(() => {
+      if (editorMounted) openJournalDatePicker(ref, commit, () => editorMounted, autosize);
+    }),
+    assets: {
+      uploadAsset: () => assets.uploadAsset(),
+      linkExternalFile: () => assets.linkExternalFile(),
+      desktopVoiceMemoToggle: () => assets.desktopVoiceMemoToggle(),
+      createDrawioDiagram: () => assets.createDrawioDiagram(),
+    },
+    quickSwitch: cap ? (query, limit) => cap.quickSwitch(query, limit) : undefined,
+    refOwner: () => { const binding = captureBinding(); return () => bindingCurrent(binding); },
+  });
+  const { ac, acItems, acBlockState, acIndex, setAcIndex, acVisible, closeAc,
+    selectAc, updateAutocomplete, refresh: refreshAutocompleteAfterInput } = completion;
   const codeView = createCodeBodyEditor(editorValue, pageFmt, () => !sheetCell && !isCalc() && ac()?.kind !== "code-language", () => node().raw);
   const codeShown = codeView.shown;
   const mixedCodeContext = createMemo(() => {
@@ -771,37 +733,13 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     const fence = codeFences(raw, pageFmt()).find(f => f.openEnd === p.open.length);
     return fence ? { before: raw.slice(0, fence.start), after: raw.slice(fence.end) } : null;
   });
-  const codeEditing = createMemo(() => codeShown() !== null || codeFenceOnly(editorValue(), pageFmt()) !== null);
-  const codeWrapCommit = codeView.join;
-  // One door to the fence language picker: `/Code block` and the hand-typed ```
-  // scaffold both come here (GH #507). While open `codeShown` keeps the raw
-  // view so the opener line stays visible; choosing a language, or Escape,
-  // then drops into the body-only view.
+  const codeEditing = createMemo(() => codeShown() !== null);
+  const codeLines = createMemo(() => codeEditing() ? (codeShown()?.body ?? editorValue()).split("\n") : []);
   let scaffoldLanguagePicker = false;
-  const openFenceLanguagePicker = (raw: string, fenceEnd: number) => {
-    scaffoldLanguagePicker = true;
-    setAc({ kind: "code-language", query: "", start: fenceEnd, end: fenceEnd });
-    setAcIndex(0);
-    setAcItems(codeLanguageItems("").map((language) => ({
-      get label() { return language.label; },
-      sub: [language.id, ...language.aliases].join(" · "),
-      insert: language.id,
-      caret: language.id.length + 1,
-    })));
-    queueMicrotask(() => {
-      ref.value = raw;
-      ref.setSelectionRange(fenceEnd, fenceEnd);
-      ref.focus();
-      autosize();
-    });
-  };
-  const [propertyValueKey, setPropertyValueKey] = createSignal<string | null>(null);
-  let propertyFacets: [string, string[]][] = [];
+  const openFenceLanguagePicker = (raw: string, fenceEnd: number) =>
+    completion.openLanguagePicker(raw, fenceEnd);
   let acListRef: HTMLDivElement | undefined;
-  // The autocomplete popup is rendered through a Portal (fixed-positioned), so a
-  // clipping ancestor — the right sidebar's `overflow:auto`, a modal — can't cut
-  // it off. We anchor it to the textarea's viewport rect and recompute while it's
-  // open (the editor grows as you type) and on scroll/resize.
+  // Anchor the autocomplete Portal to the caret, outside clipping ancestors.
   const [acRect, setAcRect] = createSignal<{ left: number; top: number; bottom: number } | null>(null);
   // The popup hangs against the CARET'S line (OG's caret-aware placement), not the
   // bottom of a tall editor: a page-properties block with many rows would
@@ -842,44 +780,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     onCleanup(listen(ref, "resize", reanchor));
   });
 
-  const closeAc = () => {
-    const scaffold = scaffoldLanguagePicker ? codeBodyProjection(editorValue(), pageFmt()) : null; scaffoldLanguagePicker = false;
-    releaseCompletionLease();
-    completionOriginalRaw = null;
-    setAc(null);
-    setAcBlockState(null);
-    setAcItems([]);
-    setAcIndex(0);
-    setPropertyValueKey(null);
-    if (scaffold) reenterCodeBody(codeView, scaffold, ref, autosize);
-  };
-  const sameAcTrigger = (left: Trigger | null, right: Trigger): boolean =>
-    left !== null &&
-    left.kind === right.kind &&
-    left.query === right.query &&
-    left.start === right.start &&
-    left.end === right.end &&
-    left.property === right.property &&
-    (left.propertyValues ?? []).join("\0") === (right.propertyValues ?? []).join("\0");
-  const detectEditorTrigger = (value = ref.value, caret = ref.selectionStart): Trigger | null =>
-    isCalc() || isAnnot() || !!sheetCell
-      ? null
-      : detectTrigger(value, caret, propertyValueKey(), pageFmt());
-  const propertyValueItems = (key: string, query: string, used: readonly string[] = []): AcItem[] => {
-    const values = propertyFacets.find(([candidate]) => candidate === key)?.[1] ?? [];
-    const q = query.trim();
-    const excluded = new Set(used.map((value) => value.toLocaleLowerCase()));
-    const ranked = values
-      .map((value, index) => ({ value, index, score: q ? fuzzyScore(q, value) : 1 }))
-      .filter(({ value, score }) => score > 0 && !excluded.has(value.toLocaleLowerCase()))
-      .sort((left, right) => right.score - left.score || left.index - right.index)
-      .slice(0, 100)
-      .map(({ value }) => ({ label: value, propertyValue: value }));
-    if (q && !values.some((value) => value.toLowerCase() === q.toLowerCase())) {
-      ranked.push({ get label() { return translate("editor-block-create", { name: String(q) }); }, propertyValue: q });
-    }
-    return ranked;
-  };
   // Page/block/tag/command/code completion is a real transient above its editor
   // and, on mobile, above the drawer. One Escape peels only this popup.
   createEffect(() => {
@@ -892,200 +792,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     });
     onCleanup(unregister);
   });
-
-  const autocompleteScope = {};
-  const updateAutocomplete = async () => {
-    if (!editorMounted || !liveNode()) return;
-    const t = detectEditorTrigger();
-    if (!t) {
-      closeAc();
-      return;
-    }
-    setAc(t);
-    setAcBlockState(null);
-    setAcIndex(0);
-    const requestOwner = latestOwner(autocompleteScope, "suggestions", graphOwner(() => editorMounted && sameAcTrigger(ac(), t)));
-    if (t.kind === "property-name") {
-      let facets: [string, string[]][];
-      try {
-        facets = await autocompleteFacets();
-      } catch (error) {
-        // Completion is an optional aid: a transient facet-query failure must
-        // never reject the editor input event or pile up global error toasts.
-        dbg(`property-autocomplete: ${String(error)}`);
-        if (sameAcTrigger(ac(), t)) setAcItems([]);
-        return;
-      }
-      const cur = ac();
-      if (!sameAcTrigger(cur, t)) return;
-      propertyFacets = facets;
-      const q = t.query.trim();
-      const ranked = facets
-        .map(([key], index) => ({ key, index, score: q ? fuzzyScore(q, key) : 1 }))
-        .filter(({ score }) => score > 0)
-        .sort((left, right) => right.score - left.score || left.index - right.index)
-        .slice(0, 100)
-        .map(({ key }) => ({ label: key, propertyName: key }));
-      const created = propertyKeyFold(t.query);
-      if (created && !facets.some(([key]) => key === created)) {
-        ranked.unshift({ get label() { return translate("editor-block-create", { name: String(created) }); }, propertyName: created });
-      }
-      setAcItems(ranked);
-      return;
-    }
-    if (t.kind === "property-value") {
-      setAcItems(propertyValueItems(t.property!, t.query, t.propertyValues));
-      return;
-    }
-    if (t.kind === "code-language") {
-      setAcItems(codeLanguageItems(t.query).map((language) => ({
-        get label() { return language.label; },
-        sub: [language.id, ...language.aliases].join(" · "),
-        insert: language.id,
-        // If a completed fence scaffold already follows, land on its code line;
-        // a hand-typed one-line fence stays at the end and Enter behaves normally.
-        caret: language.id.length + (ref.value[t.end] === "\n" ? 1 : 0),
-      })));
-      return;
-    }
-    if (t.kind === "advanced-command") {
-      const fmt = formatForBlockId(props.id);
-      setAcItems(filterAdvancedBlockCommands(t.query).map((command) => {
-        const insertion = advancedBlockInsertion(command, fmt);
-        return { get label() { return command.label; }, insert: insertion.insert, caret: insertion.caret };
-      }));
-      return;
-    }
-    if (t.kind === "command") {
-      const q = t.query;
-      const tmpls = await getTemplates();
-      const cur = ac();
-      if (!sameAcTrigger(cur, t)) return; // trigger changed while awaiting
-      // Commands AND templates in one fuzzy-ranked list, so a strong template
-      // match can outrank a weak command (and vice-versa). Empty query (bare `/`)
-      // lists all commands in defined order, no templates. `idx` preserves the
-      // defined order — commands before templates — as the stable tiebreaker.
-      const showAllTemplates = !!q && "template".startsWith(q.toLowerCase()); // /t…/template lists them all
-      const scored: { item: AcItem; s: number; idx: number }[] = [];
-      COMMANDS.forEach((c) => {
-        // /drawio launches an external editor — desktop only (GH #38).
-        if (c.action === "drawio" && isMobilePlatform) return;
-        const s = q ? commandScore(q, c) : 1;
-        if (s > 0)
-          scored.push({ item: { get label() { return c.label; }, insert: c.insert, caret: c.caret, action: c.action, taskMarker: c.taskMarker }, s, idx: q ? c.matchTieOrder : c.bareOrder });
-      });
-      pluginManager.slashCommands().forEach(({ pluginId, contribution }, i) => {
-        const s = q ? fuzzyScore(q, contribution.title) : 1;
-        if (s > 0) {
-          scored.push({
-            item: {
-              label: contribution.title,
-              sub: "Plugin",
-              plugin: { pluginId, contributionId: contribution.id, insertText: contribution.insertText },
-            },
-            s,
-            idx: COMMANDS.length + i,
-          });
-        }
-      });
-      if (q) {
-        tmpls.forEach((tp, j) => {
-          const s = showAllTemplates ? 1 : fuzzyScore(q, tp.name);
-          if (s > 0)
-            scored.push({
-              item: { get label() { return translate("editor-block-template", { name: String(tp.name) }); }, templateNodes: tp.blocks },
-              s,
-              idx: COMMANDS.length + pluginManager.slashCommands().length + j,
-            });
-        });
-      }
-      scored.sort((a, b) => b.s - a.s || a.idx - b.idx);
-      setAcItems(scored.map((x) => x.item));
-      return;
-    }
-    if (t.kind === "block") {
-      // `((` searches blocks by page; bare `((` stays hidden. Selection inserts
-      // the target's durable external ID (see selectAc).
-      setAcItems([]);
-      setAcBlockState("pending");
-      let result: import("../owned").Owned<import("../types").RefGroup[]>;
-      try {
-        result = await readOwned(requestOwner, backend().search(t.query, 20, "block-picker"));
-      } catch (error) {
-        if (requestOwner()) {
-          dbg(`block-picker: ${String(error)}`);
-          setAcBlockState("error");
-        }
-        return;
-      }
-      if (result.kind === "stale") return;
-      setAcBlockState("ready");
-      // Like OG `get-matched-blocks`, exclude the edited block and up to 99
-      // parents so picking a search hit cannot create a reference cycle.
-      const excluded = new Set([props.id]);
-      let parent = docNode(props.id)?.parent ?? null;
-      while (parent !== null && excluded.size <= 99 && !excluded.has(parent)) {
-        excluded.add(parent);
-        parent = docNode(parent)?.parent ?? null;
-      }
-      const items: AcItem[] = [];
-      for (const g of result.value) {
-        for (const b of g.blocks) {
-          if (excluded.has(b.id)) continue;
-          items.push({
-            label: blockFirstLine(b.raw, pageByName(g.page)?.format === "org" ? "org" : "md") || g.page,
-            sub: g.page,
-            blockRef: { uuid: b.id, externalId: blockDtoExternalId(b), page: g.page, kind: g.kind },
-          });
-        }
-      }
-      setAcItems(items);
-      return;
-    }
-    // OG leaves blank page/tag search active but renders no rows and does not
-    // ask the backend for its legacy all-pages result.
-    const q = t.query.trim();
-    if (!q) {
-      setAcItems([]);
-      return;
-    }
-    completionOriginalRaw ??= node().raw;
-    const editor = { pageName: node().page, blockId: props.id, originalRaw: completionOriginalRaw };
-    if (!cap && pinyinMatchingEnabled() && !completionLease) {
-      completionLease = { ...editor, session: crypto.randomUUID() };
-    }
-    const lease = completionLease;
-    // Closing can overtake a blocking native query. Release again after its
-    // reply (including failure) so it cannot retain obsolete baseline keys.
-    let result: import("../owned").Owned<import("../types").PageEntry[]>;
-    try {
-      result = await readOwned(requestOwner, cap ? cap.quickSwitch(t.query, 100) : backend().quickSwitch(t.query, 100, lease ?? editor, pinyinMatchingEnabled()));
-    } finally {
-      if (lease && lease !== completionLease) releaseLease(lease);
-    }
-    if (result.kind === "stale") return;
-    const pageItem = (name: string): AcItem =>
-      t.kind === "page"
-        ? { label: name, insert: pageInsert(name), get sub() { return aliasOfLabel(name, navigationName(name)); } }
-        : { label: `#${name}`, insert: tagInsert(name), get sub() { return aliasOfLabel(name, navigationName(name)); } }; // tag context reads "#name"
-    const createItem: AcItem =
-      t.kind === "page"
-        ? { get label() { return translate("editor-block-create", { name: String(q) }); }, insert: pageInsert(q) }
-        : { get label() { return translate("editor-block-create-tag", { name: String(q) }); }, insert: tagInsert(q) };
-    setAcItems(orderAcItems(
-      result.value.map((page) => ({ name: page.name, matchClass: page.match_class, item: pageItem(page.name) })),
-      { name: q, item: createItem },
-      { query: q, policy: linkAutocompletePolicy(), removeAccents: searchRemoveAccents() },
-    ));
-  };
-
-  createEffect(on(pinyinMatchingEnabled, () => {
-    const trigger = untrack(ac);
-    if (trigger?.kind === "page" || trigger?.kind === "tag") {
-      if (!pinyinMatchingEnabled()) releaseCompletionLease();
-      void updateAutocomplete();
-    }
-  }, { defer: true }));
 
   // Apply a pure text edit (format toggle / kill motion) to the textarea and
   // restore the resulting selection.
@@ -1109,7 +815,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   const selToolbar = selectionToolbarPlacement(() => ref, () => !touchPrimary() && hasSel());
   const updateSel = () => {
     if (!editorMounted || !ref.isConnected || !liveNode()) return;
-    codeView.syncSelection(ref);
     const selected = ref.selectionStart !== ref.selectionEnd;
     setHasSel(selected);
     if (!selected) setSelectionOverflowOpen(false);
@@ -1119,14 +824,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   // OG `close-autocomplete-if-outside` (editor.cljs, on click and keyup): page,
   // tag and block search end once the caret leaves their reference; a stale
   // popup would keep Arrow/Enter and rewrite the earlier link.
-  const closeAutocompleteIfOutside = () => {
-    const open = ac();
-    if (!open || (open.kind !== "page" && open.kind !== "tag" && open.kind !== "block")) return;
-    const here = detectEditorTrigger();
-    if (here && here.kind === open.kind && here.start === open.start) return;
-    clearTimeout(acTimer);
-    closeAc();
-  };
+  const closeAutocompleteIfOutside = completion.selectionChanged;
   onMount(() => {
     const owner = ref.ownerDocument;
     const syncNativeSelection = () => {
@@ -1166,41 +864,26 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     queueMicrotask(updateSel);
   };
 
-  // Insert `text` in place of the active trigger and restore the caret. If the
-  // completion ends with a closing pair (`]]`/`))`/`}}`) and the same pair
-  // sits at or later on this line after the caret (e.g. from a `[[ ]]` autopair
-  // or editing inside an existing ref), swallow it to avoid duplicate closers.
-  const replaceTrigger = (text: string, caret?: number) => {
-    const t = ac();
-    if (!t) return;
-    const end = refCompletionEnd(ref.value, t.end, text);
-    const r = applyCompletion(ref.value, t.start, end, text, caret);
-    // GH #35: after a page/block-ref completion whose caret lands at the natural end
-    // (right after the closing `]]`/`))`), optionally insert a trailing space so the
-    // next word flows on without reaching past the brackets. Tine default ON; toggle
-    // off in Settings → Editor to match Logseq. Skipped when an explicit caret was
-    // requested. commit() trims a block-final trailing space, so it never persists.
-    const spaced =
-      caret === undefined
-        ? withRefCompletionSpace(r.raw, r.caret, text, spaceAfterRefCompletion())
-        : r;
+  // A completed scaffold maps into its body; existing source stays raw.
+  const replaceCompletion = (raw: string, caret: number, close: () => void) => {
     // Let a calculator completion enter calc mode in the mounted editor (GH #57).
-    const enteredCalc = !editingCalc() ? calcSource(spaced.raw) : null;
+    const enteredCalc = !editingCalc() ? calcSource(raw) : null;
     // A completion that lands a COMPLETE code wrapper (the language pick on the
     // opener line) swaps to the body-only view: map the caret from raw into body
     // space, the same transition as calc above.
-    const codeWrap = enteredCalc === null ? codeBodyProjection(spaced.raw, pageFmt()) : null;
-    commit(spaced.raw);
+    const codeWrap = enteredCalc === null ? codeBodyProjection(raw, pageFmt()) : null;
+    commit(raw);
     if (enteredCalc !== null) setEditingCalc(true);
-    closeAc();
-    if (codeWrap) codeView.enter(codeWrap.open.length);
+    close();
+    if (codeWrap && !codeShown()) codeView.enter(codeWrap.open.length);
+    const projected = codeShown();
     queueMicrotask(() => {
-      const shown = enteredCalc ?? codeWrap?.body ?? spaced.raw;
+      const shown = enteredCalc ?? projected?.body ?? raw;
       const openingEnd =
-        enteredCalc !== null ? spaced.raw.indexOf("\n") + 1 : codeWrap ? codeWrap.open.length : 0;
-      const shownCaret = enteredCalc !== null || codeWrap
-        ? Math.max(0, Math.min(shown.length, spaced.caret - openingEnd))
-        : spaced.caret;
+        enteredCalc !== null ? raw.indexOf("\n") + 1 : projected ? projected.open.length : 0;
+      const shownCaret = enteredCalc !== null || projected
+        ? Math.max(0, Math.min(shown.length, caret - openingEnd))
+        : caret;
       ref.value = shown;
       ref.setSelectionRange(shownCaret, shownCaret);
       ref.focus();
@@ -1208,60 +891,24 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     });
   };
 
-  const captureAssetEditorToken = () => captureAssetEditor(ref);
-  const assetEditorCurrent = (token: AssetEditorToken) => assetEditorIsCurrent(token, ref, editorMounted);
+  const assets = editorAssets({
+    id: props.id, element: () => ref, mounted: () => editorMounted, capture: !!cap,
+    insert: (markdown, current) => {
+      const start = ref.selectionStart, end = ref.selectionEnd;
+      const newRaw = ref.value.slice(0, start) + markdown + ref.value.slice(end);
+      commit(newRaw);
+      const pos = start + markdown.length;
+      queueMicrotask(() => {
+        if (!current() || ref.value !== newRaw) return;
+        ref.value = newRaw;
+        ref.setSelectionRange(pos, pos);
+        ref.focus();
+        autosize();
+      });
+    },
+  });
+  const { uploadAsset, capturePhotoCmd, voiceMemoToggle, pasteClipboardFiles } = assets;
 
-  // Seed the preview cache, persist the bytes to assets/ (awaited: data before reference), then
-  // insert a link to the STORED name at the caret (the backend may de-dup the candidate name).
-  // Shared by clipboard-image paste and mobile capture (camera / voice memo).
-  const insertAssetBytes = async (token: AssetEditorToken, bytes: Uint8Array, origName?: string, captureExt?: string) => {
-    const owner = bindingOwner(() => assetEditorCurrent(token));
-    const candidate = captureExt !== undefined ? captureAssetFileName(captureExt) : assetFileName(origName);
-    // Cache key is the bare filename — assetRelPath() strips the `assets/` prefix
-    // before loadAssetBlob() (see render/inline.tsx). Seed it so the asset renders
-    // instantly, before the disk write lands.
-    seedAssetBlob(candidate, bytes);
-    let stored: string;
-    try {
-      // Data before reference: a crash may leave an orphan asset, but can never
-      // persist a note that points at bytes which existed only in WebView memory.
-      const result = await writeOwned(owner, trackAssetWrite(cap ? backend().captureSaveAsset(candidate, bytes, token.binding.backendGeneration) : backend().saveAsset(candidate, bytes, token.binding.backendGeneration)));
-      if (result.kind === "stale") { reportStaleAsset(); return; }
-      stored = result.value;
-    } catch (error) { pushToast(msg("editor-block-couldn-t-save-to-assets", { detail: String(error) }), "error"); return; }
-    if (stored !== candidate) seedAssetBlob(stored, bytes);
-    insertStoredAssets(token, [{ stored, label: origName }]);
-  };
-
-  const insertStoredAssets = (token: AssetEditorToken, assets: { stored: string; label?: string }[]): boolean => {
-    if (!assets.length) return false;
-    if (!assetEditorCurrent(token)) {
-      reportStaleAsset();
-      return false;
-    }
-    const page = pageByName(docNode(props.id)?.page ?? "");
-    const markdown = assets.map(({ stored, label }) => assetMarkdown(stored, {
-      label,
-      pagePath: page?.id,
-      format: formatForBlock(props.id),
-    })).join("\n");
-    const start = ref.selectionStart;
-    const end = ref.selectionEnd;
-    const newRaw = ref.value.slice(0, start) + markdown + ref.value.slice(end);
-    commit(newRaw);
-    const pos = start + markdown.length;
-    queueMicrotask(() => {
-      if (!assetEditorCurrent(token) || ref.value !== newRaw) return;
-      ref.value = newRaw;
-      ref.setSelectionRange(pos, pos);
-      ref.focus();
-      autosize();
-    });
-    return true;
-  };
-
-  const MAX_BYTE_CLIPBOARD_FILE = 64 * 1024 * 1024;
-  const MAX_CLIPBOARD_FILES = 32;
   const plainPaste = plainTextPaste();
   const clearPasteRaw = plainPaste.clearRaw;
   onCleanup(plainPaste.dispose);
@@ -1274,6 +921,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     queueMicrotask(() => {
       syncTextareaToStore(ref, newRaw, textareaValue(), pos);
       autosize();
+      refreshAutocompleteAfterInput();
     });
   };
 
@@ -1287,593 +935,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     };
   };
 
-  /** Import file-manager paths without materializing their bytes in the WebView.
-   * If a platform exposes only browser File objects, save those sequentially so
-   * at most one bounded byte buffer/base64 IPC payload is live at a time. */
-  const pasteClipboardFiles = async (eventFiles: File[], recoverText?: () => void) => {
-    const editorToken = captureAssetEditorToken();
-    const valueAtPaste = ref.value;
-    const startAtPaste = ref.selectionStart;
-    const endAtPaste = ref.selectionEnd;
-    const owner = bindingOwner();
-    const toastId = pushToast(msg("editor-block-pasting-files"), "info");
-    let skipped = 0;
-    let nativeUnavailable = false;
-    const stored: { stored: string; label?: string }[] = [];
-    let inserted = false;
-    try {
-      const nativeResult = await readOwned(ownedWhen(() => editorMounted), backend().clipboardFiles().catch(() => {
-        nativeUnavailable = true;
-        return { files: [], skipped: 0, truncated: false };
-      }));
-      if (nativeResult.kind === "stale") return; const native = nativeResult.value;
-      if (!native.files.length && !eventFiles.length && !native.skipped && !native.truncated && recoverText) {
-        nativeUnavailable = false;
-        if (assetEditorCurrent(editorToken) && ref.value === valueAtPaste
-          && ref.selectionStart === startAtPaste && ref.selectionEnd === endAtPaste) recoverText();
-        return;
-      }
-      if (native.files.length) {
-        skipped += native.skipped;
-        for (const file of native.files) {
-          try {
-            const result = await writeOwned(owner, trackAssetWrite(cap ? backend().captureImportAsset(file.path, assetFileName(file.name), editorToken.binding.backendGeneration) : backend().importAsset(file.path, assetFileName(file.name), editorToken.binding.backendGeneration)));
-            if (result.kind === "stale") return; stored.push({ stored: result.value, label: file.name });
-          } catch (error) {
-            pushToast(msg("editor-block-couldn-t-import-pasted-file", { detail: String(error) }), "error");
-            skipped += 1;
-          }
-        }
-      } else {
-        const files = eventFiles.slice(0, MAX_CLIPBOARD_FILES);
-        skipped += Math.max(0, eventFiles.length - files.length);
-        // A content-URI File can omit MIME as well as size/bytes. Let the
-        // native image reader identify it; non-image files keep generic ingress.
-        if (files.length === 1 && !files[0].type && clipboardSizeAllowed(files[0].size)) {
-          const result = await readOwned(bindingOwner(() => assetEditorCurrent(editorToken)), backend().readClipboardImage());
-          if (result.kind === "stale") return;
-          const bytes = result.value;
-          if (bytes?.length && bytes.length <= MAX_BYTE_CLIPBOARD_FILE) {
-            await insertAssetBytes(editorToken, bytes);
-            return;
-          }
-        }
-        // Keep the screenshot/image behavior: image-only clipboard payloads use
-        // timestamp names and optimistic rendering rather than synthetic names
-        // such as Chromium's generic "image.png".
-        if (files.length === 1 && files[0].type.startsWith("image/")) {
-          const image = files[0];
-          if (!clipboardSizeAllowed(image.size)) skipped += Math.max(1, native.skipped);
-          else {
-            try {
-              let bytes: Uint8Array | null;
-              try { bytes = new Uint8Array(await image.arrayBuffer()); }
-              catch { bytes = null; }
-              // Android content-URI clips can expose an empty/unreadable File
-              // in the WebView. Read through ContentResolver instead of treating
-              // that failure as evidence that the image exceeds the budget.
-              if (!bytes?.length) {
-                const result = await readOwned(bindingOwner(() => assetEditorCurrent(editorToken)), backend().readClipboardImage());
-                if (result.kind === "stale") return;
-                bytes = result.value;
-              }
-              if (bytes?.length && bytes.length <= MAX_BYTE_CLIPBOARD_FILE) {
-                // A Windows bitmap clipboard can appear as one invalid native
-                // path plus one valid WebView2 image File. Once the bytes win,
-                // suppress that native pseudo-entry's skipped count (GH #78).
-                await insertAssetBytes(editorToken, bytes);
-              } else skipped += Math.max(1, native.skipped);
-            } catch {
-              skipped += Math.max(1, native.skipped);
-            }
-          }
-          return;
-        }
-        skipped += native.skipped;
-        for (const file of files) {
-          if (!clipboardSizeAllowed(file.size)) {
-            skipped += 1;
-            continue;
-          }
-          try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            if (!bytes.length || bytes.length > MAX_BYTE_CLIPBOARD_FILE) {
-              skipped += 1;
-              continue;
-            }
-            const candidate = assetFileName(file.name || undefined);
-            const result = await writeOwned(owner, trackAssetWrite(cap ? backend().captureSaveAsset(candidate, bytes, editorToken.binding.backendGeneration) : backend().saveAsset(candidate, bytes, editorToken.binding.backendGeneration)));
-            if (result.kind === "stale") return; const saved = result.value;
-            stored.push({ stored: saved, label: file.name || undefined });
-            try {
-              seedAssetBlob(saved, bytes);
-            } catch {
-              // The durable asset + link are authoritative; cache warming is optional.
-            }
-          } catch (error) {
-            pushToast(msg("editor-block-couldn-t-save-pasted-file", { detail: String(error) }), "error");
-            skipped += 1;
-          }
-        }
-      }
-      inserted = insertStoredAssets(editorToken, stored);
-    } finally {
-      dismissToast(toastId);
-      if (!bindingCurrent(editorToken.binding)) return;
-      if (inserted) {
-        pushToast(msg("editor-block-inserted-file", { count: stored.length }), "success");
-      }
-      if (skipped) {
-        pushToast(
-          msg("editor-block-skipped-item-folders-and-byte-only-files-over-64-mib-aren-t-pasted", { count: skipped }),
-          "error"
-        );
-      } else if (nativeUnavailable && !eventFiles.length) {
-        pushToast(msg("editor-block-couldn-t-read-copied-files-use-upload-or-drag-and-drop-instead"), "error");
-      }
-    }
-  };
-  // I-21 / GH #622: the native operation owns blur through durable import and
-  // reference landing, not just while the chooser promise is pending. Count
-  // overlapping operations so one completion cannot retire another's ownership.
-  let nativeAssetPickers = 0;
-  const withNativeAssetPicker = async (work: (token: AssetEditorToken) => Promise<void>) => {
-    const token = captureAssetEditorToken();
-    nativeAssetPickers++;
-    const release = holdExternalActivity();
-    try { await work(token); } finally { nativeAssetPickers--; release(); }
-  };
-  // Mobile: take/pick a photo (Android camera plugin) → insert at the caret.
-  const capturePhotoCmd = () => withNativeAssetPicker(async (editorToken) => {
-    let res;
-    try {
-      res = await backend().capturePhoto();
-    } catch (err) {
-      if (bindingCurrent(editorToken.binding)) pushToast(msg("editor-block-couldn-t-capture-a-photo", { detail: String(err) }), "error");
-      return;
-    }
-    if (res.status === "ok" && res.path) {
-      const candidate = captureAssetFileName(res.ext || "jpg");
-      try {
-        const stored = await trackAssetWrite(importCaptureToOrigin(editorToken, res.path, candidate));
-        if (stored) insertStoredAssets(editorToken, [{ stored }]);
-      } catch (err) {
-        pushToast(msg("editor-block-couldn-t-import-the-photo", { detail: String(err) }), "error");
-      }
-    }
-  });
-
-  // Mobile: toggle voice-memo recording. First tap starts (prompts for mic
-  // permission); second tap stops and inserts the recorded audio at the caret.
-  const voiceMemoToggle = async () => {
-    if (isRecordingAudio()) {
-      const editorToken = mobileRecordingEditorToken ?? captureAssetEditorToken();
-      mobileRecordingEditorToken = null;
-      setRecordingAudio(false);
-      let res;
-      try {
-        res = await backend().stopRecording();
-      } catch (err) {
-        pushToast(msg("editor-block-couldn-t-save-the-recording", { detail: String(err) }), "error");
-        return;
-      }
-      if (res.status === "ok" && res.path) {
-        const candidate = captureAssetFileName(res.ext || "m4a");
-        try {
-          const stored = await trackAssetWrite(importCaptureToOrigin(editorToken, res.path, candidate));
-          if (stored) insertStoredAssets(editorToken, [{ stored }]);
-        } catch (err) {
-          pushToast(msg("editor-block-couldn-t-import-the-recording", { detail: String(err) }), "error");
-        }
-      }
-      return;
-    }
-    const editorToken = captureAssetEditorToken();
-    let res;
-    try {
-      res = await backend().startRecording();
-    } catch (err) {
-      if (bindingCurrent(editorToken.binding)) pushToast(msg("editor-block-couldn-t-start-recording", { detail: String(err) }), "error");
-      return;
-    }
-    if (!bindingCurrent(editorToken.binding)) { if (res.status === "recording") void backend().cancelRecording(); return; }
-    if (res.status === "recording") {
-      mobileRecordingEditorToken = editorToken;
-      setRecordingAudio(true);
-      pushToast(msg("editor-block-recording-tap-the-mic-again-to-stop"), "info");
-    }
-  };
-
-  // Desktop voice memo (/record): one process-wide owner reserves the physical
-  // recorder before permission, bounds time/bytes, and is cancelled if this editor
-  // unmounts. This keeps the microphone reachable and prevents concurrent sessions.
-  const desktopRecordingOwner = Symbol(`voice-recording:${props.id}`);
-  onCleanup(() => cancelDesktopVoiceRecording(desktopRecordingOwner));
-  const desktopVoiceMemoToggle = async () => {
-    if (desktopVoiceRecordingActive()) {
-      stopDesktopVoiceRecording();
-      return;
-    }
-    const editorToken = captureAssetEditorToken();
-    try {
-      const status = await startDesktopVoiceRecording(desktopRecordingOwner, {
-        complete: async (bytes, mime, limited) => {
-          if (limited) pushToast(msg("editor-block-recording-limit-reached-saving-the-captured-audio"), "info");
-          await insertAssetBytes(editorToken, bytes, undefined, recordingExt(mime));
-        },
-        error: (message) => pushToast(msg("editor-block-desktop-recording-save-error", { error: String(message) }), "error"),
-      });
-      if (status === "busy") {
-        pushToast(msg("editor-block-another-voice-recording-is-already-active"), "error");
-        return;
-      }
-      pushToast(msg("editor-block-recording-run-record-again-to-stop"), "info");
-    } catch (err) {
-      pushToast(msg("editor-block-couldn-t-access-the-microphone", { detail: String(err) }), "error");
-    }
-  };
-  const uploadAsset = () => withNativeAssetPicker(async (editorToken) => {
-    const owner = bindingOwner();
-    const picked = await readOwned(ownedWhen(() => editorMounted), backend().pickFile());
-    if (picked.kind === "stale" || !picked.value) return; const path = picked.value;
-    try {
-      // Store with a timestamped name (keeps the original + a sortable insert time).
-      const orig = path.split(/[\\/]/).pop() || undefined;
-      const saved = await writeOwned(owner, trackAssetWrite(cap ? backend().captureImportAsset(path, assetFileName(orig), editorToken.binding.backendGeneration) : backend().importAsset(path, assetFileName(orig), editorToken.binding.backendGeneration)));
-      if (saved.kind === "current") insertStoredAssets(editorToken, [{ stored: saved.value, label: orig }]);
-    } catch (error) {
-      pushToast(msg("editor-block-couldn-t-import-asset", { detail: String(error) }), "error");
-    }
-  });
-
-  // `/drawio` creates an editable asset, inserts its reference, then opens the
-  // editor. assetRefresh updates the image when Tine regains focus.
-  const createDrawioDiagram = async () => {
-    const editorToken = captureAssetEditorToken();
-    const owner = bindingOwner(() => assetEditorCurrent(editorToken));
-    const ed = MEDIA_EDITORS.find((e) => e.id === "drawio");
-    if (!ed?.blank) return;
-    try {
-      const bytes = new TextEncoder().encode(ed.blank.contents());
-      // Use the unique-stem asset convention (like a camera/mic capture), NOT a
-      // fixed `diagram.drawio.svg`: the backend de-dup splits on the LAST dot, so a
-      // colliding `diagram.drawio.svg` would become `diagram.drawio_1.svg` — which
-      // no longer ends in `.drawio.svg`, dropping the "Edit in draw.io" affordance
-      // (GH #38). A unique stem never collides, so the double extension survives.
-      const savedResult = await writeOwned(owner, trackAssetWrite(
-        backend().saveAsset(captureAssetFileName(ed.blank.ext), bytes, editorToken.binding.backendGeneration)
-      ));
-      if (savedResult.kind === "stale") return; const saved = savedResult.value;
-      insertStoredAssets(editorToken, [{ stored: saved }]);
-      const cmd = await resolveMediaEditorCommand(ed);
-      if (!owner()) return;
-      void writeOwned(owner, backend().editAssetExternal(saved, cmd, editorToken.binding.backendGeneration))
-        .catch(() => pushToast(msg("editor-block-couldn-t-open-draw-io"), "error"));
-      refreshAssetOnReturn(saved);
-    } catch (error) {
-      pushToast(msg("editor-block-couldn-t-create-the-diagram", { detail: String(error) }), "error");
-    }
-  };
-
-  const selectAc = (item: AcItem) => {
-    const t = ac();
-    if (!t) return;
-    if (item.propertyName) {
-      const key = propertyKeyFold(item.propertyName);
-      const inserted = `${key}:: `;
-      const result = applyCompletion(ref.value, t.start, t.end, inserted);
-      const valueTrigger: Trigger = {
-        kind: "property-value",
-        query: "",
-        start: result.caret,
-        end: result.caret,
-        property: key,
-      };
-      commit(result.raw);
-      setPropertyValueKey(key);
-      setAc(valueTrigger);
-      setAcIndex(0);
-      setAcItems(propertyValueItems(key, ""));
-      queueMicrotask(() => {
-        ref.value = result.raw;
-        ref.setSelectionRange(result.caret, result.caret);
-        ref.focus();
-        autosize();
-        updateAcRect(); // the value popup stays open: re-anchor on the settled caret
-      });
-      return;
-    }
-    if (item.propertyValue !== undefined) {
-      replaceTrigger(item.propertyValue);
-      return;
-    }
-    if (item.blockRef) {
-      const { uuid, externalId, page, kind } = item.blockRef;
-      const binding = captureBinding();
-      const trigger = ac();
-      const editorValue = ref.value;
-      let inserted = false;
-      const intended = () => bindingCurrent(binding) && ac() === trigger && ref.value === editorValue;
-      void persistBlockRefTarget(uuid, page, kind, undefined, externalId, (stampedId) => {
-        if (!bindingCurrent(binding) || ac() !== trigger || ref.value !== editorValue) return null;
-        const sourcePage = docNode(props.id)?.page;
-        if (!sourcePage) return null;
-        replaceTrigger(`((${stampedId}))`);
-        inserted = true;
-        return sourcePage;
-      }, intended).then((saved) => {
-        if (!saved && bindingCurrent(binding) && (inserted || ac() === trigger))
-          pushToast(msg("editor-block-could-not-save-the-block-reference-resolve-the-page-save-and-try-again"), "error");
-      }).catch((error) => { if (bindingCurrent(binding)) pushToast(msg("editor-block-could-not-save-the-block-reference", { detail: String(error) }), "error"); });
-      return;
-    }
-    if (item.plugin) {
-      const textarea = ref;
-      const before = textarea.value;
-      const selectionStart = textarea.selectionStart;
-      const selectionEnd = textarea.selectionEnd;
-      const node = docNode(props.id);
-      if (!node) return;
-      let depth = 0;
-      let parentId = node.parent;
-      while (parentId && docNode(parentId) && depth < 1_000) {
-        depth++;
-        parentId = docNode(parentId).parent;
-      }
-      const plugin = item.plugin;
-      const ownedBlock = bindPluginBlockSnapshot({
-        id: node.id,
-        raw: node.raw,
-        parentId: node.parent,
-        depth,
-        format: pageByName(node.page)?.format === "org" ? "org" : "md",
-      });
-      if (!ownedBlock) return;
-      const token = ++pluginSlashInvocation;
-      const capturedEditingId = editingId();
-      const capturedEditingOwner = editingOwner();
-      const capturedEditingSurface = editingSurface();
-      const capturedSurfaceKey = surfaceKey;
-      const trigger = { ...t };
-      const editorIsCurrent = () => {
-        const liveTrigger = detectTrigger(textarea.value, textarea.selectionStart, propertyValueKey(), pageFmt());
-        const liveNode = docNode(props.id);
-        return editorMounted
-          && token === pluginSlashInvocation
-          && isPluginGraphOwnerCurrent(ownedBlock.owner)
-          && ref === textarea
-          && textarea.isConnected
-          && editingId() === capturedEditingId
-          && editingOwner() === capturedEditingOwner
-          && editingSurface() === capturedEditingSurface
-          && surfaceKey === capturedSurfaceKey
-          && textarea.value === before
-          && textarea.selectionStart === selectionStart
-          && textarea.selectionEnd === selectionEnd
-          && !!liveTrigger
-          && liveTrigger.kind === trigger.kind
-          && liveTrigger.start === trigger.start
-          && liveTrigger.end === trigger.end
-          && liveTrigger.query === trigger.query
-          && liveNode?.id === ownedBlock.block.id
-          && liveNode.raw === ownedBlock.block.raw;
-      };
-      closeAc();
-      void pluginManager
-        .invokeSlashCommand(plugin.pluginId, plugin.contributionId, ownedBlock)
-        .then((effects) => {
-          if (!editorIsCurrent()) {
-            if (isPluginGraphOwnerCurrent(ownedBlock.owner) && textarea.isConnected && textarea.value !== before) {
-              pushToast(msg("editor-block-plugin-result-was-not-inserted-because-the-block-changed-while-it-ran"), "info");
-            }
-            return;
-          }
-          if (textarea.value !== before) {
-            pushToast(msg("editor-block-plugin-result-was-not-inserted-because-the-block-changed-while-it-ran"), "info");
-            return;
-          }
-          const effect = effects.find((candidate) => candidate.kind === "insert-at-caret");
-          const text = effect?.kind === "insert-at-caret" ? effect.text : plugin.insertText;
-          if (text === undefined) return;
-          const result = applyCompletion(before, t.start, t.end, text);
-          commit(result.raw);
-          queueMicrotask(() => {
-            if (!editorMounted
-              || token !== pluginSlashInvocation
-              || !isPluginGraphOwnerCurrent(ownedBlock.owner)
-              || ref !== textarea
-              || !textarea.isConnected
-              || editingId() !== capturedEditingId
-              || editingOwner() !== capturedEditingOwner
-              || editingSurface() !== capturedEditingSurface
-              || textarea.value !== result.raw) return;
-            textarea.value = result.raw;
-            textarea.setSelectionRange(result.caret, result.caret);
-            textarea.focus();
-            autosize();
-          });
-        })
-        .catch((error) => pushToast(msg("editor-block-plugin-slash-command-failed", { detail: String(error) }), "error"));
-      return;
-    }
-    if (item.templateNodes) {
-      // Drop the "/name" trigger text, then insert the template's blocks (with
-      // dynamic vars resolved). If the host block is now empty, replace it.
-      const r = applyCompletion(ref.value, t.start, t.end, "");
-      commit(r.raw);
-      closeAc();
-      const nodes = item.templateNodes.map((n) => templateToOutline(n, docNode(props.id)?.page));
-      const wasEmpty =
-        docNode(props.id).raw.trim() === "" && docNode(props.id).children.length === 0;
-      const lastId = insertOutlineAfter(props.id, nodes);
-      if (!lastId) { pushToast(msg("editor-block-outline-is-too-deep-to-insert"), "error"); return; }
-      if (wasEmpty) deleteBlock(props.id);
-      startEditing(lastId, docNode(lastId).raw.length);
-      return;
-    }
-    switch (item.action) {
-      case "task-marker": {
-        if (!item.taskMarker) return;
-        // OG clears the slash query, sets/replaces the leading task marker, and
-        // then moves to the end. Treat this as one semantic edit: literal
-        // insertion leaves the old marker intact when invoked mid-block (GH
-        // #225) and also bypasses the shared marker grammar.
-        const removed = applyCompletion(ref.value, t.start, t.end, "");
-        const next = setMarker(removed.raw, item.taskMarker);
-        commit(next);
-        closeAc();
-        queueMicrotask(() => {
-          syncTextareaToStore(ref, next, textareaValue(), next.length);
-          ref.focus();
-          autosize();
-        });
-        return;
-      }
-      case "heading-auto":
-      case "heading-1":
-      case "heading-2":
-      case "heading-3":
-      case "heading-4": {
-        const state = item.action === "heading-auto"
-          ? true
-          : Number(item.action.slice("heading-".length)) as 1 | 2 | 3 | 4;
-        const removed = applyCompletion(ref.value, t.start, t.end, "");
-        withUndoUnit(`heading:${props.id}`, [node().page], () => {
-          commit(removed.raw);
-          setHeading(props.id, state);
-        });
-        closeAc();
-        queueMicrotask(() => {
-          const visible = splitProps(node().raw, hideFn(), pageFmt()).visible;
-          ref.value = visible;
-          const caret = Math.min(visible.length, removed.caret + (state === true ? 0 : state + 1));
-          ref.setSelectionRange(caret, caret);
-          ref.focus();
-          autosize();
-        });
-        return;
-      }
-      case "scheduled":
-      case "deadline": {
-        replaceTrigger("");
-        const r = ref.getBoundingClientRect();
-        openDatePicker(props.id, item.action, r.left, r.bottom + 4, resultTarget(props.id));
-        return;
-      }
-      case "now-time":
-        replaceTrigger(timeStamp());
-        return;
-      case "youtube-timestamp": {
-        replaceTrigger(youtubeTimestampMacroFor(ref) ?? "");
-        return;
-      }
-      case "page-reference":
-        // Page reference is a chained command: no GH #35 continuation space,
-        // then the ordinary trigger detector owns the blank page lifecycle.
-        replaceTrigger("[[]]", 2);
-        queueMicrotask(() => void updateAutocomplete());
-        return;
-      case "insert-link": {
-        const removed = applyCompletion(ref.value, t.start, t.end, "", 0);
-        const edit = insertLink(removed.raw, t.start, t.start, pageFmt());
-        commit(edit.text);
-        closeAc();
-        queueMicrotask(() => {
-          ref.value = edit.text;
-          ref.setSelectionRange(edit.start, edit.end);
-          ref.focus();
-          autosize();
-        });
-        return;
-      }
-      case "query-builder": {
-        // Insert an empty query, commit it, and drop straight to the rendered
-        // view so the visual builder appears — then flag this block so the
-        // builder opens its sheet on the empty condition list. The field chooser stays CLOSED: opening it is an
-        // explicit user action (Martin 2026-10-03, GH #619 comment 2: a properties dialog that opens by itself
-        // "without doing anything" reads as a bug).
-        const r = applyCompletion(ref.value, t.start, t.end, QUERY_MACRO_SCAFFOLD);
-        commit(r.raw);
-        closeAc();
-        setQueryBuilderAutoOpen(props.id);
-        endEdit("query-builder");
-        return;
-      }
-      case "code-block": {
-        // Keep the familiar complete fence scaffold, but open the language
-        // picker immediately even though an empty hand-typed fence stays quiet.
-        const scaffold = "```\n\n```";
-        const result = applyCompletion(ref.value, t.start, t.end, scaffold, 3);
-        commit(result.raw);
-        openFenceLanguagePicker(result.raw, result.caret);
-        return;
-      }
-      case "page-props": {
-        replaceTrigger("");
-        const rect = ref.getBoundingClientRect();
-        openPageProps(docNode(props.id).page, rect.left, rect.bottom + 4);
-        return;
-      }
-      case "sheet-grid":
-      case "sheet-table":
-      case "sheet-board": {
-        const view = item.action === "sheet-grid" ? "grid" : item.action === "sheet-table" ? "table" : "board";
-        replaceTrigger("");
-        closeAc();
-        applySheetViewSlashAction(props.id, view);
-        return;
-      }
-      case "date-picker":
-        replaceTrigger("");
-        queueMicrotask(() => { if (editorMounted) openJournalDatePicker(ref, commit, () => editorMounted, autosize); });
-        return;
-      case "tomorrow":
-      case "yesterday":
-      case "today":
-      case "thatday":
-        runJournalSlash(item.action, docNode(props.id).page, replaceTrigger);
-        return;
-      case "upload-asset":
-        replaceTrigger(""); // drop the "/upload" trigger text
-        uploadAsset();
-        return;
-      case "record":
-        replaceTrigger(""); // drop the "/record" trigger text
-        void desktopVoiceMemoToggle();
-        return;
-      case "drawio":
-        replaceTrigger(""); // drop the "/drawio" trigger text
-        void createDrawioDiagram();
-        return;
-      case "priority-a":
-      case "priority-b":
-      case "priority-c": {
-        // Drop the "/A" trigger, then set the priority token on the first line
-        // (placed after any task marker).
-        const level: "A" | "B" | "C" =
-          item.action === "priority-a" ? "A" : item.action === "priority-b" ? "B" : "C";
-        const base = ref.value.slice(0, t.start) + ref.value.slice(t.end);
-        const lines = base.split("\n");
-        // OG inserts `[#A] ` with a trailing space and moves the caret past it, so
-        // the next word or `/command` flows without manually adding a space (the
-        // slash menu needs a whitespace boundary before `/`). The space is a
-        // live-editing convenience only — `commit` trims it so it never persists.
-        lines[0] = setPriority(lines[0], level) + " ";
-        const next = lines.join("\n");
-        commit(next);
-        closeAc();
-        const caret = lines[0].length; // after the trailing space
-        queueMicrotask(() => {
-          ref.value = next;
-          ref.setSelectionRange(caret, caret);
-          ref.focus();
-          autosize();
-        });
-        return;
-      }
-    }
-    replaceTrigger(item.insert ?? "", item.caret);
-  };
   // Coalesce layout measurements; mount uses the immediate version.
   const resizeNow = () => resizeBlockEditor(ref);
   let autosizeRaf: (() => void) | undefined;
@@ -1896,8 +957,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       + (renderedClickOffset(event.currentTarget as HTMLElement, raw, pageFmt(), event) ?? raw.length);
     event.preventDefault();
     event.stopPropagation();
-    // The same parser-owned entry boundary handles another code card, or
-    // returns to raw source for prose. No content is rewritten on a click.
+    // Parser-owned entry selects another code body or the surrounding source.
     codeView.enter(offset);
     ref.value = textareaValue();
     const caret = Math.max(0, Math.min(ref.value.length, offset - (codeShown()?.open.length ?? 0)));
@@ -1911,13 +971,17 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   createEffect(() => { textareaValue(); if (ref) autosize(); });
   onCleanup(() => autosizeRaf?.());
   createEffect(() => { codeWrapping(); if (ref && codeEditing()) autosize(); });
-  const focusNow = () => {
-    const historySelection = takeHistoryEditorSelectionFor(props.id, surfaceKey);
-    const want = takeCaretFor(props.id);
-    const rawCaret = historySelection ? historySelection.start
+  /** `again`: a later request to this mounted editor (see focusMountedEditor), applied, not taken. */
+  const focusNow = (again?: { offset: CaretPos }) => {
+    // After its block took a calculator's text (a template in the empty block) the editor enters calc
+    // mode, as a fresh mount would.
+    if (!editingCalc() && calcSource(editorValue()) !== null) setEditingCalc(true);
+    const historySelection = again ? null : takeHistoryEditorSelectionFor(props.id, surfaceKey);
+    const want = again ? again.offset : takeCaretFor(props.id);
+    const rawCaret = historySelection ? historySelection.codeBodyStart ?? null
       : want !== null && typeof want === "object" && "start" in want ? want.codeBodyStart ?? null
       : typeof want === "number" ? want : null;
-    if (rawCaret !== null) codeView.enter(rawCaret, historySelection?.end ?? rawCaret);
+    codeView.enter(rawCaret ?? 0); // a restored range may outrun a shorter body; it is clamped below
     ref.value = codeShown()?.body ?? (historySelection ? editorValue() : ref.value);
     ref.focus({ preventScroll: true }); // the engine's own focus scroll differs; revealCaretSettled (onMount) owns it (GH #745)
     const v = ref.value;
@@ -1969,7 +1033,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       blockId: props.id,
       owner: editingOwner(),
       surface: surfaceKey,
-      selection: () => codeView.selection(ref),
+      selection: () => codeView.selection(ref.selectionStart, ref.selectionEnd),
       viewport: () => ({ editor: ref, scroller: nearestScrollableY(ref) }),
       focused: () => !!ref && documentOf(ref).activeElement === ref,
     });
@@ -1994,46 +1058,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     }
   });
 
-  let acTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(acTimer));
-  const refreshAutocompleteAfterInput = () => {
-    // Close the popup synchronously when the trigger ends (instant), but debounce
-    // the page/template IPC fetch so holding down a key doesn't fire a backend
-    // round-trip per character.
-    const next = detectEditorTrigger();
-    if (!next) {
-      clearTimeout(acTimer);
-      closeAc();
-      return;
-    }
-    // Keep replacement span current during debounce: otherwise Enter can accept
-    // an old row/range and leave a new suffix behind (`[[Parity Target]]arity Tar`).
-    // Rows survive refinement of the same trigger, never a new family/location
-    // or a now-blank page/tag lifecycle.
-    const previous = ac();
-    if (next.kind !== "page" && next.kind !== "tag") releaseCompletionLease();
-    // OG save-current-block! withholds references while page-search is active.
-    // Preserve autosave and give the read-only picker its pre-trigger baseline.
-    if ((next.kind === "page" || next.kind === "tag") &&
-        (!previous || previous.kind !== next.kind || previous.start !== next.start)) {
-      releaseCompletionLease();
-      completionOriginalRaw = rawBeforeLastCommit;
-    }
-    setAc(next);
-    setAcIndex(0);
-    setAcBlockState(next.kind === "block" ? "pending" : null);
-    if (next.kind === "block") setAcItems([]);
-    if (
-      !previous ||
-      previous.kind !== next.kind ||
-      previous.start !== next.start ||
-      ((next.kind === "page" || next.kind === "tag") && !next.query.trim())
-    ) {
-      setAcItems([]);
-    }
-    clearTimeout(acTimer);
-    acTimer = setTimeout(() => void updateAutocomplete(), 90);
-  };
   // IMEs replace the textarea's transient composition range many times before
   // committing. Keep that range DOM-local: every setRaw() also dirties the page
   // and starts its save/reparse work. The finalized value has one canonical
@@ -2042,9 +1066,11 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   let compositionEndValue: string | null = null;
   // The composing text is not in the store yet, so a page reload from disk must
   // wait for it: hold the page for the composition (a deferred reload replays
-  // when the hold is released).
+  // when the hold is released). Ending the hold also ends the transaction: a
+  // blur or teardown with no compositionend must not leave input swallowed.
   let releaseCompositionHold: (() => void) | null = null;
   const endCompositionHold = () => {
+    compositionActive = false;
     releaseCompositionHold?.();
     releaseCompositionHold = null;
   };
@@ -2052,10 +1078,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   const beginComposition = () => {
     compositionActive = true;
     compositionEndValue = null;
-    clearTimeout(acTimer);
+    completion.pause();
     releaseCompositionHold ??= pinPageWhileDrafting(() => docNode(props.id)?.page ?? null);
   };
-  const onCompositionStart = () => beginComposition();
   const onInput = (e: InputEvent) => {
     // Some supported IMEs omit compositionstart but mark their composing input
     // (master f1c7de6e2). Enter the same transaction so the not-yet-committed
@@ -2068,26 +1093,19 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // Chromium-family engines can emit one ordinary input after compositionend.
     // Its DOM value has already committed above; suppress only that duplicate,
     // never a subsequent real edit with different text.
-    if (compositionEndValue === ref.value) {
-      compositionEndValue = null;
-      return;
-    }
+    const duplicate = compositionEndValue === ref.value;
     compositionEndValue = null;
-    // Editor keystroke post-processing on a single inserted char (not paste/IME/
-    // delete). All branches edit ref.value BEFORE commit so the store sees it.
+    if (duplicate) return;
+    // Single-key transforms (not paste/IME/delete) edit ref.value BEFORE commit.
     if (e.inputType === "insertText" && e.data && e.data.length === 1 && !e.isComposing) {
-      const ch = e.data;
-      let handled = false;
+      const ch = e.data; let handled = false;
       // OG parity: typing `::` at the beginning of a property line places the
       // caret before the delimiter. Subsequent property-name characters are
       // authored as `name|::`, not the malformed `::name` that caused GH #306.
-      if (ch === ":" && ref.selectionStart >= 2) {
-        const caret = ref.selectionStart;
-        const lineStart = ref.value.lastIndexOf("\n", caret - 3) + 1;
-        if (caret - lineStart === 2 && ref.value.slice(lineStart, caret) === "::") {
-          ref.setSelectionRange(lineStart, lineStart);
-          handled = true;
-        }
+      const propertyCaret = propertyNameInputCaret(ref.value, ref.selectionStart, ch);
+      if (propertyCaret !== null) {
+        ref.setSelectionRange(propertyCaret, propertyCaret);
+        handled = true;
       }
       if (ch === "【" || ch === "（" || ch === "〈") handled = applyFullWidthRefReplace(ref);
       else if (ch === "】" || ch === "）") handled = applyFullWidthCloserThrough(ref, autoPairing());
@@ -2135,8 +1153,6 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
           ref.setSelectionRange(r.caret, r.caret);
         }
       }
-      const valueKey = propertyValueKeyAfterBoundary(ref.value, ref.selectionStart, ch);
-      if (valueKey) setPropertyValueKey(valueKey);
       // Only a whole visible block `1. ` becomes own numbered-list state.
       // Projected code/calc bodies are literal; their hidden wrappers must survive.
       // OG: src/main/frontend/handler/editor.cljs:1888-1892 (6e7afa8eb).
@@ -2155,8 +1171,8 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   const onCompositionEnd = () => {
     compositionActive = false;
     if (!applyFullWidthRefReplace(ref)) applyFullWidthCloserThrough(ref, autoPairing());
-    compositionEndValue = ref.value;
     commit(ref.value);
+    compositionEndValue = ref.value;
     endCompositionHold();
     autosize();
     refreshAutocompleteAfterInput();
@@ -2210,8 +1226,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     if (!atEdge) return false;
     e.preventDefault();
     commit(raw);
-    selectBlock(position().id, position().scope);
-    moveSelection(dir, true);
+    const selected = position(); selectBlock(selected.id, selected.scope, selected.surface);
     return true;
   };
   const cycleTodoCmd = () => {
@@ -2286,6 +1301,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   // its own preventDefault when it handles the event and returns whether it did
   // (false → fall through to native handling). Read ref fresh at call time.
   const runEditorCmd: Record<string, (e: KeyboardEvent) => boolean> = {
+    ...Object.fromEntries(Object.entries(textCommandHandlers({
+      text: () => ref.value, start: () => ref.selectionStart, apply: applyEdit, move: moveCaret,
+    })).map(([id, run]) => [id, (e: KeyboardEvent) => { e.preventDefault(); return run(); }])),
     "editor/insert-youtube-timestamp": (e) => { e.preventDefault(); insertYoutubeTimestamp(ref, applyEdit); return true; },
     "editor/select-embedding-block": (e) => {
       if (!embedNavExit) return false;
@@ -2294,7 +1312,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       // The source's outline scope belongs to the embed. Selection belongs to
       // its containing outline instead (including a nested embed's host).
       const host = ref.closest(".embed-block, .embed-page")?.closest<HTMLElement>(".ls-block");
-      selectBlock(embedNavExit.hostBlockId);
+      selectBlock(embedNavExit.hostBlockId, null, embedNavExit.hostSurface);
       host?.querySelector<HTMLElement>(":scope > .block-main")?.scrollIntoView?.({ block: "nearest" });
       return true;
     },
@@ -2305,16 +1323,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     "editor/insert-link": (e) => { e.preventDefault(); applyEdit(insertLink(ref.value, ref.selectionStart, ref.selectionEnd, pageFmt())); return true; },
     // GH #279: embed twin of Mod+C; with a text selection decline so the platform copy runs.
     "editor/copy-embed": (e) => { if (ref.selectionStart !== ref.selectionEnd) return false; e.preventDefault(); commit(ref.value); void copyBlockLink(props.id, "embed"); return true; },
-    "editor/clear-block": (e) => { e.preventDefault(); applyEdit({ text: "", start: 0, end: 0 }); return true; },
     // Margin dialogue (vision §3.7). Always consumed: Ctrl/Cmd+R must not reach
     // the webview, whose default is reload. The capture window shows one block.
-    "editor/comment": (e) => { e.preventDefault(); e.stopPropagation(); if (!cap) commentFromEditor(props.id, ref, commit, editSurface()); return true; },
-    "editor/kill-line-before": (e) => { e.preventDefault(); applyEdit(killLineBefore(ref.value, ref.selectionStart)); return true; },
-    "editor/kill-line-after": (e) => { e.preventDefault(); applyEdit(killLineAfter(ref.value, ref.selectionStart)); return true; },
-    "editor/backward-kill-word": (e) => { e.preventDefault(); applyEdit(killWordBackward(ref.value, ref.selectionStart)); return true; },
-    "editor/forward-kill-word": (e) => { e.preventDefault(); applyEdit(killWordForward(ref.value, ref.selectionStart)); return true; },
-    "editor/backward-word": (e) => { e.preventDefault(); moveCaret(wordBackward(ref.value, ref.selectionStart)); return true; },
-    "editor/forward-word": (e) => { e.preventDefault(); moveCaret(wordForward(ref.value, ref.selectionStart)); return true; },
+    "editor/comment": (e) => { e.preventDefault(); e.stopPropagation(); if (!cap) commentFromEditor(props.id, ref, commit, surfaceKey, sheetCell && editsLikeOutline(sheetCell) ? cellOwner(sheetCell) : null); return true; },
     "editor/move-block-up": (e) => moveBlockCmd(e, -1),
     "editor/move-block-down": (e) => moveBlockCmd(e, 1),
     "editor/collapse": (e) => { e.preventDefault(); setOccurrenceCollapsed(true); return true; },
@@ -2330,10 +1341,16 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       if (!fullySelected) return false;
       e.preventDefault();
       commit(ref.value);
-      selectBlockSubtree(position().id, position().scope);
+      const selected = position(); selectBlockSubtree(selected.id, selected.scope, selected.surface);
       return true;
     },
     "editor/cycle-todo": (e) => { e.preventDefault(); cycleTodoCmd(); return true; },
+    "editor/new-sibling-after-subtree": (e) => {
+      e.preventDefault();
+      const created = insertSiblingAfterSubtree(props.id, () => commit(ref.value), outlineScope?.forceExpandedRoot === props.id);
+      if (created) startEditing(created, 0, null, editSurface());
+      return true;
+    },
     "editor/indent": (e) => {
       e.preventDefault();
       // First-line Markdown markers keep OG outline Tab semantics (GH #632).
@@ -2341,7 +1358,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       const ll = listLine(ref.value, ref.selectionStart);
       if (ll && (pageFmt() === "org" || ll.lineStart > 0)) { nudgeListItem(ll, +2); return true; }
       const { id, scope } = position();
-      if (!scope?.navOnly && scope?.roots.includes(id)) return true;
+      if (!gridNestedBlock(props.id, sheetCell) && !scope?.navOnly && scope?.roots.includes(id)) return true;
       const selection = { start: ref.selectionStart, end: ref.selectionEnd, direction: ref.selectionDirection, codeBodyStart: codeShown()?.open.length };
       commit(ref.value);
       if (indentBlock(id, selection, editSurface(), props.id) === false) pushToast(msg("editor-block-outline-is-too-deep-to-indent"), "error");
@@ -2358,8 +1375,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     },
   };
   const mobileKeyEvent = { preventDefault() {} } as KeyboardEvent;
-  const dispatchMobileEditorCommand = (command: MobileEditorCommandId): boolean => {
+  const dispatchMobileEditorCommand = (command: MobileEditorCommandId): boolean => runGridOutline(sheetCell, () => {
     if (!ref || !ref.isConnected) return false;
+    if (sheetCell && editsLikeOutline(sheetCell) && gridBlocksCommand(props.id, sheetCell, command)) return true;
     ref.focus();
     switch (command) {
       case "editor/outdent":
@@ -2396,8 +1414,11 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       case "editor/paste-as-link":
         void pasteAsLinkCmd();
         return true;
+      case "editor/paste-plain":
+        plainPaste.request(capturePlainPaste);
+        return true;
     }
-  };
+  });
   let unregisterFocusedEditorBridge: (() => void) | undefined;
   const registerFocusedEditorBridge = () => {
     unregisterFocusedEditorBridge?.();
@@ -2417,49 +1438,23 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   onCleanup(unregisterFocusedEditor);
   let sheetCanceling = false;
 
-  const sheetFaceGridId = (id: string): string | null => {
-    if (blockIsGridView(id)) return id;
-    return (docNode(id)?.children ?? []).find((child) => blockIsGridView(child)) ?? null;
-  };
   const sheetVisibleLength = (id: string): number =>
     splitProps(docNode(id)?.raw ?? "", SHEET_CELL_HIDE).visible.length;
-  const deepestLastSheetOutline = (id: string): string => {
-    let cur = id;
-    for (;;) {
-      if (sheetFaceGridId(cur)) return cur;
-      const children = docNode(cur)?.children ?? [];
-      if (!children.length) return cur;
-      cur = children[children.length - 1];
-    }
-  };
-  const nextSheetOutline = (id: string, hostId: string): string | null => {
-    if (!sheetFaceGridId(id)) {
-      const firstChild = docNode(id)?.children[0];
-      if (firstChild) return firstChild;
-    }
-    let cur = id;
-    while (cur !== hostId) {
-      const parent = docNode(cur)?.parent ?? null;
-      if (!parent) return null;
-      const siblings = docNode(parent)?.children ?? [];
-      const idx = siblings.indexOf(cur);
-      if (idx >= 0 && idx + 1 < siblings.length) return siblings[idx + 1];
-      cur = parent;
-    }
-    return null;
-  };
-  const prevSheetOutline = (id: string, hostId: string): string | "host" | null => {
-    const parent = docNode(id)?.parent ?? null;
-    if (!parent) return null;
-    const siblings = docNode(parent)?.children ?? [];
-    const idx = siblings.indexOf(id);
-    if (idx > 0) return deepestLastSheetOutline(siblings[idx - 1]);
-    if (parent === hostId) return "host";
-    return parent;
-  };
 
   const handleSheetCellKey = (e: KeyboardEvent, start: number, end: number, raw: string): boolean => {
     if (!sheetCell) return false;
+    if (editsLikeOutline(sheetCell)) {
+      const leave = arrowLeave(e.key, ref, start, end, raw.length);
+      const up = e.key === "ArrowUp" && !raw.slice(0, start).includes("\n") && caretAtFirstRow(ref, start);
+      const down = e.key === "ArrowDown" && !raw.slice(start).includes("\n") && caretAtLastRow(ref, start);
+      const sourceCol = start - (raw.slice(0, start).lastIndexOf("\n") + 1);
+      const handled = gridEditKey(e, { id: props.id, cell: sheetCell, raw, start, end, commit,
+        softNewline: softNewlineCmd,
+        edge: leave ? (leave === "forward" ? "right" : "left") : up ? "up" : down ? "down" : null,
+        col: up || down ? caretColumnOnVisualRow(ref, start) ?? sourceCol : 0 });
+      if (handled) e.preventDefault();
+      return handled;
+    }
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     const commitAndSelect = () => {
       commit(raw);
@@ -2476,9 +1471,8 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       commit(raw);
       const hostId = cellBlockId(sheetCell);
       if (hostId && props.id !== hostId) {
-        const prev = prevSheetOutline(props.id, hostId);
-        if (prev === "host") commitAndStartSheetEdit(hostId, sheetVisibleLength(hostId));
-        else if (prev) commitAndStartSheetEdit(prev, sheetVisibleLength(prev));
+        const prev = sheetOutlineNeighbor(props.id, hostId, -1);
+        if (prev) commitAndStartSheetEdit(prev, sheetVisibleLength(prev));
         else moveCellAfterEdit(sheetCell, "up");
         return;
       }
@@ -2495,9 +1489,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       else {
         const hostId = cellBlockId(sheetCell);
         const next = hostId
-          ? props.id === hostId
-            ? docNode(hostId)?.children[0] ?? null
-            : nextSheetOutline(props.id, hostId)
+          ? sheetOutlineNeighbor(props.id, hostId, 1)
           : null;
         if (next) commitAndStartSheetEdit(next, 0);
         else moveCellAfterEdit(sheetCell, "down");
@@ -2538,14 +1530,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       e.preventDefault();
       return true;
     }
-    if (plain && !e.shiftKey && start === end && e.key === "ArrowLeft" && start === 0) {
+    if (plain && !e.shiftKey && arrowLeave(e.key, ref, start, end, raw.length)) {
       e.preventDefault();
-      commitAndMove("left");
-      return true;
-    }
-    if (plain && !e.shiftKey && start === end && e.key === "ArrowRight" && start === raw.length) {
-      e.preventDefault();
-      commitAndMove("right");
+      commitAndMove(e.key === "ArrowLeft" ? "left" : "right");
       return true;
     }
     if (plain && !e.shiftKey && start === end && e.key === "ArrowUp") {
@@ -2567,16 +1554,21 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     return false;
   };
 
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => runGridOutline(sheetCell, () => {
     // IME owns its key events until compositionend commits the finalized value.
     if (compositionActive || e.isComposing || e.keyCode === 229) return;
-
+    // GH #986: Ctrl+P / Ctrl+N are Up / Down, unless the user bound the chord to a command.
+    const key = editorCommandFor(e) ? e : ctrlArrowAlias(e);
+    handleOutlineKey(key);
+    ctrlArrowCaret(ref, e, key);
+  });
+  const handleOutlineKey = (e: KeyboardEvent) => {
     if (codeView.leaveOnKey(e, ref)) { autosize(); return; }
     const start = ref.selectionStart;
     const end = ref.selectionEnd;
     const raw = ref.value;
     // Empty code payloads can leave their wrapper through the existing delete door.
-    if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey && !sheetCell && codeShown() && raw === "" && node().children.length === 0 && threadRootOf(props.id) === null) {
+    if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey && !sheetCell && codeShown() && raw === "" && node().children.length === 0 && bodyScopeOf(props.id) !== undefined) {
       e.preventDefault();
       const adjacent = [bodyNeighbor(props.id, -1, structuralScope), bodyNeighbor(props.id, 1, structuralScope)].find(id => id && docNode(id)?.page === node().page);
       if (adjacent) {
@@ -2616,6 +1608,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       }
     }
 
+    if (commentKey(e, props.id, softNewlineCmd, () => { commit(ref.value); endEdit("page-navigation"); })) return;
     if (handleSheetCellKey(e, start, end, raw)) return;
 
     // Raw Control is not represented by `mod` on macOS. Decline every
@@ -2680,7 +1673,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // (runEditorCmd) instead of ~20 sequential matchesCommand checks. A handler
     // returns false to fall through — select-block does this off the block edge
     // so the textarea extends the selection by a wrapped line.
-    if (sheetCell && cmd && SHEET_CELL_BLOCKED_EDITOR_COMMANDS.has(cmd)) {
+    if (sheetCell && cmd && (editsLikeOutline(sheetCell) ? gridBlocksCommand(props.id, sheetCell, cmd) : SHEET_CELL_BLOCKED_EDITOR_COMMANDS.has(cmd))) {
       e.preventDefault();
       return;
     }
@@ -2689,30 +1682,12 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // Quick-capture window key handling (cap set only there). Runs AFTER the
     // autocomplete-popup block above, so when the popup is open Enter still
     // selects the highlighted item — only a popup-closed Enter files.
-    if (cap) {
-      // File the capture via the configurable `editor/quick-capture-file`
-      // shortcut (default mod+shift+enter). `cmd` is already resolved above; it's
-      // not in runEditorCmd, so it fell through to here. Remappable in Settings →
-      // Keyboard shortcuts (and the capture window syncs the user's binding).
-      if (cmd === "editor/quick-capture-file") {
-        e.preventDefault();
-        commit(raw);
-        cap.submit();
-        return;
-      }
-      // "Enter files" mode: a popup-closed plain Enter files. In "new block" mode
-      // it falls through to the normal split-into-a-new-block handling below.
-      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && cap.enterFiles()) {
-        e.preventDefault();
-        commit(raw);
-        cap.submit();
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        cap.cancel();
-        return;
-      }
+    const captureIntent = captureKeyIntent(e, cmd, cap);
+    if (captureIntent && cap) {
+      e.preventDefault();
+      if (captureIntent === "submit") { commit(raw); cap.submit(); }
+      else cap.cancel();
+      return;
     }
 
     // OG maps document-mode Enter to newline and Shift+Enter to new-block before
@@ -2738,7 +1713,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     ) {
       // The edited embed's fold governs both the host boundary (GH #642)
       // and whether the split goes into the source's children (GH #1023).
-      const embedCollapsed = editSurface() ? props.collapsed?.() : undefined;
+      const embedCollapsed = editSurface() ? hostFolded(collapseSurface, props.id) : undefined;
       const foldedEmbedHost = position().id !== props.id && embedCollapsed
         ? position().id : null;
       if (foldedEmbedHost && start === end && end === raw.length) {
@@ -2765,11 +1740,9 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         const trimmed = kind === "code" ? codeBodyExitTrim(raw, start) : multilineExitTrim(raw, start, kind, pageFmt());
         if (trimmed !== null) {
           e.preventDefault();
-          let newId: string | null = props.id;
-          withUndoUnit(`multiline-exit:${props.id}`, [node().page], () => {
-            commit(trimmed);
-            newId = insertOutlineAfter(props.id, [{ raw: "", children: [] }]);
-          });
+          // One gesture: the kernel is asked about the sibling over the trimmed text, which is written only
+          // once it has answered, so a refused or failed insert leaves the blank line in place.
+          const newId = exitMultilineBlock(props.id, stage(trimmed));
           if (newId) startEditing(newId, 0, null, editSurface());
           return;
         }
@@ -2824,9 +1797,13 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         applyEdit({ text: raw.slice(0, start) + "\n" + prefix + raw.slice(start), start: caret, end: caret });
         return;
       }
-      commit(raw); // flush current text
-      // A comment keeps its quote: Enter in its text adds a reply (a child).
-      if (!isAnnot() && start === end && replyOnEnter(props.id, raw, start, editSurface())) return;
+      // Enter over a selection deletes the selection, then splits at its start, as OG does (6e7afa8eb
+      // editor.cljs `compute-fst-snd-block-text`) and as the CodeMirror editor does. It is one gesture:
+      // the kernel splits the text the selection leaves, and the editor and the block lose the selected
+      // text only once it has answered, so a refusal or a parser failure leaves both as they were.
+      // A highlight block keeps its text whole (it is never split).
+      const replacement = start === end || isAnnot() ? undefined : deleteRange(start, end);
+      if (!replacement) commit(raw); // flush current text
       if (isAnnot()) {
         // A highlight block isn't split (that would mangle its metadata); Enter
         // adds a new sibling bullet below, which the user can Tab to nest as a
@@ -2834,8 +1811,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         const newId = insertOutlineAfter(props.id, [{ raw: "", children: [] }]);
         if (newId) startEditing(newId, 0, null, editSurface());
       } else {
-        const zoomRoot = outlineScope?.forceExpandedRoot === props.id;
-        splitBlock(props.id, start, zoomRoot, zoomRoot, editSurface(), embedCollapsed);
+        splitBlockInView(props.id, start, outlineScope, navigationSurface(), hideFn(), replacement, collapseSurface, embedCollapsed);
       }
     } else if (e.key === "Backspace" && end === start) {
       // Auto-pair Backspace: caret between an empty pair (`(|)`) deletes both
@@ -2863,7 +1839,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         // Never merge a highlight, calc, or body-only code block away (their
         // structure must stay; a merge would smuggle raw wrapper bytes into the
         // previous block's text).
-        if (isAnnot() || isCalc() || codeShown() || threadRootOf(props.id) !== null) return;
+        if (isAnnot() || isCalc() || codeShown() || bodyScopeOf(props.id) === undefined) return;
         // Own-numbered state is a block property, never an in-block `1.` marker.
         // At offset zero OG removes only that property and preserves the text
         // (`src/main/frontend/handler/editor.cljs:2752-2764`, 6e7afa8eb).
@@ -2874,28 +1850,25 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
           return;
         }
         commit(raw);
-        if (mergeWithPrev(props.id, structuralScope, editSurface())) {
+        if (writers.mergeWithPrev(props.id, structuralScope, editSurface())) {
           e.preventDefault();
           return;
         }
         const n = docNode(props.id);
         const next = bodyNeighbor(props.id, 1, structuralScope);
-        if (n && isEditorEmpty(n.raw, hideFn(), pageFmt()) && n.children.length === 0 && next && docNode(next)?.page === n.page) {
-          e.preventDefault();
-          deleteBlock(props.id);
-          startEditing(next, 0, null, editSurface());
-        }
+        if (n && isEditorEmpty(n.raw, hideFn(), pageFmt()) && n.children.length === 0 && next && docNode(next)?.page === n.page
+          && writers.deleteEmptyLeaf(props.id, next, editSurface())) e.preventDefault();
       }
     } else if (e.key === "Delete" && end === start && start === raw.length) {
       // Delete merges with the next body block (GH #213, #891); annotations,
       // calc and code wrappers keep their structure, as on Backspace.
-      if (isAnnot() || isCalc() || codeShown() || threadRootOf(props.id) !== null) return;
+      if (isAnnot() || isCalc() || codeShown() || bodyScopeOf(props.id) === undefined) return;
       const next = bodyNeighbor(props.id, 1, structuralScope);
       if (next) {
         const nextRaw = docNode(next)?.raw ?? "";
         if (isAnnotationBlock(nextRaw, pageFmt()) || calcSource(nextRaw) !== null) return;
         commit(raw);
-        if (mergeWithNext(props.id, structuralScope, editSurface())) {
+        if (writers.mergeWithNext(props.id, structuralScope, editSurface())) {
           e.preventDefault();
           const caretAt = start; // join point = the block's pre-merge end
           queueMicrotask(() => {
@@ -2904,20 +1877,20 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
           });
         }
       }
-    } else if (e.key === "ArrowLeft" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      // GH #213: at the very start, move into the END of the previous visible
-      // editor. Shift keeps native selection; Ctrl/Meta keep native word/line jumps.
-      if (start === end && start === 0) {
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // GH #213: past the block's start, into the END of the previous visible
+      // editor; past its end, into the START of the next. Shift keeps native
+      // selection; Ctrl/Meta keep native word/line jumps. GH #823: which key that
+      // is depends on the block's direction.
+      const leave = arrowLeave(e.key, ref, start, end, raw.length);
+      if (leave === "backward") {
         const prev = viewPrev();
         if (prev) {
           e.preventDefault();
           // A number caret clamps to the new editor's full text length at mount.
           startEditing(prev, Number.MAX_SAFE_INTEGER, null, navigationSurface());
         }
-      }
-    } else if (e.key === "ArrowRight" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      // GH #213: at the very end, move into the START of the next visible editor.
-      if (start === end && start === raw.length) {
+      } else if (leave === "forward") {
         const next = viewNext();
         if (next) {
           e.preventDefault();
@@ -2955,6 +1928,8 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
           e.preventDefault();
           // Keep the caret's column on the previous block's bottom visual row.
           // Resolution happens after its textarea mounts, when wrapping is known.
+          const entry = !exitingEmbed ? gridEntry(prev, "below", caretColumnOnVisualRow(ref, start) ?? start - (before.lastIndexOf("\n") + 1), surfaceKey) : null;
+          if (entry) { commit(raw); openGridTarget(entry, navigationSurface() ?? undefined); return; }
           startEditing(prev, { col: start - (before.lastIndexOf("\n") + 1), edge: "last" }, null, exitingEmbed ? null : navigationSurface());
         }
       }
@@ -2967,6 +1942,8 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         // here would jump to the end of the next block.
         const sourceCol = start - (raw.slice(0, start).lastIndexOf("\n") + 1);
         const col = caretColumnOnVisualRow(ref, start) ?? sourceCol;
+        const entry = gridEntry(props.id, "above", col, surfaceKey);
+        if (entry) { e.preventDefault(); commit(raw); openGridTarget(entry, navigationSurface() ?? undefined); return; }
         const next = viewNext();
         if (next) {
           e.preventDefault();
@@ -2988,21 +1965,22 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
-      if (codeShown()) {
-        commit(raw);
-        codeView.revealRaw(ref);
-        autosize();
-      } else selectBlock(position().id, position().scope); // exit raw editing into block selection
+      const revealed = codeView.revealRaw(raw, commit);
+      if (revealed !== null) {
+        ref.value = revealed; ref.setSelectionRange(revealed.length, revealed.length);
+        ref.focus(); autosize();
+      } else { const selected = position(); selectBlock(selected.id, selected.scope, selected.surface); } // exit raw editing into block selection
     }
   };
 
   const onBlur = (e: FocusEvent) => {
     plainPaste.dispose();
+    queueMicrotask(endCompositionHold); // an IME cancelled by blur may send no compositionend (L9-18); after the commits below
     // The palette must retain the source occurrence until its contextual
     // Select embedding block action runs. Blur still commits the draft.
     if (embedNavExit && (e.relatedTarget as HTMLElement | null)?.closest?.(".switcher")) {
       commit(ref.value);
-      savedSel = { start: ref.selectionStart, end: ref.selectionEnd };
+      windowFocus.remember();
       return;
     }
     unregisterFocusedEditor();
@@ -3020,7 +1998,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // caret mounted so dismissal can return to the same editing transaction.
     if ((e.relatedTarget as HTMLElement | null)?.closest?.(".date-picker") || inPageFindPreservesEditorBlur()) {
       commit(ref.value);
-      savedSel = { start: ref.selectionStart, end: ref.selectionEnd };
+      windowFocus.remember();
       return;
     }
     // Android can blur the WebView editor before document.hasFocus() reflects
@@ -3028,21 +2006,22 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // same edit transaction: keep its identity and caret until durable import
     // and insertion finish (GH #493/#622), including a delayed return blur.
     // Graph/block changes stay guarded by assetEditorIsCurrent after the await.
-    if (nativeAssetPickers > 0) {
+    if (assets.holdsBlur()) {
       commit(ref.value);
-      savedSel = { start: ref.selectionStart, end: ref.selectionEnd };
+      windowFocus.remember();
       return;
     }
     // The editor's own window lost focus (switched to another app or window): stay
-    // in edit mode and remember the caret so onWindowFocus can resume exactly here.
+    // in edit mode and remember the caret so windowFocus can resume exactly here.
     // Commit as-is — we're still editing, not exiting. If the window that gains
-    // focus next is another Tine window, onOtherWindowFocus ends the edit there.
+    // focus next is another Tine window, windowFocus ends the edit there.
     if (!documentHasFocus(ref)) {
       commit(ref.value);
-      savedSel = { start: ref.selectionStart, end: ref.selectionEnd };
+      windowFocus.remember();
       return;
     }
     const target = e.relatedTarget;
+    if (blurToOwnCodeLanguage(target, ref)) { commit(ref.value); return; }
     const sameBlockEditor = isElementTag(target, "textarea")
       && target.classList.contains("block-editor")
       && target.closest("[data-block-id]")?.getAttribute("data-block-id") === props.id;
@@ -3056,8 +2035,8 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
   const exitEditOnBlur = (handoff?: HTMLTextAreaElement) => {
     const intentIsCurrent = captureEditIntent();
     const calcExit = isCalc();
-    commit(calcExit || codeShown() || handoff ? ref.value : normalizePlanning(ref.value, pageFmt()), calcExit ? { calc: true } : undefined);
-    if (!handoff) finishPageHeaderEdit(props.id);
+    commitBlockEditorExit({ id: props.id, text: ref.value, format: pageFmt(), literal: calcExit || !!codeShown(), handoff: !!handoff,
+      commit: text => commit(text, calcExit ? { calc: true } : undefined) });
     const endIfCurrent = () => {
       // Blur precedes the destination's focus event. Let it record the active
       // surface before deciding whether this occurrence still owns the exit.
@@ -3070,33 +2049,18 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     else endIfCurrent();
   };
 
-  // When the window regains focus, re-focus this block's editor and restore the
-  // caret — WebKitGTK drops the native focus on window switch and doesn't put it
-  // back. Guarded so we never steal focus if editing moved on while we were away.
-  const onWindowFocus = () => {
-    if (editingId() !== props.id || !ref || !ref.isConnected) return;
-    ref.focus();
-    resizeNow(); // a window shown after being hidden may have fit to a 0-height layout
-    if (savedSel) {
-      const end = Math.min(savedSel.end, ref.value.length);
-      const start = Math.min(savedSel.start, end);
-      ref.setSelectionRange(start, end);
-      savedSel = null;
-    }
-  };
-  // Another Tine window gained focus while this editor's window had lost it: the
-  // user moved to a different workspace window, so the edit ends (one editing
-  // transaction app-wide). Switching to another application keeps editing.
-  const onOtherWindowFocus = () => {
-    if (editingId() !== props.id || !ref || !ref.isConnected) return;
-    if (documentHasFocus(ref)) return;
-    savedSel = null;
-    exitEditOnBlur();
-  };
-  onMount(() => onCleanup(onEachWindow((win) => listen(win, "focus", () => {
-    if (win === windowOf(ref)) onWindowFocus();
-    else onOtherWindowFocus();
-  }))));
+  const windowFocus = editorWindowFocus({ id: props.id, element: () => ref,
+    selection: () => ({ start: ref.selectionStart, end: ref.selectionEnd }),
+    focus: saved => {
+      ref.focus();
+      resizeNow();
+      if (saved) {
+        const end = Math.min(saved.end, ref.value.length);
+        ref.setSelectionRange(Math.min(saved.start, end), end);
+      }
+    },
+    exit: () => exitEditOnBlur(),
+  });
 
   // Paste copied files/images as graph assets. Native file lists use path-based
   // imports; browser-only file payloads use a bounded byte fallback. Ordinary
@@ -3124,8 +2088,10 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     const { eventFiles, ...flavors } = clipboardEventFlavors(e.clipboardData, text);
     if (flavors.hasFiles) {
       e.preventDefault();
-      void pasteClipboardFiles(eventFiles, flavors.canFallbackToText
-        ? () => pasteTextClipboard(e, flavors.text, html, true) : undefined);
+      const [value, from, to] = [ref.value, ref.selectionStart, ref.selectionEnd];
+      void pasteClipboardFiles(eventFiles, flavors.canFallbackToText ? () => {
+        if (ref.value === value && ref.selectionStart === from && ref.selectionEnd === to) pasteTextClipboard(e, flavors.text, html, true);
+      } : undefined);
       return;
     }
     pasteTextClipboard(e, flavors.text, html, flavors.text !== text);
@@ -3133,11 +2099,11 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
 
   const pasteTextClipboard = (e: ClipboardEvent, text: string, html: string, insertPlain = false) => {
     const start = ref.selectionStart;
-    const syntaxSensitive = sheetCell || isCalc() || codeShown() !== null || caretInFence(ref.value, start, pageFmt())
+    const syntaxSensitive = sheetCell && !gridNestedBlock(props.id, sheetCell) || isCalc() || codeShown() !== null || caretInFence(ref.value, start, pageFmt())
       || caretOnOpeningFence(ref.value, start, pageFmt()) || caretInDisplayMath(ref.value, start, pageFmt());
-    const slot = peekClipboardSlot();
+    const slot = peekClipboardPayload();
     if (!syntaxSensitive) {
-      if (slot && text !== "" && normalize(text) === normalize(slot.text)) {
+      if (slot && text !== "" && normalizeClipboardText(text) === normalizeClipboardText(slot.text)) {
         e.preventDefault();
         // Association is intentionally text-only and can replay the user's last
         // private block copy when a foreign clipboard happens to contain equal
@@ -3145,7 +2111,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         void readOwned(graphOwner(() => editorMounted), pasteClipboardPayload(props.id, slot))
           .then((result) => {
             if (result.kind === "stale") return; const lastId = result.value;
-            if (lastId && docNode(lastId)) startEditing(lastId, docNode(lastId).raw.length);
+            if (lastId && docNode(lastId)) runGridOutline(sheetCell, () => startEditing(lastId, docNode(lastId).raw.length));
           })
           .catch((error) => reportUiFailure("clipboard-association", error));
         return;
@@ -3154,7 +2120,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // A non-empty observed replacement makes stale private data unusable even
     // if a later external clipboard happens to restore the old text. Matching
     // text in a syntax-sensitive surface is only a bypass, not a replacement.
-    if (slot && text !== "" && normalize(text) !== normalize(slot.text)) clearClipboardSlot();
+    if (slot && text !== "" && normalizeClipboardText(text) !== normalizeClipboardText(slot.text)) clearClipboardPayload();
     // A structural sheet copy (multiple grid cells) pasted into a block editor
     // rebuilds an actual subgrid nested here, rather than dumping the flat TSV
     // text (Martin's nit). Only fires when the clipboard is exactly our own
@@ -3216,7 +2182,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     }
     // OG 6e7afa8eb src/main/frontend/handler/paste.cljs:49-57,164-166 wraps
     // recognized bare video URLs only after selected-URL handling has declined.
-    const videoMacro = videoPasteMacro(text);
+    const videoMacro = autoEmbedVideoLinks() ? videoPasteMacro(text) : null;
     if (videoMacro && ref.selectionStart === ref.selectionEnd) {
       e.preventDefault();
       const start = ref.selectionStart;
@@ -3237,23 +2203,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     // File/image event items were handled above. WebKitGTK can expose image
     // bytes without a file flavor, so retain the native image-reader fallback.
     // Single-line plain text still uses the browser's synchronous paste default.
-    const looksImage = (e.clipboardData?.types ?? []).some(
-      (t) => t.startsWith("image/") || t === "Files"
-    );
-    const toastId = looksImage ? pushToast(msg("editor-block-pasting-image"), "info") : 0;
-    const editorToken = captureAssetEditorToken();
-    const owner = bindingOwner(() => assetEditorCurrent(editorToken));
-    void (async () => {
-      let bytes: Uint8Array | null = null;
-      try {
-        const result = await readOwned(owner, backend().readClipboardImage());
-        if (result.kind === "stale") return; bytes = result.value;
-      } finally {
-        if (toastId) dismissToast(toastId);
-      }
-      if (!bytes) return;
-      await insertAssetBytes(editorToken, bytes);
-    })();
+    assets.pasteImage(e);
   };
   function insertPastedOutline(nodes: OutlineNode[], tag: string, asChildren = false) {
     const current = docNode(props.id);
@@ -3263,40 +2213,33 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
     const pageAtPaste = current.page;
     const insert = (prepared: OutlineNode[] | null) => {
       if (!prepared?.length || !ref.isConnected || ref.value !== rawAtPaste || docNode(props.id)?.page !== pageAtPaste) return;
-      if (asChildren) {
-        const inserted = withUndoUnit(tag, [pageAtPaste], () => {
-          commit(rawAtPaste);
-          return insertOutlineChildren(props.id, prepared) ?? false;
-        });
-        if (!inserted) pushToast(msg("editor-block-pasted-outline-was-refused"), "error");
-        return;
-      }
-      const lastId = withUndoUnit(tag, [pageAtPaste], () => {
-        commit(rawAtPaste);
-        const host = docNode(props.id);
-        const wasEmpty = rawAtPaste.trim() === "" && isEditorEmpty(host.raw, hideFn(), pageFmt()) && host.children.length === 0;
-        return (wasEmpty
-          ? replaceEmptyBlockWithOutline(props.id, prepared)
-          : insertOutlineAfter(props.id, prepared)) ?? false;
-      });
-      if (!lastId) { pushToast(msg("editor-block-pasted-outline-was-refused"), "error"); return; }
-      if (docNode(lastId)) startEditing(lastId, docNode(lastId).raw.length);
+      // One gesture (og-enter-family-1109): the text as typed and the pasted outline are written together,
+      // once the kernel has answered; a refusal or a parser failure writes neither.
+      const lastId = insertEditorOutline(props.id, prepared, stage(rawAtPaste), tag, { children: asChildren, hide: hideFn(),
+        tooDeep: msg("editor-block-pasted-outline-is-too-deep"), refused: msg("editor-block-pasted-outline-was-refused") });
+      if (!asChildren && lastId && docNode(lastId)) runGridOutline(sheetCell, () => startEditing(lastId, docNode(lastId).raw.length));
     };
     const prepared = sanitizeOutlineIdsForPaste(props.id, nodes);
     if (prepared instanceof Promise) void prepared.then(insert);
     else insert(prepared);
   }
+  const revealCodeLanguage = (caret: number) => {
+    if (!blockWritable(props.id)) return;
+    codeView.revealRaw(ref.value, commit);
+    ref.value = editorValue(); ref.focus(); ref.setSelectionRange(caret, caret); autosize();
+  };
   return (
-    <div class="editor-wrap" classList={{ "calc-wrap": isCalc(), "code-wrapping": codeEditing() && codeWrapping() }}>
-      <Show when={mixedCodeContext()?.before}>{before => <div class="block-content mixed-code-before" onMouseDown={event => editMixedContext(event, "before")}><BlockRenderBoundary raw={before()}><AstBody raw={before()} format={pageFmt()} headingLevel={effectiveHeadingLevel(propertySession.facets(node().raw, pageFmt()), depthOf(props.id))} /></BlockRenderBoundary></div>}</Show>
-      <div class="code-editor-region" classList={{ "mixed-code-region": !!mixedCodeContext() }}>
+    <div class="editor-wrap" dir={blockDirAttr(docNode(props.id)?.raw ?? "", pageFmt())} classList={{ "calc-wrap": isCalc(), "code-wrapping": codeEditing() && codeWrapping() }}>
+      <Show when={mixedCodeContext()?.before}>{before => <div class="block-content mixed-code-before" onMouseDown={event => editMixedContext(event, "before")}><BlockRenderBoundary raw={before()}><AstBody raw={before()} format={pageFmt()} headingLevel={effectiveHeadingLevel(propertySession.facets(node().raw, pageFmt()), depthOf(props.id))} codeEditAction={() => !blockWritable(props.id) ? undefined : byte => { const caret = codeSourceCaret(before(), pageFmt(), byte); if (caret !== null) revealCodeLanguage(caret); }} /></BlockRenderBoundary></div>}</Show>
+      <div class="code-editor-region" style={codeGutterStyle(codeLines().length)} dir={codeEditing() || isCalc() ? "ltr" : undefined} classList={{ "mixed-code-region": !!mixedCodeContext() }}>
       <Show when={codeEditing()}>
-        <span class="code-language">{(codeShown() ?? codeFenceOnly(editorValue(), pageFmt()))?.lang.toLowerCase()}</span>
-        <LineGutter lines={(codeShown()?.body ?? editorValue()).split("\n")} code />
+        <CodeLanguage lang={codeShown()?.lang ?? ""} onEdit={!blockWritable(props.id) ? undefined : () => revealCodeLanguage(codeLanguageCaret(editorValue(), pageFmt(), codeShown()?.open.length))} />
+        <Show when={codeShown()}>
+          {code => <CopyButton text={code().body} title={translate("render-copy-code")} class="code-copy" preserveFocus />}
+        </Show>
+        <LineGutter lines={codeLines()} code />
       </Show>
-      <Show when={isCalc()}>
-        <LineGutter lines={calcRows().map(row => row.input)} />
-      </Show>
+      <Show when={isCalc()}><LineGutter lines={calcRows().map(row => row.input)} /></Show>
       <textarea
         ref={ref}
         class="block-editor"
@@ -3309,7 +2252,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         value={textareaValue()}
         placeholder={cap?.bulletHint?.() || PRIMARY_SELECTION_GUARD_PLACEHOLDER}
         onInput={onInput}
-        onCompositionStart={onCompositionStart}
+        onCompositionStart={beginComposition}
         onCompositionEnd={onCompositionEnd}
         onKeyDown={onKeyDown}
         onKeyUp={(e) => {
@@ -3327,7 +2270,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
         rows={1}
       />
       </div>
-      <Show when={mixedCodeContext()?.after}>{after => <div class="block-content mixed-code-after" onMouseDown={event => editMixedContext(event, "after")}><BlockRenderBoundary raw={after()}><AstBody raw={after()} format={pageFmt()} /></BlockRenderBoundary></div>}</Show>
+      <Show when={mixedCodeContext()?.after}>{after => <div class="block-content mixed-code-after" onMouseDown={event => editMixedContext(event, "after")}><BlockRenderBoundary raw={after()}><AstBody raw={after()} format={pageFmt()} codeEditAction={() => !blockWritable(props.id) ? undefined : byte => { const caret = codeSourceCaret(after(), pageFmt(), byte); if (caret !== null) revealCodeLanguage(editorValue().length - after().length + caret); }} /></BlockRenderBoundary></div>}</Show>
       <Show when={isCalc()}>
         <div class="calc-results">
           <For each={calcRows()}>
@@ -3373,7 +2316,7 @@ export function Editor(props: { id: string; propertySession?: ReturnType<typeof 
           >…</button>
           <Show when={!cap}>
             <button type="button" data-selection-action="comment" title={translate("comment-toolbar-shortcut")} aria-label={translate("comment-toolbar")}
-              onClick={() => commentFromEditor(props.id, ref, commit, editSurface())}>
+              onClick={() => commentFromEditor(props.id, ref, commit, surfaceKey, sheetCell && editsLikeOutline(sheetCell) ? cellOwner(sheetCell) : null)}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5a10 10 0 0 1 20 0Z" /></svg>
             </button>
           </Show>

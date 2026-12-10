@@ -3,9 +3,10 @@ import { render } from "solid-js/web";
 import type { JSX } from "solid-js";
 import { ContextMenu, deletePageMenuLabel, pageMenuAvailability } from "./ContextMenu";
 import { initParser } from "../render/parse";
-import { blockProperty, pageByName, readPageProperty, resetStore, setPageProperty } from "../document";
+import { blockProperty, expandBlockSelection, extendSelectionTo, pageByName, readPageProperty, resetStore, selectBlock, selectedIds, setPageProperty } from "../document";
 import { editingId, endEdit } from "../editorController";
 import { type Node as StoreNode } from "../document/model";
+import type { RenameDone } from "../types";
 import { doc, setDoc } from "../document/model";
 import { closeContextMenu, closeExportModal, closePageProps, exportModal, openContextMenu, openPageContextMenu, pagePropsPanel } from "../ui";
 import { closeShareDialog, shareTarget } from "../shareState";
@@ -19,6 +20,10 @@ import { bindTestHost } from "../document/host/wiring.test.support";
 import { conflictedInHost, openAsLoaded } from "./hostConflict.test.support";
 import { reloadPage } from "../document/workingSet";
 import { noteSeenAnswer, resetSeenForTests } from "../seen/seenState";
+import { commentMarginHidden, persistCommentMarginHidden } from "../commentMarginPref";
+import { setConflictInventory } from "../conflictQueue";
+import { setBaseRev } from "../document/host/wiring";
+import { isFavorite, seedFavorites } from "../favorites";
 
 describe("PageMenu page-kind availability", () => {
   it("keeps rename page-only but exposes delete for pages and journals", () => {
@@ -68,6 +73,22 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     });
   }
   const menuLabels = () => [...document.querySelectorAll(".ctx-item")].map((e) => e.textContent?.trim() ?? "");
+
+  it("the page actions menu offers the current Show/Hide comments action without a keyboard", () => {
+    load(); persistCommentMarginHidden(false);
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      const action = () => document.querySelector<HTMLButtonElement>('[data-page-action-id="comment-visibility"]')!;
+      expect(action()?.textContent).toBe("Hide comments");
+      action().click(); expect(commentMarginHidden()).toBe(true);
+      openPageContextMenu(10, 10, "P", "page", true);
+      expect(action()?.textContent).toBe("Show comments");
+      action().click(); expect(commentMarginHidden()).toBe(false);
+      openPageContextMenu(10, 10, "P", "page", false);
+      expect(action()).toBeNull();
+    } finally { dispose(); persistCommentMarginHidden(false); }
+  });
 
   it("offers a durable new-tab destination for writable and read-only blocks", () => {
     for (const readOnly of [false, true]) {
@@ -132,7 +153,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
 
   it("refuses Make a template when its name inventory cannot be read", async () => {
     load();
-    vi.spyOn(backend(), "listTemplates").mockRejectedValue(new Error("io:PermissionDenied"));
+    vi.spyOn(backend(), "listTemplateNames").mockRejectedValue(new Error("io:PermissionDenied"));
     const dispose = mount(() => <ContextMenu />);
     openContextMenu(10, 10, "leaf");
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((item) => item.textContent?.includes("Make a template"))!.click();
@@ -146,10 +167,26 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     dispose();
   });
 
+  it("refuses a duplicate template name without requesting insertion bodies", async () => {
+    load();
+    vi.spyOn(backend(), "listTemplateNames").mockResolvedValue(["Existing"]);
+    const bodies = vi.spyOn(backend(), "listTemplates");
+    const dispose = mount(() => <ContextMenu />);
+    openContextMenu(10, 10, "leaf");
+    [...document.querySelectorAll<HTMLElement>(".ctx-item")].find(item => item.textContent?.includes("Make a template"))!.click();
+    const input = document.querySelector<HTMLInputElement>(".ctx-template-name")!;
+    input.value = "existing"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLElement>(".ctx-template-submit")!.click();
+    await vi.waitFor(() => expect(toasts().some(t => t.kind === "error")).toBe(true));
+    expect(blockProperty("leaf", "template")).toBeNull();
+    expect(bodies).not.toHaveBeenCalled();
+    dispose();
+  });
+
   it("rechecks writability after reading names before Make a template", async () => {
     load();
     let finish!: (templates: []) => void;
-    vi.spyOn(backend(), "listTemplates").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.spyOn(backend(), "listTemplateNames").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const dispose = mount(() => <ContextMenu />);
     openContextMenu(10, 10, "leaf");
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((item) => item.textContent?.includes("Make a template"))!.click();
@@ -169,7 +206,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
   it("I-20: finishes Make a template for the submitted block after its menu closed", async () => {
     load();
     let finish!: (templates: []) => void;
-    vi.spyOn(backend(), "listTemplates").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.spyOn(backend(), "listTemplateNames").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const dispose = mount(() => <ContextMenu />);
     openContextMenu(10, 10, "leaf");
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((item) => item.textContent?.includes("Make a template"))!.click();
@@ -188,8 +225,8 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
 
   it("does not mark a colliding block in the new graph as a template", async () => {
     load();
-    let finish!: (templates: Awaited<ReturnType<ReturnType<typeof backend>["listTemplates"]>>) => void;
-    vi.spyOn(backend(), "listTemplates").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let finish!: (templates: Awaited<ReturnType<ReturnType<typeof backend>["listTemplateNames"]>>) => void;
+    vi.spyOn(backend(), "listTemplateNames").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const dispose = mount(() => <ContextMenu />);
     openContextMenu(10, 10, "leaf");
     const make = [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((item) => item.textContent?.includes("Make a template"));
@@ -284,7 +321,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     await bindTestHost();
     let finish!: (confirmed: boolean) => void;
     vi.spyOn(backend(), "confirm").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const remove = vi.spyOn(backend(), "pageDelete");
+    const remove = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
     const dispose = mount(() => <ContextMenu />);
     openPageContextMenu(10, 10, "P", "page", true);
     const action = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
@@ -306,7 +343,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     await bindTestHost();
     let finish!: (confirmed: boolean) => void;
     vi.spyOn(backend(), "confirm").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const remove = vi.spyOn(backend(), "pageDelete");
+    const remove = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
     const dispose = mount(() => <ContextMenu />);
     openPageContextMenu(10, 10, { name: "P", pageKind: "page", ...(explicit ? { path: "pages/one.md" } : {}) }, true);
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((item) => item.textContent?.includes("Delete page"))!.click();
@@ -322,7 +359,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
   it("reopening a page menu replaces the previous file target", async () => {
     load(); setDoc("pages", 0, "id", "pages/one.md");
     const host = await bindTestHost();
-    const remove = vi.spyOn(backend(), "pageDelete");
+    const remove = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
     vi.spyOn(backend(), "confirm").mockResolvedValue(true);
     const dispose = mount(() => <ContextMenu />);
     openPageContextMenu(10, 10, { name: "P", pageKind: "page", path: "pages/one.md" }, true);
@@ -333,6 +370,44 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     action!.click();
     await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(host.session, "P", "page", "pages/two.md"));
     dispose();
+  });
+
+  it("GH #978: a file sharing its page name with another deletes exactly that file at its loaded revision", async () => {
+    load();
+    setDoc("pages", 0, "id", "pages/笔记集/P.md");
+    const host = await bindTestHost();
+    setBaseRev("P", "rev-loaded");
+    seedFavorites(["P"]);
+    setConflictInventory({ sync_conflicts: [], vcs_markers: [], queue: [{
+      id: "name:p", source: "duplicate-name", page_name: "P", page_path: "pages/P.md", kind: "page",
+      sides: [
+        { role: "mine", label: "pages/P.md", path: "pages/P.md", kind: "page" },
+        { role: "theirs", label: "pages/笔记集/P.md", path: "pages/笔记集/P.md", kind: "page" },
+      ], markers: [] }] });
+    const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+    const byName = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
+    const byFile = vi.spyOn(backend(), "pageDeleteFile").mockResolvedValue("applied");
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      expect(document.querySelector('[data-page-action-id="delete-page"]')).toBeNull();
+      const action = document.querySelector<HTMLElement>('[data-page-action-id="delete-file"]')!;
+      expect(action.textContent).toBe("Delete file “pages/笔记集/P.md”");
+      action.click();
+      await vi.waitFor(() => expect(byFile).toHaveBeenCalledWith(host.session, "pages/笔记集/P.md", "rev-loaded"));
+      expect(confirm.mock.calls[0][0]).toContain("pages/笔记集/P.md");
+      expect(byName).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(toasts().some((t) => t.message === "Deleted “pages/笔记集/P.md”")).toBe(true));
+      expect(pageByName("P")).toBeUndefined();
+      // The name lives on in pages/P.md, so its favorite stays.
+      expect(isFavorite("P", "page")).toBe(true);
+      // Without a twin, the same menu deletes by name.
+      setConflictInventory({ sync_conflicts: [], vcs_markers: [], queue: [] });
+      load(); setDoc("pages", 0, "id", "pages/P.md");
+      openPageContextMenu(10, 10, "P", "page", true);
+      expect(document.querySelector('[data-page-action-id="delete-file"]')).toBeNull();
+      expect(document.querySelector('[data-page-action-id="delete-page"]')?.textContent).toBe("Delete page");
+    } finally { dispose(); setConflictInventory({ sync_conflicts: [], vcs_markers: [], queue: [] }); }
   });
 
   it("GH #687: delete failure toast carries the storage refusal", async () => {
@@ -385,6 +460,27 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     });
     expect(peekClipboardPayload()?.blocks[0].children[0].raw).toContain("collapsed:: true");
     expect(doc.byId.parent).toBeUndefined();
+    dispose();
+  });
+
+  it("does not let a pending menu Cut remove a later blank selection of the same blocks (GH #793)", async () => {
+    load();
+    let finish!: () => void;
+    vi.spyOn(backend(), "writeRich").mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    const dispose = mount(() => <ContextMenu />);
+    const scope = { roots: ["parent", "leaf"] };
+    selectBlock("parent", scope);
+    extendSelectionTo("leaf", scope);
+    const ids = selectedIds();
+    openContextMenu(10, 10, "parent");
+    [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+      .find((el) => el.textContent?.trim() === "Cut blocks")!.click();
+    expect(expandBlockSelection({ scope, surface: "main" })).toBe(true);
+    expect(selectedIds()).toEqual(ids);
+    finish();
+    await vi.waitFor(() => expect(peekClipboardPayload()?.op).toBe("copy"));
+    expect(doc.byId.parent).toBeDefined();
+    expect(doc.byId.leaf).toBeDefined();
     dispose();
   });
 
@@ -446,6 +542,20 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     dispose();
   });
 
+  // GH #418 follow-up: block menus offer "Copy block embed", but a page's "···" menu had no way to get
+  // `{{embed [[PAGE]]}}` onto the clipboard. Copying only reads: it never changes the page.
+  it("offers Copy page embed in the page menu's Copy as and copies {{embed [[PAGE]]}}", async () => {
+    load();
+    const write = vi.spyOn(backend(), "writeText").mockResolvedValue();
+    const dispose = mount(() => <ContextMenu />);
+    openPageContextMenu(10, 10, "P", "page");
+    const item = document.querySelector<HTMLButtonElement>('[data-page-action-id="copy-as"] [data-page-action-id="copy-page-embed"]')!;
+    expect(item.textContent).toBe("Copy page embed");
+    item.click();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith("{{embed [[P]]}}"));
+    dispose();
+  });
+
   it("offers 'Show children as →' on a bullet WITH children and flips tine.view to grid", () => {
     load();
     const dispose = mount(() => <ContextMenu />);
@@ -494,7 +604,8 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       "open-sidebar",
       "open-new-tab",
       "favorite-toggle",
-      "copy-as", "copy-page-ref", "copy-link",
+      "comment-visibility",
+      "copy-as", "copy-page-ref", "copy-page-embed", "copy-link",
       "copy-export",
       "share",
       "export-pdf",
@@ -533,8 +644,36 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     press("ArrowDown");
     expect(activeId()).toBe("copy-page-ref");
     press("ArrowDown");
+    expect(activeId()).toBe("copy-page-embed");
+    press("ArrowDown");
     expect(activeId()).toBe("copy-link");
     dispose();
+  });
+
+  it("offers name-only rename for an unloaded alias link without inventing file actions", async () => {
+    load();
+    const dispose = mount(() => <ContextMenu />);
+    openPageContextMenu(10, 10, "Alias Source", "page", false);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.querySelector('[data-page-action-id="rename-page"]')).not.toBeNull();
+    expect(document.querySelector('[data-page-action-id="delete-page"]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-page-action-id="rename-page"]')!.click();
+    expect(document.querySelector<HTMLInputElement>('.ctx-rename-name')?.value).toBe("Alias Source");
+    dispose();
+  });
+
+  it("keeps unloaded Guide names and stale pinned paths out of name-only rename", async () => {
+    load();
+    for (const target of [
+      { name: "Tine-guide/Guide", pageKind: "page" as const },
+      { name: "Missing", pageKind: "page" as const, path: "pages/Missing.md" },
+    ]) {
+      const dispose = mount(() => <ContextMenu />);
+      openPageContextMenu(10, 10, target, false);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(document.querySelector('[data-page-action-id="rename-page"]')).toBeNull();
+      dispose();
+    }
   });
 
   it("uses two Escape rungs for inline rename before restoring the ellipsis", async () => {
@@ -574,7 +713,9 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       ? (outcome === "merged" ? { kind: "existing", id: "pages/Q.md", others: [] } : { kind: "absent", id: "pages/Q.md" })
       : { kind: "existing", id: "pages/P.md", others: [] });
     vi.spyOn(backend(), "confirm").mockResolvedValue(true);
-    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome, touched: [{ path: "pages/P.md", moved: true }] });
+    // The browser mock refuses the rename probe (ADR 0081): fake the plain-rename offer.
+    vi.spyOn(backend(), "renameOffer").mockResolvedValue({ kind: "rename" });
+    const rename = vi.spyOn(backend(), "renamePage").mockResolvedValue({ outcome, touched: [{ path: "pages/P.md", moved: true }], renamed: [{ from: "P", to: "Q", path: "pages/P.md" }] });
     document.querySelector<HTMLButtonElement>('[data-page-action-id="rename-page"]')!.click();
     await Promise.resolve();
     const input = document.querySelector<HTMLInputElement>(".ctx-rename-name")!;
@@ -593,7 +734,9 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     openPageContextMenu(10, 10, "P", "page", true);
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     vi.spyOn(backend(), "resolvePage").mockResolvedValue({ kind: "absent", id: "pages/Q.md" });
-    let finish!: (value: { outcome: "renamed"; touched: [] }) => void;
+    // The browser mock refuses the rename probe (ADR 0081): fake the plain-rename offer.
+    vi.spyOn(backend(), "renameOffer").mockResolvedValue({ kind: "rename" });
+    let finish!: (value: RenameDone) => void;
     vi.spyOn(backend(), "renamePage").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     document.querySelector<HTMLButtonElement>('[data-page-action-id="rename-page"]')!.click();
     await Promise.resolve();
@@ -603,7 +746,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(finish).toBeDefined());
     focusedRouter().openPage("Elsewhere", "page");
-    finish({ outcome: "renamed", touched: [] });
+    finish({ outcome: "renamed", touched: [], renamed: [{ from: "P", to: "Q", path: null }] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(focusedRouter().route()).toMatchObject({ kind: "page", name: "Elsewhere" });
     expect(toasts().map((toast) => toast.message)).not.toContain("Renamed to “Q”");
@@ -633,8 +776,8 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
 
     openPageContextMenu(10, 10, "P", "page", true);
     expect(ids()).toEqual([
-      "open", "open-sidebar", "open-new-tab", "favorite-toggle",
-      "copy-as", "copy-page-ref", "copy-link", "copy-export", "share", "export-pdf",
+      "open", "open-sidebar", "open-new-tab", "favorite-toggle", "comment-visibility",
+      "copy-as", "copy-page-ref", "copy-page-embed", "copy-link", "copy-export", "share", "export-pdf",
       "show-in-folder", "open-default-app",
     ]);
     closeContextMenu();
@@ -645,8 +788,8 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     setDoc("pages", 0, "kind", "journal");
     openPageContextMenu(10, 10, "2000-01-01", "journal", true);
     expect(ids()).toEqual([
-      "open", "open-sidebar", "open-new-tab", "favorite-toggle",
-      "copy-as", "copy-page-ref", "copy-link", "copy-export", "share", "export-pdf",
+      "open", "open-sidebar", "open-new-tab", "favorite-toggle", "comment-visibility",
+      "copy-as", "copy-page-ref", "copy-page-embed", "copy-link", "copy-export", "share", "export-pdf",
       "show-in-folder", "open-default-app", "page-properties",
       "set-page-icon",
       "carry-unfinished", "delete-journal",

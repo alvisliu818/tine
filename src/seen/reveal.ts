@@ -27,7 +27,9 @@ function find(item: SeenItem, scroller: HTMLElement): HTMLElement | null {
  *  needs its top there. */
 function placed(el: HTMLElement, scroller: HTMLElement): boolean {
   const view = scroller.getBoundingClientRect();
-  const reserved = parseFloat(windowOf(scroller).getComputedStyle(scroller).getPropertyValue("--seen-header-height")) || 0;
+  const styles = windowOf(scroller).getComputedStyle(scroller);
+  const reserved = (parseFloat(styles.getPropertyValue("--seen-header-height")) || 0)
+    + (parseFloat(styles.getPropertyValue("--breadcrumb-sticky-height")) || 0);
   const top = view.top + scroller.clientTop + reserved;
   const bottom = view.top + scroller.clientTop + scroller.clientHeight;
   const box = el.getBoundingClientRect();

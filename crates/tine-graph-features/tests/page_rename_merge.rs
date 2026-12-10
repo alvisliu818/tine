@@ -2,7 +2,6 @@
 //! OG `merge-pages!`), and namespaced `title::` pages rebind on rename (GH #451).
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use tine_graph_features::pages;
 use tine_store::Store;
 
@@ -18,12 +17,7 @@ fn hosted<T>(
 }
 
 fn fixture(label: &str, files: &[(&str, &str)]) -> (PathBuf, std::sync::Arc<Store>) {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "tine-rename-merge-{label}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir(&format!("tine-rename-merge-{label}-"));
     for dir in ["pages", "journals", "assets"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
@@ -148,8 +142,10 @@ fn rename_merge_keeps_survivor_identity_and_joins_aliases() {
     );
     assert!(merged.contains("- survivor block\n"), "{merged}");
     assert!(merged.contains("- source block\n"), "{merged}");
+    // O1 maps the title before O6 demotes it (`mapAtom`, `leftoverPayload`):
+    // the leftover line names the destination.
     assert!(
-        merged.contains("title:: Old"),
+        merged.contains("-\n  title:: New\n"),
         "the source title survives as ordinary block text: {merged}"
     );
     let graph = store.whole_graph().unwrap();
@@ -289,7 +285,7 @@ fn plain_merge_never_carries_the_source_title_into_the_survivor_header() {
     pages::merge_pages(&store, &host, "pages/src.md", "pages/dst.md").unwrap();
     let merged = read(&root, "pages/dst.md");
     assert!(merged.starts_with("note:: kept\n"), "{merged}");
-    assert!(merged.contains("- title:: Source"), "{merged}");
+    assert!(merged.contains("-\n  title:: Source"), "{merged}");
     let graph = store.whole_graph().unwrap();
     assert!(matches!(
         graph.resolve("dst", false),
@@ -300,10 +296,12 @@ fn plain_merge_never_carries_the_source_title_into_the_survivor_header() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Rule 2 B1: an alias names its owner's page, so renaming onto it needs the
-/// same confirmation as renaming onto a page file, and merges into the owner.
+/// Model r6 O3: "No holder, and a page other than the source declares B as
+/// an alias: refused, naming the page B opens." Neither the plain rename nor
+/// a merge into the declaring page is an answer, and nothing is written.
+/// (Before r6 this asked to merge into the alias owner.)
 #[test]
-fn renaming_onto_an_alias_needs_the_merge_confirmation() {
+fn renaming_onto_another_pages_alias_is_refused_naming_it() {
     let _integration_guard = crate::integration_lock();
     let (root, store) = fixture(
         "alias-target",
@@ -313,31 +311,25 @@ fn renaming_onto_an_alias_needs_the_merge_confirmation() {
             ("pages/Ref.md", "- [[Old]]\n"),
         ],
     );
-    let plain = hosted(&store, |host| {
-        pages::rename_page_expected(&store, host, "Old", "New", Some("pages/Old.md"))
-    });
-    assert_eq!(plain.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
-    assert_eq!(read(&root, "pages/Old.md"), "- old body\n");
-    assert!(!root.join("pages/New.md").exists());
-    let outcome = hosted(&store, |host| {
-        pages::rename_or_merge_page(
-            &store,
-            host,
-            "Old",
-            "New",
-            None,
-            Some("pages/Owner.md"),
-            &[],
-        )
-    })
-    .unwrap();
-    assert_eq!(outcome.outcome, pages::RenameOutcome::Merged);
-    assert_eq!(
-        read(&root, "pages/Owner.md"),
-        "alias:: New\n\n- owner body\n- old body\n"
-    );
-    assert_eq!(read(&root, "pages/Ref.md"), "- [[New]]\n");
-    assert!(!root.join("pages/Old.md").exists());
+    let held = pages::RenameBlocked::AliasHeld {
+        alias: "New".to_owned(),
+        page: "Owner".to_owned(),
+        path: "pages/Owner.md".to_owned(),
+    };
+    for into in [None, Some("pages/Owner.md")] {
+        let refusal = hosted(&store, |host| {
+            pages::rename_or_merge_page(&store, host, "Old", "New", None, into, &[])
+        })
+        .unwrap_err();
+        assert_eq!(pages::RenameBlocked::of(&refusal), Some(&held), "{into:?}");
+        assert_eq!(read(&root, "pages/Old.md"), "- old body\n");
+        assert_eq!(
+            read(&root, "pages/Owner.md"),
+            "alias:: New\n\n- owner body\n"
+        );
+        assert_eq!(read(&root, "pages/Ref.md"), "- [[Old]]\n");
+        assert!(!root.join("pages/New.md").exists());
+    }
     drop(store);
     fs::remove_dir_all(root).unwrap();
 }
@@ -443,10 +435,14 @@ fn org_merge_keeps_the_source_directives() {
     })
     .unwrap();
     let merged = read(&root, "pages/New.org");
+    // O6: the united `#+ALIAS:` leaves no remnant; the title and the clashing
+    // `#+CATEGORY: work` are leftover lines, which Tine still reads in the
+    // quote (references kept, so `leftoverReference` does not refuse). O1
+    // maps the title before O6 demotes it: it names the destination.
     assert_eq!(
         merged,
         "#+ALIAS: Kept, Former\n#+CATEGORY: home\n* survivor block\n\
-         * #+TITLE: Old\n#+CATEGORY: work\nfree text\n* source block\n"
+         *\n#+BEGIN_QUOTE\n#+TITLE: New\n#+CATEGORY: work\n#+END_QUOTE\n* free text\n* source block\n"
     );
     let graph = store.whole_graph().unwrap();
     for name in ["New", "Former", "Kept"] {
@@ -476,6 +472,7 @@ fn plain_merge_unites_aliases_like_the_rename_merge() {
     pages::merge_pages(&store, &host, "pages/src.md", "pages/dst.md").unwrap();
     assert_eq!(
         read(&root, "pages/dst.md"),
+        // O6: the blank source header line makes no leftover block.
         "alias:: Shared, Kept, Former\n\n- kept\n- moved\n"
     );
     drop(host);

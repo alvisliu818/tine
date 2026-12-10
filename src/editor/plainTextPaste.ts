@@ -10,9 +10,9 @@ interface PasteTarget {
   insert(text: string): void;
 }
 
-/** macOS has no guaranteed native paste for Cmd+Shift+V: read plain text
- * explicitly, as OG's editor-on-paste-raw! does. Other platforms retain their
- * synchronous native clipboard event. */
+/** Shared shortcut/menu policy. macOS has no guaranteed native paste for
+ * Cmd+Shift+V: read plain text explicitly, as OG's editor-on-paste-raw! does.
+ * Other platforms retain their synchronous native clipboard event. */
 export function plainTextPaste() {
   let raw = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -36,9 +36,12 @@ export function plainTextPaste() {
   };
   const keydown = (e: KeyboardEvent, capture: () => PasteTarget | null): boolean => {
     const mac = browserPlatform("", navigator.platform).macKeyboard;
-    const match = !e.isComposing && e.keyCode !== 229 && e.shiftKey && shortcutKey(e) === "v" && (e.ctrlKey || e.metaKey);
+    // Option can produce a Latin symbol rather than "v"; use the physical
+    // key only for this macOS alias, keeping ordinary layout-aware shortcuts.
+    const v = shortcutKey(e) === "v" || mac && e.altKey && e.code === "KeyV";
+    const match = !e.isComposing && e.keyCode !== 229 && e.shiftKey && v && (e.ctrlKey || e.metaKey);
     clearRaw();
-    if (!match || mac && e.altKey) return false;
+    if (!match) return false;
     if (mac && e.metaKey) {
       e.preventDefault();
       request(capture);
@@ -49,7 +52,7 @@ export function plainTextPaste() {
     return true;
   };
   return {
-    keydown, clearRaw,
+    keydown, request, clearRaw,
     consume: () => { const wasRaw = raw; clearRaw(); return wasRaw; },
     dispose: () => { clearRaw(); ++requestId; },
   };

@@ -44,6 +44,15 @@ pub(super) struct Deferred {
     published_early: HashSet<String>,
 }
 
+impl Deferred {
+    fn last_rev(&self, file: &FileId) -> Option<Option<FileRev>> {
+        (self.changes.iter().rev())
+            .flat_map(|change| change.files.iter().rev())
+            .find(|(id, _, _)| id == file)
+            .map(|(_, _, rev)| rev.clone())
+    }
+}
+
 impl Store {
     /// Whether a publication now waits for the first complete view: the
     /// initial load is still running and no view exists yet. A config
@@ -64,12 +73,26 @@ impl Store {
 
     /// Note that rows an ownership transition retired wait for the first
     /// view's capture, which takes them (`Graph::take_retired`).
-    pub(super) fn defer_retired(&self) {
+    pub(crate) fn defer_retired(&self) {
         self.changes.deferred.lock().unwrap().any = true;
     }
 
+    /// The revision the last deferred change names for `file` (`Some(None)`
+    /// for a removal); `None` when no deferred change names it.
+    pub(crate) fn deferred_rev(&self, file: &FileId) -> Option<Option<FileRev>> {
+        self.changes.deferred.lock().unwrap().last_rev(file)
+    }
+
+    /// A journal file appeared where no publication will name it.
+    pub(crate) fn refresh_journal_names(&self) {
+        self.changes.refresh_journal_names();
+    }
+
     pub(crate) fn refresh_journal_ids(&self) {
-        let found = journal_ids_from_entries(&self.graph, self.graph.list_pages_shared().as_ref());
+        let found = journal_ids_from_entries(
+            &self.graph.current_config().journals_dir,
+            self.graph.list_pages_shared().as_ref(),
+        );
         *self.journal_ids.lock().unwrap() = found;
     }
 }
@@ -82,6 +105,14 @@ impl ChangeFeed {
             && self.snapshot.read().unwrap().is_none()
     }
 
+    /// The day index from the journal directory's file names (no file opened).
+    fn refresh_journal_names(&self) {
+        *self.journal_ids.lock().unwrap() = journal_ids_from_entries(
+            &self.graph.current_config().journals_dir,
+            &self.graph.scan_journal_names(),
+        );
+    }
+
     /// Defer a publication (see the module doc): a transaction's, or a
     /// watcher observation's. A journal file created or removed updates the
     /// day index from the journal directory's file names (no file opened),
@@ -90,16 +121,31 @@ impl ChangeFeed {
     pub(crate) fn defer_publication(
         &self,
         origin: Origin,
-        files: Vec<(FileId, ChangeKind, Option<FileRev>)>,
-        pages: Vec<(FileId, PageKind, String)>,
+        mut files: Vec<(FileId, ChangeKind, Option<FileRev>)>,
+        mut pages: Vec<(FileId, PageKind, String)>,
         (raced, journal_set_changed): (HashSet<PathBuf>, bool),
     ) {
         if journal_set_changed {
-            *self.journal_ids.lock().unwrap() =
-                journal_ids_from_entries(&self.graph, &self.graph.scan_journal_names());
+            self.refresh_journal_names();
         }
         let mut deferred = self.deferred.lock().unwrap();
         deferred.any = true;
+        // An echo of the deferred change before it (a released hold rereads
+        // its file, the owner observes its own save) is no outside write.
+        if origin == Origin::External && !files.is_empty() {
+            files.retain(|(id, _, rev)| deferred.last_rev(id).as_ref() != Some(rev));
+            pages.retain(|(id, ..)| files.iter().any(|(file, ..)| file == id));
+            if files.is_empty() {
+                // The echoed change reconciles what raced the echo. A file
+                // filters out only by matching a deferred change, so one exists.
+                let echoed = deferred.changes.last_mut();
+                debug_assert!(echoed.is_some(), "an echo with no deferred change");
+                if let Some(echoed) = echoed {
+                    echoed.raced.extend(raced);
+                }
+                return;
+            }
+        }
         deferred.changes.push(DeferredChange {
             origin,
             files,
@@ -136,16 +182,20 @@ impl ChangeFeed {
         written
     }
 
-    /// End deferral. With `watch` (the first view was just published, and
-    /// the caller still holds the writer), publish each deferred change in
-    /// order; without (the load stopped), drop them: the recovery's first
-    /// view covers their writes, as for any publication after a failed load.
-    pub(super) fn end_deferral(&self, watch: Option<&crate::watch::Core>) {
+    /// End deferral; the caller still holds the writer. When the first view
+    /// was just published, publish each deferred change in order; when the
+    /// load stopped, drop them: the recovery's first view covers their writes,
+    /// as for any publication after a failed load, and what raced them stays
+    /// noted for its diff.
+    pub(super) fn end_deferral(&self, watch: &crate::watch::Core, published: bool) {
         let deferred = std::mem::take(&mut *self.deferred.lock().unwrap());
-        let Some(watch) = watch else {
-            return;
-        };
-        self.publish_deferred(deferred.changes, watch);
+        if published {
+            self.publish_deferred(deferred.changes, watch);
+        } else {
+            for change in deferred.changes {
+                watch.reconcile_raced(&change.raced);
+            }
+        }
     }
 
     /// Publish the waiting changes now, before Ready, because a view already
@@ -181,9 +231,12 @@ impl ChangeFeed {
     }
 }
 
-pub(crate) fn journal_ids_from_entries(
-    graph: &Graph,
-    entries: &[PageEntry],
+/// Each day's opening file among `entries` (a journal-kind entry with a
+/// day, in any directory, CM SPEC §2.1), by the claimant order with the
+/// configured `journals_dir` first.
+pub(crate) fn journal_ids_from_entries<'a>(
+    journals_dir: &str,
+    entries: impl IntoIterator<Item = &'a PageEntry>,
 ) -> HashMap<Day, PageId> {
     let mut claimants: HashMap<Day, Vec<PageEntry>> = HashMap::new();
     for entry in entries {
@@ -196,14 +249,7 @@ pub(crate) fn journal_ids_from_entries(
     claimants
         .into_iter()
         .filter_map(|(day, mut entries)| {
-            entries.sort_by(|a, b| {
-                crate::model::compare_page_claimants(
-                    a,
-                    b,
-                    &graph.current_journal_format(),
-                    graph.current_config().file_name_format,
-                )
-            });
+            entries.sort_by(|a, b| crate::model::compare_page_claimants(journals_dir, a, b));
             entries.into_iter().next()?.rel_path.map(|id| (day, id))
         })
         .collect()
@@ -212,28 +258,47 @@ pub(crate) fn journal_ids_from_entries(
 /// Run a publication that builds the graph-wide indexes from the whole page
 /// cache (`publish`: the initial load's first publication, which sets
 /// Ready; a failed load's recovery in `refresh()`; a Settings rescan) as a
-/// containment backstop. Page parses are isolated per file before it, so a
-/// panic here is a graph-wide index stage's, and deterministic for the same
-/// bytes: it ends the load `Failed`, which `whole_graph` reports and a later
+/// containment backstop. Page parses are isolated per file, and the feed's
+/// capture narrows an index stage's panic to its rows, before it (`publish_inner`),
+/// so one that reaches here is no row's: it ends the load `Failed`, which
+/// `whole_graph` reports and a later
 /// `refresh()` retries (through this same door), instead of killing the
 /// load thread with the store still Loading (every waiter hangs) or
 /// unwinding through the writer. The caller holds the writer guard, so
 /// catching here keeps the writer lock unpoisoned for later saves. A closed
-/// store stays closed. True when the publication completed.
+/// store stays closed. True unless the graph ended `Failed`. The feed contains
+/// its own captures (`publish_inner`), for every other publication too.
 pub(crate) fn contain_index_publication(
     graph: &Graph,
     load: &LoadState,
     publish: impl FnOnce(),
 ) -> bool {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(publish)).is_ok() {
-        return true;
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(publish)).is_err() {
+        load.fail_publication(graph);
+        return false;
     }
-    graph.diag.load_stopped();
-    let mut status = load.status.lock().unwrap();
-    if !matches!(*status, LoadStatus::Closed) {
-        *status = LoadStatus::Failed("graph publication stopped: an index build panicked".into());
+    !matches!(*load.status.lock().unwrap(), LoadStatus::Failed(_))
+}
+
+impl LoadStatus {
+    /// Complete the first ready snapshot under the caller's status lock.
+    /// O(1), memory only; timings precede visibility of Ready to readers.
+    pub(crate) fn record_ready(&mut self, graph: &Graph, publish_began: Instant) {
+        graph.diag.ready(publish_began);
+        *self = Self::Ready;
     }
-    drop(status);
-    load.ready.notify_all();
-    false
+}
+
+impl LoadState {
+    /// A publication could not capture: `Failed`, unless already closed.
+    pub(crate) fn fail_publication(&self, graph: &Graph) {
+        graph.diag.load_stopped();
+        let mut status = self.status.lock().unwrap();
+        if !matches!(*status, LoadStatus::Closed) {
+            *status =
+                LoadStatus::Failed("graph publication stopped: an index build panicked".into());
+        }
+        drop(status);
+        self.ready.notify_all();
+    }
 }

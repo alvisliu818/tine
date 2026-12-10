@@ -70,8 +70,6 @@ right-sidebar-close-others = 关闭其他
 
 right-sidebar-collapse = 折叠
 
-right-sidebar-expand = 展开
-
 right-sidebar-collapse-others = 折叠其他
 
 right-sidebar-expand-sidebar-item = 展开侧边栏条目
@@ -83,10 +81,13 @@ right-sidebar-on = 位于 { $page }
 right-sidebar-this-block-is-no-longer-available = 此块已不可用。
 
 search-result-row-block = 块
+search-result-row-comment = 批注
 
 sidebar-tine = Tine
 
 sidebar-journals = 日记
+
+sidebar-breadcrumb = 面包屑
 
 sidebar-favorites = 收藏
 
@@ -96,7 +97,6 @@ sidebar-namespaces = 命名空间
 
 sidebar-new-page = + 新页面
 
-sidebar-remove-from-this-list = 从此列表移除 { $name }
 
 sidebar-open-graph = 打开图谱…
 
@@ -107,6 +107,28 @@ sidebar-review-the-pages-that-need-a-decision = 检查需要你决定如何处�
 sidebar-favorites-expand = 展开
 
 sidebar-favorites-collapse = 折叠
+
+sidebar-favorites-collapse-tagged-pages = 折叠标签子页面
+
+sidebar-favorites-expand-tagged-pages = 展开标签子页面
+
+sidebar-favorites-tagged-pages = 标签子页面
+
+sidebar-favorites-child-pages = 子页面
+
+sidebar-favorites-collapse-child-pages = 折叠子页面
+
+sidebar-favorites-expand-child-pages = 展开子页面
+
+page-breadcrumb-block-path = 块路径
+
+page-breadcrumb-siblings = 同级块
+
+page-breadcrumb-next-level = 下一级
+
+page-breadcrumb-no-siblings = 没有同级块
+
+page-breadcrumb-no-children = 没有子块
 
 sidebar-favorites-rename-group = 重命名分组 { $groupName }
 

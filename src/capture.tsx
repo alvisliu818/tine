@@ -1,6 +1,8 @@
 import { t } from "./i18n";
-import { initDebug } from "./debug";
+import { dbg, initDebug } from "./debug";
 import { Toasts } from "./components/Toasts";
+import { LinkSchemePrompt } from "./components/LinkSchemePrompt";
+import { captureContentHeight } from "./captureFit";
 // Quick-capture mini window. A separate Tauri webview (capture.html) that the
 // running app pops on a `tine --capture` signal. It renders the SAME block tree
 // the main app uses (Block + Editor) over an isolated scratch store — so all
@@ -15,11 +17,15 @@ import { For, Show, createSignal, createEffect, onCleanup, onMount } from "solid
 import { initParser } from "./render/parse";
 import { initLinkDefault } from "./editor/linkDefault";
 import { Block, CaptureCtx, type CaptureApi } from "./components/Block";
+import { cm6EditorEnabled, cm6EditorLoading, initCm6EditorSetting } from "./editor/cm6Setting";
+import { preloadCm6Editor } from "./components/EditorGate";
 import { DatePicker } from "./components/DatePicker";
 import { applyTaskWorkflow, datePicker } from "./ui";
 import { ensurePageLoaded, pageByName, blockSubtreeMarkdown, deleteBlock, setRaw, node as docNode } from "./document";
-import { startEditing } from "./editorController";
-import { installKeybindings, eventToBindingString } from "./keybindings";
+import { endEdit, startEditing } from "./editorController";
+import { installKeybindings, matchesCommand } from "./keybindings";
+import { bindOutlineSelection, createOutlineOwner, OutlineBlankOwner } from "./outlineSelectionTarget";
+import { bindingAlternatives, type ShortcutBinding } from "./shortcutBindings";
 import { backend } from "./backend";
 import { initPinyinMatchingSetting, pinyinMatchingEnabled } from "./launcherRanking";
 import { startUiLanguage } from "./i18n/preference";
@@ -28,12 +34,14 @@ import { latestOwner, ownedWhen, readOwned, readOwnedResource, type Owner } from
 import { installBackendClock } from "./journal";
 import { initSpellcheckSettings } from "./spellcheckSettings";
 import { initRefCompletionSettings } from "./refCompletionSettings";
+import { initPasteSettings } from "./pasteSettings";
 import { createCaptureBlurGate, resettleIfVisible } from "./captureVisibility";
 import {
   QUICK_CAPTURE_ACK_TIMEOUT_MS,
   createQuickCaptureRequestId,
   quickCaptureAckMatches,
   shouldRetryQuickCapture,
+  type QuickCaptureAbandon,
   type QuickCaptureAck,
   type QuickCaptureRequest,
 } from "./quickCaptureAck";
@@ -50,31 +58,36 @@ import "@fontsource-variable/noto-emoji/wght.css";
 import { installEditableEmojiPlatform } from "./editableEmoji";
 import { installTextareaPrimarySelectionGuard } from "./textareaPrimarySelection";
 import { installMiddleClickPasteGuard } from "./middleClickPaste";
-import { withoutPageInventory } from "./pageIndex";
 import "./styles/editableEmoji.css";
 import "./styles/app.css";
 import "./styles/capture.css";
+import { endCaptureShow } from "./captureShow";
 
-// The capture WebView is granted no graph-wide read (no graph slot).
-withoutPageInventory();
 installEditableEmojiPlatform();
 installTextareaPrimarySelectionGuard();
 installMiddleClickPasteGuard();
 
 const SCRATCH = CAPTURE_SCRATCH_NAME;
 
+/** The live scratch-block editor, whichever engine mounted it: the textarea, or
+ * the CodeMirror content element when the experimental editor is on. O(1). */
+function captureEditor(within = ""): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`.capture-shell ${within} textarea, .capture-shell ${within} [data-cm6-editor]`);
+}
+const captureEditorIsCm6 = () => !!document.querySelector(".capture-shell [data-cm6-editor]");
+
 // Pretty-print a binding string ("mod+shift+enter") for a hint ("Ctrl-Shift-Enter").
 // "mod" is Ctrl on Linux/Windows (Cmd on macOS — but this app targets Linux).
-function formatBinding(binding: string): string {
+function formatBinding(binding: ShortcutBinding): string {
   const label: Record<string, string> = {
     mod: "Ctrl", ctrl: "Ctrl", control: "Ctrl", cmd: "Cmd", meta: "Cmd",
     super: "Super", shift: "Shift", alt: "Alt", enter: "Enter", esc: "Esc",
     space: "Space", tab: "Tab", up: "↑", down: "↓", left: "←", right: "→",
   };
-  return binding
+  return bindingAlternatives(binding).map((alternative) => alternative
     .split("+")
     .map((k) => label[k.toLowerCase()] ?? (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1)))
-    .join("-");
+    .join("-")).join(", ");
 }
 
 function Capture() {
@@ -84,17 +97,21 @@ function Capture() {
   // appended to today's journal. Plus the live merged shortcut map (from the main
   // window) so the hint text shows the user's ACTUAL submit shortcut.
   const [title, setTitle] = createSignal("");
-  const [shortcuts, setShortcuts] = createSignal<Record<string, string>>({});
+  const [shortcuts, setShortcuts] = createSignal<Record<string, ShortcutBinding>>({});
   const [captureStatus, setCaptureStatus] = createSignal<"idle" | "saving" | "error">("idle");
   const [captureMessage, setCaptureMessage] = createSignal("");
   const [previousGraph, setPreviousGraph] = createSignal(false);
+  // The graph window could not confirm a retried capture was ever saved.
+  const [unproved, setUnproved] = createSignal(false);
   const submitBinding = () => shortcuts()["editor/quick-capture-file"] ?? "mod+shift+enter";
-  const bulletHint = () => submitBinding() === "false"
+  const bulletHint = () => !bindingAlternatives(submitBinding()).length
     ? "Edit as usual; use File capture to submit"
     : `Edit as usual, ${formatBinding(submitBinding())} to submit`;
   let titleRef: HTMLInputElement | undefined;
 
   const roots = () => pageByName(SCRATCH)?.roots ?? [];
+  const selectionScope = { get roots() { return roots(); } };
+  const outlineOwner = createOutlineOwner({ surface: "main", scope: selectionScope });
 
   const seed = () => {
     // The scratch page has no file, so a re-seed matches the incumbent and is
@@ -122,9 +139,10 @@ function Capture() {
   // the window is actually shown (the *first editing* textarea — capture starts
   // with the caret in the first/only block).
   const refit = () => {
-    const ta = document.querySelector<HTMLTextAreaElement>(".capture-shell textarea");
+    const ta = captureEditor();
     if (!ta) return;
     ta.focus();
+    if (!(ta instanceof HTMLTextAreaElement)) return; // CodeMirror sizes itself
     ta.style.height = "auto";
     ta.style.height = `${ta.scrollHeight}px`;
   };
@@ -136,7 +154,7 @@ function Capture() {
   const resumeScratchEditor = () => {
     const root = roots()[0];
     if (!root) return;
-    if (!document.querySelector(".capture-shell .page-blocks textarea")) {
+    if (!captureEditor(".page-blocks")) {
       startEditing(root, docNode(root)?.raw.length ?? 0, null);
     }
     // Solid mounts the real Editor synchronously from startEditing; defer the
@@ -151,22 +169,7 @@ function Capture() {
   // window to fit (capped at HALF the screen). Rust resets it to the base size
   // on each show, so this only ever grows from the small base.
   let lastH = 0;
-  const measureHeight = (): number => {
-    const PAD = 18; // breathing room below the content
-    const shell = document.querySelector<HTMLElement>(".capture-shell");
-    let h = shell ? shell.getBoundingClientRect().bottom : 72;
-    const popup = document.querySelector<HTMLElement>(".autocomplete");
-    if (popup) h = Math.max(h, popup.getBoundingClientRect().bottom);
-    // The format toolbar floats just below the editing line (see capture.css) —
-    // grow the window so it isn't clipped at the bottom edge.
-    const toolbar = document.querySelector<HTMLElement>(".sel-toolbar");
-    if (toolbar) h = Math.max(h, toolbar.getBoundingClientRect().bottom);
-    // The date picker is fixed-positioned and clamps to the *current* window
-    // height, so reserve a fixed slab tall enough to show it (it then positions
-    // itself once the resize takes effect — its placement is window-size-aware).
-    if (datePicker()) h = Math.max(h, 392);
-    return Math.ceil(h + PAD);
-  };
+  const measureHeight = (): number => captureContentHeight(document, !!datePicker());
 
   const fitWindow = async () => {
     try {
@@ -222,7 +225,7 @@ function Capture() {
     const owner = latestOwner(captureScope, "activation", () => captureAlive);
     const tryActivate = (attempt: number) => {
       if (!owner()) return;
-      const editor = document.querySelector<HTMLTextAreaElement>(".capture-shell textarea");
+      const editor = captureEditor();
       if (editor) {
         refit();
         void activateNativeWindow();
@@ -268,8 +271,12 @@ function Capture() {
   };
   const refreshPolicyThenResettleAndActivate = async () => {
     const owner = latestOwner(captureScope, "policy", () => captureAlive);
-    const result = await readOwned(owner, Promise.all([initLinkDefault(), refreshCaptureConfig(owner)]));
+    const result = await readOwned(owner, Promise.all([initCm6EditorSetting(), initLinkDefault(), refreshCaptureConfig(owner)]));
     if (result.kind === "stale") return;
+    // The editor opened at startup (before the stored CodeMirror choice was
+    // read) or before a Settings change: end that session so the activation
+    // below opens the editor kind the setting names.
+    if (captureEditorIsCm6() !== cm6EditorEnabled()) endEdit("blur");
     resettleAndActivate();
   };
   const blurGate = createCaptureBlurGate();
@@ -282,7 +289,11 @@ function Capture() {
     });
   };
 
+  // tine#985: each show owns its outside-file prompts; hiding or a new show
+  // ends them (a native close request hides too: native refuses that show).
+  endCaptureShow();
   const hideWindow = async () => {
+    endCaptureShow();
     blurGate.disarm();
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -356,6 +367,18 @@ function Capture() {
   let scratchRevision = 0;
   let composing = false;
   let afterComposition: (() => void) | undefined;
+  const endComposition = () => {
+    composing = false;
+    queueMicrotask(() => { const consume = afterComposition; afterComposition = undefined; consume?.(); });
+  };
+  // An IME cancelled by focus loss may send no compositionend (L9-18). Focus
+  // moving between fields in the window shows as `focusout`; another window
+  // taking native focus does not: WebKitGTK sends `blur` to the field and the
+  // window and no `focusout` (seen in scripts/e2e-capture.mjs), so the window
+  // blur ends it too.
+  const endCompositionOnFocusLoss = () => { if (composing) endComposition(); };
+  window.addEventListener("blur", endCompositionOnFocusLoss);
+  onCleanup(() => window.removeEventListener("blur", endCompositionOnFocusLoss));
   const scratchNodes = (): Array<{ id: string; raw: string }> => {
     const nodes: Array<{ id: string; raw: string }> = [];
     const visit = (id: string) => {
@@ -478,6 +501,7 @@ function Capture() {
         disposePendingCapture();
         setCaptureStatus("error");
         setPreviousGraph(false);
+        setUnproved(false);
         setCaptureMessage(t("capture-retry-unconfirmed"));
         scheduleFit();
       };
@@ -528,7 +552,9 @@ function Capture() {
           void finish(e.payload.ok).then(() => {
             if (!submitOwner()) return;
             setPreviousGraph(!!e.payload.closedGraph);
+            setUnproved(!!e.payload.unproved);
             if (e.payload.closedGraph) setCaptureMessage(t("capture-previous-graph"));
+            else if (e.payload.unproved) setCaptureMessage(t("capture-unproved"));
           });
         });
         if (pendingCapture !== pending) {
@@ -552,7 +578,7 @@ function Capture() {
     // or an uncertain retry identity.
     if (retry || unconfirmedText) {
       setCaptureStatus("error");
-      if (retry && !previousGraph()) setCaptureMessage(t("capture-retry-unconfirmed"));
+      if (retry && !previousGraph() && !unproved()) setCaptureMessage(t("capture-retry-unconfirmed"));
       void hideWindow();
       return;
     }
@@ -567,10 +593,17 @@ function Capture() {
     if (pendingCapture) return;
     // Explicitly retire the uncertain attempt, keeping every character for the
     // user to reconcile against the previous graph before filing a new request.
+    // The window that took it is told, so it keeps no proof nobody will ask for.
+    if (retry?.target) {
+      const abandoned: QuickCaptureAbandon = { id: retry.id, target: retry.target };
+      void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo(abandoned.target, "quick-capture-abandon", abandoned))
+        .catch((error) => dbg(`quick-capture-abandon not delivered to ${abandoned.target}: ${String(error)}`));
+    }
     retry = undefined;
+    setCaptureMessage(t(unproved() ? "capture-new-request-unproved" : "capture-new-request"));
     setPreviousGraph(false);
+    setUnproved(false);
     setCaptureStatus("idle");
-    setCaptureMessage(t("capture-new-request"));
   };
 
   const captureApi: CaptureApi = {
@@ -600,6 +633,12 @@ function Capture() {
     // Mirror the main window's spellcheck pref in this separate webview context.
     void initSpellcheckSettings();
     void initRefCompletionSettings();
+    void initPasteSettings();
+    // Resolve and preload the stored editor choice while the window is hidden.
+    void initCm6EditorSetting();
+    createEffect(() => {
+      if (!cm6EditorLoading() && cm6EditorEnabled()) void preloadCm6Editor();
+    });
     seed();
     let stopConfig = () => {};
     onCleanup(() => stopConfig());
@@ -634,7 +673,7 @@ function Capture() {
         const unTheme = await listen<{ theme: string }>("capture-apply-theme", (e) =>
           applyThemeAttr(e.payload.theme)
         );
-        const unKeys = await listen<Record<string, string>>("capture-apply-shortcuts", (e) => {
+        const unKeys = await listen<Record<string, ShortcutBinding>>("capture-apply-shortcuts", (e) => {
           disposeKeys();
           disposeKeys = installKeybindings(e.payload ?? {});
           setShortcuts(e.payload ?? {}); // keep the hint's submit shortcut current
@@ -642,6 +681,7 @@ function Capture() {
         // Rust's show event refits even without a focus event and refreshes
         // preferences, theme and shortcuts changed while hidden.
         const unShown = await listen("capture-shown", () => {
+          endCaptureShow();
           void initPinyinMatchingSetting();
           loadPref();
           void refreshPolicyThenResettleAndActivate();
@@ -696,10 +736,8 @@ function Capture() {
   return (
     <CaptureCtx.Provider value={captureApi}>
       <div class="capture-shell" onInput={() => { scratchRevision++; }} onCompositionStart={() => { composing = true; scratchRevision++; }}
-        onCompositionEnd={() => {
-          composing = false;
-          queueMicrotask(() => { const consume = afterComposition; afterComposition = undefined; consume?.(); });
-        }}>
+        onCompositionEnd={endComposition}
+        onFocusOut={endCompositionOnFocusLoss}>
         <Show when={ready()}>
           {/* Optional page title. Filled → the capture becomes a NEW page; empty →
               appended to today. Plain Enter drops into the bullet; the submit
@@ -716,8 +754,7 @@ function Capture() {
               // target must do the same rather than falling through to submit,
               // cancellation, or title-to-editor focus movement.
               if (e.isComposing || e.keyCode === 229) return;
-              const want = shortcuts()["editor/quick-capture-file"] || "mod+shift+enter";
-              if (eventToBindingString(e) === want) {
+              if (matchesCommand(e, "editor/quick-capture-file")) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape") {
@@ -729,10 +766,12 @@ function Capture() {
               }
             }}
           />
-          <div class="page-blocks">
-            <For each={roots()}>{(rid) => <Block id={rid} />}</For>
-          </div>
-          <Show when={submitBinding() === "false"}>
+          <OutlineBlankOwner.Provider value={outlineOwner}>
+            <div class="page-blocks" ref={el => bindOutlineSelection(el, outlineOwner)}>
+              <For each={roots()}>{(rid) => <Block id={rid} />}</For>
+            </div>
+          </OutlineBlankOwner.Provider>
+          <Show when={!bindingAlternatives(submitBinding()).length}>
             <div class="capture-actions">
               <button type="button" onClick={submit} disabled={captureStatus() === "saving"}>{t("capture-file-capture")}</button>
             </div>
@@ -743,7 +782,7 @@ function Capture() {
               classList={{ "capture-status-error": captureStatus() === "error" }}
             >
               {captureMessage()}
-              <Show when={previousGraph()}>
+              <Show when={previousGraph() || unproved()}>
                 <button type="button" data-testid="capture-start-new" disabled={captureStatus() === "saving"} onClick={startNewCapture}>{t("capture-start-new")}</button>
               </Show>
             </div>
@@ -751,6 +790,7 @@ function Capture() {
         </Show>
       </div>
       <DatePicker />
+      <LinkSchemePrompt />
       <Toasts />
     </CaptureCtx.Provider>
   );

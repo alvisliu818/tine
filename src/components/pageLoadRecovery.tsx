@@ -8,12 +8,21 @@ import type { Route } from "../router";
 import type { PageRead, PageReadSource } from "../types";
 import { recordDiagnostic } from "../debug";
 
-/** Compare the exact selection once; successful answers allocate no mismatch record. */
-export function pageOpenMismatch(r: Extract<Route, { kind: "page" }>, dto: PageRead | null) {
+/** Compare the exact selection once. A refusal records which comparisons failed and
+ *  the read's source, never its identity operands; a matching answer records nothing.
+ *  With `seen`, a refusal whose facts equal the last recorded ones records nothing. */
+export function refusedPageOpen(stage: "route" | "probe", r: Extract<Route, { kind: "page" }>, dto: PageRead | null, readSource: PageReadSource | null, seen?: { facts: string }): boolean {
   const pathMismatch = dto?.id !== r.path;
   const nameMismatch = dto?.name !== r.name;
   const kindMismatch = dto?.kind !== r.pageKind;
-  return pathMismatch || nameMismatch || kindMismatch ? { pathMismatch, nameMismatch, kindMismatch } : null;
+  if (!pathMismatch && !nameMismatch && !kindMismatch) return false;
+  if (seen) {
+    const facts = JSON.stringify([readSource, pathMismatch, nameMismatch, kindMismatch]);
+    if (facts === seen.facts) return true;
+    seen.facts = facts;
+  }
+  void recordDiagnostic("page_open_refused", { pageOpen: { stage, readSource, pathMismatch, nameMismatch, kindMismatch } });
+  return true;
 }
 
 /** Whether a route opens a read under the read's identity instead of refusing it:
@@ -24,11 +33,6 @@ export function pageOpenMismatch(r: Extract<Route, { kind: "page" }>, dto: PageR
 export function routeAdoptsRead(r: Extract<Route, { kind: "page" }>, dto: PageRead | null, path = r.path): boolean {
   return !!(path && dto?.id && dto.id.toLowerCase() === path.toLowerCase()
     && (dto.id !== path || (dto.name === r.name && dto.kind !== r.pageKind)));
-}
-
-/** Record the comparisons that refused this read, without its identity operands. */
-export function recordPageOpenRefusal(stage: "route" | "probe", mismatch: NonNullable<ReturnType<typeof pageOpenMismatch>>, source: PageReadSource | null): void {
-  void recordDiagnostic("page_open_refused", { pageOpen: { stage, readSource: source, ...mismatch } });
 }
 
 /** The refusal a routed page shows in place of its content when it could not be opened. */
@@ -84,9 +88,8 @@ export function createPinnedPathRecovery(route: Accessor<Route>, retry: () => vo
       const owner = graphOwner(live);
       const path = r.path;
       let delay = 3000;
-      // A probe records a flight event only when its facts change: the probe
-      // repeats for as long as the route stays refused.
-      let recorded = "";
+      // The probe repeats while the route stays refused; it records only changed facts.
+      const seen = { facts: "" };
       let cancel = () => {};
       const arm = () => {
         const timer = setTimeout(() => { void probe(); }, delay);
@@ -99,15 +102,9 @@ export function createPinnedPathRecovery(route: Accessor<Route>, retry: () => vo
           const result = await readOwned(owner, backend().getPageByPath(path, value => { source = value; }));
           if (result.kind === "stale") return;
           const dto = result.value;
-          const mismatch = pageOpenMismatch(r, dto);
-          if (refusal === "unreadable" || !mismatch || routeAdoptsRead(r, dto)) {
+          if (refusal === "unreadable" || routeAdoptsRead(r, dto) || !refusedPageOpen("probe", r, dto, source, seen)) {
             retry();
             return;
-          }
-          const facts = JSON.stringify([source, mismatch.pathMismatch, mismatch.nameMismatch, mismatch.kindMismatch]);
-          if (facts !== recorded) {
-            recorded = facts;
-            recordPageOpenRefusal("probe", mismatch, source);
           }
         } catch {
           // Keep the original refusal on a probe failure, with no toast or

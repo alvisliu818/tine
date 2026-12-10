@@ -84,7 +84,7 @@ fn rename_timed(pages_count: usize, referrers: usize) -> (Counts, Duration) {
 
 #[test]
 fn rename_cost_is_linear_in_referrers_and_flat_in_graph_size() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let few = rename(60, 2);
     let many = rename(60, 30);
@@ -121,15 +121,12 @@ fn rename_cost_is_linear_in_referrers_and_flat_in_graph_size() {
          and the graph directory; no per-page draft copy or draft removal is synced \
          (exemplar page_host/draft_worker.rs retire_whole): {few:?} vs {many:?}"
     );
-    // Three guarded reads per rewritten referrer, each a base-revision or
-    // publication check on the audited save path: preflight stage, the check
-    // just before the rename, and the post-commit publication read that tells
-    // own bytes from an external editor's (GH #623 QF3b removed a stage-2
-    // verify that repeated the pre-rename check). None scales with the graph.
+    // R5/D4R: PagePlan staging plus host load, final guard and publication.
+    // Staged-byte preflight is deferred; none scales with the graph.
     assert!(
-        many.full_reads - few.full_reads <= 3 * 28,
-        "I-25: each extra referrer costs at most three whole-file reads (stage, \
-         pre-rename check, publication)"
+        many.full_reads - few.full_reads <= 4 * 28,
+        "I-25/R5: each extra referrer costs at most four whole-file reads (stage, \
+         host load, pre-rename check, publication)"
     );
     for counts in [few, many, large] {
         assert!(
@@ -150,7 +147,7 @@ fn rename_cost_is_linear_in_referrers_and_flat_in_graph_size() {
 /// before (GH #623) are no longer on a rename's path.
 #[test]
 fn rename_publication_work_is_linear() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     for referrers in [8, 64] {
         let counts = rename(80, referrers);
@@ -166,23 +163,37 @@ fn rename_publication_work_is_linear() {
 
 #[test]
 fn rename_publication_parses_only_changed_documents() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     for referrers in [8, 64] {
         let counts = rename(80, referrers);
-        assert!(counts.parses <= referrers as u64 + 2,
+        assert!(counts.parses - counts.model_check_parses <= referrers as u64 + 2,
             "GH #623/I-25: own reference rewrites must parse the new document once, without serializing/parsing the old one; exemplar model/transaction_publish.rs: {counts:?}");
+        // CM step 2 P2/P3 (design "Cost"), billed apart: the model check
+        // parses each changed file's new text once (every referrer and the
+        // move), and P3's unchanged save re-parses its render once.
+        assert!(
+            counts.model_check_parses <= 2 * (referrers as u64 + 1),
+            "the model check parses each changed file at most twice: {counts:?}"
+        );
     }
 }
 
 #[test]
 fn rename_unit_cost_is_the_same_full_payload_on_one_and_sixty_blocks() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    for (blocks, bytes) in [(1, 300), (60, 4137)] {
+    // The paired operation draft adds 5 bytes to each (escape, tag, pair
+    // count, two indexes): 300/4,137 before. The 60-block source case grows
+    // with its payload in the source base, the receiver draft and the page.
+    for (source_blocks, blocks, bytes) in [(1, 1, 305), (1, 60, 4142), (60, 1, 1900)] {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("pages")).unwrap();
-        fs::write(root.path().join("pages/Target.md"), "- target\n").unwrap();
+        fs::write(
+            root.path().join("pages/Target.md"),
+            "- target\n".repeat(source_blocks),
+        )
+        .unwrap();
         fs::write(
             root.path().join("pages/Ref.md"),
             "- links [[Target]] 0\n".repeat(blocks),
@@ -226,7 +237,7 @@ fn rename_unit_cost_is_the_same_full_payload_on_one_and_sixty_blocks() {
         );
         // The documented unit-cost values are pinned to this actual write path.
         let contract = include_str!("../../../docs/storage-contract.md");
-        assert!(contract.contains("300/4,137 bytes"));
+        assert!(contract.contains("305/4,142 bytes"));
         store.close();
     }
 }
@@ -330,7 +341,7 @@ fn rename_through_cleanup(
 /// vehicle per page: O(referrers²).
 #[test]
 fn rename_host_work_is_linear() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     // Every size is measured before any is judged, so a failure shows the growth.
     let measured = [100u64, 200, 400].map(|referrers| {
@@ -418,37 +429,36 @@ fn release_rename_gate(referrers: usize) {
 #[test]
 #[ignore = "release availability gate: scripts/rename-thousand-referrers.sh"]
 fn a_thousand_referrer_rename_completes_inside_the_caller_bound() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     release_rename_gate(1000);
 }
 
 #[test]
 #[ignore = "release availability gate: scripts/rename-thousand-referrers.sh"]
 fn a_250_referrer_rename_completes_inside_the_caller_bound() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     release_rename_gate(250);
 }
 
-/// Caller urgency: an operation's pages save without the 400 ms edit
-/// debounce, so a small rename returns well inside it. Before, the debounce
-/// floored every run at 400 ms; load only adds time, so the fastest of three
-/// runs decides.
+/// Caller urgency: an operation's pages save at once, without the 400 ms
+/// edit debounce (`Timing::deadline`), so a small rename returns well inside
+/// it. The host counts each save it starts at the debounce's deadline. A
+/// count, not the call's wall time: the floored call took 400 ms, and so may
+/// an unfloored one on a loaded runner (flakes-1110: 430 ms on hosted
+/// Windows).
 #[test]
 fn a_small_rename_is_not_floored_by_the_edit_debounce() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let runs = [0; 3].map(|_| {
-        let (_, call, heard) = rename_through_cleanup(20, 2);
+    for _ in 0..3 {
+        let (counts, call, heard) = rename_through_cleanup(20, 2);
         heard.unwrap();
-        call
-    });
-    eprintln!("2-referrer rename calls: {runs:?}");
-    let fastest = runs.into_iter().min().unwrap();
-    assert!(
-        fastest < std::time::Duration::from_millis(400),
-        "an operation's caller waits for its pages' saves, which skip the edit \
-         debounce (exemplar page_host/progress.rs reconcile): fastest {fastest:?}"
-    );
+        assert_eq!(
+            counts.host_debounced_saves, 0,
+            "an operation's caller waits for its pages' saves, which skip the edit \
+             debounce (exemplar page_host/progress.rs reconcile): call {call:?}, {counts:?}"
+        );
+    }
 }
 
 // Fixed from the reviewed measurement (RECEIPT "M4": 27, 7, 8, 106 and 24
@@ -481,7 +491,7 @@ fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 #[ignore = "timing probe: cargo test -p tine-graph-features --test integration rename_cost::probe_rename_wall_time -- --ignored --nocapture"]
 fn probe_rename_wall_time() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     for (pages_count, referrers) in [(60, 2), (60, 30), (600, 30)] {
         let mut times: Vec<_> = (0..5)
@@ -501,7 +511,7 @@ fn probe_rename_wall_time() {
 /// the call through the host's cleanup.
 #[test]
 fn namespace_rename_unit_cost_on_one_and_sixty_blocks() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     for blocks in [1, 60] {
         let temp = tempfile::tempdir().unwrap();
@@ -549,7 +559,7 @@ fn namespace_rename_unit_cost_on_one_and_sixty_blocks() {
 #[test]
 #[ignore]
 fn namespace_rename_cost_scale_probe() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     for children in [2usize, 22] {
         let temp = tempfile::tempdir().unwrap();

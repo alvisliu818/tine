@@ -11,6 +11,69 @@ impl crate::WholeGraph {
         observe(index.len());
         std::hint::black_box(index);
     }
+
+    /// Isolated requested-heap charges for freshly rebuilt eager indexes.
+    /// `live` reads the probe executable's counting allocator. Documents and
+    /// shared page positions remain borrowed; each temporary index is dropped.
+    pub fn rebuilt_index_heap_for_tests(
+        &self,
+        live: impl Fn() -> usize,
+    ) -> Vec<(&'static str, usize)> {
+        let graph = &self.graph;
+        let mut sizes = Vec::with_capacity(5);
+        macro_rules! measure {
+            ($name:literal, $build:expr) => {{
+                let before = live();
+                let index = $build;
+                let bytes = live() - before;
+                drop(index);
+                sizes.push(($name, bytes));
+            }};
+        }
+        measure!("block_owners", SnapshotBlockIndex::build(&graph.pages));
+        measure!(
+            "path_membership",
+            path_membership::PathMembership::capture(None, graph, &[])
+        );
+        measure!("reference_spelling_support", {
+            referenced_names::ReferencedNameTable::from_rows(graph.pages.slots().map(
+                |(slot, (_, doc))| (slot, collect_document_referenced_names(doc, &graph.config)),
+            ))
+        });
+        measure!(
+            "reference_signatures",
+            SnapshotReferenceCandidateIndex::capture(
+                None,
+                &graph.pages,
+                &[],
+                graph.cache_generation
+            )
+        );
+        measure!(
+            "explicit_references",
+            SnapshotExplicitIndex::capture(None, &graph.pages, &[], None, &graph.config)
+        );
+        measure!(
+            "aliases",
+            SnapshotPageDerivedIndex::capture(
+                None,
+                &graph.pages,
+                &[],
+                &crate::query::document_alias_spellings,
+                None
+            )
+        );
+        measure!(
+            "query_facts",
+            crate::query::index::QueryIndex::build(
+                &graph.pages,
+                &graph.config,
+                graph.cache_generation,
+                Arc::clone(&graph.reference_candidate_index.read().unwrap().positions)
+            )
+        );
+        sizes
+    }
 }
 
 fn block_lines(out: &mut String, block: &DocBlock, depth: usize) {
@@ -59,7 +122,7 @@ fn image(snapshot: &ReadSnapshot, probes: &[&str], include_layout: bool) -> Stri
         for block in &doc.roots {
             block_lines(&mut out, block, 0);
         }
-        let mut referenced = collect_document_referenced_names(doc);
+        let mut referenced = collect_document_referenced_names(doc, &snapshot.config);
         referenced.sort();
         out.push_str(&format!("  referenced {referenced:?}\n"));
         out.push_str(&format!(
@@ -144,10 +207,7 @@ fn lazy_lines(
     let mut referenced = snapshot.referenced_page_names();
     referenced.sort();
     out.push_str(&format!("lazy referenced_page_names {referenced:?}\n"));
-    let index = snapshot
-        .referenced_name_index
-        .get()
-        .expect("referenced_page_names builds the index");
+    let index = snapshot.referenced_name_index();
     for (rel, entry, _) in pages {
         let mut names = index.get(&entry.path).cloned();
         if let Some(names) = names.as_mut() {
@@ -159,8 +219,11 @@ fn lazy_lines(
     for (rel, entry, doc) in pages.iter().step_by(stride) {
         if let Some(block) = doc.roots.first() {
             let original = format!("[[GJ5 Baseline]] [[孤独基线]] {}", block.raw());
-            let mut names =
-                snapshot.referenced_page_names_for_editor(&entry.name, &block.uuid, &original);
+            let mut names: Vec<String> = snapshot
+                .referenced_names_for_completion(Some((&entry.name, &block.uuid.text(), &original)))
+                .into_iter()
+                .map(|name| name.into_owned())
+                .collect();
             names.sort();
             out.push_str(&format!("lazy editor {rel:?} {names:?}\n"));
         }
@@ -315,7 +378,7 @@ impl crate::Store {
                 out.push_str(&format!(
                     "preview {:?} {}\n",
                     block.uuid,
-                    serde_json::to_string(&view.preview_block(&block.uuid, 10000).unwrap())
+                    serde_json::to_string(&view.preview_block(&block.uuid.text(), 10000).unwrap())
                         .unwrap()
                 ));
                 previews(view, out, &block.children);
@@ -332,7 +395,7 @@ impl crate::Store {
         fn ids(image: &mut String, blocks: &[DocBlock], prefix: &str) {
             for (i, block) in blocks.iter().enumerate() {
                 let path = format!("{prefix}/{i}");
-                *image = image.replace(&block.uuid, &format!("<runtime {path}>"));
+                *image = image.replace(&*block.uuid.text(), &format!("<runtime {path}>"));
                 ids(image, &block.children, &path);
             }
         }

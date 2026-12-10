@@ -3,6 +3,65 @@
 use super::super::apply::{ApplyRefusal, Effect, Expected, HostOp};
 use super::*;
 
+#[test]
+fn gh964_owner_write_then_typing_on_the_previous_version_preserves_both_sides() {
+    let before = "- user\n- agent\n";
+    let cli = "- user\n- agent changed\n";
+    let typed = "- user typed\n- agent\n";
+    let live = Live::new(&[("pages/a.md", before)]);
+    let (key, opened) = live.open("pages/a.md");
+    let page = PageId::from(key.clone());
+    live.host.flush_input(&[page.clone()]).unwrap();
+    live.host
+        .apply(op(
+            vec![(
+                &key,
+                Effect::Write(bytes(cli)),
+                Expected::Bytes(bytes(before)),
+            )],
+            Input::Flush,
+        ))
+        .unwrap();
+    assert_eq!(live.disk(&key), cli);
+    // The window has not consumed the owner's push. Its next input still
+    // belongs to the version the successful flush left in that window.
+    let id = live.submit(&key, typed, opened.version, None).unwrap();
+    let mail = live.answer(&key, id);
+    assert!(mail.answer.as_ref().unwrap().took);
+    let state = mail.page.unwrap();
+    assert!(state.conflict);
+    let MailText::Unchanged { rev } = state.text else {
+        panic!("the taken input must remain the window's text");
+    };
+    assert_eq!(rev, Some(crate::FileRev::from_bytes(typed.as_bytes())));
+    assert_eq!(
+        live.host.flush_input(&[page.clone()]),
+        Err(ApplyRefusal::Unsaved(page))
+    );
+    assert_eq!(live.disk(&key), cli);
+    live.host.driver.shared.with_state_for_tests(|state| {
+        assert_eq!(state.progress.host.pages[&key].buf, text(typed));
+    });
+    live.host.stop();
+}
+
+#[test]
+fn gh964_large_page_typing_without_cli_publishes() {
+    let before: String = (0..10_900)
+        .map(|i| format!("- synthetic block {i:05} with ordinary note text here\n"))
+        .collect();
+    assert!(before.len() >= 548_000);
+    let live = Live::new(&[("pages/a.md", &before)]);
+    let (key, page) = live.open("pages/a.md");
+    let typed = before.replacen("synthetic block 00000", "typed block 00000", 1);
+    let id = live.submit(&key, &typed, page.version, None).unwrap();
+    let mail = live.answer(&key, id);
+    assert!(!mail.page.unwrap().conflict);
+    live.host.flush_input(&[PageId::from(key.clone())]).unwrap();
+    assert_eq!(live.disk(&key), typed);
+    live.host.stop();
+}
+
 /// Replacement for a_request_queued_before_a_spelling_move_applies_to_the_same_page_after_it:
 /// the driver refuses unsaved input rather than handing it to an external writer.
 #[test]
@@ -82,6 +141,137 @@ fn bytes(text: &str) -> Arc<[u8]> {
     Arc::from(text.as_bytes())
 }
 
+/// R6: page failures use the actual host, whose guarantee is retained input
+/// and recoverable deletion, rather than transaction-wide rollback. Keep the
+/// independent live/fresh oracle before and after retry and a cold relaunch.
+#[test]
+fn page_operation_failures_retain_input_and_fresh_indexes_through_relaunch() {
+    use crate::test_transactions::conformance_f3::fresh;
+    for (action, phase) in [
+        ("create", Phase::PageTemp),
+        ("create", Phase::PageRename),
+        ("replace", Phase::PageTemp),
+        ("replace", Phase::PageRename),
+        ("move", Phase::PageTemp),
+        ("move", Phase::PageRename),
+        ("move", Phase::TrashMove),
+        ("delete", Phase::TrashMove),
+    ] {
+        let live = Live::new(&[("pages/A.md", "- original [[Shared]]\n")]);
+        let source = PageId::from("pages/A.md");
+        let destination = PageId::from("pages/B.md");
+        let rev = live.store.read(&source.file(), None).unwrap().1;
+        let mut plan = live.store.page_plan(Some(EditKind::ReplacePage));
+        match action {
+            "create" => {
+                plan.create(
+                    &destination.file(),
+                    crate::Content::Bytes(b"- created [[Shared]]\n".to_vec()),
+                );
+            }
+            "replace" => {
+                plan.replace_page_bytes(&source, rev, b"- replacement [[Shared]]\n".to_vec());
+            }
+            "move" => {
+                plan.move_file(&source.file(), rev, &destination.file(), None);
+            }
+            "delete" => {
+                plan.trash(&source.file(), rev, crate::TrashIf::Any);
+            }
+            _ => unreachable!(),
+        }
+        let planned = plan.plan().unwrap();
+        let effects = planned.pages.clone();
+        let at = format!("{action}/{phase:?}");
+        fresh(&live.store, &live.root, &["Shared"], &at);
+        live.faults(phase, 10_000);
+        let outcome = live.host.apply(planned);
+        assert!(
+            matches!(
+                outcome,
+                Err(ApplyRefusal::Unwritten(_) | ApplyRefusal::Uncertain)
+            ),
+            "{at}: {outcome:?}"
+        );
+        // Failed creates and replaces leave the original untouched. The move
+        // may already have published its receiver before source trash fails.
+        assert_eq!(
+            live.disk(source.as_str()),
+            "- original [[Shared]]\n",
+            "{at}"
+        );
+        if action != "move" || phase != Phase::TrashMove {
+            assert!(!live.root.join(destination.as_str()).exists(), "{at}");
+        } else {
+            assert_eq!(live.disk(destination.as_str()), "- original [[Shared]]\n");
+        }
+        for (page, effect, _) in &effects {
+            let expected = match effect {
+                Effect::Write(bytes) => Some(bytes.clone()),
+                Effect::Delete => None,
+            };
+            assert_eq!(
+                live.host.read(page).unwrap().bytes,
+                expected,
+                "{at}: {page:?}"
+            );
+        }
+        fresh(&live.store, &live.root, &["Shared"], &at);
+        let app = live.app();
+        let Live {
+            host,
+            store,
+            root,
+            _dir,
+            ..
+        } = live;
+        drop(host);
+        store.close();
+        let cold = Arc::new(Store::open(&root, Default::default()).unwrap().0);
+        fresh(&cold, &root, &["Shared"], &format!("cold {at}"));
+        let host = PageHost::start_for_tests(&cold, &app).unwrap();
+        for (index, (page, _, _)) in effects.iter().enumerate() {
+            host.open(host.session(), index as u64 + 1, page, "recovered")
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let complete = effects.iter().all(|(page, effect, _)| match effect {
+                Effect::Write(bytes) => {
+                    host.read(page).unwrap().bytes.as_deref() == Some(bytes.as_ref())
+                }
+                Effect::Delete => host.read(page).unwrap().bytes.is_none(),
+            });
+            let indexed = host.driver.shared.with_state_for_tests(|state| {
+                effects
+                    .iter()
+                    .all(|(page, _, _)| state.book.index.contains_key(page.as_str()))
+            });
+            if complete && indexed {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "lost admitted input after relaunch: {at}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        fresh(&cold, &root, &["Shared"], &format!("relaunched {at}"));
+        if matches!(action, "move" | "delete") && !root.join(source.as_str()).exists() {
+            let trash = root.join("logseq/.tine-trash/pages");
+            assert!(
+                crate::test_transactions::conformance_f3::collect(&trash)
+                    .values()
+                    .any(|bytes| bytes == b"- original [[Shared]]\n"),
+                "{at}"
+            );
+        }
+        drop(host);
+        cold.close();
+        drop(_dir);
+    }
+}
+
 #[test]
 fn an_uncertain_admitted_apply_records_its_later_publication() {
     let live = Live::new(&[("pages/a.md", "- old\n")]);
@@ -140,6 +330,8 @@ fn a_window_save_back_to_h_does_not_erase_the_publication_receipt() {
 
 fn op(pages: Vec<(&str, Effect, Expected)>, policy: Input) -> HostOp {
     HostOp {
+        separate_case_entries: false,
+        inputs: None,
         creation_checks: Vec::new(),
         pages: pages
             .into_iter()
@@ -150,8 +342,75 @@ fn op(pages: Vec<(&str, Effect, Expected)>, policy: Input) -> HostOp {
         moves: Vec::new(),
         publications: None,
         view: None,
+        saved: Vec::new(),
     }
 }
+
+#[test]
+fn selection_refuses_changed_unsaved_and_new_unindexed_referrers() {
+    for newly_held in [false, true] {
+        let live = Live::new(&[("pages/a.md", "- old\n")]);
+        let empty = live.host.inputs().unwrap();
+        let (key, page) = live.open("pages/unindexed.md");
+        live.faults(super::super::io::Phase::PageTemp, 10_000);
+        let id = live
+            .submit(&key, "- already [[New]]\n", page.version, None)
+            .unwrap();
+        let version = live.answer(&key, id).answer.unwrap().version;
+        let inputs = if newly_held {
+            empty
+        } else {
+            live.host.inputs().unwrap()
+        };
+        let id = live.submit(&key, "- now [[Old]]\n", version, None).unwrap();
+        live.answer(&key, id);
+        let mut planned = op(
+            vec![(
+                "pages/a.md",
+                Effect::Write(bytes("- renamed\n")),
+                Expected::Bytes(bytes("- old\n")),
+            )],
+            Input::Refuse,
+        );
+        planned.inputs = Some(inputs);
+        assert_eq!(
+            live.host.apply(planned),
+            Err(ApplyRefusal::Changed),
+            "newly held: {newly_held}"
+        );
+        assert_eq!(live.disk("pages/a.md"), "- old\n");
+        assert!(!live.root.join("pages/unindexed.md").exists());
+        live.host.stop();
+    }
+}
+
+#[test]
+fn a_flush_that_saves_input_invalidates_its_selection_witness() {
+    let live = Live::new(&[("pages/a.md", "- old\n")]);
+    let (key, page) = live.open("pages/a.md");
+    live.faults(super::super::io::Phase::PageTemp, 10_000);
+    let id = live.submit(&key, "- typed\n", page.version, None).unwrap();
+    live.answer(&key, id);
+    let before = live.host.inputs().unwrap();
+    live.host
+        .driver
+        .shared
+        .with_state_for_tests(|state| state.progress.host.fs.faults.clear());
+    live.host
+        .flush_input(&[PageId::from("pages/a.md")])
+        .unwrap();
+    assert_ne!(live.host.inputs().unwrap(), before);
+    assert!(!live
+        .host
+        .driver
+        .shared
+        .read(move |state| before.current(&state.progress.host))
+        .unwrap());
+    live.host.stop();
+}
+
+// The preflight bound is exercised by rename::a_rename_or_delete_under_a_held_path_lock_is_bounded,
+// whose fixture now plans through PagePlan before applying the HostOp.
 
 /// A save's directory sync precedes its index delivery. A merge cannot
 /// report success while that delivery is failing (or waiting for the writer).
@@ -208,7 +467,7 @@ fn a_merge_waits_for_its_deleted_sources_index_publication() {
             live.store
                 .whole_graph()
                 .unwrap()
-                .corpus()
+                .corpus(None, false)
                 .pages
                 .iter()
                 .any(|p| p.name == "MiXeD1"),
@@ -227,7 +486,7 @@ fn a_merge_waits_for_its_deleted_sources_index_publication() {
         );
     });
     let view = live.store.whole_graph().unwrap();
-    let corpus = view.corpus();
+    let corpus = view.corpus(None, false);
     assert!(!corpus.pages.iter().any(|p| p.name == "MiXeD1"));
     assert_eq!(
         corpus
@@ -289,7 +548,13 @@ fn a_delete_waits_for_its_index_while_the_store_writer_is_busy() {
             PageOperation::Applied
         );
     });
-    assert!(live.store.whole_graph().unwrap().corpus().pages.is_empty());
+    assert!(live
+        .store
+        .whole_graph()
+        .unwrap()
+        .corpus(None, false)
+        .pages
+        .is_empty());
     live.host.stop();
 }
 
@@ -466,7 +731,7 @@ fn entry_first_retained_key_draft_recovers_through_disk_alias() {
         let app = dir.path().join("app");
         fs::create_dir_all(root.join("pages")).unwrap();
         fs::write(root.join("pages/old.md"), "title:: old\n- [[old]]\n").unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(crate::test_binary::own_test_binary())
             .args([
                 "--exact",
                 "page_host::binding::tests::apply_tests::entry_first_retained_key_crash_worker",
@@ -928,6 +1193,7 @@ fn a_write_through_a_symlinked_folder_is_refused() {
 fn a_move_applies_and_a_malformed_operation_is_refused() {
     let live = Live::new(&[("pages/a.md", "- a\n"), ("pages/c.md", "- c\n")]);
     let moving = |source: Expected, moved: Option<(&str, &str)>| HostOp {
+        inputs: None,
         creation_checks: Vec::new(),
         moves: moved
             .map(|(dst, src)| (PageId::from(dst), PageId::from(src)))
@@ -1001,6 +1267,150 @@ fn a_move_applies_and_a_malformed_operation_is_refused() {
     live.host.stop();
 }
 
+/// REG-RENAME-READ-AFTER-WRITE: keep the source open to force the receiver's
+/// Close/cleanup to finish first. All ownership transitions run through the
+/// real host and bridge; the test never releases a watcher hold itself.
+#[test]
+fn a_completed_move_stays_visible_when_the_receiver_closes_first() {
+    for watch in [crate::WatchMode::Notify, crate::WatchMode::Poll] {
+        for (source, target) in [
+            ("a", "Renamed"),
+            ("ns___child", "Moved___child"),
+            ("a", "A"),
+            ("ns___child", "NS___child"),
+        ] {
+            let from = format!("pages/{source}.md");
+            let to = format!("pages/{target}.md");
+            let live = Live::watching(&[(&from, "- body\n")], watch);
+            let src = live.root.join(&from);
+            let dst = live.root.join(&to);
+            if dst.exists() {
+                // Folding volumes use one key and the spelling wrapper;
+                // their native spelling tests cover that separate path.
+                live.host.stop();
+                continue;
+            }
+            let (source_key, _) = live.open(&from);
+            let receiver_key = to.clone();
+            let mut moving = op(
+                vec![
+                    (&to, Effect::Write(bytes("- body\n")), Expected::Absent),
+                    (&from, Effect::Delete, Expected::Bytes(bytes("- body\n"))),
+                ],
+                Input::Refuse,
+            );
+            moving.separate_case_entries = true;
+            moving
+                .moves
+                .push((PageId::from(to.clone()), PageId::from(from.clone())));
+            moving.creation_checks.push((
+                PageId::from(to.clone()),
+                None,
+                Some(crate::FileId::from(from.clone())),
+            ));
+            assert_eq!(live.host.apply(moving), Ok(()), "{watch:?}: {from} -> {to}");
+            let target_name = live.store.graph.entry_for_path(&dst).unwrap().name;
+            // Wait for real cleanup, then explicitly deliver the receiver's
+            // Close. The source's subscription fixes the adverse schedule.
+            let drained = || {
+                live.host
+                    .driver
+                    .shared
+                    .read(|state| {
+                        let host = &state.progress.host;
+                        host.job.is_none()
+                            && host.worker.is_none()
+                            && host.drafts.is_empty()
+                            && host.queue.is_empty()
+                            && host.applying.is_none()
+                    })
+                    .unwrap()
+            };
+            let wait = || {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while !drained() {
+                    assert!(Instant::now() < deadline, "{from} -> {to}: cleanup stalled");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            wait();
+            live.close(&receiver_key);
+            wait();
+            // A later driver step can run only after the Close's delivery
+            // has reached the bridge, including a deferred writer delivery.
+            let polls = live.host.driver.shared.read(|state| state.polls).unwrap();
+            live.host.driver.shared.call(|_| ()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while live.host.driver.shared.read(|state| state.polls).unwrap() == polls {
+                assert!(Instant::now() < deadline, "Close delivery did not finish");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let visible = || {
+                matches!(live.store.whole_graph().unwrap().resolve(&target_name, false),
+                crate::Resolved::Existing { id, .. } if id.as_str() == to)
+            };
+            assert!(
+                visible(),
+                "{watch:?}: {from} -> {to}: completed receiver hidden"
+            );
+            assert!(dst.exists() && !src.exists());
+            {
+                let _writer = live.store.writer.lock().unwrap();
+                // A late removal notification is reconciled against the
+                // completed operation, never allowed to erase its receiver.
+                live.store
+                    .watch
+                    .reconcile_raced(&std::collections::HashSet::from([src]));
+            }
+            assert!(visible(), "a late source event hid the receiver");
+            // A retained receiver must still be an observed page, rather
+            // than an orphan index row: real external edits and deletion
+            // reach the host through either watcher mode while source stays open.
+            fs::write(&dst, "- external edit\n").unwrap();
+            live.until_indexed(&to, "- external edit\n");
+            fs::remove_file(&dst).unwrap();
+            assert!(live
+                .store
+                .watcher_drained_for_tests(Duration::from_secs(20)));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while visible() {
+                assert!(Instant::now() < deadline, "external deletion was hidden");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            fs::write(&dst, "- restored\n").unwrap();
+            live.until_indexed(&to, "- restored\n");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !visible() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{from} -> {to}: external restoration hidden"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            {
+                // Eviction collection alone is not the handoff: delay its
+                // bridge delivery with the real writer, keeping the new
+                // name resolvable until that delivery can finish.
+                let _writer = live.store.writer.lock().unwrap();
+                live.close(&source_key);
+                wait();
+                assert!(visible(), "a deferred source handoff hid the receiver");
+            }
+            assert!(
+                live.host.quiesce_for_tests(Duration::from_secs(20)),
+                "paired keys leaked"
+            );
+            assert!(visible(), "source handoff hid the receiver");
+            fs::remove_file(&dst).unwrap();
+            assert!(live
+                .store
+                .watcher_drained_for_tests(Duration::from_secs(20)));
+            assert!(!visible(), "external deletion after handoff was hidden");
+            live.host.stop();
+        }
+    }
+}
+
 /// S2: one operation carries several moves (a namespace rename); a page in
 /// two moves is not an operation.
 #[test]
@@ -1031,6 +1441,7 @@ fn several_moves_apply_as_one_operation_and_a_shared_page_is_refused() {
         ]
     };
     let moving = |moves: &[(&str, &str)]| HostOp {
+        inputs: None,
         moves: moves
             .iter()
             .map(|(dst, src)| (PageId::from(*dst), PageId::from(*src)))

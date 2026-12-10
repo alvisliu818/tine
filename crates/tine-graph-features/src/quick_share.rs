@@ -1,37 +1,30 @@
-//! Quick share, generation 1, writer side (`docs/contracts/quick-share.md`).
+//! Quick share, generation 2, writer side (`docs/contracts/quick-share.md`).
 //!
 //! `prepare` turns a reviewed export query into the gzip-compressed share
 //! document `P`: the query's owner pages minus the export rules (`public::
-//! false`, the exports page), projected as a published snapshot (schema 1)
-//! from a **private build graph** that holds only those pages. Backlinks,
-//! aliases, icons, block reference counts and baked queries are answered by
-//! that graph alone, so no byte of an unshared page can reach the share
-//! (closure). `seal` encrypts `P` into the envelope text uploaded as
+//! false`, the exports page), projected as a page-source snapshot from the
+//! private build graph. `seal` encrypts `P` into the envelope text uploaded as
 //! `tine-share.bin`; `open` is its inverse, used by tests and fixtures.
 //!
 //! Nothing here writes the graph or reaches the network. The private build
-//! graph is a copy of the selected pages under a caller-given scratch
-//! directory, removed when `prepare` returns.
+//! graph holds the selected pages in memory (`build_graph.rs`).
 
-use crate::publish_query::{
-    resolve_plan, snapshot_at, ExportPage, LeftOutPage, QueryExportRequest,
-};
+use crate::publication_snapshot::{self, HomePage};
+use crate::publish_query::{resolve_plan, ExportPage, LeftOutPage, QueryExportRequest};
 use crate::render;
+use crate::share_admission::{MAX_BLOCKS, MAX_PAGES as VIEWER_MAX_PAGES, MAX_STRING_BYTES};
 use base64::Engine as _;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::hkdf;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
-use std::path::Path;
-use tine_core::model::{FileId, Format};
-use tine_store::{OpenOptions, Store, StoreError, WatchMode};
+use tine_store::Store;
 
-/// The generation this module writes: link path `/s/1/`, envelope version 1,
-/// document `quick_share: 1`, snapshot schema 1.
-pub const GENERATION: u32 = 1;
+/// The generation this module writes: link path `/s/2/`, envelope version 1,
+/// document `quick_share: 2`, snapshot schema 2.
+pub const GENERATION: u32 = 2;
 // Limits mirror `docs/contracts/quick-share-limits.json`, which the viewer
 // reads; a unit test below keeps the two equal.
 /// Pages in one share (the snapshot may add one home page listing them).
@@ -49,15 +42,16 @@ const HEADER_LEN: usize = 4 + 1 + 16;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const ENC_INFO: &[u8] = b"tine-share/1/enc";
-const CONFIG_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// What a share would carry, shown before anything is uploaded.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharePreview {
+    pub include_comments: bool,
     pub title: String,
     pub pages: Vec<ExportPage>,
     pub left_out: Vec<LeftOutPage>,
+    pub config_settings_omitted: bool,
     /// Bytes of `P` and of the envelope text it becomes.
     pub payload_bytes: usize,
     pub envelope_bytes: usize,
@@ -93,10 +87,10 @@ pub fn b64u_decode(text: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// `https://tine.page/s/1/#<login>/<gist_id>/<key>`.
+/// `https://tine.page/s/2/<login>/<gist_id>#<key>`.
 pub fn link(login: &str, gist_id: &str, key: &[u8; 32]) -> String {
     format!(
-        "https://tine.page/s/{GENERATION}/#{login}/{gist_id}/{}",
+        "https://tine.page/s/{GENERATION}/{login}/{gist_id}#{}",
         b64u(key)
     )
 }
@@ -118,7 +112,7 @@ fn header(share_id: &[u8; 16]) -> [u8; HEADER_LEN] {
 }
 
 /// Encrypt `payload` under the given secrets: `b64u(H || nonce || C)`.
-/// Deterministic, for fixtures; production seals through [`seal_fresh`].
+/// Deterministic, for fixtures; production seals through `seal_fresh_as`.
 pub fn seal(payload: &[u8], key: &[u8; 32], share_id: &[u8; 16], nonce: &[u8; 12]) -> String {
     let h = header(share_id);
     let mut sealed = payload.to_vec();
@@ -169,6 +163,7 @@ pub fn looks_like_gist_id(text: &str) -> bool {
 }
 
 /// [`seal`] under a fresh key, share id and nonce from the OS CSPRNG.
+#[cfg(any(test, feature = "test-faults"))]
 pub fn seal_fresh(payload: &[u8]) -> io::Result<Sealed> {
     seal_fresh_as(payload, fresh_share_id()?)
 }
@@ -245,24 +240,32 @@ pub fn gunzip_bounded(payload: &[u8], max: usize) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn store_error(error: StoreError) -> io::Error {
-    io::Error::other(format!("{error:?}"))
-}
-
-/// The viewer's admission checks (`quick-share-limits.json` `viewer`), run on
-/// the writer side so a share the viewer would refuse is refused at prepare.
-pub fn validate_document(document: &[u8]) -> io::Result<()> {
+/// Admission bounds for generation-1 documents read by native Check and
+/// re-share review (`quick-share-limits.json` `viewer`).
+pub fn validate_legacy_document(document: &[u8]) -> io::Result<serde_json::Value> {
     if document.len() > MAX_DOCUMENT_BYTES {
         return Err(refusal("the shared pages exceed the 32 MiB share limit"));
     }
-    let value: serde_json::Value = serde_json::from_slice(document)
-        .map_err(|_| refusal("the shared pages nest too deeply to share"))?;
+    if !json_nesting_within(document, VIEWER_MAX_DEPTH) {
+        return Err(refusal("the shared pages nest too deeply to share"));
+    }
+    // serde's default ceiling is 128 containers, and a block costs two (its
+    // object and its `children` array), so the default would refuse pages the
+    // viewer admits (a page 62 blocks deep). The scan above bounds the
+    // recursion at the viewer's own depth instead.
+    let value = {
+        let mut reader = serde_json::Deserializer::from_slice(document);
+        reader.disable_recursion_limit();
+        serde::Deserialize::deserialize(&mut reader)
+            .and_then(|value: serde_json::Value| reader.end().map(|()| value))
+            .map_err(|_| refusal("the share document is not valid JSON"))?
+    };
     let snapshot = &value["snapshot"];
     let count = |key: &str| snapshot[key].as_array().map_or(0, Vec::len);
     if count("pages") > VIEWER_MAX_PAGES {
         return Err(refusal("too many pages to share"));
     }
-    if count("queries") > VIEWER_MAX_QUERIES {
+    if count("queries") > LEGACY_MAX_QUERIES {
         return Err(refusal("the shared pages hold too many queries"));
     }
     // A share of several pages adds a home page named after the share; it must
@@ -294,20 +297,18 @@ pub fn validate_document(document: &[u8]) -> io::Result<()> {
             )));
         }
     }
-    fn walk(v: &serde_json::Value, depth: usize) -> Result<(), &'static str> {
-        if depth > VIEWER_MAX_DEPTH {
-            return Err("the shared pages nest too deeply to share");
-        }
+    // Bounded by `json_nesting_within` above.
+    fn walk(v: &serde_json::Value) -> Result<(), &'static str> {
         match v {
-            serde_json::Value::String(s) if s.len() > VIEWER_MAX_STRING_BYTES => {
+            serde_json::Value::String(s) if s.len() > MAX_STRING_BYTES => {
                 Err("a shared block is larger than 1 MiB")
             }
-            serde_json::Value::Array(items) => items.iter().try_for_each(|c| walk(c, depth + 1)),
-            serde_json::Value::Object(map) => map.values().try_for_each(|c| walk(c, depth + 1)),
+            serde_json::Value::Array(items) => items.iter().try_for_each(walk),
+            serde_json::Value::Object(map) => map.values().try_for_each(walk),
             _ => Ok(()),
         }
     }
-    walk(&value, 0).map_err(refusal)?;
+    walk(&value).map_err(refusal)?;
     fn count_blocks(v: &serde_json::Value) -> usize {
         v.as_array().map_or(0, |items| {
             items.iter().map(|b| 1 + count_blocks(&b["children"])).sum()
@@ -316,28 +317,67 @@ pub fn validate_document(document: &[u8]) -> io::Result<()> {
     let total: usize = snapshot["pages"].as_array().map_or(0, |pages| {
         pages.iter().map(|p| count_blocks(&p["blocks"])).sum()
     });
-    if total > VIEWER_MAX_BLOCKS {
+    if total > MAX_BLOCKS {
         return Err(refusal("the shared pages hold too many blocks"));
     }
-    Ok(())
+    Ok(value)
 }
 
-const VIEWER_MAX_PAGES: usize = 201;
-const VIEWER_MAX_QUERIES: usize = 256;
+/// Read the current share title, timestamp and member names from its source graph.
+/// Reads the bounded source and its physical page names through the store.
+pub fn read_share_summary(document: &[u8]) -> io::Result<(String, String, Vec<String>)> {
+    if document.len() > MAX_DOCUMENT_BYTES {
+        return Err(refusal("the shared pages exceed the 32 MiB share limit"));
+    }
+    let document: publication_snapshot::ShareDocument<'_> =
+        serde_json::from_slice(document).map_err(io::Error::other)?;
+    if document.quick_share != GENERATION {
+        return Err(refusal("unknown quick-share generation"));
+    }
+    document.snapshot.share_summary()
+}
+
+/// Whether `json` holds at most `max` containers inside one another, counted
+/// without recursion (the viewer's "JSON depth"). Strings are skipped, so a
+/// bracket in text does not count.
+fn json_nesting_within(json: &[u8], max: usize) -> bool {
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for &byte in json {
+        if quoted {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => quoted = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max {
+                    return false;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    true
+}
+
 const VIEWER_MAX_DEPTH: usize = 512;
-const VIEWER_MAX_STRING_BYTES: usize = 1024 * 1024;
-const VIEWER_MAX_BLOCKS: usize = 200_000;
+const LEGACY_MAX_QUERIES: usize = 256;
 
 /// Prepare a share of the pages `request` selects, stamped `created_at`
-/// (RFC 3339 UTC). `scratch` is a directory the private build graph may be
-/// created under (app cache); it is removed before returning. The
+/// (RFC 3339 UTC). The
 /// request's `include_query_text` and destination fields are ignored: a share
 /// never carries its selecting query.
 pub fn prepare(
     store: &Store,
     request: &QueryExportRequest,
     created_at: &str,
-    scratch: &Path,
 ) -> io::Result<PreparedShare> {
     let graph = store
         .whole_graph()
@@ -358,106 +398,59 @@ pub fn prepare(
 
     // The private build graph: the selected documents as they were reviewed,
     // plus the graph's parse configuration (journal formats, property rules).
-    let dir = tempfile::Builder::new()
-        .prefix("tine-quick-share-")
-        .tempdir_in(scratch)?;
-    match store.read(
-        &FileId::from("logseq/config.edn".to_owned()),
-        Some(CONFIG_MAX_BYTES),
-    ) {
-        Ok((bytes, _)) => {
-            std::fs::create_dir_all(dir.path().join("logseq"))?;
-            std::fs::write(dir.path().join("logseq/config.edn"), bytes)?;
-        }
-        Err(StoreError::NotFound(_)) => {}
-        Err(error) => return Err(store_error(error)),
-    }
-    for page in &selected.pages {
-        let rel = page.id.as_str();
-        let text = match Format::from_path(Path::new(rel)) {
-            Format::Org => tine_core::org::serialize_org(&page.document),
-            _ => tine_core::doc::serialize(&page.document),
-        };
-        let target = dir.path().join(rel);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(target, text)?;
-    }
-    let (private, _, _) = Store::open(
-        dir.path(),
-        OpenOptions {
-            approved_external_assets: None,
-            watch: WatchMode::Poll,
-            launch_checkpoint: None,
+    let mut warnings = Vec::new();
+    let (title, document) = crate::build_graph::with_build_graph_text(
+        &graph,
+        &selected.pages,
+        "the shared pages did not read back as the same pages; nothing was shared",
+        |private_graph, corpus, files| {
+            // The export rules hold for the bytes actually shared, not only for
+            // the whole-graph view the plan was made from.
+            if corpus
+                .pages
+                .iter()
+                .any(|page| render::export_left_out(page).is_some())
+            {
+                return Err(refusal(
+                    "a shared page is private or the exports page; nothing was shared",
+                ));
+            }
+            let (title, home) = if corpus.pages.len() == 1 {
+                (corpus.pages[0].name.clone(), None)
+            } else {
+                let title = request.name.trim().to_owned();
+                // The synthetic home must not shadow a name the build graph
+                // answers (a shared page or journal, an alias of one or of
+                // several shared pages): its links would open the list.
+                // Threat: malformed input, a share name colliding with a
+                // shared name. Recovery: the user names the share otherwise.
+                let home = HomePage::new(private_graph, &corpus.pages, &title).map_err(|_| {
+                    refusal(format!(
+                        "the home name \"{title}\" is taken by a shared page, alias, or journal date; give the share another name"
+                    ))
+                })?;
+                (title, Some(home))
+            };
+            let home_name = home
+                .as_ref()
+                .map_or(title.as_str(), |home| home.name.as_str());
+            let snapshot = publication_snapshot::snapshot(
+                &graph,
+                &corpus,
+                files,
+                &title,
+                created_at,
+                home_name,
+                home.as_ref()
+                    .map(|home| home.source(&corpus.pages, None))
+                    .transpose()?,
+                true,
+                &mut warnings,
+            )?;
+            Ok((title, snapshot))
         },
-    )
-    .map_err(|error| io::Error::other(format!("{error:?}")))?;
-    let result = (|| {
-        let private_graph = private
-            .whole_graph()
-            .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let mut corpus = private_graph.corpus();
-        // The private store lists its pages in directory order, which differs
-        // by filesystem (hash order on ext4, name order on NTFS). The share
-        // lists them in the order the review showed: by path, as the plan.
-        corpus
-            .pages
-            .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        let wanted: BTreeSet<_> = selected.pages.iter().map(|p| p.id.as_str()).collect();
-        let got: BTreeSet<_> = corpus.pages.iter().map(|p| p.id.as_str()).collect();
-        if wanted != got {
-            return Err(refusal(
-                "the shared pages did not read back as the same pages; nothing was shared",
-            ));
-        }
-        // The export rules hold for the bytes actually shared, not only for
-        // the whole-graph view the plan was made from.
-        if corpus
-            .pages
-            .iter()
-            .any(|page| render::export_left_out(page).is_some())
-        {
-            return Err(refusal(
-                "a shared page is private or the exports page; nothing was shared",
-            ));
-        }
-        let (title, home, home_query) = if corpus.pages.len() == 1 {
-            let name = corpus.pages[0].name.clone();
-            (name.clone(), name, None)
-        } else {
-            let title = request.name.trim().to_owned();
-            (
-                title.clone(),
-                title,
-                Some((&request, &planned.parsed, &planned.result)),
-            )
-        };
-        let snapshot = snapshot_at(
-            &private_graph,
-            &corpus,
-            &title,
-            &home,
-            home_query,
-            created_at,
-        )?;
-        Ok((title, snapshot))
-    })();
-    private.close();
-    let (title, snapshot) = result?;
+    )?;
 
-    let mut document = Vec::with_capacity(snapshot.len() + 128);
-    document.extend_from_slice(
-        format!(
-            "{{\"quick_share\":{GENERATION},\"created_at\":{},\"title\":{},\"snapshot\":",
-            serde_json::to_string(created_at).map_err(io::Error::other)?,
-            serde_json::to_string(&title).map_err(io::Error::other)?,
-        )
-        .as_bytes(),
-    );
-    document.extend_from_slice(&snapshot);
-    document.push(b'}');
-    validate_document(&document)?;
     let mut gz = GzEncoder::new(Vec::new(), Compression::new(9));
     gz.write_all(&document)?;
     let payload = gz.finish()?;
@@ -471,9 +464,11 @@ pub fn prepare(
     }
     Ok(PreparedShare {
         preview: SharePreview {
+            include_comments: planned.plan.include_comments,
             title,
             pages: planned.plan.pages.clone(),
             left_out: planned.plan.left_out.clone(),
+            config_settings_omitted: !warnings.is_empty(),
             payload_bytes: payload.len(),
             envelope_bytes,
         },
@@ -485,6 +480,36 @@ pub fn prepare(
 mod tests {
     use super::*;
 
+    /// A page's blocks cost two containers a level (the block and its
+    /// `children`), so the viewer's 512 admits a page 253 blocks deep. Parsed
+    /// on the default test stack in a debug build, the worst case for the
+    /// recursion the depth scan bounds.
+    #[test]
+    fn a_document_nests_as_deep_as_the_viewer_admits() {
+        let document = |levels: usize| {
+            let mut blocks = String::from("[]");
+            for _ in 0..levels {
+                blocks = format!("[{{\"children\":{blocks}}}]");
+            }
+            format!("{{\"snapshot\":{{\"pages\":[{{\"path\":\"p\",\"blocks\":{blocks}}}]}}}}")
+        };
+        for levels in [1, 62, 63, 100, 253] {
+            validate_legacy_document(document(levels).as_bytes())
+                .unwrap_or_else(|e| panic!("{levels} levels: {e}"));
+        }
+        let refused = validate_legacy_document(document(254).as_bytes()).unwrap_err();
+        assert!(refused.to_string().contains("nest too deeply"), "{refused}");
+        let arrays = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        validate_legacy_document(arrays(VIEWER_MAX_DEPTH).as_bytes()).unwrap();
+        let refused =
+            validate_legacy_document(arrays(VIEWER_MAX_DEPTH + 1).as_bytes()).unwrap_err();
+        assert!(refused.to_string().contains("nest too deeply"), "{refused}");
+        // The scan counts containers, not brackets inside text.
+        assert!(json_nesting_within(br#"{"a":"[[[[\"[[["}"#, 1));
+        assert!(!json_nesting_within(br#"{"a":[{"b":1}]}"#, 2));
+        assert!(json_nesting_within(br#"{"a":[{"b":1}]}"#, 3));
+    }
+
     #[test]
     fn limits_match_the_contract_file() {
         let limits: serde_json::Value = serde_json::from_str(include_str!(
@@ -493,16 +518,16 @@ mod tests {
         .unwrap();
         let w = &limits["writer"];
         let v = &limits["viewer"];
-        assert_eq!(limits["generation"], GENERATION);
+        assert_eq!(limits["generation"], 1); // Frozen envelope and ceilings.
         assert_eq!(w["pages"], MAX_PAGES);
         assert_eq!(w["document_bytes"], MAX_DOCUMENT_BYTES);
         assert_eq!(w["payload_bytes"], MAX_PAYLOAD_BYTES);
         assert_eq!(w["envelope_bytes"], MAX_ENVELOPE_BYTES);
         assert_eq!(v["pages"], VIEWER_MAX_PAGES);
-        assert_eq!(v["queries"], VIEWER_MAX_QUERIES);
+        assert_eq!(v["queries"], LEGACY_MAX_QUERIES);
         assert_eq!(v["depth"], VIEWER_MAX_DEPTH);
-        assert_eq!(v["string_bytes"], VIEWER_MAX_STRING_BYTES);
-        assert_eq!(v["blocks"], VIEWER_MAX_BLOCKS);
+        assert_eq!(v["string_bytes"], MAX_STRING_BYTES);
+        assert_eq!(v["blocks"], MAX_BLOCKS);
         assert_eq!(v["document_bytes"], MAX_DOCUMENT_BYTES);
         // The viewer admits whatever the writer may produce.
         assert!(v["envelope_text_bytes"].as_u64().unwrap() >= MAX_ENVELOPE_BYTES as u64);

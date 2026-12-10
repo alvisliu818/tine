@@ -160,18 +160,17 @@ impl HostRetirement {
 
     /// The end of `slot`'s retirement, once its host stopped (`host` is its
     /// held host lock): the Store closes, the slot leaves this map, and the
-    /// owner lease goes. Every step runs even when the close panics, so app
-    /// exit and a reopen never wait on this slot again.
+    /// owner lease goes. `Store::close` never panics (it takes over a lock a
+    /// panicked writer poisoned), so every step runs, and app exit and a
+    /// reopen never wait on this slot again
+    /// (`a_retirement_after_a_writer_panicked_closes_and_releases_the_root`).
     fn close_stopped(
         &self,
         slot: &Arc<GraphSlot>,
         host: std::sync::RwLockWriteGuard<'_, PageHostSlot>,
     ) {
         let lease = slot.owner.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let closed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| slot.store.close()));
-        if closed.is_err() {
-            crate::debug::diag("page-host-retirement-close-panicked");
-        }
+        slot.store.close();
         {
             let mut retiring = self.0.retiring.lock().unwrap_or_else(|e| e.into_inner());
             if retiring
@@ -729,28 +728,6 @@ mod tests {
         *fresh.host.write().unwrap() = PageHostSlot::Off;
     }
 
-    /// Review R1 of audit-storage-1109: a writer that panicked leaves the
-    /// Store's writer lock poisoned. Retiring the slot still stops the host,
-    /// closes the Store and takes the slot out of the retirement, and
-    /// dropping the last slot and Store references (each closes again) does
-    /// not panic or abort.
-    #[test]
-    fn a_retirement_after_a_writer_panicked_closes_and_releases_the_root() {
-        let f = Fixture::new("writer-poisoned");
-        let mut registry = GraphRegistry::default();
-        let slot = f.bind(&mut registry, "graph-1");
-        f.store.poison_writer_for_tests();
-        assert!(registry.remove("graph-1").is_none());
-        let retirement = registry.retirement.clone();
-        assert_eq!(retirement.wait_idle(Duration::from_secs(20)), Ok(()));
-        assert!(f.closed(), "the Store closed");
-        drop(slot);
-        drop(retirement);
-        drop(registry);
-        f.store.close();
-        assert!(f.closed());
-    }
-
     /// The registry hands a host-less slot straight back, for the caller to
     /// drop outside the lock (today's path).
     #[test]
@@ -888,7 +865,7 @@ mod tests {
         assert!(f.closed());
     }
 
-    /// A census writer (STEP3 §7) as its command runs it
+    /// A page writer (STEP3 §7) as its command runs it
     /// (`commands.rs` `rename_page`): page a renamed to `to` through the host
     /// of `slot`, on `slot` as a worker that captured it finds it.
     fn late_writer(slot: &GraphSlot, to: &str) -> Result<(), String> {
@@ -901,9 +878,9 @@ mod tests {
             .map_err(|error| error.to_string())
     }
 
-    /// REVIEW-3b-P1 B1: a retained writer that captured the old slot before
+    /// REVIEW-3b-P1 B1: a page writer that captured the old slot before
     /// its root was adopted gets the stale-binding outcome under the gate.
-    /// It never writes past the adopted host's reservation.
+    /// It never writes past the adopted host's hold.
     #[test]
     fn review_p1_late_old_slot_writer_cannot_bypass_adopted_reservation() {
         let f = Fixture::new("late-writer");
@@ -1360,5 +1337,32 @@ mod tests {
         host.running().unwrap().crash_driver_for_tests();
         assert_eq!(stop_pass(&mut host, &mut Duration::from_secs(1)), None);
         assert!(matches!(host, PageHostSlot::Off));
+    }
+
+    /// Review R1 of 6dce7d383: a writer that panicked leaves the Store's
+    /// writer lock poisoned. Retiring the slot still closes the Store, takes
+    /// the slot out of the retirement and releases the owner lease, and
+    /// dropping the last slot and Store references (each closes again) does
+    /// not panic or abort.
+    #[test]
+    fn a_retirement_after_a_writer_panicked_closes_and_releases_the_root() {
+        let f = Fixture::new("writer-poisoned");
+        let state = app_state();
+        let slot = f.bind(&mut state.graphs.write().unwrap(), "graph-1");
+        // The owner lease exists only on desktop; mobile keeps the close and retirement checks.
+        #[cfg(desktop)]
+        let lock = lease(&f, &slot);
+        f.store.poison_writer_for_tests();
+        drop(slot);
+        assert!(crate::state::release_window_graph(&state.graphs, "graph-1"));
+        let retirement = state.graphs.read().unwrap().retirement.clone();
+        assert_eq!(retirement.wait_idle(Duration::from_secs(20)), Ok(()));
+        assert!(f.closed(), "the Store closed");
+        #[cfg(desktop)]
+        wait_for("the owner lease was never released", || lease_free(&lock));
+        drop(retirement);
+        drop(state);
+        f.store.close();
+        assert!(f.closed());
     }
 }

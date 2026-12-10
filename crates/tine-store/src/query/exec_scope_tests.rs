@@ -81,15 +81,15 @@ fn page_constraints_preserve_or_not_refs_duplicates_and_page_rows() {
     for (source, rows) in [
         (
             "@block and (page.name = 'Chosen' or page.name = 'Other')",
-            5,
+            4,
         ),
         (
             "@block and (page.name = 'Chosen' or content like '%unrelated%')",
-            34,
+            33,
         ),
         ("@block and not page.name = 'Chosen'", 31),
-        ("@block and [[Other]]", 2),
-        ("@page and name = 'Chosen'", 2),
+        ("@block and [[Other]]", 1),
+        ("@page and name = 'Chosen'", 1),
         ("@block and page.name = 'Absent'", 0),
     ] {
         let (query, view) = parse_query_text(source, QueryDialect::Tql, JournalDate::today());
@@ -154,7 +154,7 @@ fn bhkru_future_day_condition_walks_only_pages_that_mention_such_a_day() {
             "{source}: {:?}",
             query.diagnostics
         );
-        let plan = plan(graph, &query, today, false);
+        let plan = plan(graph, &query, today, false, query.removes_block_children());
         graph.with_pages(|pages| {
             let candidates = candidates::Candidates::new(graph, pages, &plan);
             let atoms = EvalCache::default();

@@ -11,7 +11,9 @@ use tine_core::model::{PageKind, RefGroup};
 use tine_core::query::ir::FriendlyPageMatchScope;
 use tine_core::query::ir::ViewSettings;
 use tine_core::query_plan::{QueryExecution, QueryExplanation, QueryHasMore, QueryHit};
-use tine_store::{Cancel, LoadError, PageId, QueryError, Resolved, SearchRequest, Store};
+#[cfg(test)]
+use tine_store::Store;
+use tine_store::{Cancel, PageId, QueryError, Resolved, SearchRequest, WholeGraph};
 
 /// Per-transport-lane cancellation flags, hidden behind search operations.
 /// A lane entry also keeps the issue order of its request, when the caller
@@ -25,6 +27,7 @@ struct LaneEntry {
 }
 
 impl SearchLanes {
+    #[cfg(test)]
     fn begin<'a>(&'a self, lane: Option<&'a str>) -> SearchLease<'a> {
         self.begin_sequenced(lane, None)
     }
@@ -122,60 +125,22 @@ impl Drop for SearchLease<'_> {
     }
 }
 
-/// A search can fail while waiting for a snapshot or evaluating a query.
-pub enum SearchError {
-    Load(LoadError),
-    Query(QueryError),
-}
-
 /// Optional page scope; an exact path takes priority over name resolution.
+#[derive(serde::Deserialize)]
 pub struct Scope {
     pub name: String,
+    #[serde(rename = "pageKind")]
     pub kind: PageKind,
     pub path: Option<String>,
 }
 
 /// Run a graph search under one snapshot, replacing an earlier request on its
-/// lane. Cancellation returns an empty execution marked `cancelled`.
-/// Page membership defaults to names/aliases; content and both also inspect
-/// blocks. Each section's sort precedes its own limit and sample. Cost
-/// O(graph text + output), plus O(matches log matches) for authored sorts;
-/// load/query errors are returned.
-pub fn run_graph_search(
-    store: &Store,
-    lanes: &SearchLanes,
-    source: String,
-    page_limit: usize,
-    block_limit: usize,
-    lane: Option<&str>,
-    explain: bool,
-    scope: Option<Scope>,
-    page_match_scope: Option<FriendlyPageMatchScope>,
-    page_view: Option<ViewSettings>,
-    block_view: Option<ViewSettings>,
-) -> Result<QueryExecution, SearchError> {
-    run_graph_search_with_transliteration(
-        store,
-        lanes,
-        source,
-        page_limit,
-        block_limit,
-        lane,
-        explain,
-        scope,
-        page_match_scope,
-        page_view,
-        block_view,
-        false,
-    )
-}
-
-/// Friendly search whose lane request carries the caller's own issue order.
-/// IPC handlers reach this function in scheduler order, not call order; a
-/// request older than the one already on its lane is refused as cancelled
-/// instead of cancelling the newer one. `lane_seq` is ignored without a lane.
+/// lane. An older issue sequence cannot cancel a newer request. Cancellation
+/// returns an empty execution marked `cancelled`. Pages and blocks have
+/// separate limits. Cost O(graph text + output), plus O(matches log matches)
+/// for authored sorts. The desktop supplies a reconciled snapshot.
 pub fn run_graph_search_sequenced(
-    store: &Store,
+    view: &WholeGraph,
     lanes: &SearchLanes,
     source: String,
     page_limit: usize,
@@ -188,9 +153,9 @@ pub fn run_graph_search_sequenced(
     page_view: Option<ViewSettings>,
     block_view: Option<ViewSettings>,
     transliteration: bool,
-) -> Result<QueryExecution, SearchError> {
+) -> Result<QueryExecution, QueryError> {
     run_graph_search_after_scope(
-        store,
+        view,
         lanes,
         source,
         page_limit,
@@ -208,42 +173,8 @@ pub fn run_graph_search_sequenced(
     )
 }
 
-/// Friendly search with request-local page-name expansion; saved query evaluation is unchanged.
-pub fn run_graph_search_with_transliteration(
-    store: &Store,
-    lanes: &SearchLanes,
-    source: String,
-    page_limit: usize,
-    block_limit: usize,
-    lane: Option<&str>,
-    explain: bool,
-    scope: Option<Scope>,
-    page_match_scope: Option<FriendlyPageMatchScope>,
-    page_view: Option<ViewSettings>,
-    block_view: Option<ViewSettings>,
-    transliteration: bool,
-) -> Result<QueryExecution, SearchError> {
-    run_graph_search_after_scope(
-        store,
-        lanes,
-        source,
-        page_limit,
-        block_limit,
-        lane,
-        None,
-        explain,
-        scope,
-        page_match_scope,
-        page_view,
-        block_view,
-        transliteration,
-        #[cfg(test)]
-        || {},
-    )
-}
-
 fn run_graph_search_after_scope(
-    store: &Store,
+    view: &WholeGraph,
     lanes: &SearchLanes,
     source: String,
     page_limit: usize,
@@ -257,14 +188,16 @@ fn run_graph_search_after_scope(
     block_view: Option<ViewSettings>,
     transliteration: bool,
     #[cfg(test)] after_scope: impl FnOnce(),
-) -> Result<QueryExecution, SearchError> {
-    let view = store.whole_graph().map_err(SearchError::Load)?;
+) -> Result<QueryExecution, QueryError> {
     let lease = lanes.begin_sequenced(lane, lane_seq);
     let within = scope.map(|scope| match scope.path {
         Some(path) => PageId::from(path),
         None => match view.resolve(&scope.name, scope.kind == PageKind::Journal) {
-            Resolved::Existing { id, .. } | Resolved::Absent { id } => id,
-            Resolved::Alias { owners } => owners.into_iter().next().expect("alias has an owner"),
+            Resolved::Absent { id } => id,
+            opened => opened
+                .page_owner()
+                .expect("resolved page has an owner")
+                .clone(),
         },
     });
     let request = SearchRequest {
@@ -291,38 +224,24 @@ fn run_graph_search_after_scope(
             has_more: QueryHasMore::default(),
             cancelled: true,
         },
-        Err(error) => return Err(SearchError::Query(error)),
+        Err(error) => return Err(error),
     };
-    enforce_execution_budget(&execution).map_err(SearchError::Query)?;
+    enforce_execution_budget(&execution)?;
     Ok(execution)
 }
 
-/// Literal block search in one lane. Cost O(all blocks + output).
-pub fn find_blocks(
-    store: &Store,
-    lanes: &SearchLanes,
-    query: &str,
-    limit: usize,
-    lane: Option<&str>,
-) -> Result<Vec<RefGroup>, SearchError> {
-    find_blocks_sequenced(store, lanes, query, limit, lane, None)
-}
-
-/// `find_blocks` whose lane request carries the caller's issue order (see
-/// `run_graph_search_sequenced`). An overtaken older request fails as
-/// `QueryError::Cancelled`. Cost O(all blocks + output).
+/// Literal block search, O(all blocks + output). The supplied issue order
+/// prevents a late older request from cancelling a newer one in its lane.
 pub fn find_blocks_sequenced(
-    store: &Store,
+    view: &WholeGraph,
     lanes: &SearchLanes,
     query: &str,
     limit: usize,
     lane: Option<&str>,
     lane_seq: Option<u64>,
-) -> Result<Vec<RefGroup>, SearchError> {
-    let view = store.whole_graph().map_err(SearchError::Load)?;
+) -> Result<Vec<RefGroup>, QueryError> {
     let lease = lanes.begin_sequenced(lane, lane_seq);
     view.find_blocks(query, limit, &Cancel(Arc::clone(&lease.flag)))
-        .map_err(SearchError::Query)
 }
 
 fn enforce_execution_budget(execution: &QueryExecution) -> Result<(), QueryError> {
@@ -389,13 +308,13 @@ fn run_advanced_query_after_scope(
     store: &Store,
     query: &str,
     after_scope: impl FnOnce(),
-) -> Result<tine_core::query::AdvancedResult, SearchError> {
-    validate_source(query).map_err(SearchError::Query)?;
-    let view = store.whole_graph().map_err(SearchError::Load)?;
+) -> Result<tine_core::query::AdvancedResult, String> {
+    validate_source(query).map_err(crate::query_error_wire::query_error)?;
+    let view = store.whole_graph().map_err(|error| format!("{error:?}"))?;
     after_scope();
     match view
         .query(query, tine_store::QueryDialect::Advanced)
-        .map_err(SearchError::Query)?
+        .map_err(crate::query_error_wire::query_error)?
     {
         tine_store::QueryResult::Advanced(result) => Ok(result),
         tine_store::QueryResult::Simple(_) => unreachable!(),
@@ -405,18 +324,80 @@ fn run_advanced_query_after_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tine_store::{SaveBase, SaveOutcome};
+    use crate::test_host_writer::HostWriter;
+    use tine_store::SaveBase;
+
+    /// A page added while Tine was closed is found by a search typed while
+    /// the launch checkpoint is still served (switcher-warm-1111 review r1).
+    #[test]
+    fn a_search_during_the_launch_diff_finds_a_page_the_checkpoint_lacks() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("pages")).unwrap();
+        let cp = tempfile::tempdir().unwrap();
+        let cp = cp.path().join("graph.bin");
+        let open = || {
+            Store::open(
+                temp.path(),
+                tine_store::OpenOptions {
+                    watch: tine_store::WatchMode::Poll,
+                    launch_checkpoint: Some(cp.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .0
+        };
+        std::fs::write(temp.path().join("pages/Old.md"), "- old\n").unwrap();
+        let store = open();
+        store.whole_graph_reconciled().unwrap();
+        assert!(matches!(
+            store.write_checkpoint_now(),
+            Some(tine_store::CheckpointWrite::Written { .. })
+        ));
+        store.close();
+        std::fs::write(temp.path().join("pages/Freshpage.md"), "- new\n").unwrap();
+        let pause = temp.path().join(".tine-test-pause-launch-diff");
+        std::fs::write(&pause, b"").unwrap();
+        let store = open();
+        assert!(
+            matches!(store.is_graph_ready(), Ok(false)),
+            "the store serves its checkpoint"
+        );
+        let resume = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::fs::remove_file(&pause).unwrap();
+        });
+        let found = run_graph_search_sequenced(
+            &store.whole_graph_reconciled().unwrap(),
+            &SearchLanes::default(),
+            "Freshpage".into(),
+            10,
+            10,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap_or_else(|_| panic!("search failed"));
+        resume.join().unwrap();
+        let hits = serde_json::to_string(&found.hits).unwrap();
+        assert!(
+            hits.contains("Freshpage"),
+            "the page made while closed is found: {hits}"
+        );
+    }
 
     #[test]
     fn search_and_advanced_scope_keep_one_generation_during_write() {
-        let root = std::env::temp_dir().join(format!(
-            "tine-d3-search-scope-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = crate::test_support::fresh_dir("tine-d3-search-scope-");
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::write(root.join("pages/Scope.md"), "- TODO oldtoken\n").unwrap();
         let store = Arc::new(Store::open(&root, Default::default()).unwrap().0);
+        let host = HostWriter::start(&store);
         let lanes = SearchLanes::default();
         let scope = Scope {
             name: "Scope".into(),
@@ -424,7 +405,7 @@ mod tests {
             path: None,
         };
         let scoped = run_graph_search_after_scope(
-            &store,
+            &store.whole_graph_reconciled().unwrap(),
             &lanes,
             "oldtoken".into(),
             10,
@@ -438,21 +419,21 @@ mod tests {
             None,
             false,
             || {
-                let writer = Arc::clone(&store);
+                let reader = Arc::clone(&store);
+                let writer = host.clone();
                 std::thread::spawn(move || {
                     let id = PageId::from("pages/Scope.md");
-                    let read = writer.page(&id).unwrap();
+                    let read = reader.page(&id).unwrap();
                     let mut doc = read.doc;
                     doc.blocks[0].raw = "DONE newtoken".into();
-                    assert!(matches!(
-                        writer.save(
+                    writer
+                        .save(
                             tine_store::EditKind::ReplacePage,
                             &id,
                             SaveBase::Existing(read.rev),
-                            &doc
-                        ),
-                        SaveOutcome::Saved(_)
-                    ));
+                            &doc,
+                        )
+                        .unwrap();
                 })
                 .join()
                 .unwrap();
@@ -468,34 +449,32 @@ mod tests {
         let read = store.page(&id).unwrap();
         let mut doc = read.doc;
         doc.blocks[0].raw = "TODO oldtoken".into();
-        assert!(matches!(
-            store.save(
-                tine_store::EditKind::ReplacePage,
-                &id,
-                SaveBase::Existing(read.rev),
-                &doc
-            ),
-            SaveOutcome::Saved(_)
-        ));
+        host.save(
+            tine_store::EditKind::ReplacePage,
+            &id,
+            SaveBase::Existing(read.rev),
+            &doc,
+        )
+        .unwrap();
         let advanced = run_advanced_query_after_scope(
             &store,
             r#"[:find (pull ?b [*]) :where (task ?b #{"TODO"})]"#,
             || {
-                let writer = Arc::clone(&store);
+                let reader = Arc::clone(&store);
+                let writer = host.clone();
                 std::thread::spawn(move || {
                     let id = PageId::from("pages/Scope.md");
-                    let read = writer.page(&id).unwrap();
+                    let read = reader.page(&id).unwrap();
                     let mut doc = read.doc;
                     doc.blocks[0].raw = "DONE newtoken".into();
-                    assert!(matches!(
-                        writer.save(
+                    writer
+                        .save(
                             tine_store::EditKind::ReplacePage,
                             &id,
                             SaveBase::Existing(read.rev),
-                            &doc
-                        ),
-                        SaveOutcome::Saved(_)
-                    ));
+                            &doc,
+                        )
+                        .unwrap();
                 })
                 .join()
                 .unwrap();
@@ -529,25 +508,27 @@ mod tests {
 
     #[test]
     fn completed_workspace_searches_release_their_lanes() {
-        let root = std::env::temp_dir().join(format!("tine-life-search-{}", std::process::id()));
+        let root = crate::test_support::fresh_dir("tine-life-search-");
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::write(root.join("pages/P.md"), "- needle\n").unwrap();
         let store = Store::open(&root, Default::default()).unwrap().0;
         let lanes = SearchLanes::default();
         for i in 0..50 {
             let lane = format!("query-workspace:{i}");
-            let result = run_graph_search(
-                &store,
+            let result = run_graph_search_sequenced(
+                &store.whole_graph_reconciled().unwrap(),
                 &lanes,
                 "needle".into(),
                 10,
                 10,
                 Some(&lane),
+                None,
                 false,
                 None,
                 None,
                 None,
                 None,
+                false,
             );
             assert!(result.is_ok());
             assert_eq!(
@@ -614,18 +595,15 @@ mod tests {
         // The Search tab sends one request per keystroke on one lane. The
         // handler threads run in any order: here the newest request holds its
         // lane while the older one arrives.
-        let root = std::env::temp_dir().join(format!(
-            "tine-lane-order-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = crate::test_support::fresh_dir("tine-lane-order-");
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::write(root.join("pages/Keyboard Alpha.md"), "- Body\n").unwrap();
         let store = Store::open(&root, Default::default()).unwrap().0;
         let lanes = SearchLanes::default();
+        let view = store.whole_graph_reconciled().unwrap();
         let run = |text: &str, seq: u64, inner: &dyn Fn()| {
             run_graph_search_after_scope(
-                &store,
+                &view,
                 &lanes,
                 text.into(),
                 10,

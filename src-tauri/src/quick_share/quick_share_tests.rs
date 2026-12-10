@@ -225,6 +225,7 @@ impl Fixture {
     fn prepared(&self, payload: &[u8]) -> String {
         let id = random_id();
         self.service.prepared.lock().unwrap().push(Prepared {
+            generation: 1,
             id: id.clone(),
             share_id: share::fresh_share_id().unwrap(),
             payload: payload.to_vec(),
@@ -232,6 +233,7 @@ impl Fixture {
             pages: 1,
             expires: Instant::now() + PREPARED_TTL,
             update: None,
+            replacement_account: None,
         });
         id
     }
@@ -719,8 +721,30 @@ fn payload() -> Vec<u8> {
 }
 
 fn key_of(link: &str) -> [u8; 32] {
-    let key = link.rsplit('/').next().unwrap();
+    let key = link.rsplit(['/', '#']).next().unwrap();
     share::b64u_decode(key).unwrap().try_into().unwrap()
+}
+
+#[test]
+fn an_unpinned_writer_generation_never_uploads_or_copies_a_link() {
+    let mock = gist_mock(gist_store(), |_| {
+        panic!("unpinned viewer allowed an upload")
+    });
+    let f = fixture(mock.endpoints());
+    f.connect();
+    let id = f.prepared(&payload());
+    f.service.prepared.lock().unwrap()[0].generation = share::GENERATION;
+    let result = block_on(f.service.create_share_with_viewer_check(
+        &id,
+        |_| panic!("copied an unready link"),
+        |generation| {
+            assert_eq!(generation, share::GENERATION);
+            false
+        },
+    ));
+    assert_eq!(result.unwrap_err(), QsError::Disabled);
+    assert_eq!(mock.count("POST", "/gists"), 0);
+    assert!(f.rows().is_empty());
 }
 
 #[test]
@@ -817,13 +841,12 @@ fn create_uploads_the_prepared_bytes_once_and_the_row_goes_pending_then_live() {
 
 #[test]
 fn create_failures_known_before_sending_remove_the_row() {
-    // A closed port: connection refused, nothing reached GitHub.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let base = format!("http://127.0.0.1:{port}");
+    // Port 0: no socket can listen there, so the connect fails before
+    // anything is sent (refused on Linux, address not available on macOS and
+    // Windows). A port bound and then released would do the same only until
+    // a parallel test's mock is handed that port: then the request reaches
+    // that mock and the outcome is unknown (flakes-1110).
+    let base = "http://127.0.0.1:0".to_owned();
     let f = fixture(Endpoints {
         oauth: base.clone(),
         api: base.clone(),
@@ -971,8 +994,6 @@ fn preparation_capacity_preserves_reviewed_previews() {
         .unwrap()
         .0;
     store.whole_graph().unwrap();
-    let scratch = root.path().join("scratch");
-    std::fs::create_dir_all(&scratch).unwrap();
     let mock = gist_mock(gist_store(), |_| resp(201, ""));
     let f = fixture(mock.endpoints());
     let request = QueryExportRequest {
@@ -980,23 +1001,25 @@ fn preparation_capacity_preserves_reviewed_previews() {
         dialect: tine_core::query::wire_parse::QueryTextDialect::MacroTql,
         properties: vec![],
         current_page: Some("Project".into()),
+        textual_current_page: None,
         name: "Project".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
     let ids: Vec<_> = (0..MAX_PREPARED)
         .map(|_| {
             f.service
-                .prepare_share(&store, &request, &scratch)
+                .prepare_share(&store, &request)
                 .unwrap()
                 .prepare_id
         })
         .collect();
     assert!(matches!(
-        f.service.prepare_share(&store, &request, &scratch),
+        f.service.prepare_share(&store, &request),
         Err(QsError::PreviewCapacity)
     ));
     assert_eq!(
@@ -1010,9 +1033,9 @@ fn preparation_capacity_preserves_reviewed_previews() {
         ids
     );
     f.service.discard_prepared(&ids[0]);
-    assert!(f.service.prepare_share(&store, &request, &scratch).is_ok());
+    assert!(f.service.prepare_share(&store, &request).is_ok());
     f.service.prepared.lock().unwrap()[0].expires = Instant::now() - Duration::from_secs(1);
-    assert!(f.service.prepare_share(&store, &request, &scratch).is_ok());
+    assert!(f.service.prepare_share(&store, &request).is_ok());
     // The binding bound is total bytes: more than four small previews fit (Re-share
     // all), but held payloads may never exceed four writer-limit payloads.
     let held: Vec<_> = f
@@ -1027,12 +1050,12 @@ fn preparation_capacity_preserves_reviewed_previews() {
         f.service.discard_prepared(id);
     }
     for _ in 0..5 {
-        assert!(f.service.prepare_share(&store, &request, &scratch).is_ok());
+        assert!(f.service.prepare_share(&store, &request).is_ok());
     }
     let big = vec![0u8; MAX_PREPARED_BYTES - 1];
     f.service.prepared.lock().unwrap()[0].payload = big;
     assert!(matches!(
-        f.service.prepare_share(&store, &request, &scratch),
+        f.service.prepare_share(&store, &request),
         Err(QsError::PreviewCapacity)
     ));
     assert_eq!(f.service.prepared.lock().unwrap().len(), 5);
@@ -1049,8 +1072,6 @@ fn prepare_then_create_uploads_the_previewed_text_not_a_later_edit() {
         .unwrap()
         .0;
     store.whole_graph().unwrap();
-    let scratch = root.path().join("scratch");
-    std::fs::create_dir_all(&scratch).unwrap();
     let mock = gist_mock(gist_store(), |_| resp(201, ""));
     let f = fixture(mock.endpoints());
     f.connect();
@@ -1059,23 +1080,28 @@ fn prepare_then_create_uploads_the_previewed_text_not_a_later_edit() {
         dialect: tine_core::query::wire_parse::QueryTextDialect::MacroTql,
         properties: vec![],
         current_page: Some("Project".into()),
+        textual_current_page: None,
         name: "Project".into(),
         host_block_id: None,
         folder: None,
         replace: false,
         asset_budget_bytes: None,
         include_query_text: false,
+        include_comments: None,
     };
-    let prepared = f.service.prepare_share(&store, &request, &scratch).unwrap();
+    let prepared = f.service.prepare_share(&store, &request).unwrap();
     assert_eq!(prepared.preview.pages.len(), 1);
-    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
     // An edit after the preview is not in the share.
     std::fs::write(graph.join("pages/Project.md"), "- EDITED-LATER text\n").unwrap();
     let mut link = String::new();
-    let created = block_on(f.service.create_share(&prepared.prepare_id, |l| {
-        link = l.to_owned();
-        true
-    }))
+    let created = block_on(f.service.create_share_with_viewer_check(
+        &prepared.prepare_id,
+        |l| {
+            link = l.to_owned();
+            true
+        },
+        |generation| generation == 2,
+    ))
     .unwrap();
     let post = mock
         .requests()
@@ -1089,8 +1115,12 @@ fn prepare_then_create_uploads_the_previewed_text_not_a_later_edit() {
     let p = share::open(&envelope, &key_of(&link)).unwrap();
     let document =
         String::from_utf8(share::gunzip_bounded(&p, share::MAX_DOCUMENT_BYTES).unwrap()).unwrap();
-    assert!(document.starts_with("{\"quick_share\":1,"));
+    assert!(document.starts_with("{\"quick_share\":2,"));
     assert!(document.contains("FIRST-VERSION") && !document.contains("EDITED-LATER"));
+    assert!(link.starts_with(&format!(
+        "https://tine.page/s/2/{LOGIN}/{}#",
+        created.gist_id
+    )));
     let row = &f.rows()[0];
     assert_eq!(
         (row.title.as_str(), row.pages, row.gist_id.as_deref()),
@@ -1433,6 +1463,7 @@ fn secrets_print_redacted() {
         title: "t".into(),
         pages: 1,
         key: "KEY-MATERIAL".into(),
+        viewer_generation: 1,
     };
     assert!(!format!("{row:?}").contains("KEY-MATERIAL"));
     // A panic message built from these types carries no secret either.
@@ -1539,12 +1570,15 @@ const FIVE: [&str; 5] = ["linux", "windows", "macos", "ios", "android"];
 #[test]
 fn quick_share_platform_cfgs_name_all_five_targets() {
     let atomic = include_str!("../../../crates/tine-store/src/atomic_file.rs");
-    let private = &atomic[atomic.find("pub(crate) fn atomic_write_private").unwrap()..];
+    // The owner-only arm and its refusal stub live in the shared recipe's
+    // temp options, which `atomic_write_private` takes with `Mode::Private`.
+    let private = &atomic[atomic.find("fn temp_options(mode: Mode)").unwrap()..];
     let private = &private[..private.find("\n}\n").unwrap()];
+    assert!(private.contains("options.mode(0o600)"));
     for (name, source) in QUICK_SHARE_SOURCES
         .iter()
         .copied()
-        .chain([("atomic_write_private", private)])
+        .chain([("temp_options", private)])
     {
         let named: std::collections::BTreeSet<&str> = FIVE
             .iter()

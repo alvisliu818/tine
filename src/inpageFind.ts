@@ -1,15 +1,16 @@
 import { revealOutlineBlock } from "./outlineViewport";
 import { revealFindSheetBlock } from "./sheet/find";
-import { batch, createMemo, createRoot, createSignal } from "solid-js";
-import { mainPages, pageByName, feedNames, revealNode, resolveBlockRef, node as docNode } from "./document";
+import { batch, createMemo, createRoot, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { mainPages, pageByName, feedNames, revealNode, resolveBlockRef, onBlockRawChanged, node as docNode } from "./document";
 import { renderedBlockText, type RenderedTextOptions } from "./render/renderedText";
 import { renderedBlocks } from "./lazyObserve";
+import { createPendingFindHosts } from "./inpageFindHosts";
 import type { Format } from "./types";
 import { focusedPaneId, layoutPaneIds, visibleLayoutNode, paneRouter } from "./panes";
 import { sameRoute } from "./router";
 import { captureBinding, stillBound } from "./binding";
 import { searchSubstringSpans } from "./editor/searchQuery";
-import { rightSidebar, rightSidebarOpen, sidebarItemKey, searchRemoveAccents } from "./ui";
+import { rightSidebar, rightSidebarOpen, sidebarItemKey, searchRemoveAccents, typographyMode } from "./ui";
 import { activeDocument, activeElement, activeWindow, bodyOf, createRangeIn, isElementNode, isElementTag, selectionOf, queryAllWindows, queryAllWindowsAll, registeredWindows, requestFrame, viewportOf, windowOf } from "./windowRealm";
 
 export interface InPageFindMatch {
@@ -39,9 +40,23 @@ function findBlockTextRoot(element: HTMLElement): HTMLElement | null {
   return element.querySelector<HTMLElement>(element.matches(".sheet-title-cell") ? ".sheet-cell-body" : ".block-content");
 }
 
-// A structural memo can run before Solid removes a retired day's DOM. The
-// loaded-page lookup owns membership, including for its displayed query rows.
-function isLoadedFindSurface(element: HTMLElement): boolean {
+/** GH #935. Reference panels (Linked and Unlinked References, a block's reference
+ * panel) mount their groups while the reader scrolls, so counting what happened
+ * to be mounted made the total grow silently. They are a separate scope: Find
+ * counts the page's own content, names the panels it leaves out, and hands the
+ * query to the panel's own search, which covers every group. A panel marks its
+ * root with this attribute (value: its kind) plus the page it belongs to. */
+export const FIND_REFERENCES_ATTR = "data-inpage-find-references";
+export const FIND_REFERENCES_PAGE_ATTR = "data-inpage-find-references-page";
+/** Set on a panel that is known to hold no references: nothing to offer a search of. */
+export const FIND_REFERENCES_EMPTY_ATTR = "data-inpage-find-references-empty";
+const FIND_REFERENCES_SELECTOR = `[${FIND_REFERENCES_ATTR}]`;
+
+// What Find counts from the DOM. A structural memo can run before Solid removes
+// a retired day's DOM; the loaded-page lookup owns membership, including for its
+// displayed query rows. Reference panels are never counted (above).
+function countsAsFindContent(element: HTMLElement): boolean {
+  if (element.closest(FIND_REFERENCES_SELECTOR)) return false;
   const day = element.closest<HTMLElement>("[data-feed-day]")?.dataset.feedDay;
   return day === undefined || !!pageByName(day);
 }
@@ -102,7 +117,39 @@ const state = createRoot(() => {
   const [preserveEditorBlur, setPreserveEditorBlur] = createSignal(false);
   const [paneId, setPaneId] = createSignal<string | null>(null);
   const [surfaceRevision, setSurfaceRevision] = createSignal(0);
-  const matches = createMemo(() => currentMatchesFor(query()));
+  const [scopeRevision, setScopeRevision] = createSignal(0);
+  const [panelRevision, setPanelRevision] = createSignal(0);
+  const pendingHosts = createPendingFindHosts(() => {
+    scopeRevision();
+    return open() ? findScopes().map(scope => ({ ...scope, element: findScopeElement(scope.id) })) : [];
+  });
+  const matches = createLiveMatches(() => open() ? query() : "", surfaceRevision, scopeRevision);
+  const matchesByKey = createMemo(() => {
+    const groups = new Map<string, { ordinalInBlock: number; matchIndex: number }[]>();
+    matches().forEach((match, matchIndex) => {
+      const key = matchKey(match);
+      const value = { ordinalInBlock: match.ordinalInBlock, matchIndex };
+      const group = groups.get(key);
+      if (group) group.push(value); else groups.set(key, [value]);
+    });
+    return groups;
+  });
+  const referencePanels = createMemo(() => {
+    scopeRevision(); panelRevision();
+    if (!open() || !query().trim()) return [];
+    const byKind = new Map<InPageFindReferenceKind, Set<string>>();
+    for (const id of new Set(findScopes().map(scope => scope.id))) {
+      for (const panel of findScopeElement(id)?.querySelectorAll<HTMLElement>(FIND_REFERENCES_SELECTOR) ?? []) {
+        if (panel.hasAttribute(FIND_REFERENCES_EMPTY_ATTR)) continue;
+        const kind = panel.getAttribute(FIND_REFERENCES_ATTR) as InPageFindReferenceKind;
+        const pages = byKind.get(kind) ?? new Set<string>();
+        pages.add(panel.getAttribute(FIND_REFERENCES_PAGE_ATTR) ?? "");
+        byKind.set(kind, pages);
+      }
+    }
+    return (["linked", "unlinked", "block"] as const)
+      .filter(kind => byKind.has(kind)).map(kind => ({ kind, pages: [...byKind.get(kind)!] }));
+  });
   return {
     open, setOpen,
     query, setQuery,
@@ -111,9 +158,98 @@ const state = createRoot(() => {
     preserveEditorBlur, setPreserveEditorBlur,
     paneId, setPaneId,
     surfaceRevision, setSurfaceRevision,
-    matches,
+    scopeRevision, setScopeRevision,
+    panelRevision, setPanelRevision,
+    matches, matchesByKey, referencePanels, pendingHosts,
   };
 });
+
+/** Index the reachable outline on structural/query changes. A raw notification
+ * searches only that block; unchanged spans do not invalidate the answer.
+ * Materializing a changed answer visits matching blocks, never nonmatches. */
+function createLiveMatches(query: Accessor<string>, surfaceRevision: Accessor<number>, scopeRevision: Accessor<number>): Accessor<InPageFindMatch[]> {
+  type Entry = { id: string; scopeId: string; scopeIndex: number; format: Format; order: number; matches: InPageFindMatch[] };
+  const [revision, setRevision] = createSignal(0);
+  const read = (entry: Entry, q: string, accents: boolean) => {
+    const block = docNode(entry.id);
+    if (!block) return [];
+    return findTextOccurrences(cachedRenderedBlockText(entry.id, block.raw, entry.format), q, accents)
+      .map((span, ordinalInBlock) => ({ blockId: entry.id, scopeId: entry.scopeId, ordinalInBlock, ...span }));
+  };
+  const outline = createMemo(() => {
+    scopeRevision();
+    const q = query().trim();
+    const accents = searchRemoveAccents();
+    const byId = new Map<string, Entry[]>();
+    const matching = new Set<Entry>();
+    const scopes = q ? findScopes() : [];
+    let order = 0;
+    for (const [scopeIndex, scope] of scopes.entries()) {
+      const visit = (ids: readonly string[]) => {
+        for (const id of ids) {
+          const block = docNode(id);
+          if (!block) continue;
+          const entry: Entry = { id, scopeId: scope.id, scopeIndex, format: scope.format, order: order++, matches: [] };
+          entry.matches = untrack(() => read(entry, q, accents));
+          if (entry.matches.length) matching.add(entry);
+          const entries = byId.get(id);
+          if (entries) entries.push(entry); else byId.set(id, [entry]);
+          visit(block.children);
+        }
+      };
+      visit(scope.roots);
+    }
+    const index = { q, accents, byId, matching, scopes };
+    onCleanup(onBlockRawChanged(id => {
+      let changed = false;
+      for (const entry of index.byId.get(id) ?? []) {
+        const next = read(entry, index.q, index.accents);
+        if (next.length === entry.matches.length && next.every((span, i) =>
+          span.start === entry.matches[i].start && span.end === entry.matches[i].end)) continue;
+        entry.matches = next;
+        if (next.length) index.matching.add(entry); else index.matching.delete(entry);
+        changed = true;
+      }
+      if (changed) setRevision(value => value + 1);
+    }, byId.keys()));
+    return index;
+  });
+  return createMemo(() => {
+    const index = outline();
+    revision(); surfaceRevision();
+    const entries = [...index.matching].sort((a, b) => a.order - b.order);
+    const out: InPageFindMatch[] = [];
+    const scanned = new Set<string>();
+    for (const [scopeIndex, scope] of index.scopes.entries()) {
+      // Entries are in outline order, including duplicate journal scopes.
+      for (const entry of entries) if (entry.scopeIndex === scopeIndex) out.push(...entry.matches);
+      if (scanned.has(scope.id)) continue;
+      scanned.add(scope.id);
+      const element = findScopeElement(scope.id);
+      // GH #876: embeds and query tables display blocks outside the page's own
+      // tree. Add each displayed block the outline index did not walk, once.
+      // Sheet cells share the block identity, not a second synthetic surface.
+      const shown = new Set<string>();
+      for (const block of element?.querySelectorAll<HTMLElement>(FIND_BLOCK_SELECTOR) ?? []) {
+        const id = block.dataset.blockId, root = findBlockTextRoot(block);
+        if (!id || !root || root.matches(".macro-host") || index.byId.has(id) || shown.has(id) || !countsAsFindContent(block)
+          || block.closest("[data-inpage-find-surface]")) continue;
+        shown.add(id);
+        findTextOccurrences(searchableTextForRoot(root), index.q, index.accents).forEach((match, ordinalInBlock) => {
+          out.push({ blockId: id, scopeId: scope.id, ordinalInBlock, ...match });
+        });
+      }
+      for (const surface of element?.querySelectorAll<HTMLElement>("[data-inpage-find-surface]") ?? []) {
+        const surfaceId = surface.dataset.inpageFindSurface;
+        if (!surfaceId || !countsAsFindContent(surface)) continue;
+        findTextOccurrences(searchableTextForRoot(surface), index.q, index.accents).forEach((match, ordinalInBlock) => {
+          out.push({ blockId: `surface:${surfaceId}`, scopeId: scope.id, surfaceId, ordinalInBlock, ...match });
+        });
+      }
+    }
+    return out;
+  });
+}
 
 let restoreFocusEl: HTMLElement | null = null;
 let revealToken = 0;
@@ -123,16 +259,33 @@ let surfaceObserver: MutationObserver | null = null;
 let surfaceObserverFrame: (() => void) | undefined;
 
 export const inPageFindOpen = state.open;
+/** Whether typographic glyphs are drawn now, in the reading view and the editor. While Find is open they are not:
+ * its index and its highlighter both count source text, and with a glyph drawn they would name different
+ * occurrences, so Replace could write one that is not highlighted. Read it inside tracked drawing. */
+export const glyphsShown = () => typographyMode() === "render" && !state.open();
 export const inPageFindQuery = state.query;
 export const inPageFindActiveIndex = state.activeIndex;
 export const inPageFindFocusRequest = state.focusRequest;
-export const inPageFindPaneId = state.paneId;
+/** In-outline embed/query hosts whose rendered content is not all searched yet.
+ * O(1); maintained independently of the query on scope, edit and mount changes. */
+export const inPageFindPendingHosts = state.pendingHosts.count;
 
 /** Count shared retired days once, even when several visible panes show Journals.
  * Find walks loaded roots only and never reads an unloaded day. */
 export function inPageFindRetiredDays(): number {
   if (!layoutPaneIds(visibleLayoutNode()).some(id => paneRouter(id).route().kind === "journals")) return 0;
   return feedNames().reduce((count, name) => count + (pageByName(name) ? 0 : 1), 0);
+}
+
+export type InPageFindReferenceKind = "linked" | "unlinked" | "block";
+
+/** The reference panels Find leaves out of its count (GH #935), by kind, with
+ * the pages they belong to: only panels that show at least one group, and only
+ * while a query is active, since without a query there is no count to qualify.
+ * O(panels in the searched views); recomputed when a panel or a group of one
+ * mounts or unmounts, never when a group's rows change. */
+export function inPageFindReferencePanels(): { kind: InPageFindReferenceKind; pages: string[] }[] {
+  return state.referencePanels();
 }
 
 export function inPageFindPreservesEditorBlur(): boolean {
@@ -188,21 +341,14 @@ function currentMatchesFor(query: string): InPageFindMatch[] {
   const removeAccents = searchRemoveAccents();
   state.surfaceRevision();
   const out: InPageFindMatch[] = [];
-  const scopesById = new Map<string, ReturnType<typeof findScopes>>();
+  const scannedSurfaces = new Set<string>();
   for (const scope of findScopes()) {
-    const scopes = scopesById.get(scope.id);
-    if (scopes) scopes.push(scope);
-    else scopesById.set(scope.id, [scope]);
-  }
-  for (const [scopeId, scopes] of scopesById) {
     const start = out.length;
-    // Journal days share a pane: count all its outlines before supplementing DOM.
-    for (const scope of scopes) {
-      appendOutlineMatches(scope.roots, docNode, q, scope.format, removeAccents, out);
-    }
-    for (let i = start; i < out.length; i++) out[i].scopeId = scopeId;
-    const element = findScopeElement(scopeId);
-    if (!element) continue;
+    appendOutlineMatches(scope.roots, docNode, q, scope.format, removeAccents, out);
+    for (let i = start; i < out.length; i++) out[i].scopeId = scope.id;
+    const element = findScopeElement(scope.id);
+    if (!element || scannedSurfaces.has(scope.id)) continue;
+    scannedSurfaces.add(scope.id);
     // Embeds and query tables can display blocks outside the page's own tree.
     // Keep the outline walk (including unmounted descendants), then add each
     // displayed block once. Sheet cells share the block identity, not a second
@@ -211,17 +357,17 @@ function currentMatchesFor(query: string): InPageFindMatch[] {
     for (const block of element.querySelectorAll<HTMLElement>(FIND_BLOCK_SELECTOR)) {
       const id = block.dataset.blockId;
       const root = findBlockTextRoot(block);
-      if (!id || !root || root.matches(".macro-host") || counted.has(id) || !isLoadedFindSurface(block) || block.closest("[data-inpage-find-surface]")) continue;
+      if (!id || !root || root.matches(".macro-host") || counted.has(id) || !countsAsFindContent(block) || block.closest("[data-inpage-find-surface]")) continue;
       counted.add(id);
       findTextOccurrences(searchableTextForRoot(root), q, removeAccents).forEach((match, ordinalInBlock) => {
-        out.push({ blockId: id, scopeId, ordinalInBlock, ...match });
+        out.push({ blockId: id, scopeId: scope.id, ordinalInBlock, ...match });
       });
     }
     for (const surface of element.querySelectorAll<HTMLElement>("[data-inpage-find-surface]")) {
       const surfaceId = surface.dataset.inpageFindSurface;
-      if (!surfaceId || !isLoadedFindSurface(surface)) continue;
+      if (!surfaceId || !countsAsFindContent(surface)) continue;
       findTextOccurrences(searchableTextForRoot(surface), q, removeAccents).forEach((match, ordinalInBlock) => {
-        out.push({ blockId: `surface:${surfaceId}`, scopeId, surfaceId, ordinalInBlock, ...match });
+        out.push({ blockId: `surface:${surfaceId}`, scopeId: scope.id, surfaceId, ordinalInBlock, ...match });
       });
     }
   }
@@ -268,6 +414,8 @@ function findScopes(): { id: string; roots: readonly string[]; format: Format }[
     if (item.collapsed) continue;
     const id = `sidebar:${sidebarItemKey(item)}`;
     if (!findScopeElement(id)) continue;
+    // A review query shows result rows, not an outline: it opts them in by surface id, like Search.
+    if (item.kind === "query") { scopes.push({ id, roots: [], format: "md" }); continue; }
     const page = pageByName(item.kind === "page" ? item.name : item.page);
     if (!page || (item.path && page.id !== item.path)) continue;
     const root = item.kind === "block" ? resolveBlockRef(item, { navigation: true }) : null;
@@ -413,6 +561,8 @@ function observeCurrentFindSurfaces() {
   const win = findWindow();
   const pane = win.document.body;
   const Observer = (win as Window & typeof globalThis).MutationObserver ?? MutationObserver;
+  let scopesChanged = false, surfacesChanged = false, panelsChanged = false;
+  let pendingRecords: MutationRecord[] = [];
   surfaceObserver = new Observer((records) => {
     if (records.every((record) => {
       const target = isElementNode(record.target) ? record.target : record.target.parentElement;
@@ -420,18 +570,43 @@ function observeCurrentFindSurfaces() {
       return record.type === "childList" && [...record.addedNodes, ...record.removedNodes].every((node) =>
         isElementNode(node) && node.matches(".inpage-find-overlays,.inpage-find-bar"));
     })) return;
+    pendingRecords.push(...records);
+    for (const record of records) {
+      const target = isElementNode(record.target) ? record.target : record.target.parentElement;
+      if (record.type === "attributes" && record.attributeName === FIND_REFERENCES_EMPTY_ATTR) { panelsChanged = true; continue; }
+      surfacesChanged ||= !target?.closest(FIND_REFERENCES_SELECTOR)
+        && !!target?.closest(`${FIND_BLOCK_SELECTOR},[data-inpage-find-surface],[data-find-host]`);
+      for (const node of [...record.addedNodes, ...record.removedNodes]) {
+        if (!isElementNode(node)) continue;
+        const contains = (selector: string) => node.matches(selector) || !!node.querySelector(selector);
+        scopesChanged ||= contains("[data-sidebar-surface],[data-pane-id]");
+        surfacesChanged ||= !target?.closest(FIND_REFERENCES_SELECTOR) && !node.closest(FIND_REFERENCES_SELECTOR)
+          && contains(`${FIND_BLOCK_SELECTOR},[data-inpage-find-surface],[data-find-host]`);
+        panelsChanged ||= contains(FIND_REFERENCES_SELECTOR);
+      }
+    }
     if (surfaceObserverFrame) return;
     surfaceObserverFrame = requestFrame(pane, () => {
       surfaceObserverFrame = undefined;
-      state.setSurfaceRevision((revision) => revision + 1);
+      batch(() => {
+        if (scopesChanged) state.setScopeRevision(revision => revision + 1);
+        if (surfacesChanged) state.setSurfaceRevision(revision => revision + 1);
+        if (panelsChanged) state.setPanelRevision(revision => revision + 1);
+        state.pendingHosts.refresh(pendingRecords);
+      });
+      pendingRecords = [];
+      scopesChanged = surfacesChanged = panelsChanged = false;
       const matches = inPageFindMatches();
       if (!matches.length) state.setActiveIndex(-1);
       else if (state.activeIndex() < 0 || state.activeIndex() >= matches.length) state.setActiveIndex(0);
       refreshInPageFindHighlights();
     });
   });
-  surfaceObserver.observe(pane, { childList: true, subtree: true, characterData: true });
+  surfaceObserver.observe(pane, { childList: true, subtree: true, characterData: true, attributes: true,
+    attributeFilter: [FIND_REFERENCES_EMPTY_ATTR, "data-find-answered", "data-find-source-mounted"] });
+  state.setScopeRevision(revision => revision + 1);
   state.setSurfaceRevision((revision) => revision + 1);
+  state.setPanelRevision(revision => revision + 1);
 }
 
 function animationFrame(): Promise<void> {
@@ -740,19 +915,14 @@ export function refreshInPageFindHighlights() {
   }
   const matchesByBlock = new Map<string, { ordinalInBlock: number; matchIndex: number }[]>();
   const matchesBySurface = new Map<string, { ordinalInBlock: number; matchIndex: number }[]>();
-  for (let i = 0; i < matches.length; i++) {
-    const m = matches[i];
-    if (m.surfaceId) {
-      if (!candidateSurfaceIds.has(matchKey(m))) continue;
-      const bucket = matchesBySurface.get(matchKey(m));
-      if (bucket) bucket.push({ ordinalInBlock: m.ordinalInBlock, matchIndex: i });
-      else matchesBySurface.set(matchKey(m), [{ ordinalInBlock: m.ordinalInBlock, matchIndex: i }]);
-      continue;
-    }
-    if (!candidateIds.has(matchKey(m))) continue;
-    const bucket = matchesByBlock.get(matchKey(m));
-    if (bucket) bucket.push({ ordinalInBlock: m.ordinalInBlock, matchIndex: i });
-    else matchesByBlock.set(matchKey(m), [{ ordinalInBlock: m.ordinalInBlock, matchIndex: i }]);
+  const indexed = state.matchesByKey();
+  for (const id of candidateIds) {
+    const group = indexed.get(id);
+    if (group) matchesByBlock.set(id, group);
+  }
+  for (const id of candidateSurfaceIds) {
+    const group = indexed.get(id);
+    if (group) matchesBySurface.set(id, group);
   }
   void refreshInPageFindHighlightsChunked(token, candidates, surfaceCandidates, matchesByBlock, matchesBySurface, query, activeIdx);
 }

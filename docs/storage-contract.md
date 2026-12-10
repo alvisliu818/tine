@@ -8,11 +8,50 @@ replace that file between the final comparison and rename; mandatory cross-proce
 locks are outside this plain-file contract. The editor retains unsaved content
 on every refusal and offers conflict resolution or retry.
 
+Every such write takes one recipe, `PreparedWrite` in
+`crates/tine-store/src/atomic_file.rs`: a same-directory temporary file
+`.{name}.{pid}.{seq}{tag}.tmp` (tag `""` for a replacing write, `.new`,
+`.private` (owner-only from creation), `.restore` or `.capture`; a long name's
+stem is cut so the temporary fits whenever the name does) is written and
+fsynced, the caller's final guard runs, the file is renamed into place
+(no-clobber for a create) and its directory is fsynced: one temporary file,
+two fsyncs and one rename per write, whether the source is bytes or a
+byte-capped open file (on Windows a graph folder's rename is write-through and
+its directory is not flushed). Restore's directory-handle copy and a streamed
+create's stage use the fixed form `.tine-{kind}-{unique}.tmp` instead (matched
+by its `.tine-` prefix and `.tmp` suffix alone). The watchers read the first
+form through one parser (`parse_temp_name`), the second through
+`is_fixed_temp_name`, and skip both: the rename onto the real name is the
+change.
+
+Live conflict review uses the revision the editor loaded or last proved
+published as its disk ancestor. A host acknowledgment takes custody of input;
+it does not advance that ancestor before publication. The existing publication
+wait returns the host's actual own-publication revision and version, including
+when a newer save covers a skipped version. Overlapping replies install that
+evidence on the same loaded instance without regressing an installed disk
+revision, including reloads whose parsed content is identical. A new disk token in
+the host's mail (one that differs from the previous mail's) that names a taken
+revision's bytes proves the oldest pending revision with those bytes too, so an
+older save stays the ancestor when only a newer save's wait runs; a repeated
+token is the host's retained observation and proves nothing. A wait's witness
+proves the newest pending revision at or below the version it published,
+whenever the wait started. Pending
+revisions are kept only until such a proof or an install. The wait keeps
+its bounded timeout and session checks and does O(requested pages) bookkeeping;
+it adds no file reads or IPC calls. Review is
+three-way when the optional Concord ledger still holds the ancestor's bytes;
+otherwise it keeps both sides for a two-way review.
+
 A failed config read opens the graph read-only: existing files remain readable,
-page DTOs carry read-only, and transactions reject every mutation before disk
-steps. Repair `config.edn` externally and refresh/reopen to resume writes using
-its configured directories. The graph-open reply reports the config failure;
-setup never throws over it.
+and transactions reject mutations before disk steps. `Store::config().problem`
+supplies the graph restriction separately from a page's Org round-trip flag.
+Graph-open replies and live config publications carry that same problem: the
+window shows one config notice and gates editing on every loaded page, including
+Markdown. Settings read failures use the same catalog explanation as the write
+guard. Repairing `config.edn` externally clears the graph restriction and its
+notice on the next watcher publication, without reopening; an unsafe Org file
+retains its own restriction. Setup never throws over the config failure.
 
 Watcher read failures preserve the last good page while external editors and
 sync clients deliver bytes (GH #543). A revision mismatch, short read, or
@@ -62,6 +101,54 @@ Stamp-invisible in-place writes and changes after this final observation can
 still race the move. Only set-aside files are read and parsed again; they are
 not added to backlinks or query indexes.
 
+Which files a note keeps alive combines two answers, and neither removes a
+name the other gives. The first is the collector's own
+(`crates/tine-core/src/asset_refs.rs`, `collect_asset_refs`): parser-accepted
+link targets split after `assets/` under raw and percent-decoded spellings,
+plus the deliberately loose plaintext mentions of `assets/` (property values,
+raw HTML and Hiccup, code), which may keep extra files but never drop one.
+The second is the one link-target owner
+(`crates/tine-core/src/local_target.rs`), asked for every Markdown link and
+image embed, Org link and `img` macro URL the parser reports; its attachment
+is added (a folder literally written `assets`, in any case, the name after it
+decoded once), with its first folder. The third is one generous widening
+rule (`widen_one`) over every destination the parser reports (links, macro
+arguments split at both Rust's and ECMAScript's whitespace), every
+`file-path` property the parser reads (Markdown properties, Org drawers and
+directives, any key case), and every `assets` mention in the text, in its
+percent-decoded views, in the attribute values the HTML sanitizer keeps and in
+Hiccup strings: the text after the first `assets/`, after the first and the
+last `assets` folder and after the `assets` folder of the path with `..`
+applied (any case, `/`, `\` or `%5C`), raw, decoded once and decoded
+leniently, with and without a `?`/`#` suffix, normalized, with its first
+folder, and for a parsed destination or pointer its basename, dotted or not (a
+bare `x.pdf`, a relative image, an extensionless file). The orphan list and
+the trash recheck call a directory entry live when the set holds it as
+written or holds its non-empty live key (`is_live`; `live_key` is the
+file-name fold the store's leaf identity uses, coarser than any volume's
+equivalence), so membership is a superset of the exact match and the added
+names can only keep a file off the unused list. Until the reader asks the same owner, the collector's own
+answer stays the base, so no change to the owner can make a shown file unused.
+Export does not ask the owner yet: it copies the collector's own answer (the
+decoded spelling, without folder markers), until a later step makes export
+and the reader ask the owner together.
+
+The guard and the inventory answer parsed pages from an in-memory
+asset-reference index of the published view (per page, the names the same
+collector finds, with a per-name page count), never persisted or checkpointed.
+A view builds it on first use with one walk of its pages, before the trash takes
+the Store writer, and each later publication carries it by the files it changed,
+so a trash holds the writer for a lookup plus the set-aside files' reads, not a
+walk of the graph (cost-model audit 2026-11-02, row 9a; D-10). The set of
+set-aside files is carried the same way. The answer protects exactly what the
+full scan protected; tine-store's own unit tests (`cfg(test)`) compare the index with a full scan on every use; other builds do not.
+
+Printing a page (and its sheet inputs) reads the printed page through
+`Store::page`, which publishes an external edit already on disk, and resolves
+embeds, block references and queries from the last published view, which the
+watcher keeps current. It runs no graph-wide stamp refresh: an external edit to
+an embedded page that the watcher has not yet published prints as before it.
+
 `Store::read_is_current` compares a streaming descriptor with a fresh validated
 open using the existing cross-platform file-identity primitive, O(1). Verification
 uses it after hashing and requires successful metadata reads; a displaced
@@ -82,11 +169,53 @@ graph indexes read, panics (og-gh644 F1): every such parse runs inside that
 page's isolation (the load's per-page parse, and `cache_upsert` for a sync,
 rescan, page open or own save), so the page is listed as unreadable, a page
 open answers `StoreError::Unparseable` for it alone, and the writer lock is
-never unwound through. A panic in a pure graph-wide index stage after the
-parses ends the initial load `Failed` (`refresh()` retries) rather than
-leaving it `Loading`; that retry and a Settings rescan rebuild the indexes
-through the same containment, so a panic that recurs there leaves the graph
-`Failed` and the writer usable. A transaction whose preflight parse panics is refused
+never unwound through. Cold, warm, direct-path and supplied/held-byte page reads
+validate the same block and page-property projections (`prime_projections`);
+a cold read parses only its already-read page bytes, without warming the graph.
+A matching save revision does not authorize replacing unreadable bytes: save
+serialization validates the projections of its already-parsed base and refuses
+`ReadOnly` before admission if they panic, in both cache states. Repairing the
+file makes its next read eligible again. Such a failure retires that page's row only: the page
+cache, the other pages' rows and other reported errors stay, and nothing else
+is read again. A panic in a pure graph-wide index stage after the parses, in a
+publication that builds every index and so names no page (the initial cold
+load, a failed load's retry, a Settings rescan, a config edit), is narrowed to
+its rows (`model/index_probe.rs`, on the failure path only, under the writer:
+at most `PROBE_BUILDS` = 64 builds over halving subsets, which names one bad
+row in any graph and two up to 2^15 rows; one bad page of a generated 10k
+graph costs 28): each row that
+panics built without the rest is retired and listed unreadable, keeps its name
+and opens, and the rest publish. A panic no row reproduces, that only a
+combination of rows gives, that every one of several rows gives, that the build
+without the blamed rows still gives, or that needs more probes than the budget
+is no bad file: it ends the load `Failed` (`refresh()` retries) rather than
+leaving it `Loading`, with no page blamed or kept out and the writer usable.
+The panics a probe provokes are caught where they are thrown
+(`tine_core::diag_line::ContainedPanics`): the app keeps them for its periodic
+diagnostics flush instead of syncing its crash history once per panic. A publication that patches the indexes with
+named pages (a watcher or rescan sync, an own or host save, a page open, a
+checkpoint launch's diff) contains the same stage per page, a held page and a
+journal day's file included: each named page is patched alone to find the one
+that panics, its row is retired and listed as unreadable, and the rest publish.
+That row stays out for those bytes: reading or republishing them installs and
+publishes nothing, so one containment is one publication. Other bytes install
+it again; a rebuilt cache forgets it, so a Settings rescan gives every such page
+another try. A page no host holds (a held page's owner's next bytes or
+release reread it, so it costs a focus nothing) also gets three retries of the same bytes per
+revision, one per `refresh()` (window focus, rescan; never a watcher tick): a
+read, a parse and a one-row index build under the writer, which publish nothing
+unless they pass (`model/derived_contained.rs`). A panic its bytes do not explain
+therefore keeps a good page out only until the next focus, and a page that really
+panics costs nothing after its third try. A save's guarded write has landed by
+then and stays `Saved`. Only a panic that neither a named page nor a row explains
+fails the graph (a checkpoint launch's diff and a config write during the load
+too), and the retry patches those files. A held page whose owner's bytes do not
+parse or decode has no row and is listed unreadable until its owner's next bytes
+or its release (the save stays `Saved`). Bytes of a page no host holds that a
+publication may not parse (undecodable, over the size or depth cap) cost that
+file alone: its row goes and it is listed, and nothing else is read again. A
+rename refuses while a page listed
+unreadable may hold a name it renames (refusal table). A transaction whose preflight parse panics is refused
 (`transaction.rs::prepare_steps::ReadOnly`), and a host rename treats that
 page as unwritable (F3). Name lookup,
 the published inventory, references, and direct page reads use that one
@@ -110,6 +239,54 @@ A routed load refused by the working-set gate retries when that owner becomes
 replaceable, including a host close still in flight after leaving a feed edit.
 The retry belongs to that route and graph; leaving either cancels it. Reads and
 exact-path checks run again, and unsaved or conflicted owners remain protected.
+
+File revisions are unordered content hashes: they prove byte equality and
+guard saves, never the age of a frontend answer. Working-set reads capture a
+local admission generation before issuance and compare each returned page's
+generation immediately before installation, including a queued reference
+commit. Taking local input into host custody, installing host content or a
+read, receiving an own or external publication, releasing a host page,
+rekeying an identity, and retiring/evicting a loaded page invalidate earlier
+reads. A still-owned stale read retries once; a second stale answer installs
+nothing. Graph/route retirement cancels the retry. Satellite, routed, single
+and feed admission (including retained days and pagination) use this same
+owner. The check includes a feed's synthesized today placeholder even when
+the backend returned no day for it. A routed load that exhausts its retry
+still shows a matching current
+loaded copy, preserving its physical-file and kind checks. Generations live
+only while reads are outstanding; no hash ordering,
+persisted state or protocol field is added. A later return to identical bytes
+(A → B → A) is admitted normally.
+Native publication keys are carried unchanged; raw page names use Rust's
+normalization once.
+
+Own publications deliver their existing changed-page summary keys to loaded,
+unheld pages through the document publication consumer. It reads each loaded
+physical owner once, shares the ordinary reload/dirty/draft gate, and retains
+own origin across a deferral so the outside-change prompt does not intercept
+the app's own result. Held pages receive host mail. Unloaded pages cause no
+page read, feed restart or loaded-page render. Dispatch visits the changed
+keys only, using the working-set membership index; feature writers issue no
+synthetic watcher notifications after a merge or resolution.
+When the loaded physical owner is gone, the consumer retires its replaceable
+copy and uses the ordinary removal/navigation/feed handling to resolve any
+survivor. Retirement rechecks the input/draft gate after the read; a hold
+defers the same publication until release. A different file returned for an
+exact-path read cannot replace or retire the loaded owner.
+During a graph rewrite, own-publication text and removal handling defer through
+the same gate until the rewrite has refreshed the working set and navigation
+(or failed). Every release of the freeze (rename, graph open, backup restore,
+root recovery) replays the deferred work and waiters. Replay resolves the current loaded owner and route, so a rename's
+vanished old path cannot navigate away before its renamed identity is followed.
+An own publication deferred for a physical path applies only while that path
+still owns the loaded name. It retains its original UI snapshot, so removal
+cannot navigate a pane the reader has since moved, including to a same-named file.
+Cold Capture may seed a working-set page before the parser is initialized.
+Admission initializes the parser before capturing a read. Publication-key
+lookup initializes and derives the loaded names' native keys once if needed;
+subsequent membership updates carry those keys without normalizing unchanged
+names again.
+
 A pinned route whose file is temporarily missing during sync retries when its
 page's publication changes. While the exact path remains missing, silent reads
 probe it after 3 seconds, then double the delay after each completed probe
@@ -131,16 +308,23 @@ invalid graph state (D-20261019-ZY2, narrowed by AL1); alias equivalence is
 unchanged. `WholeGraph::resolve` and `inventory` retain the competing file ids
 as `Resolved::Existing::others`; journal conflicts also feed the existing
 duplicate-day resolution queue. Unrelated names remain usable. The fixed
-claimant order is shared live and fresh: a journal's configured date filename
-first; an ordinary page's matching decoded filename first; then `.md` before
-other extensions, filename, and full path lexicographically. Ordinary twins
-retain their physical content, while only a day's winning journal contributes
-query and backlink rows. A new winner displaces the old parsed journal, and
-removing it promotes the next claimant, including a held file's last published
-bytes. A promoted journal whose parse or projection panics is isolated as one
+claimant order is shared live and fresh: ordinary pages before journals on
+the same literal key, then unsigned UTF-8 graph-relative path order within a
+kind (D-20261107-OWN2). Only the opening claimant supplies aliases, blocks,
+references, queries, counts and filename namespace parents. All physical twins
+remain parsed for mutation checks and asset safety, and stay available in
+conflict reporting. Adding, removing or retitling a claimant updates both the
+old and new active contributions, including an unchanged sibling and a held
+file's last published bytes. A promoted journal whose parse or projection panics is isolated as one
 unreadable file, just as at launch; unrelated indexed pages and later writer
 operations remain available. Each event visits only the affected day buckets,
 never a graph walk.
+Every reader of "which file owns this name" takes that order's winner (CM step
+2, I-12): `resolve`, the inventory, `page_named` (also while loading), the
+real-name table behind Linked References (`RealPageOwners::get`; the persisted
+claimant tree retains all physical entries), and the duplicate-day keeper. A name only aliases
+claim opens its first declarer by relative path (AL2/CI4,
+`AliasRelation::owner_path`), each owner listed once.
 Icons follow the winning ordinary claimant, including absence of an icon;
 page-slot allocation and config rebuild order cannot change the answer.
 
@@ -153,6 +337,22 @@ refuse; ordinary deletion rereads the revision and uses recoverable trash.
 An external recreation after the absence read is left untouched. Proof:
 `crates/tine-graph-features/tests/page_delete_missing.rs` and the native
 `scripts/e2e-page-file-identity.mjs` menu/watcher journey.
+
+One file of several claiming a name is deleted by its graph-relative path and
+the revision the window loaded (`pages::delete_page_file`, GH #978; the page
+menu offers it for a file in the conflict queue's page name conflicts). It
+resolves no name, so claimant order and twin detection are not consulted, and
+the host's deletion is bound to the bytes it read like a delete by name. Only
+that file moves to trash; the remaining claimants are not written, and the
+next published answer has one claimant fewer. Refusals: a path that is not a
+page file of the graph (in-scope threat: a frontend defect or web content
+passing a path), and bytes whose revision differs from the loaded one (in-scope
+threat: an external editor, a sync delivery or another honest instance changed
+the file after the window read it, so the delete would trash text the user has
+not seen). A file already gone succeeds without a write. A delete by name
+still refuses twins. Proof:
+`crates/tine-graph-features/tests/page_delete_twin.rs` and the
+`scripts/e2e-page-file-identity.mjs` twin step.
 
 After applying a transaction, the store reads each final file before declaring
 its publication complete. A failed read or revision check returns
@@ -428,9 +628,10 @@ disconnected drive. Recognized legacy snapshot directories are removed whole,
 including foreign files inside them; unsupported recognized archives are also
 removed. Unknown top-level entries are retained.
 
-At an absent-to-present save only, the host checks the latest published logical
-claimants and the transaction's bounded unreadable-owner predicate, as well as
-the physical alternate-extension twin (audit L8-02). The logical slot is the
+At an absent-to-present save only, the host uses the transaction's name claim
+check, including published claimants, held files awaiting their first owner
+publication, and bounded unreadable-owner probes. It also checks for the
+physical alternate-extension twin (audit L8-02). The logical slot is the
 filename name; unreadable-owner checks also take a structured save's proposed
 preamble name. Raw creates keep their filename-only rule, and a move exempts
 its own source. An admitted operation carries those original preconditions in
@@ -450,8 +651,9 @@ for either page size (21 metadata API calls; platform-internal syscalls are
 not counted). The existing one-temp write remains 8 and 480 bytes in that
 fixture. Proof: `page_host/production_guard_tests.rs` `l8_01_metadata_cost_is_independent_of_page_size`.
 Missing ancestors or transient inspection errors add bounded per-path probes;
-only a creating save also pays the published name lookups and the existing
-bounded unreadable-owner probe. No per-keystroke graph scan is added.
+only a creating save also pays the name lookup and the bounded unreadable-owner
+probe. The held-file check reads at most one preamble per unindexed held key,
+with no held-file preamble reads once those owners publish.
 
 A held `WholeGraph` view does not wait for later writers. Acquiring the first
 view with `whole_graph()` can wait for the initial parse; with a launch
@@ -467,14 +669,22 @@ by `assign_doc_runtime_ids` at load, using the captured documents rather than
 live editor ids. Runtime ids use 16-byte UUIDs grouped by owning page slot;
 authored ids retain their exact spelling. The writer borrows cached projections
 and derives structural ids without cloning documents or building a temporary
-owner tree. Cold build sorts borrowed ids once and bulk-builds the AVL;
+owner tree. Cold build sorts borrowed ids once and bulk-builds the persistent B+tree;
 incremental publication keeps persistent updates over changed ids.
 Resident canonical lowercase UUID keys use a separate u128-keyed persistent
-AVL with entries inside shared nodes; other spellings keep exact string keys.
+B+tree with entries inside shared leaves; other spellings keep exact string keys.
 The writer and loader share the page namespace and child-id derivation.
 Warm launch decodes those rows without rebuilding the index
 from blocks. A malformed owner slot declines the whole disposable checkpoint
-and uses the normal full build. FORMAT 19 supersedes FORMAT 18 once. FORMAT 20 (GH #741 F2: a bare marker title before a LOGBOOK drawer parses as a task) supersedes 19 once; the body shape is unchanged. FORMAT 21 (REG-BARE-TASK-HIDDEN-ROWS: a bare marker title followed only by property, planning or LOGBOOK rows parses as a task) supersedes 20 once; the body shape is unchanged. FORMAT 22 (its review r6: block regions carry lsdoc's headline end where it is not the first line's end) supersedes 21 once; the body gains that one optional field.
+and uses the normal full build. FORMAT 19 supersedes FORMAT 18 once. FORMAT 20 (GH #741 F2: a bare marker title before a LOGBOOK drawer parses as a task) supersedes 19 once; the body shape is unchanged. FORMAT 22 (D-20261102-CM4 CM-REFONLY: the referenced-name inventory also holds property-key, task-marker and priority pages, and no longer a block embed's uuid) supersedes the earlier formats once; the body shape is unchanged, and on the realistic 10k graph the file grows by 25,881 bytes (45,037,578 to 45,063,459, +0.06%). FORMAT 23 (CM step 2 batch 8: prose before a page's first block is a referencing block, so the reference indexes and cached backlink answers change for unchanged files) supersedes 22 once; the body shape is unchanged. FORMAT 24 (D-20261019-Q8, CM step 2 batch 9: a reference query matches the whole alias group and a date spelling names its journal, so memoized query answers change for unchanged files; a memo entry's byte charge now counts the plan's reference classes) supersedes 23 once; the body shape is unchanged and no field is added. FORMAT 25 (D-20261103-CMA CM-NAMES (1), CM step 2 batch 11: the file-name decoder gives OG's name for malformed percent escapes and empty triple-lowbar namespace parts, so persisted claimants, `name_by_path` and name-derived indexes change for unchanged files) supersedes 24 once; the body shape is unchanged and no field is added. None of 23, 24 or 25 has shipped beyond development builds, so a user upgrading from 22 rebuilds once. FORMAT 30 (REG-BARE-TASK-HIDDEN-ROWS, numbered 21 on the 0.9 Beta line: a bare marker title followed only by property, planning or LOGBOOK rows parses as a task) supersedes 29 once; the body shape is unchanged. FORMAT 31 (its review r6, numbered 22 on the 0.9 Beta line: block regions carry lsdoc's headline end where it is not the first line's end) supersedes 30 once; the body gains that one optional field.
+FORMAT 32 discards older checkpoints once because native Org empty-header
+classification and Ctrl-Z delimiter ownership change derived block and index
+meaning for unchanged graph files. The checkpoint body schema is unchanged.
+The graph opens through the existing cold build; the rebuilt checkpoint loads
+on subsequent launches. `pre_native_header_checkpoints_rebuild_once_then_load`
+checks the previous generation's rejection, the empty-header classification,
+equality with a cold index, and the next launch's zero-parse load.
+
 There is no additional per-edit file or byte write: the page save protocol
 is unchanged. The checkpoint remains one postcard+zstd app-data file, rewritten
 on the existing idle cadence (60 s quiet, at least 5 min between writes,
@@ -500,9 +710,44 @@ per-edit work, and never deletes or overwrites a graph file to repair a cache.
 `whole_graph_reconciled()` never serves the checkpoint: it waits for the launch
 diff, for graph-wide destructive operations and for a one-shot lookup that
 missed in the checkpoint (a cold-start `tine://` link, GH #181). The public operation
-surface is 57 operations: the methods of `Store`, `Transaction` and `PagePlan` plus every
+surface is 61 operations: the methods of `Store`, `Transaction` and `PagePlan` plus every
 public function taking either. `crates/tine-store/SURFACE.txt` budgets it per
 concept and `crates/tine-store/tests/shallow_ratchet.rs` keeps this count true.
+`InventoryScope::File(PageId)` extends the existing inventory question with
+one file's name in the captured view (O(log P + C) for C name claimants,
+no file reads or new index).
+`WholeGraph::template_names()` lists names in the same page/preorder order as
+`templates()`, including duplicates, in O(T + name bytes). Publication derives
+a sparse tree of template-bearing page slots through the core template visitor
+and patches changed pages. Checkpoint restore rebuilds it in memory; its format
+is unchanged. The Settings picker uses a fallible off-UI graph read; Edit resolves
+only the chosen name through the existing named-template lookup, and refreshes the
+names when that definition is gone. Unit cost (I-25): no persisted bytes, files or
+transport bytes per edit; an edit re-derives only the changed page's row. Resident,
+on 64-bit: about 8 B per view, 96 B per template-bearing page and 24 B per template,
+plus name bytes; pages without templates add nothing (estimate from the layout, not
+measured).
+
+`InventoryScope::JournalFilesBefore { before, limit }` lists the journal days
+files claim in the captured view from the existing day index, as a bounded window
+strictly below the cursor in descending day order, without sorting: O(log J)
+to seek, then O(log P + C²) per examined day for the existing slot lookup and
+claimant spelling deduplication (P page entries, C same-name claimants). Days
+masked by ordinary owners are examined and skipped. The Journals feed merges these windows with referenced
+days and continues past missing or unreadable bodies until the requested count
+is filled. Referenced days retain the existing O(R log D + date-name alias
+lookups) enumeration; there is no new resident or persisted index. Virtual
+fallback keeps the full union's greatest day per file identity, including
+short-year filenames shared by different centuries. A missing body recovers
+its captured physical day through `InventoryScope::JournalFile`, which names the
+file by its filename stem as the file list does, so a body that failed to read
+at load keeps its day (O(log P + C²), no parse or disk access); reference
+identity includes days outside the cursor window. The first page still lists
+the journals directory, which reports unreadable entries and shows files
+no publication has named yet. A journal file written outside the watcher reaches
+later steps by the ordinary rescan (focus return, poll, `refresh`).
+R5 adds prepared referrer text to the existing rewrite protocol, with no new persisted record.
+
 Clone setup (D-20261031-GCL) shares GS1's existing Unicode candidate rule through
 `file_kind::fold_entry_name`, so a folding volume refuses a colliding remote
 tree before checkout. This pure name helper takes no Store or transaction and
@@ -547,7 +792,11 @@ current revision and no `Change`. The launch pass takes the save in. Every
 cache-generation move made while no cache exists is recorded with the paths it
 moved (`model/derived_cold.rs`), and the pass re-derives exactly those paths,
 and the pages a hold withheld from it, from their files before it installs
-(`model/launch_patch.rs`). A move it cannot attribute to paths (a discarded
+(`model/launch_patch.rs`). A move, hold or release that lands while the install
+itself runs (a page host releasing an own create's hold) is patched in the same
+way: the install's race checks hand the build back unchanged and the pass
+re-derives again, within its bounded rounds, instead of building the graph a
+second time. A move it cannot attribute to paths (a discarded
 cache, a build-key config change, a duplicate journal day) declines the install,
 and the Ready publication builds on demand as before. The Ready publication comes
 first and its view holds each saved page once, with its last saved bytes; the
@@ -569,7 +818,10 @@ the store closed) before it reads the checkpoint and while it decodes it, and
 stops at once on one, so a race costs the decode done before it plus a cold
 launch, never the whole decode and then a cold launch. A config write or a config change never defers. If the load stops, the
 deferred changes are dropped and the recovery's first view covers their
-writes. The page host's `wait_published` means durable and indexed, as after
+writes; a file that raced one, or raced any publication while the graph is
+`Failed`, is remembered as racy so the recovery's diff hashes it, since a
+delivery can keep an old modification time and its stamp no longer moves
+(`store/load_panic_tests.rs` `a_raced_*`). The page host's `wait_published` means durable and indexed, as after
 Ready; it does not wait for the Ready view. Proof:
 `crates/tine-store/src/store/loading_save_tests.rs` (for the release and
 the race, `a_page_opened_and_closed_while_loading_builds_no_graph_under_the_writer`,
@@ -587,7 +839,49 @@ file and publishes the ones whose bytes differ as ordinary external changes
 (scenario: a sync client or restore tool rewrites a file and puts its stamp
 back; an export must not publish the stale document); `Depth::Rebuild` does
 that and then re-parses every file through the cold-launch build (Settings
-"Rescan graph").
+"Rescan graph"). `Depth::PageStamps` is `Depth::Stamps` over graph text and
+`config.edn` only, with no asset or `logseq/custom.css` walk: a planner of
+page writes reads neither.
+
+A successful explicit refresh waits for every held-page observation that its
+walk forwards to the page host, including held pages whose owner has never
+published, even when their disk stamps are unchanged. The host acknowledges
+only after delivering the observation's index publication (or confirming unchanged bytes), so a
+subsequent view includes those observations, including rename drafts recovered
+on launch. The wait uses the existing held-read observation mechanism, outside
+the store writer, with its shared 10 s bound; an observation I/O error or an
+unfinished observation returns `LoadError::Failed`, and a closed store returns
+`LoadError::Closed`. The host driver itself cannot wait for its own observation.
+This adds no scan at open or refresh: `Store::open` still starts background
+parsing, recovery still runs in the page host, and ordinary held views remain
+snapshots of their published generation. Watcher ticks still forward without
+waiting; explicit refreshes settle those pending reads too when their retry
+baseline is encountered (REG-GH609-RECOVERY-VIEW).
+
+A page delete and a rename-file-to-page take exactly one `Depth::PageStamps`
+walk per operation, before their plan; a page rename takes one per attempt,
+inside its host operation's first plan call, after the flush: the attempt
+plans from the published view, reuses that plan only if the walk published
+nothing, and otherwise plans again (a refusal or an error is decided only
+after a walk, so such an attempt may walk twice; `pages::refreshed_view`).
+A replan inside the attempt after a `Changed` admission reads the published
+view without walking again: its window starts at the attempt's walk. The walk is the only proof that the plan sees an
+external edit or a sync delivery the watcher has not published yet (debounce,
+a Poll interval, a watch that installs but never fires). After the walk, an
+edit to a page the plan reads or writes is refused by the commit's byte check,
+a file appearing at a destination path by the no-replace rename and the
+host's destination recheck, and any change the watcher publishes before the
+host admits the operation by that admission (B2); each replans. Not seen: a
+page that becomes a referrer, twin or claimant after the walk (a new file, or
+an edit adding `[[Old]]` to a page the plan does not touch) and is not
+published by admission. The rename completes and that page keeps `[[Old]]`.
+That window runs from the walk through the rest of the plan call and the
+host's path-lock wait (at most `OPERATION_WAIT`) to admission, as it did
+before the walks were cut. Cost: O(P) stamps, no assets. Proof:
+`crates/tine-graph-features/tests/page_op_walks.rs`,
+`crates/tine-graph-features/src/pages_snapshot_tests.rs`
+`a_referrer_delivered_after_the_plan_replans_the_rename` and
+`delete_detects_an_external_twin_before_selecting_a_file`.
 
 A page open never waits for the whole graph (GH #623 BR3). `Store::page_named`
 is the one page-by-name door: while the graph is loading (initial parse
@@ -601,6 +895,49 @@ canonicality comes from the published name index (`Store::canonical_claim`),
 never from rereading every page's preamble. Proof:
 `crates/tine-store/src/store/page_open_tests.rs`,
 `crates/tine-graph-features/tests/br3_page_open_before_ready.rs`.
+
+A page create, delete or rename, the first save of a day's journal included,
+patches the published name index with the names it changed, and the live name
+lookups (claimants for twin checks, the page list, the journal day index) adopt
+that index: the next lookup or listing opens no other page file and lists no
+directory (cost-model audit 2026-11-02 row 3). The day index patches every
+journal file the capture took, whatever kind the publication gave it, so it
+names what the page list names. A path read of a live file its name's
+claimants lack, before the watcher publishes it, adds it only when no other
+name can claim that file: a journal (its file name is its name) or a page
+path the current page list does not list. Any other such read drops the
+claimant memo, and the next lookup lists again. A read of a file a host holds
+changes no memo: its owner's bytes name it, not the file ((G)). Name lists and
+path reads outside the writer change a memo only at the generation and held
+epoch they observed. Launch and rebuild prepare the inventory and classify
+discovery errors before taking the cache write guard. One stamp check covers
+the parsed rows, their name-only claims and the discovery errors. Parsed rows
+supply their own names, including duplicate journal claimants. A rebuild
+can reuse its reads across an ownership change at the same generation.
+An unchanged release keeps the owner's observed name until the watcher
+delivers any newer bytes. If the rebuild observed the file absent, release
+retires its claim, parsed row and errors together. Rescan certifies a
+replacement listing outside the writer if the installed generation is
+superseded. A replacement walk whose stamp has moved leaves the current names
+and errors intact. Each store serializes explicit Rescans from hash
+reconciliation through publication. Page opens use the store writer as
+usual. The first lookup of an absent name
+of each kind after launch still lists once, because
+the launch index does not vouch for files that arrived after it. Proof:
+`crates/tine-store/tests/og_perf_publish.rs`,
+`crates/tine-store/src/model/derived_tests.rs`
+(`a_journal_only_the_capture_names_joins_the_day_index`,
+`a_name_walk_during_a_release_keeps_the_released_page`,
+`a_path_read_of_a_held_file_does_not_join_the_claimant_memo`),
+`crates/tine-store/src/page_host/recovery_tests.rs`
+(`rebuild_keeps_the_name_of_a_page_released_before_publication`),
+`crates/tine-store/src/watch/rebuild.rs`
+(`overlapping_rescans_publish_consistent_views`,
+`a_rejected_name_walk_cannot_restore_a_repaired_error`,
+`releasing_an_owner_only_claim_removes_it_from_the_rebuilt_listing`,
+`shutting_down_removes_an_owner_only_claim_from_the_rebuilt_listing`),
+`crates/tine-store/src/store/panic_isolation_tests.rs`
+(`an_own_create_a_capture_missed_is_named_after_refresh`).
 
 While a page host holds a page (STEP3 §5, amendment A-V4), its publication
 consumer is the page's only index writer
@@ -644,7 +981,7 @@ identity. The relation ends at source eviction or host stop, with no retained
 orphan key after cleanup completes. Eviction checks use the existing folded-leaf
 bucket, not a scan of registered keys; the move relation is process-local.
 B1 and (G) are unchanged. The live proof is
-`page_host::binding::tests::rename::a_completed_move_stays_visible_when_the_receiver_closes_first`.
+`page_host::binding::tests::apply_tests::a_completed_move_stays_visible_when_the_receiver_closes_first`.
 A disk disappearance never removes a held page's row; an owner's absent
 publication does. One identity
 rule (`Graph::identify`: the canonical existing parent, `Outside` when it
@@ -676,18 +1013,21 @@ owner read settles the stamp and later reads ask no one. A failed observation
 answers its read error, never `NotFound`. At the bound, or once the host has
 ended, it reads again without asking. Before the owner's first publication it
 parses the file without publishing it. `page()` is never called on the host
-driver's thread (a debug assertion). A journal day the index has no file for
-first stats the day's other accepted file names (its spellings at every
-numeric width the parser reads, `JournalFormat::accepted_stems`, at most
+driver's thread (a debug assertion). A journal day the index has no file for,
+whose canonical title CM's real-name owner leaves unclaimed, first stats
+the day's other accepted file names (its spellings at every numeric width
+the parser reads, `JournalFormat::accepted_stems`, at most
 `WIDTH_RENDERINGS_MAX` width renderings per pattern, times the graph-text
 extensions) and reads a file the watcher has not observed before
 resolving the name again: an unheld one through the watcher's exact-path
 reconcile, a held one through its owner as `page()` reads it, whose read error
 is the answer (GH #863). If the name still resolves absent (an owner before
 its first publication, a file the watcher could not read, also on a later
-lookup), that file's own read or read error is the answer, and so is a stat
-error other than not-found: never an empty day. So a creating save finds
-a day delivered unobserved instead of making a duplicate. A write computed
+lookup), and CM still leaves its canonical title unclaimed, that file's own
+read or read error is the answer, and so is a stat error other than
+not-found: never an empty day. So a creating save finds
+a day delivered unobserved instead of making a duplicate. A journal masked
+by an ordinary file stays absent through this probe. A write computed
 from a page parses the bytes whose revision guards it (`Store::read` then
 `Store::page_of`; A-V4b), never `page()`. With no host running nothing is
 held and every path reads the file. Proof:
@@ -747,19 +1087,100 @@ A page's alias group (the page header's rows, `InventoryScope::AliasGroup`,
 D-20261019-AL2) is the class walk at read time; nothing is stored for it. The
 owners of an alias key are read in plain text order of their graph-relative
 paths, and every resolver opens the first (the owner rule); the stored owner
-map and its checkpoint encoding are unchanged. Proof:
+map and its checkpoint encoding are unchanged. Members retain their journal
+kind through inventory projection. When a fileless day's canonical title is
+claimed by an unrelated ordinary file, the string-only group wire carries an
+unclaimed authored spelling of that day. The day appears once, never as its
+unrelated ordinary claimant, and every spelling excludes its own day. Proof:
 `crates/tine-store/tests/alias_groups.rs`.
+
+What a `[[name]]` link opens has one answerer, `WholeGraph::link_target`
+(`store/inventory.rs::link_target_in`; [conceptual model](conceptual-model/SPEC.md) §2.3, opening). A name
+first takes the opening claimant of that literal name. In particular an
+ordinary date-named file retains its own spelling (D-20261107-KD); another
+accepted spelling can still name the day's journal. Without a literal file,
+the graph's journal answerer (`JournalFormat::parse`: configured formats and
+fixed fallbacks, D-20261102-JDL) tries that day's active journal, then the
+alias owner. An active claimant always opens itself, including an empty or
+blank file (D-20261106-R13-C4). Live entries never set the retired `empty_alias`
+flag. Named routes, links and exact-path opens all retain that file. An
+alias owned by a journal opens the journal. A name nothing claims or aliases is
+a journal exactly when it parses as a day (`JournalFormat::absent_link_is_journal`,
+exported to the frontend through wasm so the unknown-name fallback runs the same
+code). `page_inventory` entries carry the answer as an optional
+`link: {name, kind}`, sent only when it differs from the entry itself (most
+entries carry nothing). The field is in-memory and derived per read: nothing is
+persisted or checkpointed. An `inventoryDelta` entry carries it computed at the
+delta's `rev` (a link depends on the key's alias owners, which travel in the
+delta, and on file claims, whose change refetches). Reactive alternate-date
+readers subscribe to both their literal bucket and the canonical journal
+bucket they read, including a currently absent canonical row. Proof:
+`src/pageIndex.test.ts`, `src/render/PageRef.workingSet.test.tsx`. Content changes alone do
+not change name routing. Published `answers` v1 stores the lookup answers at
+publication time (`docs/contracts/quick-share.md`). Existing snapshots retain
+their stored redirects, including the former empty-alias answer; new snapshots
+record real-file-first opening. The frozen reader never reclassifies old rows.
+Proof: `crates/tine-store/tests/inventory_delta.rs`
+`a_delta_keeps_the_link_answer_fresh`,
+`real_file_opens_itself_even_when_empty_and_aliased`,
+`real_file_opening_is_independent_of_content_and_alias_edits`, `src/cmConformanceNavigate.test.ts`.
+
+Date-shaped alias endpoints use the configured journal interpretation even
+without a real journal. The existing alias relation maintains only its
+authored date endpoints by day alongside its raw rows. Component walks join
+accepted spellings and those endpoints, excluding every literal ordinary
+claim unless an explicit alias edge joins it (D-20261107-KD). Opening uses
+the same date-endpoint buckets for direct declarers. Literal name/page query
+leaves use the literal real claim first; reference leaves use the component.
+FORMAT 28 invalidates retained reference/query answers once; the body schema
+and graph files are unchanged. Live namespace rows carry their tree parent
+candidate as `parent: {name, kind}` (`store/inventory.rs::tree_place`; SPEC
+§Namespace tree): the typed page the last prefix with a nonempty page key other
+than the row's own names, kept only when its folded page key has fewer
+`/`-separated parts than the row's (empty parts count). It is a pure function
+of the row's name, the real page owners and the journal format, so an
+inventory delta carries only its own keys' rows and no other row's candidate
+goes stale. A day whose title has a prefix with a nonempty page key carries
+`namespace_day: true` (sent only when true). Tree, macro and hierarchy attach a
+row below its candidate only when that typed row is listed (no alias); a row
+without one is a top node, shown when it has a child or is a namespace day.
+They never jump to an ancestor. Frozen published v1 rows omit both fields and
+retain their previous readers. Proof: `crates/tine-store/tests/inventory_delta.rs`
+`a_spaced_slash_day_keeps_its_folded_month_through_deltas`,
+`a_date_normalised_prefix_names_its_day_through_deltas`,
+`src/components/Namespace.inventory.test.tsx`.
+
+An ordinary file claiming the configured canonical day title remains distinct
+from the virtual journal named by another accepted spelling (SPEC §2.3).
+Both typed inventory rows can have that displayed title. The virtual journal
+retains an unclaimed opening spelling in its existing `link` field; entity
+gestures preserve it while a literal link using the ordinary filename still
+opens that file. Count panels distinguish `(kind,key)` in the same count walk.
+A virtual journal has no physical self page to exclude from references or links.
+
+Which references name a journal day (Linked References, `[[day]]` backlink
+counts' needles) is every spelling the journal answerer accepts for that day:
+the spellings it renders plus every explicitly referenced name it parses to the
+day, read from the in-memory explicit-reference index. The fixed 64 ordered
+shards are merged and joined to a sequential cursor over the resident authored
+name table: O(E log 64 + V) merge work over E explicit keys and V spelling
+rows, plus the existing active-referrer checks, without a per-digit-name
+spelling-table lookup or a new index. Publication and checkpoint
+representations are unchanged. Proof:
+`query/reference_spelling_tests.rs::authored_spelling_sweep_does_no_per_name_tree_lookup`.
 
 Every per-page index of a generation (this relation, the explicit-reference
 index, the candidate signatures, the name keys and the rest) is patched by the
 files its publication names plus every row the page cache changed since the
 previous capture (`Graph::take_touched`), so a generation never lacks a
-mutation its pages root contains. The case that needs the second set: a failed
-transaction caches the files it wrote and an outside writer's replacement
-together, then publishes them as an Own and an External change; the first
-capture sees both, the second reuses it. Proof:
-`model/index_oracle_tests.rs`
-`split_own_external_publication_equals_a_fresh_build`.
+mutation its pages root contains. The rows no publication names come from a
+host save while the graph is `Failed`, which publishes nothing; the recovery's
+diff publishes only what it found. Proof:
+`store/load_panic_tests.rs`
+`a_save_while_a_rescan_failed_reaches_every_index_after_recovery` (fails if the
+capture ignores `take_touched`). The mixed-sequence tests in
+`page_host/binding_fresh_tests.rs` prove the indexes for the rows a publication
+names; they do not reach this case.
 
 ## Page host binding (step 3b)
 
@@ -782,6 +1203,146 @@ down and `draft_status` says why. Unit cost: none beyond the drafts below; sessi
 flag, the retirement map, a caller's reply slot and a running rename's order
 are memory only.
 
+Every page rename is planned as a `HostOp`, including one moved page.
+Merge realization ([conceptual model](conceptual-model/SPEC.md) O6 and P4) uses the original physical
+survivor and source bytes. Survivor header lines and both bodies retain their
+bytes and terminators outside legal name spans. Nonclashing source properties
+join the header; source titles, equal or differing property clashes and protected
+header syntax remain in one leftover block between the bodies. A blank header line is
+not a leftover line and is not carried over. A
+leftover keeps each moved header line's bytes together on one line, ended by
+that line's own terminator (else an inserted one). In Markdown, original
+outline prefixes and whitespace-only remainders go on the leftover's title
+line, so no moved byte starts a continuation line where it could open a block;
+with none, the title is empty (or a leading blank original line) and the raw
+text starts with a newline, so an old property cannot promote. A target
+header's outline prefixes are positional: its j-th output header line takes
+its j-th prefix (the first is the block's bullet), and prefixes left over are
+leftover bytes. An ordinary unchanged save cannot
+promote the old source title, including after earlier body roots are removed.
+During merge, a childless first-root survivor header is realized as a native
+preamble, with its protected outline prefix and any nonauthoritative title
+retained in the leftover. Headers with children retain their body parent.
+Source first-root header children remain beneath the inert leftover at their
+original depth, before the remaining source roots, with their ordered origins.
+Ordinary first-property page authoring retains its existing
+promotion rule. This does not decide edits exposing a different, unguarded
+property-only body (Q-SAVEAUTHOR), or closure under Logseq's own saves. Org
+leftovers use a quote container so source directives cannot retitle the page
+in Logseq. Alias fields form one survivor-first union after substitution,
+deduplicated by exact parser-decoded names, keeping the first original spelling.
+Still-distinct raw alternatives remain interpreted native leftover members.
+The reader's property member parser
+owns tokenization; wrappers, odd spacing and unknown remainders remain
+protected text.
+The merger reads both headers, places their lines and validates the survivor
+through one parser view of page properties (`block_regions::page_properties`):
+Markdown `key::` lines, Org `#+KEY:` directives and the Org head drawer; the
+alias key a declaration may rewrite is the parser's key range, never a search
+of its own. A source drawer's joining entries go into the survivor's drawer
+before its `:END:`; with no target drawer, one source drawer opens the survivor
+header, before any directive (in Logseq a directive before a drawer hides it).
+A source drawer whose entries all join or independently satisfy alias
+consumption has redundant complete delimiters. Only those delimiters may be
+consumed; remaining source property fragments retain native block-property
+ownership outside quotes. Every target physical frame stays in order, and new
+non-alias joins enter its last physical segment.
+When alias fields combine, complete parser-owned member tokens move into the
+active field; their names are original pieces rather than inserted copies.
+Protected duplicate wrapped members retain their property owner in the inert
+leftover. Member selection also applies within the retained declaration:
+duplicate encoded members and protected spacing relocate with their original
+property owner; a native alias key assembles the active selected members.
+The active field is the first declaration with members, survivor first; a
+declaration whose value has none (wholly quoted, empty) is protected leftover
+text. If neither input has members, all survivor memberless declarations stay
+in place and source declarations become protected leftovers. A rebuilt active
+field keeps its selected original declaration's terminator. A line ends at CRLF, LF
+or a lone CR in both formats (mldoc `eol_chars`); the merger splits lines,
+reads terminators and maps outline offsets through one owner
+(`doc::physical_lines`, `doc::line_terminator`, with parsers reading the
+same-length `org::lone_cr_to_lf` view), so lone-CR and mixed-ending pages merge
+with every original terminator kept. A redundant alias line's LF or CRLF may be
+consumed, as may its lone CR. Lines the merger inserts take the
+survivor's line convention (`doc::line_convention`, shared with saves),
+including Org's leftover frame. An empty Org headline uses the native codec's
+round-tripping spelling with that convention.
+An empty native Org preamble drawer is metadata with one header origin, even
+without property entries; it is not promoted into a prose body row.
+Preamble prose is already a separate visible body row in the reader.
+The merger materializes it as an outline row, keeping target prose before target
+outline bodies and source prose after the leftover and before source outline
+bodies. Each such row has its single original body identity and query images;
+it is not part of both the combined property header and the leftover.
+
+Name rewrites retain original pieces in source order. Their only encoding
+insertions are paired `[[` and `]]` around a changed semantic name; tag hashes
+and existing wrappers remain protected originals. Merge relocation and approved
+alias consumption have a separate complete-file trace. Native conformance
+requires the frozen native combined admission, including individual stored
+query identities and exact-output save observations for every retained file.
+The observations include every descendant, the native first-root classifier,
+serialization with the actual layout options, and an independent reparse.
+Markdown requires nonpromotion and full document equality; Org additionally
+requires byte-exact serialization. Historical descriptor comparisons do not
+certify native layout or save closure.
+Native occurrence kinds follow semantic property ownership across link/tag
+encodings. A page-link node used solely to wrap its enclosing tag's identical
+name is that same semantic site; separate declarations and different child
+names retain their multiplicity. Conformance evidence also exports the concrete
+scanner occurrences, so that projection remains inspectable.
+
+Every changed rename/merge file has an ephemeral `TextTrace`: a complete
+input partition, original/inserted output placements, the legal span
+substitution, and explicit scoped alias consumption. The checker verifies
+complete before/after coverage and retained-or-consumed multiplicity before
+the host admits any writes. Only native alias syntax with a retained native
+declaration witness, or an identical rendered alias-member token with a
+retained member witness, can be consumed under the alias exception. Separately,
+complete parser-owned source drawer markers can be consumed when all entries
+join the native output header or independently satisfy alias consumption.
+Target and retained day markers stay original. A failed certificate is a typed
+`TextRealization` refusal. Malformed imported text or an external edit whose
+layout cannot realize separate ordered bodies refuses the entire proposal;
+the original files remain available to edit or merge manually. Merge bytes
+use the existing prepared rewrite step under the revision guard, exact old
+byte comparison, and Org/conflict-marker firewalls. A merge never falls back
+to a reference-only rewrite when its prepared inputs differ. Certificates,
+origins and unrealized-site reports create no durable record or transport.
+
+The frozen [rename and merge domain](contracts/rename-merge-domain.md) defines
+decoded-name first-spelling ownership, parser-owned quoted members, physical
+target-frame preservation and every named prepublication refusal. Multiple
+drawers and alternative spellings of one decoded alias are covered where the
+complete native certificate passes. A title whose actual rewritten identity
+disagrees with its namespace image refuses as `Q-TITLE`, including a stationary
+namespace whose inner reference changes. A missing native member map remains
+`F-LINK`; no guessed source coordinates are used.
+
+Renames and confirmed merges rewrite bare `alias::` / `aliases::` members
+(Org `#+alias:` / `#+aliases:` too) through the same reference scanner and
+guarded save as links (D-20261105-CM13, deliberate OG difference). The
+explicit-reference index includes declaring files even without another link.
+The selected member's identifying spelling supplies one substitution for
+aliases, links, tags, namespace files/titles and stored query arguments,
+including retained referrers and fileless sources (CM-B4, SPEC §5.3).
+Selecting Machine Learning through ML therefore sends B and B/x to
+Machine Learning and Machine Learning/x everywhere. Making ML its own page
+instead keeps ML as the destination spelling.
+Renaming an alias-only name rewrites every declarer without choosing a source
+owner, moving its contents, or creating a file for the alias (CM12). It has
+no OwnPage answer. A redirecting empty alias target selects its unique
+declaring owner through the shared CM11 selector and retains the empty file.
+Same-key alias respelling is a rename. Ambiguous target owners still refuse.
+Single-page selection refuses unsaved input only where the rewrite changes
+it, and includes held referrers absent from the index. Admission checks that
+selection's held buffers, versions, saved status, spellings and membership.
+An unchanged flush permits plan reuse only with identical held input and
+unchanged graph revision/config after the attempt's walk (above); otherwise
+selection runs again.
+Read-only host planning retains its writer and path locks, with the same
+`OPERATION_WAIT` bound on acquiring them. A timeout refuses before drafting.
+
 **Rename order (option 2, SPEC-s3 s3.2).** While Tine runs, a host rename
 publishes its destination first, then its rewritten referrers, then its
 source's deletion. A referrer's save waits until the destination's own save
@@ -789,14 +1350,209 @@ has published durably (directory sync) at the operation's version, and the
 deletion waits for every other page (`page_host/order.rs`). Scenario: a disk
 error (a full disk, an I/O error) keeps failing the destination's save; the
 old file and every `[[Old]]` link keep resolving, and the rename finishes
-once the write succeeds. The order is memory only:
+once the write succeeds. The pairing survives relaunch (ADR 0082,
+REG-RENAME-CANCEL-RELAUNCH): an operation with moves writes a **paired
+operation draft**, the ordinary `TINEDRF2` envelope whose body is an escape byte
+`0x00`, tag `0`, the ordered records and the zero-based `(receiver, source)`
+record index pairs. The page host's `Order` is the one answerer of "may this
+source be removed now, and what is still owed": it adopts the pairing at the
+draft's durable terminal, and `Host::launch` reinstalls it, with the same order,
+from the scanned drafts before any recovered save or choice.
 - A stop saves nothing gated; the operation's draft carries those pages.
-- A launch completes the rename from its drafts, with no order. Across a
-  crash only no loss and completion hold. Accepted effect: a crash while the
-  destination's write is also failing can leave the page with no file until
-  the write succeeds; its bytes are in the trash or the drafts.
-- No chaining: an operation over any page of a running order waits until
-  that order ends. A deletion answers `Waiting`. A rename waits up to
+- A launch completes the rename from its drafts in the same order (receivers,
+  then referrers, then source removals). The paired draft is immutable: launch
+  does not explode it into page drafts, and a newer page draft supersedes a
+  member's editor text without splitting it. A legacy operation draft (the
+  nonempty record-vector body) recovers exactly as before, exploded and with
+  no order. An older Tine reads a paired body as an empty vector and
+  quarantines it, so it never replays a paired source as a lone deletion.
+- A recovered page an order waits for whose file already holds its exact
+  record (it published, or its trash step ran, before the process died) is
+  saved again with the same state, which re-witnesses its file and directory
+  durability. It is not refused as an outside change, and the order moves on.
+- A source is removed only after two receiver checks under both path locks:
+  the receiver's disk bytes equal the certified receiver image immediately
+  before the trash step, and again after the source's trash, trash sync and
+  directory sync. A failed first check holds the removal (the source stays);
+  a failed second check keeps the operation draft, which holds the source's
+  text as its base, so the text is never only in trash. Equal bytes certify
+  the receiver only with a durability witness for them: the host's own
+  durable publication of that file, unchanged since (or a weak graph, which
+  offers none to wait for). Bytes another program wrote, or a write a power
+  cut may still revert, hold the removal like different bytes. The second
+  check does not surface the receiver's read; its next observation does. An
+  exact, witnessed receiver observed later resumes the pair.
+- **Newer text on a source** whose pair may still remove it supersedes the
+  removal. Before that text's save starts, a decision record with choice `2`
+  (superseding input: the page version, its base and the text) is written
+  through the draft vehicle path, so no relaunch replays the removal over
+  the newer file; while draft I/O is down, or when that write fails, the save
+  waits. When the save publishes, the pair is **disarmed** if the original
+  text is still anchored (the newer text equals it, or the receiver holds its
+  certified image), else **retained**: the newer file stays, the operation
+  draft keeps the source's admitted text as its only copy, the original
+  removal stays disarmed across relaunch while sibling pairs continue, and the
+  operation's pages stay held (no chaining). A launch recovers neither the
+  source's deletion record nor a removal for such a pair.
+  One host check answers whether a receiver holds its certified image (equal
+  bytes plus the witness), and every pair decision asks it: both removal
+  checks, a held pair's resumption, Use Disk's choice and phase, and a
+  launch's decided pairs. The witness is memory only and kept only for the
+  receivers of unresolved pairs, so none survives a relaunch: at launch a
+  receiver whose bytes match certifies nothing, and a decided pair whose
+  source left its slot stays restore or retained (below), with its operation
+  draft keeping the source's text, until the source's own save publishes
+  that text again (the guarded restoration below). Publishing the receiver
+  again does not end either phase.
+- **Use Disk on a pair's endpoint** (a conflict's Use Disk, or the host-level
+  Discard of a recovered page), on its unwitnessed receiver, on a receiver
+  that does not hold its certified image (by the check above: equal bytes
+  another program wrote count as not holding it), or on a source whose pair
+  is undecided, first writes a decision record
+  `p-<page-hash>-<nonce>-<op-uuid>-<member>.draft` (escape, tag `1`, the
+  16-byte request id, the chosen endpoint's member index, a new write
+  sequence, choice `0`), through the draft vehicle path (temp, fsync, rename,
+  directory sync).
+  Only once it is durable does the receiver take its disk state, the source
+  revert to its disk bytes and the request answer; a write that fails refuses
+  the Discard `DraftFailed`, and one that may have reached the disk still
+  disarms the pair. This also resolves a held or blocked pair at once, with
+  no relaunch: its pages stop waiting. A durable cancellation disarms that pair across every
+  later launch: neither its receiver's nor its source's operation record is
+  recovered. A source's decision cancels only the source's removal: no
+  relaunch reinstalls it, and the receiver's record still recovers; a later
+  Use Disk on that receiver records the full cancellation. Sibling pairs
+  continue; referrers keep today's cancellation behaviour (their rewrites
+  still publish).
+- A decided pair whose source is no longer at its slot keeps the source's
+  admitted text (its record's base) in the operation draft: **restore** when
+  the slot is empty and Tine's trash holds that text, else **retained**
+  (custody only). The host's guarded restoration puts that text back into
+  the source page at risk over an absent base; its own draft and guarded
+  create publish it, refused over an occupied slot, a claimant or twin, or
+  unsaved text, and that publication cancels the pair. The window does not
+  offer restoration yet (follow-up): the draft keeps custody meanwhile.
+- A source anchors its original text only while a **source witness** of that
+  very file succeeds (`HostIo::source_witnessed`; `Host::source_original` is
+  the one answerer; REG-LAUNCH-CUSTODY-SECOND-CUT). Recipe: on one handle,
+  read the file and stat it, fsync it, reread it and stat it again (on
+  Windows the handle opens for read and write, which its flush needs). Both
+  reads must equal the admitted text and both stamps must agree. Then sync
+  each directory of the file's chain once, from the graph root down,
+  recording each directory's identity first. Finally check that the path
+  still names that same unchanged file and that every directory is still the
+  one recorded (the watcher's directory identity; a lookup that fails, or
+  finds no directory, fails the witness). The answer is **durable** (D), **weak** (W: a directory sync
+  reports the save path's tolerated "unsupported" set, as on NFS, FUSE or
+  Android shared storage, or the platform is Windows, whose graph-folder
+  sync is no flush) or **failed** (U, naming its step: containment, open,
+  read, file sync, reread, changed, directory sync or replaced). Each failed
+  witness adds one `storage_diag` count under `custodySourceWitnessFailed`,
+  keyed by step. D and W anchor exactly where matching bytes did before (W
+  is today's weak-filesystem behaviour). Other bytes, an absent slot and an
+  unreadable source keep their earlier rules. A failed witness anchors
+  nothing; the next decision witnesses again:
+
+  | Decision | D or W | U (failed witness) |
+  |---|---|---|
+  | Launch, a decided pair | cancelled once the receiver reads (an unreadable receiver keeps it retained, as before) | retained |
+  | Use Disk on the source | cancelled, receiver not read | reads the receiver: certified → cancelled; readable but not certified, or unreadable → retained (the choice is recorded, not refused) |
+  | Use Disk on the receiver | cancelled | certified receiver → cancelled, else retained |
+  | Newer text published on the source | disarmed | certified receiver → disarmed, else retained |
+  | A restoration's publication | cancelled | stays restore |
+
+  A publication runs the full witness on its slot, never its own published
+  bytes plus a stamp. At the receiver's pre-check a read error fails the
+  save and leaves the pair's phase as it was; a readable receiver without
+  its certified image holds the pair. A witness that keeps failing leaves
+  the pair where the table puts a failed witness (retained; a restoration stays restore), its draft kept and its pages editable, until a witness
+  succeeds or the receiver certifies (accepted: no other exit).
+  Launch witnesses only where the result can change the pair: a source whose
+  bytes match, of a decided pair whose two reads both succeeded (an absent
+  receiver counts as read; an unreadable one keeps the pair retained with no
+  witness), each source once. It shares one directory pass: those sources'
+  file steps, then the launch's own directory pass extended with
+  those sources' chains, then the final checks. So a launch syncs the same
+  directories as before plus one fsync per witnessed file. Measured for
+  1,000 decided pairs under 4 shared page directories (Linux ext4, release
+  build, `launch_witness_cost_for_1000_pairs_under_4_directories`): before,
+  5 directory syncs, 0 file fsyncs, 1,000 reads, 45 ms; now, 5 directory
+  syncs, 1,000 file fsyncs, 3,000 reads, 82 ms; a separate witness per
+  source would take 2,005 directory syncs (102 ms). Outside launch a custody
+  decision on a matching source costs one fsync, two reads and one sync per
+  chain directory.
+
+  Accepted limits. The trust model covers crashes, torn writes, disk errors,
+  sync delivery, external editors and honest concurrent instances. It does
+  not cover a program that rearranges the namespace, or swaps a file, inside
+  the witness's own window. So nothing is designed against these three,
+  like the same-tick limit M3-1:
+
+  | Limit | What gets past the witness | Why it is accepted |
+  |---|---|---|
+  | L1, same-tick write and restore | Another program persists other bytes and puts the admitted text back in the cache within one timestamp tick, before the reread: both reads and both stamps agree. | A rewrite inside one stamp tick, timed to the witness, is outside the trust model (as M3-1). |
+  | L2, directory swap across the parent sync | A page directory is moved out for its parent's sync and moved back before it is opened: every identity matches, but the sync covered a namespace without the entry. | Rearranging the namespace inside the witness's window is outside the trust model. |
+  | L3, publication with a replaced temp | After Tine's rename and before its read-back, the synced file is replaced by an identical unflushed one. This now affects only a receiver's certification: a source's publication runs the full witness. | Replacing a just-renamed file inside Tine's own window is outside the trust model. |
+
+- A decision this code does not act on (reviewed text `1`, or superseding
+  input `2` on a receiver) or an unreadable or mismatched decision naming a
+  readable paired operation blocks that operation's source removals and
+  raises a draft error;
+  it stays in place, never quarantined. A malformed paired operation draft is
+  quarantined intact like any unreadable vehicle. A launch whose draft
+  directory sync fails blocks every source removal until a successful draft
+  store Retry or a later launch; the Retry re-arms them in place.
+- Retirement: the paired draft retires whole once each pair is settled,
+  cancelled or disarmed and no page is at risk: superseded page drafts first,
+  then the operation draft, then its decisions. A paired record a newer
+  vehicle superseded counts as history then. A retained pair is unresolved,
+  so whole retirement never releases the only copy of the original text. A
+  later operation never absorbs a paired draft: its records never leave their
+  pair as standalone page drafts. A decision left by a crash after its
+  operation is durably absent is removed at launch.
+- **Settlement rewrite.** When one pair of an operation with several settles
+  (its second receiver check passed), is cancelled (Use Disk) or is disarmed,
+  its source becomes a draft candidate and the operation draft is rewritten
+  without that pair and its two endpoint records; the other pairs, their
+  decisions and the shared referrer records stay. The rename primitive never
+  replaces a file, so the rewrite is a fresh `op-<uuid>.draft` (same format,
+  member indexes renumbered) plus a copy of each surviving pair's decision
+  under the new request id, each through the draft vehicle path, and only
+  then are the original draft and its decisions unlinked (directory sync
+  each). The rewrite commits at that unlink: a failure or a crash before it
+  leaves the original draft byte-identical, and a launch that finds a paired
+  draft holding a strict subset of another's records ignores it as an
+  uncommitted rewrite and removes it. A crash after it reinstalls only the
+  remaining pairs. The operation's pages are busy while it runs. It runs only
+  once no page of the operation owes the publication of its record: while
+  the operation is still being saved its pairs settle in turn and the draft
+  retires whole, so a rename of many pages costs no rewrite, and one stalled
+  pair (held, retained or waiting on a choice) no longer keeps its finished
+  siblings' records. Nor for an operation with a decision this code does not
+  act on. The last pair leaves through whole
+  retirement (unlink and directory sync). Cost per rewrite: one private write
+  of the remaining records (file fsync and directory sync), one unlink and
+  directory sync for the original, plus one decision copy (write) and one
+  decision unlink per decision; no graph read, IPC or render. The new draft
+  is the old one less the settled pair's two records and one index pair:
+  with 1,000-byte texts and one referrer, 6,132 bytes become 4,098 for a
+  2-pair operation and 12,234 become 10,200 for a 5-pair one, one file each.
+- A paired source's removal takes its destructive step only while draft I/O
+  is up; while it is down (`draft_status` names why) the removal waits.
+- **Ownership (call 21).** The graph's owner lock is the only serializer of
+  its draft namespace. One function answers whether a starting host owns it
+  (`src-tauri/src/owner/lease.rs` `draft_ownership`): the desktop window and
+  `tine serve` own it exactly when their claim holds the lock; mobile, with
+  no command-line owner, always does. A host whose claim yields no lease (the
+  lock call failed or is unsupported) starts with drafts unowned: it reads
+  the namespace but never creates, writes, syncs or retires anything there,
+  Retry cannot bring draft I/O up, an operation that needs a draft and Use
+  Disk on a pair refuse `DraftFailed`, and paired removals wait. Page saves
+  are unchanged (their custody marker included).
+- No chaining: an operation over any page of a running order, or of a paired
+  operation draft with a pair still unresolved (armed, held or blocked),
+  waits until that order ends or the pair resolves. A settled, cancelled or
+  disarmed pair releases its pages before its draft retires. A deletion answers `Waiting`. A rename waits up to
   `OPERATION_WAIT` (10 s) and is then refused `Busy`, changing nothing.
   Feature writers run as host operations too. Admission holds no caller-side
   reservation: it compares the planned bytes and context under the path locks.
@@ -822,7 +1578,10 @@ once the write succeeds. The order is memory only:
   applies. A window Move is an ordinary edit and keeps the debounce. A
   window Submit skips it: the window already waited for the end of the
   typing burst (`client.ts` `SEND_DEBOUNCE_MS`, `SEND_MAX_WAIT_MS`), so the
-  typing wait has one owner (PERF-FIXES D1). Proof
+  typing wait has one owner (PERF-FIXES D1). That wait is unacknowledged: a
+  renderer crash or an OS kill of a foreground window loses up to 1 s of input
+  the window has not sent, an accepted loss (`docs/storage-model/README.md`).
+  Proof
   `progress_tests.rs`
   `a_caller_operations_pages_skip_the_debounce_but_not_a_failed_saves_backoff`,
   `a_window_move_keeps_the_debounce_and_a_submit_does_not`,
@@ -845,6 +1604,23 @@ submits on the 60-block page: 1 file, 541 B, 2 syncs). Measured by
 `crates/tine-store/tests/host_edit_cost.rs` with every host write, byte and
 sync counted at the `HostIo` seam. A save also costs 2 whole-file reads and
 3 parses (1 of the old source) per edit.
+
+**Command-line block edit unit cost (I-25, card DuDHQ).** A `block.edit` of an
+existing page's block is one request and one reply, and one host operation,
+so it drafts: two files (the page's temporary file, and the draft carrying the
+new and the old page; 216 B on a 1-block page, 2873 B on a 60-block one) and
+five syncs (the page's temp file and directory; the draft's temp file,
+directory and retirement). It reads the whole file 5 times, each owed above:
+the owner's read (`PageHost::read`), the plan's staging, the host's admission,
+the save's base guard and the publication read after the rename (GH #623).
+It parses 4 times: the owner's parse of the bytes its
+revision guards (A-V4b), the serializer's parse of the old source and its
+round-trip parse of the new bytes, and the publication's row (R8). The owner
+checks and answers from the serializer's parse, which the plan hands it
+(`HostOp::saved`). It does not parse again. It reads a page's name once.
+Transport bytes are unchanged. Proof
+`src-tauri/src/owner/owner_tests/write_cost_tests.rs`
+`a_block_edit_spends_its_lower_bound` (1-block, 60-block and 2 MiB pages).
 
 **Sessions.** Every host launch and every `page_window_reloaded` draws a
 process-unique session; the reload answers it with `next_id`, one past the
@@ -882,9 +1658,40 @@ while the host owes it a save: a failed attempt (the notice), a conflict, or
 any version the host took from this window that has not published. That last
 is the client's one publication-debt predicate (`HostClient.owes`): a taken
 version no true `page_wait` answer has discharged. Only true discharges it.
-A false answer under a terminal notice (conflict, failed save, failed index
-publication) keeps the page while the notice stands. Any other false (a failed
-call, a host that ended) keeps it and asks again after a pause. A new session
+A refusal under a terminal notice (conflict, failed save, failed index
+publication) answers `{refused: files}`: the current graph-relative files of
+the needed keys whose own state refused, and only those, as the host spells
+them now (a key is opaque and is never shown). A refused graph switch names
+them (tine#1041). It
+keeps the page while the notice stands.
+A wait asked with `departure` (the window is leaving this graph for another)
+first sets aside each need the host may leave to its draft: a settled
+conflicted page at or past the needed version, asked without a block witness,
+that no window is subscribed to, with nothing working on its key, no draft
+vehicle of it still owed to the launch census, no surfaced draft error naming
+it, and a durable draft that is exactly its text, base and version
+(`Host::exact_copy`, the answer the host's own stop gives for a page at risk).
+A window subscribes with `page_open`, which it sends when it first works on
+the page: a block of it enters editing, a command changes it without an
+editor (a task checkbox, a block id stamped for a copied reference, a move
+that names it as an endpoint), the page is created, or the pages a window
+has loaded are re-read after an explicit draft recovery. A page that is only
+displayed is not subscribed. The subscription outlives that work while the
+host owes the window a save (the window-close rule below), so a conflicted
+page holds the switch from the moment a window first works on it until the
+conflict is resolved. The
+returned revisions say nothing about a key set aside; its draft stays on disk
+and the next launch of the graph recovers and reports it. Only a switch to
+another graph asks with `departure`: a refresh of the same graph, restore,
+print, rename, window close and quit keep the full answer. What the departure
+check adds to a wait step, per need: one scan of the request queue for the
+key, one pass over the surfaced draft failures, and for an eligible key one
+comparison of the draft with the page; no file I/O and no IPC. The needs it
+does not set aside go through the publication and refusal checks as before.
+Proof:
+`page_host/binding_departure_tests.rs`, `scripts/e2e-gh1041-switch-draft.mjs`. Any other refusal answers false (a
+failed call, a stale session, a host that ended); it keeps the page and asks
+again after a pause. A new session
 or the client's retirement ends the debt with the page; retirement settles a
 pending wait false and asks no more. Every let-go path consults the predicate:
 the close, working-set eviction (`unsettledPages`), the recovery panel and
@@ -899,18 +1706,16 @@ Retiring such a host is terminal on every stop path (window close, graph
 switch, overlap release, app exit, `tine serve`): its stop answers `Ended`,
 `PageHost::stop_finish` joins it and hands its pages back to the watcher, its
 drafts stay on disk for the next host's recovery, and the Store closes, the
-slot leaves the retirement and the owner lease is released, even when the
-close panics. A reopen never adopts it: it ends that retirement itself and
+slot leaves the retirement and the owner lease is released. `Store::close`
+never panics: it takes over a lock a panicked writer poisoned, and so does
+every later close (the slot's and the Store's drops); proofs
+`host_retirement.rs` `a_retirement_after_a_writer_panicked_closes_and_releases_the_root`
+and `panic_isolation_tests.rs` `close_after_a_writer_panicked_completes_and_drops`. A reopen never adopts it: it ends that retirement itself and
 starts a fresh host. A restore's stop over it aborts. Proofs
 `host_retirement.rs` `r1_a_window_closed_after_a_driver_panic_retires_its_host_for_good`,
 `r1_a_reopen_never_adopts_a_host_whose_driver_ended`,
 `r1_a_graph_switch_after_a_driver_panic_retires_the_old_host_for_good` and
-`binding_tests.rs` `an_ended_host_retires_for_good_and_hands_its_pages_back`. `Store::close` never panics: it takes over a lock a panicked writer poisoned,
-and so does every later close (the slot's and the Store's drops), since
-closing only marks state closed and writes nothing; proofs
-`load_panic_tests.rs` `close_after_a_writer_panicked_completes_and_drops`
-and `host_retirement.rs`
-`a_retirement_after_a_writer_panicked_closes_and_releases_the_root`. Proofs
+`binding_tests.rs` `an_ended_host_retires_for_good_and_hands_its_pages_back`. Proofs
 `src/document/host/client.test.ts` "keeps a page open while a version the host
 took from it is unpublished (J6)", "lets go when the session ends (J6)", the
 B1/R3 cases beside them, `src/document/host/wiring.publicationDebt.test.ts`
@@ -1027,6 +1832,39 @@ relaunched host's session (`reloaded`) on success and on a partial restore
 failure alike. Proof `src-tauri/src/backup/restore.rs`
 `a_restore_holds_the_host_gate_until_one_fresh_host_runs`,
 `a_retirement_waits_for_the_restore_it_raced`.
+
+## Memory graphs (browser core, export build)
+
+A memory graph (`FileSource::Memory`) is only read; nothing writes it. `WholeGraph::from_files` answers what
+`Store::open` answers on a case-sensitive POSIX directory holding exactly the given files: no links, no empty
+directories, every file readable. A key is names joined by single `/`; a name is nonempty, at most 255 bytes, not
+`.` or `..`, and holds no NUL or platform separator. Any other spelling, a key given twice, and a key that is also
+another key's directory are refused (`InvalidInput`), never normalized. The layout check is the disk's
+(`Graph::check_layout`): a configured directory whose spelling resolves under a file, or as a file when it ends in
+`/` or `/.`, or with a name over 255 bytes, is refused; so is an `assets` file. Both sources read a path by one rule
+over its names as Tine splits them, never as the platform normalizes it: each source locates the spelling (how many of
+its names exist, and what is at the deepest existing prefix) and `spelled_kind` decides from that alone. A file
+spelled as a directory, or a path whose deepest existing prefix is a file, is not a directory, so Windows (which
+reports a path under a file as not found and drops a trailing `/` or `.`) refuses what Linux refuses. On Windows a name holding `:` (a drive-relative `C:` or an alternate data
+stream) is refused before anything is probed; the spelling check refuses only a leading drive (`C:x`), and the
+containment check would pass `x/C:`. The memory source locates in one tree walk. The disk builds the probed path once
+(the root's own spelling, then the names after the platform separator) and probes it once: one `lstat`. Only after a
+not-found answer does it binary-search the deepest existing prefix (a prefix of an existing path exists), each probe a
+`stat` of one borrowed prefix of that path, stopping early at a prefix that is not a directory. For depth d that is at
+most ⌈log₂ d⌉ + 1 probes of at most d components each, O(d log d) components on every volume. The bound counts what
+crosses the wire too, since an SMB open carries the whole share-relative path whatever API sends it, so no walk by
+handles would cost less there. Construction
+and each lookup are one walk of the path's names (O(path bytes)); a parse read of a held file is a view of its bytes after the parse-input
+checks, never a copy. Proof: `layouts_open_or_refuse_alike`, `from_files_refuses_paths_no_directory_holds`,
+`a_deep_first_key_builds_in_linear_time`, `a_memory_parse_read_does_not_copy`, `backslash_names_open_alike`,
+`config_problems_answer_alike_from_files`, `windows_answers_read_as_tine_reads_them`,
+`memory_and_disk_name_the_same_kinds`, `a_lookup_visits_each_name_once`, `a_missing_suffix_costs_logarithmic_probes`.
+
+An export's `WholeGraph::subgraph` can retain its serialized page sources.
+The private graph and the snapshot share those bytes. The captured
+`ConfigState::source` supplies the authored settings without another disk
+read. Reopening the output sources with the reduced config checks the
+reviewed page identities and generated home before a snapshot is published.
 
 ## Graph backups (og-backup-zip, ADR 0074)
 
@@ -1184,10 +2022,15 @@ Proof `the_skip_compares_with_the_newest_snapshot_of_any_suffix`,
 `a_damaged_baseline_is_never_the_reason_to_skip`,
 `another_roots_identical_zip_is_never_the_baseline`,
 `an_unchanged_launch_applies_a_keep_count_a_busy_prune_left`,
-`a_failed_prune_delete_is_retried_by_the_next_unchanged_launch`.
+`a_failed_prune_delete_is_retried_by_the_next_unchanged_launch`,
+`an_unreadable_settings_file_never_prunes_a_backup`.
 
 **Retention.** Every locked path (a launch, an unchanged launch, a suffixed
-snapshot, a Settings prune) runs one retention pass (`maintain_locked`). The
+snapshot, a Settings prune) runs one retention pass (`maintain_locked`) with
+the keep count the device settings state when that path reads them (a launch
+reads them once, before its capture). While the settings file exists but
+cannot be read or decoded, the count is unknown and the pass does not run:
+nothing is retired, healthy or damaged, and nothing is verified. The
 keep-count N keeps the last N successive distinct states among the counted
 snapshots: legacy directories and zips written by og, neither `pre-restore`
 nor another writer's (a schema-3 directory another writer made, or one of an
@@ -1351,43 +2194,42 @@ ordinary sync, external editors, user actions, malformed files, or graph lifecyc
 
 | Key | Count | In-scope scenario and required response |
 |---|---:|---|
+| `transaction.rs::check::ModelCheck` | 1 | R-RENAME-CHECK, the conceptual model's check of a rename or merge (`transaction/model_check.rs`), on each prepared rewrite or move step's final bytes, before any write. P2: the file would not read as the model expects from its old reading under the rename, or would not sit at the path the model gives it; this is a writer bug, and the in-scope scenario is malformed or unusual input (a page an external editor, an importer or sync wrote in a shape the writer mishandles) reaching a writer path that would otherwise save a page Tine cannot read back as intended. P3: Tine's own unchanged save of the new bytes would publish other bytes; scenario: a page an external editor or another tool wrote in a layout Tine's save normalises (a first block that Tine reads as the page's properties), so the rename's bytes would change again at Tine's next save. Both refuse the whole operation, naming the file as it is on disk, with no repair, no retry and no skipped file; for P3 the user saves that file once in Tine and repeats the rename. Bytes the rename did not change (a verbatim move) pass even if Tine's save refuses them (conflict markers); bytes no parser reads (an oversized page moved as opaque bytes, non-UTF-8 moved unchanged) are not checked. Proof `crates/tine-graph-features/tests/cm_model_check.rs`. |
 | `transaction.rs::refuse_marker_rewrite::ReadOnly` | 1 | R-VCS-MARKERS for reference rewrites and moves that rewrite references (og 21a, master a8fd4230d): an external VCS merge or a sync service left a referrer mid-conflict; rewriting `[[Old]]` inside it would edit sides of a merge the user has not adjudicated. The rename skips such referrers (byte-identical, a moved one moves verbatim) and reports them; this refuses any other caller's rewrite. A rewrite that changes nothing passes. |
 | `transaction.rs::path::InvalidTarget` | 3 | A sync update changes a path into a symlink or invalid area while an operation resolves it; refuse access outside the approved graph root. Only a target proved outside is refused. One that cannot be inspected now (Windows refuses to open a page for a moment while a save replaces it) is re-probed for under 50 ms (in `canonical_existing_ancestor`, so the submit's OS-path check and the write-target check both do), an ordinary entry resolving through its folder; a link that does not resolve is refused at once. A target still uninspectable fails as that I/O error: the submit answers `failed` and the window keeps the text unsaved, rather than refusing it as outside (REG-WIN-WRITE-TARGET-TRANSIENT, proof `crates/tine-store/src/model/write_target.rs` `write_target_probe_tests`). |
-| `transaction.rs::twin::Twin` | 2 | Sync introduces an alternate-extension or indexed second physical file for the same page name or journal day; refuse a write that could choose the wrong one. The disk check also catches a twin delivered since the index, and exempts a move's own source. |
+| `transaction.rs::disk_twin::Twin` | 1 | Sync delivers an alternate-extension twin, potentially after the last index publication. Refuse the ambiguous create and exempt a move's own source. |
+| `transaction.rs::check_page_claim::Twin` | 1 | A second file claims the same page name or journal day. Transaction planning, admission and the creating host save share the check, including files held before their owner's first publication at launch. Move and final host-save checks consult published claimants (live discovery before the first publication). Ordinary transaction creation checks live claimants. Refuse a twin, exempt a move's own source and use filename identity for a locally absent destination. At the host save boundary, the save notice names the claimant and the host retains the proposed bytes in draft custody (audit L8-02). |
 | `transaction.rs::preflight::InvalidTarget` | 10 | A legitimate caller supplies a malformed path or unsupported operation (including moving config), or an external rename changes target shape; refuse before any step changes disk. Config moves require live config publication. |
 | `transaction.rs::page_save_target::InvalidTarget` | 3 | A page save names a non-page path or unsafe page nesting, or a caller attempts to save a virtual Guide DTO; refuse before any step changes disk. Guide content needs an explicit graph copy. |
-| `transaction.rs::page_create_checks::Twin` | 1 | A sync-created same-name page appears between page creation and commit; refuse the ambiguous create. |
-| `transaction.rs::creating_save_owner::Twin` | 1 | Audit L8-02: sync or an external editor delivers a title claimant or a possible unreadable owner after an absent page opens. Its creating save rechecks the published name slot and bounded unreadable-owner predicate; refuse publication, name the claimant in the save notice, and retain the proposed bytes in host/draft custody. A move exempts its source; unrelated unreadable files do not refuse creation. |
 | `transaction.rs::page_open_checks::InvalidTarget` | 1 | A page host open (STEP3 §2) names a non-page path, as a malformed link or an external rename leaves it; refuse before the page is registered or anything changes disk. |
-| `transaction.rs::serialize_page_at::ReadOnly` | 2 | An Org page no longer round-trips after an external edit; keep its bytes and the unsaved editor proposal. Round-trip is judged with every line terminator read as `\n` (`org::org_round_trips`; the writer restores each line's own terminator), so a CRLF or lone-CR page is refused exactly when its LF twin is. R-VCS-MARKERS: a VCS merge by an external writer left unresolved markers; a rewrite would re-indent them and silently lose a side. Only `SaveBase::ResolvingMarkers` (the Concord resolver) passes, and it first stages the old bytes in `logseq/.tine-trash/conflicts/`. |
+| `transaction.rs::serialize_page_at::ReadOnly` | 2 | Malformed imported or externally delivered page bytes panic the parser or a block/page-property projection of the save base: refuse before planning or host-submit admission, retaining the file and proposed edit even when the base revision matches. Repairing the source permits retry; the cache state is irrelevant. An Org page no longer round-trips after an external edit; keep its bytes and the unsaved editor proposal. Round-trip is judged with every line terminator read as `\n` (`org::org_round_trips`; the writer restores each line's own terminator), so a CRLF or lone-CR page is refused exactly when its LF twin is. R-VCS-MARKERS: a VCS merge by an external writer left unresolved markers; a rewrite would re-indent them and silently lose a side. Only `SaveBase::ResolvingMarkers` (the Concord resolver) passes, and it first stages the old bytes in `logseq/.tine-trash/conflicts/`. |
 | `transaction.rs::unreadable_owner::UnreadableOwner` | 1 | R-CREATE-UNREADABLE-OWNER (master 69e0a885ddf9 + 69525c055f0b, GH #543): sync delivery, an interrupted external write or malformed imported Markdown/Org leaves a page file Tine cannot read (not UTF-8 where its name lives, an oversized preamble, a permission error) or a directory it cannot list, so the file's page name is unknown; creating a page of a name it could carry would give that name two files once the bad file is repaired. Refuse a name-only creation (`CreateNew` save, `create`, `create_unique` of an ordinary page) only for a name that entry could be (`Graph::unreadable_page_could_own`: its file-name name; its preamble name when that still decodes; otherwise a name its bytes, folded as page names are, contain; any name for an unlistable directory or a file unreadable now; nothing for a FIFO, socket, device, journal or vanished entry), and name the entry. Every other creation, save, move and the watcher proceed. |
 | `transaction.rs::preflight::RepeatedFile` | 1 | A unique filename collides with a fixed step of the same operation; refuse the ambiguous plan. Earlier unique allocations are reserved and later unique steps choose the next free candidate. |
 | `transaction.rs::apply::InvalidTarget` | 1 | A generated unique candidate is no longer a valid target after a concurrent change; refuse that candidate. |
 | `transaction.rs::apply::RepeatedFile` | 1 | A unique candidate collides with another step after planning; refuse rather than overwrite. |
-| `transaction.rs::apply::Undecodable` | 2 | Imported bytes fail UTF-8 validation after staging; remove the stage and keep the original. |
 | `transaction.rs::prepare_steps::InvalidTarget` | 1 | A non-page transaction receives a page source or destination through a dynamic file ID, including a configured page directory or a unique candidate. Refuse the whole transaction before any mutation; page changes require a host plan. |
+| `transaction.rs::prepare_steps::FileTextRealization` | 1 | The same complete-text/title refusal raised by a rewrite or move is annotated with that step's on-disk input file before its index is discarded. No new refusal condition: imported or externally edited text cannot be certified, or changing a title's references would change its page identity. The typed window and CLI boundary retains the exact reason and file, offers an edit instruction for title identity, and attributes other certificate failures to Tine. |
+| `transaction.rs::prepare_steps::TextRealization` | 2 | The census counts the match on an existing text refusal and its fallback for a step without file context. This adds no refusal condition; file-bearing rewrite/move failures take FileTextRealization instead. |
 | `transaction.rs::preflight_names::Closed` | 1 | A graph is closed while a queued save or plan waits; refuse its old binding. |
 | `transaction.rs::preflight_names::RepeatedFile` | 1 | A multi-step action names one file twice; refuse before any write or operation. |
 | `transaction.rs::plan::InvalidTarget` | 5 | A plugin or frontend defect passes a non-page effect, a read-only expectation or an unsupported shape to a page host planner, or imported oversized page bytes cannot be staged within the existing parse cap; refuse before publication and keep every source. A byte-preserving non-page-to-page move stages only the page destination; its source cleanup belongs in a separate guarded transaction (§3.1c C2, P3 re-review rescue correction). |
-| `transaction.rs::rewrite::Undecodable` | 1 | Sync makes a referrer invalid UTF-8 before rename rewrite; keep that file and refuse the rename. |
-| `transaction.rs::rewrite_move::Undecodable` | 2 | Sync leaves a title-owned move source or its rewritten bytes invalid UTF-8; refuse the rename before moving the file or publishing a new title. |
+| `transaction.rs::rewrite_proposal::Undecodable` | 1 | Sync makes a referrer invalid UTF-8 before rename rewrite; keep that file and refuse the rename. |
+| `transaction.rs::rewrite_move::Undecodable` | 1 | Sync leaves a title-owned move source invalid UTF-8; refuse the rename before moving the file or publishing a new title. |
+| `transaction.rs::reuse::TextRealization` | 3 | Malformed imported or externally edited text cannot match the merge's prepared baseline, input partition or complete output certificate; refuse before any page write or source deletion. |
+| `transaction.rs::rewrite_proposal::TextRealization` | 1 | A span rewrite of imported or externally edited text cannot certify complete input/output bytes and multiplicity; refuse the whole rename without writing a partial substitution. |
+| `transaction.rs::rewrite_move::TextRealization` | 1 | The own title is one edit from `RenameProposal::rebind_title`. An edit outside its kept tail is an encoding/partition refusal. An actual rebound title that names a different page from its namespace image refuses as internal TitleIdentity; preflight checks stationary titled pages too. The typed boundary names the file and explains editing the title before retrying. Imported text or an external edit must never publish a new identity through an inner reference. The complete transaction stays unchanged. |
+| `transaction.rs::title_identity::Undecodable` | 2 | Imported or externally edited old or proposed title bytes are not UTF-8; preserve the complete transaction without guessing a title. |
+| `transaction.rs::title_identity::TextRealization` | 1 | The actual native title after a rename or merge names a different identity from its namespace image, including a stationary page whose inner reference changes. Refuse as internal TitleIdentity before publication; the message names the file and asks the user to edit the title and retry. |
 | `transaction.rs::refuse_read_only_org::ReadOnly` | 1 | An Org referrer is not round-trip editable (malformed imported Org); keep its bytes instead of rewriting it, whether preflight computes the rewrite or reuses one prepared by the rename planner (GH #623). |
 | `transaction.rs::prepare_steps::ReadOnly` | 1 | Malformed input (og-gh644 F3): an external editor, sync delivery or an import left a page whose bytes panic the parser while a transaction's preflight reads it (a moved page's own-title read, a referrer's rewrite). Refuse that transaction before any write, keep the file's bytes, and keep the writer lock usable for every other operation, instead of letting the panic unwind through the writer guard and poison it. |
 | `transaction.rs::rewrite_move::ReadOnly` | 1 | An imported Org page named by `#+TITLE:` or a `:title:` drawer is not round-trip editable; refuse the rename rather than rebind its title in bytes Tine cannot reproduce. |
 | `transaction.rs::content_refusal::Undecodable` | 1 | An existing or imported page has invalid UTF-8; refuse the write without reporting a transient I/O failure. |
-| `transaction.rs::content_refusal::InvalidTarget` | 1 | Existing or serialized page content exceeds the byte or nesting parse bound; refuse while retaining unsaved edits. |
+| `transaction.rs::content_refusal::InvalidTarget` | 1 | Existing or serialized page content exceeds the byte or nesting parse bound; refuse while retaining unsaved edits. The same check guards every page output a plan publishes, saves, replacements, reference rewrites (a merge survivor, a referrer) and renaming moves alike: large pages from Logseq, an import or an external editor (malformed or unusual input) whose merge or longer name would grow past the bound are refused before any write, both files unchanged, never published as a page the store refuses to open (REG-CM-MERGE-UNOPENABLE-SURVIVOR, proof `merge_text_trace.rs::a_merge_never_publishes_a_survivor_the_store_cannot_open`, `a_rename_never_publishes_a_page_the_store_cannot_open`). |
 | `transaction.rs::page_content_bytes<'a>::InvalidTarget` | 1 | A raw page stream exceeds its cap; refuse before creating an unreadable page. Shared validation supplies staged bytes to planning too. |
 | `transaction.rs::validate_config_bytes::InvalidTarget` | 1 | A config edit or create names a directory outside the graph; refuse before changing disk. |
-| `store.rs::from_failed_step::Closed` | 1 | A transaction closes before commit; retain all unsaved page snapshots. |
-| `store.rs::from_failed_step::Conflict` | 1 | An external edit makes an entry's target revision stale; return its current disk revision for resolution. |
-| `store.rs::from_failed_step::Deleted` | 1 | Sync deletes an entry's page while its editor buffer is open; retain the buffer and report deletion. |
-| `store.rs::from_failed_step::ReadOnly` | 1 | A parser or format check rejects a round-trip edit, or the file carries unresolved VCS markers (R-VCS-MARKERS); retain the buffer. |
-| `store.rs::from_failed_step::Twin` | 2 | A second same-name physical file appears before or after the guarded create; identify that claimant instead of presenting its revision as the target's. |
-| `store.rs::from_failed_step::InvalidTarget` | 2 | A saved target becomes invalid or undecodable; retain the buffer. |
-| `store.rs::from_failed_step::UnreadableOwner` | 1 | R-CREATE-UNREADABLE-OWNER: a new page's name may already belong to an unreadable file; return that file as a recovery location (wire family `unreadable-owner`), keep the buffer dirty, and let the user repair or move the file. |
-| `store.rs::from_failed_step::Repeated` | 1 | Two entries name the same file; refuse the request before writing either entry. |
+| `transaction.rs::config_write_failure::ConfigUnreadable` | 1 | config.edn could not be read at graph open or live reload (not valid UTF-8, too large, inaccessible, or an iCloud placeholder), so the page file-name format is unknown and a page file would be written under another name; the transaction guard refuses before anything changes. The window receives the same problem at open and live, shows the catalog explanation on page banners and in Settings, and clears the graph restriction and notice when repair is observed (cards HVgII, Hl2_0). |
 
-The following rows cover refusals outside the two constructor families counted
+The following rows cover refusals outside the constructor family counted
 above. Their individual call sites are inventoried in `og/batches/E-survey-errors.md`
 §I-8; the key here is the production owner and operation family. Error-return
 sites that report a disk failure rather than refusing an operation are covered
@@ -1403,9 +2245,9 @@ by I-9's typed failure paths.
 | `tine-store::directory_durability::DirectoryCreation` (REG-M2-DIRCREATE-BOUND; M2-1/M2-2) | A sync client, file manager, disconnected/remounted volume or concurrent honest instance moves/replaces the graph root or a directory parent after planning. Before every path-based mkdir, recheck the original graph binding using its existing platform policy and the actual parent's canonical containment. Detected root detachment fails as `GraphRootMoved`; an outside parent or inspection error fails as I/O, keeping input in host/device-draft custody. The planned replacement root and outside symlink target stay untouched in the M2 regressions on identity-checking test filesystems. Retryable path-based sync debt is retained; no directory handles persist. Android's vanish-only root policy cannot detect same-path replacement. Initial capture, final check-to-create and parent rename/check-to-sync residuals remain explicit above and in A-ROOT-BOUND/A-PATH-IDENTITY. Proof: `conformance_environment_tests.rs::m2_finding_c1_replaced_root_between_directory_plan_and_finish`, `m2_finding_c2_symlink_between_directory_plan_and_finish`, the `directory_durability.rs` dircreate tests, and `binding_root_tests.rs` permission/Discard/Close regressions. |
 | `tine-store::store` read, scan and handoff | Graph close revokes queued requests; a symlink, non-file (for the asset opener: neither file nor directory), or escaped path appears after the caller selected it, or sync retargets `assets/`; refuse stale bytes and OS handoff. A failed initial parse withholds an unpublished view. |
 | `src::components::Page` pinned-route refusal (GH #863) | Sync delivery (a temporary file renamed onto the page, carrying its source's modification time), an external editor's rename, a missed or late OS notification, a same-name twin. A path-pinned route opens only the file it names. It refuses ("no longer available at that path") only when a fresh read of that path (A-H1) finds no file, or a different path or name. Whether the file is a journal day is the store's answer for its path, carried on every read: a route or loaded page that guessed another kind takes the file's kind and opens it (GH #863: a template-created day held as an ordinary page). It keeps the route, retries on the page's publication and probes. A sibling is never substituted. A file that exists but cannot be read (a disk error, a Windows sharing violation) shows that error and is retried the same way. Proof: `crates/tine-store/src/page_host/binding_path_tests.rs`, `src/components/Page.pathRecovery.test.tsx`, `src/components/Page.templateJournalKind.test.tsx`. |
-| `tine-store::model::configured_hidden` scope (og T2, master `hidden_parse_failed_closed`) | A torn or hand-broken `config.edn` (sync-service delivery, an external-editor race or crash) leaves `:hidden` malformed or over its limits (unterminated vector, bad string escape, over 256 entries or 64 KiB, nesting over 32): graph-text scope hides all graph text instead of reading "nothing hidden", which would list, index, snapshot and export text the owner excluded. Recovery is fixing `config.edn`; the watcher's config reload restores the scope. A snapshot taken meanwhile holds no graph text and records `hidden_parse_failed_closed`, so its restore retires none (proof `crates/tine-store/tests/store_read.rs` `malformed_hidden_value_hides_all_graph_text`, `src-tauri/src/backup/restore.rs` `failed_closed_hidden_snapshot_records_scope_and_retires_nothing`). A missing `:hidden`, or a non-vector value, hides nothing (OG). |
+| `tine-store::model::configured_hidden` scope (og T2, master `hidden_parse_failed_closed`) | A torn or hand-broken `config.edn` (sync-service delivery, an external-editor race or crash) can make an authored exclusion unreadable. The config reader also classifies input exceeding 64 MiB as an unreadable exclusion. In either case graph-text scope hides all graph text, protecting the owner's exclusions during listing, indexing, snapshots and exports. Repairing `config.edn` lets the watcher reload the scope. A snapshot taken meanwhile holds no graph text and records `hidden_parse_failed_closed`, so its restore retires none (proof `crates/tine-store/tests/store_read.rs` `malformed_hidden_value_hides_all_graph_text`, `src-tauri/src/backup/restore.rs` `failed_closed_hidden_snapshot_records_scope_and_retires_nothing`). A readable config with a missing `:hidden` or a non-vector value hides nothing (OG). [Config recovery rules](contracts/config-live-reload.md) |
 | `tine-store::page_host` request answers (step 3b, `Refusal`) | A submit or Discard for a page the host does not hold (`NotHeld`; a frontend or plugin defect, or a request from an earlier window state): refuse and change nothing. A Discard whose disk read fails (`ReadFailed`, SPEC-s2 §4.11 "discard failed"; a disk error), including the read of a running rename's source that the Discard would revert: refuse whole, change neither page, keep the rename's order (proof `crates/tine-store/src/page_host/command_tests.rs` `an_answer_that_did_not_take_its_request_names_why`, `a_discard_whose_partner_source_read_fails_changes_nothing`). A move whose versions are no longer current (`Stale`; newer input in this window raced it): refuse both pages. A move whose receiver draft cannot be written (`DraftFailed`; a full disk or an app-data disk error): refuse and change nothing. |
-| `tine-store::page_host` operations (step 3b P2b, `RenameRefusal`, `PageOperation`) | An operation's draft cannot be written (a full disk or an app-data disk error): the rename, merge move or deletion answers `DraftFailed`, nothing changed on disk or in memory, no order is installed and no reply slot is left (proof `binding_order_tests.rs` `a_rename_whose_draft_fails_changes_nothing`). An operation over a running rename's pages is `Waiting` or `Busy` (above, "Rename order"). A page the rename would rewrite has unsaved input (`Unsaved`; an honest edit in this window races it) or cannot be rewritten (`Unwritable`; malformed imported Org or non-UTF-8 bytes): refuse before anything changes. |
+| `tine-store::page_host` operations (step 3b P2b, `ApplyRefusal`, `PageOperation`) | An operation's draft cannot be written (a full disk or an app-data disk error): the rename, merge move or deletion answers `DraftFailed`, nothing changed on disk or in memory, no order is installed and no reply slot is left (proof `binding_order_tests.rs` `a_rename_whose_draft_fails_changes_nothing`). An operation over a running rename's pages is `Waiting` or `Busy` (above, "Rename order"). A page the rename would rewrite has unsaved input (`Unsaved`; an honest edit in this window races it) or cannot be rewritten (`Unwritable`; malformed imported Org or non-UTF-8 bytes): refuse before anything changes. |
 | `tine-store::page_host` trash custody (A4, `HostIo::trash_sync`) | A deleted page's trash name cannot be made durable: the payload's stat or a trash-chain directory sync fails (a disk error, R-STORAGE-ERROR). The next saves of that page fail while its custody is owed, so a recreation never lands before the deletion's trash name is durable. The third consecutive failure escapes: the save goes ahead with a sticky error, and the unfinished custody stays as debt that launch retries. Discard never waits for custody (proof `crates/tine-store/src/page_host/production_tests.rs` `unsyncable_trash_escapes_after_three_failures_and_never_blocks_discard`, `scheduler.rs` `failing_custody_fails_saves_until_the_three_failure_escape`). |
 | `tine-store::page_host::delete` target (step 3b, `page_host/binding.rs`) | Web content, a plugin or a frontend defect passes `page_delete` a path that is not a page file of this graph (outside the root, not a graph text file): refuse before the deletion is registered or anything is written, as `page_open_checks::InvalidTarget` does for an open (proof `crates/tine-graph-features/tests/page_delete_missing.rs` `a_delete_outside_the_graph_refuses_without_writes`). |
 | `tine-store::page_host::apply` (host-only-writer P2, `HostOp`, `ApplyRefusal`) | A feature's planned write runs as one host operation, admitted only if every page still holds the bytes the feature planned from (`Expected`). A page that no longer does, or that the host cannot read (`Changed`; the window, an external editor or a sync service changed the file since the plan): refuse whole, change nothing, and the feature replans (`retry_on_conflict`). A publication or config delivery after the planner's bound view also refuses Changed before admission (B2), even if the planned page bytes are unchanged. An absent destination's name slot is rechecked on the driver under the operation's path locks, using the transaction's claimant/twin and unreadable-owner rules (raw create checks the filename, CreateNew save also checks the DTO name, move exempts its own source). An arriving claim refuses `Changed` before the inner `Host::apply`; no operation or draft is recorded. This binding refusal is an s33 pre-admission stutter: the one-path-per-page model, its `opApply` conformance and pins are unchanged. C3 is proven by the real Guide API regressions for an arriving twin and an unreadable owner. Unsaved input on a page (`Unsaved`; an honest edit in this window races the writer): a `Refuse` writer refuses naming the page; a `Flush` writer saves it first and refuses only when that save cannot complete (a conflict or a persistent disk error). Store reads answer saved bytes, so a `Flush` feature saves its pages' input before it plans (`PageHost::flush_input`, `tine-graph-features::retained::operation`): a page that exists only as typed input would otherwise plan as absent. The save-first wait is the host's flush wait: past `OPERATION_WAIT` only a page a rename holds refuses `Busy`. A path that is not a page of this graph or reaches outside it through a symlink, a page named twice, or a move that is not one (`Refused`; a plugin or frontend defect, or an imported graph holding a symlinked folder): refuse before the operation is admitted or anything is written (pages named earlier in the operation may already be registered; registration writes nothing). A path that only collides with a registered entry, unproved, is `Changed` (an external rename or case-variant twin since the plan). Not admitted within `OPERATION_WAIT` (`Busy`; another operation, rename or path lock holds its pages, as above); after a flush the admission gets a whole `OPERATION_WAIT` again. A draft that cannot be written (`DraftFailed`; a full disk or an app-data disk error): nothing changed. After admission it answers as a rename does (`Unwritten`, `Superseded`, `Uncertain`). Exception for folded case moves (S3): before any entry move the driver checks the write set's clean input, expected bytes and bound view/config and retains verified old bytes in trash using the existing no-replace copy recipe; a refusal can leave a harmless recovery copy. A withdrawn copy wait reports Busy; a late/ended copy wait reports Uncertain. Each guarded byte-preserving entry move runs first, under its path lock, rechecking clean input, old bytes and view/config; only a fresh listing can advance host spelling. The content HostOp then repeats full admission at the new spelling. Once entry work starts, every failed or unanswered move or content operation reports SpellingIncomplete, including a later Changed, Unsaved, Busy or DraftFailed. The file name may already be changed; the text change is not confirmed. Save or discard pending edits, then rename again to the intended name; if already displayed, check the text. No automatic entry completion is promised; unchanged names are always no-ops. A deleted page keeps its bytes in the graph trash, as every host deletion does (proof `crates/tine-store/src/page_host/binding_apply_tests.rs`; physical random lockstep for current/stale plans, absent/present effects and claimed creates: `crates/tine-store/src/page_host/scheduler_random_tests.rs` `scheduler_random_walks_with_faults_and_disabled_actions`). |
@@ -1416,15 +2258,16 @@ by I-9's typed failure paths.
 | `tine-store::transaction` undo of a replaced file | Disk full, a disk error, or a crash while rolling back a failed multi-file save (C3 L07): undo stages the file's pre-transaction bytes as a `tx-old` conflict-trash copy before it withdraws the transaction's bytes, and removes that copy once the old bytes are back live. If the copy cannot be written it withdraws nothing, leaves the transaction's bytes live and reports the file in `undo_failed` (proof `c3s_content_loss.rs`). |
 | `tine-graph-features::conflicts::resolve_sync_conflict` pairing | Sync-service delivery (Dropbox, Syncthing, Seafile) of a conflict copy whose base page is missing or whose page name holds parentheses (C3 L01): a copy is merged only into the page its own name shadows (`sync_copy_winner`); any other pairing is refused before anything is written or trashed, and the copy stays for its real reconcile (proof `crates/tine-graph-features/tests/c3s_sync_copy_base.rs`). |
 | `src-tauri::capture_target::resolve` native capture into a named graph (og H1b) | An Android photo or voice memo that finishes after the window switched graphs has its only copy in the app cache: it is written into the graph it was started in, named by the frontend, through the ordinary asset transaction, never into the new graph, and the user is told where it went. The caller must still be a live bound window. A named root that is not a known graph on this device is refused before anything is written (scenario: plugin or web content in the WebView naming an arbitrary directory; an honest capture always names a graph this device opened). A root that no longer resolves to a folder (moved or deleted by sync or the user mid-capture) is refused by path acquisition. In both cases the capture stays in the cache and the failure is reported (proof `src-tauri/src/capture_target.rs` tests, `src/components/Block.mobileCapture.test.tsx` "stopped after a graph switch"). |
-| `tine-graph-features::conflicts::resolve_duplicate_journal_day` pairing (master 9dc54e4a7) | A duplicate journal day (a date-stem file plus a title-named one, left by a journal date-format change or delivered by sync) folds only a stray of the SAME day into that day's canonical file: a stale review after sync-service delivery, an external rename or a date-format change that re-sorted the day refuses before anything is written or trashed, so the command can never merge two unrelated pages; a Markdown/Org pair of one day (malformed pairing: one body would be rewritten in the other format) is refused and offers no row choices. Past the pairing guard it is the sync-copy fold (`fold_pair`): the same revision guards, Org round-trip firewall and recoverable trash (proof `crates/tine-graph-features/tests/f8_duplicate_journal.rs`). With a page host, the duplicate-day fold is one host operation (P3): winner write and stray delete, with `moved = (winner, stray)`. After a crash, relaunch completes the stray's deletion. |
+| `tine-graph-features::conflicts::resolve_duplicate_journal_day` pairing (master 9dc54e4a7) | A duplicate journal day (a date-stem file plus a title-named one, left by a journal date-format change or delivered by sync) folds only a stray of the SAME day into that day's canonical file, the file the day opens (the claimant order's winner; the duplicate-day list marks it alone as canonical and lists it first, CM step 2 OW-2): a stale review after sync-service delivery, an external rename or a date-format change that re-sorted the day refuses before anything is written or trashed, so the command can never merge two unrelated pages; a Markdown/Org pair of one day (malformed pairing: one body would be rewritten in the other format) is refused and offers no row choices. Past the pairing guard it is the sync-copy fold (`fold_pair`): the same revision guards, Org round-trip firewall and recoverable trash (proof `crates/tine-graph-features/tests/f8_duplicate_journal.rs`). With a page host, the duplicate-day fold is one host operation (P3): winner write and stray delete, with `moved = (winner, stray)`. After a crash, relaunch completes the stray's deletion. |
 | `tine-graph-features::conflicts::union_pre` page-property merge (og C3W W5) | Honest multi-device divergence: both devices set the same page property (or an Org drawer line) to different values and the user resolves with the page properties on "both (merge)". The copy's other pre-block lines, list members and free text are kept; a value that cannot be kept twice refuses the resolve naming the key, before anything is written or trashed, so the user chooses mine or theirs (proof `crates/tine-graph-features/tests/c3w_union_pre.rs`). |
 | `tine-graph-features::pages::rename_page_after_inventory` unreadable page (og C3W W2) | Malformed imported or sync-delivered content (non-UTF-8, over the size or outline-depth cap) in a page the rename must move or rewrite: the rename refuses naming the file, before anything is written, instead of skipping it while rewriting its referrers (proof `crates/tine-graph-features/tests/c3w_rename_unreadable.rs`). |
+| `tine-graph-features::pages_rename_plan::plan_rename` listed-unreadable referrer (REG-PANIC-RENAME-UNINDEXED-REFERRER) | Malformed imported or sync-delivered content, or a page an index stage panicked on: a file Tine could not index has no reference row, so a rename would leave its `[[Old]]` dangling with no word, and it is not safe to rewrite. The rename refuses naming the file, before anything is written, when the file holds a reference the rename rewrites; a file over the size or depth cap, or that panics the rewriter, is searched for the renamed name itself under page identity's folding (case and Unicode normal form), and an unreadable one refuses. A listed path Tine has no permission to read, a file or a folder, refuses every rename until access returns (disk error or permission state: its contents cannot be checked, and renaming anyway would leave a link in it dangling with no word once it is readable again). A listed file without the name blocks nothing. Recovery: repair, restore access to or remove the file, then rename (proof `crates/tine-graph-features/tests/c3w_rename_unreadable.rs`). |
 | `tine-store::restore` source, destination and recovery | A selected snapshot source changes type or length, a live/recovery path is retargeted, or an external writer creates the destination; refuse publication and retain displaced bytes in recovery. A whole-graph restore (og-B, ADR 0062) takes graph text only as `Area::Graph` inside the graph-text scope the snapshot recorded, and a configured-roots restore never takes `Area::Graph`: a malformed or mixed snapshot refuses before any live file moves (proof `crates/tine-store/tests/restore.rs` `graph_restore_refuses_text_outside_its_recorded_scope`). It retires only unlisted live text inside that recorded scope, into `<restore-id>/graph/`, so text a later `:hidden` edit exposed is never displaced by a snapshot that could not have held it. Power loss after the replacement is published must not lose a retired file (its only copy can be an external editor's edit newer than the safety snapshot): the recovery root, every directory created for it, and each retired entry are synced before the replacement is published, and a real directory-sync failure (disk error) stops the restore with its recovery locations reported (proof `crates/tine-store/tests/restore.rs` `restore_makes_the_recovery_tree_durable_before_publishing_replacements`). Transactions that move, trash or create into a directory they create sync every created entry the same way (`directory_durability::create_dir_all_durable`). Two inputs that would be one file at their actual destination (a snapshot taken where `Pic.edn` and `pic.edn` were two files, restored where that destination directory folds case, for example a case-insensitive external assets target under a case-sensitive graph root; on Apple volumes also Unicode normalization) refuse before any recovery area is reserved: otherwise the second copy retires the first restored file or fails after the graph changed (`refuse_destination_aliases`; proof `a_pair_aliasing_only_at_the_assets_target_refuses_before_mutation`, `the_same_pair_on_case_sensitive_destinations_restores_both`). |
 | `tine-store::publish` staged site | An external writer retargets output or stage paths or wins the destination name; refuse replacement and retain the previous site. |
-| `tine-graph-features::pages` rename, rescue, merge and delete | A referrer carrying VCS conflict markers (an external merge or sync left it mid-conflict) is skipped, not rewritten, and reported (`skipped_conflicted_referrers`; R-VCS-MARKERS). Sync or an external editor changes a revision, creates a twin, occupies a destination, or makes Org non-round-tripping; refuse the affected transaction or host operation and retain source bytes. A rescue also refuses a name already carried by a retained non-portable legacy filename (`pages/A:B.md` from OG on Linux/macOS), which OG would load as a second file for that page. Delete refuses a stale path if an external editor changed its title or replaced its claimant; confirmed file absence succeeds without writes (GH #620). A rename commits every step only in the view and config it was planned in (`Transaction::expect_view`; a rename of several pages is a host operation that carries that view and is admitted only in it, else refused `Changed`): sync or an external editor delivering a referrer or `config.edn` between plan and commit makes the attempt replan, within the existing four attempts, then `WouldBlock` (A-W1 B2; proofs `crates/tine-graph-features/src/pages_snapshot_tests.rs`, `crates/tine-store/tests/transaction_plan.rs` `a_view_bound_operation_refuses_after_a_config_delivery`). The home page in `config.edn` is written after the pages, in its own transaction: a failure there leaves the renamed pages and the home setting on the old name, and is reported. |
+| `tine-graph-features::pages` rename, rescue, merge and delete | A referrer carrying VCS conflict markers (an external merge or sync left it mid-conflict) is skipped, not rewritten, and reported (`skipped_conflicted_referrers`; R-VCS-MARKERS). Sync or an external editor changes a revision, creates a twin, occupies a destination, or makes Org non-round-tripping; refuse the affected transaction or host operation and retain source bytes. A merge refuses (`FusedLineEnding`, both files unchanged) when mixed line endings from an external editor or sync would place a lone CR directly before an LF it did not precede: the two would read as one CRLF and join two lines (proof `merge_text_trace.rs::valid_merge_keeps_lone_cr_line_endings`). A merge also refuses, both files unchanged, where the conceptual model does not yet place an Org head-drawer entry written by Logseq or an external editor: a source drawer entry whose key the survivor header already has, or a drawer alias whose duplicate member stays protected leftover text (`HiddenOccurrence`: inside the leftover quote a drawer line is no property), or leftover drawer delimiters that make the reader take a following `#+title` line for a tag (`AddedOccurrence`, also for an empty source drawer, which the merge used to write with that tag); a survivor that would not read the united alias members in one declaration is refused by the model check (R-RENAME-CHECK, P2). A rescue also refuses a name already carried by a retained non-portable legacy filename (`pages/A:B.md` from OG on Linux/macOS), which OG would load as a second file for that page. Delete refuses a stale path if an external editor changed its title or replaced its claimant; confirmed file absence succeeds without writes (GH #620). A delete of one named file (`delete_page_file`, GH #978) refuses a path that is not a page file of the graph (a frontend defect or web content passing a path) and a revision other than the one the window loaded (an external editor, sync delivery or honest concurrent instance changed the file after the window read it), writing nothing. A rename commits every step only in the view and config it was planned in (`Transaction::expect_view`; a rename of several pages is a host operation that carries that view and is admitted only in it, else refused `Changed`): sync or an external editor delivering a referrer or `config.edn` between plan and commit makes the attempt replan, within the existing four attempts, then `WouldBlock` (A-W1 B2; proofs `crates/tine-graph-features/src/pages_snapshot_tests.rs`, `crates/tine-store/tests/transaction_plan.rs` `a_view_bound_operation_refuses_after_a_config_delivery`). The home page in `config.edn` is written after the pages, in its own transaction: a failure there leaves the renamed pages and the home setting on the old name, and is reported. A case-only rename whose destination file is already listed for another page (an external editor or sync delivery left it there, or the disk tells names apart by case) refuses `FileTaken`, naming that page, before any step is planned, and writes nothing; it no longer replans until `WouldBlock`, since a retry cannot help (CM step 2 R14; proof `crates/tine-graph-features/tests/cm_merge_rules.rs`). These rename refusals are model rules, not storage threats, and also write nothing: a rename or merge onto a used name inside the renamed page's own namespace (`OwnChild`, M-Q6 / CM-OWN-CHILD: a file claims it or the renamed page declares it as an alias; one test, `pages_rename_plan.rs` `own_child_used`; another page's alias is O3's alias-held refusal, decided first), a rename where any touched name (every name under the page, from a file, a reference or any page's alias, and the page's own aliases) would land on a name another page holds (`Capture`) or is claimed by several files (`Contested`; model r6 O4, decided once in `pages_rename_plan.rs` `Touched`; proof `crates/tine-graph-features/tests/cm_touched.rs`), and a plain rename onto a name that is only another page's alias without the user's answer (`AliasOf`, M-Q5: the dialog offers a merge into the owner or "make it its own page"). The window asks the planner (`rename_offer`) and never re-derives either. |
 | `tine-graph-features::conflicts` resolve | A sync conflict winner or copy changes or disappears during resolution, or an Org member is not editable; preserve both sides and require retry. A sync copy that changes after the winner's operation applied is kept. The winner holds the reviewed merge, and a retry re-reviews. Sync-service delivery (Syncthing or Dropbox) after the review can trigger this refusal. The copy's transaction guard now runs after the host operation. A `"merged"` row whose reviewed Concord-ledger base (`merge_base_rev`) is gone or different at apply time (sync delivery or an honest concurrent instance moved the ledger, or the ledger became unreadable) refuses with `merge base changed since the review` and writes nothing; every other decision never reads the base, so a ledger failure refuses nothing else (ADR 0056). |
-| `tine-graph-features::live_conflict` merge (og 8e; read-only: the window submits the merged page through its page host with the reviewed disk revision, STEP3 R6) | The file changed after the review (external-editor race, sync-service delivery, an honest concurrent instance), including a file that reappeared after an `absent` review: the merge refuses with `live conflict changed on disk` and the resolver refreshes its review; a submit whose reviewed revision is no longer the disk's leaves the page conflicted, and its save's base-revision guard writes nothing. The draft stays in the editor and in the page host's drafts. A `"merged"` row whose reviewed ledger base (named by its sha256) is no longer retained refuses with `merge base changed since the review`; other decisions never read the base. An Org file on disk that does not round-trip refuses (malformed imported content). Missing or unknown row choices keep both sides (L9-03). The shared native resolving-submit boundary copies the reviewed disk bytes into conflict trash before admission, using Concord's durable no-replace helper; a recovery-copy error refuses before publication and keeps the draft (L9-04). This also covers whole-page Keep mine. An absent disk revision needs no copy. A late refusal may leave an extra recovery copy. A page whose live draft is refused AND that has a queued artifact (sync copy, VCS markers, duplicate day) offers the live review first: every artifact fold refuses over the page's unreviewed input (row below), so the in-page resolver (`pageConflictToResolve`) shows the artifact only once the draft is resolved, and the artifact's Apply over a still-conflicted page points to the save-conflict bar (GH #800; proof `src/components/LiveConflictResolution.test.tsx`). The merged page gives every block its own runtime key: a disk block's positional key never repeats a kept draft block's key (`assign_doc_runtime_ids_unique`; proof `f8e_live_conflict::keep_both_never_hands_the_window_two_blocks_under_one_key`), and the window drops the host text it held back during the conflict before installing the merge, so that pre-review text never replaces the merge (proof `src/document/host/client.test.ts`, GH #800; native `scripts/e2e-gh800-save-then-copy.mjs`). |
-| `tine-graph-features::retained` census writers under a page host (STEP3 §7, R6) | With the binding's running page host (every graph window binding runs one). Each writer keeps today's input rule (Q3), checked at host admission. A refusing writer (sync-copy and duplicate-day fold, VCS-marker resolve, an interrupted title completion) meets a hosted page with unsaved input as today's changed-on-disk refusal (an honest edit in this instance races the writer as an external editor would) and writes nothing; a refusal names each page by its current spelling (a host key is opaque, REVIEW-3a5). A flush-first writer (rename, merge, rescue, journal migration and trash, PDF highlights, the Guide copy) saves that input first, and refuses naming the page only when its save cannot complete (a conflict or a persistent disk error), as today's stuck pages refuse. A host operation admits only the pages it writes (A-R3): a journal migration runs each still-eligible proposal on its own and skips one whose page cannot be saved, naming it, while the others migrate; a rename writes the referrers it rewrites, not one it leaves byte-identical (unchanged, or carrying VCS conflict markers). Moving a journal to trash and merging two pages (P2), rescuing a stray file to a page, migrating a journal filename and creating a Guide page (P3), and renaming several pages (a namespace, a merge or a reference-only rename; S2) are host operations (`HostOp`); a case-only spelling move first keeps verified old bytes in recoverable trash, then a non-drafted driver command moves the entry under its key path lock, rechecking clean input, expected bytes, view/config and the unlisted folded alias (S3). The content HostOp repeats admission at the resulting spelling. Once entry work starts, an unfinished move or content step reports SpellingIncomplete: the filename may have changed while the text update is unconfirmed. No persisted spelling intent or automatic entry completion is promised, except a two-step move's temporary entry on a provider that keeps the old case, which the next host launch completes (GS1, "Case-only page moves"). Save or discard pending edits, then retry the intended rename; home is updated only after both steps succeed. An operation carries any number of moves, no page in two: receivers publish first, then the other pages, then the sources' deletions. The model checks one move per operation; N-move ordering is an implementation obligation pinned by `page_host::order::tests::one_move_gates_as_before`, `several_moves_order_receivers_then_others_then_sources` and `a_discarded_receiver_cancels_its_own_move`. Each builds the store transaction it replaced, and calls `PagePlan::plan` inside a read-only planner. Move metadata comes only from a move_file step or a feature's explicit post-plan declaration of content transfer (merge, fold, PDF migration), validated against the effects at admission; effect count never establishes a move. Creation checks remain those of the original transaction step, independent of that declaration. Unique allocations reserve names chosen by preceding unique steps in the transaction. Planning shares commit's preflight (target, claimant, unreadable owner, twin, nesting, markers, round-trip firewalls and serialization), stages the old bytes, preserves `Why`, and publishes nothing. Non-page effects stay outside the operation; `Store::as_page` decides page-ness. A byte-preserving move from a non-page source plans only its page destination using the move's staged bytes and slot checks; other non-page steps are refused by `plan`. `Store::page_bytes` has been removed. A page changed since the plan is refused `Changed`, and the writer replans (row above). A rescue and a migration move bytes unchanged. The target is written over no file, then the source is deleted from the planned bytes, in a rename's order. A crash between them completes at relaunch. A non-page rescue source (including a sync-conflict file) instead stays outside the operation: its destination is staged unchanged by the original move preflight, including invalid UTF-8, without raw-create content validation, and its source is trashed only after Applied, guarded by the read revision. Uncertain keeps the source; a crash before cleanup keeps both copies. A target that appeared since the plan (sync delivery, an external editor or a saved window draft) is never overwritten. The rescue refuses `AlreadyExists` when its claimant check sees it. The migration skips the proposal with its transaction refusal. Each proposal is its own operation; one that cannot run is skipped with its reason while the others migrate. A Guide page is created over no file (`Expected::Absent`). A file or folder at its path, including one that appears after the plan through an external editor or sync delivery, is reported skipped and never written. Guide assets stay their own transactions. The sync-copy and duplicate-day folds are host operations too (P3). A sync copy is trashed after the fold's operation applied, guarded by the bytes it read. A copy changed since is kept, and the resolve refuses as changed on disk. The sync-copy trash fences nothing: the copy is not a page. Writing PDF highlights is a host operation too (P3). The sidecar EDN holds the highlight data and is not a page. It is saved first in its own guarded transaction outside the planner. The read-only planner reads the annotation page bytes before checking that the saved sidecar revision still holds; if another saver changed it, it returns to the outer loop to redo the merge and sidecar save, including on a page replan. A later saver that replaces both sidecar and page invalidates the staged page base at planning or admission. Then the annotation page and any migrated legacy-key page's deletion run as one host operation, planned from the page bytes and ordered as a move when migrating. The operation names and admits the page under the spelling the plan resolves, including an encoded file name. A refused or unfinished page operation returns its error with the sidecar saved. A subsequent successful save can add missing annotation blocks from highlights retained in the sidecar. If a deletion reaches the sidecar but the process crashes before recording the page operation, a later save may no longer have the baseline needed to remove that annotation; automatic deletion catch-up is not guaranteed. The legacy sidecar and deleted crops are retired best effort after the operation applies. If the page operation fails or remains pending while an old-key sidecar remains, the fixed LEGACY_SIDECAR_LEFT diagnostic reports it without retiring it early. Resolving a file's VCS conflict markers is a host operation too (P3). It is planned from the marker bytes with the resolving parse. A copy of those bytes is staged into the conflict trash outside the read-only planner, before the operation. A refused operation leaves one harmless extra copy there; the file is unchanged. A page changed since the plan is refused under the `Refuse` policy and never overwritten. With no running host (the slot is off: the host failed to start, or to relaunch after a restore, on a disk error) every one of these writers refuses "The graph isn't open right now. Reopen it, then try again." and writes nothing (host-only-writer S1; proof `src-tauri/src/host_off_refusal_tests.rs`). A non-page target (a Guide asset, a journal entry `Store::as_page` does not name) is its own guarded transaction with no fence. A single page's rename is the host's operation: an Org page that does not round-trip refuses as today; a page the admitted operation could not yet write (disk error) is reported, and the operation finishes once it can. The host admits it only while the planning view and config are current, else the rename replans (B2). Its final pages are the referrers whose bytes the rename changes, held buffers included, which the planner may not list: a held referrer the rename leaves byte-identical (it already says the new name, or carries VCS conflict markers, which the report lists as skipped) is not one of them: its unsaved input or a writer holding it neither blocks nor refuses the rename, and it is not written (A-W1 R3, R4). A rename over a page of a rename still finishing (its destination's save or its draft keeps failing on a disk error, or a referrer is conflicted by an external editor or sync delivery) is refused `WouldBlock` "Another rename of these pages is still finishing; try again in a moment." once `OPERATION_WAIT` has passed since it started, with nothing admitted; other busy pages are waited for (M6; proof `crates/tine-graph-features/tests/retained_over_running_rename.rs`, `binding_apply_tests.rs`). Proof `crates/tine-graph-features/tests/retained_host.rs`, `crates/tine-store/src/page_host/binding_rename_tests.rs`, `crates/tine-graph-features/tests/host_moves.rs`, `crates/tine-graph-features/tests/guide_host_op.rs`, `crates/tine-graph-features/tests/pdf_host.rs`, `crates/tine-graph-features/tests/host_op_conflicts.rs`. |
+| `tine-graph-features::live_conflict` merge (og 8e; read-only: the window submits the merged page through its page host with the reviewed disk revision, STEP3 R6) | The file changed after the review (external-editor race, sync-service delivery, an honest concurrent instance), including a file that reappeared after an `absent` review: the merge refuses with `live conflict changed on disk` and the resolver refreshes its review; a submit whose reviewed revision is no longer the disk's leaves the page conflicted, and its save's base-revision guard writes nothing. The draft stays in the editor and in the page host's drafts. A `"merged"` row whose reviewed ledger base (named by its sha256) is no longer retained refuses with `merge base changed since the review`; other decisions never read the base. An Org file on disk that does not round-trip refuses (malformed imported content). Missing or unknown row choices keep both sides (L9-03). The shared native resolving-submit boundary copies the reviewed disk bytes into conflict trash before admission, using Concord's durable no-replace helper; a recovery-copy error refuses before publication and keeps the draft (L9-04). This also covers whole-page Keep mine. An absent disk revision needs no copy. A late refusal may leave an extra recovery copy. A page whose live draft is refused AND that has a queued artifact (sync copy, VCS markers, duplicate day) offers the live review first: every artifact fold refuses over the page's unreviewed input (row below), so the in-page resolver (`pageConflictToResolve`) shows the artifact only once the draft is resolved, and the artifact's Apply over a still-conflicted page points to the save-conflict bar (GH #800; proof `src/components/LiveConflictResolution.test.tsx`). The merged page gives every block its own runtime key: a disk block's positional key never repeats a kept draft block's key (`assign_doc_runtime_ids`; proof `f8e_live_conflict::keep_both_never_hands_the_window_two_blocks_under_one_key`), and the window drops the host text it held back during the conflict before installing the merge, so that pre-review text never replaces the merge (proof `src/document/host/client.test.ts`, GH #800; native `scripts/e2e-gh800-save-then-copy.mjs`). |
+| `tine-graph-features::retained` plan helper and host-operation runner for the page writers under a page host (STEP3 §7, R6) | With the binding's running page host (every graph window binding runs one). Each writer keeps today's input rule (Q3), checked at host admission. A refusing writer (sync-copy and duplicate-day fold, VCS-marker resolve, an interrupted title completion) meets a hosted page with unsaved input as today's changed-on-disk refusal (an honest edit in this instance races the writer as an external editor would) and writes nothing; a refusal names each page by its current spelling (a host key is opaque, REVIEW-3a5). A flush-first writer (rename, merge, rescue, journal migration and trash, PDF highlights, the Guide copy) saves that input first, and refuses naming the page only when its save cannot complete (a conflict or a persistent disk error), as today's stuck pages refuse. A host operation admits only the pages it writes (A-R3): a journal migration runs each still-eligible proposal on its own and skips one whose page cannot be saved, naming it, while the others migrate; a rename writes the referrers it rewrites, not one it leaves byte-identical (unchanged, or carrying VCS conflict markers). Moving a journal to trash and merging two pages (P2), rescuing a stray file to a page, migrating a journal filename and creating a Guide page (P3), and renaming several pages (a namespace, a merge or a reference-only rename; S2) are host operations (`HostOp`); a case-only spelling move first keeps verified old bytes in recoverable trash, then a non-drafted driver command moves the entry under its key path lock, rechecking clean input, expected bytes, view/config and the unlisted folded alias (S3). The content HostOp repeats admission at the resulting spelling. Once entry work starts, an unfinished move or content step reports SpellingIncomplete: the filename may have changed while the text update is unconfirmed. No persisted spelling intent or automatic entry completion is promised, except a two-step move's temporary entry on a provider that keeps the old case, which the next host launch completes (GS1, "Case-only page moves"). Save or discard pending edits, then retry the intended rename; home is updated only after both steps succeed. An operation carries any number of moves, no page in two: receivers publish first, then the other pages, then the sources' deletions. The model checks one move per operation; N-move ordering is an implementation obligation pinned by `page_host::order::tests::one_move_gates_as_before`, `several_moves_order_receivers_then_others_then_sources` and `a_discarded_receiver_cancels_its_own_move`. Each builds the store transaction it replaced, and calls `PagePlan::plan` inside a read-only planner. Move metadata comes only from a move_file step or a feature's explicit post-plan declaration of content transfer (merge, fold, PDF migration), validated against the effects at admission; effect count never establishes a move. Creation checks remain those of the original transaction step, independent of that declaration. Unique allocations reserve names chosen by preceding unique steps in the transaction. Planning shares commit's preflight (target, claimant, unreadable owner, twin, nesting, markers, round-trip firewalls and serialization), stages the old bytes, preserves `Why`, and publishes nothing. Non-page effects stay outside the operation; `Store::as_page` decides page-ness. A byte-preserving move from a non-page source plans only its page destination using the move's staged bytes and slot checks; other non-page steps are refused by `plan`. `Store::page_bytes` has been removed. A page changed since the plan is refused `Changed`, and the writer replans (row above). A rescue and a migration move bytes unchanged. The target is written over no file, then the source is deleted from the planned bytes, in a rename's order. A crash between them completes at relaunch. A non-page rescue source (including a sync-conflict file) instead stays outside the operation: its destination is staged unchanged by the original move preflight, including invalid UTF-8, without raw-create content validation, and its source is trashed only after Applied, guarded by the read revision. Uncertain keeps the source; a crash before cleanup keeps both copies. A target that appeared since the plan (sync delivery, an external editor or a saved window draft) is never overwritten. The rescue refuses `AlreadyExists` when its claimant check sees it. The migration skips the proposal with its transaction refusal. Each proposal is its own operation; one that cannot run is skipped with its reason while the others migrate. A Guide page is created over no file (`Expected::Absent`). A file or folder at its path, including one that appears after the plan through an external editor or sync delivery, is reported skipped and never written. Guide assets stay their own transactions. The sync-copy and duplicate-day folds are host operations too (P3). A sync copy is trashed after the fold's operation applied, guarded by the bytes it read. A copy changed since is kept, and the resolve refuses as changed on disk. The sync-copy trash fences nothing: the copy is not a page. Writing PDF highlights is a host operation too (P3). The sidecar EDN holds the highlight data and is not a page. It is saved first in its own guarded transaction outside the planner. The read-only planner reads the annotation page bytes before checking that the saved sidecar revision still holds; if another saver changed it, it returns to the outer loop to redo the merge and sidecar save, including on a page replan. A later saver that replaces both sidecar and page invalidates the staged page base at planning or admission. Then the annotation page and any migrated legacy-key page's deletion run as one host operation, planned from the page bytes and ordered as a move when migrating. The operation names and admits the page under the spelling the plan resolves, including an encoded file name. A refused or unfinished page operation returns its error with the sidecar saved. A subsequent successful save can add missing annotation blocks from highlights retained in the sidecar. If a deletion reaches the sidecar but the process crashes before recording the page operation, a later save may no longer have the baseline needed to remove that annotation; automatic deletion catch-up is not guaranteed. The legacy sidecar and deleted crops are retired best effort after the operation applies. If the page operation fails or remains pending while an old-key sidecar remains, the fixed LEGACY_SIDECAR_LEFT diagnostic reports it without retiring it early. Resolving a file's VCS conflict markers is a host operation too (P3). It is planned from the marker bytes with the resolving parse. A copy of those bytes is staged into the conflict trash outside the read-only planner, before the operation. A refused operation leaves one harmless extra copy there; the file is unchanged. A page changed since the plan is refused under the `Refuse` policy and never overwritten. With no running host (the slot is off: the host failed to start, or to relaunch after a restore, on a disk error) every one of these writers refuses "The graph isn't open right now. Reopen it, then try again." and writes nothing (host-only-writer S1; proof `src-tauri/src/host_off_refusal_tests.rs`). A non-page target (a Guide asset, a journal entry `Store::as_page` does not name) is its own guarded transaction with no fence. A single page's rename is the host's operation: an Org page that does not round-trip refuses as today; a page the admitted operation could not yet write (disk error) is reported, and the operation finishes once it can. The host admits it only while the planning view and config are current, else the rename replans (B2). Its final pages are the referrers whose bytes the rename changes, held buffers included, which the planner may not list: a held referrer the rename leaves byte-identical (it already says the new name, or carries VCS conflict markers, which the report lists as skipped) is not one of them: its unsaved input or a writer holding it neither blocks nor refuses the rename, and it is not written (A-W1 R3, R4). A rename over a page of a rename still finishing (its destination's save or its draft keeps failing on a disk error, or a referrer is conflicted by an external editor or sync delivery) is refused `WouldBlock` "Another rename of these pages is still finishing; try again in a moment." once `OPERATION_WAIT` has passed since it started, with nothing admitted; other busy pages are waited for (M6; proof `crates/tine-graph-features/tests/retained_over_running_rename.rs`, `binding_apply_tests.rs`). Proof `crates/tine-graph-features/tests/retained_host.rs`, `crates/tine-store/src/page_host/binding_rename_tests.rs`, `crates/tine-graph-features/tests/host_moves.rs`, `crates/tine-graph-features/tests/guide_host_op.rs`, `crates/tine-graph-features/tests/pdf_host.rs`, `crates/tine-graph-features/tests/host_op_conflicts.rs`. |
 | `tine-graph-features::journals` migration and trash | A journal disappears or changes after selection; refuse that item and leave other journals intact. |
 | `tine-graph-features::conflicts::trash_copy` non-page writer | A sync copy changed since the review (Syncthing or Dropbox delivery after the review): refuse and keep the copy. For a fold, this guard runs after the winner's host operation applied. The winner holds the reviewed merge, and a retry re-reviews. Sync copies are not pages and need no page fence. A copy whose bytes equal its page's holds nothing to decide (Syncthing delivering several identical copies, or a resolve that made the page equal another copy, GH #875): `trash_identical_sync_copies` byte-compares the queue's copies with no decidable row and trashes each recoverably over the revision it read; a copy differing in any byte, or changed since, is kept for review. It runs off the watcher thread after a change that touched the queue, and once after the first inventory (proof `crates/tine-graph-features/tests/f8_concord.rs` `sync_copies_identical_to_their_page_are_trashed_and_others_stay`, `resolving_one_copy_lets_its_identical_twin_be_trashed`; native `scripts/e2e-beta-sync-copy-875.mjs`). |
 | `tine-graph-features::pdf` highlight and sidecar | Sidecar or notes bytes change concurrently, a malformed imported sidecar appears, or Org notes cannot round-trip; retain the source and refuse or retry within the bounded loop. With a page host the annotation page is a host operation. A page changed since the plan is refused `Changed`, and the writer replans (the window, an external editor or a sync service changed it). If the saved sidecar changed, the page replan returns to the outer merge and guarded sidecar-save loop; it does not reuse stale merged highlights. |
@@ -1516,9 +2359,9 @@ consuming operation is `plan()`: a feature crate cannot commit it. The public
 `Transaction` has no page-save or reference-rewrite methods, and preflight
 refuses any mutating file step whose dynamically resolved source or destination
 is a page. Read-only page expectations remain allowed. Both builders use the
-same revision, containment, claimant and content preflight. Direct page commits
-are crate-private and used by internal regression fixtures; host publication
-remains the production page writer. Restore and demo graph creation retain
+same revision, containment, claimant and content preflight. Host publication
+is the only page writer: `PagePlan` has no commit, and a page step reaching the
+non-page commit is a programmer error. Restore and demo graph creation retain
 their documented exceptions. Compile-fail doctests keep the public separation
 checked; the former writer call-graph census is retired. The operation-kind
 check remains.
@@ -1575,6 +2418,17 @@ replaces a page holding an unsaved draft, and the frontend's "always ask"
 policy only holds clean changes it would otherwise apply silently. Tests cover
 these in `watch.rs`, `tests/watch.rs` and `src-tauri/src/watcher.rs`.
 
+`Change::files` retains physical evidence, including losing twins, for conflict
+inventory and mutation bookkeeping. `Change::pages` enumerates changed active
+pages: editing a losing twin's body carries no graph-page event and does not
+force full query invalidation. A claim transition includes an unchanged sibling
+newly promoted to opening file; a still-existing logical page is not reported as deleted when
+its former opening disappears. Own writes retain their empty external page
+list. Block deep links use `WholeGraph::blocks(_, false)` to navigate to the
+physical holder, while block references, previews and rendering use active-only
+lookup. Both modes share the exact physical block index and inspect only its
+answering pages. Proof: `src-tauri/src/{watcher,deep_links}.rs`.
+
 Every publication, including an own text-only save, carries the existing
 `answers: {rev, inventoryChanged, blockRefCounts}` envelope with an added
 `summary: {rev, pages, blocks, linksTo, textTo, tagsTo, tagTableTo, refsTo, queryTo, days, journals, templates, props, inventoryChanged, full}`.
@@ -1584,6 +2438,101 @@ including affected ancestors for subtree readers. `linksTo` conservatively
 includes old and new explicit reference targets, namespace ancestors, aliases
 and journal-day spellings. `props` maps source-page and alias keys to changed
 page-property keys. These are invalidation hints, not result patches.
+
+`inventoryChanged` is true exactly when the `All` page inventory answer moved:
+a page file claimed or released a name, an alias changed, or a name entered,
+left or changed its spelling in the graph-wide referenced-name set (another
+page's existing reference, or a page file of that name, makes a link edit
+silent), or a namespace parent started or ended. A session that has not yet answered an inventory or completion read
+has no name table, so there any change of a saved page's own alias or
+reference set signals, as before. When no file claim, unreadable file or configuration changed and the
+previous generation had already answered an inventory or completion read,
+the envelope also carries `inventoryDelta: {keys, entries}`: drop the alias
+and reference-only entries of `keys`, add `entries` (same shape as
+`page_inventory` entries), and the result equals a fresh `page_inventory`
+read at `rev`. This is the one result patch in the envelope. The frontend
+applies it only in order (`patchPageIndex`: an answer held, no read in flight
+or queued) and otherwise refetches. Without `inventoryDelta` it refetches as
+before. The graph-wide referenced-name table that answers this, the
+inventory's reference-only names and `[[` completion lives in memory only
+(`model/referenced_names.rs`): built on first read from the per-page index,
+inherited by later generations through per-page patches, never persisted or
+checkpointed (cost-model audit 2026-11-02 rows 1 and 2; tests
+`crates/tine-store/tests/inventory_delta.rs`, `src/pageIndex.test.ts`).
+
+A page that starts or stops existing without a file of its own (a
+reference-only page, a namespace parent) is in no edited document, so the
+edit predicate cannot see it. The change summary's fileless comparison
+(`fileless_changes` in `store/change_summary.rs`, described with the summary
+below) is its one producer: the fileless keys that came or left. A mounted
+query that a fileless row of one of those keys could meet fires in
+`queryTo`, and a carried memo answer it could list is dropped; the test is
+the names execution narrows fileless rows by (`Plan::may_list_fileless`), so
+a block-anchored query, a property-only query or a different exact name is
+untouched. An edit that moves no key fires nothing extra. Proof:
+`crates/tine-store/tests/change_summary.rs`.
+
+Namespace parents have one answerer, `model/namespace_parents.rs` (conceptual
+model rule 1, CM3-3; CM step 2 batch 10). A name `n/y` makes `n` a page: every
+proper `/`-prefix of a non-blank active page file's name (journals included;
+a blank file supplies its own page only, as OG's `extract` skips blank content)
+and of every referenced name is a page, unless a file claims it, a page aliases
+it or a reference names it directly. `page_inventory` lists each as an absent
+entry with `namespace_parent: true` (sent only when true), spelled by the least
+prefix spelling of its seeds so the whole answer and an `inventoryDelta`'s
+one-key answer agree. The delta carries a parent's key whenever a changed
+reference name lies under it, or a page file under it gains its first content
+or loses its last, so a live edit that adds or removes its last child updates
+it. That one-key answer reads the least spelling from the in-memory parents
+support (`fileless_names::DaySupport`: per parent key, every seed ordered by
+spelling, carried per changed page), O(log P) for P parent keys whatever the
+namespace's size; it walks the names under the parent only in a session
+whose only reads so far are `[[` completion, which builds the name table but
+not that support (card hehIo;
+tests `a_namespaced_edit_reads_the_parent_entry_without_walking_its_children`,
+`the_resident_parent_answer_equals_the_walk_over_random_graphs`). A parent opens itself (`Absent`, no `link`), is listed in All
+pages and in page queries' page sets (`reference_only_page_names`), and its
+Linked References are the blocks under it by the namespace closure of
+references (Q6, `namespace_refs`), unchanged. Nothing is persisted: it is
+derived per read from the claims, the in-memory referenced-name table and
+the in-memory parents support.
+Proof: `crates/tine-store/tests/inventory_delta.rs`, the conformance harness
+(`cm_conformance_tests.rs`, `src/cmConformanceNamespaces.test.ts`). The
+frontend's namespace views (sidebar tree, Namespaces, `{{namespace}}`,
+Hierarchy, the page's crumb) nest the listed names by `/` and add no level of
+their own. Only a namespace name nests (`tine_core::refs::is_namespace_name`,
+OG `namespace-page?`; model round 10, S15): a listed name that contains `/` but
+is a relative path or an origin-bearing URL (`./x`, `../x/y`, `https://a.b/c`)
+carries `not_namespace: true` on its wire row (sent only when true;
+`inventory_wire.rs entry_wire`), and the views neither split nor nest it
+(`pageIndex.ts isNamespaceName`; no TypeScript copy of the test). The published
+snapshot's `answers` v1 rows never carry it (v1 is frozen,
+`docs/contracts/quick-share.md`). Rename asks the same test: the moved subtree
+(`InventoryScope::FilesAtOrUnder`) and the own-child guard take only namespace
+names under the old name, so renaming `.` leaves `./x` alone.
+
+R10-Q2 (D-20261105-CM11, model round 11) excludes alias-only spellings from
+the namespace page universe. The live inventory keeps these names for alias
+completion and navigation, with `namespace_excluded: true` from the Rust wire
+answer. File-backed alias pages and reference-only pages remain nodes. All
+namespace views and counts read this answer; TypeScript does not decide
+whether an alias is a page. An edge goes only to an existing immediate
+nonempty parent; an alias-only intermediate supplies no edge across it (r11
+C12). The global tree omits isolated pages. Both live namespace flags are
+omitted from the frozen published `answers` v1 rows. No checkpoint field or
+FORMAT changes.
+
+The rename offer selects a real target file independently of content
+(R13-C4). An empty real target is filled through the existing guarded merge
+path; it never routes source content to another alias declarer. A fileless
+alias target retains the existing owner-choice flow pending the later r13
+candidate-planning batch. Both retain the declaring alias. A merge maps
+children, links, aliases and stored queries to the chosen survivor's spelling;
+the own-page answer uses the requested spelling. Rust's `RenameOffer::AliasOf` carries separate `merge` and `ownPage`
+permissions. A reference-only source has no OwnPage permission and its API
+submission is refused; an empty alias file source retains both choices.
+Cancel writes nothing. Alias-only source renaming remains unchanged pending
+R10-Q3. All writes still pass through the host's guarded save/merge path.
 
 `register_unlinked_reference(subscription, target)` registers a mounted reader;
 `target: null` releases it. Registrations are in-memory in the graph/window's
@@ -1631,26 +2580,91 @@ displayed breadcrumbs therefore also subscribes to its contributing source
 page; this can over-invalidate an unrelated edit within that source, but keeps
 ancestor edits live without a graph walk or a second Markdown parser.
 
-Initial publication, rebuild/config change, alias change, create/rename/delete,
-unavailable old/new pages, unreadable-inventory changes, more than 32 edited
-pages, or a day change since the previous publication set `full`. An own
+Initial publication, rebuild, a change of a build-relevant config setting
+(`checkpoint::config_key`), alias change, a named file that is active on
+neither side (a losing case twin), unavailable old/new pages,
+unreadable-inventory changes, more than 32 edited pages, or a day change since
+the previous publication set `full`. A publication that moves a page name
+(create, delete, rename, a `title::` change, a twin promoted or demoted) is
+precise (D-20261102-PERF row 3): `ReadSnapshot::page_changes` reads both sides
+of each changed path only, and the summary treats each side as an edit from or
+to the empty document, so it names that page's own blocks, references, tags,
+properties and templates, the moved key in `pages`, and, in `linksTo`,
+`textTo` and `tagsTo`, the moved name's reference-invalidation spellings in the
+old and new graph (namespace ancestors, journal-day spellings). A moved
+journal or date-spelling name sets `days` and `journals` and renews plans
+whose reference classes have a day or that name (`Plan::reference_classes_reshaped_by`);
+a moved name with an alias neighbour on either side stays `full`. Pages
+without a file that the publication brings or removes are edits too, of the
+empty document under their fileless entry (the row a page query evaluates): a
+namespace child brings its parent and its last child removes it, a page's
+references bring reference-only pages, and a file taking or leaving a name
+removes or brings that name's fileless row. The candidates are the changed
+pages' moved names, changed references, and namespace prefixes, including a
+child's prefixes when it gains or loses its last text. Each is looked up on
+both sides by `ReadSnapshot::resident_reference_only_page` (the
+`reference_only_pages` rule for one name). It reads only the resident name
+table and day support. The summary produces the changed fileless keys once;
+both carried memo eviction and mounted query invalidation consume them through
+`Plan::may_list_fileless`, using execution's required-name constraints without
+evaluating vanished rows in the current graph. When either side's inputs are
+not resident, both conservatively invalidate plans that can list any fileless
+row; required properties still exclude fileless rows. Synthetic
+edits still name the other reader families; search also checks the edited
+pages' names and references. The `full` bound (more than 32 changed paths) is decided before any of
+this reads a page, and the preparation is linear in the batch (one active-path
+set). Unrelated mounted queries do not rerun: proof
+`crates/tine-store/tests/page_lifecycle_summary.rs` (oracle per scenario,
+fileless parents and reference-only pages on create, rename and delete, a
+counter at N = 8 and 64, and a batch-work counter at 8, 16, 40 and 400 files)
+and `fileless_change_producer_probes_only_changed_names` (two probes per
+changed fileless name, zero for typing, at 8 and 64 unrelated pages)
+and steps 60–62 of the random reader oracle in
+`crates/tine-store/tests/change_summary.rs`. The frontend create, delete and rename
+paths no longer add a full refresh of their own: create and delete no longer
+call `bumpDataRev()` with no summary, and the rename refresh
+(`refreshAfterRename` in `src/graph.ts`) no longer bumps `graphEpoch`, which
+re-subscribed every mounted query and reference panel. Each bumps only
+`pageInventoryRev` (the page index) and leaves readers to the publication
+summary. Their frontend results change (`beginResultsChange`) still gates
+adoption of and actions on shown answers, but a mounted `{{query}}` reruns only
+on its own `query:<id>` key: as in the Query workspace (GH #907), the macro
+passes its subscription as the membership resource's `scopedRevision` and
+re-adopts an unchanged answer (`src/components/Macro.tsx`). Any other
+config change (favorites, templates, display settings) rebuilds no name or
+index and publishes no reader key: settings readers follow `graphMeta`
+(`docs/contracts/config-live-reload.md`). An own
 publication has no external page-reload entries: its answers arrive in an
 empty `graph-changed-bulk` envelope. External publications attach the answers
-once, on their first `graph-changed` entry or their bulk envelope. The frontend
-receiver also treats its first summary after binding and revision gaps as
-`full`, and ignores duplicate/older revisions. S3's shared key layer releases
+once, on their first `graph-changed` entry or their bulk envelope. The
+`load_graph` answer (`loaded` and `already_current`) carries `published_rev`:
+the last publication whose window events the binding's dispatch thread had
+emitted when the answer was made (`RescanCursor::emitted`, seeded with the
+subscription's `start_rev`; O(1), no extra IPC). Every later publication's
+summary follows on the event channel, and the window's readers fetch after the
+answer, so the frontend receiver takes it as its baseline at graph open (in
+the binding's new epoch) and reads the next consecutive summary as the delta
+it is (UI-FEED-FIRST-CHANGE-RESTART). Without a baseline (an older host, an
+epoch bump, a store reset) it treats its first summary as `full`; a revision
+gap (a summary missed) is always `full`, and duplicate/older revisions,
+including those at or below the baseline, are ignored. S3's shared key layer releases
 these invalidations at the existing publication/refresh-hold boundary; result
 retention is unchanged. Legacy summaries lacking S2 fields conservatively
 refresh their reader families. No new state is persisted or save path changed.
 
 S5 adds three conservative boolean hints, computed from the old and new edited
 documents, never a whole-graph scan: `journals` for journal content, `days` for
-journal content, explicit journal-date references (using the existing widened
-reference names and journal parser), or parsed scheduled/deadline facts, and
-`templates` for edits to a document containing a template, including its property
-header. Removal fires the old dependency too. Journal feeds and Upcoming use
-`days`; calendar dots use `journals`; the lazy slash-template cache uses
-`templates`. Missing hints from older hosts fire the corresponding family.
+explicit journal-date references (using the existing widened reference names
+and journal parser) or parsed scheduled/deadline facts, and `templates` for
+edits to a document containing a template, including its property header.
+Removal fires the old dependency too. Journal feeds and Upcoming use `days`;
+calendar dots use `journals`; the lazy slash-template cache uses `templates`.
+Editing an existing journal's text alone does not fire `days` (D-20261102-PERF,
+cost audit row 9): the feed's days are the listed journal files and the
+referenced days, which such an edit leaves as they were, and the edited day's
+body reaches a loaded feed through that page's own reload, so the feed is not
+re-read from its first day. Creating or deleting a journal changes the feed's
+days and must fire `days` (both publish `full` today). Missing hints from older hosts fire the corresponding family.
 Day rollover retains its existing frontend clock signal and host full fallback.
 
 All Pages metadata explicitly depends on every publication because its Updated
@@ -1671,7 +2685,8 @@ Full runtime graph-text scans with unchanged configuration enumerate metadata ou
 They validate the cache generation and publication revision after acquiring the
 writer, retrying an observation crossed by an own edit or another publication.
 Only changed or racy paths are sorted for reconciliation; unchanged files retain
-their known revisions. Config changes enumerate and reparse under the writer.
+their known revisions. A change of a build-relevant config setting enumerates
+and reparses under the writer; any other config change enumerates nothing.
 Failed-load recovery retains its synchronous full parse followed by writer-ordered
 reconciliation. Applying detected changes remains writer-ordered, including
 racy rehashes, unreadable subtree retention and ordinary external publication.
@@ -1683,6 +2698,40 @@ name claimant and page-position maps; simple, advanced and IR execution use the
 same evaluator and page-fact producer. OR and negation remain conservative;
 property coercions and used-as-tag retain their global facts. This changes no
 stored index, cache, checkpoint format, query membership or save protocol.
+
+A property presence (`(property k)`, `(page-property k)`, TQL `prop('k') is not
+null`, any `any`/`every` over `k`'s atoms) narrows the scanned pages the same
+way, to the pages the generation's query index lists for `k` (its key -> pages
+table, patched per edit; normalized key, so case and `-`/`_` spellings meet).
+The table holds every property key except the `tine.type` declaration and the
+built-in and configured hidden keys outside `tine.` (`id::`, `collapsed::`),
+which still scan every page; so the export-definitions query
+(`tine.export`/`tine.share`) visits only the pages holding a definition. The
+answer equals the full scan's (`query/exec_key_tests.rs`). A conjunction with
+several such constraints (names, an OR of page-anchored branches, keys) visits
+the pages of its tightest one, sized from the name claimants and the key's
+holder count before any holder is walked, whatever its evaluation order; an
+unindexed key never displaces a name. FORMAT 29 discards
+older checkpointed tables, which lacked the `tine.*` keys; the body schema is
+unchanged. A page-anchored presence query builds no fileless rows: a page
+without a file has no properties, so only a name need keeps them (in a
+conjunction, a name every narrowing conjunct names).
+
+Unit cost (PC-7, I-25) of the `tine.*` keys in that table: one digest entry and
+one posting member per (page, `tine.*` key) pair, whatever the number of
+blocks on the page holding it (a 1-block and a 60-block page cost the same);
+about 49 B in the uncompressed checkpoint body, about 12 B compressed, and
+about 94 B retained (slot sizes plus key and path bytes; persistent-map nodes
+not counted). An edit adding or removing such a key changes one pair; it adds
+no file, and no transport bytes (the table never leaves the store). The
+checkpoint is still written whole, on its own cadence. Measured by
+`query/index_checkpoint.rs::tine_key_table_unit_cost` (ignored probe) on the
+realistic 10k generator (`scripts/generate-realistic-graph.mjs`, 7,000 pages,
+3,000 journals, seed 543, plus one Exports page). That graph has 2 pairs: 103 B
+encoded and 234 B retained, against a 2.34 MB encoded index and a 45.3 MB
+checkpoint file. With view settings (`tine.view`, `tine.columns`) added to
+1,000 pages the graph has 2,002 pairs: 98.8 kB encoded, 24.6 kB compressed
+and 188 kB retained (+0.07% of the 142 MB checkpoint body).
 
 Review rule: a new refusal must identify a reachable scenario involving an honest
 local user, sync or external editor. Source scans cannot prove reachability;
@@ -1769,11 +2818,37 @@ A later refusal can leave a harmless recovery copy. A
 non-drafted driver command moves the entry under its key's path lock,
 rechecking clean input, bytes, config and the folded alias. It keeps the
 key, held page and queued requests, and moves the spelling and lock handle.
-The single-page alias branch refuses unsaved input; namespace renames keep
+A single-page rename refuses unsaved input; namespace renames keep
 their existing flush policy. Several folded entries use this same command
 in turn before the shared content operation, which repeats full admission
 at the observed destination spellings. The model has no spelling
 concept; these commands add no draft kind or model claim.
+
+A case-only destination file that is listed for a different page (its
+`title::` names another page) is not a spelling move: the rename planner
+refuses it `FileTaken` with that page's name and plans nothing (CM step 2
+R14), so the move preflight above never sees it.
+
+The same refusal covers an ordinary rename whose destination a case-folding
+volume answers through another listed spelling: renaming `A` to `B` while
+`pages/b.md` is page `C`'s refuses `FileTaken` naming `C`, instead of
+replanning until `WouldBlock` (scenario: an external editor or sync delivery
+left that file there). Which entry occupies a destination is one answer,
+`Store::move_occupant`, used by both this planner check and the transaction's
+no-replace move guard. It first checks the destination as that guard does
+(a valid id inside its area, no ancestor linked out of the graph, the graph
+write-target check) and probes nothing otherwise, so an absolute,
+parent-relative or out-of-graph destination is refused (`InvalidTarget`)
+rather than named (scenario: malformed input, or an external editor or sync
+delivery replacing a graph folder with a link out of it). A final symlink is
+its own entry and is never followed to the page it points at; only a regular
+entry resolves to its listed folded spelling. Cost per destination candidate:
+the guard's fixed destination check, one `lstat`, and two more
+canonicalizations when a regular entry answers (proof
+`crates/tine-store/src/store/move_occupant_tests.rs`,
+`crates/tine-graph-features/tests/cm_merge_rules.rs`
+`rename_onto_a_case_spelled_link_does_not_blame_its_target`, and the K
+witness `folded_occupant` row on Windows).
 
 Case-only moves first try the existing atomic no-replace primitive on Linux,
 Windows, macOS, Android and iOS. Only an already-exists refusal permits an
@@ -1837,9 +2912,9 @@ Unit cost, only on such a provider: per case-only move 2 extra renames and
 4 extra directory syncs (plus the folders' creation on first use), 0 extra
 bytes written, 0 files left on success, no transport bytes; 0 elsewhere.
 
-For the transaction helper, before the atomic rename, the source is live; after it, original bytes are
+For a host move, before the atomic rename, the source is live; after it, original bytes are
 live at the new spelling. There is no intermediate Trash-only window or
-manual page restoration step. After the existing atomic rewrite, updated
+manual page restoration step. After the host's atomic rewrite, updated
 title/reference bytes are live there. Retrying after the rename finishes an
 old explicit title in place, through `PagePlan::rewrite_refs` with
 `TitleRebind::Own` under the same revision guard; `move_file` onto its own
@@ -1909,11 +2984,11 @@ payload test measures 10 B live plus 10 B old for 1 block and 600 B live plus
 
 ## Rename publication work (GH #623)
 
-Final publication indexes transaction plans and undo records once and matches
-each observed file only against its records. A successful own reference rewrite
-whose final bytes equal the guarded output parses the changed document once;
-there is no old-document serialization/parse comparison. Failed transactions
-and external bytes keep ordinary reconciliation. The revision observations,
+A non-page transaction's final publication indexes its plans and undo records
+once and matches each observed file only against its records. A host reference
+rewrite parses the changed document once when it publishes; there is no
+old-document serialization/parse comparison. Failed transactions and external
+bytes keep ordinary reconciliation. The revision observations,
 publication error reporting, path locks, ordered writes and undo remain the same.
 `rename_cost.rs` checks changed-document parses at the literal feature/store
 entry. A rename now publishes through the page host (step 3b), so its linear
@@ -1947,12 +3022,15 @@ pages once; it still reloads only clean rewritten pages and discards moved pages
 
 Unit cost (step 3b P2b, a single page's rename through the page host, Q-P2b-2;
 re-measured after RENAME-COST 2026-10-11): the 1-/60-block referrer fixtures
-write 4 files and 300/4,137 bytes with 15 syncs for the rename itself: the operation draft, the
+write 4 files and 305/4,142 bytes with 15 syncs for the rename itself (the paired operation
+draft adds 5 bytes: escape, tag, pair count and two indexes; a 60-block source writes
+1,900 bytes), with no added sync, launch read or listing; the two receiver checks add
+two receiver reads per removed source: the operation draft, the
 referrer, the destination page and the source's custody marker (16 before
 RO3 (a), which stopped syncing the trashed source's data). The probe counts 20: one more is the
 host launch's draft sync, and four are the fresh graph's first deletion creating the trash chain
 and the custody directory (each created directory's parent sync, counted since 2026-10-21). On
-Windows the custody marker is not written (D-20261021-GQ3), so a rename writes 3 files and 199/4,036 bytes and counts 17 syncs
+Windows the custody marker is not written, so a rename writes 3 files and 204/4,041 bytes and counts 17 syncs
 (measured with markers forced off on Linux; the counter counts each sync call, and Windows'
 directory syncs are no-ops). The
 referrer's old and new payloads are each written once into the operation
@@ -1967,28 +3045,31 @@ seam (`page_host/production.rs`, `cost_counters`). No transport bytes.
 
 ### Rename reads (GH #623, QF3b)
 
-A rename opens each rewritten referrer four times: the planner's read, the
-preflight base-revision stage, the final pre-rename guard inside
+A rename opens each rewritten referrer five times: the planner's read,
+PagePlan's base-revision stage, the host admission load, the final guard inside
 `atomic_write_with_check`, and the publication read. The planner names only
 the renamed page's own files (`WholeGraph::inventory(InventoryScope::FilesAtOrUnder)`), not the
 whole-graph inventory. It queues each unmoved, marker-free referrer with
-`PagePlan::rewrite_refs` and the text it read; the call reports whether the
-rewrite (`tine_core::refs::rename_rewrite`, the one rewriter both the planner
-and the store use) changes it, queues nothing for an unchanged non-title
-referrer, and keeps a changing rewrite in the queued step. Moved and
-marker-bearing referrers are asked of `rename_rewrite` directly, since a move
-rewrites inside its own step and a marker-bearing file must not be queued
-before the planner's VCS-marker skip. Preflight still stages the file against
-the expected revision and
-reuses the kept bytes only when the staged bytes are byte-identical to the
-prepared old bytes and the filename format is unchanged, otherwise it
-recomputes; the read-only Org and
-VCS-marker refusals run on the staged bytes either way. A changing reference
+`PagePlan::rewrite_refs_prepared` and the old/new text already selected by
+`RenamePlan::pages`; unchanged non-title referrers queue nothing. The shared
+`tine_core::refs::rename_rewrite` supplies the prepared text. A moved,
+marker-free page's rewrite is proposed once from the rename's read and queued
+with its move (`PagePlan::move_file` with `MoveRewrite::Prepared`); the move's preflight rebinds
+the own title (which depends on the destination) from that proposal instead
+of walking the page again. The plan's steps share one `Arc<RenameMap>` (no step copies it), and preflight matches a moved
+page's own title through a per-map index built once, so a K-child namespace rename does O(K) map work, not O(K^2). Marker-bearing pages are asked of `rename_rewrite`
+directly, since a marker-bearing file must not be queued before the planner's
+VCS-marker skip. Preflight still stages the file against the expected revision
+and reuses the kept bytes or proposal only when the staged bytes are
+byte-identical to the prepared old bytes, the filename format is unchanged
+and (for a move) the source and destination have the same syntax, and its
+certificate checks; otherwise it recomputes; the read-only Org and VCS-marker
+refusals and every move check run on the staged bytes either way. A changing reference
 rewrite has no separate stage-2 read: the final pre-rename guard compares the
 same file with the same baseline and refuses a mismatch as the same conflict
 (external-editor or sync race), after writing only a temporary file.
 Publication names the page from the bytes it read, and the name index reuses
-that entry unless the transaction changed `config.edn`. The own-write stamp
+that entry unless the transaction changed a build-relevant `config.edn` setting. The own-write stamp
 takes its metadata from the publication read's handle; the watcher re-hashes
 the file only when a later `symlink_metadata` differs from it, and a racy
 stamp is reread on the next poll as for every other file.

@@ -2,13 +2,23 @@ import { createEffect, onCleanup, untrack } from "solid-js";
 import { attachBlockSwipe, swipeDisabledByTags, type BlockSwipeAction } from "../blockSwipe";
 import { graphMeta } from "../graphSession";
 import { pageIdentityKey } from "../pageIdentity";
-import { pageRefsInText } from "../render/pageRefs";
+import { block_reference_names } from "../render/wasm/lsdoc_wasm.js";
 import { canIndentBlock, childIds, pageRoots, nextVisible, clearSelection, indentSelection, node as docNode, outdentSelection, pageByName, selectBlock } from "../document";
 import type { OutlineScope } from "../document";
 import { dispatchFocusedEditorCommand, focusedEditorCommandBridge } from "../editorCommandBridge";
 import { touchGestures } from "../inputCapability";
+import type { Format } from "../render/ast";
 import { openContextMenu } from "../ui";
 import { threadRootOf } from "../document";
+
+/** A block's own refs for OG's `:mobile :gestures/disabled-in-block-with-tags`,
+ *  case-folded: OG's `with-page-refs` joins headline tags, references, property
+ *  keys, the task marker and the priority. That is the reference evidence's one
+ *  answer (`reference_evidence/walk.rs`, compiled into wasm): one parse of `raw`
+ *  plus one per property value or macro argument. */
+export function swipeRefNames(raw: string, format: Format): string[] {
+  return [...new Set(block_reference_names(raw, format === "org").map(pageIdentityKey))];
+}
 
 export interface BlockRowSwipeDeps {
   /** The block the row's position belongs to: a whole-block embed's root row
@@ -17,6 +27,7 @@ export interface BlockRowSwipeDeps {
   /** The block whose editor this row mounts, when it differs from `id`. */
   editorId?: string;
   scope: OutlineScope | null | undefined;
+  surface?: string;
   editing(): boolean;
   readOnly(): boolean;
 }
@@ -60,7 +71,7 @@ export function wireBlockSwipe(row: HTMLElement, deps: BlockRowSwipeDeps): () =>
         (blockId) => {
           const block = docNode(blockId);
           if (!block) return [];
-          return pageRefsInText(block.raw, pageByName(block.page)?.format ?? "md").map(pageIdentityKey);
+          return swipeRefNames(block.raw, pageByName(block.page)?.format ?? "md");
         },
       ),
     editing: deps.editing,
@@ -89,11 +100,11 @@ export function wireBlockSwipe(row: HTMLElement, deps: BlockRowSwipeDeps): () =>
         return;
       }
       if (action === "actions") {
-        selectBlock(deps.id, deps.scope ?? null);
+        selectBlock(deps.id, deps.scope ?? null, deps.surface);
         openContextMenu(x, y, deps.id);
         return;
       }
-      selectBlock(deps.id, deps.scope ?? null);
+      selectBlock(deps.id, deps.scope ?? null, deps.surface);
       if (action === "indent") indentSelection();
       else outdentSelection();
       clearSelection();

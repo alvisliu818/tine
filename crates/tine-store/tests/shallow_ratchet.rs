@@ -626,7 +626,7 @@ const CONCEPTS: &[&str] = &[
     "WholeGraph: Block refs",
     "WholeGraph: Search/Query",
     "WholeGraph: View meta",
-    // Approved by Martin 2026-10-10 (surface concept): STEP3 §7 retained writers and restore.
+    // Approved by Martin 2026-10-10 (surface concept): STEP3 §7 host operations and restore.
     "Page host",
 ];
 
@@ -937,6 +937,10 @@ fn public_paths_are_only_inputs_and_handoffs() {
             "validated file path to OS",
         ),
         (
+            "regular_file::open_regular_file",
+            "user-picked device file or external PDF, or a validated graph path, handed to the OS open",
+        ),
+        (
             "root_binding::BoundDirectory::new",
             "host-selected graph or Git metadata directory input for an OS identity witness",
         ),
@@ -1118,8 +1122,7 @@ impl<'ast> syn::visit::Visit<'ast> for Reach {
 }
 
 /// The production crate roots that consume tine-store (rule 4): its own
-/// binaries, graph-features, and the desktop app. The wasm parser crate does
-/// not depend on tine-store.
+/// binaries, graph-features, the desktop app and the browser core.
 fn consumer_reach() -> BTreeSet<String> {
     let store = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = store.parent().unwrap().parent().unwrap();
@@ -1127,6 +1130,7 @@ fn consumer_reach() -> BTreeSet<String> {
         workspace.join("crates/tine-graph-features/src/lib.rs"),
         workspace.join("src-tauri/src/lib.rs"),
         workspace.join("src-tauri/src/main.rs"),
+        workspace.join("crates/lsdoc-wasm/src/lib.rs"),
     ];
     for e in std::fs::read_dir(store.join("src/bin")).unwrap() {
         roots.push(e.unwrap().path());

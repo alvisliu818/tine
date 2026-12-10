@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { QuickSwitcher } from "./QuickSwitcher";
 import { closeSwitcher, installPaneTracker, openCommandPalette, openSwitcher, rightSidebar, setRecentPages, setRightSidebar, setRightSidebarOpen } from "../ui";
-import { pageInventoryRev } from "../graphSession";
+import { pageInventoryRev, graphMeta, setGraphMeta } from "../graphSession";
 import { toasts } from "../toasts";
 import { activeId, closeTab, route, tabRoute, tabs } from "../router";
 import { backend } from "../backend";
@@ -28,6 +28,27 @@ afterEach(() => {
 });
 
 describe("QuickSwitcher search syntax help", () => {
+  it("carries comment membership into root, reply and body palette rows", async () => {
+    await bindTestHost();
+    const search = vi.spyOn(backend(), "runGraphSearch").mockResolvedValue({
+      hits: ["root", "reply", "body"].map(id => ({ entity: "block" as const, page: "Notes", kind: "page" as const,
+        block: { id, raw: `needle ${id}`, children: [], collapsed: false, breadcrumb: ["Host"] },
+        display_text: `needle ${id}`, evidence: [], is_comment: id !== "body" })),
+      diagnostics: [], explanation: { branches: [] }, cancelled: false,
+    });
+    const root = document.createElement("div"); document.body.append(root);
+    const dispose = render(() => <QuickSwitcher />, root);
+    try {
+      openSwitcher({ mode: "content" });
+      const input = root.querySelector<HTMLInputElement>(".switcher-input")!;
+      input.value = "needle"; input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await vi.waitFor(() => expect(root.querySelectorAll(".block-result")).toHaveLength(3));
+      for (const row of root.querySelectorAll(".block-result")) {
+        expect(row.querySelector(".switcher-kind")?.textContent).toBe(row.textContent?.includes("needle body") ? "block" : "comment");
+        expect(row.textContent).toContain("Notes › Host");
+      }
+    } finally { dispose(); search.mockRestore(); }
+  });
   it.each(["mouse", "touch", "pen"].flatMap(pointerType =>
     ["page", "block", "create"].map(kind => ({ pointerType, kind }))))(
     "opens a $kind row in the focused split through $pointerType input", async ({ pointerType, kind }) => {
@@ -53,8 +74,6 @@ describe("QuickSwitcher search syntax help", () => {
           input.value = kind === "create" ? name : "Pointer block";
           input.dispatchEvent(new InputEvent("input", { bubbles: true }));
         }
-        // Release line: the Create row is re-rendered when the debounced graph search settles, so take it after that.
-        if (kind === "create") { await vi.waitFor(() => expect(search).toHaveBeenCalled()); await new Promise(r => setTimeout(r, 0)); }
         const row = await vi.waitFor(() => {
           const row = [...root.querySelectorAll<HTMLElement>(".switcher-row")].find(row =>
             kind === "create" ? row.textContent?.includes(`Create page: ${name}`) :
@@ -138,6 +157,40 @@ describe("QuickSwitcher search syntax help", () => {
       expect(run).toHaveBeenCalledTimes(1);
       expect(root.querySelector(".switcher-input")).toBeNull();
     } finally { dispose(); commands.mockRestore(); }
+  });
+  it.each(["main", "sidebar", "background"])("opens a page-property search hit as its owning page in %s", async (destination) => {
+    vi.spyOn(backend(), "runGraphSearch").mockResolvedValue({
+      hits: [{ entity: "block", page: "Property Host", kind: "page", path: "pages/Property Host.md",
+        block: { id: "page-property:Page:property host", raw: "reviewer:: Avery", page_property: true, children: [], collapsed: false },
+        display_text: "reviewer:: Avery", evidence: [{ clause_id: 1, field: "visible_content", mode: "contains", spans: [{ start: 11, end: 16 }] }],
+        match_class: "body_evidence" }],
+      diagnostics: [], explanation: { branches: [] }, cancelled: false,
+    });
+    const root = document.createElement("div"); document.body.append(root);
+    const dispose = render(() => <QuickSwitcher />, root);
+    try {
+      openSwitcher();
+      const input = root.querySelector<HTMLInputElement>(".switcher-input")!;
+      input.value = "Avery";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const row = await vi.waitFor(() => {
+        const row = root.querySelector<HTMLElement>(".switcher-row.block-result");
+        expect(row?.querySelector("mark")?.textContent).toBe("Avery");
+        return row!;
+      });
+      row.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: destination === "sidebar", ctrlKey: destination === "background", bubbles: true, cancelable: true }));
+      if (destination === "sidebar") {
+        await vi.waitFor(() => expect(rightSidebar()).toEqual([{ kind: "page", name: "Property Host", pageKind: "page", path: "pages/Property Host.md" }]));
+      } else if (destination === "main") {
+        expect(route()).toEqual({ kind: "page", name: "Property Host", pageKind: "page", path: "pages/Property Host.md" });
+      } else {
+        expect(tabs().some(tab => {
+          const target = tabRoute(tab);
+          return target?.kind === "page" && target.name === "Property Host" && !target.block;
+        })).toBe(true);
+      }
+    } finally { dispose(); }
   });
   it("finds command palette rows by their shown Chinese label and English original (GH #107)", async () => {
     await setActiveLocale("zh-CN");
@@ -588,7 +641,7 @@ describe("QuickSwitcher search syntax help", () => {
       disk.set(key, JSON.stringify({ ...dto, id: key }));
       return null;
     });
-    const deletes = vi.spyOn(backend(), "pageDelete");
+    const deletes = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
     vi.spyOn(backend(), "runGraphSearch").mockResolvedValue({
       hits: [{
         entity: "block",
@@ -759,7 +812,7 @@ describe("QuickSwitcher search syntax help", () => {
     await vi.waitFor(() => expect(search).toHaveBeenCalled());
 
     expect(search).toHaveBeenLastCalledWith(
-      "needle", 0, 100, "quick-switch:current-page", false,
+      "needle", 0, 100, "quick-switch:current-page:blocks", false,
       { name: "Twin", pageKind: "page", path: "pages/second/Twin.md" }, undefined, undefined, false,
     );
     await vi.waitFor(() => expect([...root.querySelectorAll(".switcher-group-header")].map((node) => node.textContent)).toEqual(["Current page1"]));
@@ -781,7 +834,8 @@ describe("QuickSwitcher search syntax help", () => {
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
     await vi.waitFor(() => expect(search.mock.calls.at(-1)?.[0]).toBe("global"));
 
-    expect(search).toHaveBeenLastCalledWith("global", 100, 100, "quick-switch", false, undefined, undefined, undefined, false);
+    await vi.waitFor(() => expect(search).toHaveBeenCalledWith("global", 100, 0, "quick-switch:pages", false, undefined, undefined, undefined, false));
+    await vi.waitFor(() => expect(search).toHaveBeenCalledWith("global", 0, 100, "quick-switch:blocks", false, undefined, undefined, undefined, false));
     expect(root.textContent).toContain("Create page: global");
     expect(root.querySelector("[data-open-search-tab]")).not.toBeNull();
     dispose();
@@ -837,6 +891,47 @@ describe("QuickSwitcher search syntax help", () => {
       await vi.waitFor(() => expect(pageInventoryRev()).toBeGreaterThan(before));
     } finally {
       save.mockRestore();
+      dispose();
+    }
+  });
+
+  it("applies the configured page template when Create makes a new page", async () => {
+    await bindTestHost();
+    const previous = graphMeta();
+    setGraphMeta({ ...(previous ?? {}), root: "test-graph", default_page_template: "Pages" } as typeof previous);
+    const templates = vi.spyOn(backend(), "listTemplates").mockResolvedValue([{
+      name: "Pages",
+      page: "Tine 页面查询模板",
+      kind: "page",
+      blocks: [{
+        id: "template-child", raw: "Child of <% current page %>", collapsed: true,
+        children: [{ id: "template-leaf", raw: "Leaf", collapsed: false, children: [] }],
+      }],
+    }]);
+    const save = vi.spyOn(backend(), "pageSubmit");
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <QuickSwitcher />, root);
+    try {
+      openSwitcher();
+      const input = root.querySelector<HTMLInputElement>(".switcher-input")!;
+      input.value = "Fresh templated page";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await vi.waitFor(() => expect([...root.querySelectorAll<HTMLElement>('.switcher-row[role="option"]')]
+        .some((row) => row.textContent?.includes("Create page: Fresh templated page"))).toBe(true));
+      const create = [...root.querySelectorAll<HTMLElement>('.switcher-row[role="option"]')]
+        .find((row) => row.textContent?.includes("Create page: Fresh templated page"))!;
+      create.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      const page = submittedPages(save)[0];
+      expect(page.blocks).toEqual([{
+        id: "", raw: "Child of [[Fresh templated page]]", collapsed: true,
+        children: [{ id: "", raw: "Leaf", collapsed: false, children: [] }],
+      }]);
+    } finally {
+      setGraphMeta(previous);
+      save.mockRestore();
+      templates.mockRestore();
       dispose();
     }
   });

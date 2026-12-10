@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tine_core::model::{BlockDto, Format, PageDto, PageKind};
 use tine_graph_features::{conflicts, pages};
 use tine_store::{Area, FaultPoint, OpenOptions, RestoreFile, Store};
@@ -19,14 +18,8 @@ fn hosted<T>(
     run(&host)
 }
 
-static SEQ: AtomicU64 = AtomicU64::new(0);
-
 fn scratch(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "tine-i02-{label}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = crate::test_support::fresh_dir(&format!("tine-i02-{label}-"));
     for dir in ["pages", "journals", "assets", "logseq"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
@@ -145,7 +138,7 @@ fn restore_kill_reopen_keeps_live_or_recovery_bytes() {
             )
             .unwrap();
         }
-        let output = Command::new(std::env::current_exe().unwrap())
+        let output = Command::new(tine_store::test_binary::own_test_binary())
             .arg("--exact")
             .arg("i02_crash_gaps::crash_restore_worker")
             .arg("--nocapture")
@@ -207,7 +200,7 @@ fn generated_restore_abort_every_cut_conserves_payloads_and_external_arrivals() 
             case.backup(&backup);
             graph.store.close();
             let at = format!("restore abort seed {seed} cut {boundary}");
-            let output = Command::new(std::env::current_exe().unwrap())
+            let output = Command::new(tine_store::test_binary::own_test_binary())
                 .args([
                     "--exact",
                     "i02_crash_gaps::generated_restore_crash_worker",
@@ -341,7 +334,7 @@ fn graph_restore_kill_reopen_keeps_live_or_recovery_bytes() {
             fs::write(root.join("snapshot").join(rel), format!("new {rel}")).unwrap();
         }
         fs::write(root.join("archive/Stale.md"), "stale").unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
+        let output = Command::new(tine_store::test_binary::own_test_binary())
             .arg("--exact")
             .arg("i02_crash_gaps::crash_graph_restore_worker")
             .arg("--nocapture")
@@ -558,7 +551,7 @@ fn feature_journeys_kill_reopen_keep_content() {
                 }
                 _ => unreachable!(),
             }
-            let output = Command::new(std::env::current_exe().unwrap())
+            let output = Command::new(tine_store::test_binary::own_test_binary())
                 .arg("--exact")
                 .arg("i02_crash_gaps::crash_feature_worker")
                 .arg("--nocapture")

@@ -1,6 +1,6 @@
 //! Reviewed query and live publication. Selection and query answers come from
 //! one `WholeGraph` view. Query output goes to Store-owned published-queries
-//! leaves; live/CLI exports remain create-only outside the graph. Store stages,
+//! leaves; whole-graph live/CLI exports remain create-only outside the graph. Store stages,
 //! syncs, preserves replaced output and installs without clobbering a winner.
 //! This module never writes source pages or runs a second query evaluator.
 //!
@@ -14,123 +14,53 @@
 //! callers show them. For query exports, an asset-budget refusal offers Settings,
 //! missing assets are visible warnings, and replacement reports retained output.
 
+use crate::publication_snapshot::{self, HomePage, Snapshot};
 use crate::render::{self, RenderGraph, SheetExport, SheetIndex};
-use crate::render_query_cache::substitute_current_page;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use tine_core::model::PageKind;
 use tine_core::query::ir::{ExecutionContext, QueryResult, QueryRows};
-use tine_core::query::macro_text::query_macro_extents;
 use tine_core::query::wire_parse::{
-    anchored_view, parse_query_pair, ParsedQuery, QueryTextDialect,
+    anchored_view, bind_current_page, parse_query_pair, QueryTextDialect,
 };
-use tine_store::Resolved;
+use tine_core::refs::page_key;
 use tine_store::{IrAnswer, IrRequest, Store, WholeGraph};
 
 const MAX_PAGES: usize = 20_000;
 const MAX_EXPORT_BYTES: usize = 128 * 1024 * 1024;
 
-fn export_time() -> io::Result<String> {
-    let seconds = match std::env::var("SOURCE_DATE_EPOCH") {
+/// The export clock in seconds: `SOURCE_DATE_EPOCH` when set (reproducible
+/// builds), otherwise now. A CLI caller reads it in its own process and
+/// passes it to [`publish_query_at`], so a running owner never substitutes
+/// its own environment.
+pub fn export_epoch() -> io::Result<i64> {
+    match std::env::var("SOURCE_DATE_EPOCH") {
         Ok(raw) => raw
             .parse::<i64>()
-            .map_err(|_| refusal("invalid SOURCE_DATE_EPOCH"))?,
-        Err(_) => std::time::SystemTime::now()
+            .map_err(|_| refusal("invalid SOURCE_DATE_EPOCH")),
+        Err(_) => Ok(std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(io::Error::other)?
-            .as_secs() as i64,
-    };
-    time::OffsetDateTime::from_unix_timestamp(seconds)
+            .as_secs() as i64),
+    }
+}
+
+fn export_time(epoch: i64) -> io::Result<String> {
+    time::OffsetDateTime::from_unix_timestamp(epoch)
         .map_err(io::Error::other)?
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(io::Error::other)
 }
 
-/// The same raw argument, dialect and host properties passed to `query_parse`.
-/// A name chooses a portable query leaf in the graph; a current
-/// page binds advanced inputs and the exported query's home run.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueryExportRequest {
-    pub argument: String,
-    pub dialect: QueryTextDialect,
-    #[serde(default)]
-    pub properties: Vec<(String, String)>,
-    #[serde(default)]
-    pub current_page: Option<String>,
-    pub name: String,
-    #[serde(default)]
-    pub host_block_id: Option<String>,
-    /// Explicit reviewed output name, otherwise derived from name.
-    #[serde(default)]
-    pub folder: Option<String>,
-    /// Preserve and replace the current leaf rather than refusing a collision.
-    #[serde(default)]
-    pub replace: bool,
-    /// Device-local cumulative asset budget; None uses 1 GiB.
-    #[serde(default)]
-    pub asset_budget_bytes: Option<u64>,
-    /// "Include the query text" (PK3, off by default): only then does the
-    /// published home carry the query macro, its parsed form and its answer;
-    /// otherwise the home lists the exported pages and nothing of the query.
-    #[serde(default)]
-    pub include_query_text: bool,
-}
+pub use crate::publication_options::QueryExportRequest;
 
-/// A page the query selected that the export leaves out, and why.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LeftOutPage {
-    pub name: String,
-    pub path: String,
-    pub reason: render::LeftOut,
-}
+mod source;
+pub use source::{query_request_by_uuid, query_request_inline, query_request_on_page};
 
-/// One complete owner page in a reviewed query selection.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportPage {
-    pub name: String,
-    pub path: String,
-    pub journal: bool,
-}
-
-/// Stateless plan shown before publication. `fingerprint` binds selected
-/// source documents, query input and result membership; no server-side session.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueryExportPlan {
-    pub anchor: String,
-    pub row_count: usize,
-    pub pages: Vec<ExportPage>,
-    /// Selected by the query but not exported (`public:: false`, the exports page).
-    pub left_out: Vec<LeftOutPage>,
-    /// The query's own page (`current_page`) is among the exported pages, so the
-    /// export carries the page the query is written on (PK3 (c) quiet notice).
-    pub selects_host_page: bool,
-    pub folder: String,
-    pub path: String,
-    pub exists: bool,
-    pub suggested_folder: Option<String>,
-    pub fingerprint: String,
-    /// Read-only membership evidence from the previous leaf; no new stored record.
-    pub previous_pages: Option<Vec<String>>,
-}
-
-/// Published destination and number of selected source pages.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportReceipt {
-    pub path: String,
-    pub pages: usize,
-    pub files: u64,
-    pub retired: Option<String>,
-    pub warnings: Vec<String>,
-}
+pub use crate::publication_options::{ExportPage, ExportReceipt, LeftOutPage, QueryExportPlan};
 
 /// Default cumulative budget for a query export's copied assets, in bytes.
 pub const QUERY_EXPORT_DEFAULT_ASSET_BUDGET_BYTES: u64 = 1024 * 1024 * 1024;
@@ -148,7 +78,7 @@ impl std::fmt::Display for AssetBudgetExceeded {
 }
 impl std::error::Error for AssetBudgetExceeded {}
 
-fn refusal(message: impl Into<String>) -> io::Error {
+pub(crate) fn refusal(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
@@ -187,19 +117,30 @@ fn ir_registry(
 
 fn parse_and_run(
     graph: &WholeGraph,
-    argument: &str,
-    dialect: QueryTextDialect,
-    properties: &[(String, String)],
-    context: &ExecutionContext,
-    require_supported: bool,
-) -> io::Result<(ParsedQuery, QueryResult)> {
+    request: &QueryExportRequest,
+) -> io::Result<(QueryResult, bool)> {
+    let argument = &request.argument;
     if !tine_core::query::query_source_within_limit(argument)
         || !tine_core::query::query_nesting_within_limit(argument)
     {
         return Err(refusal("query exceeds the export parser limit"));
     }
     let registry = ir_registry(graph)?;
-    let parsed = parse_query_pair(argument, dialect, properties, &registry);
+    let parse =
+        |source: &str| parse_query_pair(source, request.dialect, &request.properties, &registry);
+    let mut parsed = parse(argument);
+    let uses_current_page = parsed.uses_current_page();
+    if let Some(page) = request
+        .textual_current_page
+        .as_deref()
+        .filter(|_| !parsed.current_page_tokens.is_empty())
+    {
+        let execution = bind_current_page(argument, page);
+        if crate::query_wire::validate_query_source(&execution).is_err() {
+            return Err(refusal("query exceeds the export parser limit"));
+        }
+        parsed = parse(&execution);
+    }
     let anchor = parsed.query.anchor;
     let view = anchored_view(&parsed, anchor);
     let result = match graph
@@ -207,7 +148,10 @@ fn parse_and_run(
             IrRequest::Run {
                 query: &parsed.query,
                 view: &view,
-                context,
+                context: &ExecutionContext {
+                    current_page: request.current_page.clone(),
+                    ..ExecutionContext::default()
+                },
             },
             &tine_store::Cancel::default(),
         )
@@ -217,21 +161,17 @@ fn parse_and_run(
         IrAnswer::Result(result) => *result,
         _ => return Err(io::Error::other("query run returned another answer")),
     };
-    if require_supported && (result.exceeded || result.total > MAX_PAGES * 32) {
+    if result.exceeded || result.total > MAX_PAGES * 32 {
         return Err(refusal("query export exceeds the bounded result limit"));
     }
-    if require_supported
-        && (!result.report.supported || result.diagnostics.iter().any(|d| !d.disabled))
-    {
+    if !result.report.supported || result.diagnostics.iter().any(|d| !d.disabled) {
         return Err(refusal("this query is not fully supported for export"));
     }
-    Ok((parsed, result))
+    Ok((result, uses_current_page))
 }
 
 pub(crate) struct Planned {
     pub(crate) plan: QueryExportPlan,
-    pub(crate) parsed: ParsedQuery,
-    pub(crate) result: QueryResult,
     pub(crate) selected: tine_core::Corpus,
 }
 
@@ -257,7 +197,9 @@ fn resolve_plan_review(
         || request
             .current_page
             .as_ref()
-            .is_some_and(|page| page.len() > 512)
+            .into_iter()
+            .chain(request.textual_current_page.as_ref())
+            .any(|page| page.len() > 512)
         || request
             .host_block_id
             .as_ref()
@@ -265,33 +207,23 @@ fn resolve_plan_review(
     {
         return Err(refusal("query export metadata exceeds its limit"));
     }
-    let context = ExecutionContext {
-        current_page: request.current_page.clone(),
-    };
-    let (parsed, mut result) = parse_and_run(
-        graph,
-        &request.argument,
-        request.dialect,
-        &request.properties,
-        &context,
-        true,
-    )?;
+    let (mut result, uses_current_page) = parse_and_run(graph, request)?;
     if let (Some(host), QueryRows::Block { groups }) = (&request.host_block_id, &mut result.rows) {
         for group in groups.iter_mut() {
             group.blocks.retain(|block| &block.id != host);
         }
         groups.retain(|group| !group.blocks.is_empty());
         result.total = groups.iter().map(|group| group.blocks.len()).sum();
-        result.matched_total = Some(result.total);
     }
-    let corpus = graph.corpus();
-    // Owner files by (kind, ASCII-folded name), built once rather than per group.
+    let corpus = graph.corpus(None, true);
+    // Owner files by (kind, page_key), built once rather than per group. Page
+    // identity is `page_key` everywhere here (census Q1), as in the reader
+    // (`publishedBackend.ts pageByName`): two files claiming one key are an
+    // ambiguous owner for every name, not only an ASCII one.
+    let ambiguous = render::ambiguous_source_keys(&graph);
     let mut owners: HashMap<_, Vec<&str>> = HashMap::new();
     for page in &corpus.pages {
-        (owners
-            .entry((page.kind, page.name.to_ascii_lowercase()))
-            .or_default())
-        .push(page.id.as_str());
+        (owners.entry((page.kind, page_key(&page.name))).or_default()).push(page.id.as_str());
     }
     let mut paths = HashSet::new();
     let anchor = match &result.rows {
@@ -303,8 +235,12 @@ fn resolve_plan_review(
         }
         QueryRows::Block { groups } => {
             for group in groups {
-                match owners.get(&(group.kind, group.page.to_ascii_lowercase())) {
-                    Some(files) if files.len() == 1 => paths.insert(files[0].to_owned()),
+                match owners.get(&(group.kind, page_key(&group.page))) {
+                    Some(files)
+                        if files.len() == 1 && !ambiguous.contains(&page_key(&group.page)) =>
+                    {
+                        paths.insert(files[0].to_owned())
+                    }
                     _ => return Err(refusal("query result has an ambiguous page owner")),
                 };
             }
@@ -338,6 +274,9 @@ fn resolve_plan_review(
         }
         None => true,
     });
+    let include_comments =
+        crate::output_comments::included(request.include_comments, &request.properties);
+    crate::output_comments::project(&mut chosen, include_comments);
     if chosen.is_empty() && !left_out.is_empty() {
         return Err(refusal(
             "every page this query selects is private or the exports page",
@@ -346,20 +285,9 @@ fn resolve_plan_review(
     let selects_host_page = request.current_page.as_deref().is_some_and(|host| {
         chosen
             .iter()
-            .any(|page| page.name.to_lowercase() == host.to_lowercase())
+            .any(|page| page_key(&page.name) == page_key(host))
     });
     let selected = tine_core::Corpus { pages: chosen };
-    // The answer is closed to the exported pages too, so neither a ticked
-    // "Include the query text" home nor the row count carries a left-out row.
-    if !left_out.is_empty() {
-        let paths: HashSet<&str> = selected.pages.iter().map(|p| p.id.as_str()).collect();
-        let names: HashSet<_> = selected
-            .pages
-            .iter()
-            .map(|p| (p.kind, p.name.to_lowercase()))
-            .collect();
-        result = close_query_result(result, &paths, &names);
-    }
     let pages: Vec<ExportPage> = selected
         .pages
         .iter()
@@ -376,9 +304,10 @@ fn resolve_plan_review(
     reviewed.folder = None;
     reviewed.replace = false;
     reviewed.asset_budget_bytes = None;
-    reviewed.include_query_text = false;
+    reviewed.include_comments = Some(include_comments);
     hasher.update(serde_json::to_vec(&reviewed).map_err(io::Error::other)?);
-    hasher.update(serde_json::to_vec(&result.rows).map_err(io::Error::other)?);
+    hasher
+        .update(serde_json::to_vec(&(result.total, anchor, &left_out)).map_err(io::Error::other)?);
     for page in &selected.pages {
         hasher.update(page.id.as_str().as_bytes());
         hasher.update(serde_json::to_vec(page.document.as_ref()).map_err(io::Error::other)?);
@@ -392,6 +321,8 @@ fn resolve_plan_review(
         tine_store::publish::query_publication_destination(store, &folder, snapshot_byte_limit)?;
     Ok(Planned {
         plan: QueryExportPlan {
+            include_comments,
+            uses_current_page,
             anchor: anchor.into(),
             row_count: result.total,
             pages,
@@ -404,8 +335,6 @@ fn resolve_plan_review(
             fingerprint,
             previous_pages: previous_membership(previous_snapshot),
         },
-        parsed,
-        result,
         selected,
     })
 }
@@ -428,19 +357,28 @@ fn previous_membership(bytes: Option<Vec<u8>>) -> Option<Vec<String>> {
         path: String,
     }
     #[derive(Deserialize)]
-    struct MembershipSnapshot {
-        pages: Vec<MembershipPage>,
+    #[serde(untagged)]
+    enum MembershipSnapshot<'a> {
+        Sources(#[serde(borrow)] Snapshot<'a>),
+        Pages {
+            schema: Option<u32>,
+            pages: Vec<MembershipPage>,
+        },
     }
-    let snapshot: MembershipSnapshot = serde_json::from_slice(&bytes?).ok()?;
-    // A query export's generated home has an empty path; it is not an owner page.
-    Some(
-        snapshot
-            .pages
-            .into_iter()
-            .filter(|page| !page.path.is_empty())
-            .map(|page| page.name)
-            .collect(),
-    )
+    match serde_json::from_slice(&bytes?).ok()? {
+        MembershipSnapshot::Sources(snapshot) => snapshot.query_membership().ok(),
+        MembershipSnapshot::Pages {
+            schema: None | Some(1),
+            pages,
+        } => Some(
+            pages
+                .into_iter()
+                .filter(|page| !page.path.is_empty())
+                .map(|page| page.name)
+                .collect(),
+        ),
+        MembershipSnapshot::Pages { .. } => None,
+    }
 }
 
 fn collect_static(
@@ -452,7 +390,7 @@ fn collect_static(
     asset_budget: u64,
     warnings: &mut Vec<String>,
 ) -> io::Result<Vec<(String, Vec<u8>)>> {
-    let config = store.config();
+    let config = &graph.config().config;
     let mut render_graph = RenderGraph::new(corpus, graph, store, Some(sheets));
     render_graph.query_export = query_export;
     let mut files = Vec::new();
@@ -495,255 +433,30 @@ fn collect_static(
     Ok(files)
 }
 
-fn close_query_result(
-    mut result: QueryResult,
-    paths: &HashSet<&str>,
-    names: &HashSet<(PageKind, String)>,
-) -> QueryResult {
-    match &mut result.rows {
-        QueryRows::Page { pages } => pages.retain(|page| paths.contains(page.path.as_str())),
-        QueryRows::Block { groups } => {
-            groups.retain(|group| names.contains(&(group.kind, group.page.to_lowercase())))
-        }
-    }
-    result.total = match &result.rows {
-        QueryRows::Page { pages } => pages.len(),
-        QueryRows::Block { groups } => groups.iter().map(|group| group.blocks.len()).sum(),
+fn query_publication_property(key: &str) -> bool {
+    key.starts_with("tine.")
+        || matches!(
+            key,
+            "query-table" | "query-properties" | "query-sort-by" | "query-sort-desc"
+        )
+}
+
+fn home_query(request: &QueryExportRequest) -> String {
+    let macro_name = match request.dialect {
+        QueryTextDialect::MacroTql | QueryTextDialect::Tql => "tine-query",
+        _ => "query",
     };
-    result.matched_total = Some(result.total);
-    result.statistics = None;
-    result
-}
-
-/// Match QueryMacro's parser request. Legacy columns and sort stay in the
-/// block text for the renderer; only query-table affects the parsed reading.
-/// Publication owns baking this exact key, rather than making the reader
-/// guess which differently configured query's answer it can reuse.
-fn query_parse_property(key: &str) -> bool {
-    key.starts_with("tine.") || key == "query-table"
-}
-
-fn legacy_table_property(key: &str) -> bool {
-    matches!(
-        key,
-        "query-properties" | "query-sort-by" | "query-sort-desc"
-    )
-}
-
-fn baked_queries(graph: &WholeGraph, corpus: &tine_core::Corpus) -> io::Result<Vec<Value>> {
-    let paths: HashSet<_> = corpus.pages.iter().map(|page| page.id.as_str()).collect();
-    let names: HashSet<_> = corpus
-        .pages
-        .iter()
-        .map(|page| (page.kind, page.name.to_lowercase()))
-        .collect();
-    let mut records = Vec::new();
-    let registry = ir_registry(graph)?;
-    for page in &corpus.pages {
-        let mut stack: Vec<_> = page.document.roots.iter().collect();
-        while let Some(block) = stack.pop() {
-            stack.extend(block.children.iter());
-            // The raw-extent reader is quadratic with many malformed starts;
-            // bound its input before calling it (I-22).
-            if block.raw().len() > tine_core::query::QUERY_SOURCE_MAX_BYTES {
-                continue;
-            }
-            for extent in query_macro_extents(block.raw()) {
-                if records.len() >= 256 {
-                    return Err(refusal("too many queries in published pages"));
-                }
-                let dialect = if extent.name.eq_ignore_ascii_case("tine-query") {
-                    QueryTextDialect::MacroTql
-                } else {
-                    QueryTextDialect::MacroQuery
-                };
-                let properties: Vec<_> = block
-                    .properties()
-                    .into_iter()
-                    .filter(|(key, _)| query_parse_property(key))
-                    .collect();
-                let context = ExecutionContext {
-                    current_page: Some(page.name.clone()),
-                };
-                let parsed = parse_query_pair(&extent.argument, dialect, &properties, &registry);
-                let execution = substitute_current_page(&extent.argument, &page.name);
-                let executed = execution.as_deref().unwrap_or(&extent.argument);
-                let (run_parsed, result) =
-                    parse_and_run(graph, executed, dialect, &properties, &context, false)?;
-                let view = anchored_view(&run_parsed, run_parsed.query.anchor);
-                let result = close_query_result(result, &paths, &names);
-                let mut record = json!({ "host": page.name, "argument": extent.argument,
-                    "dialect": dialect, "properties": properties, "parsed": parsed,
-                    "context": context, "executed_context": context,
-                    "view": view, "result": result });
-                if let Some(argument) = execution {
-                    record["execution"] = json!({ "argument": argument, "parsed": run_parsed });
-                }
-                records.push(record);
-            }
+    let argument = request.argument.trim().replace('\n', "\n  ");
+    let mut raw = format!("{{{{{macro_name} {argument}}}}}");
+    for (key, value) in &request.properties {
+        if query_publication_property(key)
+            && !key.contains(['\n', '\r'])
+            && !value.contains(['\n', '\r'])
+        {
+            raw.push_str(&format!("\n  {key}:: {}", value.trim()));
         }
     }
-    Ok(records)
-}
-
-fn snapshot(
-    graph: &WholeGraph,
-    corpus: &tine_core::Corpus,
-    name: &str,
-    home: &str,
-    home_query: Option<(&QueryExportRequest, &ParsedQuery, &QueryResult)>,
-) -> io::Result<Vec<u8>> {
-    snapshot_at(graph, corpus, name, home, home_query, &export_time()?)
-}
-
-/// [`snapshot`] stamped with a given `exported_at` (quick share stamps its
-/// share document's `created_at`).
-pub(crate) fn snapshot_at(
-    graph: &WholeGraph,
-    corpus: &tine_core::Corpus,
-    name: &str,
-    home: &str,
-    home_query: Option<(&QueryExportRequest, &ParsedQuery, &QueryResult)>,
-    exported_at: &str,
-) -> io::Result<Vec<u8>> {
-    let mut pages: Vec<Value> = Vec::new();
-    let mut entries: Vec<Value> = Vec::new();
-    let selected: HashSet<_> = corpus
-        .pages
-        .iter()
-        .map(|p| (p.kind, p.name.to_lowercase()))
-        .collect();
-    let inventory = graph.inventory(tine_store::InventoryScope::All);
-    // One pass over the inventory, not one per page (I-15).
-    let mut days = HashMap::new();
-    for entry in &inventory.0 {
-        if let (Resolved::Existing { id, .. }, Some(day)) = (&entry.target, entry.day) {
-            days.entry(id.as_str()).or_insert(day.0);
-        }
-    }
-    for page in &corpus.pages {
-        let blocks: Vec<_> = page
-            .document
-            .roots
-            .iter()
-            .map(tine_core::projection::block_to_dto)
-            .collect();
-        let mut value = json!({ "name": page.name, "kind": page.kind, "title": page.name,
-            "pre_block": page.document.pre_block, "blocks": blocks,
-            "format": tine_core::model::Format::from_path(Path::new(page.id.as_str())),
-            "read_only": true, "guide": false });
-        value["path"] = json!(page.id.as_str());
-        value["rev"] = Value::Null;
-        value["activation"] = Value::Null;
-        pages.push(value);
-        let day = days.get(page.id.as_str());
-        entries.push(json!({ "name": page.name, "kind": page.kind, "date_key": day, "path": page.id.as_str() }));
-    }
-    let mut queries = baked_queries(graph, corpus)?;
-    if let Some((request, parsed, result)) = home_query {
-        let macro_name = match request.dialect {
-            QueryTextDialect::MacroTql | QueryTextDialect::Tql => "tine-query",
-            _ => "query",
-        };
-        let mut raw = format!("{{{{{macro_name} {}}}}}", request.argument.trim());
-        for (key, value) in &request.properties {
-            if (query_parse_property(key) || legacy_table_property(key))
-                && !key.contains('\n')
-                && !value.contains('\n')
-            {
-                raw.push_str(&format!("\n  {key}:: {}", value.trim()));
-            }
-        }
-        let block_id = format!("published-query:{}", slug(home));
-        let mut query_block = json!({ "id": block_id, "raw": raw,
-            "collapsed": false, "children": [], "breadcrumb": [] });
-        if !request.properties.is_empty() {
-            query_block["properties"] = json!(request.properties);
-        }
-        // Without "Include the query text" the home is only the page list: no
-        // macro, no parsed query, no answer record (PK3, SHARE-DIALOG §1).
-        let with_query = request.include_query_text;
-        let mut home_blocks = if with_query {
-            vec![query_block]
-        } else {
-            Vec::new()
-        };
-        for (index, page) in corpus.pages.iter().enumerate() {
-            home_blocks.push(json!({ "id": format!("published-page:{index}"),
-                "raw": format!("[[{}]]", page.name), "collapsed": false,
-                "children": [], "breadcrumb": [] }));
-        }
-        pages.insert(
-            0,
-            json!({ "name": home, "kind": "page", "title": home,
-            "pre_block": null, "blocks": home_blocks, "guide": false,
-            "read_only": true, "format": "md", "path": "", "activation": null, "rev": null }),
-        );
-        entries.insert(
-            0,
-            json!({ "name": home, "kind": "page", "date_key": null, "path": "" }),
-        );
-        let context = ExecutionContext {
-            current_page: Some(home.to_owned()),
-        };
-        let executed_context = ExecutionContext {
-            current_page: request.current_page.clone(),
-        };
-        if with_query {
-            let view = anchored_view(parsed, parsed.query.anchor);
-            let properties: Vec<_> = request
-                .properties
-                .iter()
-                .filter(|(key, _)| query_parse_property(key))
-                .collect();
-            queries.push(
-                json!({ "host": home, "argument": request.argument, "dialect": request.dialect,
-                "properties": properties, "parsed": parsed, "context": context,
-                "executed_context": executed_context, "view": view, "result": result }),
-            );
-        }
-    }
-    // Only selected sources may cross into a published answer. The whole-graph
-    // backlink answerer supplies rows; this projection closes them by owner.
-    let mut backlinks = BTreeMap::new();
-    for page in &corpus.pages {
-        let groups = graph
-            .backlinks(&page.name)
-            .map_err(|e| io::Error::other(format!("{e:?}")))?;
-        let closed: Vec<_> = groups
-            .iter()
-            .filter(|g| selected.contains(&(g.kind, g.page.to_lowercase())))
-            .cloned()
-            .collect();
-        if !closed.is_empty() {
-            backlinks.insert(page.name.clone(), closed);
-        }
-    }
-    let names: Vec<_> = corpus.pages.iter().map(|p| p.name.clone()).collect();
-    let icons = graph.page_icons(&names);
-    let mut owner_names = HashMap::new();
-    for page in &corpus.pages {
-        owner_names.entry(page.id.as_str()).or_insert(&page.name);
-    }
-    let aliases: Vec<_> = inventory
-        .0
-        .iter()
-        .filter_map(|entry| match &entry.target {
-            Resolved::Alias { owners } if owners.len() == 1 => owner_names
-                .get(owners[0].as_str())
-                .map(|owner| (entry.name.clone(), (*owner).clone())),
-            _ => None,
-        })
-        .collect();
-    let block_ref_counts = corpus.block_ref_counts();
-    let snapshot = json!({ "schema": 1, "name": name, "exported_at": exported_at,
-        "home": home, "pages": pages, "entries": entries, "backlinks": backlinks,
-        "block_ref_counts": block_ref_counts, "aliases": aliases, "icons": icons, "queries": queries });
-    let bytes = serde_json::to_vec(&snapshot).map_err(io::Error::other)?;
-    if home_query.is_none() && bytes.len() > MAX_EXPORT_BYTES {
-        return Err(refusal("snapshot byte budget exceeded"));
-    }
-    Ok(bytes)
+    raw
 }
 
 fn app_files(
@@ -764,7 +477,8 @@ fn app_files(
     let mut app_index = html.to_owned();
     app_index.insert_str(
         at,
-        "<meta name=\"tine-published\" content=\"snapshot.json\">",
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"worker-src 'self'\">\
+         <meta name=\"tine-published\" content=\"snapshot.json\">",
     );
     let title = name
         .replace('&', "&amp;")
@@ -793,19 +507,10 @@ fn app_files(
     Ok(())
 }
 
-/// Read the assets exactly the supplied parsed pages mention, through the
-/// store's validated asset reader. Candidate names come from tine-core's one
-/// asset-reference collector (`Corpus::asset_refs`, shared with orphan-asset
-/// detection). Missing files and non-files warn; `TooLarge` refuses the
-/// caller's cumulative byte budget before publication. Reads are bounded by
-/// the remaining budget. Cost O(selected text + asset bytes); no graph writes.
-fn publication_assets(
-    store: &Store,
-    corpus: &tine_core::Corpus,
-    budget: u64,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<(String, Vec<u8>)>, tine_store::StoreError> {
-    let mut names = corpus.asset_refs();
+/// The asset names publication copies, from the collector's candidates: the
+/// decoded spelling of each, without the directory markers. Pure; O(names ×
+/// path depth).
+pub(crate) fn publication_asset_names(mut names: HashSet<String>) -> Vec<String> {
     // The orphan scanner keeps raw and decoded URL spellings. A browser
     // decodes the URL, so copy only the decoded name when both were seen.
     let encoded: Vec<_> = names
@@ -831,6 +536,22 @@ fn publication_assets(
     }
     let mut names: Vec<_> = names.into_iter().collect();
     names.sort();
+    names
+}
+
+/// Read the assets exactly the supplied parsed pages mention, through the
+/// store's validated asset reader. Candidate names come from tine-core's one
+/// asset-reference collector (`Corpus::asset_refs`, shared with orphan-asset
+/// detection). Missing files and non-files warn; `TooLarge` refuses the
+/// caller's cumulative byte budget before publication. Reads are bounded by
+/// the remaining budget. Cost O(selected text + asset bytes); no graph writes.
+fn publication_assets(
+    store: &Store,
+    corpus: &tine_core::Corpus,
+    budget: u64,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<(String, Vec<u8>)>, tine_store::StoreError> {
+    let names = publication_asset_names(corpus.asset_refs());
     let mut out = Vec::new();
     let mut remaining = budget;
     for name in names {
@@ -936,6 +657,30 @@ pub fn publish_query_with_sheets(
     bundle: &[(String, Vec<u8>)],
     sheets: Vec<SheetExport>,
 ) -> io::Result<ExportReceipt> {
+    let epoch = export_epoch()?;
+    publish_at(store, request, fingerprint, bundle, sheets, epoch)
+}
+
+/// `publish_query` stamped with a caller-supplied export clock
+/// ([`export_epoch`] read in the caller's process).
+pub fn publish_query_at(
+    store: &Store,
+    request: &QueryExportRequest,
+    fingerprint: &str,
+    bundle: &[(String, Vec<u8>)],
+    epoch: i64,
+) -> io::Result<ExportReceipt> {
+    publish_at(store, request, fingerprint, bundle, Vec::new(), epoch)
+}
+
+fn publish_at(
+    store: &Store,
+    request: &QueryExportRequest,
+    fingerprint: &str,
+    bundle: &[(String, Vec<u8>)],
+    sheets: Vec<SheetExport>,
+    epoch: i64,
+) -> io::Result<ExportReceipt> {
     let graph = store
         .whole_graph()
         .map_err(|e| io::Error::other(format!("graph load failed: {e:?}")))?;
@@ -947,36 +692,52 @@ pub fn publish_query_with_sheets(
         return Err(refusal("query has no pages to export"));
     }
     let mut warnings = Vec::new();
-    let mut files = collect_static(
-        store,
+    // Every emitted file (the static HTML fallback and the snapshot) is
+    // rendered from the private build graph: an unexported page can change no
+    // byte of it (closure, `docs/contracts/quick-share.md`). Asset bytes are
+    // still read from the real store.
+    let (mut files, snap) = crate::build_graph::with_build_graph_text(
         &graph,
-        &planned.selected,
-        &SheetIndex::new(sheets),
-        true,
-        request
-            .asset_budget_bytes
-            .unwrap_or(QUERY_EXPORT_DEFAULT_ASSET_BUDGET_BYTES),
-        &mut warnings,
-    )?;
-    let mut taken: HashSet<_> = planned
-        .selected
-        .pages
-        .iter()
-        .map(|p| p.name.to_lowercase())
-        .collect();
-    let mut home = request.name.trim().to_owned();
-    if taken.contains(&home.to_lowercase()) {
-        home.push_str(" (export)");
-    }
-    while !taken.insert(home.to_lowercase()) {
-        home.push_str(" 2");
-    }
-    let snap = snapshot(
-        &graph,
-        &planned.selected,
-        &request.name,
-        &home,
-        Some((request, &planned.parsed, &planned.result)),
+        &planned.selected.pages,
+        BUILD_GRAPH_REFUSED,
+        |build, corpus, sources| {
+            let files = collect_static(
+                store,
+                build,
+                &corpus,
+                &SheetIndex::new(sheets),
+                true,
+                request
+                    .asset_budget_bytes
+                    .unwrap_or(QUERY_EXPORT_DEFAULT_ASSET_BUDGET_BYTES),
+                &mut warnings,
+            )?;
+            let home = match HomePage::new(build, &corpus.pages, request.name.trim()) {
+                Ok(home) => home,
+                Err(name) => {
+                    let mut candidate = format!("{name} (export)");
+                    loop {
+                        match HomePage::new(build, &corpus.pages, &candidate) {
+                            Ok(home) => break home,
+                            Err(name) => candidate = format!("{name} 2"),
+                        }
+                    }
+                }
+            };
+            let query = request.include_query_text.then(|| home_query(request));
+            let snap = publication_snapshot::snapshot(
+                &graph,
+                &corpus,
+                sources,
+                &request.name,
+                &export_time(epoch)?,
+                &home.name,
+                Some(home.source(&corpus.pages, query.as_deref())?),
+                false,
+                &mut warnings,
+            )?;
+            Ok((files, snap))
+        },
     )?;
     app_files(&mut files, bundle, snap, &request.name)?;
     let receipt = store
@@ -1019,9 +780,18 @@ pub fn publish_live(
     parent: &Path,
     name: &str,
     all_pages: bool,
+    include_comments: bool,
     bundle: &[(String, Vec<u8>)],
 ) -> io::Result<ExportReceipt> {
-    publish_live_with_sheets(store, parent, name, all_pages, bundle, Vec::new())
+    publish_live_with_sheets(
+        store,
+        parent,
+        name,
+        all_pages,
+        include_comments,
+        bundle,
+        Vec::new(),
+    )
 }
 
 /// `publish_live` opening on `home` when given (it must be a selected page,
@@ -1033,10 +803,20 @@ pub fn publish_live_home(
     parent: &Path,
     name: &str,
     all_pages: bool,
+    include_comments: bool,
     home: Option<&str>,
     bundle: &[(String, Vec<u8>)],
 ) -> io::Result<ExportReceipt> {
-    live(store, parent, name, all_pages, home, bundle, Vec::new())
+    live(
+        store,
+        parent,
+        name,
+        all_pages,
+        include_comments,
+        home,
+        bundle,
+        Vec::new(),
+    )
 }
 
 /// `publish_live` with the app's computed sheets; a sheet block without one
@@ -1046,17 +826,50 @@ pub fn publish_live_with_sheets(
     parent: &Path,
     name: &str,
     all_pages: bool,
+    include_comments: bool,
     bundle: &[(String, Vec<u8>)],
     sheets: Vec<SheetExport>,
 ) -> io::Result<ExportReceipt> {
-    live(store, parent, name, all_pages, None, bundle, sheets)
+    live(
+        store,
+        parent,
+        name,
+        all_pages,
+        include_comments,
+        None,
+        bundle,
+        sheets,
+    )
 }
 
+/// The view a whole-graph export (`live`, `publish_static`) publishes from. An
+/// export must see every byte on disk, including a file a sync client or a
+/// restore tool rewrote with its size and stamp put back, which a stamp diff
+/// (`Depth::Stamps`, the poller) misses: hash every graph-text file once
+/// (O(graph bytes), like the export itself), then take the view. The removed
+/// `publish_html` did this; the live exports did not (HF9pAI).
+fn export_view(store: &Store) -> io::Result<WholeGraph> {
+    store
+        .refresh(tine_store::Depth::Bytes)
+        .map_err(|e| io::Error::other(format!("graph refresh failed: {e:?}")))?;
+    store
+        .whole_graph()
+        .map_err(|e| io::Error::other(format!("graph load failed: {e:?}")))
+}
+
+/// Refusal when an exported page set does not read back as itself in its
+/// build graph (threat: malformed input or a parser round-trip defect;
+/// `build_graph::with_build_graph`).
+const BUILD_GRAPH_REFUSED: &str =
+    "the exported pages did not read back as the same pages; nothing was exported";
+
+#[allow(clippy::too_many_arguments)]
 fn live(
     store: &Store,
     parent: &Path,
     name: &str,
     all_pages: bool,
+    include_comments: bool,
     requested_home: Option<&str>,
     bundle: &[(String, Vec<u8>)],
     sheets: Vec<SheetExport>,
@@ -1064,12 +877,11 @@ fn live(
     if name.trim().is_empty() || name.len() > 256 {
         return Err(refusal("live export name is invalid"));
     }
-    let graph = store
-        .whole_graph()
-        .map_err(|e| io::Error::other(format!("graph load failed: {e:?}")))?;
-    let mut corpus = graph.corpus();
+    let graph = export_view(store)?;
+    let mut corpus = graph.corpus(None, true);
     let selection = render::PageSelection::every_page(all_pages);
     corpus.pages.retain(|page| selection.includes(page));
+    crate::output_comments::project(&mut corpus.pages, include_comments);
     if corpus.pages.len() > MAX_PAGES {
         return Err(refusal("live export selects too many pages"));
     }
@@ -1086,10 +898,7 @@ fn live(
             Some(requested) => Some(find(requested).ok_or_else(|| {
                 refusal("the requested home page is not among the exported pages")
             })?),
-            None => store
-                .config()
-                .config
-                .default_home
+            None => (graph.config().config.default_home)
                 .as_deref()
                 .and_then(|configured| find(configured))
                 .or_else(|| find("Welcome to Tine"))
@@ -1097,18 +906,43 @@ fn live(
         }
         .map(|p| p.name.clone())
         .unwrap_or_default();
-    let mut files = collect_static(
-        store,
+    // The static fallback and the snapshot both come from the build graph
+    // (see `publish_at`).
+    let mut warnings = Vec::new();
+    let (mut files, snap) = crate::build_graph::with_build_graph_text(
         &graph,
-        &corpus,
-        &SheetIndex::new(sheets),
-        false,
-        32 * 1024 * 1024,
-        &mut Vec::new(),
+        &corpus.pages,
+        BUILD_GRAPH_REFUSED,
+        |build, corpus, sources| {
+            let files = collect_static(
+                store,
+                build,
+                &corpus,
+                &SheetIndex::new(sheets),
+                false,
+                32 * 1024 * 1024,
+                &mut Vec::new(),
+            )?;
+            Ok((
+                files,
+                publication_snapshot::snapshot(
+                    &graph,
+                    &corpus,
+                    sources,
+                    name,
+                    &export_time(export_epoch()?)?,
+                    &home,
+                    None,
+                    false,
+                    &mut warnings,
+                )?,
+            ))
+        },
     )?;
-    let snap = snapshot(&graph, &corpus, name, &home, None)?;
     app_files(&mut files, bundle, snap, name)?;
-    commit(store, parent, &slug(name), files, corpus.pages.len())
+    let mut receipt = commit(store, parent, &slug(name), files, corpus.pages.len())?;
+    receipt.warnings.extend(warnings);
+    Ok(receipt)
 }
 
 /// Publish a create-only static HTML site to an external, user-selected
@@ -1119,29 +953,38 @@ pub fn publish_static(
     parent: &Path,
     name: &str,
     all_pages: bool,
+    include_comments: bool,
 ) -> io::Result<ExportReceipt> {
     if name.trim().is_empty() || name.len() > 256 {
         return Err(refusal("static export name is invalid"));
     }
-    let graph = store
-        .whole_graph()
-        .map_err(|e| io::Error::other(format!("graph load failed: {e:?}")))?;
-    let mut corpus = graph.corpus();
+    let graph = export_view(store)?;
+    let mut corpus = graph.corpus(None, true);
     let selection = render::PageSelection::every_page(all_pages);
     corpus.pages.retain(|page| selection.includes(page));
+    crate::output_comments::project(&mut corpus.pages, include_comments);
     if corpus.pages.len() > MAX_PAGES {
         return Err(refusal("static export selects too many pages"));
     }
     corpus.pages.sort_by(|a, b| a.name.cmp(&b.name));
-    // No frontend computes sheets for a CLI export: every sheet block stays a plain outline.
-    let files = collect_static(
-        store,
+    // No frontend computes sheets for a CLI export: every sheet block stays a
+    // plain outline. Rendered from the private build graph (see
+    // `publish_at`).
+    let files = crate::build_graph::with_build_graph(
         &graph,
-        &corpus,
-        &SheetIndex::default(),
-        false,
-        32 * 1024 * 1024,
-        &mut Vec::new(),
+        &corpus.pages,
+        BUILD_GRAPH_REFUSED,
+        |build, _meta, corpus| {
+            collect_static(
+                store,
+                build,
+                &corpus,
+                &SheetIndex::default(),
+                false,
+                32 * 1024 * 1024,
+                &mut Vec::new(),
+            )
+        },
     )?;
     commit(store, parent, &slug(name), files, corpus.pages.len())
 }
@@ -1169,7 +1012,7 @@ mod snapshot_consistency_tests {
         )
         .unwrap();
         let (store, _, _) = Store::open(root, Default::default()).unwrap();
-        let corpus = store.whole_graph().unwrap().corpus();
+        let corpus = store.whole_graph().unwrap().corpus(None, true);
         let assets =
             publication_assets(&store, &corpus, 32 * 1024 * 1024, &mut Vec::new()).unwrap();
         let names: Vec<_> = assets.iter().map(|(name, _)| name.as_str()).collect();
@@ -1180,6 +1023,9 @@ mod snapshot_consistency_tests {
     fn snapshot_uses_held_reviewed_sources_after_an_external_edit() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(temp.path().join("pages")).unwrap();
+        std::fs::create_dir_all(temp.path().join("logseq")).unwrap();
+        let config = temp.path().join("logseq/config.edn");
+        std::fs::write(&config, "{:start-of-week 1 :favorites [\"Private\"]}").unwrap();
         std::fs::write(
             temp.path().join("pages/Public.md"),
             "public:: true\n- TODO reviewed\n",
@@ -1191,12 +1037,14 @@ mod snapshot_consistency_tests {
             dialect: QueryTextDialect::MacroQuery,
             properties: vec![],
             current_page: None,
+            textual_current_page: None,
             name: "Export".into(),
             host_block_id: None,
             folder: None,
             replace: false,
             asset_budget_bytes: None,
             include_query_text: false,
+            include_comments: None,
         };
         let graph = store.whole_graph().unwrap();
         let reviewed = resolve_plan(&store, &graph, &request).unwrap();
@@ -1205,10 +1053,35 @@ mod snapshot_consistency_tests {
             "public:: true\n- TODO unreviewed\n",
         )
         .unwrap();
+        std::fs::write(config, "{:start-of-week 4}").unwrap();
         store.refresh(tine_store::Depth::Stamps).unwrap();
-        let bytes = snapshot(&graph, &reviewed.selected, "Export", "Public", None).unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["pages"][0]["blocks"][0]["raw"], "TODO reviewed", "I-20: all publication projections use the held reviewed corpus; exemplar publish_query::snapshot");
+        let bytes = crate::build_graph::with_build_graph_text(
+            &graph,
+            &reviewed.selected.pages,
+            BUILD_GRAPH_REFUSED,
+            |_, corpus, sources| {
+                publication_snapshot::snapshot(
+                    &graph,
+                    &corpus,
+                    sources,
+                    "Export",
+                    &export_time(0)?,
+                    "Public",
+                    None,
+                    false,
+                    &mut Vec::new(),
+                )
+            },
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value["files"][0]["text"], "public:: true\n\n- TODO reviewed\n",
+            "I-20: publication uses held reviewed sources"
+        );
+        let reduced = value["files"][1]["text"].as_str().unwrap();
+        assert_eq!(tine_core::Config::parse(reduced).start_of_week, 1);
+        assert!(!reduced.contains("Private"));
         let repeated = resolve_plan(&store, &graph, &request).unwrap();
         assert_eq!(
             reviewed.plan.fingerprint, repeated.plan.fingerprint,
@@ -1216,3 +1089,7 @@ mod snapshot_consistency_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "publish_query_table_tests.rs"]
+mod table_tests;

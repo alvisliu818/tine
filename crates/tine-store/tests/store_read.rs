@@ -2,8 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::{
-    Area, ChangeKind, Content, OpenOptions, PageId, Refusal, Resolved, Store, StoreError,
-    TxOutcome, Why,
+    Area, ChangeKind, Content, OpenOptions, PageId, Refusal, Resolved, Store, StoreError, Why,
 };
 use tine_core::model::{PageDto, PageKind};
 
@@ -11,12 +10,7 @@ struct Fixture(std::path::PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "tine-store-read-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = crate::test_support::fresh_dir("tine-store-read-");
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::create_dir_all(root.join("journals")).unwrap();
         std::fs::create_dir_all(root.join("assets")).unwrap();
@@ -269,6 +263,86 @@ fn a_repaired_hidden_value_restores_the_graph_text() {
     store.close();
 }
 
+/// EDN model R4a: a config.edn over the read limit fails closed although the
+/// store's bounded read refuses it before the reader sees it, and the read
+/// problem is still reported. One test per path: desktop open, browser open,
+/// live reload.
+fn oversized_config() -> Vec<u8> {
+    vec![b' '; crate::model::PARSE_INPUT_MAX_BYTES as usize + 1]
+}
+
+fn assert_closed(config: &crate::ConfigState) {
+    assert!(config.config.hidden_parse_failed_closed);
+    assert!(config.problem.is_some(), "the config problem is reported");
+}
+
+fn polled_store(f: &Fixture) -> Store {
+    let options = OpenOptions {
+        approved_external_assets: None,
+        watch: crate::WatchMode::Poll,
+        launch_checkpoint: None,
+    };
+    Store::open(&f.0, options).unwrap().0
+}
+
+#[test]
+fn an_oversized_config_hides_pages_on_desktop_open() {
+    let _integration_guard = crate::test_transactions::integration_lock();
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.0.join("logseq")).unwrap();
+    f.put("logseq/config.edn", &oversized_config());
+    let store = polled_store(&f);
+    assert!(store.page_named("Note", PageKind::Page).unwrap().is_none());
+    assert_closed(&store.config());
+    store.close();
+}
+
+#[test]
+fn an_oversized_config_hides_pages_on_browser_open() {
+    let pages = |config: Vec<u8>| {
+        let (browser, _) = crate::WholeGraph::from_files(
+            vec![
+                ("logseq/config.edn".to_owned(), config),
+                ("pages/Note.md".to_owned(), b"- before\n".to_vec()),
+            ],
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        let names: Vec<_> = (browser.corpus(None, false).pages.iter())
+            .map(|page| page.name.clone())
+            .collect();
+        (names, browser)
+    };
+    let (control, _) = pages(b"{}".to_vec());
+    assert!(!control.is_empty(), "control: Note is listed");
+    let (names, browser) = pages(oversized_config());
+    assert!(names.is_empty(), "{names:?}");
+    assert_closed(browser.config());
+}
+
+#[test]
+fn an_oversized_config_hides_pages_on_live_reload() {
+    let _integration_guard = crate::test_transactions::integration_lock();
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.0.join("logseq")).unwrap();
+    f.put("logseq/config.edn", b"{}");
+    let store = polled_store(&f);
+    assert!(store.page_named("Note", PageKind::Page).unwrap().is_some());
+    f.put("logseq/config.edn", &oversized_config());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    // A page hidden by a reload is refused by name (`InvalidTarget`).
+    while matches!(store.page_named("Note", PageKind::Page), Ok(Some(_))) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "oversized config not taken in"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_closed(&store.config());
+    store.close();
+}
+
 #[test]
 fn page_reads_and_publishes_external_edit() {
     let _integration_guard = crate::test_transactions::integration_lock();
@@ -340,15 +414,16 @@ fn many_unmatched_openers_on_separate_lines_round_trip() {
         .any(|(id, _)| id.as_str() == "pages/Note.md"));
     let id = PageId::from("pages/Note.md");
     let read = store.page(&id).unwrap();
-    assert!(matches!(
-        store.save(
+    let store = std::sync::Arc::new(store);
+    let saved = crate::test_host_writer::HostWriter::start(&store)
+        .save(
             crate::EditKind::ReplacePage,
             &id,
-            crate::SaveBase::Existing(read.rev),
-            &read.doc
-        ),
-        crate::SaveOutcome::Unchanged(_)
-    ));
+            crate::SaveBase::Existing(read.rev.clone()),
+            &read.doc,
+        )
+        .unwrap();
+    assert_eq!(saved, read.rev, "an unchanged document writes nothing");
     assert_eq!(
         std::fs::read_to_string(f.0.join("pages/Note.md")).unwrap(),
         source
@@ -392,13 +467,7 @@ fn direct_first_read_publishes_creation_and_updates_name_claimants() {
         &store.file_id(Area::Pages, "arrived.org").unwrap(),
         Content::Bytes(b"* duplicate\n".to_vec()),
     );
-    assert!(matches!(
-        tx.commit_internal(),
-        TxOutcome::NotCommitted {
-            why: Why::Refused(Refusal::Twin { .. }),
-            ..
-        }
-    ));
+    assert!(matches!(tx.plan(), Err(Why::Refused(Refusal::Twin { .. }))));
 }
 
 #[test]
@@ -415,7 +484,7 @@ fn direct_first_read_updates_journal_day_and_derived_answers() {
             .unwrap()
             .ordinal_key(),
     );
-    assert_eq!(store.journal_id(day), id);
+    assert_eq!(store.journal_id(day, false), id);
     let view = store.whole_graph().unwrap();
     assert!(
         matches!(view.resolve("Sep 25th, 2026", true), Resolved::Existing { id: found, .. } if found == id)
@@ -575,7 +644,7 @@ fn unreadable_files_reports_skipped_non_utf8_page() {
         .iter()
         .any(|(id, reason)| id.as_str() == "pages/Bad.md" && !reason.is_empty()));
     assert!(view
-        .corpus()
+        .corpus(None, false)
         .pages
         .iter()
         .all(|page| page.id != "pages/Bad.md"));

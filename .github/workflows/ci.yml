@@ -29,6 +29,7 @@ on:
           - android
           - performance
           - multiwindow
+          - window-size
           - macos
           - linux
       purpose:
@@ -39,6 +40,10 @@ on:
         options:
           - release
           - development
+      macos_editor:
+        description: Optional multiwindow macOS editor preference (cm6 or textarea); seeded as the device preference
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -49,11 +54,11 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     steps:
+      # `npm test` reads older commits (the og-enforcement ratchet baseline and
+      # the 0.6.5 / bench-policy anchors in ogR6bPreflight), so it needs history.
       - uses: actions/checkout@v5
-
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
         with:
-          version: 4.0.20
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
@@ -86,12 +91,18 @@ jobs:
           npm run build:wasm
           node scripts/check-wasm-pin.mjs
 
-      - name: Release and offline-source contract fixtures
+      # The browser core (D-20261122-WEX): the store and the graph features
+      # build for the browser. Their clock reads are pinned by clock_guard.
+      - name: Browser core builds for wasm32
+        run: cargo check --target wasm32-unknown-unknown -p tine-store -p tine-graph-features
+
+      - name: EDN reader agrees with Logseq
+        run: npm run test:edn-oracle
+
+      - name: Release contract fixtures
         run: |
           node --test scripts/check-privileged-action-pins.test.mjs
           node scripts/check-privileged-action-pins.mjs
-          node scripts/check-flatpak-node-sources.mjs
-          node scripts/check-flatpak-cargo-sources.mjs
           node scripts/test-release-readiness-lib.mjs
           node scripts/test-release-pipeline.mjs
           node scripts/test-env-toolchain-fallback.mjs
@@ -100,7 +111,6 @@ jobs:
       - name: lsdoc generated artifacts are current
         run: |
           node scripts/check-wasm-pin.mjs
-          node scripts/check-lsdoc-oracle-sync.mjs
 
       - name: Typecheck and frontend tests
         run: |
@@ -108,7 +118,7 @@ jobs:
           npm test
 
       - name: Rust core tests
-        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-graph-features
+        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-guide -p tine-graph-features
 
       # Real TS HostClient against a real native PageHost (builds the tine-store
       # lib-test peer, reusing this job's target). Mandatory: it must not skip.
@@ -123,10 +133,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
 
       - uses: actions/setup-node@v5
         with:
@@ -160,11 +166,13 @@ jobs:
           npm run build:wasm
           node scripts/check-wasm-pin.mjs
 
-      - name: Flatpak offline npm sources are current
-        run: node scripts/check-flatpak-node-sources.mjs
+      # The browser core (D-20261122-WEX): the store and the graph features
+      # build for the browser. Their clock reads are pinned by clock_guard.
+      - name: Browser core builds for wasm32
+        run: cargo check --target wasm32-unknown-unknown -p tine-store -p tine-graph-features
 
-      - name: Flatpak offline Cargo sources are current
-        run: node scripts/check-flatpak-cargo-sources.mjs
+      - name: EDN reader agrees with Logseq
+        run: npm run test:edn-oracle
 
       - name: Release pipeline contract fixtures
         run: |
@@ -203,9 +211,6 @@ jobs:
       - name: lsdoc WASM pin check
         run: node scripts/check-wasm-pin.mjs
 
-      - name: lsdoc mldoc-oracle drift check
-        run: node scripts/check-lsdoc-oracle-sync.mjs
-
       - name: Typecheck (tsc)
         run: npx tsc --noEmit
 
@@ -215,7 +220,7 @@ jobs:
       # Independent of the frontend and contract steps: their failure still reports these.
       - name: Rust core tests
         if: ${{ !cancelled() }}
-        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-graph-features
+        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-guide -p tine-graph-features
 
       # The storage ledger records each tested volume's filesystem from this output.
       - name: Linux tested volumes (filesystem types for the storage ledger)
@@ -282,15 +287,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
@@ -299,7 +300,7 @@ jobs:
       - name: UNC prefix normalization controls (vendored cap-primitives, GH #533)
         run: cargo test --locked --manifest-path vendor/cap-primitives-4.0.2/Cargo.toml --lib removing_extended_prefix_keeps_unc_paths_absolute -- --nocapture
       - name: Windows core and graph-feature tests (including junction filesystem behavior)
-        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-graph-features
+        run: cargo test --no-fail-fast -p tine-core -p tine-store -p tine-guide -p tine-graph-features
       # The storage ledger records each tested volume's filesystem from this output.
       - name: Windows tested volumes (filesystem types for the storage ledger)
         if: ${{ !cancelled() }}
@@ -418,15 +419,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
@@ -613,15 +610,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@v2
@@ -698,14 +691,17 @@ jobs:
           ref: ${{ steps.perf-policy.outputs.previous }}
           path: .bench/previous
 
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+
+      # A baseline release up to v0.9.x builds its PDF decoder from source with
+      # Emscripten (develop retired that build in GH #867), so install the SDK
+      # those refs pin; the candidate build does not use it.
+      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 4.0.20
 
       - name: Install candidate and baseline dependencies
         run: |
@@ -716,11 +712,20 @@ jobs:
       - name: Install bench browser (Playwright Chromium)
         run: npx playwright install --with-deps chromium
 
+      # The bench opens the browser mock (`?big`). A ref with `build:mock` (ADR 0081)
+      # keeps the mock out of `build`, so build that; older refs bundle it in `build`.
       - name: Build candidate and both baseline refs
         run: |
-          npm run build
-          npm --prefix .bench/immutable run build
-          npm --prefix .bench/previous run build
+          build_bench() {
+            if node -e "process.exit(require(require('path').resolve(process.argv[1], 'package.json')).scripts?.['build:mock'] ? 0 : 1)" "$1"; then
+              npm --prefix "$1" run build:mock
+            else
+              npm --prefix "$1" run build
+            fi
+          }
+          build_bench .
+          build_bench .bench/immutable
+          build_bench .bench/previous
 
       - name: Measure immutable baseline, previous release, and candidate in interleaved rounds
         run: |
@@ -767,7 +772,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
@@ -830,15 +835,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v5
-      - uses: emscripten-core/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
-        with:
-          version: 4.0.20
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
@@ -861,6 +862,7 @@ jobs:
         if: runner.os != 'Linux'
         env:
           MW_DEBUG: "1"
+          MW_EDITOR: ${{ inputs.macos_editor }}
           # P5: stay minimized past hidden-page timer throttling, then time a save.
           MW_SOAK_MS: "330000"
         run: node scripts/hosted-multiwindow.mjs
@@ -870,4 +872,46 @@ jobs:
         with:
           name: multiwindow-${{ matrix.os }}
           path: test-results/hosted-multiwindow
+          if-no-files-found: warn
+
+  # GH #1043 focused proof (not part of `full`): on Windows, a restarted main
+  # window has the size it was saved with, frameless and with the native frame,
+  # across three native close/reopen cycles with a resize in each.
+  # scripts/hosted-window-size.mjs reads the window from outside the app and
+  # exits non-zero on any failed check.
+  window-size:
+    name: Focused / window size across restarts
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'window-size'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - run: npm ci
+      - run: npm run build
+      - run: cargo build --features custom-protocol --manifest-path src-tauri/Cargo.toml
+      - name: Three launches per frame mode
+        run: node scripts/hosted-window-size.mjs
+      - name: Upload evidence (even on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-size-${{ matrix.os }}
+          path: |
+            test-results/hosted-window-size
+            !test-results/hosted-window-size/**/*.exe
           if-no-files-found: warn

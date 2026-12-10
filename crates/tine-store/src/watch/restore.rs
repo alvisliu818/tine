@@ -2,14 +2,14 @@
 //! (`Store` restore), hashing every graph file, asset sidecar and the config.
 
 use std::fs;
-use std::time::SystemTime;
 
 use super::{collect_with_revs, stamp, Core, RestoreBaseline, WatchHandle};
 use crate::store::{journal_ids_from_entries, ChangeKind, LoadStatus, Origin};
 
 fn collect_restore(core: &Core) -> RestoreBaseline {
     let mut files = collect_with_revs(&core.graph.root, &core.graph.current_config());
-    let mut stack = vec![core.graph.assets_path()];
+    let assets = core.graph.assets_path();
+    let mut stack = vec![assets.clone()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(dir) else {
             continue;
@@ -20,8 +20,9 @@ fn collect_restore(core: &Core) -> RestoreBaseline {
                 continue;
             };
             if kind.is_dir() {
-                if path.file_name().and_then(|name| name.to_str()) == Some(".tine-restore-recovery")
-                {
+                if crate::asset_watch::in_restore_recovery(
+                    path.strip_prefix(&assets).unwrap_or(&path),
+                ) {
                     continue;
                 }
                 stack.push(path);
@@ -75,7 +76,7 @@ impl WatchHandle {
                 files.push((id, kind, new.and_then(|value| value.rev.clone())));
             }
         }
-        let observed = SystemTime::now();
+        let observed = tine_core::clock::system_now();
         let baseline = collect_with_revs(&self.core.graph.root, &self.core.graph.current_config());
         // The restore's complete observation supersedes pre-restore read
         // uncertainty. Keep failures only where this observation still could
@@ -126,7 +127,7 @@ impl WatchHandle {
             LoadStatus::Failed(_)
         ) {
             *self.core.journal_ids.lock().unwrap() = journal_ids_from_entries(
-                &self.core.graph,
+                &self.core.graph.current_config().journals_dir,
                 self.core.graph.list_pages_shared().as_ref(),
             );
             self.core.changes.rev()

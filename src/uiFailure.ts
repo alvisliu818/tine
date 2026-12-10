@@ -8,6 +8,8 @@ import { dbg } from "./debug";
 import { pushToastUnique } from "./toasts";
 
 export type UiFailureFamily =
+  | "editor-load"
+  | "block-history"
   | "external-link"
   | "capture-preference"
   | "audio-load"
@@ -38,10 +40,13 @@ export type UiFailureFamily =
   | "logbook"
   | "marker-read"
   | "page-header-read"
+  | "page-property-edit"
   | "export-preview"
   | "sheet-export";
 
 const MESSAGES: Record<UiFailureFamily, Msg> = {
+  "editor-load": msg("ui-failure-editor-load"),
+  "block-history": msg("ui-failure-block-history"),
   "custom-css": msg("ui-failure-custom-css"),
   "css-draft": msg("ui-failure-css-draft"),
   "asset-read": msg("ui-failure-asset-read"),
@@ -49,6 +54,7 @@ const MESSAGES: Record<UiFailureFamily, Msg> = {
   "logbook": msg("ui-failure-logbook"),
   "marker-read": msg("ui-failure-marker-read"),
   "page-header-read": msg("ui-failure-page-header-read"),
+  "page-property-edit": msg("ui-failure-page-property-edit"),
   "export-preview": msg("ui-failure-export-preview"),
   "sheet-export": msg("ui-failure-sheet-export"),
   "config-read": msg("ui-failure-config-read"),
@@ -79,6 +85,7 @@ const MESSAGES: Record<UiFailureFamily, Msg> = {
 
 /** Families whose cause is a read of the window's bound graph. */
 const GRAPH_READS: ReadonlySet<UiFailureFamily> = new Set<UiFailureFamily>([
+  "block-history",
   "query-hydration", "page-inventory", "session-read", "template-read", "journal-feed",
   "block-counts", "block-resolution", "backup-read", "asset-inventory", "trash-inventory",
   "custom-css", "config-read", "conflict-inventory", "graph-verification",
@@ -98,10 +105,10 @@ function detail(error: unknown): string {
   try { return JSON.stringify(error); } catch { return String(error); }
 }
 
-export function reportUiFailure(family: UiFailureFamily, error: unknown): void {
+export function reportUiFailure(family: UiFailureFamily, error: unknown): number | null {
   const unbound = GRAPH_READS.has(family) && captureBinding().backendGeneration === 0;
   dbg(`${family}${unbound ? " (window unbound; not reported)" : ""}: ${detail(error)}`);
-  if (!unbound) pushToastUnique(msg(MESSAGES[family].id), "error");
+  return unbound ? null : pushToastUnique(msg(MESSAGES[family].id), "error");
 }
 
 /** How many unreadable files the toast names before "and N more". */

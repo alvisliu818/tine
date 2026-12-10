@@ -36,7 +36,7 @@ files. **⊕ marks things Tine adds on top of Logseq core** (no plugins).
   the selection is itself a URL — then a normal replace happens.)
 - Inline formatting (`Mod+B/I`, strike, `==highlight==`, link) via a floating
   selection toolbar, including page-link and inline-code wrapping/unwrapping,
-  plus Emacs-style word/line kill motions.
+  plus Emacs-style word/line kill motions (on macOS, Logseq's Control chords).
 - **Select then wrap** (always on, Logseq parity) — with text selected, typing a
   wrap character surrounds it: `[` twice → `[[selection]]` (opens the page search
   seeded with the words — Enter links or creates), `(` twice → `((selection))`
@@ -48,9 +48,10 @@ files. **⊕ marks things Tine adds on top of Logseq core** (no plugins).
   default** (turn it on if you like it); page-ref `[[…]]` always auto-closes.
 - ⊕ **Typographic replacements** (Settings → Appearance) — show `->` → `→`,
   `-->` → `⟶`, `--` → `–` (en), `---` → `—` (em) and friends as real glyphs,
-  either *while reading* (your Markdown stays ASCII, only the rendered view
-  changes — like `\Delta` → Δ) or *while typing* (rewrites the source itself). A
-  Tine touch, not Logseq; **off by default** (text shows as typed, as in Logseq), GH #583.
+  either *display only* (your Markdown stays ASCII; the view and the editor show the
+  glyphs in text, the editor the typed characters at the caret; as typed while Find in page is open — like `\Delta` → Δ) or *while
+  typing* (rewrites the source itself). A Tine touch, not Logseq; **on (display only) by
+  default** (**Off** shows text as typed, as in Logseq).
 - **In-block lists & checklists** — a `+`/`*`/ordered list *inside one bullet's
   content* renders as a styled list (distinct from outline bullets), with tickable
   `[ ]`/`[x]` checkboxes that are *not* TODO/agenda tasks. Uses `+` (OG's in-content
@@ -230,11 +231,14 @@ coordinates, no lock-in.
   rows and grandchildren as cells (sibling order = column). Ragged rows render
   holes; empty cells are just empty bullets. Optional header row
   (`tine.header:: true`).
-- **Cells are real blocks** — click selects a cell; double-click, `Enter`, or
-  `F2` edits it like any block (links, refs, tags all live). Nested children
-  render inside the cell, and a cell can itself be a grid (recursion).
-- **Full spreadsheet keyboard** — 2-D arrow navigation with a
-  selection↔edit ladder (`Enter`/`Esc`), `Tab` cell-walk, type-to-overtype,
+- **Cells are real blocks** — single-click or keyboard entry edits a grid.
+  Arrows cross text edges into neighbouring cells; Right at a row's end continues
+  on the next row. Enter creates a cell's first child; its child outline supports
+  ordinary split, indent, outdent, move and paste within that cell. Tab on the
+  cell's own text edits the next cell. Nested children render inside the cell,
+  and a cell can itself be a grid (recursion).
+- **Cell Selection** — `Esc` keeps the edit and selects its cell; `Enter`, `F2`
+  or typing edits again. Selection retains 2-D arrows through seams, `Tab` cell-walk, type-to-overtype,
   `Shift+arrow` range select (plus row/column/grid selection),
   `Ctrl+arrow` content moves, `Ctrl+D`/`Ctrl+R` fill down/right.
 - **Seams** — the boundary between rows/columns is a first-class selection
@@ -434,7 +438,8 @@ within a column; merged cells are still v2+.
 
 ## Search & navigation
 
-- `Ctrl+K` quick switcher: page titles + full-text content hits (visible text only —
+- `Ctrl+K` quick switcher: page titles + block text and user property keys/values,
+  including Markdown and Org page headers (hidden built-ins and `tine.*` stay out —
   no false hits on hidden properties/uuids), with separated page/breadcrumb context,
   bounded two-line evidence excerpts, all positive matching terms highlighted, and
   middle-click → background tab. **Shift+Enter** opens the selected page or block in
@@ -451,7 +456,10 @@ within a column; merged cells are still v2+.
 - `Mod+F` in-page find on normal pages: a slim find bar with next/previous,
   `n / total` counts, and highlights for the current page. The match list is built
   from the block model, so collapsed or lazy-rendered branches are found and opened
-  before the active match is highlighted.
+  before the active match is highlighted. Linked and Unlinked References are not
+  counted (their groups load as you scroll, so the count would change silently): the
+  bar says so, and "search linked references" opens that section's own search with the
+  query.
 - Command palette (`Mod+Shift+P`), favorites, recent pages, a collapsible
   **namespace tree** in the sidebar, the **`{{namespace X}}`** macro (a bold
   "Namespace" header + nested descendant tree), an automatic **"Hierarchy"** section
@@ -485,8 +493,8 @@ within a column; merged cells are still v2+.
   to close. Plain navigation to a route already open in another tab focuses that
   tab instead of duplicating it; Settings → Editor can turn this off. (Logseq core
   has no tabs.)
-- ⊕ **Browser-style back/forward** (`Alt+Left` / `Alt+Right`, per-tab history, works
-  mid-edit).
+- ⊕ **Browser-style back/forward** (`Alt+Left` / `Alt+Right`, `Cmd+[` / `Cmd+]` on macOS,
+  per-tab history, works mid-edit).
 - ⊕ **Focus mode + dim-inactive-blocks** (`t f` / `t b`): hide the chrome and fade
   everything but the block you're working on, with Logseq-style layered `Esc`.
 - ⊕ **Global quick-capture** — bind `tine --capture` to a desktop hotkey and a small
@@ -520,7 +528,8 @@ within a column; merged cells are still v2+.
   old/foreign files still resolve. The display-title format is pickable in Settings.
 - **Duplicate-day reconcile** — if two files ever resolve to the same day, Tine keeps
   **both** rather than silently dropping one, and Settings → *Backups & recovery* → **Duplicate
-  journal days** lets you **Open** / **Merge** / **Rename** / **Trash** each.
+  journal days** lets you **Open** / **Merge** / **Rename** / **Trash** each. The file the day
+  opens is the one marked canonical; **Merge** folds another file into it.
 - **Sync-conflict merge** — Syncthing/Dropbox leave a `*.sync-conflict-*` (or
   `(conflicted copy)`) file when the same page was edited on two devices. Tine keeps
   these **out of your page list** (they're not real pages) and surfaces them under
@@ -627,6 +636,11 @@ within a column; merged cells are still v2+.
   references on or off, from Appearance settings or with `Mod+C Mod+B`. The choice
   is saved to your graph's `logseq/config.edn` as `:ui/show-brackets?`, matching
   Logseq's default (on).
+- **Reference previews** — Settings → Editor → Advanced switches the page, tag and
+  block-reference previews on or off. It is saved to your graph's `logseq/config.edn`
+  as `:ui/enable-tooltip?` (Logseq's own key; on when absent). Off: no hover preview
+  opens, and on a touch screen holding a page link or tag opens its menu again. The
+  separate **Hover preview delay** stays.
 - **Help improve Tine** (Settings tab) — runs Tine's parser (lsdoc) against
   Logseq's own parser (mldoc) over your graph, locally, and reports any place they
   disagree plus a parse-speed comparison. Every divergence snippet is **anonymized**

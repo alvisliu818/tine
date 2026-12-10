@@ -1,9 +1,10 @@
 import { Rich } from "./i18n/Rich";
+import type { ShortcutBinding } from "./shortcutBindings";
 import { installTineLinks } from "./deepLinkNavigation";
 import { installShareIngest } from "./shareIngest";
 import { DeepLinkGraphChoice } from "./components/DeepLinkGraphChoice";
 import { resizeSidebar, commitSidebarWidth } from "./sidebarSizing";
-import { Match, Show, Suspense, Switch, createEffect, createSignal, lazy, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Match, Show, Suspense, Switch, createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Sidebar } from "./components/Sidebar";
 import { JournalsIcon } from "./components/JournalsIcon";
 import { ShareIcon } from "./components/ShareIcon";
@@ -11,6 +12,7 @@ import { PageView, reloadJournalsFeedFromStart, type JournalsFeedOwner } from ".
 import { QueryWorkspace } from "./components/QueryWorkspace";
 import { ConflictOverview } from "./components/ConflictOverview";
 import { AllPages } from "./components/AllPages";
+import { Namespaces } from "./components/Namespaces";
 import { AllGraphs } from "./components/AllGraphs";
 // pdf.js (~hundreds of KB) is heavy and most sessions never open a PDF — load
 // the viewer only when one is opened.
@@ -20,6 +22,10 @@ const KeyedPdfViewer = lazy(() =>
 import { TabBar, tabDropHighlightsPane, tabSplitPreviewSideForPane } from "./components/TabBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { TopbarOverflowMenu } from "./components/TopbarOverflowMenu";
+import { toolbarActions, toolbarChoice, initToolbarChoice, type ToolbarActionId } from "./toolbarChoice";
+import { createToolbarLayout } from "./toolbarLayout";
+import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
+import { openWorkspaceMenu } from "./workspaceCreation";
 import { WindowOverlays } from "./components/WindowOverlays";
 import { closeAllWorkspaceWindows } from "./workspaceWindows";
 import { CalendarJump } from "./components/CalendarJump";
@@ -41,7 +47,7 @@ import { installKeybindings } from "./keybindings";
 import { installFileDrop } from "./filedrop";
 import { installBlockSelectionDrag } from "./blockDrag";
 import { applyCustomCssChange, applyGraphConfigChange, loadGraphPath, persistedGraphPath } from "./graph";
-import { installPageIndex } from "./pageIndex";
+import { installPageIndex, linkTarget } from "./pageIndex";
 import { t, msg } from "./i18n";
 import { scheduleAutomaticUpdateCheck, setUpdateExitGuard } from "./update";
 import { flushCssEditor } from "./cssEditor";
@@ -49,7 +55,8 @@ import { WelcomeLayer } from "./components/Welcome";
 import { FailureBoundary } from "./components/FailureBoundary";
 import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
 import { openJournalsFromClick } from "./journalsNavigation";
-import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, toggleRightSidebar, openSwitcher, sidebarWidth, openSettings, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
+import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
+import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, toggleRightSidebar, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
 import { openShareDialog } from "./shareState";
 import { graphMeta, firstLoadDone, setFirstLoadDone, graphEpoch, setStartupOpenFailure } from "./graphSession";
 import { applyGraphChange, installAliasDraftRouteHandler, installExternalChangeUiHandler } from "./document";
@@ -60,30 +67,42 @@ import { RootRecoveryNotice } from "./components/RootRecoveryNotice";
 import { OwnerProtectionNotice } from "./components/OwnerProtectionNotice";
 import { GitSyncNotice } from "./components/GitSyncNotice";
 import { mobileDrawerMode, restoreDrawerFocus } from "./mobileDrawers";
+import { dragOpeningMobileDrawer, settleMobileDrawer } from "./mobileDrawerMotion";
 import { dismissTopTransient, topTransientLayer } from "./transientLayers";
 import { applyZoom, installInterfaceZoomKeys, installInterfaceZoomWheel } from "./zoom";
 import { flushAll, subscribeOwnerFlush, unsavedDrafts, unsavedPageCount, pageByName } from "./document";
+import { subscribeCurrentPage } from "./currentPage";
 import { installQuickCaptureReceiver } from "./quickCaptureReceiver";
 export { installQuickCaptureReceiver } from "./quickCaptureReceiver";
 import { backend, isTauri } from "./backend";
-import { isPublishedExport, loadPublishedSnapshot } from "./publishedBackend";
+import { isPublishedExport } from "./publishedBackend";
 import { openPublishedPermalink, publishedPermalinkForWorkspace, replacePublishedPermalink } from "./publishedPermalink";
 import { maybeShowDefenderHint } from "./defenderHint";
 import { maybeShowGitIgnoreNotice } from "./gitIgnoreNotice";
 import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedResource, writeOwned, type Owned, type Owner } from "./owned";
+import { focusedSurfaceOwner } from "./focusedSurface";
+import { anchorDecision } from "./linkSchemePolicy";
 import { parserFailed } from "./render/parse";
 import { warnIfSoftwareRendering } from "./gpu";
 import { initSmoothScroll } from "./smoothScroll";
 import { initCopySettings } from "./copySettings";
 import { initRefCompletionSettings } from "./refCompletionSettings";
-import { initNavSettings, mobileNavigationAtBottom } from "./navSettings";
+import { initPasteSettings } from "./pasteSettings";
+import { initHoverPreviewSettings } from "./hoverPreviewSettings";
+import { initNavSettings, mobileNavigationAtBottom, showWorkspaces } from "./navSettings";
+import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
+import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initMediaEditorSettings } from "./mediaEditorSettings";
 import { initSpellcheckSettings } from "./spellcheckSettings";
 import { initLinkDefault } from "./editor/linkDefault";
+import { cm6EditorEnabled, cm6EditorLoading, initCm6EditorSetting } from "./editor/cm6Setting";
+import { preloadCm6Editor } from "./components/EditorGate";
+import { initNoteLayoutSetting } from "./noteLayoutSetting";
+import { rootIsRtl } from "./render/textDirection";
 import { initDebug, dbg, recordDiagnostic, recordSessionActive } from "./debug";
 import { WindowControls, ResizeGrips, installWindowChrome, maximized } from "./components/WindowChrome";
 import { initNativeChrome, isMac, isMobilePlatform, osDrawsWindowControls, touchGesturePlatform } from "./nativeChrome";
@@ -158,8 +177,8 @@ export const safeClose = createSafeCloseCoordinator({
   },
   onDiscardDeclined: openUnsavedRecovery,
   recordDiscard: (reason) => recordDiagnostic("close_discarded_unsaved", { closeReason: reason, pages: unsavedPageCount() }),
-  // The page host keeps a crash-recovery copy of every page it took and has
-  // not saved; the close only persists the session layout.
+  // `flushAll` already waited for publication (above); a page it could not
+  // save keeps its host draft. The close only persists the session layout.
   markPagesSeen: leaveAllSeenPages,
   flushSession,
   setTransition: setGraphTransitioning,
@@ -222,8 +241,11 @@ installExternalChangeUiHandler(() => {
     pageOpen: (name: string) => routes.some((p) => p.route.kind === "page" && p.route.name === name),
     journalsOpen: routes.some((p) => p.route.kind === "journals"),
     leaveRemovedPage: (name: string) => {
+      // The removal may resolve after a read: leave only panes still on the exact route (name, kind, path) they
+      // showed when the change was observed, never one the reader has since moved, even to a same-named file.
       for (const p of routes) {
-        if (p.route.kind === "page" && p.route.name === name) {
+        if (p.route.kind === "page" && p.route.name === name && allPaneIds().includes(p.paneId)
+          && sameRoute(p.router.route(), p.route)) {
           if (p.router.canGoBack()) p.router.goBack();
           else if (!closePane(p.paneId)) p.router.openJournals({ inPlace: true });
         }
@@ -327,6 +349,9 @@ function PaneContent(props: { router: PaneRouter }): JSX.Element {
       <Match when={props.router.route().kind === "all-pages"}>
         <AllPages router={props.router} />
       </Match>
+      <Match when={props.router.route().kind === "namespaces"}>
+        <Namespaces router={props.router} />
+      </Match>
       <Match when={props.router.route().kind === "all-graphs"}>
         <AllGraphs />
       </Match>
@@ -356,11 +381,26 @@ function PaneScroller(props: {
     setNaturalOverflow(inner.scrollHeight > scroller.clientHeight + 1);
   };
   onMount(() => {
+    // A closing window still keeps the reader's place: the page/block scroll
+    // memory is written from the last live offset before the surface goes away.
+    const view = scroller.ownerDocument?.defaultView ?? window;
+    const capture = () => props.router.captureScroll();
+    // A hidden window (close, reload, minimize) records the place while the
+    // graph is still live; the save it marks is picked up by the close flush.
+    const onVisibility = () => { if (scroller.ownerDocument.visibilityState === "hidden") capture(); };
+    view.addEventListener("pagehide", capture);
+    view.addEventListener("beforeunload", capture);
+    scroller.ownerDocument.addEventListener("visibilitychange", onVisibility);
     measure();
     const cancelFrame = requestFrame(scroller, measure);
     const observer = newResizeObserver(scroller, measure);
     if (!observer) {
-      onCleanup(cancelFrame);
+      onCleanup(() => {
+        cancelFrame();
+        view.removeEventListener("pagehide", capture);
+        view.removeEventListener("beforeunload", capture);
+        scroller.ownerDocument.removeEventListener("visibilitychange", onVisibility);
+      });
       return;
     }
     observer.observe(scroller);
@@ -368,6 +408,9 @@ function PaneScroller(props: {
     onCleanup(() => {
       cancelFrame();
       observer.disconnect();
+      view.removeEventListener("pagehide", capture);
+      view.removeEventListener("beforeunload", capture);
+      scroller.ownerDocument.removeEventListener("visibilitychange", onVisibility);
     });
   });
   return (
@@ -560,14 +603,14 @@ export async function installMobileExternalLinkHandler(owner: Owner = ownedWhen(
     const target = e.target;
     const el = isElementNode(target) ? target : isNodeValue(target) ? target.parentElement : null;
     const a = el?.closest?.("a[href]") as HTMLAnchorElement | null;
-    const href = a?.getAttribute("href")?.trim() ?? "";
-    const scheme = a ? /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase() : undefined;
-    if (!a || !scheme) return; // graph-internal relative/hash navigation
+    if (!a) return;
+    const decision = anchorDecision(a.getAttribute("href") ?? "");
+    if (decision === "relative") return; // graph-internal relative/hash navigation
     // I-22 (master b61bb9d25303): an anchor in shared or imported content with
     // any other explicit scheme (intent:, javascript:, tel:, …) must not
     // navigate the WebView; its own handler (e.g. a file: asset link) still runs.
     e.preventDefault();
-    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") return;
+    if (decision !== "web" && decision !== "mail") return;
     e.stopPropagation();
     void backend().openExternal(a.href);
   };
@@ -599,6 +642,16 @@ export function App(): JSX.Element {
     },
   })));
   let openCalendarJump = () => {};
+  const navigationAtBottom = () => touchPrimary() && mobileNavigationAtBottom();
+  const toolbarHasTabs = createMemo(() => tabStripFits() && !layoutHasMultiplePanes(layoutRoot(MAIN_WINDOW_ID)));
+  const toolbarHasWindowControls = createMemo(() => isTauri() && !osDrawsWindowControls());
+  const toolbar = createToolbarLayout(() => ({
+    available: toolbarActions.map(action => action.id).filter(id =>
+      !(isPublishedExport() && (id === "settings" || id === "share" || id === "workspaces")) && (id !== "workspaces" || showWorkspaces())),
+    workspace: !sidebarOpen(),
+    tabs: toolbarHasTabs(), windowControls: toolbarHasWindowControls(),
+    navigationAtBottom: navigationAtBottom(),
+  }));
   // The page the focused pane shows, when it is one the user can share (not the bundled Guide).
   const sharePage = (): string | null => {
     const current = route();
@@ -678,11 +731,13 @@ export function App(): JSX.Element {
           hasDrawer: () => activeDrawer() !== null,
           canGoBack,
         }),
-        drawerOpenable: () => mobileDrawerMode() && activeDrawer() === null,
+        drawerOpenable: () => !settingsOpen() && mobileDrawerMode() && activeDrawer() === null,
         // The edge swipe never closes the app: iOS has no root rung.
         back: () => { dispatchAppBack({ ...backDeps, closeRoot() {} }); },
         openDrawer: () => setLeftSidebarOpen(true),
-        surface: () => mainWindow.document.querySelector<HTMLElement>(".app-container > .main-container"),
+        drawerProgress: dragOpeningMobileDrawer,
+        drawerSettle: () => settleMobileDrawer("left"),
+        surface: () => mainWindow.document.querySelector<HTMLElement>(".settings-phone .settings-modal") ?? mainWindow.document.querySelector<HTMLElement>(".app-container > .main-container"),
       });
     })();
     onCleanup(() => { disposed = true; uninstall(); });
@@ -715,10 +770,15 @@ export function App(): JSX.Element {
       dbg(`graph load failed: ${String(e)}`);
       if (graphPath) setStartupOpenFailure({ path: graphPath, message: String(e) });
     } finally {
-      if (isPublishedExport() && window.location.hash) {
+      // Address writeback stays off until startup has resolved a stable fragment.
+      while (alive && isPublishedExport()) {
+        const hash = window.location.hash;
+        if (!hash) break;
         try {
-          openPublishedPermalink(await loadPublishedSnapshot(), window.location.hash, paneRouter(focusedPaneId()));
+          const current = focusedSurfaceOwner(() => alive && hash === window.location.hash);
+          await openPublishedPermalink(hash, paneRouter(focusedPaneId()), backend(), linkTarget, current);
         } catch { console.error("published permalink unavailable"); }
+        if (hash === window.location.hash) break;
       }
       // The load above retires `owner` (opening a graph moves the binding), so the
       // VIEW, not the graph binding, owns this completion.
@@ -742,11 +802,17 @@ export function App(): JSX.Element {
   });
   onMount(() => {
     if (!isPublishedExport()) return;
-    const onHash = () => { void loadPublishedSnapshot().then((snapshot) => {
-      openPublishedPermalink(snapshot, window.location.hash, paneRouter(focusedPaneId()));
-    }); };
+    let request = 0;
+    const onHash = () => {
+      if (!firstLoadDone()) return;
+      const id = ++request;
+      const hash = window.location.hash;
+      const current = focusedSurfaceOwner(() => id === request && hash === window.location.hash);
+      void openPublishedPermalink(hash, paneRouter(focusedPaneId()), backend(), linkTarget, current)
+        .catch(() => console.error("published permalink unavailable"));
+    };
     window.addEventListener("hashchange", onHash);
-    onCleanup(() => window.removeEventListener("hashchange", onHash));
+    onCleanup(() => { request++; window.removeEventListener("hashchange", onHash); });
   });
 
   // Warn (loudly) if the webview is painting on the CPU — Tine's whole pitch is
@@ -817,7 +883,11 @@ export function App(): JSX.Element {
   onMount(() => void initSmoothScroll());
   onMount(() => void initCopySettings());
   onMount(() => void initRefCompletionSettings());
+  onMount(() => void initPasteSettings());
+  onMount(initHoverPreviewSettings);
   onMount(() => void initNavSettings());
+  onMount(() => void initBreadcrumbSettings());
+  onMount(() => void initToolbarChoice());
   onMount(() => { initCommentIdentity(); initCommentNamePrompt(); });
   // tine#841: learn once per opened graph whether it sits in git, so the first
   // margin comment can ask for "Your name" without waiting for the answer.
@@ -828,6 +898,7 @@ export function App(): JSX.Element {
   onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
+  onMount(() => void loadLinkSchemeSettings());
   // A conflict copy appearing/vanishing on disk (watcher) refreshes the list.
   onMount(() => {
     let unsub = () => {};
@@ -870,6 +941,7 @@ export function App(): JSX.Element {
     onCleanup(subscribeWatcherFreshness());
     onCleanup(subscribeAssetChanges());
     onCleanup(subscribeOwnerFlush());
+    onCleanup(subscribeCurrentPage());
     installReloadOnFocus();
     void initConflictPolicy();
   });
@@ -881,6 +953,11 @@ export function App(): JSX.Element {
   onMount(() => void initSpellcheckSettings());
   // Load the `[[`/`#` autocomplete default-action preference (link-first vs create).
   onMount(() => void initLinkDefault());
+  onMount(() => void initCm6EditorSetting());
+  createEffect(() => {
+    if (!cm6EditorLoading() && cm6EditorEnabled()) void preloadCm6Editor();
+  });
+  onMount(initNoteLayoutSetting);
 
   // Android/iOS WebViews otherwise navigate raw target=_blank links in-app.
   onMount(() => {
@@ -1010,7 +1087,7 @@ export function App(): JSX.Element {
   // mirror the merged map to the quick-capture window so a remapped
   // editor/quick-capture-file (or any editor shortcut) is honored there too — it
   // can't read this window's localStorage overrides on its own.
-  let latestShortcuts: Record<string, string> = {};
+  let latestShortcuts: Record<string, ShortcutBinding> = {};
   const captureBroadcastScope = {};
   const broadcastShortcuts = () => {
     if (!isTauri()) return;
@@ -1068,7 +1145,6 @@ export function App(): JSX.Element {
   // One shared group: the title bar by default (desktop, phone, tablet; GH #716),
   // or, on a mobile app that turned on "Navigation buttons at the bottom", a row
   // below the document (GH #598). Exactly one of the two is mounted.
-  const navigationAtBottom = () => touchPrimary() && mobileNavigationAtBottom();
   const NavigationActions = () => (
     <div class="navigation-actions topbar-left">
       <button
@@ -1129,6 +1205,56 @@ export function App(): JSX.Element {
     onCleanup(installWindowChrome());
   });
 
+  const toolbarOrder = createMemo(() => {
+    const choice = toolbarChoice();
+    return choice ? [...choice.bar, ...choice.menu] : toolbarActions.map(action => action.id).filter(id => id !== "settings");
+  });
+  const toolbarButtons: Record<ToolbarActionId, () => JSX.Element> = {
+    "calendar": () => (
+      <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" triggerStyle={toolbar.style("calendar")} onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
+    ),
+    "journals": () => (
+      <button class="icon-btn topbar-optional-action" data-toolbar-action="journals" style={toolbar.style("journals")} title={t("app-journals")} data-pane-focus-neutral onClick={topbarActions.journals}
+        onMouseDown={middleClickMouseDown} onAuxClick={(e) => internalLinkAuxClick(e, () => topbarActions.journals(e))}>
+        <JournalsIcon />
+      </button>
+    ),
+    "share": () => (
+      <Show when={!isPublishedExport()}>
+        <button class="icon-btn topbar-optional-action topbar-share" data-toolbar-action="share" style={toolbar.style("share")} title={sharePage() ? t("share-topbar-title") : t("share-dialog-no-page")}
+          aria-label={t("share-topbar-title")} data-pane-focus-neutral disabled={!sharePage()} onClick={topbarActions.share}>
+          <ShareIcon />
+        </button>
+      </Show>
+    ),
+    "theme": () => (
+      <button class="icon-btn topbar-optional-action" data-toolbar-action="theme" style={toolbar.style("theme")} title={t("app-toggle-theme-t-t")} onClick={topbarActions.theme}>
+        <ToolbarActionIcon id="theme" light={theme() === "light"} />
+      </button>
+    ),
+    "right-sidebar": () => (
+      <button
+        class="icon-btn topbar-sidebar-action"
+        data-toolbar-action="right-sidebar" style={toolbar.style("right-sidebar")}
+        classList={{ active: rightSidebarOpen() }}
+        title={t("app-toggle-right-sidebar-t-r")}
+        onClick={(event) => topbarActions.rightSidebar(event.currentTarget)}
+      >
+        <ToolbarActionIcon id="right-sidebar" />
+      </button>
+    ),
+    "workspaces": () => (
+      <Show when={toolbarChoice() && showWorkspaces() && !isPublishedExport()}>
+        <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher compact toolbarStyle={toolbar.style("workspaces")} /></FailureBoundary>
+      </Show>
+    ),
+    settings: () => <Show when={!isPublishedExport()}>
+      <button class="icon-btn" data-toolbar-action="settings" style={toolbar.style("settings")} title={t("app-settings-t-s")} onClick={() => openSettings()}>
+        <ToolbarActionIcon id="settings" />
+      </button>
+    </Show>,
+  };
+
   return (
     <div
       class="app-container"
@@ -1156,8 +1282,8 @@ export function App(): JSX.Element {
       <Show when={graphTransitioning()}>
         <DrawerBackground class="graph-transition-shield" blockedBy="any" role="status" ariaLive="polite">{t("app-finishing-graph-operation")}</DrawerBackground>
       </Show>
-      <Show when={sidebarOpen()}>
         <MobileDrawerPanel
+          open={sidebarOpen()}
           side="left"
           label={t("app-prose-navigation-sidebar")}
           class="left-sidebar"
@@ -1168,21 +1294,26 @@ export function App(): JSX.Element {
           }}
         >
           <div class="left-sidebar-scroll">
-            <div class="sidebar-header workspace-sidebar-header" data-workspace-switcher-sidebar>
-              <Show when={!isPublishedExport()}><FailureBoundary region="The workspace switcher"><WorkspaceSwitcher /></FailureBoundary></Show>
-            </div>
-            <Show when={mobileDrawerMode()}><button class="mobile-drawer-close" type="button" aria-label={t("app-close-navigation-sidebar")} onClick={() => dismissDrawerAndRestore("explicit")}>{t("app-close")}</button>
+            <Show when={showWorkspaces() && !isPublishedExport()}>
+              <div class="sidebar-header workspace-sidebar-header" data-workspace-switcher-sidebar data-tauri-drag-region={!osDrawsWindowControls() && !mobileDrawerMode() ? "" : undefined}>
+                <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher /></FailureBoundary>
+              </div>
             </Show>
             <FailureBoundary region="The sidebar">
-              <Sidebar onActiveNavigationComplete={completeActiveLeftNavigation} />
+              <Sidebar onActiveNavigationComplete={completeActiveLeftNavigation} onClose={() => { if (!dismissDrawerAndRestore("explicit")) setLeftSidebarOpen(false); }} />
             </FailureBoundary>
           </div>
+          {/* A fixed last row of the drawer, outside its scroll, so Settings is
+              two taps away whatever the toolbar shows (GH #926). */}
+          <Show when={mobileDrawerMode() && !isPublishedExport()}>
+            <button type="button" class="mobile-drawer-settings" onClick={() => { dismissDrawerAndRestore("navigation"); openSettings(); }}>{t("settings-ui-settings")}</button>
+          </Show>
           <div
             class="sidebar-resizer"
             onMouseDown={(e) => {
               e.preventDefault();
               const onMove = (ev: MouseEvent) =>
-                resizeSidebar("left", ev.clientX);
+                resizeSidebar("left", rootIsRtl() ? windowOf(ev.target as Element).innerWidth - ev.clientX : ev.clientX);
               const onUp = () => {
                 mainWindow.removeEventListener("mousemove", onMove);
                 mainWindow.removeEventListener("mouseup", onUp);
@@ -1194,7 +1325,6 @@ export function App(): JSX.Element {
             }}
           />
         </MobileDrawerPanel>
-      </Show>
       <DrawerBackground class="main-container" blockedBy="left">
         <FailureBoundary region="Graph recovery"><RootRecoveryNotice /></FailureBoundary>
         {/* In focus mode the topbar is hidden; this thin strip at the very top
@@ -1206,20 +1336,20 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" data-tauri-drag-region>
+        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-tauri-drag-region>
           <Show when={!navigationAtBottom()}><FailureBoundary region="Navigation"><NavigationActions /></FailureBoundary></Show>
           {/* A collapsed sidebar has no mounted sidebar header. Keep a compact
               one-tap workspace path in the toolbar without putting its full
               non-shrinking label back in this no-wrap row. */}
-          <Show when={!sidebarOpen() && !isPublishedExport()}>
-            <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher compact /></FailureBoundary>
+          <Show when={!toolbarChoice() && showWorkspaces() && !sidebarOpen() && !isPublishedExport()}>
+            <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher compact toolbarStyle={toolbar.style("workspaces")} /></FailureBoundary>
           </Show>
           {/* The tab strip shows whenever the top bar has room for it, on any
               platform (D-20261018-W1); in a drawer-width window (< 640 px) it
               would only crowd the single-row toolbar, so the sidebar's Tabs
               section is the way to switch there. A flex spacer keeps the
               right-side icons pinned to the edge. */}
-          <Show when={tabStripFits() && !layoutHasMultiplePanes(layoutRoot(MAIN_WINDOW_ID))} fallback={<div class="topbar-spacer" data-tauri-drag-region />}>
+          <Show when={toolbarHasTabs()} fallback={<div class="topbar-spacer" data-tauri-drag-region />}>
             {/* Keyed on the SOLE pane's id: after closing panes the survivor
                 need not be "main", and TabBar freezes its router at mount. */}
             <Show when={firstPaneId(layoutRoot(MAIN_WINDOW_ID)) ?? "main"} keyed>
@@ -1227,51 +1357,12 @@ export function App(): JSX.Element {
             </Show>
           </Show>
           <div class="topbar-right">
-            <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
-            <button class="icon-btn topbar-optional-action" title={t("app-journals")} data-pane-focus-neutral onClick={topbarActions.journals}>
-              <JournalsIcon />
-            </button>
-            <Show when={!isPublishedExport()}>
-              <button class="icon-btn topbar-optional-action topbar-share" title={sharePage() ? t("share-topbar-title") : t("share-dialog-no-page")}
-                aria-label={t("share-topbar-title")} data-pane-focus-neutral disabled={!sharePage()} onClick={topbarActions.share}>
-                <ShareIcon />
-              </button>
-            </Show>
-            <button class="icon-btn topbar-optional-action" title={t("app-toggle-theme-t-t")} onClick={topbarActions.theme}>
-              <Show
-                when={theme() === "light"}
-                fallback={
-                  <svg viewBox="0 0 24 24" class="nav-icon">
-                    <path
-                      d="M21 12.8A9 9 0 1111.2 3 7 7 0 0021 12.8z"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.7"
-                    />
-                  </svg>
-                }
-              >
-                <svg viewBox="0 0 24 24" class="nav-icon">
-                  <circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="1.6" />
-                  <line x1="12" y1="2" x2="12" y2="5" stroke="currentColor" stroke-width="1.6" />
-                  <line x1="12" y1="19" x2="12" y2="22" stroke="currentColor" stroke-width="1.6" />
-                  <line x1="2" y1="12" x2="5" y2="12" stroke="currentColor" stroke-width="1.6" />
-                  <line x1="19" y1="12" x2="22" y2="12" stroke="currentColor" stroke-width="1.6" />
-                </svg>
-              </Show>
-            </button>
-            <button
-              class="icon-btn topbar-sidebar-action"
-              classList={{ active: rightSidebarOpen() }}
-              title={t("app-toggle-right-sidebar-t-r")}
-              onClick={(event) => topbarActions.rightSidebar(event.currentTarget)}
-            >
-              <svg viewBox="0 0 24 24" class="nav-icon">
-                <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" />
-                <line x1="15" y1="4" x2="15" y2="20" stroke="currentColor" stroke-width="1.7" />
-              </svg>
-            </button>
+            <For each={toolbarOrder()}>{id => toolbarButtons[id]()}</For>
             <FailureBoundary region="The toolbar menu"><TopbarOverflowMenu
+              actions={toolbar.placement().menu}
+              visible={toolbar.placement().overflow}
+              onWorkspaces={openWorkspaceMenu}
+              onCustomize={isPublishedExport() ? undefined : () => openSettings("toolbar")}
               onCalendar={topbarActions.calendar}
               onJournals={topbarActions.journals}
               onShare={isPublishedExport() ? undefined : topbarActions.share}
@@ -1282,23 +1373,15 @@ export function App(): JSX.Element {
               onForward={topbarActions.forward}
               canGoBack={canGoBack}
               canGoForward={canGoForward}
+              onSettings={isPublishedExport() ? undefined : () => openSettings()}
             /></FailureBoundary>
-            {/* Settings sits apart at the far right (separated by a divider) so
-                it reads as app-level config, not another content control. */}
-            <Show when={!isPublishedExport()}><span class="topbar-sep" />
-            <button class="icon-btn" title={t("app-settings-t-s")} onClick={() => openSettings()}>
-              <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 00-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
-                />
-              </svg>
-            </button></Show>
+            {/* The default keeps Settings at the trailing edge beside a divider. */}
+            <Show when={!isPublishedExport() && !toolbarChoice()}><span class="topbar-sep" />{toolbarButtons.settings()}</Show>
             {/* Frameless-window controls live at the very right, where the native
                 title bar's buttons used to be. Hidden when the OS draws its own
                 (macOS Overlay always; Linux/Windows when the native-frame toggle
                 is on). */}
-            <Show when={isTauri() && !osDrawsWindowControls()}>
+            <Show when={toolbarHasWindowControls()}>
               <span class="topbar-sep" />
               <FailureBoundary region="Window controls"><WindowControls /></FailureBoundary>
             </Show>
@@ -1358,7 +1441,7 @@ export function App(): JSX.Element {
         // First-run onboarding covers the (empty) app when no graph is configured;
         // it renders before Toasts so a "couldn't create graph" toast shows on top.
         welcome={<FailureBoundary region="Welcome"><WelcomeLayer
-          mandatory={(globalThis as any).__FORCE_WELCOME__ === true || (firstLoadDone() && !graphMeta())}
+          mandatory={firstLoadDone() && !graphMeta()}
           optionalOpen={welcomeOpen()}
           onClose={closeWelcome}
         /></FailureBoundary>}

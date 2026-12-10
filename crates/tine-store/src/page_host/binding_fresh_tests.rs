@@ -2,8 +2,8 @@
 //! 2026-10-19, F2 and F5). Seeded mixed sequences drive a real `Store` and a
 //! real `PageHost` (its driver thread, publication consumer and the store's
 //! watcher in Notify or Poll mode): window opens, submits, keep-mine,
-//! discards and closes; host renames (with referrers) and deletes; retained
-//! transactions under a reservation; outside writers rewriting, creating and
+//! discards and closes; host renames (with referrers) and deletes; multi-page
+//! host operations; outside writers rewriting, creating and
 //! deleting held and unheld pages and journals and editing `config.edn`
 //! (journal formats); duplicate title claimants; failed index publications
 //! and their retries. Each step runs one to three actions without a barrier
@@ -657,14 +657,7 @@ impl Run<'_> {
             let view = live.store.whole_graph().unwrap();
             let mut referrers = view.explicit_referrers(std::slice::from_ref(&name));
             referrers.retain(|id| *id != source);
-            outcome = live.host.rename(
-                &source,
-                &target,
-                &referrers,
-                &map,
-                &view,
-                Arc::new(|_: &PageId, _: &[u8], _| None),
-            );
+            outcome = live.host.rename(&source, &target, &referrers, &map, &view);
             if outcome != Err(RenameRefusal::Refused) {
                 break;
             }
@@ -690,6 +683,18 @@ impl Run<'_> {
             assert!(
                 live.store.watcher_drained_for_tests(left()),
                 "the watcher never drained\n{}",
+                self.log.join("\n")
+            );
+            // The watcher hands a held page's change to the driver as a
+            // queued notice (`binding_launch.rs`, the forward): a state read
+            // alone can run before a busy driver applies it and miss the owed
+            // observation. A round trip through the driver's inbox answers
+            // only after every notice queued before it, as
+            // `PageHost::quiescent_for_tests` reads.
+            let caught_up = (live.host.driver.shared).read_by(Deadline::At(deadline), |_| ());
+            assert!(
+                caught_up.is_ok(),
+                "the driver never applied the watcher's notices\n{}",
                 self.log.join("\n")
             );
             loop {
@@ -767,7 +772,7 @@ impl Run<'_> {
         let disk = |key: &str| fs::read(self.live.root.join(key)).ok();
         let text = |bytes: Option<&[u8]>| bytes.map(|b| String::from_utf8_lossy(b).into_owned());
         let mut lags = Vec::new();
-        for (key, (bytes, _)) in &book.index {
+        for (key, (bytes, _, _)) in &book.index {
             let file = disk(key);
             if bytes.as_deref() != file.as_deref() {
                 lags.push(format!(
@@ -792,14 +797,14 @@ impl Run<'_> {
 
     /// Each held page's owner's last published bytes ((G): its index). The
     /// book keeps a row for a page no longer held until it evicts the key;
-    /// while a conflict holds the host, that row can predate a retained
-    /// transaction's write, whose index stands (V2): an unheld page's
+    /// while a conflict holds the host, that row can predate a host
+    /// operation's write, whose index stands (V2): an unheld page's
     /// reference is its file.
     fn owned(&self) -> BTreeMap<String, Text> {
         let state = self.live.host.driver.shared.state_for_tests();
         (state.book.index.iter())
             .filter(|(key, _)| state.progress.host.pages.contains_key(*key))
-            .map(|(key, (bytes, _))| (key.to_string(), bytes.clone()))
+            .map(|(key, (bytes, _, _))| (key.to_string(), bytes.clone()))
             .collect()
     }
 
@@ -1019,6 +1024,69 @@ fn live_equals_fresh_under_mixed_host_and_poll_sequences() {
     run_all(crate::WatchMode::Poll, &[4, 5, 6], 10);
 }
 
+/// The barrier above, seed 4 Poll step 9 (a gate under load, 2026-11-12):
+/// with a conflict holding the host (so no lag check), an outside write of
+/// another held page reached the driver as a queued watcher notice the
+/// preempted driver had not applied, and the barrier read its state first.
+/// Here the driver pauses after an idle step, before reading its inbox,
+/// while the page is rewritten: the barrier must still see the change.
+#[test]
+fn the_barrier_waits_for_a_watcher_notice_the_driver_has_not_applied() {
+    use std::sync::atomic::Ordering;
+    let live = Live::watching(
+        &[("pages/a.md", "- a\n"), ("pages/b.md", "- b\n")],
+        crate::WatchMode::Poll,
+    );
+    live.submits_wait();
+    let (a, _) = live.open("pages/a.md");
+    let (b, page) = live.open("pages/b.md");
+    let id = live.submit(&b, "- mine\n", page.version, None).unwrap();
+    live.answer(&b, id);
+    fs::write(live.root.join(&b), "- theirs, longer\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let page_is = |key: &str, test: fn(&crate::page_host::Page) -> bool| {
+        let state = live.host.driver.shared.state_for_tests();
+        state.progress.host.pages.get(key).is_some_and(test)
+    };
+    while !page_is(&b, |page| page.conflict) {
+        assert!(Instant::now() < deadline, "b never reached its conflict");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let run = Run {
+        live: &live,
+        r: Rng::new(0),
+        open: vec![a.clone(), b],
+        created: 0,
+        renamed: 0,
+        log: Vec::new(),
+        counts: Counts::default(),
+    };
+    run.settle();
+    // Park the driver: kick it and wait for its idle step, after which it
+    // sleeps `plan_pause` without the state lock and without its inbox.
+    let shared = &live.host.driver.shared;
+    shared.plan_pause.store(3_000, Ordering::SeqCst);
+    let polls = shared.state_for_tests().polls;
+    shared.with_state_for_tests(|_| {});
+    while shared.state_for_tests().polls == polls {
+        std::thread::yield_now();
+    }
+    let rewrite = "- a rewritten outside\n";
+    let temp = live.root.join(".outside");
+    fs::write(&temp, rewrite).unwrap();
+    fs::rename(&temp, live.root.join(&a)).unwrap();
+    run.settle();
+    let held = page_is(&a, |page| {
+        page.buf.as_deref() == Some(&b"- a rewritten outside\n"[..])
+    });
+    shared.plan_pause.store(0, Ordering::SeqCst);
+    assert!(
+        held,
+        "the barrier passed before the host observed the rewrite"
+    );
+    live.host.stop();
+}
+
 /// Found by the harness above (seed 4, Notify and Poll): a store save that
 /// retitles an unheld page while the page cache is warm leaves the graph's
 /// page-list memo at the old name. The name lookup and the twin guard are
@@ -1048,6 +1116,8 @@ fn a_store_retitle_moves_the_live_page_list() {
         .find_entry("a", tine_core::model::PageKind::Page)
         .is_some());
 
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let save = |rel: &str, base: crate::SaveBase, body: &str| {
         let path = store.graph.root.join(rel);
         let dto = store
@@ -1055,13 +1125,11 @@ fn a_store_retitle_moves_the_live_page_list() {
             .page_dto_for_bytes(&path, body.as_bytes())
             .unwrap()
             .unwrap();
-        let mut tx = store.page_plan(None);
-        tx.save_page(&[EditKind::SaveBlock], &PageId::from(rel), base, &dto);
-        tx.commit_internal()
+        host_writer.save(EditKind::SaveBlock, &PageId::from(rel), base, &dto)
     };
     let old = crate::SaveBase::Existing(FileRev::from_bytes(b"- a\n"));
     let retitled = save("pages/a.md", old, "title:: Renamed\n\n- a\n");
-    assert!(matches!(retitled, crate::TxOutcome::Committed { .. }));
+    assert!(retitled.is_ok());
 
     // The published view names the page by its title, as a fresh store does.
     let view = store.whole_graph().unwrap();
@@ -1088,10 +1156,9 @@ fn a_store_retitle_moves_the_live_page_list() {
     assert!(
         matches!(
             twin,
-            crate::TxOutcome::NotCommitted {
-                why: crate::Why::Refused(crate::Refusal::Twin { .. }),
-                ..
-            }
+            Err(crate::test_host_writer::SaveRefused::Planned(
+                crate::Why::Refused(crate::Refusal::Twin { .. })
+            ))
         ),
         "a twin of the retitled page was created"
     );
@@ -1171,7 +1238,7 @@ fn a_journal_claimant_is_promoted_after_arrival_removal_and_held_reload() {
         let live = Live::watching(
             &[
                 ("pages/a.md", "- a\n"),
-                ("journals/2026-10-02.md", "- fallback [[a]]\n"),
+                ("journals/2026_10_02.md", "- fallback [[a]]\n"),
                 ("logseq/config.edn", "{}\n"),
             ],
             watch,
@@ -1180,10 +1247,15 @@ fn a_journal_claimant_is_promoted_after_arrival_removal_and_held_reload() {
             store
                 .whole_graph()
                 .unwrap()
-                .explicit_referrers(&["a".to_owned()])
+                .corpus(None, true)
+                .pages
+                .into_iter()
+                .filter(|page| page.kind == tine_core::model::PageKind::Journal)
+                .map(|page| page.id)
+                .collect::<Vec<_>>()
         };
-        let fallback = PageId::from("journals/2026-10-02.md");
-        let preferred = PageId::from("journals/2026_10_02.md");
+        let fallback = PageId::from("journals/2026_10_02.md");
+        let preferred = PageId::from("journals/2026-10-02.md");
         assert_eq!(referrers(&live.store), [fallback.clone()]);
         fs::write(live.root.join(preferred.as_str()), "- preferred [[a]]\n").unwrap();
         assert!(live
@@ -1270,27 +1342,22 @@ fn a_twin_claimed_name_keeps_its_icon_across_a_config_reload() {
 }
 
 #[test]
-fn a_twin_icon_uses_filename_precedence_and_preserves_an_absent_icon() {
+fn a_twin_icon_uses_path_precedence_and_preserves_an_absent_icon() {
     for icon in ["", "icon:: 🚀\n"] {
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir(temp.path().join("pages")).unwrap();
-        // The title-only claimant sorts earlier and has a Markdown extension;
-        // the matching filename still wins, even without an icon of its own.
+        // The earlier title-only claimant wins, including its absent icon.
         fs::write(
             temp.path().join("pages/AAA.md"),
-            "title:: Delta\nicon:: 📚\n\n- other\n",
+            format!("title:: Delta\n{icon}\n- winner\n"),
         )
         .unwrap();
-        fs::write(
-            temp.path().join("pages/Delta.org"),
-            format!("{}* winner\n", icon.replace("icon::", "#+icon:")),
-        )
-        .unwrap();
+        fs::write(temp.path().join("pages/Delta.org"), "#+icon: 📚\n* other\n").unwrap();
         let store = Store::open(temp.path(), Default::default()).unwrap().0;
         let view = store.whole_graph().unwrap();
         assert!(
             matches!(view.resolve("Delta", false), crate::Resolved::Existing { id, others }
-            if id.as_str() == "pages/Delta.org" && others.len() == 1)
+            if id.as_str() == "pages/AAA.md" && others.len() == 1)
         );
         let icons = view.page_icons(&["Delta".to_owned()]);
         assert_eq!(

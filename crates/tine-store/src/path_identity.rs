@@ -30,7 +30,16 @@ pub(crate) fn new_graph_root(parent: &Path, name: &str) -> Result<PathBuf, crate
 }
 
 pub(crate) fn canonical_existing_path(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    CANONICALIZATIONS.with(|count| count.set(count.get() + 1));
     canonical_existing_path_with(path, |path| fs::canonicalize(path))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `canonical_existing_path` calls on this thread: per-operation probe
+    /// counts (PRINCIPLES 3) for the identity resolvers.
+    pub(crate) static CANONICALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn canonical_existing_path_with(
@@ -76,11 +85,7 @@ mod canonical_root_fallback_tests {
     use std::path::PathBuf;
 
     fn test_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "tine-root-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = crate::test_support::fresh_dir(&format!("tine-root-{name}-"));
         fs::create_dir_all(&root).unwrap();
         // The fallback deliberately refuses links in every ancestor. macOS's
         // temporary directory commonly starts with the /var -> /private/var

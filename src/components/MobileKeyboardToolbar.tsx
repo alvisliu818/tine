@@ -5,7 +5,8 @@ import { dispatchFocusedEditorCommand, blurFocusedEditor, focusedEditorCommandBr
 import { runGlobalCommand } from "../keybindings";
 import { touchPrimary } from "../inputCapability";
 import { isRecordingAudio } from "../mediaCapture";
-import { revealCaretAboveKeyboard, revealCaretSettled, scrollToClearToolbar } from "../editor/caretReveal";
+import { revealCaretAboveKeyboard, scrollToClearToolbar, watchCaretReveal } from "../editor/caretReveal";
+import { isElementNode } from "../windowRealm";
 import { cssInterfaceZoom } from "../zoom";
 
 type ToolbarIcon =
@@ -52,8 +53,11 @@ const KEYBOARD_GAP_THRESHOLD = 48;
 export const NATIVE_IME_EVENT = "tine-ime";
 
 function activeEditorHasFocus(): boolean {
-  const el = document.activeElement;
-  return el instanceof HTMLTextAreaElement && el.classList.contains("block-editor");
+  return isBlockEditor(document.activeElement);
+}
+
+function isBlockEditor(value: unknown): value is HTMLElement {
+  return isElementNode(value) && value.matches('textarea.block-editor, [data-cm6-editor]');
 }
 
 function viewportKeyboardTop(): number {
@@ -73,7 +77,7 @@ function toolbarRevealTop(toolbarTop: number): number {
  * no-op. One caret-row measurement, O(editor text). */
 export function revealFocusedEditorAboveToolbar(toolbarTop: number): boolean {
   const editor = document.activeElement;
-  if (!(editor instanceof HTMLTextAreaElement) || !editor.classList.contains("block-editor")) {
+  if (!isBlockEditor(editor)) {
     return false;
   }
   const top = toolbarRevealTop(toolbarTop);
@@ -193,17 +197,18 @@ export function MobileKeyboardToolbar(props: MobileKeyboardToolbarProps = {}): J
       // and the page must stay wherever the reader has scrolled it.
       if (!untrack(keyboardVisible)) return;
       const editor = document.activeElement;
-      if (!(editor instanceof HTMLTextAreaElement) || !editor.classList.contains("block-editor")) return;
+      if (!isBlockEditor(editor)) return;
       const scroller = editor.closest<HTMLElement>(".main-content, .right-sidebar, .left-sidebar-scroll");
+      if (!scroller) return;
       // Use the same three-body-line clearance as toolbar/input reveals, while
       // retaining late WebView scroll/focus repairs (GH #783).
-      if (scroller) settleCaret = revealCaretSettled(editor, scroller, 2, 40, Infinity, {
-        scroll: true,
-        reveal: () => revealCaretAboveKeyboard(editor, scroller, {
-          top: window.visualViewport?.offsetTop ?? 0,
-          bottom: toolbarRef ? toolbarRevealTop(toolbarRef.getBoundingClientRect().top) : viewportKeyboardTop(),
-        }),
+      const reveal = () => revealCaretAboveKeyboard(editor, scroller, {
+        top: window.visualViewport?.offsetTop ?? 0,
+        bottom: toolbarRef ? toolbarRevealTop(toolbarRef.getBoundingClientRect().top) : viewportKeyboardTop(),
       });
+      // Both editor engines follow the same late scrolls (event-driven, no polling). The CM6 editor supplies
+      // its caret row through `registerCaretRowSource`; the textarea measures its own.
+      settleCaret = watchCaretReveal(editor, scroller, reveal, 2, 40, Infinity, true);
     };
     const updateAfterResize = () => {
       updateViewport();
@@ -216,7 +221,7 @@ export function MobileKeyboardToolbar(props: MobileKeyboardToolbarProps = {}): J
       focusTimer = setTimeout(updateAfterResize, 0);
     };
     const revealAfterEditorInput = (event: Event) => {
-      if (event.target instanceof HTMLTextAreaElement && event.target.classList.contains("block-editor")) {
+      if (isBlockEditor(event.target)) {
         scheduleEditorReveal();
       }
     };

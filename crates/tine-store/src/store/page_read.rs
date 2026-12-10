@@ -7,6 +7,7 @@ use super::*;
 /// index resolved absent: the first held one's read, and the unheld ones it
 /// asked the watcher to take in.
 pub(super) struct UnindexedDay {
+    day: tine_core::date::JournalDate,
     read: Option<PageRead>,
     unheld: Vec<PageId>,
 }
@@ -30,11 +31,12 @@ pub struct PageRead {
     /// Exact disk path identity. A case-alias request on a case-insensitive
     /// volume returns the file's disk spelling.
     pub id: PageId,
-    /// Parsed document.
+    /// Parsed document, retaining its intrinsic Org round-trip flag separately
+    /// from the graph's config restriction in `read_only`.
     pub doc: PageDto,
     /// Revision of the bytes that produced `doc`.
     pub rev: FileRev,
-    /// Reason a file cannot round-trip safely, if any. Reflects the parsed
+    /// Reason the read is read-only: unreadable graph config or an intrinsic
     /// `doc.read_only` flag; a twin claim alone does not set it. Save checks
     /// disk safety again rather than trusting either caller-supplied flag.
     pub read_only: Option<String>,
@@ -187,15 +189,21 @@ impl Store {
     /// as a held page's read is (`Store::page`, writer released), whose read
     /// error this returns. `None` when none exists; a stat error other than
     /// NotFound is returned. A bounded number of stats under the writer;
-    /// nothing is read unless found.
+    /// nothing is read unless found. CM's real-name owner must leave the
+    /// canonical day title unclaimed; a masked journal is no day's file.
     pub(super) fn reconcile_unindexed_day(
         &self,
         name: &str,
+        view: &WholeGraph,
     ) -> Result<Option<UnindexedDay>, StoreError> {
-        let format = self.graph.current_journal_format();
+        let format = &view.journal_format;
         let Some(day) = format.parse(name) else {
             return Ok(None);
         };
+        let key = tine_core::refs::page_key(&format.title(day));
+        if view.graph.real_page_owners().get(&key).is_some() {
+            return Ok(None);
+        }
         // From Ready only: a served launch checkpoint's diff holds the writer
         // and reconciles every file itself, and a read never waits for it.
         if !matches!(*self.load.status.lock().unwrap(), LoadStatus::Ready) {
@@ -220,6 +228,8 @@ impl Store {
             for extension in crate::file_kind::GRAPH_TEXT_EXTENSIONS {
                 let id = PageId::from(format!("{directory}/{stem}.{extension}").as_str());
                 let path = self.graph.root.join(id.as_str());
+                #[cfg(feature = "test-faults")]
+                crate::cost_counters::stamp_by_path();
                 let now = match fs::symlink_metadata(&path) {
                     Ok(metadata) => crate::watch::stamp_from_metadata(&metadata),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -249,7 +259,7 @@ impl Store {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Some(UnindexedDay { read, unheld }))
+        Ok(Some(UnindexedDay { day, read, unheld }))
     }
 
     /// The day `reconcile_unindexed_day` found when the name still resolves
@@ -258,11 +268,17 @@ impl Store {
     /// unpublished, owner-only indexing), else the first unheld file the
     /// watcher could not take in, read through `page` so its read error
     /// (invalid UTF-8, a sharing violation) reaches the caller instead of an
-    /// empty day. One page read at most per candidate.
+    /// empty day. CM's latest real-name owner must still leave the title
+    /// unclaimed after reconciliation. One page read at most per candidate.
     pub(super) fn unindexed_day_read(
         &self,
         day: UnindexedDay,
+        view: &WholeGraph,
     ) -> Result<Option<PageRead>, StoreError> {
+        let key = tine_core::refs::page_key(&view.journal_format.title(day.day));
+        if view.graph.real_page_owners().get(&key).is_some() {
+            return Ok(None);
+        }
         if day.read.is_some() {
             return Ok(day.read);
         }
@@ -316,12 +332,11 @@ impl Store {
     pub(super) fn page_read(
         &self,
         id: PageId,
-        mut doc: PageDto,
+        doc: PageDto,
         source: PageReadSource,
     ) -> Result<PageRead, StoreError> {
         let rev = FileRev(doc.rev.clone().ok_or(StoreError::NotFound(source))?);
         let read_only = if self.config().problem.is_some() {
-            doc.read_only = true;
             Some("config.edn could not be read; graph is read-only".to_owned())
         } else {
             doc.read_only
@@ -366,7 +381,11 @@ impl Store {
     /// [`Store::page`] reads the file itself. Writes nothing. Cost O(bytes
     /// + blocks).
     pub fn page_of(&self, id: &PageId, bytes: &[u8]) -> Result<PageRead, StoreError> {
-        let (id, path, _) = self.page_target(id)?;
+        // `page_target`'s checks without its read of the file's preamble:
+        // `bytes` name the page, so the file's own bytes are never consulted.
+        let (id, path) = self.page_spot(id)?;
+        (self.graph.page_entry_in(&path, Some("")))
+            .ok_or_else(|| StoreError::InvalidTarget(id.as_str().to_owned()))?;
         let doc = page_dto(|| self.graph.page_dto_for_bytes(&path, bytes))?;
         self.page_read(id, doc, PageReadSource::Disk)
     }
@@ -472,6 +491,23 @@ fn page_dto(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_config_restriction_does_not_erase_the_pages_intrinsic_read_only_reason() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("pages")).unwrap();
+        fs::create_dir_all(temp.path().join("logseq")).unwrap();
+        fs::write(temp.path().join("pages/a.md"), "- disk\n").unwrap();
+        fs::write(temp.path().join("logseq/config.edn"), b"{:a \"\xff\"}\n").unwrap();
+        let (store, _, _) = Store::open(temp.path(), Default::default()).unwrap();
+        let read = store.page(&PageId::from("pages/a.md")).unwrap();
+        assert!(
+            read.read_only.is_some(),
+            "the graph restriction still applies"
+        );
+        assert!(!read.doc.read_only, "the Markdown file itself round-trips");
+        store.close();
+    }
 
     #[test]
     fn page_read_carries_the_selected_source_including_absence() {

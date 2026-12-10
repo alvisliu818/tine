@@ -19,6 +19,8 @@ afterEach(() => {
   vi.restoreAllMocks(); document.body.replaceChildren(); resetStore();
   setToasts([]); setGraphMeta(null); applySidebarSession({ right: false, items: [] });
 });
+// tine#985: the file: call carries its purpose and the click's generation.
+const fileCall = () => ({ purpose: "link", bindingGeneration: backend().graphBindingGeneration(), show: undefined });
 
 function clickLink(raw: string, format: "md" | "org" = "md") {
   const host = document.createElement("div"); document.body.append(host);
@@ -40,7 +42,7 @@ describe("file links resolve from the graph folder (GH #457)", () => {
       const open = vi.spyOn(backend(), "openGraphFile").mockResolvedValue(undefined);
       const external = vi.spyOn(backend(), "openExternal").mockResolvedValue(undefined);
       clickLink(raw, format);
-      expect(open).toHaveBeenCalledExactlyOnceWith(opened, backend().graphBindingGeneration());
+      expect(open).toHaveBeenCalledExactlyOnceWith(opened, backend().graphBindingGeneration(), "link");
       expect(external).not.toHaveBeenCalled();
     });
   }
@@ -59,7 +61,8 @@ describe("file links resolve from the graph folder (GH #457)", () => {
     ["[abs](/home/me/report.odt)", "/home/me/report.odt", "md"],
     ["[drive](D:\\Users\\me\\report.odt)", "D:/Users/me/report.odt", "md"],
     ["[abs](/home/me/paper.pdf)", "/home/me/paper.pdf", "md"],
-    ["![paper](../files/paper.pdf)", "/home/user/files/paper.pdf", "md"],
+    // An embedded `![..](../x.pdf)` opens the read-only reader (externalPdfLink.test.tsx); a plain link stays here.
+    ["[paper](../files/paper.pdf)", "/home/user/files/paper.pdf", "md"],
     ["[script](../scripts/run.sh)", "/home/user/scripts/run.sh", "md"],
   ] as const) {
     it(`opens ${raw} outside the graph with the file: posture`, () => {
@@ -70,7 +73,7 @@ describe("file links resolve from the graph folder (GH #457)", () => {
       const link = clickLink(raw, format);
       expect(link.hasAttribute("data-broken-file-link")).toBe(false);
       expect(link.title).toBe(path);
-      expect(external).toHaveBeenCalledExactlyOnceWith(filePathUrl(path));
+      expect(external).toHaveBeenCalledExactlyOnceWith(filePathUrl(path), undefined, fileCall());
       expect(open).not.toHaveBeenCalled(); expect(reader).not.toHaveBeenCalled();
     });
   }
@@ -97,7 +100,7 @@ describe("file links resolve from the graph folder (GH #457)", () => {
         blocks: [{ id: "rel-link-block", raw: "[file](../files/a.txt)", collapsed: false, children: [] }] });
       const external = vi.spyOn(backend(), "openExternal").mockResolvedValue(undefined);
       clickLink("[file](../files/a.txt)");
-      expect(external).toHaveBeenCalledExactlyOnceWith("file:///home/user/files/a.txt");
+      expect(external).toHaveBeenCalledExactlyOnceWith("file:///home/user/files/a.txt", undefined, fileCall());
     });
   }
 
@@ -119,7 +122,7 @@ describe("file links resolve from the graph folder (GH #457)", () => {
       const dispose = render(() => surface === "page" ? <PageView /> : surface === "sidebar" ? <RightSidebar /> : <AstBody raw="{{embed [[Plan]]}}" />, host);
       try {
         const link = await vi.waitFor(() => { const link = host.querySelector<HTMLAnchorElement>("a.file-link"); expect(link).not.toBeNull(); return link!; });
-        link.click(); expect(external).toHaveBeenCalledExactlyOnceWith("file:///home/user/files/report.odt");
+        link.click(); expect(external).toHaveBeenCalledExactlyOnceWith("file:///home/user/files/report.odt", undefined, fileCall());
       } finally { dispose(); }
     });
   }
@@ -156,6 +159,24 @@ describe("file path classification and encoding", () => {
     const link = clickLink(`[file](<${dest}>)`);
     expect(link.title).toBe(path);
     expect(link.hasAttribute("data-broken-file-link")).toBe(false);
-    expect(external).toHaveBeenCalledExactlyOnceWith(dest);
+    expect(external).toHaveBeenCalledExactlyOnceWith(dest, undefined, fileCall());
+  });
+
+  it("labels a label-less file URL with its decoded file name", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <InlineText text="[](file:///home/me/Agentic%20AI%E6%BC%AB.pdf)" />, host);
+    try {
+      const link = host.querySelector<HTMLAnchorElement>("a")!;
+      expect(link.textContent).toBe("Agentic AI漫.pdf");
+      expect(link.title).toBe("/home/me/Agentic AI漫.pdf");
+    } finally { dispose(); }
+  });
+
+  it("labels a bare file URL autolink with its decoded file name", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <InlineText text="<file:///home/me/Agentic%20AI%E6%BC%AB.pdf>" />, host);
+    try {
+      expect(host.querySelector<HTMLAnchorElement>("a")!.textContent).toBe("Agentic AI漫.pdf");
+    } finally { dispose(); }
   });
 });

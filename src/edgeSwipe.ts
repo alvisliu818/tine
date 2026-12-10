@@ -1,3 +1,4 @@
+import { rootIsRtl } from "./render/textDirection";
 /** Left-edge swipe (GH #501, #492): iOS Back, and the swipe that opens the left
  * drawer (Logseq OG `components/container.cljs`, the closed sidebar's 10px
  * left-edge strip: pending at |dx| > 20, opens at dx > 40, no vertical check).
@@ -57,6 +58,8 @@ export interface EdgeSwipeHost {
   /** Back mode: the gesture ended. `committed` tells whether to perform Back. */
   settle(committed: boolean, dx: number): void;
   openDrawer(): void;
+  drawerProgress?(dx: number): void;
+  drawerSettle?(): void;
   back(): void;
 }
 
@@ -76,10 +79,12 @@ export function createEdgeSwipe(host: EdgeSwipeHost): EdgeSwipe {
   let y0 = 0;
   let t0 = 0;
   let lastDx = 0;
+  let drawerOpened = false;
 
   const reset = () => {
     state = "idle";
     kind = null;
+    drawerOpened = false;
   };
 
   return {
@@ -111,10 +116,11 @@ export function createEdgeSwipe(host: EdgeSwipeHost): EdgeSwipe {
       void t;
       lastDx = Math.max(0, dx);
       if (kind === "drawer") {
-        if (dx > DRAWER_OPEN_PX) {
-          state = "done";
+        if (dx > DRAWER_OPEN_PX && !drawerOpened) {
+          drawerOpened = true;
           host.openDrawer();
         }
+        if (drawerOpened) host.drawerProgress?.(lastDx);
       } else {
         host.progress(lastDx);
       }
@@ -125,6 +131,7 @@ export function createEdgeSwipe(host: EdgeSwipeHost): EdgeSwipe {
       if (state !== "tracking") { reset(); return; }
       const dx = Math.max(0, x - x0);
       const k = kind;
+      if (k === "drawer" && drawerOpened) host.drawerSettle?.();
       reset();
       if (k !== "back") return;
       const elapsed = Math.max(1, t - t0);
@@ -138,6 +145,7 @@ export function createEdgeSwipe(host: EdgeSwipeHost): EdgeSwipe {
 
     cancel() {
       if (state === "tracking" && kind === "back") host.settle(false, lastDx);
+      if (kind === "drawer" && drawerOpened) host.drawerSettle?.();
       reset();
     },
   };
@@ -153,6 +161,8 @@ export interface EdgeSwipeInstallDeps {
   drawerOpenable(): boolean;
   back(): void;
   openDrawer(): void;
+  drawerProgress?(dx: number): void;
+  drawerSettle?(): void;
   /** The element translated while Back follows the finger. */
   surface(): HTMLElement | null;
   doc?: Document;
@@ -194,6 +204,8 @@ export function installEdgeSwipe(deps: EdgeSwipeInstallDeps): () => void {
     drawerOpenable: deps.drawerOpenable,
     viewportWidth,
     openDrawer: deps.openDrawer,
+    drawerProgress: deps.drawerProgress,
+    drawerSettle: deps.drawerSettle,
     back: () => {
       if (skipBack) { skipBack = false; return; }
       deps.back();
@@ -204,7 +216,7 @@ export function installEdgeSwipe(deps: EdgeSwipeInstallDeps): () => void {
       if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
       surface.style.transition = "none";
       surface.style.willChange = "transform";
-      surface.style.transform = `translateX(${Math.round(dx)}px)`;
+      surface.style.transform = `translateX(${Math.round(dx) * (rootIsRtl() ? -1 : 1)}px)`;
     },
     settle(committed) {
       const surface = deps.surface();
@@ -213,7 +225,7 @@ export function installEdgeSwipe(deps: EdgeSwipeInstallDeps): () => void {
         // Like the native iOS back swipe (GH #501): the page slides fully off
         // to the right, and only then does Back swap it.
         surface.style.transition = `transform ${BACK_SLIDE_OUT_MS}ms ease-out`;
-        surface.style.transform = `translateX(${Math.round(viewportWidth())}px)`;
+        surface.style.transform = `translateX(${Math.round(viewportWidth()) * (rootIsRtl() ? -1 : 1)}px)`;
         pendingBack = true;
         skipBack = true;
         snapTimer = setTimeout(flushBack, BACK_SLIDE_OUT_MS + 20);
@@ -226,18 +238,20 @@ export function installEdgeSwipe(deps: EdgeSwipeInstallDeps): () => void {
     },
   });
 
+  // tine#823: a right-to-left interface keeps its sidebars on the opposite edges.
+  const edgeX = (x: number) => rootIsRtl() ? viewportWidth() - x : x;
   const onStart = (event: TouchEvent) => {
     flushBack();
     if (event.touches.length !== 1) { swipe.cancel(); return; }
     const target = event.target as Element | null;
     if (target?.closest?.(EDGE_SWIPE_IGNORE_SELECTOR)) return;
     const t = event.touches[0];
-    swipe.start(t.clientX, t.clientY, event.timeStamp);
+    swipe.start(edgeX(t.clientX), t.clientY, event.timeStamp);
   };
   const onMove = (event: TouchEvent) => {
     if (event.touches.length !== 1) { swipe.cancel(); return; }
     const t = event.touches[0];
-    if (swipe.move(t.clientX, t.clientY, event.timeStamp) === "claim" && event.cancelable) {
+    if (swipe.move(edgeX(t.clientX), t.clientY, event.timeStamp) === "claim" && event.cancelable) {
       // Horizontal edge drag: keep the OS from also treating it as a scroll or
       // as its own back/forward gesture.
       event.preventDefault();
@@ -245,7 +259,7 @@ export function installEdgeSwipe(deps: EdgeSwipeInstallDeps): () => void {
   };
   const onEnd = (event: TouchEvent) => {
     const t = event.changedTouches[0];
-    if (t) swipe.end(t.clientX, t.clientY, event.timeStamp);
+    if (t) swipe.end(edgeX(t.clientX), t.clientY, event.timeStamp);
     else swipe.cancel();
   };
   const onCancel = () => swipe.cancel();

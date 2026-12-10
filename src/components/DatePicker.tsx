@@ -4,13 +4,15 @@ import { stepMonth } from "./primitives";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { datePicker, closeDatePicker, firstDayOfWeek, type DatePickerTarget } from "../ui";
 import { readSchedule, setSchedule } from "../document";
-import { fieldLabel, readField, writeFieldVisibly, type FieldId } from "../sheet/fields";
+import { fieldLabel, readField, writeCellVisibly, writeFieldVisibly, type FieldId } from "../sheet/fields";
 import { daysInCalendarMonth, parseIsoDateLike, utcCalendarMillis } from "../sheet/typed";
 import { registerTransientLayer } from "../transientLayers";
 import { captureBinding, bindingCurrent, refuseStaleWrite } from "../binding";
 
 import { parseRepeater, type RepMode } from "../editor/repeat";
 import { appNow, journalTitle, localCalendarDate } from "../journal";
+import { ctrlArrowAlias } from "../ctrlArrowAlias";
+import { keepCaretThroughRewrite } from "../editor/restoreMovedSelection";
 import { isHTMLElementNode, newResizeObserver, useOwnerWindow } from "../windowRealm";
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -123,13 +125,24 @@ function Picker(props: { bid: string; which: DatePickerTarget; x: number; y: num
     setCursor({ ...next, d: Math.min(cursor().d, daysInCalendarMonth(next.y, next.m)) });
     setView(next);
   };
+  // A property cell's write ends the gesture when it happened or was refused
+  // for another spelling of the key: the picker closes as after a write.
+  const writeProperty = (bid: string, field: FieldId, value: string) => {
+    const write = writeCellVisibly(bid, field, value);
+    return write.ok || write.otherSpelling !== undefined;
+  };
   const writePickedDate = (y: number, m: number, d: number) => {
     if (!bound()) return false;
     const bid = props.resolveWriteTarget ? props.resolveWriteTarget() : props.bid;
     if (!bid) return false;
     const picked = fieldDate(y, m, d);
     if (isScheduleTarget(props.which)) {
-      setSchedule(bid, props.which, { y, m, d }, repeater(), time());
+      const which = props.which;
+      // The opener's textarea is re-assigned by this write; keep its caret on the
+      // text it was on (a block without a title gets the date after an empty first
+      // line, and the next character goes into that title line).
+      const editor = opener?.tagName === "TEXTAREA" ? opener as HTMLTextAreaElement : undefined;
+      keepCaretThroughRewrite(editor, true, () => setSchedule(bid, which, { y, m, d }, repeater(), time()));
       return true;
     }
     if ("insertJournal" in props.which) {
@@ -137,7 +150,7 @@ function Picker(props: { bid: string; which: DatePickerTarget; x: number; y: num
       return true;
     }
     const fieldTime = props.which.fieldType === "datetime" ? propDateSelection(bid, props.which.field)?.time : null;
-    return writeFieldVisibly(bid, props.which.field, fieldTime ? `${picked} ${fieldTime}` : picked);
+    return writeProperty(bid, props.which.field, fieldTime ? `${picked} ${fieldTime}` : picked);
   };
   const [chosen, setChosen] = createSignal({ ...cursor() });
   const commitDraft = () => {
@@ -194,7 +207,7 @@ function Picker(props: { bid: string; which: DatePickerTarget; x: number; y: num
             commitDraft(); return;
           }
           if (!(e.target as HTMLElement).matches(".dp-cell")) return;
-          const delta = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Record<string, number>)[e.key];
+          const delta = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Record<string, number>)[ctrlArrowAlias(e).key]; // GH #986: Ctrl+P / Ctrl+N
           if (delta !== undefined) { e.preventDefault(); e.stopPropagation(); moveDay(delta); }
         }}>
         <div class="dp-head">
@@ -295,7 +308,7 @@ function Picker(props: { bid: string; which: DatePickerTarget; x: number; y: num
                 const bid = props.resolveWriteTarget ? props.resolveWriteTarget() : props.bid;
                 if (!bid) return;
                 if (isScheduleTarget(props.which) && !writeFieldVisibly(bid, props.which, "")) return;
-                else if (typeof props.which === "object" && "field" in props.which && !writeFieldVisibly(bid, props.which.field, "")) return;
+                else if (typeof props.which === "object" && "field" in props.which && !writeProperty(bid, props.which.field, "")) return;
                 close();
               }}
             >

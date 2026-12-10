@@ -9,6 +9,7 @@ use std::fs;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use tine_core::model::PageKind;
 use tine_store::cost_counters::{self, Counts};
 use tine_store::{EditKind, PageHost, PageId, Store};
 
@@ -58,6 +59,7 @@ impl Held {
             &store,
             &dir.path().join("app"),
             "cost",
+            tine_store::DraftOwnership::Owned,
             |_, _| {},
             move |m| {
                 let _ = sink.send(serde_json::to_value(m).unwrap());
@@ -124,11 +126,13 @@ impl Held {
         ))
         .unwrap();
         self.version = self.answer();
-        let published = host.wait_published(
-            self.session,
-            &[(self.key.clone(), self.version, None)],
-            Duration::from_secs(10),
-        );
+        let published = host
+            .wait_published(
+                self.session,
+                &[(self.key.clone(), self.version, None)],
+                Duration::from_secs(10),
+            )
+            .0;
         assert_eq!(format!("{published:?}"), "Applied", "the save publishes");
     }
 
@@ -168,8 +172,72 @@ fn io(c: &Counts) -> [(&'static str, u64); 7] {
 }
 
 #[test]
+fn an_absent_day_stats_each_candidate_once_and_reads_only_existing_files() {
+    let _integration_guard = crate::exclusive_integration_lock();
+    let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let held = Held::new();
+    let format = tine_core::date::JournalFormat::new(None, None);
+    let day = tine_core::date::JournalDate::from_days(20_000);
+    let stems = format.accepted_stems(day);
+    // The existing counter observes one metadata call per accepted stem and
+    // graph-text extension. An absent day has no page bytes to read.
+    cost_counters::reset();
+    assert!(held
+        .store
+        .page_named(&format.title(day), PageKind::Journal)
+        .unwrap()
+        .is_none());
+    let absent = cost_counters::snapshot();
+    assert_eq!(
+        absent.stamps_by_path,
+        (stems.len() * 3) as u64,
+        "one stat per stem × md/markdown/org"
+    );
+    assert_eq!(
+        absent.full_reads + absent.hash_reads + absent.preamble_reads + absent.store_reads,
+        0
+    );
+
+    // A file delivered behind the stopped watcher is the only candidate
+    // whose bytes may be read; the bounded metadata scan still has no walk.
+    fs::create_dir_all(held.root.join("journals")).unwrap();
+    let path = held.root.join(format!("journals/{}.md", stems[0]));
+    fs::write(&path, "- delivered candidate\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    cost_counters::reset();
+    let read = held
+        .store
+        .page_named(&format.title(day), PageKind::Journal)
+        .unwrap()
+        .unwrap();
+    let existing = cost_counters::snapshot();
+    assert_eq!(read.doc.blocks[0].raw, "delivered candidate");
+    assert_eq!(
+        existing.readdir, 0,
+        "candidate lookup never lists a directory"
+    );
+    eprintln!("absent candidates: {absent:?}; one delivered candidate: {existing:?}");
+    assert_eq!(
+        existing.stamps_by_path,
+        absent.stamps_by_path + 1,
+        "one candidate scan plus the delivered file's watcher stamp"
+    );
+    assert_eq!(
+        existing.full_reads, 2,
+        "only the existing file is read: watcher reconciliation, then the returned page/revision"
+    );
+    assert_eq!(existing.hash_reads, 1, "only the delivered file is hashed");
+    assert_eq!(existing.preamble_reads + existing.store_reads, 0);
+}
+
+#[test]
 fn an_unchanged_held_open_reads_no_file_and_asks_no_owner() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (counts, first) = held_open(|_| {});
     eprintln!("I-25 GH #863 unchanged held open: {counts:?}");
@@ -196,7 +264,7 @@ fn an_unchanged_held_open_reads_no_file_and_asks_no_owner() {
 
 #[test]
 fn a_changed_held_open_costs_one_owner_observation() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (counts, first) = held_open(|root| {
         // A missed external write (the watcher is stopped).
@@ -229,7 +297,7 @@ fn a_changed_held_open_costs_one_owner_observation() {
 /// settles the entry, so the next open asks no one.
 #[test]
 fn a_held_open_after_an_own_save_asks_its_owner_at_most_once() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut held = Held::new();
     held.save("saved");
@@ -266,7 +334,7 @@ fn a_held_open_after_an_own_save_asks_its_owner_at_most_once() {
 /// that read's stamp and reads nothing.
 #[test]
 fn a_held_open_after_an_identical_backdated_replacement_asks_its_owner_once() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let held = Held::new();
     let temp = held.root.join("pages/.syncthing.Page.md.tmp");

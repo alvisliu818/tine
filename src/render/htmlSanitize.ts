@@ -1,5 +1,7 @@
 import policy from "../../fixtures/html-sanitize-policy.json";
 import DOMPurify from "dompurify";
+import { deferAnchorHref, hasWebUrlPrefix, previewResourceDecision } from "../linkSchemePolicy";
+import { color_only_styles } from "./wasm/lsdoc_wasm.js";
 
 // The raw-HTML render policy — the single allowlist that both render surfaces
 // apply to raw inline/block HTML embedded in a Markdown/Org block.
@@ -33,25 +35,13 @@ export const RAW_HTML_TAGS = policy.tags;
 
 /** Attributes that survive, across all allowed tags. Note the absence of
  *  `style` here (positioning/tracking; colour declarations are carried over
- *  separately, see `colorOnlyStyle`), `autoplay`, and any `on*` handler.
+ *  separately, see `colorOnlyStyles`), `autoplay`, and any `on*` handler.
  *  `controls` exposes user-driven playback; `loop`/`muted` retain playback
  *  state without starting it; `preload` is the browser's media fetch hint;
  *  `poster` is the video placeholder; `type` lets `<source>` advertise its
  *  codec. `width`/`height` were already admitted for images and also bound the
  *  video box. URL-bearing `src`/`poster` receive the scheme guard below. */
 export const RAW_HTML_ATTRS = policy.browser.attributes;
-
-/** Defense-in-depth on top of DOMPurify: reject `javascript:` in `src`/`poster`
- *  even under control-character-obfuscated spellings. `data:` is deliberately
- *  NOT denied here — DOMPurify (= OG's sanitizer, security.cljs:5-11) allows
- *  `data:` URIs on media tags (DATA_URI_TAGS: img/audio/video/source), and
- *  base64-embedded images in raw HTML are a real user payload; scripts do not
- *  execute in an image/media src context. */
-function hasDeniedResourceScheme(value: string): boolean {
-  const compact = value.replace(/[\u0000-\u0020]/g, "");
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(compact)?.[1]?.toLowerCase();
-  return scheme !== undefined && policy.browser.deniedResourceSchemes.includes(scheme);
-}
 
 // --- Local-file `<img>` support (opt-in; see localFileSettings + ADR 0019) ---
 // The sanitizer strips a `file:`/absolute-path `src`, so a raw-HTML `<img>` pointing
@@ -62,29 +52,30 @@ function hasDeniedResourceScheme(value: string): boolean {
 // --- Colour-only `style` (GH #243) ---
 // OG's DOMPurify default keeps `style` on hiccup/raw HTML, which is how Logseq users
 // write `[:span {:style "color: red"} "x"]`. Tine keeps only colour declarations, so a
-// shared note can recolor text but never position, resize, hide or fetch anything:
-// property names come from the policy's `browser.styleProperties`, and a value must be
-// one closed colour literal (#hex, a bare colour word, or a flat rgb()/hsl()/oklch()-
-// style function with only numbers, `%`, `/`, `,` and `.`): no url(), var(), calc(),
-// image-set() or `!important`. Anything else in the attribute is dropped.
-const STYLE_PROPERTIES: readonly string[] = policy.browser.styleProperties;
-const COLOR_VALUE = /^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]{3,30}|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\(\s*[-+0-9a-z.%/,\s]{1,80}\))$/i;
-const COLOR_FUNCTION_BANNED = /(?:var|calc|url|env|attr|image|min|max|clamp)/i;
+// shared note can recolor text but never position, resize, hide or fetch anything.
+// The rule is the export sanitizer's (`color_only_style` in tine-core's html_sanitize,
+// through wasm), so the app and a published page keep the same declarations.
 
-/** The colour declarations of a `style` attribute value, serialized; "" if none. */
-export function colorOnlyStyle(value: string): string {
+/** The colour declarations each `style` value keeps ("" if none), in order: one
+ *  wasm call for all of them, equal values computed once. Values travel as one
+ *  string plus UTF-16 lengths (no separator an attribute value could contain).
+ *  O(total bytes). */
+export function colorOnlyStyles(values: readonly string[]): string[] {
+  if (values.length === 0) return [];
+  const slot = new Map<string, number>();
+  const unique: string[] = [];
+  const index = values.map((value) => {
+    let i = slot.get(value);
+    if (i === undefined) slot.set(value, (i = unique.push(value) - 1));
+    return i;
+  });
+  const lengths = Uint32Array.from(unique, (value) => value.length);
+  const keptLengths = new Uint32Array(unique.length);
+  const joined = color_only_styles(unique.join(""), lengths, keptLengths);
   const kept: string[] = [];
-  for (const declaration of value.split(";")) {
-    const colon = declaration.indexOf(":");
-    if (colon < 0) continue;
-    const property = declaration.slice(0, colon).trim().toLowerCase();
-    const v = declaration.slice(colon + 1).trim();
-    if (!STYLE_PROPERTIES.includes(property) || !COLOR_VALUE.test(v)) continue;
-    // A function body may contain letters (`from`, `none`, channel names) but never a nested call.
-    if (v.includes("(") && COLOR_FUNCTION_BANNED.test(v.slice(v.indexOf("(")))) continue;
-    kept.push(`${property}: ${v}`);
-  }
-  return kept.join("; ");
+  let at = 0;
+  for (const n of keptLengths) kept.push(joined.slice(at, (at += n)));
+  return index.map((i) => kept[i]);
 }
 
 /** True if `src` is a local filesystem path (not a web / data / blob URL). */
@@ -121,7 +112,7 @@ export function rawHtmlPresentation(text: string, allowIframe = false): HtmlPres
   root.innerHTML = text;
   const frame = allowIframe ? root.querySelector("iframe") : null;
   const src = frame?.getAttribute("src");
-  if (frame && src && /^https?:\/\//i.test(src)) {
+  if (frame && src && hasWebUrlPrefix(src)) {
     const dimension = (name: "width" | "height") => {
       const attr = frame.getAttribute(name)?.trim();
       const style = frame.style.getPropertyValue(name);
@@ -133,38 +124,33 @@ export function rawHtmlPresentation(text: string, allowIframe = false): HtmlPres
     };
     return { html: "", localImages: [], iframe: { src, width: dimension("width"), height: dimension("height") } };
   }
-  const paths = new WeakMap<Element, string | null>();
-  for (const image of root.querySelectorAll("img")) paths.set(image, localImagePath(image.getAttribute("src") ?? ""));
+  const paths = new WeakMap<Element, string>();
+  for (const element of root.querySelectorAll("[src], [poster]")) {
+    for (const attr of ["src", "poster"] as const) {
+      const value = element.getAttribute(attr);
+      if (value === null) continue;
+      const decision = previewResourceDecision(value);
+      if (decision === "drop") element.removeAttribute(attr);
+      if (decision === "local-candidate" && attr === "src" && element.localName === "img") {
+        const path = localImagePath(value);
+        if (path !== null) paths.set(element, path);
+      }
+    }
+  }
   // DOMPurify runs IN_PLACE, so surviving elements keep identity: capture the colour
   // declarations first and put them back on whatever survives.
   const colors = new Map<Element, string>();
-  for (const element of root.querySelectorAll("[style]")) {
-    const kept = colorOnlyStyle(element.getAttribute("style") ?? "");
-    if (kept) colors.set(element, kept);
-  }
+  const styled = [...root.querySelectorAll("[style]")];
+  colorOnlyStyles(styled.map((element) => element.getAttribute("style") ?? "")).forEach((kept, i) => {
+    if (kept) colors.set(styled[i], kept);
+  });
   DOMPurify.sanitize(root, {
     ALLOWED_TAGS: RAW_HTML_TAGS,
     ALLOWED_ATTR: RAW_HTML_ATTRS,
     ALLOW_DATA_ATTR: false,
     IN_PLACE: true,
   });
+  for (const anchor of root.querySelectorAll("a[href]")) deferAnchorHref(anchor);
   for (const [element, kept] of colors) if (root.contains(element)) element.setAttribute("style", kept);
-  for (const element of root.querySelectorAll<HTMLElement>("[src], [poster]")) {
-    for (const attr of ["src", "poster"] as const) {
-      const value = element.getAttribute(attr);
-      if (value !== null && hasDeniedResourceScheme(value)) element.removeAttribute(attr);
-    }
-  }
   return { html: root.innerHTML, localImages: [...root.querySelectorAll("img")].map((image) => paths.get(image) ?? null), iframe: null };
-}
-
-/** Paths for exactly the sanitized image sequence, derived by the same DOM
- * owner as presentation (no source regex). O(fragment bytes/nodes). */
-export function rawHtmlLocalImages(text: string): (string | null)[] {
-  return rawHtmlPresentation(text).localImages;
-}
-
-/** Safe HTML insertion string, without iframe dispatch. O(fragment bytes/nodes). */
-export function sanitizeRawHtml(html: string): string {
-  return rawHtmlPresentation(html).html;
 }

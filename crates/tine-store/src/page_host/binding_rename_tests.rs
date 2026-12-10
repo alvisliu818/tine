@@ -1,143 +1,111 @@
-//! The single-page host rename and the alias respell (STEP3 §2, §7, F10,
-//! Q4), against a real Store.
-use super::super::retained::RenameRefusal;
+//! General-operation rename proofs against a real Store (STEP3 F10, Q4).
 use super::*;
 
-/// REG-RENAME-READ-AFTER-WRITE: keep the source open to force the receiver's
-/// Close/cleanup to finish first. All ownership transitions run through the
-/// real host and bridge; the test never releases a watcher hold itself.
-#[test]
-fn a_completed_move_stays_visible_when_the_receiver_closes_first() {
-    for watch in [crate::WatchMode::Notify, crate::WatchMode::Poll] {
-        for (source, target) in [
-            ("a", "Renamed"),
-            ("ns___child", "Moved___child"),
-            ("a", "A"),
-            ("ns___child", "NS___child"),
-        ] {
-            let from = format!("pages/{source}.md");
-            let to = format!("pages/{target}.md");
-            let live = Live::watching(&[(&from, "- body\n")], watch);
-            let src = live.root.join(&from);
-            let dst = live.root.join(&to);
-            if dst.exists() {
-                // Folding volumes use one key and the spelling wrapper;
-                // their native spelling tests cover that separate path.
-                live.host.stop();
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::page_host::binding) enum RenameRefusal {
+    Unsaved(PageId),
+    Unwritten(PageId),
+    Refused,
+    DraftFailed,
+    Superseded(PageId),
+    Uncertain,
+    Busy,
+}
+
+/// General admission/order adapter; held-input policy is proved through pages.rs.
+impl PageHost {
+    pub(in crate::page_host::binding::tests) fn rename(
+        &self,
+        source: &PageId,
+        target: &PageId,
+        referrers: &[PageId],
+        map: &crate::RenameMap,
+        view: &crate::WholeGraph,
+    ) -> Result<(Vec<PageId>, Vec<PageId>), RenameRefusal> {
+        use crate::transaction::validation::rewrite;
+        let inputs = self.inputs().map_err(|_| RenameRefusal::Refused)?;
+        let mut refs: BTreeSet<PageId> = referrers.iter().cloned().collect();
+        let rewrite_page = |id: &PageId, bytes: &[u8]| {
+            let path = self.store.graph.root.join(id.as_str());
+            // This adapter supplies valid fixtures for writer/order proofs.
+            // Feature-boundary tests own malformed/marked/unsaved policy.
+            rewrite(bytes, &path, map, view.config.file_name_format.into())
+                .expect("valid general-writer rename fixture")
+        };
+        refs.remove(source);
+        refs.remove(target);
+        let read = |id: &PageId| match self.store.read(&id.file(), None) {
+            Ok((bytes, rev)) => Ok(Some((bytes, rev))),
+            Err(crate::StoreError::NotFound(_)) => Ok(None),
+            Err(_) => Err(RenameRefusal::Refused),
+        };
+        let mut tx = self.store.page_plan(Some(EditKind::RenamePage));
+        tx.expect_view(view);
+        let mut writes = false;
+        let mut changed = Vec::new();
+        let shared = std::sync::Arc::new(map.clone());
+        for id in refs {
+            let Some((old, rev)) = read(&id)? else {
                 continue;
-            }
-            let (source_key, _) = live.open(&from);
-            let receiver_key = to.clone();
-            assert_eq!(
-                rename(
-                    &live,
-                    &PageId::from(from.clone()),
-                    &PageId::from(to.clone()),
-                    &[],
-                    &map(&source.replace("___", "/"), &target.replace("___", "/")),
-                ),
-                Ok((vec![], vec![])),
-                "{watch:?}: {from} -> {to}"
-            );
-            let target_name = live.store.graph.entry_for_path(&dst).unwrap().name;
-            // Wait for real cleanup, then explicitly deliver the receiver's
-            // Close. The source's subscription fixes the adverse schedule.
-            let drained = || {
-                live.host
-                    .driver
-                    .shared
-                    .read(|state| {
-                        let host = &state.progress.host;
-                        host.job.is_none()
-                            && host.worker.is_none()
-                            && host.drafts.is_empty()
-                            && host.queue.is_empty()
-                            && host.applying.is_none()
-                    })
-                    .unwrap()
             };
-            let wait = || {
-                let deadline = Instant::now() + Duration::from_secs(20);
-                while !drained() {
-                    assert!(Instant::now() < deadline, "{from} -> {to}: cleanup stalled");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            };
-            wait();
-            live.close(&receiver_key);
-            wait();
-            // A later driver step can run only after the Close's delivery
-            // has reached the bridge, including a deferred writer delivery.
-            let polls = live.host.driver.shared.read(|state| state.polls).unwrap();
-            live.host.driver.shared.call(|_| ()).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while live.host.driver.shared.read(|state| state.polls).unwrap() == polls {
-                assert!(Instant::now() < deadline, "Close delivery did not finish");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            let visible = || {
-                matches!(live.store.whole_graph().unwrap().resolve(&target_name, false),
-                crate::Resolved::Existing { id, .. } if id.as_str() == to)
-            };
-            assert!(
-                visible(),
-                "{watch:?}: {from} -> {to}: completed receiver hidden"
-            );
-            assert!(dst.exists() && !src.exists());
-            {
-                let _writer = live.store.writer.lock().unwrap();
-                // A late removal notification is reconciled against the
-                // completed operation, never allowed to erase its receiver.
-                live.store
-                    .watch
-                    .reconcile_raced(&std::collections::HashSet::from([src]));
-            }
-            assert!(visible(), "a late source event hid the receiver");
-            // A retained receiver must still be an observed page, rather
-            // than an orphan index row: real external edits and deletion
-            // reach the host through either watcher mode while source stays open.
-            fs::write(&dst, "- external edit\n").unwrap();
-            live.until_indexed(&to, "- external edit\n");
-            fs::remove_file(&dst).unwrap();
-            assert!(live
-                .store
-                .watcher_drained_for_tests(Duration::from_secs(20)));
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while visible() {
-                assert!(Instant::now() < deadline, "external deletion was hidden");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            fs::write(&dst, "- restored\n").unwrap();
-            live.until_indexed(&to, "- restored\n");
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !visible() {
-                assert!(
-                    Instant::now() < deadline,
-                    "{from} -> {to}: external restoration hidden"
+            let (new, _) = rewrite_page(&id, &old);
+            if new != old {
+                let keyed = |pairs: &[(String, String)]| {
+                    pairs
+                        .iter()
+                        .map(|(a, b)| (tine_core::refs::page_key(a), b.clone()))
+                        .collect()
+                };
+                let certificate = tine_core::refs::rename_proposal(
+                    std::str::from_utf8(&old).unwrap(),
+                    id.as_str().ends_with(".org"),
+                    &keyed(&map.0),
+                    view.config.file_name_format,
+                )
+                .unwrap()
+                .trace;
+                changed.push(id.clone());
+                tx.rewrite_refs_prepared(
+                    &[EditKind::RenamePage],
+                    &id,
+                    rev,
+                    (
+                        String::from_utf8(old).unwrap(),
+                        String::from_utf8(new).unwrap(),
+                    ),
+                    Some(&shared),
+                    view.config.file_name_format,
+                    certificate,
                 );
-                std::thread::sleep(Duration::from_millis(5));
+                writes = true;
             }
-            {
-                // Eviction collection alone is not the handoff: delay its
-                // bridge delivery with the real writer, keeping the new
-                // name resolvable until that delivery can finish.
-                let _writer = live.store.writer.lock().unwrap();
-                live.close(&source_key);
-                wait();
-                assert!(visible(), "a deferred source handoff hid the receiver");
-            }
-            assert!(
-                live.host.quiesce_for_tests(Duration::from_secs(20)),
-                "paired keys leaked"
-            );
-            assert!(visible(), "source handoff hid the receiver");
-            fs::remove_file(&dst).unwrap();
-            assert!(live
-                .store
-                .watcher_drained_for_tests(Duration::from_secs(20)));
-            assert!(!visible(), "external deletion after handoff was hidden");
-            live.host.stop();
         }
+        if let Some((_, rev)) = read(source)? {
+            tx.move_file(&source.file(), rev, &target.file(), Some(map));
+            writes = true;
+        }
+        if writes {
+            let mut op = tx.plan().map_err(|why| match why {
+                crate::Why::Failed(error) if error.kind == std::io::ErrorKind::WouldBlock => {
+                    RenameRefusal::Busy
+                }
+                _ => RenameRefusal::Refused,
+            })?;
+            op.inputs = Some(inputs);
+            op.separate_case_entries = true;
+            self.apply(op).map_err(|why| match why {
+                ApplyRefusal::Unsaved(id) => RenameRefusal::Unsaved(id),
+                ApplyRefusal::Unwritten(id) => RenameRefusal::Unwritten(id),
+                ApplyRefusal::Superseded(id) => RenameRefusal::Superseded(id),
+                ApplyRefusal::DraftFailed => RenameRefusal::DraftFailed,
+                ApplyRefusal::Busy => RenameRefusal::Busy,
+                ApplyRefusal::Uncertain | ApplyRefusal::SpellingIncomplete => {
+                    RenameRefusal::Uncertain
+                }
+                _ => RenameRefusal::Refused,
+            })?;
+        }
+        Ok((changed, vec![]))
     }
 }
 
@@ -163,7 +131,6 @@ fn rename_cost_is_independent_of_registered_keys() {
                 &[PageId::from("pages/r.md")],
                 &map("Old", "New"),
                 &view,
-                Arc::new(|_: &PageId, _: &[u8], _| None),
             )
             .unwrap();
         let (caller, driver) = (counted(), shared.read(|_| counted()).unwrap());
@@ -185,25 +152,17 @@ fn map(from: &str, to: &str) -> RenameMap {
     RenameMap(vec![(from.into(), to.into())])
 }
 
-/// A host rename as `pages.rs` drives it: planned in a fresh view, and
-/// replanned in a new one when another publication made it stale (B2).
-fn rename(
-    live: &Live,
+/// Retry stale planning contexts as the feature does (B2).
+pub(super) fn rename(
+    host: &PageHost,
     source: &PageId,
     target: &PageId,
     referrers: &[PageId],
     map: &RenameMap,
 ) -> Result<(Vec<PageId>, Vec<PageId>), RenameRefusal> {
     for _ in 0..20 {
-        let view = live.store.whole_graph().unwrap();
-        match live.host.rename(
-            source,
-            target,
-            referrers,
-            map,
-            &view,
-            Arc::new(|_: &PageId, _: &[u8], _| None),
-        ) {
+        let view = host.store.whole_graph().unwrap();
+        match host.rename(source, target, referrers, map, &view) {
             Err(RenameRefusal::Refused) => continue,
             done => return done,
         }
@@ -211,7 +170,6 @@ fn rename(
     Err(RenameRefusal::Refused)
 }
 
-/// Whether the test volume treats `A` and `a` as one entry.
 pub(super) fn folds_case(root: &std::path::Path) -> bool {
     let probe = root.join("Fold-Probe");
     fs::write(&probe, b"").unwrap();
@@ -220,116 +178,7 @@ pub(super) fn folds_case(root: &std::path::Path) -> bool {
     folds
 }
 
-/// F10: the rename policy is the rename transaction's: the moving page's
-/// title is rebound, a referrer is rewritten, a referrer with VCS markers
-/// is left byte-identical and reported, and the source goes to trash.
-#[test]
-fn a_host_rename_rewrites_referrers_and_leaves_marked_ones() {
-    let marked = "- [[Old]]\n<<<<<<< ours\n- x\n=======\n- y\n>>>>>>> theirs\n";
-    let live = Live::new(&[
-        ("pages/Old.md", "title:: Old\n\n- [[Old]] self\n"),
-        ("pages/r.md", "- see [[Old]]\n"),
-        ("pages/m.md", marked),
-    ]);
-    let renamed = rename(
-        &live,
-        &PageId::from("pages/Old.md"),
-        &PageId::from("pages/New.md"),
-        &[PageId::from("pages/r.md"), PageId::from("pages/m.md")],
-        &map("Old", "New"),
-    );
-    assert_eq!(
-        renamed,
-        Ok((
-            vec![PageId::from("pages/r.md")],
-            vec![PageId::from("pages/m.md")]
-        ))
-    );
-    assert_eq!(live.disk("pages/New.md"), "title:: New\n\n- [[New]] self\n");
-    assert!(!live.root.join("pages/Old.md").exists());
-    assert_eq!(live.disk("pages/r.md"), "- see [[New]]\n");
-    assert_eq!(live.disk("pages/m.md"), marked);
-    live.host.stop();
-}
-
-/// og-gh644 F3: the host rename reads the moving page's own title with
-/// lsdoc. A parser panic there makes that one rename `Unwritable` with every
-/// file untouched, and the host keeps serving: a later rename completes.
-#[test]
-fn a_title_read_panic_makes_one_host_rename_unwritable() {
-    let bad = format!(
-        "title:: Old\n\n- {}\n",
-        crate::model::TEST_TITLE_READ_PANIC_SENTINEL
-    );
-    let live = Live::new(&[
-        ("pages/Old.md", bad.as_str()),
-        ("pages/r.md", "- see [[Old]] and [[Other]]\n"),
-        ("pages/Other.md", "- other\n"),
-    ]);
-    let renamed = rename(
-        &live,
-        &PageId::from("pages/Old.md"),
-        &PageId::from("pages/New.md"),
-        &[PageId::from("pages/r.md")],
-        &map("Old", "New"),
-    );
-    assert_eq!(
-        renamed,
-        Err(RenameRefusal::Unwritable(PageId::from("pages/Old.md")))
-    );
-    assert_eq!(live.disk("pages/Old.md"), bad);
-    assert!(!live.root.join("pages/New.md").exists());
-    assert_eq!(live.disk("pages/r.md"), "- see [[Old]] and [[Other]]\n");
-    let renamed = rename(
-        &live,
-        &PageId::from("pages/Other.md"),
-        &PageId::from("pages/Else.md"),
-        &[PageId::from("pages/r.md")],
-        &map("Other", "Else"),
-    );
-    assert_eq!(renamed, Ok((vec![PageId::from("pages/r.md")], vec![])));
-    assert_eq!(live.disk("pages/r.md"), "- see [[Old]] and [[Else]]\n");
-    live.host.stop();
-}
-
-#[test]
-fn audit_l3_02_host_rename_preserves_complete_tag_targets() {
-    let live = Live::new(&[
-        ("pages/foo.md", "- source\n"),
-        (
-            "pages/r.md",
-            "- [[foo]] and #foo+bar #foo🎉 #foo.bar #foo. #foo... #foo, #foo\n- `#foo.`\n```\n#foo.\n```\n",
-        ),
-        (
-            "pages/r.org",
-            "* [[foo]] and #foo+bar #foo🎉 #foo.bar #foo. #foo... #foo, #foo\n* =#foo.=\n#+BEGIN_SRC\n#foo.\n#+END_SRC\n",
-        ),
-    ]);
-    let renamed = rename(
-        &live,
-        &PageId::from("pages/foo.md"),
-        &PageId::from("pages/New.md"),
-        &[PageId::from("pages/r.md"), PageId::from("pages/r.org")],
-        &map("foo", "New"),
-    );
-    assert!(renamed.is_ok(), "{renamed:?}");
-    assert_eq!(live.disk("pages/New.md"), "- source\n");
-    assert!(!live.root.join("pages/foo.md").exists());
-    assert_eq!(
-        live.disk("pages/r.md"),
-        "- [[New]] and #foo+bar #foo🎉 #foo.bar #New. #New... #New, #New\n- `#foo.`\n```\n#foo.\n```\n"
-    );
-    assert_eq!(
-        live.disk("pages/r.org"),
-        "* [[New]] and #foo+bar #foo🎉 #foo.bar #New. #New... #New, #New\n* =#foo.=\n#+BEGIN_SRC\n#foo.\n#+END_SRC\n"
-    );
-    live.host.stop();
-}
-
-/// OG-RULES Rule 8 (A-K1): a host operation declares its edit kind. Every
-/// page a host rename writes publishes with `RenamePage`, and a host
-/// delete's page with `DeletePage`, through the per-page kinds a submit
-/// uses; no publication of either goes without a kind.
+/// OG-RULES Rule 8 (A-K1): every publication carries RenamePage or DeletePage.
 #[test]
 fn host_rename_and_delete_publish_their_edit_kinds() {
     let live = Live::new(&[
@@ -338,7 +187,7 @@ fn host_rename_and_delete_publish_their_edit_kinds() {
         ("pages/gone.md", "- gone\n"),
     ]);
     let renamed = rename(
-        &live,
+        &live.host,
         &PageId::from("pages/Old.md"),
         &PageId::from("pages/New.md"),
         &[PageId::from("pages/r.md")],
@@ -386,57 +235,7 @@ fn host_rename_and_delete_publish_their_edit_kinds() {
     live.host.stop();
 }
 
-/// F10: a changed Org referrer that does not round-trip refuses the whole
-/// rename before any write, naming it; a referrer with unsaved input does
-/// too.
-#[test]
-fn a_host_rename_refuses_an_unwritable_or_unsaved_referrer() {
-    let live = Live::new(&[
-        ("pages/old.md", "- old\n"),
-        ("pages/o.org", "* see [[old]]\n*** skipped level\n"),
-        ("pages/r.md", "- see [[old]]\n"),
-    ]);
-    let source = PageId::from("pages/old.md");
-    let target = PageId::from("pages/new.md");
-    assert_eq!(
-        rename(
-            &live,
-            &source,
-            &target,
-            &[PageId::from("pages/o.org")],
-            &map("old", "new")
-        ),
-        Err(RenameRefusal::Unwritable(PageId::from("pages/o.org")))
-    );
-    let (key, page) = live.open("pages/r.md");
-    live.faults(super::super::io::Phase::PageTemp, 100);
-    let id = live
-        .submit(&key, "- typed [[old]]\n", page.version, None)
-        .unwrap();
-    live.answer(&key, id);
-    assert_eq!(
-        rename(
-            &live,
-            &source,
-            &target,
-            &[PageId::from("pages/r.md")],
-            &map("old", "new")
-        ),
-        Err(RenameRefusal::Unsaved(PageId::from("pages/r.md")))
-    );
-    assert_eq!(live.disk("pages/old.md"), "- old\n");
-    assert!(!live.root.join("pages/new.md").exists());
-    live.host.stop();
-}
-
-/// Q4 (REVIEW-3), the counterexample trace: on a case-sensitive volume
-/// `Foo.md` exists, `foo.md` does not, and a durable draft of `Foo.md` is
-/// pending retirement. The case-only rename is a two-key host rename,
-/// never a spelling move of one key: it waits out the old-spelling draft,
-/// and its own records name each spelling's key. A crash then leaves an
-/// old-spelling record durable (a deletion draft and custody marker whose
-/// trash move failed, or a custody marker whose retirement failed after
-/// `Foo.md` was gone); the relaunched host never brings `Foo.md` back.
+/// Q4: both spelling keys retain their draft/custody obligations across a crash.
 #[test]
 fn q4_a_case_only_rename_to_an_absent_entry_recovers_after_a_crash() {
     use super::super::io::Phase;
@@ -468,7 +267,7 @@ fn q4_a_case_only_rename_to_an_absent_entry_recovers_after_a_crash() {
         live.faults(fault, 1000);
         assert_eq!(
             rename(
-                &live,
+                &live.host,
                 &PageId::from("pages/Foo.md"),
                 &PageId::from("pages/foo.md"),
                 &[],
@@ -495,7 +294,15 @@ fn q4_a_case_only_rename_to_an_absent_entry_recovers_after_a_crash() {
             ..
         } = live;
         drop(host);
-        let host = PageHost::start(&store, &app, "test-graph", recording(&kinds), |_| {}).unwrap();
+        let host = PageHost::start(
+            &store,
+            &app,
+            "test-graph",
+            crate::DraftOwnership::Owned,
+            recording(&kinds),
+            |_| {},
+        )
+        .unwrap();
         let live = Live {
             _dir,
             root,
@@ -522,7 +329,6 @@ fn q4_a_case_only_rename_to_an_absent_entry_recovers_after_a_crash() {
         live.host.stop();
     }
 }
-/// The spelling lookups and registered-key visits counted on this thread.
 fn counted() -> (usize, usize) {
     let lookups = super::super::production::SPELLING_LOOKUPS.with(|n| n.get());
     (lookups, super::super::KEY_VISITS.with(|n| n.get()))
@@ -532,11 +338,7 @@ fn uncount() {
     super::super::production::SPELLING_LOOKUPS.with(|n| n.set(0));
     super::super::KEY_VISITS.with(|n| n.set(0));
 }
-/// B1: the host and the held index decide a spelling's identity by the
-/// same rule. Another spelling of an open page's entry (a folding volume's
-/// case alias; elsewhere a symlink, the Q4 test's stand-in) opens the same
-/// key, is never sourced from disk while the page is held, and the entry
-/// keeps one installed row.
+/// B1: aliases share one held key and index row; the held index never reads their disk.
 #[test]
 fn the_host_and_the_held_index_agree_on_an_alias_spelling() {
     let live = Live::new(&[("pages/Foo.md", "- one\n")]);
@@ -572,12 +374,7 @@ fn the_host_and_the_held_index_agree_on_an_alias_spelling() {
     live.host.stop();
 }
 
-/// P1 (`page_open`'s `baselineEntry`): the reply says whether the opened
-/// path is proved to name the key's entry under the shared identity: the
-/// key's own leaf, or Q4's alias of it (a case-folding disk). A symlinked
-/// case variant on a case-sensitive disk is a second listed entry of the
-/// same file: Unknown with no alias, so not proved, though it resolves to
-/// the same key.
+/// P1 baselineEntry: own or proved folded spelling, never a separately listed alias.
 #[test]
 fn an_open_reply_says_whether_the_path_is_proved_the_entry() {
     let live = Live::new(&[("pages/Foo.md", "- one\n")]);
@@ -609,10 +406,7 @@ fn an_open_reply_says_whether_the_path_is_proved_the_entry() {
     );
     live.host.stop();
 }
-/// A distinct new entry with a fresh key (REVIEW-3a4 #1) that then moved
-/// on to `pages/b.md` (respelled under its reservation), with `body` typed
-/// into it and its saves failing: unsaved input under a key that is
-/// neither its spelling nor its spelling plus a suffix.
+/// REVIEW-3a4: unsaved input on a fresh key subsequently respelled to b.md.
 pub(super) fn typed_fresh_entry(live: &Live, body: &str) -> PageKey {
     let (old, _) = live.open("pages/a.md");
     fs::rename(live.root.join("pages/a.md"), live.root.join("pages/A.md")).unwrap();
@@ -642,142 +436,8 @@ pub(super) fn typed_fresh_entry(live: &Live, body: &str) -> PageKey {
     live.answer(&new, id);
     new
 }
-/// REVIEW-3a5 neighbour: a host rename refused by a referrer's unsaved
-/// input names that referrer by its current spelling, which `pages.rs`
-/// looks its title up by.
-#[test]
-fn a_rename_refusal_names_a_fresh_key_referrer_by_its_spelling() {
-    let live = Live::new(&[("pages/a.md", "- old\n"), ("pages/t.md", "- t\n")]);
-    if folds_case(&live.root) {
-        live.host.stop();
-        return;
-    }
-    typed_fresh_entry(&live, "- see [[t]]\n");
-    assert_eq!(
-        rename(
-            &live,
-            &PageId::from("pages/t.md"),
-            &PageId::from("pages/u.md"),
-            &[PageId::from("pages/b.md")],
-            &map("t", "u")
-        ),
-        Err(RenameRefusal::Unsaved(PageId::from("pages/b.md")))
-    );
-    live.host.stop();
-}
 
-/// The host page `key` as the driver holds it now.
-fn held_page(live: &Live, key: &str) -> Option<Page> {
-    let state = live.host.driver.shared.state_for_tests();
-    state.progress.host.pages.get(key).cloned()
-}
-
-/// R3a(2)/R4 (A-W1): a referrer whose unsaved buffer already says the new
-/// name (its saves keep failing) is not the rename's to flush or refuse.
-/// The rename succeeds without it; the referrer keeps its buffer, version
-/// and unsaved input, its file is untouched, and it publishes no rename.
-/// With no source file (a references-only rerun) there is then nothing to
-/// write: an empty success, never a replan loop.
-#[cfg(unix)]
-#[test]
-fn a_rename_leaves_an_unsaved_referrer_that_already_says_the_new_name() {
-    use std::os::unix::fs::PermissionsExt;
-    for source in ["pages/Old.md", "pages/Ghost.md"] {
-        let name = if source == "pages/Old.md" {
-            "Old"
-        } else {
-            "Ghost"
-        };
-        let mut files = vec![("journals/m.md", format!("- see [[{name}]]\n"))];
-        if source == "pages/Old.md" {
-            files.push(("pages/Old.md", "- old\n".to_owned()));
-        }
-        let files: Vec<(&str, &str)> = files.iter().map(|(p, b)| (*p, b.as_str())).collect();
-        let live = Live::new(&files);
-        let (key, page) = live.open("journals/m.md");
-        // m's saves fail (no temp file in a read-only directory) while the
-        // rename's own writes under `pages/` succeed.
-        let journals = live.root.join("journals");
-        let mode = |bits| fs::set_permissions(&journals, fs::Permissions::from_mode(bits)).unwrap();
-        mode(0o555);
-        let id = live
-            .submit(&key, "- see [[New]] typed\n", page.version, None)
-            .unwrap();
-        live.answer(&key, id);
-        settle();
-        let before = held_page(&live, &key).unwrap();
-        assert!(!before.clean(), "{source}: the edit stays unsaved");
-        assert_eq!(
-            rename(
-                &live,
-                &PageId::from(source),
-                &PageId::from("pages/New.md"),
-                &[PageId::from("journals/m.md")],
-                &map(name, "New"),
-            ),
-            Ok((vec![], vec![])),
-            "{source}"
-        );
-        assert_eq!(held_page(&live, &key).unwrap(), before, "{source}");
-        assert_eq!(live.disk("journals/m.md"), format!("- see [[{name}]]\n"));
-        if source == "pages/Old.md" {
-            assert_eq!(live.disk("pages/New.md"), "- old\n");
-            assert!(!live.root.join(source).exists());
-        } else {
-            assert!(!live.root.join("pages/New.md").exists());
-        }
-        let kinds = live.kinds.lock().unwrap().clone();
-        assert!(
-            !kinds.iter().any(|(page, _)| page == "journals/m.md"),
-            "{source}: {kinds:?}"
-        );
-        mode(0o755);
-        live.host.stop();
-    }
-}
-
-/// R3 (A-W1), the host's final value: a held page the planner did not list
-/// (its referrers come from the index) is found from its buffer, and the
-/// operation's write, edit kind and report cover it.
-#[test]
-fn a_held_referrer_the_planner_missed_is_part_of_the_rename() {
-    let live = Live::new(&[("pages/Old.md", "- old\n"), ("pages/h.md", "- x\n")]);
-    let (key, page) = live.open("pages/h.md");
-    let id = live
-        .submit(&key, "- see [[Old]]\n", page.version, None)
-        .unwrap();
-    live.answer(&key, id);
-    live.until_disk(&key, "- see [[Old]]\n");
-    let renamed = rename(
-        &live,
-        &PageId::from("pages/Old.md"),
-        &PageId::from("pages/New.md"),
-        &[],
-        &map("Old", "New"),
-    );
-    assert_eq!(renamed, Ok((vec![PageId::from("pages/h.md")], vec![])));
-    assert_eq!(live.disk("pages/h.md"), "- see [[New]]\n");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let kinds = live.kinds.lock().unwrap().clone();
-        if kinds
-            .iter()
-            .any(|(page, kinds)| page == "pages/h.md" && kinds == &[EditKind::RenamePage])
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "h.md published no rename: {kinds:?}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    live.host.stop();
-}
-
-/// B2 (A-W1): the host admits a rename only in the context it was planned
-/// in. A config delivered after the plan's view refuses the operation
-/// before any write or draft; the caller replans in a fresh view.
+/// B2 (A-W1): a changed config refuses unwritten, then a fresh plan completes.
 #[test]
 fn a_rename_planned_before_a_config_change_is_refused_unwritten() {
     let live = Live::new(&[
@@ -798,7 +458,6 @@ fn a_rename_planned_before_a_config_change_is_refused_unwritten() {
         &[PageId::from("pages/r.md")],
         &map("Old", "New"),
         &view,
-        Arc::new(|_: &PageId, _: &[u8], _| None),
     );
     assert_eq!(renamed, Err(RenameRefusal::Refused));
     assert_eq!(live.disk("pages/Old.md"), "- old\n");
@@ -807,7 +466,7 @@ fn a_rename_planned_before_a_config_change_is_refused_unwritten() {
     assert!(live.drafts().is_empty());
     assert_eq!(
         rename(
-            &live,
+            &live.host,
             &PageId::from("pages/Old.md"),
             &PageId::from("pages/New.md"),
             &[PageId::from("pages/r.md")],
@@ -818,11 +477,7 @@ fn a_rename_planned_before_a_config_change_is_refused_unwritten() {
     live.host.stop();
 }
 
-/// The caller's bound is on a stall, not the operation (storage contract,
-/// page host binding, the caller's wait): a rename whose pages save one by
-/// one over more than `OPERATION_WAIT` in all, each well within it of the
-/// last, is waited for and answered Applied (hosted Windows: a thousand
-/// referrers outlast 10 s).
+/// The caller's bound is on a stall: publishing referrers keep a long rename alive.
 #[test]
 fn a_long_rename_that_keeps_publishing_is_waited_for() {
     use super::super::retained::OPERATION_WAIT;
@@ -850,7 +505,7 @@ fn a_long_rename_that_keeps_publishing_is_waited_for() {
     });
     let started = Instant::now();
     let renamed = rename(
-        &live,
+        &live.host,
         &PageId::from("pages/Old.md"),
         &PageId::from("pages/New.md"),
         &ids,
@@ -872,8 +527,7 @@ fn a_long_rename_that_keeps_publishing_is_waited_for() {
     live.host.stop();
 }
 
-/// host-only-writer P1 (review F4): a host whose driver ended refuses each
-/// operation as a stopped host does; none panics.
+/// P1/F4: an ended driver refuses each operation without panicking.
 #[test]
 fn every_operation_on_an_ended_driver_is_refused() {
     let mut live = Live::new(&[("pages/Old.md", "- body\n")]);
@@ -893,15 +547,11 @@ fn every_operation_on_an_ended_driver_is_refused() {
         &[],
         &map("Old", "New"),
         &view,
-        Arc::new(|_: &PageId, _: &[u8], _| None),
     );
     assert_eq!(renamed.err(), Some(RenameRefusal::Refused), "rename");
 }
 
-/// host-only-writer P1 (§3.2a deltas): a rename or a delete whose page's
-/// path lock another thread holds is not admitted past `OPERATION_WAIT`.
-/// The rename refuses `Busy` and the delete answers `Waiting`; nothing
-/// changed on disk. Before P1 both blocked on the lock without a bound.
+/// P1: a held path lock bounds rename (Busy) and delete (Waiting), without writes.
 #[test]
 fn a_rename_or_delete_under_a_held_path_lock_is_bounded() {
     use super::super::retained::OPERATION_WAIT;
@@ -911,26 +561,30 @@ fn a_rename_or_delete_under_a_held_path_lock_is_bounded() {
     let graph = &live.store.graph;
     let old_lock = graph.page_lock(&live.root.join("pages/Old.md"));
     let gone_lock = graph.page_lock(&live.root.join("pages/Gone.md"));
-    let held = (old_lock.lock().unwrap(), gone_lock.lock().unwrap());
+    let (old_held, gone_held) = (old_lock.lock().unwrap(), gone_lock.lock().unwrap());
     let started = Instant::now();
+    let (sender, received) = mpsc::channel();
     let (renamed, deleted) = std::thread::scope(|scope| {
-        let renamed = scope.spawn(|| {
-            live.host.rename(
+        let _renamed = scope.spawn(|| {
+            let renamed = live.host.rename(
                 &PageId::from("pages/Old.md"),
                 &PageId::from("pages/New.md"),
                 &[],
                 &map("Old", "New"),
                 &view,
-                Arc::new(|_: &PageId, _: &[u8], _| None),
-            )
+            );
+            let _ = sender.send(renamed);
         });
         let gone = PageId::from("pages/Gone.md");
         let host = &live.host;
         let deleted = scope.spawn(move || host.delete(session, &gone, Some(&b"- gone\n"[..])));
-        (renamed.join().unwrap(), deleted.join().unwrap())
+        let renamed = received.recv_timeout(OPERATION_WAIT + Duration::from_secs(3));
+        drop(old_held);
+        (renamed, deleted.join().unwrap())
     });
     let waited = started.elapsed();
-    drop(held);
+    drop(gone_held);
+    let renamed = renamed.expect("rename preflight must be bounded");
     assert!(
         waited < OPERATION_WAIT + Duration::from_secs(3),
         "bounded: {waited:?}"
@@ -945,19 +599,8 @@ fn a_rename_or_delete_under_a_held_path_lock_is_bounded() {
 
 // Fixture-only identity setup: the physical move already happened.
 fn test_spelling(live: &Live, key: &str, from: &str, to: &str) {
-    let (key, from, to) = (key.to_owned(), from.to_owned(), to.to_owned());
-    let store = live.store.clone();
     live.host
-        .driver
-        .shared
-        .call_writer(&live.store.writer, move |state| {
-            state.progress.host.fs.spell(&key, &to);
-            let lock = store.graph.page_lock(&store.graph.root.join(&to));
-            state.progress.host.locks.insert(key.clone(), lock);
-            store.graph.respelled(&key, &store.graph.root.join(&from));
-            store.publish_retired();
-        })
-        .unwrap();
+        .respell_for_tests(key, &PageId::from(from), &PageId::from(to));
 }
 
 #[test]
@@ -996,6 +639,135 @@ fn a_new_entry_never_takes_a_respelled_key() {
         live.disk("pages/A.md"),
         "- old\n",
         "B1: the other entry changed"
+    );
+    live.host.stop();
+}
+
+/// tine#1041: a publication wait refused for a key names the key's current
+/// file, as the spelling table has it when the wait refuses. The key itself
+/// (here still the old spelling) is never the answer.
+#[test]
+fn a_refused_wait_names_the_current_file_of_a_respelled_key() {
+    let live = Live::new(&[("pages/a.md", "- one\n")]);
+    let (key, _) = live.open("pages/a.md");
+    fs::rename(live.root.join("pages/a.md"), live.root.join("pages/A.md")).unwrap();
+    test_spelling(&live, &key, "pages/a.md", "pages/A.md");
+    let (again, page) = live.open("pages/A.md");
+    assert_eq!(again, key);
+    live.faults(super::super::io::Phase::PageTemp, 10_000);
+    let id = live.submit(&key, "- two\n", page.version, None).unwrap();
+    let version = live.answer(&key, id).answer.unwrap().version;
+    assert_eq!(
+        live.host.wait_published(
+            live.host.session(),
+            &[(key.clone(), version, None)],
+            std::time::Duration::from_secs(20)
+        ),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/A.md".to_string()]
+        ),
+    );
+    live.host.stop();
+}
+
+/// tine#1041: a fresh entry's key is opaque. Made at `pages/a.md` and moved to
+/// `pages/b.md`, a refusal for it names `pages/b.md`.
+#[test]
+fn a_refused_wait_names_the_current_file_of_a_fresh_entry_that_moved() {
+    let live = Live::new(&[("pages/a.md", "- old\n")]);
+    if folds_case(&live.root) {
+        live.host.stop();
+        return;
+    }
+    let (old, _) = live.open("pages/a.md");
+    fs::rename(live.root.join("pages/a.md"), live.root.join("pages/A.md")).unwrap();
+    test_spelling(&live, &old, "pages/a.md", "pages/A.md");
+    fs::write(live.root.join("pages/a.md"), "- new distinct entry\n").unwrap();
+    let (new, _) = live.open("pages/a.md");
+    assert_ne!(new, old);
+    assert_ne!(new, "pages/a.md", "a fresh entry's key is not a path");
+    fs::rename(live.root.join("pages/a.md"), live.root.join("pages/b.md")).unwrap();
+    test_spelling(&live, &new, "pages/a.md", "pages/b.md");
+    let (again, page) = live.open("pages/b.md");
+    assert_eq!(again, new);
+    live.faults(super::super::io::Phase::PageTemp, 10_000);
+    let id = live.id();
+    let edit = live.dto("pages/b.md", "- typed\n");
+    (live.host)
+        .submit(
+            live.host.session(),
+            id,
+            &new,
+            &edit,
+            page.version,
+            None,
+            &[EditKind::SaveBlock],
+        )
+        .unwrap();
+    let version = live.answer(&new, id).answer.unwrap().version;
+    assert_eq!(
+        live.host.wait_published(
+            live.host.session(),
+            &[(new.clone(), version, None)],
+            std::time::Duration::from_secs(20)
+        ),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/b.md".to_string()]
+        ),
+    );
+    live.host.stop();
+}
+
+/// tine#1041: the refused files come sorted and once each, whatever the order
+/// of the needs. Two keys that spell one file name it once.
+#[test]
+fn a_refused_wait_names_each_file_once_in_order() {
+    let live = Live::new(&[("pages/B.md", "- b\n"), ("pages/Z.md", "- z\n")]);
+    live.faults(super::super::io::Phase::PageTemp, 10_000);
+    let mut needs = Vec::new();
+    for name in ["pages/Z.md", "pages/B.md"] {
+        let (key, page) = live.open(name);
+        let id = live.submit(&key, "- mine\n", page.version, None).unwrap();
+        needs.push((
+            key.clone(),
+            live.answer(&key, id).answer.unwrap().version,
+            None,
+        ));
+    }
+    let wait = || {
+        (live.host).wait_published(
+            live.host.session(),
+            &needs,
+            std::time::Duration::from_secs(20),
+        )
+    };
+    // Both saves have failed before the count starts.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while wait().2.len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "both saves fail");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        wait(),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/B.md".to_string(), "pages/Z.md".to_string()]
+        ),
+    );
+    test_spelling(&live, &needs[0].0, "pages/Z.md", "pages/X.md");
+    test_spelling(&live, &needs[1].0, "pages/B.md", "pages/X.md");
+    assert_eq!(
+        wait(),
+        (
+            PageOperation::Refused,
+            vec![],
+            vec!["pages/X.md".to_string()]
+        ),
     );
     live.host.stop();
 }

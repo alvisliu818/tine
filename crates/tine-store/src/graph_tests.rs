@@ -6,7 +6,7 @@ use crate::test_config_client::ConfigClient;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tine_graph_features::{conflicts, pages};
-use tine_store::{Cancel, PageId, SaveBase, SaveOutcome, SearchRequest, Store};
+use tine_store::{Cancel, PageId, SaveBase, SearchRequest, Store};
 
 use crate::test_fixture_io::hosted;
 
@@ -21,22 +21,26 @@ fn store_at(root: &std::path::Path) -> Store {
         .0
 }
 
-fn save_named(store: &Store, name: &str, edit: impl FnOnce(&mut tine_core::model::PageDto)) {
+fn save_named(
+    store: &std::sync::Arc<Store>,
+    name: &str,
+    edit: impl FnOnce(&mut tine_core::model::PageDto),
+) {
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(store);
     let id = match store.whole_graph().unwrap().resolve(name, false) {
         tine_store::Resolved::Existing { id, .. } => id,
         _ => panic!("missing page {name}"),
     };
     let mut read = store.page(&id).unwrap();
     edit(&mut read.doc);
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
-            &read.doc
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &read.doc,
+        )
+        .unwrap();
 }
 
 fn query_simple(store: &Store, source: &str) -> Arc<Vec<tine_core::model::RefGroup>> {
@@ -120,9 +124,7 @@ fn backlinks_to_parameterized_complexity() {
 
 #[test]
 fn unlinked_references_include_plain_text_alias_mentions() {
-    let root =
-        std::env::temp_dir().join(format!("tine-unlinked-alias-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-unlinked-alias-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(
@@ -137,6 +139,7 @@ fn unlinked_references_include_plain_text_alias_mentions() {
     .unwrap();
 
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
     assert!(
         store
             .whole_graph()
@@ -173,11 +176,7 @@ fn unlinked_references_include_plain_text_alias_mentions() {
 
 #[test]
 fn backlinks_include_explicit_links_in_page_properties() {
-    let root = std::env::temp_dir().join(format!(
-        "tine-page-property-backlink-test-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-page-property-backlink-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(
@@ -192,6 +191,7 @@ fn backlinks_include_explicit_links_in_page_properties() {
     .unwrap();
 
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
     assert!(
         store
             .whole_graph()
@@ -221,11 +221,7 @@ fn backlinks_include_explicit_links_in_page_properties() {
 
 #[test]
 fn backlinks_include_bare_tags_page_properties() {
-    let root = std::env::temp_dir().join(format!(
-        "tine-page-property-tags-backlink-test-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-page-property-tags-backlink-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(root.join("pages/page1.md"), "- Reference target page.\n").unwrap();
@@ -236,6 +232,7 @@ fn backlinks_include_bare_tags_page_properties() {
     .unwrap();
 
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
     assert!(
         store
             .whole_graph()
@@ -275,7 +272,7 @@ fn block_ref_counts_and_referrers() {
     // block and three blocks on another page (labeled, embed, and a double ref that
     // must dedupe to one). Exercises all three OG block-ref forms + same-page
     // inclusion.
-    let root = std::env::temp_dir().join(format!("tine-blockref-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-blockref-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(
@@ -340,7 +337,7 @@ fn block_ref_counts_and_referrers() {
 
 #[test]
 fn publishes_only_public_pages() {
-    let root = std::env::temp_dir().join(format!("tine-publish-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-publish-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(
@@ -351,7 +348,12 @@ fn publishes_only_public_pages() {
     std::fs::write(root.join("pages").join("Secret.md"), "- private notes\n").unwrap();
 
     let store = Store::open(&root, Default::default()).unwrap().0;
-    let (dir, n) = tine_graph_features::publish::publish_html(&store).unwrap();
+    let out = root.with_extension("site");
+    std::fs::create_dir_all(&out).unwrap();
+    let receipt =
+        tine_graph_features::publish_query::publish_static(&store, &out, "site", false, true)
+            .unwrap();
+    let (dir, n) = (receipt.path, receipt.pages);
     assert_eq!(n, 1, "only the public page is published");
     let p = std::fs::read_to_string(std::path::Path::new(&dir).join("shared.html"))
         .unwrap_or_else(|error| panic!("published page under {dir:?}: {error}"));
@@ -368,6 +370,7 @@ fn publishes_only_public_pages() {
     assert!(!std::path::Path::new(&dir).join("secret.html").exists());
 
     std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&out).ok();
 }
 
 #[test]
@@ -375,12 +378,13 @@ fn search_cache_reflects_saves_and_deletes() {
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
     // Isolated temp graph so we can mutate it freely.
-    let root = std::env::temp_dir().join(format!("tine-cache-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-cache-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(root.join("pages").join("Seed.md"), "- a seed block\n").unwrap();
 
     let store = Arc::new(Store::open(&root, Default::default()).unwrap().0);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let cancel = tine_store::Cancel(Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let find = || {
         store
@@ -409,15 +413,14 @@ fn search_cache_reflects_saves_and_deletes() {
 
         guide: false,
     };
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &PageId::from("pages/Fresh.md"),
             SaveBase::CreateNew,
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
     let hits = find();
     assert_eq!(hits.len(), 1, "saved page should be searchable");
     assert_eq!(hits[0].page, "Fresh");
@@ -435,16 +438,17 @@ fn search_cache_reflects_saves_and_deletes() {
 }
 
 #[test]
-fn search_ignores_hidden_property_metadata() {
+fn search_finds_user_properties_but_ignores_hidden_metadata() {
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-search-meta-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-search-meta-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
 
-    // A block whose only occurrence of "qzxmeta" is in a property line (like an
-    // id:: uuid or hl-color::) must NOT match — the user can't see it.
+    // GH #870 / D-20261105-SP: user properties count; hidden OG metadata does not.
     let page = PageDto {
         name: "Meta".into(),
         kind: PageKind::Page,
@@ -452,7 +456,7 @@ fn search_ignores_hidden_property_metadata() {
         pre_block: None,
         blocks: vec![BlockDto {
             id: "x".into(),
-            raw: "a perfectly ordinary block\nsome-prop:: qzxmeta".into(),
+            raw: "a perfectly ordinary block\nsome-prop:: qzxuser\nhl-color:: qzxmeta".into(),
             ..Default::default()
         }],
         rev: None,
@@ -462,19 +466,23 @@ fn search_ignores_hidden_property_metadata() {
         guide: false,
     };
     let id = PageId::from("pages/Meta.md");
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::CreateNew,
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
     assert_eq!(
         search_count(&store, "qzxmeta"),
         0,
-        "token only in a property line should not be a search hit"
+        "token only in hidden metadata should not be a search hit"
+    );
+    assert_eq!(
+        search_count(&store, "qzxuser"),
+        1,
+        "user property values are searchable"
     );
     // But the visible body is still searchable.
     assert_eq!(
@@ -483,13 +491,29 @@ fn search_ignores_hidden_property_metadata() {
         "visible body still matches"
     );
 
+    // Property-only saves must invalidate the full search text even though
+    // the visible body is unchanged (the report's edit-then-search journey).
+    let mut read = store.page(&id).unwrap();
+    read.doc.blocks[0].raw = read.doc.blocks[0].raw.replace("qzxuser", "qzxreplacement");
+    host_writer
+        .save(
+            tine_store::EditKind::ReplacePage,
+            &id,
+            SaveBase::Existing(read.rev),
+            &read.doc,
+        )
+        .unwrap();
+    assert_eq!(search_count(&store, "qzxuser"), 0);
+    assert_eq!(search_count(&store, "qzxreplacement"), 1);
+    assert_eq!(search_count(&store, "qzxmeta"), 0);
+
     store.close();
     std::fs::remove_dir_all(&root).ok();
 }
 
 #[test]
 fn save_preserves_file_format_no_churn() {
-    let root = std::env::temp_dir().join(format!("tine-fmt-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-fmt-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Logseq style: no trailing newline. Plus one with a newline, and a
     // space-indented file (Tine emits tabs by default — must preserve spaces).
@@ -501,19 +525,21 @@ fn save_preserves_file_format_no_churn() {
     std::fs::write(root.join("pages").join("C.md"), spaces).unwrap();
 
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     // Load then save unchanged must be byte-identical (no churn): each file's
     // trailing-newline + indent convention is preserved.
     for name in ["A", "B", "C"] {
         let id = PageId::from(format!("pages/{name}.md"));
         let read = store.page(&id).unwrap();
         assert!(matches!(
-            store.save(
+            host_writer.save(
                 tine_store::EditKind::ReplacePage,
                 &id,
                 SaveBase::Existing(read.rev),
                 &read.doc
             ),
-            SaveOutcome::Unchanged(_) | SaveOutcome::Saved(_)
+            Ok(_)
         ));
     }
     assert_eq!(
@@ -537,11 +563,7 @@ fn save_preserves_file_format_no_churn() {
 fn sheet_field_rename_org_saves_and_reparses_every_dependency() {
     use tine_core::model::Format;
 
-    let root = std::env::temp_dir().join(format!(
-        "tine-sheet-field-rename-org-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-sheet-field-rename-org-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     let path = root.join("pages").join("Sheet.org");
@@ -571,6 +593,8 @@ fn sheet_field_rename_org_saves_and_reparses_every_dependency() {
     // tested rename plan. Exercise the guarded Store save, inspect bytes,
     // then reopen Store so this cannot pass on an in-memory document.
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let id = PageId::from("pages/Sheet.org");
     let read = store.page(&id).expect("org sheet");
     let mut page = read.doc;
@@ -597,15 +621,14 @@ fn sheet_field_rename_org_saves_and_reparses_every_dependency() {
             ":tine.col-aggregates: prop:OCC=sum;prop:severity=max",
         );
     owner.children[0].raw = owner.children[0].raw.replace(":occurrence: 2", ":OCC: 2");
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
 
     let disk = std::fs::read_to_string(&path).unwrap();
     assert!(disk.contains(":tine.fields: severity=number;OCC=number;detection=number"));
@@ -661,8 +684,8 @@ fn sheet_field_rename_org_saves_and_reparses_every_dependency() {
 
 #[test]
 fn save_refuses_to_clobber_external_change() {
-    use crate::store::{SaveBase, SaveOutcome};
-    let root = std::env::temp_dir().join(format!("tine-conflict-test-{}", std::process::id()));
+    use crate::store::SaveBase;
+    let root = crate::test_support::fresh_dir("tine-conflict-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Production `Store::open` binds the canonical root; the write-target
     // guard compares canonical targets against it. On Windows and macOS the
@@ -673,6 +696,8 @@ fn save_refuses_to_clobber_external_change() {
 
     let g = Arc::new(Graph::open(&root));
     let store = InternalStore::from_graph_for_tests(Arc::clone(&g));
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let id = PageId::from("pages/N.md");
     // Build the cache (Tine now "knows" N = "- one"), then load it for editing.
     g.search("one", 10);
@@ -683,29 +708,33 @@ fn save_refuses_to_clobber_external_change() {
     crate::test_fixture_io::atomic_write(&path, "- EXTERNAL EDIT").unwrap();
 
     // Saving the now-stale page must fail with a conflict and NOT overwrite.
-    let outcome = store.save(
+    let outcome = host_writer.save(
         crate::EditKind::ReplacePage,
         &id,
         SaveBase::Existing(read.rev),
         &dto,
     );
     assert!(
-        matches!(outcome, SaveOutcome::Conflict { .. }),
+        matches!(
+            outcome,
+            Err(crate::test_host_writer::SaveRefused::Planned(
+                crate::Why::Conflict { disk: Some(_), .. }
+            ))
+        ),
         "stale save over an external edit: {outcome:?}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "- EXTERNAL EDIT");
 
     // "Keep mine" force-saves over it.
     let (_, disk_rev) = store.read(&id.file(), None).unwrap();
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             crate::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(disk_rev),
-            &dto
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &dto,
+        )
+        .unwrap();
     assert!(std::fs::read_to_string(&path).unwrap().contains("one"));
 
     std::fs::remove_dir_all(&root).ok();
@@ -713,8 +742,8 @@ fn save_refuses_to_clobber_external_change() {
 
 #[test]
 fn save_conflicts_when_file_deleted_externally() {
-    use crate::store::{SaveBase, SaveOutcome};
-    let root = std::env::temp_dir().join(format!("tine-del-{}", std::process::id()));
+    use crate::store::SaveBase;
+    let root = crate::test_support::fresh_dir("tine-del-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Canonical like production `Store::open` (see save_refuses_to_clobber_external_change).
     let root = std::fs::canonicalize(&root).unwrap();
@@ -722,6 +751,8 @@ fn save_conflicts_when_file_deleted_externally() {
     std::fs::write(&path, "- one").unwrap();
     let g = Arc::new(Graph::open(&root));
     let store = InternalStore::from_graph_for_tests(Arc::clone(&g));
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer::HostWriter::start(&store);
     let id = PageId::from("pages/N.md");
     g.search("one", 10); // warm cache
     let read = store.page(&id).unwrap();
@@ -730,14 +761,19 @@ fn save_conflicts_when_file_deleted_externally() {
     std::fs::remove_file(&path).unwrap();
 
     // Saving must conflict, NOT silently resurrect the deleted note.
-    let outcome = store.save(
+    let outcome = host_writer.save(
         crate::EditKind::ReplacePage,
         &id,
         SaveBase::Existing(read.rev),
         &read.doc,
     );
     assert!(
-        matches!(outcome, SaveOutcome::Deleted),
+        matches!(
+            outcome,
+            Err(crate::test_host_writer::SaveRefused::Planned(
+                crate::Why::Conflict { disk: None, .. }
+            ))
+        ),
         "stale save over an external delete: {outcome:?}"
     );
     assert!(
@@ -749,11 +785,13 @@ fn save_conflicts_when_file_deleted_externally() {
 
 #[test]
 fn load_reflects_external_change_then_save_is_clean() {
-    let root = std::env::temp_dir().join(format!("tine-reconcile-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-reconcile-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let path = root.join("pages").join("N.md");
     std::fs::write(&path, "- one").unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let id = PageId::from("pages/N.md");
     let _ = store.whole_graph().unwrap();
     let _ = store.page(&id).unwrap();
@@ -769,13 +807,13 @@ fn load_reflects_external_change_then_save_is_clean() {
         "load reflects external change"
     );
     assert!(matches!(
-        store.save(
+        host_writer.save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
             &read.doc
         ),
-        SaveOutcome::Saved(_) | SaveOutcome::Unchanged(_)
+        Ok(_)
     ));
     store.close();
     std::fs::remove_dir_all(&root).ok();
@@ -790,9 +828,11 @@ fn consecutive_self_saves_do_not_conflict() {
     // for an external edit.
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-selfsave-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-selfsave-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let mk = |raw: &str| PageDto {
         name: "D".into(),
         kind: PageKind::Page,
@@ -811,35 +851,34 @@ fn consecutive_self_saves_do_not_conflict() {
     };
     // 1) date picker inserts a SCHEDULED line (page is new — no baseline yet).
     let id = PageId::from("pages/D.md");
-    let r1 = match store.save(
+    let r1 = match host_writer.save(
         tine_store::EditKind::ReplacePage,
         &id,
         SaveBase::CreateNew,
         &mk("TODO task\nSCHEDULED: <2026-06-16 Tue>"),
     ) {
-        SaveOutcome::Saved(rev) => rev,
+        Ok(rev) => rev,
         outcome => panic!("first save failed: {outcome:?}"),
     };
     // 2) user deletes the inserted text — must NOT be read as an external edit.
-    let r2 = match store.save(
+    let r2 = match host_writer.save(
         tine_store::EditKind::ReplacePage,
         &id,
         SaveBase::Existing(r1),
         &mk("TODO task"),
     ) {
-        SaveOutcome::Saved(rev) => rev,
+        Ok(rev) => rev,
         outcome => panic!("second save failed: {outcome:?}"),
     };
     // 3) and a further edit still saves cleanly.
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(r2),
-            &mk("TODO task edited")
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &mk("TODO task edited"),
+        )
+        .unwrap();
     assert!(std::fs::read_to_string(root.join("pages").join("D.md"))
         .unwrap()
         .contains("edited"));
@@ -850,7 +889,7 @@ fn consecutive_self_saves_do_not_conflict() {
 
 #[test]
 fn sync_file_detects_external_change_and_suppresses_self() {
-    let root = std::env::temp_dir().join(format!("tine-sync-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-sync-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let path = root.join("pages").join("S.md");
     std::fs::write(&path, "- before").unwrap();
@@ -903,9 +942,11 @@ fn noop_save_does_not_bump_cache_generation() {
     // whole-graph requery on every open dashboard. A real edit still bumps it.
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-noopgen-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-noopgen-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let _ = store.whole_graph().unwrap();
     let mk = |raw: &str| PageDto {
         name: "N".into(),
@@ -924,24 +965,24 @@ fn noop_save_does_not_bump_cache_generation() {
         guide: false,
     };
     let id = PageId::from("pages/N.md");
-    let r1 = match store.save(
+    let r1 = match host_writer.save(
         tine_store::EditKind::ReplacePage,
         &id,
         SaveBase::CreateNew,
         &mk("hello"),
     ) {
-        SaveOutcome::Saved(rev) => rev,
+        Ok(rev) => rev,
         outcome => panic!("first save failed: {outcome:?}"),
     };
     let rev1 = store.whole_graph().unwrap().rev();
     // Re-save byte-identical content (no-op) with the returned baseline.
-    let r2 = match store.save(
+    let r2 = match host_writer.save(
         tine_store::EditKind::ReplacePage,
         &id,
         SaveBase::Existing(r1.clone()),
         &mk("hello"),
     ) {
-        SaveOutcome::Unchanged(rev) => rev,
+        Ok(rev) => rev,
         outcome => panic!("unchanged save failed: {outcome:?}"),
     };
     assert_eq!(r1, r2, "rev must be stable across a no-op save");
@@ -951,15 +992,14 @@ fn noop_save_does_not_bump_cache_generation() {
         "no-op save must not publish a new graph view"
     );
     // A real edit DOES bump it.
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(r2),
-            &mk("hello world")
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &mk("hello world"),
+        )
+        .unwrap();
     assert!(
         store.whole_graph().unwrap().rev() > rev1,
         "a real edit must publish a new graph view"
@@ -978,9 +1018,11 @@ fn self_write_marker_does_not_outlive_its_save() {
     // the recreate look like our own write and it was silently dropped.
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-marker-life-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-marker-life-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let _ = store.whole_graph().unwrap();
     let page = PageDto {
         name: "C".into(),
@@ -999,20 +1041,21 @@ fn self_write_marker_does_not_outlive_its_save() {
         guide: false,
     };
     let id = PageId::from("pages/C.md");
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::CreateNew,
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
     let path = root.join("pages").join("C.md");
     let saved_bytes = std::fs::read(&path).unwrap();
     let saved_rev = store.whole_graph().unwrap().rev();
     std::fs::remove_file(&path).unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
+    // The page's host publishes what it observes, on its own thread.
+    assert!(host_writer.quiesce_for_tests(std::time::Duration::from_secs(20)));
     let removed_rev = store.whole_graph().unwrap().rev();
     assert!(removed_rev > saved_rev, "page deletion must be published");
     assert!(matches!(
@@ -1038,9 +1081,11 @@ fn disk_rev_fast_path_is_fresh_and_detects_external_change() {
     // never mask a change, and the served content must update.
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-diskrev-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-diskrev-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let _ = store.whole_graph().unwrap();
     let page = PageDto {
         name: "R".into(),
@@ -1059,15 +1104,14 @@ fn disk_rev_fast_path_is_fresh_and_detects_external_change() {
         guide: false,
     };
     let id = PageId::from("pages/R.md");
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::CreateNew,
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
     let path = root.join("pages").join("R.md");
     let saved = store.whole_graph().unwrap().rev();
     store.refresh(tine_store::Depth::Stamps).unwrap();
@@ -1086,6 +1130,7 @@ fn disk_rev_fast_path_is_fresh_and_detects_external_change() {
     // A real external edit must still be detected (not masked by disk_revs).
     std::fs::write(&path, "- beta\n").unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
+    assert!(host_writer.quiesce_for_tests(std::time::Duration::from_secs(20)));
     assert!(
         store.whole_graph().unwrap().rev() > saved,
         "external change detected despite disk_revs entry"
@@ -1111,9 +1156,11 @@ fn self_write_is_not_reported_as_external_change() {
     // window). Uses the multi-line `> quote` shape that surfaced the original bug.
     use tine_core::model::{BlockDto, PageDto, PageKind};
 
-    let root = std::env::temp_dir().join(format!("tine-selfwrite-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-selfwrite-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     let _ = store.whole_graph().unwrap();
 
     let path = root.join("pages").join("W.md");
@@ -1134,15 +1181,14 @@ fn self_write_is_not_reported_as_external_change() {
         guide: false,
     };
     let id = PageId::from("pages/W.md");
-    assert!(matches!(
-        store.save(
+    host_writer
+        .save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::CreateNew,
-            &page
-        ),
-        SaveOutcome::Saved(_)
-    ));
+            &page,
+        )
+        .unwrap();
     assert!(std::fs::read_to_string(&path).unwrap().contains("hello"));
 
     // A watcher poll right after our own save must emit nothing.
@@ -1160,7 +1206,7 @@ fn self_write_is_not_reported_as_external_change() {
 
 #[test]
 fn query_between_filters_by_journal_date() {
-    let root = std::env::temp_dir().join(format!("tine-between-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-between-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(
         root.join("journals").join("2022_06_15.md"),
@@ -1196,7 +1242,7 @@ fn query_between_filters_by_journal_date() {
 
 #[test]
 fn rename_page_moves_file_and_updates_refs() {
-    let root = std::env::temp_dir().join(format!("tine-rename-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-rename-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages").join("Old Name.md"), "- the page body\n").unwrap();
@@ -1236,7 +1282,7 @@ fn rename_cascades_namespace_and_rewrites_self_refs() {
     // F2 (namespace cascade) + F3 (self-refs): renaming `Proj` must move every
     // `Proj/*` page to `Renamed/*`, rewrite refs to all of them everywhere, and
     // rewrite the renamed pages' OWN refs.
-    let root = std::env::temp_dir().join(format!("tine-ns-rename-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-ns-rename-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("logseq")).unwrap();
@@ -1313,7 +1359,7 @@ fn legacy_namespace_file_round_trips() {
     // file (what OG writes on a legacy graph) must be discoverable under its
     // slashed name and save back to the SAME file — never silently forked into a
     // `___` twin. This is the G1/G2 fix: Tine used to always use/expect `___`.
-    let root = std::env::temp_dir().join(format!("tine-ns-legacy-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-ns-legacy-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(
@@ -1323,6 +1369,8 @@ fn legacy_namespace_file_round_trips() {
     .unwrap();
 
     let store = store_at(&root);
+    let store = std::sync::Arc::new(store);
+    let host_writer = crate::test_host_writer_ext::HostWriter::start(&store);
     // Discoverable under the decoded, slashed name.
     let id = match store.whole_graph().unwrap().resolve("math/algebra", false) {
         tine_store::Resolved::Existing { id, .. } => id,
@@ -1332,13 +1380,13 @@ fn legacy_namespace_file_round_trips() {
     assert_eq!(read.doc.name, "math/algebra");
     // An edited save round-trips to the SAME file; no `___` twin appears.
     assert!(matches!(
-        store.save(
+        host_writer.save(
             tine_store::EditKind::ReplacePage,
             &id,
             SaveBase::Existing(read.rev),
             &read.doc
         ),
-        SaveOutcome::Saved(_) | SaveOutcome::Unchanged(_)
+        Ok(_)
     ));
     assert!(root.join("pages").join("math%2Falgebra.md").exists());
     assert!(
@@ -1354,7 +1402,7 @@ fn legacy_namespace_file_round_trips() {
 fn rename_rewrites_bare_tags_property() {
     // F1: a page referencing the renamed page only through a bare `tags::` value
     // (no inline [[..]]) must have that value rewritten; siblings preserved.
-    let root = std::env::temp_dir().join(format!("tine-tags-rename-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-tags-rename-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages").join("Old.md"), "- old page body\n").unwrap();
@@ -1386,7 +1434,7 @@ fn rename_rewrites_bare_tags_property() {
 fn rename_aborts_on_target_collision_without_changes() {
     // Renaming onto an existing page name aborts with NO change (Tine doesn't
     // merge). Both files must be byte-identical afterwards.
-    let root = std::env::temp_dir().join(format!("tine-collide-rename-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-collide-rename-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages").join("A.md"), "- a body [[B]]\n").unwrap();
@@ -1416,7 +1464,7 @@ fn rename_aborts_on_target_collision_without_changes() {
 fn rename_ref_only_page_rewrites_refs_without_a_file() {
     // A page that exists only via references (no file of its own) still has its
     // refs rewritten across the graph.
-    let root = std::env::temp_dir().join(format!("tine-refonly-rename-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-refonly-rename-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(
@@ -1442,7 +1490,7 @@ fn rename_ref_only_page_rewrites_refs_without_a_file() {
 fn query_and_not_includes_everything_except_excluded() {
     // (and (task TODO) (not [[X]])) must return ALL TODO blocks that don't
     // reference [[X]] — regression for "NOT excludes right but drops others".
-    let root = std::env::temp_dir().join(format!("tine-not-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-not-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::write(
         root.join("pages").join("P.md"),
@@ -1470,7 +1518,7 @@ fn query_and_not_includes_everything_except_excluded() {
 #[test]
 fn page_aliases_resolve_and_collect_backlinks() {
     use tine_core::model::PageKind;
-    let root = std::env::temp_dir().join(format!("tine-alias-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-alias-test-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Canonical page "Parameterized Complexity" with an alias "PC".
     std::fs::write(
@@ -1525,6 +1573,184 @@ fn page_aliases_resolve_and_collect_backlinks() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// The index reads property members as OG does (og-0.10.9 `text.cljs`
+/// `parse-property-refs`): comma members come from the value's DOCUMENT parse,
+/// so the heading `# x` has none while escaped Plain names stay members, and a
+/// file, search, URL or asset link is no member (`mldoc.cljc` `ast-link?`).
+/// Aliases come from the same reader. OG's page-level scalar fallback
+/// (`extract.cljc` `extract-page-alias-and-tags`: a value with no members is
+/// one page alias/tag) is not Tine's: such a header declares nothing here.
+#[test]
+fn property_members_and_aliases_follow_ogs_value_grammar() {
+    use tine_core::model::PageKind;
+    let root = crate::test_support::fresh_dir("tine-property-members-");
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(root.join("pages").join(name), text).unwrap();
+    w("D.md", "- body\n  tags:: # x\n");
+    w(
+        "E.md",
+        "- body\n  tags:: \\#x, a\\[b\n- b\n  tags:: [[a\n- c\n  tags:: a]] b\n",
+    );
+    w("H.md", "tags:: # y\n\n- body\n");
+    w("M1.md", "alias:: [x1](A.md)\n\n- body\n");
+    w("M2.md", "alias:: [x2](A.org)\n\n- body\n");
+    w("M3.md", "alias:: [[../assets/x3.png]]\n\n- body\n");
+    w("M4.md", "alias:: [[x4 [[y4]]]]\n\n- body\n");
+    w("M5.md", "alias:: {{embed [[x5]]}}\n\n- body\n");
+    w("M6.md", "alias:: # x6\n\n- body\n");
+    w("M7.md", "alias:: \\# x7, [[x8]]\n\n- body\n");
+    w("Org1.org", "#+alias: [[file:A.org][o1]]\n* body\n");
+    w("Org2.org", "#+alias: [[O2target][o2]]\n* body\n");
+    w("Org3.org", "#+alias: o3, [[o4]]\n* body\n");
+
+    let graph = store_at(&root).whole_graph_reconciled().unwrap();
+    let backlinks = |name: &str| graph.backlinks(name).unwrap().len();
+    assert_eq!(backlinks("# x"), 0);
+    for name in ["#x", "a[b", "[[a", "a]] b"] {
+        assert_eq!(backlinks(name), 1, "{name}");
+    }
+    assert_eq!(backlinks("# y"), 0);
+
+    let g = Graph::open(&root);
+    let owner = |alias: &str| {
+        g.load_named(alias, PageKind::Page)
+            .unwrap()
+            .map(|page| page.name)
+    };
+    for (alias, page) in [
+        ("x4 [[y4]]", "M4"),
+        ("x5", "M5"),
+        ("# x7", "M7"),
+        ("x8", "M7"),
+        ("o3", "Org3"),
+        ("o4", "Org3"),
+    ] {
+        assert_eq!(owner(alias).as_deref(), Some(page), "{alias}");
+    }
+    for alias in [
+        "x1",
+        "x2",
+        "A.org",
+        "../assets/x3.png",
+        "[[x4 [[y4]]]]",
+        "# x6",
+        "[x1](A.md)",
+        "o1",
+        "O2target",
+        "o2",
+    ] {
+        assert_eq!(owner(alias), None, "{alias}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// OG's property members are the value's top-level references, macros
+/// skipped (og-0.10.9 `text.cljs` `parse-property-refs` over mldoc
+/// `Property.property_references`): a link inside emphasis is no member, a
+/// macro's link is one, a nested link names only its outermost page.
+#[test]
+fn property_members_are_top_level_with_macros_skipped() {
+    use tine_core::model::PageKind;
+    let root = crate::test_support::fresh_dir("tine-property-top-level-");
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(root.join("pages").join(name), text).unwrap();
+    w("Q1.md", "alias:: **[[p1]]**\n\n- body\n");
+    w("Q2.md", "alias:: {{renderer [[p2]]}}\n\n- body\n");
+    w("Q3.org", "#+alias: /[[p3]]/\n* body\n");
+    w(
+        "B.md",
+        "- body\n  tags:: **[[b1]]**, [[b2 [[b3]]]]\n- x\n  foo:: {{embed [[b4]]}}, _[[b5]]_\n",
+    );
+
+    let graph = store_at(&root).whole_graph_reconciled().unwrap();
+    let backlinks = |name: &str| graph.backlinks(name).unwrap().len();
+    for (name, want) in [("b1", 0), ("b2 [[b3]]", 1), ("b3", 0), ("b4", 1), ("b5", 0)] {
+        assert_eq!(backlinks(name), want, "{name}");
+    }
+    let g = Graph::open(&root);
+    let owner = |alias: &str| {
+        g.load_named(alias, PageKind::Page)
+            .unwrap()
+            .map(|page| page.name)
+    };
+    assert_eq!(owner("p1"), None);
+    assert_eq!(owner("p2").as_deref(), Some("Q2"));
+    assert_eq!(owner("p3"), None);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// REG-CM-HEADER-TEXT-HIDDEN (review F1): Markdown text before a page's
+/// property line, or after a folded non-property line, is the page's opening
+/// text: its links are backlinks, and no alias is declared from after it.
+#[test]
+fn opening_text_around_page_properties_is_indexed() {
+    use tine_core::model::PageKind;
+    let root = crate::test_support::fresh_dir("tine-header-text-");
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(root.join("pages").join(name), text).unwrap();
+    w("Lead.md", "Intro [[X]]\nalias:: y\n- b\n");
+    w("Folded.md", "k:: x\n#+b: y\nm:: [[X]]\nalias:: z\n- b\n");
+    w("X.md", "- x\n");
+    let graph = store_at(&root).whole_graph_reconciled().unwrap();
+    let mut pages: Vec<_> = graph
+        .backlinks("X")
+        .unwrap()
+        .iter()
+        .map(|b| b.page.clone())
+        .collect();
+    pages.sort();
+    assert_eq!(pages, ["Folded", "Lead"]);
+    let g = Graph::open(&root);
+    for alias in ["y", "z"] {
+        let owner = g.load_named(alias, PageKind::Page).unwrap();
+        assert_eq!(owner.map(|p| p.name), None, "{alias}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// REG-CM-ORG-TEXT-BETWEEN-DIRECTIVES, REG-CM-MD-DIRECTIVE-LINK,
+/// REG-CM-MD-PAGE-READ-AS-ORG: every link Logseq counts in opening text is a
+/// backlink (mldoc oracle, target/cm-leftovers/oracle/refs-rows.jsonl), and
+/// the Org title and alias around the text stay the page's.
+#[test]
+fn opening_text_between_directives_and_directive_lines_is_indexed() {
+    let root = crate::test_support::fresh_dir("tine-opening-directives-");
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(root.join("pages").join(name), text).unwrap();
+    w("Org.org", "#+TITLE: Direct\n[[X]]\n#+ALIAS: Ali\n* Head\n");
+    w("Folded.md", "k:: x\n#+b: [[X]]\n- b\n");
+    w("Alone.md", "#+b: [[X]]\n- b\n");
+    w("Inner.md", "- a\n  #+b: [[X]]\n- c\n  > #+b: [[X]]\n");
+    w("Rootless.md", "[[X]]\n#+b: y");
+    // A Markdown page with no blocks keeps its Markdown page properties.
+    w("RootAlias.md", "alias:: Ra\n#+b: y");
+    w("X.md", "- x\n");
+    let graph = store_at(&root).whole_graph_reconciled().unwrap();
+    let mut pages: Vec<_> = graph
+        .backlinks("X")
+        .unwrap()
+        .iter()
+        .map(|b| b.page.clone())
+        .collect();
+    pages.sort();
+    let alias = |name| {
+        matches!(
+            graph.resolve(name, false),
+            tine_store::Resolved::Alias { .. }
+        )
+    };
+    assert_eq!(
+        (pages, [alias("Ali"), alias("Ra")]),
+        (
+            ["Alone", "Direct", "Folded", "Inner", "Rootless"]
+                .map(String::from)
+                .to_vec(),
+            [true, true]
+        )
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
 fn page_row_names(answer: tine_store::IrAnswer) -> Vec<String> {
     let tine_store::IrAnswer::Result(answer) = answer else {
         panic!("query result");
@@ -1539,7 +1765,7 @@ fn page_row_names(answer: tine_store::IrAnswer) -> Vec<String> {
 
 #[test]
 fn gh715_tagged_pages_count_tags_through_any_alias_while_page_tags_stays_literal() {
-    let root = std::env::temp_dir().join(format!("tine-gh715-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-gh715-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let pages = [
         ("Page A", "alias:: My Important Page\n\n- canonical\n"),
@@ -1617,7 +1843,7 @@ fn gh715_tagged_pages_count_tags_through_any_alias_while_page_tags_stays_literal
 
 #[test]
 fn set_favorites_round_trips_in_config_edn() {
-    let root = std::env::temp_dir().join(format!("tine-fav-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-fav-test-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Existing config with another key that must be preserved + a COMMENTED
@@ -1659,8 +1885,7 @@ fn set_favorites_edn_aware_vector_end() {
     // Round-6 audit: the end of `:favorites [...]` was found with the first raw
     // `]`, so a favorite NAME containing `]` truncated the replacement and left a
     // corrupt fragment. The end scan is now EDN-aware (skips strings/escapes).
-    let root = std::env::temp_dir().join(format!("tine-fav-edn-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-fav-edn-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -1704,8 +1929,7 @@ fn set_preferred_workflow_ignores_key_inside_string_literal() {
     // Round-7 audit: the key was located with a non-string-aware scan, so a
     // `:preferred-workflow` inside a string value could be edited instead of the
     // real key. `find_keyword_at_map_level` now skips strings.
-    let root = std::env::temp_dir().join(format!("tine-wf-str-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-wf-str-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -1745,8 +1969,7 @@ fn config_readers_are_edn_aware_for_bracket_brace_in_values() {
     // value (a favorited/templated page titled `f[x]` / `Plan {B}`); the readers
     // used delimiter scans that truncated at the first raw `]`/`}` and silently
     // lost the value on reload. Writer→file→reader must now round-trip.
-    let root = std::env::temp_dir().join(format!("tine-cfg-read-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-cfg-read-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
 
@@ -1779,8 +2002,7 @@ fn config_reader_preserves_semicolon_in_string_values() {
     // Round-8 audit: comment stripping cut every line at the first `;`, even
     // inside a string, so a favorited/templated page named `A;B` reloaded as `A`.
     // Comment stripping is now string-aware.
-    let root = std::env::temp_dir().join(format!("tine-cfg-semi-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-cfg-semi-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
 
@@ -1822,11 +2044,7 @@ fn config_reader_preserves_semicolon_in_string_values() {
 
 #[test]
 fn editor_structure_preferences_round_trip_through_config_edn() {
-    let root = std::env::temp_dir().join(format!(
-        "tine-editor-structure-config-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-editor-structure-config-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let config = root.join("logseq").join("config.edn");
@@ -1857,7 +2075,7 @@ fn editor_structure_preferences_round_trip_through_config_edn() {
 
 #[test]
 fn set_preferred_workflow_round_trips_in_config_edn() {
-    let root = std::env::temp_dir().join(format!("tine-wf-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-wf-test-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // Existing config: another key + a *commented* decoy that must NOT be edited.
@@ -1909,7 +2127,7 @@ fn set_preferred_workflow_round_trips_in_config_edn() {
 
 #[test]
 fn set_default_journal_template_round_trips_in_config_edn() {
-    let root = std::env::temp_dir().join(format!("tine-jtmpl-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-jtmpl-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -1992,8 +2210,7 @@ fn set_default_journal_template_ignores_commented_journals_inside_map() {
     // `:journals` appears only inside a comment within the :default-templates map;
     // the writer must NOT edit the comment — it must insert a real key and leave
     // the comment + sibling untouched.
-    let root = std::env::temp_dir().join(format!("tine-jtmpl-c-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-jtmpl-c-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -2025,8 +2242,7 @@ fn set_default_journal_template_quoted_name_does_not_corrupt_config() {
     // A template name with an embedded quote is escaped on write; the escape-aware
     // value-end scan must then replace/clear only the value on the next edit,
     // never mis-scanning the `\"` and corrupting config.edn.
-    let root = std::env::temp_dir().join(format!("tine-jtmpl-q-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-jtmpl-q-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -2089,8 +2305,7 @@ fn set_default_journal_template_edn_aware_value_location() {
     // IMMEDIATE token, never "the next quote anywhere in the map" (which could land
     // on a later key's string value), and the outer `:default-templates` must not be
     // matched inside a string literal.
-    let root = std::env::temp_dir().join(format!("tine-jtmpl-edn-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-jtmpl-edn-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -2180,8 +2395,7 @@ fn config_writers_skip_comment_between_key_and_value() {
     // A `;` comment between a key and its value must not mislead a writer (the
     // readers already skip it). Verify the writers do too — no duplicate key, the
     // real value is replaced.
-    let root = std::env::temp_dir().join(format!("tine-wr-cmt-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-wr-cmt-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");
@@ -2219,8 +2433,7 @@ fn config_writers_skip_comment_between_key_and_value() {
 #[test]
 fn deleted_journal_is_not_served_from_stale_cache() {
     use tine_core::PageKind;
-    let root = std::env::temp_dir().join(format!("tine-del-cache-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-del-cache-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let jpath = root.join("journals").join("2026_06_18.md");
@@ -2284,7 +2497,7 @@ fn agenda_query_excludes_finished_tasks() {
     // DONE/CANCELED/CANCELLED items — matching OG's get-date-scheduled-or-deadlines
     // — while keeping open tasks AND marker-less scheduled blocks. A ±100y window
     // keeps the test robust against the real-clock `today` the engine resolves.
-    let root = std::env::temp_dir().join(format!("tine-agenda-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-agenda-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(
         root.join("journals").join("2026_06_26.md"),
@@ -2354,7 +2567,7 @@ fn rename_superstring_rewrites_journal_and_nonjournal_refs() {
     // Regression for the reported case: the new name CONTAINS the old name, and
     // the old name is referenced from BOTH a non-journal page and a journal, with
     // the cache already warm + a backlinks query run first (as in live use).
-    let root = std::env::temp_dir().join(format!("tine-rename-ss-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-rename-ss-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages").join("Testtest.md"), "- the page\n").unwrap();
@@ -2401,7 +2614,7 @@ fn rename_superstring_rewrites_journal_and_nonjournal_refs() {
 fn rename_rewrites_nested_ref_in_open_page() {
     // Mirror the reported "Tine" page: a NESTED ref (sub-bullet) with a block
     // id::, the page already LOADED (open/pinned), cache warm + backlinks queried.
-    let root = std::env::temp_dir().join(format!("tine-rename-nested-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-rename-nested-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(root.join("pages").join("Testtest.md"), "- the page\n").unwrap();
@@ -2443,7 +2656,7 @@ fn rename_rewrites_nested_ref_in_open_page() {
 
 #[test]
 fn trash_sync_conflict_refuses_real_pages() {
-    let root = std::env::temp_dir().join(format!("tine-trashconflict-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-trashconflict-");
     let pages = root.join("pages");
     std::fs::create_dir_all(&pages).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
@@ -2491,7 +2704,7 @@ fn sync_conflict_base_recognises_syncthing_and_dropbox() {
 
 #[test]
 fn sync_conflict_copies_excluded_from_pages_and_surfaced_separately() {
-    let root = std::env::temp_dir().join(format!("tine-syncconflict-test-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-syncconflict-test-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     // A real page + its Syncthing conflict copy (shares the id::, so exercises the
@@ -2557,7 +2770,7 @@ fn sync_conflict_copies_excluded_from_pages_and_surfaced_separately() {
 #[test]
 fn resolve_sync_conflict_merges_and_trashes() {
     use std::collections::HashMap;
-    let root = std::env::temp_dir().join(format!("tine-resolveconflict-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-resolveconflict-");
     std::fs::create_dir_all(root.join("journals")).unwrap();
     let pages = root.join("pages");
     std::fs::create_dir_all(&pages).unwrap();
@@ -2703,10 +2916,9 @@ fn resolve_sync_conflict_merges_and_trashes() {
 fn page_symlinks_are_not_indexed_or_reconciled() {
     use std::os::unix::fs::symlink;
 
-    let root = std::env::temp_dir().join(format!("tine-page-symlink-{}", std::process::id()));
-    let outside = std::env::temp_dir().join(format!("tine-outside-page-{}.md", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_file(&outside);
+    let root = crate::test_support::fresh_dir("tine-page-symlink-");
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside = outside_dir.path().join("outside.md");
     std::fs::create_dir_all(root.join("pages")).unwrap();
     std::fs::create_dir_all(root.join("journals")).unwrap();
     std::fs::write(&outside, "- outside secret\n").unwrap();
@@ -2733,8 +2945,7 @@ fn page_symlinks_are_not_indexed_or_reconciled() {
 
 #[test]
 fn graph_meta_carries_the_configured_default_home_page() {
-    let root = std::env::temp_dir().join(format!("tine-default-home-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_support::fresh_dir("tine-default-home-");
     std::fs::create_dir_all(root.join("logseq")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
     let cfg_path = root.join("logseq").join("config.edn");

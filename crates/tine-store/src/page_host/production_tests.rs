@@ -12,6 +12,14 @@ use std::path::{Path, PathBuf};
 
 #[path = "production_guard_tests.rs"]
 mod guard_tests;
+#[path = "production_crash_tests.rs"]
+mod production_crash_tests;
+#[path = "production_launch_custody_journey_tests.rs"]
+mod production_launch_custody_journey;
+#[path = "production_move_crash_tests.rs"]
+mod production_move_crash_tests;
+#[path = "production_rename_relaunch_tests.rs"]
+mod production_rename_relaunch_tests;
 #[path = "storage_acceptance_tests.rs"]
 mod storage_acceptance_tests;
 
@@ -234,6 +242,30 @@ fn save_around_directory_sync(
             _ => None,
         })
         .unwrap()
+}
+
+#[test]
+fn a_return_to_the_old_bytes_before_directory_sync_leaves_the_edit_unsaved() {
+    let mut f = Fixture::new();
+    f.edit("a.md", "P");
+    let version = f.host.pages["a.md"].version;
+    let (outcome, step) = save_around_directory_sync(&mut f, "a.md", |path| {
+        assert_eq!(fs::read(path).unwrap(), b"P", "rename is visible already");
+        fs::write(path, b"A").unwrap();
+        touch_times(path);
+    });
+    assert_eq!(outcome, Outcome::Uncertain);
+    assert_eq!(
+        step,
+        Some("publication check: changed before directory sync")
+    );
+    let page = &f.host.pages["a.md"];
+    assert_eq!(page.version, version, "no newer adopted-return version");
+    assert_eq!(page.obs, Some(text("A")));
+    assert_eq!(page.buf, text("P"));
+    assert!(!page.clean(), "seeing the rename did not complete the save");
+    assert_eq!(f.save("a.md"), Outcome::Published);
+    assert_eq!(fs::read(f.graph.join("a.md")).unwrap(), b"P");
 }
 
 /// GH #811: an Android 16 phone's saves all ended Uncertain and the toast
@@ -510,7 +542,9 @@ fn m3_partial_replan_refusal_retains_root_sync_until_restoration() {
 fn launch_sync_error_is_reported_best_effort_without_refusing_graph_saves() {
     let mut f = Fixture::new();
     crate::directory_durability::SYNC_ERROR.with(|error| error.set(Some(io::ErrorKind::Other)));
-    f.host.fs.graph_launch(&BTreeSet::from(["a.md".into()]));
+    f.host
+        .fs
+        .graph_launch(&BTreeSet::from(["a.md".into()]), &[]);
     assert_eq!(
         f.host.fs.launch_warnings,
         vec![(f.graph.clone(), io::ErrorKind::Other)]
@@ -694,13 +728,23 @@ fn a_failed_save_carries_its_platform_step_and_os_error() {
 
 #[test]
 fn create_race_after_guard_is_no_replace_and_then_observes_conflict() {
+    // Also where the storage refuses the no-replace flag (GH #538: Android
+    // shared storage, NFS): the fallback's absence check keeps the occupant.
+    for flag_refused in [false, true] {
+        create_race_after_guard(flag_refused);
+    }
+}
+
+fn create_race_after_guard(flag_refused: bool) {
     let mut f = Fixture::new();
     f.edit("c.md", "mine");
     assert_eq!(f.host.start_save("c.md"), Disposition::Pending);
     f.host.advance_save(); // synced temp
     f.host.advance_save(); // absent base guard
     fs::write(f.graph.join("c.md"), b"other").unwrap();
+    crate::no_replace::REFUSE_NOREPLACE_FLAG.with(|flag| flag.set(flag_refused));
     f.host.advance_save(); // real EEXIST
+    crate::no_replace::REFUSE_NOREPLACE_FLAG.with(|flag| flag.set(false));
     assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"other");
     assert!(f.host.events.iter().any(|e| matches!(
         e,
@@ -1521,9 +1565,55 @@ fn second_deletion_with_owed_custody_keeps_both_payloads() {
 }
 
 /// An op over k pages with several deletions: each keeps its own marker
-/// across a restart, and launch completes each independently.
+/// across a restart, and launch completes each independently. Here the
+/// unpaired operation (no move, the legacy body), which has no order; the
+/// paired rename's order survives the restart
+/// (`k_page_rename_keeps_its_order_and_deletion_custody_after_restart`).
 #[test]
 fn k_page_operation_keeps_independent_deletion_custody_after_restart() {
+    let mut f = Fixture::new();
+    let effects = BTreeMap::from([
+        ("a.md".to_string(), (None, Some(Arc::from(&b"A"[..])))),
+        ("b.md".to_string(), (None, Some(Arc::from(&b"B"[..])))),
+        ("c.md".to_string(), (Some(Arc::from(&b"A"[..])), None)),
+    ]);
+    assert_eq!(f.host.apply(&effects, &[]), Disposition::Pending);
+    f.drain();
+    assert_eq!(f.save("c.md"), Outcome::Published);
+    let fault = |f: &mut Fixture| {
+        f.host
+            .fs
+            .faults
+            .insert(Phase::TrashSync, [io::ErrorKind::Other].into());
+    };
+    fault(&mut f);
+    assert_eq!(f.save("b.md"), Outcome::Uncertain);
+    // A restart (completion only): launch's custody for b fails again, so
+    // b's marker stays, and a's recovered deletion runs.
+    fault(&mut f);
+    relaunch(&mut f);
+    fault(&mut f);
+    assert_eq!(f.save("a.md"), Outcome::Uncertain);
+    assert_eq!(markers(&mut f), 2);
+    reset_syncs();
+    relaunch(&mut f);
+    assert_eq!(syncs(), 0, "launch custody syncs no payload data (RO3 (a))");
+    assert_eq!(markers(&mut f), 0);
+    for page in ["a.md", "b.md"] {
+        assert_eq!(f.host.observe(page), Disposition::Applied);
+        reset_syncs();
+        assert_eq!(f.save(page), Outcome::Published);
+        assert_eq!(syncs(), 1, "only the restored deletion's marker");
+    }
+    assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"A");
+    assert_eq!(fs::read_dir(&f.trash).unwrap().count(), 2);
+}
+
+/// The paired case: a rename whose referrer is also deleted. Each deletion
+/// keeps its own marker across restarts, and the order survives them: the
+/// source's removal still waits for the referrer's witness after a relaunch.
+#[test]
+fn k_page_rename_keeps_its_order_and_deletion_custody_after_restart() {
     let mut f = Fixture::new();
     assert_eq!(
         f.host.rename_with(
@@ -1554,23 +1644,43 @@ fn k_page_operation_keeps_independent_deletion_custody_after_restart() {
         Disposition::Waiting,
         "b is unwitnessed"
     );
-    // A restart ends the order (completion only): launch's custody for b
-    // fails again, so b's marker stays, and a's recovered deletion runs.
+    // A restart keeps the order (the paired draft reinstalls it): launch's
+    // custody for b fails again, so b's marker stays, and a waits for b.
     fault(&mut f);
     relaunch(&mut f);
+    assert_eq!(markers(&mut f), 1, "b's marker stays");
+    assert_eq!(
+        f.host.start_save("a.md"),
+        Disposition::Waiting,
+        "after the restart a still waits for b"
+    );
+    // The receiver saves first again; its bytes are already on disk, so the
+    // save of the same bytes re-witnesses its durability (Published).
+    assert_eq!(f.save("c.md"), Outcome::Published);
+    assert_eq!(f.host.start_save("a.md"), Disposition::Waiting);
+    // b's deletion is already on disk (its trash step ran): its custody step
+    // finishes b's marker, and its save re-witnesses the deletion.
+    assert_eq!(f.save("b.md"), Outcome::Published);
+    assert_eq!(markers(&mut f), 0, "its custody step finished b's marker");
     fault(&mut f);
     assert_eq!(f.save("a.md"), Outcome::Uncertain);
-    assert_eq!(markers(&mut f), 2);
+    assert_eq!(markers(&mut f), 1, "a's own marker");
     reset_syncs();
     relaunch(&mut f);
     assert_eq!(syncs(), 0, "launch custody syncs no payload data (RO3 (a))");
     assert_eq!(markers(&mut f), 0);
-    for page in ["a.md", "b.md"] {
-        assert_eq!(f.host.observe(page), Disposition::Applied);
-        reset_syncs();
-        assert_eq!(f.save(page), Outcome::Published);
-        assert_eq!(syncs(), 1, "only the restored deletion's marker");
-    }
+    assert_eq!(f.host.observe("a.md"), Disposition::Applied);
+    assert_eq!(
+        f.host.start_save("a.md"),
+        Disposition::Waiting,
+        "order again"
+    );
+    assert_eq!(f.save("c.md"), Outcome::Published);
+    assert_eq!(f.save("b.md"), Outcome::Published);
+    reset_syncs();
+    assert_eq!(f.save("a.md"), Outcome::Published);
+    assert_eq!(syncs(), 1, "only the restored deletion's marker");
+    assert!(!f.graph.join("a.md").exists() && !f.graph.join("b.md").exists());
     assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"A");
     assert_eq!(fs::read_dir(&f.trash).unwrap().count(), 2);
 }
@@ -1837,8 +1947,45 @@ fn process_restart_selects_newest_draft_preserves_corruption_and_ignores_v1() {
     assert!(f.root.path().exists());
 }
 
+/// The unpaired operation (no move, the legacy body) is exploded at
+/// launch into page drafts, every record kept.
 #[test]
 fn real_operation_install_explosion_and_restart_keep_all_records() {
+    let mut f = Fixture::new();
+    fs::write(f.graph.join("b.md"), b"- [[A]]\n").unwrap();
+    let bytes = |b: &[u8]| Some(Arc::from(b));
+    let effects = BTreeMap::from([
+        ("a.md".to_string(), (None, bytes(b"A"))),
+        (
+            "b.md".to_string(),
+            (bytes(b"- [[C]]\n"), bytes(b"- [[A]]\n")),
+        ),
+        ("c.md".to_string(), (bytes(b"A"), None)),
+    ]);
+    assert_eq!(f.host.apply(&effects, &[]), Disposition::Pending);
+    for _ in 0..3 {
+        f.host.advance_draft();
+    }
+    assert_eq!(f.host.start_save("c.md"), Disposition::Waiting);
+    f.restart(); // durable-but-unapplied op recovered from real files
+    assert_eq!(f.host.pages["c.md"].buf.as_deref(), Some(b"A".as_slice()));
+    assert_eq!(f.host.pages["a.md"].buf, None);
+    assert_eq!(
+        f.host.pages["b.md"].buf.as_deref(),
+        Some(b"- [[C]]\n".as_slice())
+    );
+    let files = f.host.fs.draft_files(true);
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().all(|(name, _)| name.starts_with("p-")));
+    assert_eq!(f.save("c.md"), Outcome::Published);
+    assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"A");
+}
+
+/// The paired case: a rename's operation draft is immutable, so launch
+/// recovers every record from it without exploding it, and reinstalls its
+/// order (the receiver saves first).
+#[test]
+fn real_paired_operation_restart_keeps_all_records_in_one_draft() {
     let mut f = Fixture::new();
     fs::write(f.graph.join("b.md"), b"- [[A]]\n").unwrap();
     assert_eq!(
@@ -1864,8 +2011,14 @@ fn real_operation_install_explosion_and_restart_keep_all_records() {
         Some(b"- [[C]]\n".as_slice())
     );
     let files = f.host.fs.draft_files(true);
-    assert_eq!(files.len(), 3);
-    assert!(files.iter().all(|(name, _)| name.starts_with("p-")));
+    assert_eq!(files.len(), 1, "not exploded");
+    assert_eq!(
+        drafts::decode(&files[0].1).unwrap().len(),
+        3,
+        "every record"
+    );
+    assert!(drafts::pairs_of(&files[0].1).is_some());
+    assert_eq!(f.host.start_save("a.md"), Disposition::Waiting);
     assert_eq!(f.save("c.md"), Outcome::Published);
     assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"A");
 }
@@ -2024,7 +2177,13 @@ fn r2_marker_temp_crash_cuts_do_not_accumulate() {
         fs::create_dir_all(&dir).unwrap();
         let marker = dir.join(format!("{i}.tcm"));
         std::mem::forget(
-            crate::atomic_file::PreparedWrite::with_hooks(&marker, b"M", || {}, || {}).unwrap(),
+            crate::atomic_file::PreparedWrite::prepare(
+                &marker,
+                crate::atomic_file::Source::Bytes(b"M"),
+                crate::atomic_file::Mode::Default,
+                crate::atomic_file::TempTag::Replace,
+            )
+            .unwrap(),
         );
         assert_eq!(markers(&mut f), 1);
         let synced = relaunch(&mut f);
@@ -2213,6 +2372,11 @@ fn a_real_alternate_extension_twin_fails_or_annotates_a_creating_save() {
     assert!(!f.graph.join("c.md").exists());
     assert_eq!(fs::read(f.graph.join("c.org")).unwrap(), b"* org");
     assert!(f.host.pages["c.md"].risk);
+    assert_eq!(f.host.pages["c.md"].buf, text("created"));
+    assert_eq!(f.host.begin_draft("c.md"), Disposition::Pending);
+    f.drain();
+    let recovered = drafts::scan(f.host.fs.draft_files(false));
+    assert_eq!(recovered.logical["c.md"].bytes, text("created"));
 
     let mut f = Fixture::new();
     f.edit("c.md", "created");
@@ -2234,6 +2398,7 @@ fn a_real_alternate_extension_twin_fails_or_annotates_a_creating_save() {
     assert_eq!(twin_events(&f), vec!["c.org".to_string()]);
     assert_eq!(fs::read(f.graph.join("c.md")).unwrap(), b"created");
     assert_eq!(fs::read(f.graph.join("c.org")).unwrap(), b"* org");
+    assert_eq!(f.host.pages["c.md"].buf, text("created"));
 }
 
 /// A-R5: the reverse spelling map answers exactly the keys whose current

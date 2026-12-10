@@ -1,11 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { backend } from "../backend";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../i18n";
-import { graphOwner, latestOwner, readOwned } from "../owned";
-import { changed } from "../changeKeys";
+import { useAllPagesMetrics } from "../allPagesMetrics";
 import type { PaneRouter } from "../router";
+import type { PageEntry } from "../types";
 import { allPages, pageListLabels } from "../pages";
-import { installPageIndex } from "../pageIndex";
+import { entityOpening, installPageIndex, referenceOnlyPages } from "../pageIndex";
+import { hidden_from_all_pages } from "../render/wasm/lsdoc_wasm";
 import { openPageContextMenu, openPageInSidebar } from "../ui";
 import { openRouteInOtherPane } from "../panes";
 import { pageIcon } from "../pageIconBatch";
@@ -23,7 +23,6 @@ import {
   type AllPagesRow,
   type AllPagesSort,
   type AllPagesSortKey,
-  type ModifiedTimes,
 } from "../allPagesList";
 
 // The full All Pages view (GH #335). OG: frontend/components/page.cljs `all-pages`
@@ -32,11 +31,21 @@ import {
 // index (`pageIndex.ts`); the Updated column is ONE `page_modified` read when the
 // view opens (times the store already holds), never a call per row. Only the
 // visible slice is in the DOM, so 10k+ pages cost what one screenful costs.
-// Backlink counts use a separate coalesced read while mounted. Created and bulk deletion are
+// Metrics are shared across panes and patched by publications. Created and bulk deletion are
 // not offered here: file creation time is not reliable across platforms.
 
 /** Every row is exactly this tall, so the scroll offset maps to a row by arithmetic. */
 export const ALL_PAGES_ROW_HEIGHT = 32;
+
+/** A file All pages leaves out: one named like an OG built-in page, a UUID or
+ *  a drawing (`draws/…`). OG's All pages (handler/page.cljs `get-all-pages`)
+ *  drops such a page even when it has a file, so a `pages/TODO.md` is not
+ *  listed either; the same Rust answer decides (`hidden_from_all_pages`; CM
+ *  step 2 batch 5 ruling, batch 8). The file still
+ *  opens from search, links and its own route. */
+export function hiddenFromAllPages(page: PageEntry): boolean {
+  return hidden_from_all_pages(page.name);
+}
 
 export function AllPages(props: { router: PaneRouter }): JSX.Element {
   installPageIndex();
@@ -45,15 +54,17 @@ export function AllPages(props: { router: PaneRouter }): JSX.Element {
   const [sort, setSort] = createSignal<AllPagesSort>(DEFAULT_SORT);
   const [scrollTop, setScrollTop] = createSignal(0);
   const [viewport, setViewport] = createSignal(640);
-  const [modified, setModified] = createSignal<ModifiedTimes>(new Map());
-  const [backlinks, setBacklinks] = createSignal<ReadonlyMap<string, number>>(new Map());
+  const { modified, backlinks } = useAllPagesMetrics();
   let scroller: HTMLDivElement | undefined;
-  let alive = true;
-  onCleanup(() => { alive = false; });
 
+  // Files less `hiddenFromAllPages`, then the reference-only pages, which OG
+  // lists too (D-20261102-CM4 CM-REFONLY; built-ins hidden by
+  // `referenceOnlyPages`, the same rule).
   const listed = createMemo(() => {
     const pages = allPages();
-    return pages ? listablePages(pages, journals()) : undefined;
+    if (!pages) return undefined;
+    const files = listablePages(pages, journals()).filter((page) => !hiddenFromAllPages(page));
+    return [...files, ...listablePages(referenceOnlyPages(), journals())];
   });
   const labels = createMemo(() => pageListLabels(listed() ?? []));
   const rows = createMemo<AllPagesRow[]>(() => {
@@ -63,49 +74,6 @@ export function AllPages(props: { router: PaneRouter }): JSX.Element {
   const range = createMemo(() => visibleRange(scrollTop(), viewport(), ALL_PAGES_ROW_HEIGHT, rows().length));
   const slice = createMemo(() => rows().slice(range().start, range().end));
 
-  const metricsScope = {};
-  let countPending = false;
-  let countInFlight = false;
-  let countStarted = -Infinity;
-  let countTimer: ReturnType<typeof setTimeout> | undefined;
-  const refreshCounts = () => {
-    if (!alive || countInFlight || countTimer !== undefined || !countPending) return;
-    const wait = Math.max(0, countStarted + 1000 - Date.now());
-    if (wait) {
-      countTimer = setTimeout(() => { countTimer = undefined; refreshCounts(); }, wait);
-      return;
-    }
-    countPending = false;
-    countInFlight = true;
-    countStarted = Date.now();
-    const owner = graphOwner(() => alive);
-    void readOwned(owner, backend().pageBacklinkCounts()).then(result => {
-      if (result.kind === "current") setBacklinks(new Map(result.value));
-    }).catch(() => {
-      // Missing counts leave dashes; updated times stay independently available.
-    }).finally(() => {
-      countInFlight = false;
-      refreshCounts();
-    });
-  };
-  onCleanup(() => { if (countTimer !== undefined) clearTimeout(countTimer); });
-  // This requested whole-graph table exposes modified times for every page.
-  createEffect(on(() => changed("publication"), () => {
-    countPending = true;
-    refreshCounts();
-    // One read per open or graph revision, never per row or presentation edit.
-    void (async () => {
-      try {
-        const owner = latestOwner(metricsScope, "metrics", graphOwner(() => alive));
-        const result = await readOwned(owner, backend().pageModified());
-        if (result.kind === "current") {
-          setModified(new Map(result.value.modified));
-        }
-      } catch {
-        // No times: Updated shows dashes and the list still works.
-      }
-    })();
-  }));
   onMount(() => {
     const measure = () => { if (scroller?.isConnected) setViewport(scroller.clientHeight || 640); };
     measure();
@@ -126,9 +94,13 @@ export function AllPages(props: { router: PaneRouter }): JSX.Element {
     sort().key !== key ? "none" : sort().desc ? "descending" : "ascending";
   const arrow = (key: AllPagesSortKey) => (sort().key !== key ? "" : sort().desc ? " ▾" : " ▴");
 
+  const targetFor = (entry: PageEntry) => {
+    // A reference-only page has no file: it opens by name (path `""`).
+    const opening = entry.path ? { name: entry.name, kind: entry.kind } : entityOpening(entry.name, entry.kind);
+    return { name: opening.name, pageKind: opening.kind, path: entry.path || undefined };
+  };
   const open = (row: AllPagesRow, event: MouseEvent) => {
-    const { entry } = row;
-    const target = { name: entry.name, pageKind: entry.kind, path: entry.path };
+    const target = targetFor(row.entry);
     const dest = internalLinkDest(event);
     if (dest === "sidebar") openPageInSidebar(target);
     else if (dest === "background") props.router.openPageTargetInNewTab(target);
@@ -203,7 +175,7 @@ export function AllPages(props: { router: PaneRouter }): JSX.Element {
                     onMouseDown={internalLinkMouseDown}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      openPageContextMenu(event.clientX, event.clientY, { name: row.entry.name, pageKind: row.entry.kind, path: row.entry.path });
+                      openPageContextMenu(event.clientX, event.clientY, targetFor(row.entry));
                     }}
                   >
                     <button
@@ -213,7 +185,7 @@ export function AllPages(props: { router: PaneRouter }): JSX.Element {
                       title={row.entry.path}
                       onClick={(event) => open(row, event)}
                       onAuxClick={(event) =>
-                        internalLinkAuxClick(event, () => props.router.openPageTargetInNewTab({ name: row.entry.name, pageKind: row.entry.kind, path: row.entry.path }))}
+                        internalLinkAuxClick(event, () => props.router.openPageTargetInNewTab(targetFor(row.entry)))}
                     >
                       {/* OG all-pages table: `icon::` before the name (page.cljs :td.name). */}
                       <Show when={pageIcon(row.entry.name)}>{(icon) => <span class="all-pages-icon"><PageIcon value={icon()} name={row.entry.name} /> </span>}</Show>

@@ -128,10 +128,9 @@ export const APPROVED_WRITER_SITES = Object.freeze({
   // Plus the private writer (create_new owner-only temporary + write_all, then fsync + rename) of the two quick
   // share records, the only caller (src-tauri/src/quick_share/records.rs via device_io::atomic_write_private).
   "crates/tine-store/src/atomic_file.rs": { sites: 3, approval: "storage s3 step 2b (Martin 2026-10-08/09 delegation); same graph-text rename, per-platform arm. +2: atomic_write_private, Martin 2026-10-18 D-20261018-Q1 S1; docs/adr/0076" },
-  // Not a persisted format: the share's private build graph, a copy of the selected pages and config.edn in a
-  // tempdir under app cache that is removed before prepare returns (DESIGN §3.1), plus the in-memory gzip of the
-  // share document. Martin 2026-10-18 D-20261018-Q1 S1; docs/adr/0076.
-  "crates/tine-graph-features/src/quick_share.rs": { sites: 3, approval: "Martin 2026-10-18 D-20261018-Q1 S1 (scratch build graph removed before prepare returns, in-memory gzip); docs/adr/0076" },
+  // Not a persisted format: the in-memory gzip of the share document. Martin 2026-10-18 D-20261018-Q1 S1;
+  // docs/adr/0076.
+  "crates/tine-graph-features/src/quick_share.rs": { sites: 1, approval: "Martin 2026-10-18 D-20261018-Q1 S1 (in-memory gzip); docs/adr/0076" },
   // Bench-only NDJSON event log: written only when TINE_BENCH_EVENTS names a
   // path, never read back by Tine, absent in normal use (docs/bench-storage-ab.md
   // on og-storage-perf-ab). Not a persisted format.
@@ -193,6 +192,32 @@ export function readWriterSiteCounts(root) {
   // simulated external edits, out of transaction.rs. Transfer their allowance.
   baseline["crates/tine-store/src/transaction.rs"] -= 5;
   baseline["crates/tine-store/src/transaction/read_checks.rs"] = 5;
+  // The refused-link-scheme list is compiled into tine-core, which answers
+  // membership; its generated-source write moved from the app's build script.
+  // A build output, not a persisted format.
+  baseline["src-tauri/build.rs"] -= 1;
+  baseline["crates/tine-core/build.rs"] = 1;
   const current = Object.fromEntries(currentFiles(root).map((file) => [file, writerSiteCounts(fs.readFileSync(path.join(root, file), "utf8"))]));
   return { current, baseline };
+}
+
+// "is this graph file Org or Markdown" has one answerer,
+// `Format::from_path` (crates/tine-outline/src/page_format.rs); TypeScript asks it
+// through the wasm `page_file_format` (`formatOfFile`) or reads a page DTO's
+// `format`. A production `ends_with(".org")`, `endsWith(".org")` or `\.org$`
+// regex is a second copy of that rule. Other spellings (`extension() ==
+// Some("org")`) are out of this guard's reach.
+const orgExtensionPattern = /\bends_?with\(\s*["']\.org["']\s*\)|\\\.org\$/gi;
+export function orgExtensionSites(source) {
+  return [...productionSource(source).matchAll(orgExtensionPattern)].length;
+}
+
+export function checkOrgExtensionSites(current) {
+  const failures = Object.entries(current).filter(([, count]) => count > 0).map(([file, count]) => `${file}: ${count}`);
+  if (failures.length) throw new Error(`A graph file's format is Format::from_path's answer (TypeScript: formatOfFile or the page DTO's format), never a copy of its extension rule:\n${failures.join("\n")}`);
+}
+
+export function readOrgExtensionSites(root) {
+  return Object.fromEntries(currentFiles(root).filter((file) => file.endsWith(".rs") || file.endsWith(".ts") || file.endsWith(".tsx"))
+    .map((file) => [file, orgExtensionSites(fs.readFileSync(path.join(root, file), "utf8"))]));
 }

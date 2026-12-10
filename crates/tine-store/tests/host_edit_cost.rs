@@ -53,10 +53,69 @@ const ALONE: Graph = Graph {
     no_watcher: false,
 };
 
+#[test]
+fn authored_id_spellings_survive_guarded_saves_byte_exactly() {
+    let _guard = crate::integration_lock();
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("pages")).unwrap();
+    let mut fixtures = Vec::new();
+    for (n, id) in [
+        "aaaaaaaa-0000-4000-8000-000000000001",
+        "AAAAAAAA-0000-4000-8000-000000000001",
+        "aaaaaaaa000040008000000000000001",
+        "urn:uuid:aaaaaaaa-0000-4000-8000-000000000001",
+        "authored-key-é",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for org in [false, true] {
+            for crlf in [false, true] {
+                let format = if org { "org" } else { "md" };
+                let path = format!("pages/Id{n}-{org}-{crlf}.{format}");
+                let source = if org {
+                    format!("* body\n:PROPERTIES:\n:ID: {id}\n:END:\n")
+                } else {
+                    format!("- body\n  id:: {id}\n")
+                };
+                let source = if crlf {
+                    source.replace('\n', "\r\n")
+                } else {
+                    source
+                };
+                fs::write(dir.path().join(&path), &source).unwrap();
+                fixtures.push((path, source));
+            }
+        }
+    }
+    let store = Arc::new(Store::open(dir.path(), Default::default()).unwrap().0);
+    store.whole_graph_reconciled().unwrap();
+    let host = crate::test_host_writer::HostWriter::start(&store);
+    for (path, source) in fixtures {
+        let page = PageId::from(path.as_str());
+        let mut read = store.page(&page).unwrap();
+        read.doc.blocks[0].raw = read.doc.blocks[0].raw.replacen("body", "edited", 1);
+        host.save(
+            EditKind::SaveBlock,
+            &page,
+            tine_store::SaveBase::Existing(read.rev),
+            &read.doc,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(dir.path().join(&path)).unwrap(),
+            source.replacen("body", "edited", 1).as_bytes(),
+            "{path}"
+        );
+    }
+    drop(host);
+    store.close();
+}
+
 /// `edits` submits of the page's first block, each answered before the next,
 /// then publication of the last. Returns the counts from the first submit to
 /// publication, and the page file's final length.
-fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64) {
+fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64, u64) {
     let dir = tempfile::Builder::new()
         .prefix("host-edit-cost-")
         .tempdir()
@@ -85,6 +144,7 @@ fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64) {
         &store,
         &dir.path().join("app"),
         "cost",
+        tine_store::DraftOwnership::Owned,
         |_, _| {},
         move |m| {
             let _ = sink.send(serde_json::to_value(m).unwrap());
@@ -110,6 +170,7 @@ fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64) {
     }
     let mut doc = store.page(&page).unwrap().doc;
     cost_counters::reset();
+    cost_counters::take_byte_hashes();
     for n in 0..edits {
         id += 1;
         doc.blocks[0].raw = format!("after {n}");
@@ -125,12 +186,15 @@ fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64) {
         .unwrap();
         version = answer_version(&mail, id);
     }
-    let published = host.wait_published(
-        session,
-        &[(key.clone(), version, None)],
-        Duration::from_secs(10),
-    );
+    let published = host
+        .wait_published(
+            session,
+            &[(key.clone(), version, None)],
+            Duration::from_secs(10),
+        )
+        .0;
     let counts = cost_counters::snapshot();
+    let hashes = cost_counters::take_byte_hashes();
     assert_eq!(
         format!("{published:?}"),
         "Applied",
@@ -142,15 +206,15 @@ fn edit(blocks: usize, edits: usize, graph: Graph) -> (Counts, u64) {
         .starts_with(&format!("- after {}\n", edits - 1)));
     drop(host);
     store.close();
-    (counts, len)
+    (counts, len, hashes)
 }
 
 #[test]
 fn an_ordinary_edit_is_one_guarded_save_with_no_draft() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for blocks in [1, 60] {
-        let (one, len) = edit(blocks, 1, ALONE);
+        let (one, len, _) = edit(blocks, 1, ALONE);
         eprintln!("I-25 host edit unit cost: blocks={blocks} page bytes={len} one edit={one:?}");
         // One guarded save: the page's temporary file, renamed over the page,
         // then the temp file's and the directory's syncs. No draft record: an
@@ -173,12 +237,12 @@ fn an_ordinary_edit_is_one_guarded_save_with_no_draft() {
 
 #[test]
 fn a_burst_of_submits_is_bounded_by_its_submits() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Five submits answered back to back (the window sends at most one per
     // debounce, 400 ms with a 1 s max wait): the host saves at most once per
     // submit and writes no draft.
-    let (burst, len) = edit(60, 5, ALONE);
+    let (burst, len, _) = edit(60, 5, ALONE);
     eprintln!("I-25 host edit unit cost: 60 blocks, 5 submits={burst:?}");
     assert!(
         burst.files_written <= 5,
@@ -196,7 +260,7 @@ fn a_burst_of_submits_is_bounded_by_its_submits() {
 
 #[test]
 fn an_edits_publication_does_not_scale_with_the_unrelated_graph() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // REVIEW-3b-P2b R4(a): the path from submit to publication (save, index
     // publication, the waiter) reads and stamps the edited page only, on an
@@ -212,10 +276,11 @@ fn an_edits_publication_does_not_scale_with_the_unrelated_graph() {
                 held: 0,
                 no_watcher: true,
             };
-            let (counts, _) = edit(1, 1, graph);
-            eprintln!("R4(a) aged={aged} unrelated={unrelated}: {counts:?}");
-            counts
+            let (counts, _, hashes) = edit(1, 1, graph);
+            eprintln!("R4(a) aged={aged} unrelated={unrelated}: {counts:?} byte hashes={hashes}");
+            (counts, hashes)
         });
+        let ((small, hashes), (large, _)) = (small, large);
         let path = |c: &Counts| {
             [
                 ("full_reads", c.full_reads),
@@ -272,12 +337,20 @@ fn an_edits_publication_does_not_scale_with_the_unrelated_graph() {
             pinned,
             "PC-3: a save's delivery costs exactly this (aged={aged})"
         );
+        // Every in-memory revision (`FileRev::from_bytes`, O(page bytes)) on
+        // the same path. The publication's bookkeeping adds none: it keeps
+        // the revision its indexing hashed (#964 review F1; was 11).
+        assert_eq!(
+            hashes, 10,
+            "PC-4: a successful own publication hashes its bytes once, in indexing \
+             (aged={aged}); exemplar page_host/binding_bridge.rs index()"
+        );
     }
 }
 
 #[test]
 fn an_edit_among_many_held_pages_visits_what_changed() {
-    let _integration_guard = crate::integration_lock();
+    let _integration_guard = crate::exclusive_integration_lock();
     let _case = CASE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // M4 (REVIEW-progress-plan R5): one edit while the window holds many
     // other pages open. Reconcile, draft-index and worker-key work follows
@@ -290,7 +363,7 @@ fn an_edit_among_many_held_pages_visits_what_changed() {
             held: held as usize,
             no_watcher: true,
         };
-        let (counts, _) = edit(1, 1, graph);
+        let (counts, ..) = edit(1, 1, graph);
         eprintln!("M4 held={held}: {counts:?}");
         (held, counts)
     });

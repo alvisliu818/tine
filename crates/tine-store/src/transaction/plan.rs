@@ -2,6 +2,48 @@
 use super::*;
 use crate::{HostEffect, HostExpected, HostOp, Input};
 
+fn planning_lock<T>(
+    lock: &std::sync::Mutex<T>,
+    deadline: tine_core::clock::Instant,
+) -> Result<std::sync::MutexGuard<'_, T>, Why> {
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(_)) => panic!("poisoned planning lock"),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if tine_core::clock::Instant::now() >= deadline {
+            // One deadline mapping for every PagePlan caller, including
+            // preflights that do not go through retained feature writes.
+            return Err(failed(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Tine is still finishing another change to these pages. Try again in a moment.",
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn planning_deadline_reports_retryable_busy_in_user_words() {
+        let lock = std::sync::Mutex::new(());
+        let _held = lock.lock().unwrap();
+        let why = planning_lock(&lock, tine_core::clock::Instant::now()).unwrap_err();
+        let Why::Failed(error) = why else {
+            panic!("a planning deadline must be retryable: {why:?}");
+        };
+        assert_eq!(error.kind, io::ErrorKind::WouldBlock);
+        assert_eq!(
+            error.message,
+            "Tine is still finishing another change to these pages. Try again in a moment."
+        );
+    }
+}
+
 impl PagePlan<'_> {
     /// Prepare this transaction as a page-host operation without publishing
     /// or writing anything. Runs commit's preflight and stages its guarded old
@@ -10,10 +52,14 @@ impl PagePlan<'_> {
     /// move from a non-page source stages only its page destination; the caller
     /// must retire the source after Applied in its own revision-guarded transaction.
     /// Other non-page steps are refused.
+    /// Writer/path acquisition that reaches the planning deadline returns
+    /// `Why::Failed` with `WouldBlock` and a shared user-facing retry message.
+    /// Callers preserve that busy condition rather than report a failed write.
     pub fn plan(mut self) -> Result<HostOp, Why> {
         self.for_host = true;
         self.await_reference_publication();
-        let _writer = self.store.writer.lock().unwrap();
+        let deadline = tine_core::clock::Instant::now() + crate::PageHost::PLANNING_WAIT;
+        let _writer = planning_lock(&self.store.writer, deadline)?;
         let names = self.preflight_names().map_err(|(_, why)| why)?;
         let locks: Vec<_> = names
             .iter()
@@ -23,9 +69,14 @@ impl PagePlan<'_> {
                     .page_lock(&self.store.graph.root.join(file.as_str()))
             })
             .collect();
-        let _guards: Vec<_> = locks.iter().map(|lock| lock.lock().unwrap()).collect();
+        let _guards: Vec<_> = locks
+            .iter()
+            .map(|lock| planning_lock(lock, deadline))
+            .collect::<Result<_, _>>()?;
         let prepared = self.prepare_steps().map_err(|(_, why)| why)?;
         let mut op = HostOp {
+            separate_case_entries: false,
+            inputs: None,
             pages: Vec::new(),
             kinds: self.kinds.clone(),
             policy: Input::Refuse,
@@ -33,6 +84,7 @@ impl PagePlan<'_> {
             publications: None,
             creation_checks: Vec::new(),
             view: self.view.clone(),
+            saved: Vec::new(),
         };
         for (step, prepared) in self.steps.iter().zip(prepared) {
             let page = self.store.as_page(&prepared.src);
@@ -92,6 +144,24 @@ impl PagePlan<'_> {
                         "a host operation requires staged page bytes".into(),
                     )));
                 }
+                if let (Some((path, document)), Some(bytes)) = (prepared.parsed, new.as_deref()) {
+                    // Named from the bytes as a read of them would be (`Store::page_of`),
+                    // at the path serialization already validated.
+                    let entry = std::str::from_utf8(bytes)
+                        .ok()
+                        .and_then(|text| self.store.graph.page_entry_in(&path, Some(text)));
+                    if let Some(entry) = entry {
+                        let (name, kind) = (entry.name, entry.kind);
+                        op.saved.push((
+                            page.clone(),
+                            crate::HostSaved {
+                                name,
+                                kind,
+                                document,
+                            },
+                        ));
+                    }
+                }
                 let effect =
                     new.map_or(HostEffect::Delete, |bytes| HostEffect::Write(bytes.into()));
                 op.pages.push((page, effect, expected));
@@ -100,21 +170,22 @@ impl PagePlan<'_> {
         Ok(op)
     }
 
-    /// The same live slot checks as preflight; a move exempts its source,
-    /// while a CreateNew save also checks its DTO name for unreadable owners.
+    /// Live preflight slot checks, returning a move's local absence proof.
+    /// Moves exempt their source; CreateNew checks its DTO name for unreadable owners.
     pub(crate) fn admission_slot(
         &self,
         file: &FileId,
         name: Option<&str>,
         source: Option<&FileId>,
-    ) -> Result<(), Why> {
+    ) -> Result<bool, Why> {
         if let Some(source) = source {
-            self.available_move_destination(source, file)?;
-            self.twin(file, Some(source))
+            let absent = self.available_move_destination(source, file)?;
+            self.twin(file, Some(source), absent)?;
+            Ok(absent)
         } else if let Some(name) = name {
-            self.page_create_checks(file, name)
+            self.page_create_checks(file, name).map(|()| false)
         } else {
-            self.raw_create_slot(file)
+            self.raw_create_slot(file).map(|()| false)
         }
     }
 }

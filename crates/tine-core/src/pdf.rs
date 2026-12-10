@@ -9,6 +9,7 @@
 
 use crate::doc::{DocBlock, Document};
 use crate::edn::{self, Edn};
+mod sidecar;
 use crate::model::Format;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -197,12 +198,12 @@ fn highlight_from(e: &Edn) -> Option<Highlight> {
 
 fn highlight_to(h: &Highlight) -> Edn {
     let position = Edn::Map(vec![
-        (kw("page"), Edn::Int(h.position.page)),
         (kw("bounding"), rect_to(&h.position.bounding)),
         (
             kw("rects"),
             Edn::List(h.position.rects.iter().map(rect_to).collect()),
         ),
+        (kw("page"), Edn::Int(h.position.page)),
     ]);
     let mut content_pairs = Vec::new();
     if let Some(t) = &h.text {
@@ -231,7 +232,7 @@ fn highlight_to(h: &Highlight) -> Edn {
 
 /// Parse `assets/<key>.edn` contents into highlights.
 pub fn parse_highlights(edn_str: &str) -> Vec<Highlight> {
-    let Some(root) = edn::parse_strict(edn_str) else {
+    let Some(root) = parse_sidecar(edn_str) else {
         return Vec::new();
     };
     root.get("highlights")
@@ -245,7 +246,7 @@ pub fn parse_highlights(edn_str: &str) -> Vec<Highlight> {
 /// fit-width default is their visual equivalent and the original EDN remains
 /// untouched until the user actually changes the view.
 pub fn parse_pdf_state(edn_str: &str) -> PdfState {
-    let Some(root) = edn::parse_strict(edn_str) else {
+    let Some(root) = parse_sidecar(edn_str) else {
         return PdfState::default();
     };
     let highlights = root
@@ -341,26 +342,27 @@ fn merge_highlight(existing: Option<&Edn>, h: &Highlight) -> Edn {
     Edn::Map(merged)
 }
 
-/// Serialize highlights to `assets/<key>.edn`, PRESERVING the foreign content of the
-/// existing file: only the `:highlights` Tine owns are replaced (each deep-merged onto
-/// its prior map), while root `:extra`, any other root keys, and unknown per-highlight
-/// fields round-trip untouched. Rebuilding from our model alone dropped all of it (audit
-/// C#4: Logseq's `:extra`/metadata was silently erased on every highlight edit).
+/// Serialize highlights to `assets/<key>.edn`, deep-merging each edited record onto
+/// its prior map. Preserve foreign root keys, `:extra` and per-highlight metadata.
+/// Unchanged records retain their authored bytes, including strings, numeric tokens
+/// and layout; new records use Logseq's Fipp layout. No I/O is performed here;
+/// the feature layer owns validation and the guarded revision-checked write.
 pub fn write_highlights(highlights: &[Highlight], existing_edn: &str) -> String {
-    let root = edn::parse_strict(existing_edn);
-    let existing_by_id: HashMap<String, Edn> = root
+    let form = sidecar_form(existing_edn);
+    let root = form.as_ref().map(edn::Form::value);
+    let existing_by_id: HashMap<&str, &Edn> = root
         .as_ref()
         .and_then(|r| r.get("highlights"))
         .and_then(Edn::as_vec)
         .map(|v| {
             v.iter()
-                .filter_map(|h| Some((highlight_id(h.get("id")?)?.to_string(), h.clone())))
+                .filter_map(|h| Some((highlight_id(h.get("id")?)?, h)))
                 .collect()
         })
         .unwrap_or_default();
     let mut hl_items: Vec<Edn> = highlights
         .iter()
-        .map(|h| merge_highlight(existing_by_id.get(&h.id), h))
+        .map(|h| merge_highlight(existing_by_id.get(h.id.as_str()).copied(), h))
         .collect();
     // An entry this model cannot read (reversed rect, missing position, a
     // foreign shape) was never shown to the user, so no caller can have
@@ -386,8 +388,8 @@ pub fn write_highlights(highlights: &[Highlight], existing_edn: &str) -> String 
 
     // Keep every existing root key; replace only `:highlights`; ensure `:extra` exists
     // (OG canonical). A new/empty/unparseable file yields the canonical skeleton.
-    let mut pairs: Vec<(Edn, Edn)> = match root {
-        Some(Edn::Map(p)) => p,
+    let mut pairs: Vec<(Edn, Edn)> = match root.as_ref() {
+        Some(Edn::Map(p)) => p.clone(),
         _ => Vec::new(),
     };
     let mut had_highlights = false;
@@ -408,9 +410,20 @@ pub fn write_highlights(highlights: &[Highlight], existing_edn: &str) -> String 
     if !had_extra {
         pairs.push((kw("extra"), Edn::Map(vec![])));
     }
-    let mut s = edn::to_string(&Edn::Map(pairs));
-    s.push('\n');
-    s
+    sidecar::write(
+        &Edn::Map(pairs),
+        form.as_ref().zip(root.as_ref()),
+        existing_edn,
+    )
+}
+
+fn sidecar_form(source: &str) -> Option<edn::Form> {
+    edn::read(source, edn::MAX_INPUT_BYTES, edn::Mode::PdfSidecar)
+}
+
+/// Read a bounded PDF sidecar, including its legacy CR-only comment lines.
+pub fn parse_sidecar(source: &str) -> Option<Edn> {
+    sidecar_form(source).map(|form| form.value_with_tags(false))
 }
 
 // ----------------------------------------------------------------- hls__ page
@@ -443,6 +456,7 @@ pub fn hls_page_document(pdf_filename: &str, label: &str, highlights: &[Highligh
     hls_page_document_for_format(pdf_filename, label, highlights, Format::Md)
 }
 
+#[cfg(any(test, feature = "test-faults"))]
 pub fn hls_page_document_for_format(
     pdf_filename: &str,
     label: &str,
@@ -501,11 +515,8 @@ pub fn merge_hls_page_for_format(
     removed: &HashSet<String>,
     format: Format,
 ) -> Document {
-    let asset_path = format!("../assets/{pdf_filename}");
-    // Start with the generated file::/file-path::, then keep any OTHER pre-block
-    // properties the user added (e.g. tags::) — replacing only the generated two
-    // rather than discarding the whole pre-block.
-    let mut pre_lines = match format {
+    let asset_path = crate::local_target::pdf_asset_pointer(pdf_filename);
+    let pointers = match format {
         Format::Md => vec![
             format!("file:: [{label}]({asset_path})"),
             format!("file-path:: {asset_path}"),
@@ -515,32 +526,63 @@ pub fn merge_hls_page_for_format(
             format!("#+FILE-PATH: {asset_path}"),
         ],
     };
-    if let Some(prev) = existing.and_then(|doc| doc.pre_block.as_deref()) {
+    let pre = if let Some(prev) = existing.and_then(|doc| doc.pre_block.as_deref()) {
         // The parser owns which preamble lines are the page's `file`/`file-path`
         // properties: an example inside a code fence is text and survives.
         let regions = crate::block_regions::parse_document(prev, format == Format::Org);
         if regions.quarantined {
-            // Unparseable preamble (refused input): rewrite nothing we cannot
-            // read. The existing pointers stay as they are; none are generated.
-            pre_lines.clear();
-        }
-        let generated: Vec<crate::block_regions::Range> = regions
-            .page_properties()
-            .filter(|p| matches!(p.key.to_ascii_lowercase().as_str(), "file" | "file-path"))
-            .map(|p| p.line)
-            .collect();
-        let mut at = 0;
-        for line in prev.split_inclusive('\n') {
-            let start = at;
-            at += line.len();
-            if generated.iter().any(|r| r.0 < at && start < r.1) {
-                continue;
+            prev.to_string()
+        } else {
+            let mut found = [false; 2];
+            let mut stale = Vec::new();
+            for property in regions.page_properties() {
+                let index = match property.key.to_ascii_lowercase().as_str() {
+                    "file" => 0,
+                    "file-path" => 1,
+                    _ => continue,
+                };
+                let matches = if index == 1 {
+                    crate::local_target::pdf_asset_file(&property.value) == pdf_filename
+                } else {
+                    use lsdoc::ast::{Inline, Url};
+                    tine_outline::lsdoc_block_parse::parse_inline_bounded(
+                        &property.value,
+                        if format == Format::Org { "org" } else { "md" },
+                    )
+                    .is_some_and(|nodes| {
+                        matches!(nodes.as_slice(),
+                        [Inline::Link { url: Url::Search { v } | Url::File { v }, .. }]
+                            if crate::local_target::pdf_asset_file(v) == pdf_filename)
+                    })
+                };
+                if matches {
+                    found[index] = true;
+                } else {
+                    stale.push(property.line);
+                }
             }
-            let line = line.strip_suffix('\n').unwrap_or(line);
-            pre_lines.push(line.strip_suffix('\r').unwrap_or(line).to_string());
+            let mut pre = String::new();
+            for (index, pointer) in pointers.iter().enumerate() {
+                if !found[index] {
+                    pre.push_str(pointer);
+                    pre.push('\n');
+                }
+            }
+            let mut at = 0;
+            for range in stale {
+                pre.push_str(&prev[at..range.0]);
+                at = range.1;
+            }
+            pre.push_str(&prev[at..]);
+            if found.iter().any(|found| *found) {
+                pre
+            } else {
+                pre.trim_end_matches('\n').to_string()
+            }
         }
-    }
-    let pre = pre_lines.join("\n");
+    } else {
+        pointers.join("\n")
+    };
 
     let by_id: HashMap<&str, &Highlight> = highlights.iter().map(|h| (h.id.as_str(), h)).collect();
     let mut placed: HashSet<&str> = HashSet::new();
@@ -580,6 +622,7 @@ pub fn merge_hls_page_for_format(
     Document {
         pre_block: Some(pre),
         roots,
+        org: format == Format::Org,
     }
 }
 
@@ -592,7 +635,7 @@ fn property_line(key: &str, value: impl std::fmt::Display, format: Format) -> St
 
 fn markdown_annotation(body: &str, metadata: &str) -> String {
     // Logseq's property writer puts properties before a quote-leading body.
-    let start = body.trim_start();
+    let start = tine_outline::lsdoc_block_parse::trim_block_start(body);
     let parsed = tine_outline::lsdoc_block_parse::parse_text_bounded(start, "md");
     let quote =
         |block: Option<&lsdoc::ast::Block>| matches!(block, Some(lsdoc::ast::Block::Quote { .. }));
@@ -710,7 +753,8 @@ fn highlight_block(h: &Highlight, format: Format) -> DocBlock {
             markdown_annotation(&lines[0], &lines[1..].join("\n"))
         } else {
             lines.join("\n")
-        },
+        }
+        .into_boxed_str(),
         children: Vec::new(),
         uuid: Default::default(),
         is_org: format == Format::Org,
@@ -722,6 +766,35 @@ fn highlight_block(h: &Highlight, format: Format) -> DocBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample() -> Highlight {
+        Highlight {
+            id: "5e8f9c7b-1234-5678-abcd-ef1234567890".into(),
+            page: 42,
+            position: Position {
+                page: 42,
+                bounding: Rect {
+                    top: 100.0,
+                    left: 50.0,
+                    width: 400.0,
+                    height: 200.0,
+                    source_width: None,
+                    source_height: None,
+                },
+                rects: vec![Rect {
+                    top: 100.0,
+                    left: 50.0,
+                    width: 400.0,
+                    height: 20.0,
+                    source_width: None,
+                    source_height: None,
+                }],
+            },
+            color: "yellow".into(),
+            text: Some("some highlighted text".into()),
+            image: None,
+        }
+    }
 
     #[test]
     fn r3_quote_annotations_keep_identity_after_creation_and_refresh() {
@@ -790,66 +863,79 @@ mod tests {
     }
 
     #[test]
-    fn multiline_highlight_keeps_one_property_group_after_refresh() {
-        for format in [Format::Md, Format::Org] {
-            let mut h = sample();
-            h.text = Some("First text line\n\n#+BEGIN_NOTE\nexample:: keep\n#+END_NOTE\nSecond text line\nThird text line\n\n".into());
-            let first = hls_page_document_for_format("paper.pdf", "Paper", &[h.clone()], format);
-            h.color = "green".into();
-            let refreshed = merge_hls_page_for_format(
-                Some(&first),
-                "paper.pdf",
-                "Paper",
-                &[h.clone()],
-                &HashSet::new(),
-                format,
-            );
-            for doc in [&first, &refreshed] {
-                let raw = doc.roots[0].raw();
-                assert!(
-                    raw.contains(h.text.as_deref().unwrap()),
-                    "text split by properties: {raw}"
+    fn r3_generated_pdf_pointers_round_trip_and_keep_label() {
+        let mut failures = Vec::new();
+        for file in [
+            "a%20b.pdf",
+            "a%25b.pdf",
+            "a%2Fb.pdf",
+            "a%2Eb.pdf",
+            "a%41b.pdf",
+            "a%FFb.pdf",
+            "nested/a%20b.pdf",
+            "a%ZZ%.pdf",
+            "plain.pdf",
+        ] {
+            for format in [Format::Md, Format::Org] {
+                let doc = merge_hls_page_for_format(
+                    None,
+                    file,
+                    "Original label",
+                    &[],
+                    &HashSet::new(),
+                    format,
                 );
-                assert_eq!(doc.roots[0].property("id").as_deref(), Some(h.id.as_str()));
-                assert_eq!(
-                    doc.roots[0].property("ls-type").as_deref(),
-                    Some("annotation")
+                let serialized = match format {
+                    Format::Md => crate::doc::serialize(&doc),
+                    Format::Org => crate::org::serialize_org(&doc),
+                };
+                let parsed = match format {
+                    Format::Md => crate::doc::parse(&serialized),
+                    Format::Org => crate::org::parse_org(&serialized),
+                };
+                let regions = crate::block_regions::parse_document(
+                    parsed.pre_block.as_deref().unwrap(),
+                    format == Format::Org,
                 );
+                assert_eq!(regions.page_properties().count(), 2);
+                for property in regions.page_properties() {
+                    if property.key.eq_ignore_ascii_case("file-path") {
+                        if crate::local_target::pdf_asset_file(&property.value) != file {
+                            failures.push(format!("{format:?} file-path: {file}"));
+                        }
+                    } else if property.key.eq_ignore_ascii_case("file") {
+                        use lsdoc::ast::{Inline, Url};
+                        let nodes = tine_outline::lsdoc_block_parse::parse_inline_bounded(
+                            &property.value,
+                            if format == Format::Org { "org" } else { "md" },
+                        )
+                        .unwrap();
+                        let [Inline::Link {
+                            url: Url::Search { v } | Url::File { v },
+                            ..
+                        }] = nodes.as_slice()
+                        else {
+                            panic!("{serialized}")
+                        };
+                        if crate::local_target::pdf_asset_file(v) != file {
+                            failures.push(format!("{format:?} file: {file}"));
+                        }
+                    }
+                }
+                let again = merge_hls_page_for_format(
+                    Some(&parsed),
+                    file,
+                    "Replacement label",
+                    &[],
+                    &HashSet::new(),
+                    format,
+                );
+                if again.pre_block != parsed.pre_block {
+                    failures.push(format!("{format:?} second-save label changed: {file}"));
+                }
             }
-            assert_eq!(
-                refreshed.roots[0].property("hl-color").as_deref(),
-                Some("green")
-            );
         }
-    }
-
-    fn sample() -> Highlight {
-        Highlight {
-            id: "5e8f9c7b-1234-5678-abcd-ef1234567890".into(),
-            page: 42,
-            position: Position {
-                page: 42,
-                bounding: Rect {
-                    top: 100.0,
-                    left: 50.0,
-                    width: 400.0,
-                    height: 200.0,
-                    source_width: None,
-                    source_height: None,
-                },
-                rects: vec![Rect {
-                    top: 100.0,
-                    left: 50.0,
-                    width: 400.0,
-                    height: 20.0,
-                    source_width: None,
-                    source_height: None,
-                }],
-            },
-            color: "yellow".into(),
-            text: Some("some highlighted text".into()),
-            image: None,
-        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -1098,7 +1184,7 @@ mod tests {
             h.id
         ));
         let merged = merge_hls_page(Some(&existing), "paper.pdf", "Paper", &[h.clone()]);
-        let raws: Vec<&str> = merged.roots.iter().map(|b| b.raw.as_str()).collect();
+        let raws: Vec<&str> = merged.roots.iter().map(|b| b.raw()).collect();
         assert!(
             raws.iter().any(|r| r.contains("my summary note")),
             "user note dropped: {raws:?}"
@@ -1107,6 +1193,133 @@ mod tests {
             raws.iter().any(|r| r.contains(&h.id)),
             "annotation missing: {raws:?}"
         );
+    }
+
+    #[test]
+    fn merge_hls_page_preserves_matching_asset_properties() {
+        for (format, pre) in [
+            (Format::Md, "tags:: reading\r\nfile:: [Original label](../assets/paper.pdf)\r\nfile-path:: ../assets/paper.pdf\r\n"),
+            (Format::Org, "#+TITLE: hls\r\n#+FILE: [[../assets/paper.pdf][Original label]]\r\n#+FILE-PATH: ../assets/paper.pdf\r\n"),
+        ] {
+            let existing = Document { pre_block: Some(pre.into()), roots: Vec::new(), org: format == Format::Org };
+            let merged = merge_hls_page_for_format(
+                Some(&existing), "paper.pdf", "Different label", &[sample()], &HashSet::new(), format,
+            );
+            assert_eq!(merged.pre_block.as_deref(), Some(pre));
+        }
+    }
+
+    #[test]
+    fn merge_hls_page_preserves_every_spelling_of_the_same_asset() {
+        for format in [Format::Md, Format::Org] {
+            for path in [
+                "../assets/paper.pdf",
+                "assets/paper.pdf",
+                "./assets/paper.pdf",
+                "paper.pdf",
+                "../assets/./paper.pdf",
+                "..\\assets\\paper.pdf",
+                "file:../assets/paper.pdf",
+                "file%3A..%2Fassets%2Fpaper.pdf",
+            ] {
+                let pre = match format {
+                    Format::Md => format!("file:: [Old]({path})\r\nfile-path:: {path}\r\n"),
+                    Format::Org => format!("#+FILE: [[{path}][Old]]\r\n#+FILE-PATH: {path}\r\n"),
+                };
+                let existing = Document {
+                    pre_block: Some(pre.clone()),
+                    roots: Vec::new(),
+                    org: format == Format::Org,
+                };
+                let merged = merge_hls_page_for_format(
+                    Some(&existing),
+                    "paper.pdf",
+                    "NEW",
+                    &[sample()],
+                    &HashSet::new(),
+                    format,
+                );
+                assert_eq!(
+                    merged.pre_block.as_deref(),
+                    Some(pre.as_str()),
+                    "{format:?}: {path}"
+                );
+            }
+            let pre = match format {
+                Format::Md => "file:: [Old](assets/other.pdf)\nfile-path:: assets/other.pdf\n",
+                Format::Org => "#+FILE: [[assets/other.pdf][Old]]\n#+FILE-PATH: assets/other.pdf\n",
+            };
+            let existing = Document {
+                pre_block: Some(pre.into()),
+                roots: Vec::new(),
+                org: format == Format::Org,
+            };
+            let merged = merge_hls_page_for_format(
+                Some(&existing),
+                "paper.pdf",
+                "NEW",
+                &[sample()],
+                &HashSet::new(),
+                format,
+            );
+            let pre = merged.pre_block.unwrap();
+            assert!(pre.contains("NEW"), "{format:?}: {pre}");
+            assert!(!pre.contains("other.pdf"), "{format:?}: {pre}");
+        }
+    }
+
+    #[test]
+    fn multiline_highlight_keeps_one_property_group_after_refresh() {
+        for format in [Format::Md, Format::Org] {
+            let mut h = sample();
+            h.text = Some("First text line\n\n#+BEGIN_NOTE\nexample:: keep\n#+END_NOTE\nSecond text line\nThird text line\n\n".into());
+            let first = hls_page_document_for_format("paper.pdf", "Paper", &[h.clone()], format);
+            h.color = "green".into();
+            let refreshed = merge_hls_page_for_format(
+                Some(&first),
+                "paper.pdf",
+                "Paper",
+                &[h.clone()],
+                &HashSet::new(),
+                format,
+            );
+            for doc in [&first, &refreshed] {
+                let raw = doc.roots[0].raw();
+                assert!(
+                    raw.contains(h.text.as_deref().unwrap()),
+                    "text split by properties: {raw}"
+                );
+                assert_eq!(doc.roots[0].property("id").as_deref(), Some(h.id.as_str()));
+                assert_eq!(
+                    doc.roots[0].property("ls-type").as_deref(),
+                    Some("annotation")
+                );
+            }
+            assert_eq!(
+                refreshed.roots[0].property("hl-color").as_deref(),
+                Some("green")
+            );
+        }
+    }
+
+    #[test]
+    fn merge_hls_page_only_generates_missing_or_stale_pointers() {
+        for pre in [
+            "file:: [Original label](../assets/paper%20name.pdf)\n",
+            "file:: [Original label](../assets/paper%20name.pdf)\nfile-path:: ../assets/old.pdf\n",
+        ] {
+            let existing = Document {
+                pre_block: Some(pre.into()),
+                roots: Vec::new(),
+                org: false,
+            };
+            let merged = merge_hls_page(Some(&existing), "paper name.pdf", "New label", &[]);
+            let pre = merged.pre_block.unwrap();
+            assert!(pre.contains("file:: [Original label](../assets/paper%20name.pdf)\n"));
+            assert!(pre.contains("file-path:: ../assets/paper name.pdf"));
+            assert!(!pre.contains("old.pdf"));
+            assert!(!pre.contains("New label"));
+        }
     }
 
     #[test]
@@ -1186,6 +1399,7 @@ mod tests {
         let existing = Document {
             pre_block: Some(pre_text.clone()),
             roots: Vec::new(),
+            org: false,
         };
         let once = merge_hls_page(Some(&existing), "paper.pdf", "Paper", &[]);
         assert_eq!(once.pre_block.as_deref(), Some(pre_text.as_str()));
@@ -1210,7 +1424,7 @@ mod tests {
         assert_eq!(merged.roots.len(), 2);
         assert_eq!(merged.roots[0].children.len(), 1, "note child preserved");
         assert_eq!(
-            merged.roots[0].children[0].raw,
+            merged.roots[0].children[0].raw(),
             "my note about this highlight"
         );
         assert!(merged.roots[1].raw.contains("second highlight"));
@@ -1245,7 +1459,7 @@ mod tests {
             1,
             "note child must survive a recolor"
         );
-        assert_eq!(merged.roots[0].children[0].raw, "my note");
+        assert_eq!(merged.roots[0].children[0].raw(), "my note");
     }
 
     #[test]

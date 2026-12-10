@@ -5,7 +5,7 @@
 //! references, properties, priority, and Boolean clauses. Unsupported
 //! clauses are returned as diagnostics in `AdvancedResult`.
 
-use crate::model::ReadSnapshot;
+use crate::model::{referenced_names::explicit_reference_spellings, ReadSnapshot};
 use tine_core::date::{JournalDate, JournalFormat};
 use tine_core::doc::{property_key_norm, DocBlock, Document};
 use tine_core::model::{
@@ -18,17 +18,20 @@ use tine_core::query::{
     admit_source, AdvancedResult, QueryExportBatch, QueryExportResult, QueryExportSpec,
 };
 use tine_core::refs;
-mod eval;
+pub(crate) mod eval;
 pub(crate) mod exec;
+mod export_hydration;
 pub(crate) mod index;
 pub(crate) mod link_graph;
 pub(crate) mod memo;
+pub(crate) mod page_counts;
 pub(crate) mod page_properties;
+#[cfg(test)]
+mod reference_spelling_tests;
 #[cfg(test)]
 mod sample_seed_tests;
 pub(crate) use page_properties::page_facets;
-use page_properties::{page_document_is_org, page_property_lines};
-pub(crate) use tine_core::page_properties::{document_page_property_block, page_property_raw};
+pub(crate) use tine_core::page_properties::page_property_raw;
 
 #[derive(Debug, Clone)]
 pub(crate) struct BoundedGroups {
@@ -60,6 +63,7 @@ impl ConstructionBudget {
 
     fn admit_estimated(&mut self, page: &str, payload_bytes: usize) -> bool {
         self.total = self.total.saturating_add(1);
+        // Fixed overhead includes the inline source format.
         let bytes = payload_bytes.saturating_add(page.len()).saturating_add(256);
         if self.exceeded
             || self.rows >= self.max_rows
@@ -99,7 +103,7 @@ impl ConstructionBudget {
 }
 
 /// Walk all blocks of a document depth-first, calling `f(block)`.
-fn walk<'a>(blocks: &'a [DocBlock], f: &mut impl FnMut(&'a DocBlock)) {
+pub(crate) fn walk<'a>(blocks: &'a [DocBlock], f: &mut impl FnMut(&'a DocBlock)) {
     for b in blocks {
         f(b);
         walk(&b.children, f);
@@ -220,9 +224,26 @@ fn result_dto(block: &DocBlock) -> BlockDto {
     block_to_shallow_dto(block)
 }
 
+/// A shallow reference row with its breadcrumb and source thread membership,
+/// so Copy/Export labels or omits a comment row like hydrated export roots.
+fn reference_result_dto(block: &DocBlock, ancestors: &[&DocBlock]) -> BlockDto {
+    let mut dto = result_dto(block);
+    dto.breadcrumb = ancestors
+        .iter()
+        .map(|ancestor| crumb_line(ancestor))
+        .collect();
+    dto.comment = export_hydration::path_in_comment_thread(ancestors, block);
+    dto
+}
+
 #[cfg(test)]
 thread_local! {
     static RESULT_DTO_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CRUMB_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -234,6 +255,8 @@ pub(crate) fn result_dto_constructions() -> usize {
 /// stops the entire depth-first walk, including the current deep page.
 /// A short, single-line label for a block in a breadcrumb trail.
 pub(crate) fn crumb_line(b: &DocBlock) -> String {
+    #[cfg(test)]
+    CRUMB_LINES.with(|count| count.set(count.get().saturating_add(1)));
     let line = b
         .visible_text()
         .lines()
@@ -255,7 +278,7 @@ pub(crate) fn crumb_line(b: &DocBlock) -> String {
 fn collect(
     graph: &ReadSnapshot,
     keep: impl FnMut(&DocBlock) -> bool,
-    keep_page_properties: impl FnMut(&PageEntry, &str) -> Option<BlockDto>,
+    keep_page_properties: impl FnMut(&PageEntry, &str) -> Vec<BlockDto>,
     exclude: Option<&str>,
 ) -> Vec<RefGroup> {
     collect_bounded(
@@ -272,7 +295,7 @@ fn collect(
 fn collect_bounded(
     graph: &ReadSnapshot,
     mut keep: impl FnMut(&DocBlock) -> bool,
-    mut keep_page_properties: impl FnMut(&PageEntry, &str) -> Option<BlockDto>,
+    mut keep_page_properties: impl FnMut(&PageEntry, &str) -> Vec<BlockDto>,
     exclude: Option<&str>,
     max_rows: usize,
     max_bytes: usize,
@@ -289,7 +312,7 @@ fn collect_bounded(
             }
             let mut matched: Vec<BlockDto> = Vec::new();
             if let Some(pre) = doc.pre_block.as_deref() {
-                if let Some(property_ref) = keep_page_properties(entry, pre) {
+                for property_ref in keep_page_properties(entry, pre) {
                     if budget.admit_estimated(
                         &entry.name,
                         tine_core::model::block_dto_estimated_bytes(&property_ref),
@@ -313,12 +336,7 @@ fn collect_bounded(
                     {
                         return None;
                     }
-                    let mut dto = result_dto(block);
-                    dto.breadcrumb = ancestors
-                        .iter()
-                        .map(|ancestor| crumb_line(ancestor))
-                        .collect();
-                    Some(dto)
+                    Some(reference_result_dto(block, ancestors))
                 },
                 &mut matched,
             );
@@ -328,6 +346,7 @@ fn collect_bounded(
                     RefGroup {
                         page: entry.name.clone(),
                         kind: entry.kind,
+                        format: entry.source_format(),
                         blocks: matched,
                         evidence: Vec::new(),
                     },
@@ -353,14 +372,6 @@ fn collect_bounded(
     }
 }
 
-/// True when a block's raw text is only page-header properties (OG treats such
-/// a FIRST block as the page-properties (pre-)block). One answerer: the parser's
-/// page header, minus the block-scoped exemption (GH #210/#540): the shared
-/// `model::is_page_header_candidate`, the same answerer save-time promotion uses.
-fn is_properties_only(raw: &str) -> bool {
-    crate::model::is_page_header_candidate(raw.trim_end_matches(['\n', '\r']))
-}
-
 /// Map of `alias::` → canonical page name (original case). The alias key is
 /// normalized for lookup. Page-level `alias::` comes from the page pre-block
 /// (Logseq's on-disk file convention) OR — when the user typed it as the first
@@ -382,58 +393,16 @@ pub(crate) fn document_aliases(doc: &Document) -> Vec<String> {
     aliases
 }
 
-/// The text a page's own properties, aliases included, are read from: the
-/// pre-block when the page has one, else a properties-only FIRST root (the
-/// page-properties block in OG, written back as a pre-block on save there;
-/// GH #62), else none. The one header rule of the alias answer
-/// ([`document_alias_spellings`]); a merge reads both pages' aliases and
-/// writes the united header through it (REG-CM-MERGE-LOSES-ALIASES).
-pub fn page_header_text<'a>(
-    pre_block: Option<&'a str>,
-    first_root: Option<&'a str>,
-) -> Option<&'a str> {
-    match pre_block {
-        Some(pre) => Some(pre),
-        None => first_root.filter(|raw| is_properties_only(raw)),
-    }
-}
-
-/// True for a page-header property key that declares aliases: `alias` and
-/// `aliases`, in any case. OG reads only `alias::` as an alias
-/// (`graph_parser/extract.cljc`, `(:alias properties)`) and `aliases::` only as
-/// a reference-valued key; Tine and the conceptual model read both (named OG
-/// difference, D-20261018-M2, K-Q1 2026-11-03). The alias answer and the merge
-/// both ask this.
-pub fn is_alias_key(key: &str) -> bool {
-    let key = property_key_norm(key);
-    key == "alias" || key == "aliases"
-}
-
 /// Authored spellings for display/insertion. Identity consumers use
 /// `document_aliases` or `page_key`; case-only edits must refresh this projection.
+/// The answer is `tine_core::page_header::page_alias_spellings`, the same code
+/// the frontend's page header runs through wasm.
 pub(crate) fn document_alias_spellings(doc: &Document) -> Vec<String> {
-    let alias_text = page_header_text(doc.pre_block.as_deref(), doc.roots.first().map(|b| b.raw()));
-    let Some(text) = alias_text else {
-        return Vec::new();
-    };
-    let mut aliases = Vec::new();
-    for (k, v) in page_property_lines(text, page_document_is_org(doc)) {
-        if is_alias_key(&k) {
-            let trimmed = v.trim();
-            if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-                continue;
-            }
-            aliases.extend(tine_core::property_refs::linkable_names(
-                &v,
-                page_document_is_org(doc),
-            ));
-        }
-    }
-    // Collapse duplicate identities while retaining a deterministic spelling.
-    aliases.sort_unstable();
-    let mut seen = std::collections::HashSet::new();
-    aliases.retain(|alias| seen.insert(refs::page_key(alias)));
-    aliases
+    tine_core::page_header::page_alias_spellings(
+        doc.pre_block.as_deref(),
+        doc.roots.first().map(|b| b.raw()),
+        doc.org,
+    )
 }
 
 #[cfg(test)]
@@ -450,17 +419,18 @@ fn sorted_alias_owners(
 }
 
 mod page_names;
-pub(crate) use page_names::{real_page_names, RealPageNames};
+pub(crate) use page_names::{real_page_names, RealPageNames, RealPageOwners};
 
 mod alias_relation;
-pub(crate) use alias_relation::{AliasEdges, AliasRelation, AliasRow};
+pub(crate) use alias_relation::{alias_group_members, AliasEdges, AliasRelation, AliasRow};
 
 /// Resolve a requested page/alias to its canonical display name, the complete
 /// alias-connected component, and the real page to exclude as self. The
 /// normalized component is shared by backlinks, unlinked references, and their
 /// scoped-invalidation predicates so those paths cannot drift.
+#[cfg(test)]
 fn equivalent_page_names(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     edges: &AliasEdges,
     target: &str,
 ) -> (String, Vec<String>, String) {
@@ -468,7 +438,7 @@ fn equivalent_page_names(
 }
 
 fn equivalent_page_names_with(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     edges: &AliasEdges,
     target: &str,
     widen: impl Fn(&str) -> Vec<String>,
@@ -510,141 +480,227 @@ fn equivalent_page_names_with(
     (canonical, component.into_iter().collect(), self_page)
 }
 
+/// `explicit`: the names serve explicit-reference matching (Linked
+/// References, tags, the link table), so referenced looser spellings of a
+/// journal's day join them ([`referenced_day_keys`]). Plain-text matching
+/// (Unlinked References) keeps the rendered spellings only: its answer must
+/// not depend on what other pages link.
 fn graph_equivalent_page_names(
     graph: &ReadSnapshot,
     target: &str,
+    explicit: bool,
 ) -> (String, Vec<String>, String) {
-    let format = journal_format(graph.config());
+    let format = graph.config().journal_format();
     graph_equivalent_page_names_with(
         &real_page_names(graph),
         &graph.alias_edges(),
         &format,
         target,
+        // Keyed: only claimants of the day's title (cost audit 2026-11-02
+        // row 8; was a parse of every journal name per day shown). The same
+        // lookup scoped unlinked invalidation uses (I-12).
         |day| {
-            // O(journals) name parses, only for a date-shaped target.
-            graph
-                .page_list_arc()
-                .iter()
-                .find(|entry| {
-                    entry.kind == PageKind::Journal && format.parse(&entry.name) == Some(day)
-                })
-                .map(|entry| entry.name.clone())
+            #[cfg(test)]
+            JOURNAL_DAY_LOOKUPS.with(|count| count.set(count.get() + 1));
+            graph.reference_journal_name(day)
+        },
+        |day| {
+            if explicit {
+                referenced_day_keys(explicit_reference_spellings(graph), &format, day)
+            } else {
+                Vec::new()
+            }
         },
     )
 }
 
+/// The names a query reference leaf (`[[A]]`, `refs`, `#A`, TQL `ref` /
+/// `direct_ref`) matches for `target` (D-20261019-Q8, conformance S10/S12):
+/// exactly the Linked References panel's names
+/// ([`graph_equivalent_page_names`] with `explicit` set, the one answerer of
+/// "which names denote this page"), returned as the page keys of the alias
+/// class and the journal-day spellings. The panel also takes the referenced
+/// names that parse to a journal day of the class ([`referenced_day_keys`]):
+///
+/// - `spelled` (one execution over `graph`): so does this, and `days` is
+///   empty. A reference then matches by key, with no date parse per
+///   reference; the answer is the panel's over this snapshot.
+/// - otherwise (a plan's own classes, read by the memo carry and the
+///   mounted-query touch test across later generations): the DAYS are kept
+///   instead, and each reference is asked whether it parses to one
+///   ([`eval::reference_day`], the test `referenced_day_keys` applies). The
+///   test is then a function of the evaluated page alone, so a link typed
+///   elsewhere cannot make it stale.
+///
+/// Cost: O(component log P) plus one title lookup per journal day reached;
+/// `spelled` adds `referenced_day_keys`' O(R) digit checks per day.
+///
+/// A date spelling other than the journal's title (`[[22.10.2026]]` under a
+/// file-name format) names the journal itself (the page key folds the date,
+/// S12), so the journal's alias group joins: the class is the union of the
+/// spelling's and the journal's.
+pub(crate) fn reference_class(
+    graph: &ReadSnapshot,
+    target: &str,
+    spelled: bool,
+) -> (Vec<String>, Vec<i64>) {
+    let format = graph.config().journal_format();
+    let real = real_page_names(graph);
+    let edges = graph.alias_edges();
+    let days = std::cell::RefCell::new(Vec::new());
+    let class_of = |name: &str| {
+        graph_equivalent_page_names_with(
+            &real,
+            &edges,
+            &format,
+            name,
+            |day| graph.reference_journal_name(day),
+            |day| {
+                if spelled {
+                    referenced_day_keys(explicit_reference_spellings(graph), &format, day)
+                } else {
+                    days.borrow_mut().push(day.ordinal_key());
+                    Vec::new()
+                }
+            },
+        )
+        .1
+    };
+    let keys = class_of(target);
+    let mut days = days.into_inner();
+    days.sort_unstable();
+    days.dedup();
+    (keys, days)
+}
+
+/// The explicitly referenced name keys that denote `day` by the graph's one
+/// date answerer ([`JournalFormat::parse`]): `2026-10-2` and `October 22nd,
+/// 2026` reach the Oct 22nd journal because they parse to it, not because a
+/// list renders them. O(R) digit checks over the snapshot's explicit
+/// reference index, a parse only for digit-bearing names; no index of its own.
+pub(crate) fn referenced_day_keys<'a>(
+    names: impl Iterator<Item = &'a str>,
+    format: &JournalFormat,
+    day: JournalDate,
+) -> Vec<String> {
+    let may_spell = JournalFormat::day_spelling_prefilter(day);
+    names
+        .filter(|name| {
+            may_spell(name) && eval::reference_day(name, format) == Some(day.ordinal_key())
+        })
+        .map(refs::page_key)
+        .collect()
+}
+
+pub(crate) use panel_resolver::PanelResolver;
+mod panel_resolver;
+
 /// [`graph_equivalent_page_names`] with its graph reads supplied: the real
-/// page names, the alias relation, the journal format and the FIRST journal
-/// page (page-list order) of a day. The link table resolves every page through
-/// this one body with a precomputed day lookup, so the Linked References panel
-/// and `links` / `linked_by` cannot drift (I-12).
+/// page names, the alias relation, the journal format, the FIRST journal
+/// page (page-list order) of a day, and the referenced keys that denote a day.
+/// The link table resolves every page through this one body with precomputed
+/// lookups, so the Linked References panel and `links` / `linked_by` cannot
+/// drift (I-12).
+///
+/// A journal's names are its spellings and every referenced name that parses
+/// to its day, whether the journal is the target or a member of the target's
+/// alias group (S5). An ordinary page named like a date keeps its own name
+/// only (P2, pending Martin).
 pub(crate) fn graph_equivalent_page_names_with(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     edges: &AliasEdges,
     format: &JournalFormat,
     target: &str,
-    journal_for_day: impl FnOnce(JournalDate) -> Option<String>,
+    journal_for_day: impl Fn(JournalDate) -> Option<String>,
+    referenced_for_day: impl Fn(JournalDate) -> Vec<String>,
 ) -> (String, Vec<String>, String) {
-    let mut resolved = equivalent_page_names(real_pages, edges, target);
-    let Some(target_day) = format.parse(target) else {
-        return resolved;
+    let target_key = refs::page_key(target);
+    let ordinary = |key: &str| {
+        real_pages
+            .opening_entry(key)
+            .is_some_and(|entry| entry.kind == PageKind::Page)
     };
-    let Some(journal_name) = journal_for_day(target_day) else {
-        // A date with no real page is an editable virtual journal. Keep real
-        // ordinary pages and aliases intact; only fileless dates share spellings.
-        if real_pages.get(&refs::page_key(&resolved.0)).is_none() {
-            let title = format.title(target_day);
-            let spellings = journal_spelling_keys(format, target_day, &title);
-            if spellings.iter().any(|name| real_pages.get(name).is_some()) {
-                return resolved;
-            }
-            resolved.1.extend(spellings);
-            resolved.1.sort();
-            resolved.1.dedup();
-            resolved.0 = title.clone();
-            resolved.2 = title;
+    let target_day = (!ordinary(&target_key))
+        .then(|| {
+            format
+                .parse(target)
+                .or_else(|| edges.date(&target_key).map(JournalDate::from_ordinal))
+        })
+        .flatten();
+    let visited_days = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let mut resolved = equivalent_page_names_with(real_pages, edges, target, |key| {
+        if ordinary(key) {
+            return Vec::new();
         }
-        return resolved;
-    };
-    resolved
-        .1
-        .extend(journal_spelling_keys(format, target_day, &journal_name));
-    resolved.1.sort();
-    resolved.1.dedup();
-    resolved.0 = journal_name.clone();
-    resolved.2 = journal_name;
+        let day = if key == target_key {
+            target_day
+        } else {
+            edges
+                .date(key)
+                .map(JournalDate::from_ordinal)
+                .or_else(|| format.parse(key))
+        };
+        let Some(day) = day else { return Vec::new() };
+        if !visited_days.borrow_mut().insert(day) {
+            return Vec::new();
+        }
+        journal_spelling_keys(format, day, &format.title(day))
+            .into_iter()
+            .chain(edges.date_names(day).cloned())
+            .chain(referenced_for_day(day))
+            .filter(|name| !ordinary(name))
+            .collect()
+    });
+    if let Some(day) = target_day {
+        if let Some(journal) = journal_for_day(day) {
+            resolved.0 = journal.clone();
+            resolved.2 = journal;
+        } else if !resolved.1.iter().any(|key| real_pages.get(key).is_some()) {
+            resolved.0 = format.title(day);
+            resolved.2.clear(); // A virtual day has no physical self to exclude.
+        }
+    }
     resolved
 }
 
-/// The graph's journal date format (title/file patterns from its config).
-pub(crate) fn journal_format(config: &tine_core::config::Config) -> JournalFormat {
-    JournalFormat::new(
-        config.journal_file_name_format.as_deref(),
-        config.journal_page_title_format.as_deref(),
-    )
-}
-
-/// Every spelling of a journal day a link may use to reach that journal (GH #481,
-/// master ee7730b48): its own name, the graph's title/file forms, the default
-/// title/file forms and ISO `yyyy-MM-dd`, as page keys. The one definition both
-/// query-time resolution and scoped invalidation use (I-12).
+/// The rendered spellings of a journal day (GH #481): its own name plus every
+/// rendering of the day in the graph's one parse list
+/// ([`JournalFormat::spellings`]), as page keys. Looser spellings a link may
+/// use (`2026-10-2`) are added where references are known
+/// ([`referenced_day_keys`]); scoped invalidation reads them from the changed
+/// page itself.
 pub(crate) fn journal_spelling_keys(
     format: &JournalFormat,
     day: JournalDate,
     journal_name: &str,
 ) -> Vec<String> {
-    [
-        journal_name.to_string(),
-        format.title(day),
-        format.file_stem(day),
-        day.title(),
-        day.file_stem(),
-        format!("{:04}-{:02}-{:02}", day.year, day.month, day.day),
-    ]
-    .iter()
-    .map(|spelling| refs::page_key(spelling))
-    .collect()
-}
-
-/// Scoped invalidation cannot see which journal pages exist, so a date-shaped
-/// target is widened by every accepted spelling of its day whether or not that
-/// journal exists: it may evict an unaffected entry but never keep a stale one.
-fn widen_for_journal_day(names_norm: &mut Vec<String>, format: &JournalFormat, target: &str) {
-    if let Some(day) = format.parse(target) {
-        names_norm.extend(journal_spelling_keys(format, day, target));
-        names_norm.sort();
-        names_norm.dedup();
-    }
+    std::iter::once(journal_name.to_string())
+        .chain(format.spellings(day))
+        .map(|spelling| refs::page_key(&spelling))
+        .collect()
 }
 
 fn invalidation_page_names(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     aliases: &AliasEdges,
     journal: &JournalFormat,
     target: &str,
 ) -> (String, Vec<String>) {
-    let (canonical, mut names, _) = equivalent_page_names(real_pages, aliases, target);
-    widen_for_journal_day(&mut names, journal, target);
+    let (canonical, names, _) = graph_equivalent_page_names_with(
+        real_pages,
+        aliases,
+        journal,
+        target,
+        |_| None,
+        |_| Vec::new(),
+    );
     (canonical, names)
 }
 
 /// The same conservative closure as scoped backlink/unlinked invalidation.
 /// Unlike query-time canonical journal selection, this never scans journals.
 pub(crate) fn reference_invalidation_names(graph: &ReadSnapshot, target: &str) -> Vec<String> {
-    let journal = journal_format(graph.config());
-    // Include aliases of day spellings, and day spellings reached via aliases.
-    // This uses the same component traversal, visiting each key once.
-    equivalent_page_names_with(
-        &real_page_names(graph),
-        &graph.alias_edges(),
-        target,
-        |name| {
-            let mut names = Vec::new();
-            widen_for_journal_day(&mut names, &journal, name);
-            names
-        },
-    )
-    .1
+    graph_equivalent_page_names(graph, target, false).1
 }
 
 fn page_property_block(entry: &PageEntry, pre: &str) -> Option<DocBlock> {
@@ -667,19 +723,66 @@ fn page_property_block_with_config(
         "page-property:{:?}:{}",
         entry.kind,
         refs::page_key(&entry.name)
-    );
+    )
+    .into();
     Some(block)
 }
 
-/// The header pre-block when it references block `uuid`, as a page-property row.
-fn page_property_referrer(entry: &PageEntry, pre: &str, uuid: &str) -> Option<BlockDto> {
-    let block = page_property_block(entry, pre)?;
-    if !block.projection().block_refs().iter().any(|r| r == uuid) {
-        return None;
+/// The pre-block's blocks a reference question reads, in page order: the
+/// page-property header block (identity `page-property:…`), then the prose
+/// before the first block (`page_properties::preamble_content_range`, CM step
+/// 2 batch 8; identity `page-preamble:…`), both from one parse of the
+/// pre-block (`page_properties::pre_block_parts`). The ordinal of both in the
+/// reference candidate signatures is 0 (`model.rs reference_signatures`).
+pub(crate) fn pre_blocks_with_config(
+    entry: &PageEntry,
+    pre: &str,
+    config: &tine_core::query::atom::ParseConfig,
+) -> impl Iterator<Item = DocBlock> {
+    let is_org = Format::from_path(&entry.path) == Format::Org;
+    let (raw, prose) = tine_core::page_properties::pre_block_parts(pre, is_org);
+    let key = refs::page_key(&entry.name);
+    let mut out = Vec::with_capacity(2);
+    if !raw.is_empty() {
+        let mut block =
+            tine_core::page_properties::property_projection_with_config(&raw, is_org, config);
+        block.uuid = format!("page-property:{:?}:{key}", entry.kind).into();
+        out.push(block);
     }
-    let mut dto = block_to_shallow_dto(&block);
-    dto.page_property = true;
-    Some(dto)
+    if let Some(range) = prose {
+        let mut block = tine_core::page_properties::property_projection_with_config(
+            &pre[range],
+            is_org,
+            config,
+        );
+        block.uuid = format!("page-preamble:{:?}:{key}", entry.kind).into();
+        out.push(block);
+    }
+    out.into_iter()
+}
+
+/// A reference row for one of [`pre_blocks_with_config`]'s blocks: the
+/// header one is a page-property row, the prose one a preamble row.
+fn pre_block_dto(block: &DocBlock) -> BlockDto {
+    let mut dto = block_to_shallow_dto(block);
+    mark_pre_block_dto(&mut dto, block);
+    dto
+}
+
+fn mark_pre_block_dto(dto: &mut BlockDto, block: &DocBlock) {
+    if block.uuid.text().starts_with("page-preamble:") {
+        dto.page_preamble = true;
+    } else {
+        dto.page_property = true;
+    }
+}
+
+/// A pre-block referencing block `uuid`, as a page-property or preamble row.
+fn page_property_referrers(entry: &PageEntry, pre: &str, uuid: &str) -> Vec<BlockDto> {
+    pre_blocks_with_config(entry, pre, &tine_core::query::atom::ParseConfig::default())
+        .filter(|block| block.projection().block_refs().iter().any(|r| r == uuid))
+        .map(|block| pre_block_dto(&block))
+        .collect()
 }
 
 /// Parser-owned explicit page-reference targets contributed by one physical
@@ -691,7 +794,7 @@ pub(crate) fn document_explicit_reference_names(
     doc: &Document,
     config: &tine_core::config::Config,
 ) -> Vec<String> {
-    explicit_reference_names_where(entry, doc, config, &|_| true, true)
+    explicit_reference_names_where(entry, doc, config, &|_| true, true, true)
 }
 
 /// Publication uses the same parser/policy projection, selecting changed
@@ -707,8 +810,9 @@ pub(crate) fn changed_explicit_reference_names(
         entry,
         doc,
         config,
-        &|block| changed.contains(&block.uuid),
+        &|block| changed.contains(&*block.uuid.text()),
         header_changed,
+        false,
     )
 }
 
@@ -718,8 +822,14 @@ fn explicit_reference_names_where(
     config: &tine_core::config::Config,
     accept: &dyn Fn(&DocBlock) -> bool,
     include_header: bool,
+    normalized: bool,
 ) -> Vec<String> {
-    fn collect(blocks: &[DocBlock], names: &mut Vec<String>, accept: &dyn Fn(&DocBlock) -> bool) {
+    fn collect(
+        blocks: &[DocBlock],
+        names: &mut Vec<String>,
+        accept: &dyn Fn(&DocBlock) -> bool,
+        normalized: bool,
+    ) {
         for block in blocks {
             if accept(block) {
                 names.extend(
@@ -729,20 +839,27 @@ fn explicit_reference_names_where(
                         .explicit
                         .iter()
                         .flat_map(|reference| refs::namespace_refs(&reference.name))
-                        .map(refs::page_key),
+                        .map(|name| {
+                            if normalized {
+                                refs::page_key(name)
+                            } else {
+                                name.to_owned()
+                            }
+                        }),
                 );
             }
-            collect(&block.children, names, accept);
+            collect(&block.children, names, accept, normalized);
         }
     }
 
     let mut names = Vec::new();
-    if let Some(block) = doc
+    for block in doc
         .pre_block
         .as_deref()
         .filter(|_| include_header)
-        .and_then(|pre| {
-            page_property_block_with_config(
+        .into_iter()
+        .flat_map(|pre| {
+            pre_blocks_with_config(
                 entry,
                 pre,
                 &tine_core::query::atom::ParseConfig::from_config(config),
@@ -756,10 +873,16 @@ fn explicit_reference_names_where(
                 .explicit
                 .iter()
                 .flat_map(|reference| refs::namespace_refs(&reference.name))
-                .map(refs::page_key),
+                .map(|name| {
+                    if normalized {
+                        refs::page_key(name)
+                    } else {
+                        name.to_owned()
+                    }
+                }),
         );
     }
-    collect(&doc.roots, &mut names, accept);
+    collect(&doc.roots, &mut names, accept, normalized);
     names.sort_unstable();
     names.dedup();
     names
@@ -781,7 +904,7 @@ fn block_reference_evidence(
         config,
     );
     (!result.occurrences.is_empty()).then(|| ReferenceBlockEvidence {
-        block_id: block.uuid.clone(),
+        block_id: block.uuid.to_string(),
         occurrences: result.occurrences,
         total: result.total,
         truncated: result.truncated,
@@ -837,7 +960,14 @@ fn collect_reference_occurrences_bounded(
     let mut budget = ConstructionBudget::new(max_rows, max_bytes);
     // Folded once per query, shared by every block (GH #623, I-25).
     let needles = tine_core::reference_evidence::ReferenceNeedles::new(names_norm);
-    let candidate_pages = graph.reference_candidate_pages(names_norm, kind);
+    // Explicit references: the panel's members (the one membership rule);
+    // unlinked references: the plain-text candidate prefilter.
+    let (membership, candidate_pages) = if kind == ReferenceKind::Explicit {
+        let (members, pages) = graph.explicit_panel(names_norm, self_page);
+        (Some(members), pages)
+    } else {
+        (None, graph.reference_candidate_pages(names_norm, kind))
+    };
     let groups = {
         let pages = candidate_pages.pages.as_slice();
         let mut groups: Vec<(Option<i64>, RefGroup)> = Vec::new();
@@ -851,18 +981,28 @@ fn collect_reference_occurrences_bounded(
             }
             let mut blocks = Vec::new();
             let mut evidence = Vec::new();
-            if let Some(mut block) = doc
+            // Both pre-blocks (header, then the preamble's prose) share
+            // signature slot 0.
+            for (pre_ordinal, mut block) in doc
                 .pre_block
                 .as_deref()
-                .filter(|_| candidate_pages.admits(page, 0))
-                .and_then(|pre| {
-                    page_property_block_with_config(
+                .filter(|_| membership.is_some() || candidate_pages.admits(page, 0))
+                .into_iter()
+                .flat_map(|pre| {
+                    pre_blocks_with_config(
                         entry,
                         pre,
                         &tine_core::query::atom::ParseConfig::from_config(config),
                     )
                 })
+                .enumerate()
             {
+                if let Some(members) = &membership {
+                    let slot = *graph.pages.positions.get(entry.rel_path_str()).unwrap();
+                    if !members.contains(slot, pre_ordinal as u32) {
+                        continue;
+                    }
+                }
                 if budget.closed() {
                     if block_has_reference(&block, &needles, kind, config) {
                         budget.deny_match();
@@ -870,8 +1010,7 @@ fn collect_reference_occurrences_bounded(
                 } else if let Some(hit) =
                     block_reference_evidence(&block, canonical, &needles, kind, config)
                 {
-                    let mut dto = block_to_shallow_dto(&block);
-                    dto.page_property = true;
+                    let dto = pre_block_dto(&block);
                     let estimated = tine_core::model::block_dto_estimated_bytes(&dto)
                         .saturating_add(reference_evidence_estimated_bytes(&hit));
                     if budget.admit_estimated(&entry.name, estimated) {
@@ -892,7 +1031,13 @@ fn collect_reference_occurrences_bounded(
                 &mut path,
                 &mut |block, _| {
                     ordinal.set(ordinal.get() + 1);
-                    if !candidate_pages.admits(page, ordinal.get()) {
+                    let admitted = if let Some(members) = &membership {
+                        let slot = *graph.pages.positions.get(entry.rel_path_str()).unwrap();
+                        members.contains(slot, ordinal.get() as u32 + 1)
+                    } else {
+                        candidate_pages.admits(page, ordinal.get())
+                    };
+                    if !admitted {
                         None
                     } else if construction_closed.get() {
                         block_has_reference(block, &needles, kind, config).then_some(None)
@@ -913,12 +1058,7 @@ fn collect_reference_occurrences_bounded(
                         return None;
                     }
                     construction_closed.set(budget.closed());
-                    let mut dto = result_dto(block);
-                    dto.breadcrumb = ancestors
-                        .iter()
-                        .map(|ancestor| crumb_line(ancestor))
-                        .collect();
-                    Some((dto, hit))
+                    Some((reference_result_dto(block, ancestors), hit))
                 },
                 &mut found,
             );
@@ -944,6 +1084,7 @@ fn collect_reference_occurrences_bounded(
                         RefGroup {
                             page: entry.name.clone(),
                             kind: entry.kind,
+                            format: entry.source_format(),
                             blocks,
                             evidence,
                         },
@@ -967,7 +1108,7 @@ fn collect_reference_occurrences_bounded(
 
 #[cfg(test)]
 pub(crate) fn backlinks(graph: &ReadSnapshot, target: &str) -> Vec<RefGroup> {
-    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target);
+    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target, true);
     collect_reference_occurrences(
         graph,
         &canonical,
@@ -977,13 +1118,16 @@ pub(crate) fn backlinks(graph: &ReadSnapshot, target: &str) -> Vec<RefGroup> {
     )
 }
 
+/// The Linked References panel's blocks for `target`.
+///
+/// Selection and CM-COUNT cardinalities share the snapshot membership owner.
 pub(crate) fn backlinks_bounded(
     graph: &ReadSnapshot,
     target: &str,
     max_rows: usize,
     max_bytes: usize,
 ) -> BoundedGroups {
-    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target);
+    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target, true);
     collect_reference_occurrences_bounded(
         graph,
         &canonical,
@@ -1007,26 +1151,9 @@ pub(crate) fn tagged_pages_query(
     target: &str,
 ) -> tine_core::query::ir::Query {
     use tine_core::query::ir::{Anchor, Query, Source};
-    let (_, names_norm, _) = graph_equivalent_page_names(graph, target);
+    let (_, names_norm, _) = graph_equivalent_page_names(graph, target, true);
     let filter = tine_core::query::og::page_tags_filter(names_norm);
     Query::new(Anchor::Page, filter, Source::Builder)
-}
-
-/// The other names of `target`'s alias group (D-20261019-AL1/AL2) as (page
-/// key, the least spelling an `alias::` declared it with, else the key);
-/// `target` itself is not one. The group is the alias component Linked
-/// References use, without the journal-day spellings. Cost: O(component log
-/// P), with the generation's real-name table.
-pub(crate) fn alias_group_members(graph: &ReadSnapshot, target: &str) -> Vec<(String, String)> {
-    let real = real_page_names(graph);
-    let edges = graph.alias_edges();
-    let (_, component, _) = equivalent_page_names(&real, &edges, target);
-    let own = refs::page_key(target);
-    component
-        .into_iter()
-        .filter(|key| *key != own)
-        .map(|key| (key.clone(), graph.alias_spelling(&key).unwrap_or(key)))
-        .collect()
 }
 
 const BACKLINK_FILTER_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -1104,10 +1231,7 @@ fn backlink_filter_entry(
         // property boundary and explicit reference tokens are parser-owned;
         // top-level plain text supplies the additional comma-separated names.
         for (key, value) in projection.properties() {
-            if !(key.eq_ignore_ascii_case("tags")
-                || key.eq_ignore_ascii_case("alias")
-                || key.eq_ignore_ascii_case("aliases"))
-            {
+            if !tine_core::query::atom::is_editable_linkable_built_in(key) {
                 continue;
             }
             let quoted = value.trim();
@@ -1134,7 +1258,7 @@ fn backlink_filter_entry(
     BacklinkFilterEntry {
         page: page.to_string(),
         kind,
-        block_id: block.uuid.clone(),
+        block_id: block.uuid.to_string(),
         text,
         facets,
         truncated: text_truncated || facets_truncated,
@@ -1150,7 +1274,7 @@ pub(crate) fn backlink_filter_context(
     target: &str,
     targets: &[BacklinkFilterTarget],
 ) -> BacklinkFilterContext {
-    let (_, names_norm, _) = graph_equivalent_page_names(graph, target);
+    let (_, names_norm, _) = graph_equivalent_page_names(graph, target, true);
     let excluded_refs = names_norm
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
@@ -1175,12 +1299,12 @@ pub(crate) fn backlink_filter_context(
                 continue;
             };
             if let Some(pre) = document.pre_block.as_deref() {
-                if let Some(block) = page_property_block_with_config(
+                for block in pre_blocks_with_config(
                     page,
                     pre,
                     &tine_core::query::atom::ParseConfig::from_config(graph.config()),
                 ) {
-                    if ids.contains(&block.uuid) {
+                    if ids.contains(&*block.uuid.text()) {
                         let entry = backlink_filter_entry(
                             &page.name,
                             page.kind,
@@ -1212,7 +1336,7 @@ pub(crate) fn backlink_filter_context(
                 out: &mut Vec<&'a DocBlock>,
             ) {
                 for block in blocks {
-                    if ids.contains(&block.uuid) {
+                    if ids.contains(&*block.uuid.text()) {
                         out.push(block);
                     }
                     collect(&block.children, ids, out);
@@ -1270,7 +1394,7 @@ pub(crate) fn block_referrers(graph: &ReadSnapshot, uuid: &str) -> Vec<RefGroup>
     collect(
         graph,
         |b| b.projection().block_refs().iter().any(|r| r == u),
-        |entry, pre| page_property_referrer(entry, pre, u),
+        |entry, pre| page_property_referrers(entry, pre, u),
         None,
     )
 }
@@ -1292,7 +1416,7 @@ pub(crate) fn block_referrers_bounded(
     collect_bounded(
         graph,
         |b| b.projection().block_refs().iter().any(|r| r == u),
-        |entry, pre| page_property_referrer(entry, pre, u),
+        |entry, pre| page_property_referrers(entry, pre, u),
         None,
         max_rows,
         max_bytes,
@@ -1304,7 +1428,7 @@ pub(crate) fn block_referrers_bounded(
 /// with the corresponding occurrence evidence.
 #[cfg(test)]
 pub(crate) fn unlinked_refs(graph: &ReadSnapshot, target: &str) -> Vec<RefGroup> {
-    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target);
+    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target, false);
     collect_reference_occurrences(
         graph,
         &canonical,
@@ -1320,7 +1444,7 @@ pub(crate) fn unlinked_refs_bounded(
     max_rows: usize,
     max_bytes: usize,
 ) -> BoundedGroups {
-    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target);
+    let (canonical, names_norm, self_page) = graph_equivalent_page_names(graph, target, false);
     collect_reference_occurrences_bounded(
         graph,
         &canonical,
@@ -1361,7 +1485,7 @@ pub(crate) fn run_query_bounded(
 // the match predicates; result-level sampling and source admission can differ.
 
 pub(crate) fn page_affects_backlinks(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     aliases: &AliasEdges,
     journal: &JournalFormat,
     target: &str,
@@ -1369,16 +1493,35 @@ pub(crate) fn page_affects_backlinks(
     doc: &Document,
     config: &tine_core::config::Config,
 ) -> bool {
-    let (canonical, names_norm) = invalidation_page_names(real_pages, aliases, journal, target);
+    let (canonical, mut names_norm) = invalidation_page_names(real_pages, aliases, journal, target);
+    // Linked References read every referenced name that parses to a journal
+    // day of the group (`referenced_day_keys`); this page's own such names
+    // are the ones its edit can add or remove. A superset is safe.
+    let days: Vec<i64> = names_norm
+        .iter()
+        .filter_map(|name| eval::reference_day(name, journal))
+        .collect();
+    if !days.is_empty() {
+        names_norm.extend(
+            explicit_reference_names_where(entry, doc, config, &|_| true, true, false)
+                .into_iter()
+                .filter(|name| {
+                    eval::reference_day(name, journal).is_some_and(|d| days.contains(&d))
+                })
+                .map(|name| refs::page_key(&name)),
+        );
+        names_norm.sort();
+        names_norm.dedup();
+    }
     // Invalidation shares the live graph's property-reference policy with reads.
     let needles = tine_core::reference_evidence::ReferenceNeedles::new(&names_norm);
     if doc.pre_block.as_deref().is_some_and(|pre| {
-        page_property_block_with_config(
+        pre_blocks_with_config(
             entry,
             pre,
             &tine_core::query::atom::ParseConfig::from_config(config),
         )
-        .is_some_and(|block| {
+        .any(|block| {
             block_reference_evidence(
                 &block,
                 &canonical,
@@ -1406,7 +1549,7 @@ pub(crate) fn page_affects_backlinks(
 /// Whether page `doc` plain-text-mentions `target` unlinked — i.e. could be in
 /// `unlinked_refs(target)`. Mirrors `unlinked_refs`'s matcher.
 pub(crate) fn page_affects_unlinked(
-    real_pages: &RealPageNames,
+    real_pages: &RealPageOwners,
     aliases: &AliasEdges,
     journal: &JournalFormat,
     target: &str,
@@ -1417,12 +1560,12 @@ pub(crate) fn page_affects_unlinked(
     let (canonical, names_norm) = invalidation_page_names(real_pages, aliases, journal, target);
     let needles = tine_core::reference_evidence::ReferenceNeedles::new(&names_norm);
     if doc.pre_block.as_deref().is_some_and(|pre| {
-        page_property_block_with_config(
+        pre_blocks_with_config(
             entry,
             pre,
             &tine_core::query::atom::ParseConfig::from_config(config),
         )
-        .is_some_and(|block| {
+        .any(|block| {
             block_reference_evidence(&block, &canonical, &needles, ReferenceKind::Plain, &config)
                 .is_some()
         })
@@ -1448,7 +1591,7 @@ pub(crate) fn page_affects_block_referrers(uuid: &str, doc: &Document) -> bool {
     if uuid.is_empty() {
         return false;
     }
-    if document_page_property_block(doc).is_some_and(|block| {
+    if tine_core::page_properties::document_pre_blocks(doc).any(|block| {
         block
             .projection()
             .block_refs()
@@ -1481,15 +1624,19 @@ pub(crate) fn changed_page_affects_unlinked(
     target: &str,
     entry: &PageEntry,
     blocks: &[&DocBlock],
-    header: Option<&DocBlock>,
+    header: &[DocBlock],
 ) -> bool {
     let real = real_page_names(graph);
     let aliases = graph.alias_edges();
     let config = graph.config();
-    let (_, _, self_page) =
-        graph_equivalent_page_names_with(&real, &aliases, &journal_format(config), target, |day| {
-            graph.reference_journal_name(day)
-        });
+    let (_, _, self_page) = graph_equivalent_page_names_with(
+        &real,
+        &aliases,
+        &config.journal_format(),
+        target,
+        |day| graph.reference_journal_name(day),
+        |_| Vec::new(),
+    );
     if refs::ReferenceSourceExclusions::new(&self_page, config.favorites_page.as_deref())
         .excludes_name(&entry.name)
     {
@@ -1498,7 +1645,8 @@ pub(crate) fn changed_page_affects_unlinked(
     let names = reference_invalidation_names(graph, target);
     let needles = tine_core::reference_evidence::ReferenceNeedles::new(&names);
     if header
-        .is_some_and(|block| block_has_reference(block, &needles, ReferenceKind::Plain, config))
+        .iter()
+        .any(|block| block_has_reference(block, &needles, ReferenceKind::Plain, config))
     {
         return true;
     }
@@ -1514,14 +1662,14 @@ pub(crate) fn changed_reference_source_blocks<'a>(
     config: &tine_core::config::Config,
     changed: &std::collections::BTreeSet<String>,
     header_changed: bool,
-) -> (Option<DocBlock>, Vec<&'a DocBlock>) {
+) -> (Vec<DocBlock>, Vec<&'a DocBlock>) {
     fn select<'a>(
         roots: &'a [DocBlock],
         changed: &std::collections::BTreeSet<String>,
         out: &mut Vec<&'a DocBlock>,
     ) {
         for block in roots {
-            if changed.contains(&block.uuid) {
+            if changed.contains(&*block.uuid.text()) {
                 out.push(block);
             }
             select(&block.children, changed, out);
@@ -1533,13 +1681,15 @@ pub(crate) fn changed_reference_source_blocks<'a>(
         .pre_block
         .as_deref()
         .filter(|_| header_changed)
-        .and_then(|pre| {
-            page_property_block_with_config(
+        .into_iter()
+        .flat_map(|pre| {
+            pre_blocks_with_config(
                 entry,
                 pre,
                 &tine_core::query::atom::ParseConfig::from_config(config),
             )
-        });
+        })
+        .collect();
     (header, blocks)
 }
 
@@ -1552,12 +1702,12 @@ pub(crate) fn changed_block_reference_targets(
 ) -> Vec<String> {
     let mut targets = Vec::new();
     if header_changed {
-        if let Some(block) = document_page_property_block(doc) {
+        for block in tine_core::page_properties::document_pre_blocks(doc) {
             targets.extend(block.projection().block_refs().iter().cloned());
         }
     }
     walk(&doc.roots, &mut |block| {
-        if changed.contains(&block.uuid) {
+        if changed.contains(&*block.uuid.text()) {
             targets.extend(block.projection().block_refs().iter().cloned());
         }
     });
@@ -1661,83 +1811,10 @@ pub(crate) fn templates(graph: &ReadSnapshot) -> Vec<TemplateDto> {
     })
 }
 
-/// Distinct property keys (each with its sorted distinct values) used across the
-/// graph. Drives the query builder's property-filter pickers.
-pub(crate) fn property_facets_bounded(
-    graph: &ReadSnapshot,
-    max_values: usize,
-    max_bytes: usize,
-) -> (Vec<(String, Vec<String>)>, bool) {
-    use std::collections::BTreeMap;
-    use std::collections::BTreeSet;
-    let mut values = 0usize;
-    let mut bytes = 0usize;
-    let mut exceeded = false;
-    let facets = graph.with_pages(|pages| {
-        let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        // Returns false once the budget is exhausted.
-        let mut offer = |k: String, v: String| -> bool {
-            let k = property_key_norm(&k);
-            if tine_core::query::internal_property_keys()
-                .iter()
-                .any(|p| property_key_norm(p) == k)
-            {
-                return true;
-            }
-            if v.trim().is_empty() {
-                return true;
-            }
-            if map.get(&k).is_some_and(|set| set.contains(&v)) {
-                return true;
-            }
-            let key_bytes = if map.contains_key(&k) {
-                0
-            } else {
-                k.len() + 64
-            };
-            let next_bytes = bytes
-                .saturating_add(key_bytes)
-                .saturating_add(v.len())
-                .saturating_add(64);
-            if values >= max_values || next_bytes > max_bytes {
-                exceeded = true;
-                return false;
-            }
-            values += 1;
-            bytes = next_bytes;
-            map.entry(k).or_default().insert(v);
-            true
-        };
-        'pages: for (_entry, doc) in pages {
-            // OG parity (#7): the header pre-block is a block whose properties
-            // are among the graph's property names and values.
-            for (k, v) in page_facets(doc).0 {
-                if !offer(k, v) {
-                    break 'pages;
-                }
-            }
-            if !walk_until(&doc.roots, &mut |b| {
-                for (k, v) in b.properties() {
-                    if !offer(k, v) {
-                        return false;
-                    }
-                }
-                true
-            }) {
-                break;
-            }
-        }
-        map.into_iter()
-            .map(|(k, vs)| (k, vs.into_iter().collect()))
-            .collect()
-    });
-    (facets, exceeded)
-}
-
 /// OG-visible property names and their distinct values for editor completion.
-/// Unlike query-builder facets, this includes page preambles and editable
-/// built-ins such as `template`/`title`, while applying graph-configured hidden
-/// keys. OG sources: db/model.cljs:1394-1405,1422-1443; search.cljs:184-215;
+/// This includes page preambles and editable built-ins such as
+/// `template`/`title`, while applying graph-configured hidden keys. OG sources:
+/// db/model.cljs:1394-1405,1422-1443; search.cljs:184-215;
 /// util/property.cljs:18-24 at checkout 6e7afa8eb.
 const OG_AUTOCOMPLETE_HIDDEN_PROPS: &[&str] = &[
     "id",
@@ -1772,14 +1849,35 @@ const OG_AUTOCOMPLETE_HIDDEN_PROPS: &[&str] = &[
     "done",
 ];
 
+#[cfg(test)]
+thread_local! {
+    /// Test probe: pages the autocomplete facet walk visited on this thread.
+    pub(crate) static PROPERTY_FACET_PAGE_WALKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Which part of the autocomplete facets a caller needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutocompleteFacets<'a> {
+    /// Visible keys only, each with an empty value list: the property-name
+    /// menu. No value is parsed.
+    Keys,
+    /// The one visible key (normalized as the keys list spells it) with its
+    /// values: the property-value menu for the chosen key.
+    ValuesOf(&'a str),
+}
+
 /// Collect visible keys and distinct nonempty values from page preblocks and
-/// blocks. Limits charge both keys and values plus estimated bytes. Return sorted
-/// facets and a flag when the next distinct item cannot fit; stop at first
-/// excess. Otherwise may scan all graph blocks. No disk read. Values are the
-/// strings OG's value autocomplete offers (`property_value_completions`): a
-/// multi-ref value contributes its individual refs, not the joined text.
-pub(crate) fn autocomplete_property_facets_bounded(
+/// blocks, limited to `scope`. `Keys` skips every value parse, `ValuesOf` parses
+/// only that key's values. The item and byte limits charge only what the scope
+/// returns. Return sorted facets and a flag when the next distinct item cannot
+/// fit; stop at first excess. Otherwise may scan all graph blocks. No disk read.
+/// Values are the strings OG's value autocomplete offers
+/// (`property_value_completions`): a multi-ref value contributes its individual
+/// refs, not the joined text.
+pub(crate) fn autocomplete_property_facets_scoped(
     graph: &ReadSnapshot,
+    scope: AutocompleteFacets<'_>,
     max_items: usize,
     max_bytes: usize,
 ) -> (Vec<(String, Vec<String>)>, bool) {
@@ -1837,8 +1935,17 @@ pub(crate) fn autocomplete_property_facets_bounded(
         // OG `get-property-values`: a value holding several page refs offers
         // each ref, never the joined string (GH #737). The parser decides.
         let mut offer_value = |entry: &PageEntry, key: String, value: String| {
-            if hidden.contains(&property_key_norm(&key)) {
+            let norm = property_key_norm(&key);
+            if hidden.contains(&norm) {
                 return;
+            }
+            match scope {
+                AutocompleteFacets::Keys => {
+                    offer(key, String::new());
+                    return;
+                }
+                AutocompleteFacets::ValuesOf(wanted) if norm != wanted => return,
+                AutocompleteFacets::ValuesOf(_) => {}
             }
             for completion in tine_core::query::atom::property_value_completions(
                 &key,
@@ -1854,6 +1961,8 @@ pub(crate) fn autocomplete_property_facets_bounded(
         };
 
         for (entry, doc) in pages {
+            #[cfg(test)]
+            PROPERTY_FACET_PAGE_WALKS.with(|walks| walks.set(walks.get() + 1));
             for (key, value) in page_facets(doc).0 {
                 offer_value(entry, key, value);
                 if exceeded.get() {
@@ -1881,76 +1990,6 @@ pub(crate) fn autocomplete_property_facets_bounded(
             .collect()
     });
     (facets, exceeded.get())
-}
-
-#[cfg(test)]
-struct ScoredQuickSwitchCand {
-    score: i32,
-    index: usize,
-}
-
-#[cfg(test)]
-impl ScoredQuickSwitchCand {
-    fn is_better_than(&self, other: &Self) -> bool {
-        self.score > other.score || (self.score == other.score && self.index < other.index)
-    }
-}
-
-#[cfg(test)]
-impl PartialEq for ScoredQuickSwitchCand {
-    fn eq(&self, other: &Self) -> bool {
-        self.score == other.score && self.index == other.index
-    }
-}
-
-#[cfg(test)]
-impl Eq for ScoredQuickSwitchCand {}
-
-#[cfg(test)]
-impl PartialOrd for ScoredQuickSwitchCand {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[cfg(test)]
-impl Ord for ScoredQuickSwitchCand {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // BinaryHeap is max-first; define "greater" as worse so the root is the
-        // candidate to evict. The final rank remains score desc, index asc.
-        other
-            .score
-            .cmp(&self.score)
-            .then_with(|| self.index.cmp(&other.index))
-    }
-}
-
-#[cfg(test)]
-fn push_quick_switch_top(
-    heap: &mut std::collections::BinaryHeap<ScoredQuickSwitchCand>,
-    limit: usize,
-    candidate: ScoredQuickSwitchCand,
-) {
-    if heap.len() < limit {
-        heap.push(candidate);
-        return;
-    }
-    if heap
-        .peek()
-        .is_some_and(|worst| candidate.is_better_than(worst))
-    {
-        let mut worst = heap.peek_mut().unwrap();
-        *worst = candidate;
-    }
-}
-
-#[cfg(test)]
-fn finish_quick_switch_top(
-    heap: std::collections::BinaryHeap<ScoredQuickSwitchCand>,
-) -> Vec<ScoredQuickSwitchCand> {
-    let mut top = heap.into_vec();
-    top.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index)));
-    top
 }
 
 /// Fuzzy page-name matcher for the quick switcher. Ranks prefix > substring >
@@ -1999,12 +2038,13 @@ pub(crate) fn quick_switch_for_editor(
 /// `Some(..)`/`None`).
 #[cfg(test)]
 pub(crate) fn resolve_blocks(graph: &ReadSnapshot, uuids: &[String]) -> Vec<Option<RefGroup>> {
-    resolve_blocks_bounded(graph, uuids, usize::MAX, usize::MAX).0
+    resolve_blocks_bounded(graph, uuids, true, usize::MAX, usize::MAX).0
 }
 
 pub(crate) fn resolve_blocks_bounded(
     graph: &ReadSnapshot,
     uuids: &[String],
+    active_only: bool,
     max_rows: usize,
     max_bytes: usize,
 ) -> (Vec<Option<RefGroup>>, bool, usize) {
@@ -2012,7 +2052,7 @@ pub(crate) fn resolve_blocks_bounded(
     type Want<'a> = (&'a (PageEntry, std::sync::Arc<Document>), HashSet<&'a str>);
     let mut by_page: BTreeMap<usize, Want<'_>> = BTreeMap::new();
     for id in uuids {
-        if let Some((slot, page)) = graph.block_owner_page(id) {
+        if let Some((slot, page)) = graph.block_owner_page(id, active_only) {
             by_page
                 .entry(slot)
                 .or_insert_with(|| (page, HashSet::new()))
@@ -2051,6 +2091,7 @@ pub(crate) fn resolve_blocks_bounded(
 struct SelectedExportRoot {
     page: String,
     kind: PageKind,
+    format: Option<Format>,
     id: String,
 }
 
@@ -2146,6 +2187,7 @@ pub(crate) fn export_query_subtrees(
                 roots.push(SelectedExportRoot {
                     page: group.page.clone(),
                     kind: group.kind,
+                    format: group.format,
                     id: block.id.clone(),
                 });
                 remaining_roots -= 1;
@@ -2174,11 +2216,9 @@ pub(crate) fn export_query_subtrees(
             }
         }
 
-        // Borrow at most `max_roots` matching blocks. Walking with an explicit
-        // stack avoids both recursive call growth and variadic child spreading on
-        // a page with hundreds of thousands of direct children.
+        // Borrow at most `max_roots` blocks in one depth-bounded ancestry walk.
         let total_wanted = wanted_by_page.values().map(HashSet::len).sum::<usize>();
-        let mut found: HashMap<(PageKind, String, String), &DocBlock> = HashMap::new();
+        let mut found: HashMap<(PageKind, String, String), (&DocBlock, bool)> = HashMap::new();
         // The page's header property block is a row of a block query (exec.rs
         // `Hit::PageProperty`) but lives in `Document::pre_block`, not in
         // `roots`: it is rebuilt here exactly as the query rebuilds it.
@@ -2195,29 +2235,29 @@ pub(crate) fn export_query_subtrees(
                 .pre_block
                 .as_deref()
                 .and_then(|pre| page_property_block(entry, pre))
-                .filter(|header| wanted.contains(header.uuid.as_str()))
+                .filter(|header| wanted.contains(&*header.uuid.text()))
             {
                 headers.insert(
-                    (entry.kind, entry.name.clone(), header.uuid.clone()),
+                    (entry.kind, entry.name.clone(), header.uuid.to_string()),
                     header,
                 );
             }
-            let mut stack: Vec<&DocBlock> = doc.roots.iter().rev().collect();
-            while let Some(block) = stack.pop() {
+            for (block, comment) in export_hydration::blocks_with_comment_context(&doc.roots) {
                 let property_id = block.property("id");
-                let matched = if wanted.contains(block.uuid.as_str()) {
-                    Some(block.uuid.as_str())
+                let uuid = block.uuid.text();
+                let matched = if wanted.contains(&*uuid) {
+                    Some(&*uuid)
                 } else {
                     property_id.as_deref().filter(|id| wanted.contains(*id))
                 };
                 if let Some(id) = matched {
-                    found.insert((entry.kind, entry.name.clone(), id.to_string()), block);
+                    found.insert(
+                        (entry.kind, entry.name.clone(), id.to_string()),
+                        (block, comment),
+                    );
                     if found.len() + headers.len() == total_wanted {
                         break;
                     }
-                }
-                for child in block.children.iter().rev() {
-                    stack.push(child);
                 }
             }
         }
@@ -2232,7 +2272,10 @@ pub(crate) fn export_query_subtrees(
                 let mut omitted_nodes = 0usize;
                 for root in query.roots {
                     let wanted = (root.kind, root.page.clone(), root.id.clone());
-                    let Some(block) = found.get(&wanted).copied().or_else(|| headers.get(&wanted))
+                    let Some((block, comment)) = found
+                        .get(&wanted)
+                        .copied()
+                        .or_else(|| headers.get(&wanted).map(|block| (block, false)))
                     else {
                         // The graph changed between query evaluation and the
                         // borrowed hydration snapshot. Count the missing result as
@@ -2251,6 +2294,7 @@ pub(crate) fn export_query_subtrees(
                         continue;
                     };
                     dto.page_property = headers.contains_key(&wanted);
+                    dto.comment = comment;
                     shown += 1;
                     if let Some(group) = groups
                         .iter_mut()
@@ -2261,6 +2305,7 @@ pub(crate) fn export_query_subtrees(
                         groups.push(RefGroup {
                             page: root.page,
                             kind: root.kind,
+                            format: root.format,
                             blocks: vec![dto],
                             evidence: Vec::new(),
                         });
@@ -2298,20 +2343,18 @@ pub(crate) fn preview_block_with_budget(
     let max_nodes = max_nodes.max(1);
     let max_bytes = max_bytes.max(1);
     // The exact block index names the answering page (see `resolve_blocks`).
-    let (_, (entry, doc)) = graph.block_owner_page(uuid)?;
+    let (_, (entry, doc)) = graph.block_owner_page(uuid, true)?;
     touch_page();
-    let mut found: Option<&DocBlock> = None;
-    walk(&doc.roots, &mut |block| {
-        if found.is_none() && (block.uuid == uuid || block.property("id").as_deref() == Some(uuid))
-        {
-            found = Some(block);
-        }
-    });
-    let block = found?;
+    let (block, comment) = export_hydration::blocks_with_comment_context(&doc.roots)
+        .find(|(block, _)| block.uuid == uuid || block.property("id").as_deref() == Some(uuid))?;
     let total = subtree_node_count(block);
     let mut remaining_nodes = max_nodes;
     let mut remaining_bytes = max_bytes;
     let blocks = block_to_bounded_dto(block, &mut remaining_nodes, &mut remaining_bytes)
+        .map(|mut dto| {
+            dto.comment = comment;
+            dto
+        })
         .into_iter()
         .collect::<Vec<_>>();
     let emitted = max_nodes - remaining_nodes;
@@ -2319,6 +2362,7 @@ pub(crate) fn preview_block_with_budget(
         group: RefGroup {
             page: entry.name.clone(),
             kind: entry.kind,
+            format: entry.source_format(),
             blocks,
             evidence: Vec::new(),
         },
@@ -2327,29 +2371,56 @@ pub(crate) fn preview_block_with_budget(
 }
 
 /// The pages holding a block whose persisted `id::` is `uuid`, in page
-/// order, compared case-insensitively, stopping at the second: a writer needs to know the id names exactly
-/// one block's page. A writer's check, so it walks every page itself rather
-/// than trust the block-id index (O(B), one in-memory pass; no cache).
+/// order, compared case-insensitively, stopping at the second: a writer needs
+/// to know the id names exactly one block's page. The block-id index of this
+/// same snapshot names every page that can hold the id (exact per generation,
+/// I-13); each candidate is then walked with the writer's own predicate, so a
+/// runtime id never counts and a duplicate `id::` on two pages is still seen.
+/// Cost O(log I + S + candidate pages' blocks), not O(B) (cost audit
+/// 2026-11-02 row 9b); S as in `block_id_candidate_pages`.
 pub(crate) fn block_pages(graph: &ReadSnapshot, uuid: &str) -> Vec<String> {
-    graph.with_pages(|pages| {
-        let mut found = Vec::new();
-        for (entry, doc) in pages.iter() {
-            let mut here = false;
-            walk(&doc.roots, &mut |block| {
-                // The persisted `id::` only: a runtime uuid is not a handle.
-                here |= block
-                    .property("id")
-                    .is_some_and(|id| id.trim().eq_ignore_ascii_case(uuid));
-            });
-            if here {
-                found.push(entry.name.clone());
-                if found.len() == 2 {
-                    break;
-                }
+    let mut found = Vec::new();
+    let wanted = uuid.trim();
+    for (entry, doc) in graph.block_id_candidate_pages(uuid) {
+        #[cfg(test)]
+        BLOCK_PAGES_WALKED.with(|count| count.set(count.get() + 1));
+        let mut here = false;
+        walk(&doc.roots, &mut |block| {
+            // The persisted `id::` only: a runtime uuid is not a handle.
+            here |= block
+                .property("id")
+                .is_some_and(|id| id.trim().eq_ignore_ascii_case(wanted));
+        });
+        if here {
+            found.push(entry.name.clone());
+            if found.len() == 2 {
+                break;
             }
         }
-        found
-    })
+    }
+    found
+}
+
+#[cfg(test)]
+thread_local! {
+    static JOURNAL_DAY_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Date-shaped reference targets resolved to their journal on this thread.
+#[cfg(test)]
+pub(crate) fn journal_day_lookups() -> usize {
+    JOURNAL_DAY_LOOKUPS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static BLOCK_PAGES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Pages `block_pages` walked on this thread (cost audit row 9b).
+#[cfg(test)]
+pub(crate) fn block_pages_walked() -> usize {
+    BLOCK_PAGES_WALKED.with(std::cell::Cell::get)
 }
 
 /// Walk `doc` once, resolving every still-unresolved id in `want` that is a
@@ -2366,10 +2437,8 @@ fn resolve_ids_in_page<'a>(
         // A block's identity is its uuid AND its persisted `id::`: one block
         // can answer two requested ids. O(1) lookups, no per-id rescan.
         let property = b.property("id");
-        for key in [Some(b.uuid.as_str()), property.as_deref()]
-            .into_iter()
-            .flatten()
-        {
+        let uuid = b.uuid.text();
+        for key in [Some(&*uuid), property.as_deref()].into_iter().flatten() {
             let Some(&id) = want.get(key) else {
                 continue;
             };
@@ -2386,6 +2455,7 @@ fn resolve_ids_in_page<'a>(
                     RefGroup {
                         page: entry.name.clone(),
                         kind: entry.kind,
+                        format: entry.source_format(),
                         blocks: vec![result_dto(b)],
                         evidence: Vec::new(),
                     },
@@ -2416,9 +2486,7 @@ mod tests {
 
     #[test]
     fn malformed_advanced_query_returns_unsupported() {
-        let dir =
-            std::env::temp_dir().join(format!("tine-malformed-advanced-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-malformed-advanced-");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         let graph = test_snapshot(&dir);
         let result = run_advanced_query(&graph, "[:find ?b :where (");
@@ -2431,8 +2499,7 @@ mod tests {
     /// block's `alias::` line is block text, the same answer save-time promotion gives.
     #[test]
     fn a_table_first_bullet_contributes_no_page_alias() {
-        let dir = std::env::temp_dir().join(format!("tine-gh210-alias-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-gh210-alias-");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         std::fs::write(dir.join("pages/Header.md"), "- alias:: Plain\n").unwrap();
         std::fs::write(
@@ -2467,8 +2534,7 @@ mod tests {
 
     #[test]
     fn org_directives_resolve_alias_and_match_page_facets() {
-        let dir = std::env::temp_dir().join(format!("tine-org-query-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-org-query-");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         std::fs::write(
             dir.join("pages/Book.org"),
@@ -2499,8 +2565,7 @@ mod tests {
 
     #[test]
     fn uppercase_template_marker_is_removed_from_inserted_copy() {
-        let dir = std::env::temp_dir().join(format!("tine-template-case-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-template-case-");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         std::fs::write(
             dir.join("pages/Templates.md"),
@@ -2526,9 +2591,7 @@ mod tests {
     #[test]
     fn advanced_content_and_search_follow_real_graph_accent_policy() {
         use std::fs;
-        let dir =
-            std::env::temp_dir().join(format!("tine-query-accent-off-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-query-accent-off-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -3167,11 +3230,7 @@ mod tests {
         use std::fs;
 
         const ROOT: &str = "12345678-1234-4234-8234-123456789abc";
-        let dir = std::env::temp_dir().join(format!(
-            "tine-backlink-filter-context-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-backlink-filter-context-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -3238,11 +3297,7 @@ mod tests {
     /// as complete.
     #[test]
     fn backlink_filter_context_propagates_page_property_entry_truncation() {
-        let dir = std::env::temp_dir().join(format!(
-            "tine-backlink-filter-pp-trunc-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-backlink-filter-pp-trunc-");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         std::fs::create_dir_all(dir.join("journals")).unwrap();
         let tags = (0..BACKLINK_FILTER_MAX_FACETS + 20)
@@ -3298,11 +3353,7 @@ mod tests {
         const DEC_7_B: &str = "44444444-4444-4444-8444-444444444444";
         const OUTSIDE_JOURNAL: &str = "55555555-5555-4555-8555-555555555555";
         const NAMED_SCHEDULED: &str = "66666666-6666-4666-8666-666666666666";
-        let dir = std::env::temp_dir().join(format!(
-            "tine-og-between-journal-bounds-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-og-between-journal-bounds-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -3360,15 +3411,33 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Every visible key with its values: the property-name menu, then each
+    /// key's value menu.
+    fn all_autocomplete_facets(graph: &ReadSnapshot) -> Vec<(String, Vec<String>)> {
+        fn scoped(
+            graph: &ReadSnapshot,
+            scope: AutocompleteFacets<'_>,
+        ) -> Vec<(String, Vec<String>)> {
+            autocomplete_property_facets_scoped(graph, scope, usize::MAX, usize::MAX).0
+        }
+        scoped(graph, AutocompleteFacets::Keys)
+            .into_iter()
+            .map(|(key, _)| {
+                let values = scoped(graph, AutocompleteFacets::ValuesOf(&key))
+                    .into_iter()
+                    .find(|(candidate, _)| *candidate == key)
+                    .map(|(_, values)| values)
+                    .unwrap_or_default();
+                (key, values)
+            })
+            .collect()
+    }
+
     #[test]
     fn property_facets_group_folded_keys() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-property-key-norm-facets-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-property-key-norm-facets-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -3379,7 +3448,7 @@ mod tests {
 
         let graph = test_snapshot(&dir);
         assert_eq!(
-            property_facets_bounded(&graph, usize::MAX, usize::MAX).0,
+            all_autocomplete_facets(&graph),
             vec![(
                 "done-at".to_string(),
                 vec!["one".to_string(), "two".to_string()]
@@ -3396,11 +3465,7 @@ mod tests {
     fn header_pre_block_is_a_block_referrer_and_counts_as_one() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-header-preblock-block-refs-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-header-preblock-block-refs-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         const ID: &str = "12345678-1234-4234-8234-123456789abc";
@@ -3462,11 +3527,7 @@ mod tests {
     fn property_facets_include_header_page_properties() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-header-preblock-facets-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-header-preblock-facets-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -3476,10 +3537,8 @@ mod tests {
         .unwrap();
 
         let graph = test_snapshot(&dir);
-        let (facets, exceeded) = property_facets_bounded(&graph, usize::MAX, usize::MAX);
-        assert!(!exceeded);
         assert_eq!(
-            facets,
+            all_autocomplete_facets(&graph),
             vec![
                 ("rank".to_string(), vec!["1".to_string()]),
                 ("status".to_string(), vec!["Target".to_string()]),
@@ -3494,11 +3553,7 @@ mod tests {
     fn autocomplete_property_facets_follow_og_visibility_sources_and_budget() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-property-autocomplete-facets-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-property-autocomplete-facets-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -3515,29 +3570,20 @@ mod tests {
 
         let graph = test_snapshot(&dir);
         assert_eq!(
-            autocomplete_property_facets_bounded(&graph, usize::MAX, usize::MAX),
-            (
-                vec![
-                    ("alpha".to_string(), vec!["one".to_string()]),
-                    ("alpha-value".to_string(), vec!["two".to_string()]),
-                    ("page-only".to_string(), vec!["preamble".to_string()]),
-                    ("template".to_string(), vec!["My template".to_string()]),
-                    ("title".to_string(), vec!["Page title".to_string()]),
-                ],
-                false,
-            )
+            all_autocomplete_facets(&graph),
+            vec![
+                ("alpha".to_string(), vec!["one".to_string()]),
+                ("alpha-value".to_string(), vec!["two".to_string()]),
+                ("page-only".to_string(), vec!["preamble".to_string()]),
+                ("template".to_string(), vec!["My template".to_string()]),
+                ("title".to_string(), vec!["Page title".to_string()]),
+            ]
         );
 
-        let (bounded, exceeded) = autocomplete_property_facets_bounded(&graph, 3, usize::MAX);
+        let (bounded, exceeded) =
+            autocomplete_property_facets_scoped(&graph, AutocompleteFacets::Keys, 3, usize::MAX);
         assert!(exceeded);
-        assert!(
-            bounded.len()
-                + bounded
-                    .iter()
-                    .map(|(_, values)| values.len())
-                    .sum::<usize>()
-                <= 3
-        );
+        assert_eq!(bounded.len(), 3);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3545,11 +3591,7 @@ mod tests {
     fn gh737_autocomplete_values_split_page_ref_sets_and_keep_plain_text_whole() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-gh737-autocomplete-values-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-gh737-autocomplete-values-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -3564,9 +3606,7 @@ mod tests {
         .unwrap();
 
         let graph = test_snapshot(&dir);
-        let (facets, exceeded) =
-            autocomplete_property_facets_bounded(&graph, usize::MAX, usize::MAX);
-        assert!(!exceeded);
+        let facets = all_autocomplete_facets(&graph);
         let values = |key: &str| -> Vec<String> {
             facets
                 .iter()
@@ -3621,7 +3661,7 @@ mod tests {
             ("Notes", "pages/Notes.md", "- [[Fz]]\n"),
             ("Fuzzy Existing", "pages/Fuzzy Existing.md", "- body\n"),
         ]);
-        let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.clone());
+        let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.to_string());
         // A context-free lookup correctly includes the now-saved reference.
         assert_eq!(quick_switch(&graph, "Fz", 8)[0].name, "Fz");
         let results = quick_switch_for_editor(&graph, "Fz", 8, "Notes", &id, "");
@@ -3650,7 +3690,7 @@ mod tests {
     fn completion_baseline_preserves_other_referrers_files_and_aliases() {
         for source in ["- [[Fz]]\n- #Fz\n", "- [[Fz]]\n  - [[Fz]]\n"] {
             let graph = graph_from_page_snapshot(&[("Notes", "pages/Notes.md", source)]);
-            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.clone());
+            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.to_string());
             assert_eq!(
                 quick_switch_for_editor(&graph, "Fz", 8, "Notes", &id, "")[0].name,
                 "Fz"
@@ -3661,7 +3701,7 @@ mod tests {
                 ("Notes", "pages/Notes.md", "- [[Fz]]\n"),
                 ("Other", "pages/Other.md", sibling),
             ]);
-            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.clone());
+            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.to_string());
             assert_eq!(
                 quick_switch_for_editor(&graph, "Fz", 8, "Notes", &id, "")[0].name,
                 "Fz"
@@ -3672,7 +3712,7 @@ mod tests {
                 ("Notes", "pages/Notes.md", "- [[Fz]]\n"),
                 (name, "pages/Owner.md", raw),
             ]);
-            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.clone());
+            let id = graph.with_pages(|pages| pages[0].1.roots[0].uuid.to_string());
             let results = quick_switch_for_editor(&graph, "Fz", 8, "Notes", &id, "");
             assert_eq!(results[0].name, "Fz");
             assert_eq!(results[0].rel_path_str(), "pages/Owner.md");
@@ -3871,9 +3911,7 @@ mod tests {
     #[test]
     fn quick_switch_topk_matches_stable_full_sort_with_ties() {
         use std::fs;
-        let dir =
-            std::env::temp_dir().join(format!("tine-quick-switch-topk-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-quick-switch-topk-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
 
@@ -3919,11 +3957,7 @@ mod tests {
     fn block_search_topk_keeps_late_best_match_and_ranks_it_first() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-block-search-topk-best-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-block-search-topk-best-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
@@ -3955,11 +3989,7 @@ mod tests {
     fn block_search_topk_uses_stable_traversal_ties() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-block-search-topk-ties-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-block-search-topk-ties-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         for name in ["aa", "bb", "cc", "dd"] {
@@ -4012,11 +4042,7 @@ mod tests {
     fn block_search_groups_preserve_interleaved_global_rank() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-block-search-ranked-groups-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-block-search-ranked-groups-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/aa.md"), "- needle\n- xneedle\n").unwrap();
@@ -4054,9 +4080,7 @@ mod tests {
         const ON_PAGE: &str = "11111111-1111-4111-8111-111111111111";
         const EXPLICIT_REF: &str = "22222222-2222-4222-8222-222222222222";
         const UNRELATED: &str = "33333333-3333-4333-8333-333333333333";
-        let dir =
-            std::env::temp_dir().join(format!("tine-og-bare-page-union-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-og-bare-page-union-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -4151,11 +4175,7 @@ mod tests {
         const DIRECT_REF: &str = "77777777-7777-4777-8777-777777777777";
         const UNRELATED_CHILD: &str = "88888888-8888-4888-8888-888888888888";
         const INVALIDATION_WITNESS: &str = "99999999-9999-4999-8999-999999999999";
-        let dir = std::env::temp_dir().join(format!(
-            "tine-og-bare-page-path-refs-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-og-bare-page-path-refs-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -4219,7 +4239,7 @@ mod tests {
             let facts = index.facts(entry, doc);
             let config = index.parse_config();
             let touches =
-                |plan: std::sync::Arc<exec::Plan>| plan.touches(entry, doc, &facts, config);
+                |plan: std::sync::Arc<exec::Plan>| plan.touches(&graph, entry, doc, &facts, config);
             assert!(touches(
                 exec::run_query_bounded(&graph, "(and (task TODO) [[Target]])", 20, 1 << 20).1
             ));
@@ -4242,39 +4262,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn quick_switch_topk_sorts_only_survivors() {
-        let limit = 12;
-        let total = 240;
-        let mut heap = std::collections::BinaryHeap::with_capacity(limit);
-        let mut reference = Vec::with_capacity(total);
-        for index in 0..total {
-            let score = (index % 6) as i32;
-            reference.push((score, index));
-            push_quick_switch_top(&mut heap, limit, ScoredQuickSwitchCand { score, index });
-        }
-
-        let top = finish_quick_switch_top(heap);
-        assert_eq!(
-            top.len(),
-            limit,
-            "survivor sort must be bounded by limit, not total candidates"
-        );
-
-        reference.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        reference.truncate(limit);
-        let got: Vec<(i32, usize)> = top.into_iter().map(|c| (c.score, c.index)).collect();
-        assert_eq!(got, reference);
-    }
-
     /// Issue #9: linked references are grouped by referring page, ordered by the
     /// referrer's journal day DESCENDING (newest journal first), with non-journal
     /// referrers last — matching OG (`components/block.cljs` `sort-by :block/journal-day >`).
     #[test]
     fn backlinks_ordered_by_referrer_journal_date_desc() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-backlinks-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-backlinks-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -4341,9 +4335,7 @@ mod tests {
     #[test]
     fn canonical_reference_evidence_keeps_mixed_alias_occurrences_and_properties() {
         use std::fs;
-        let dir =
-            std::env::temp_dir().join(format!("tine-reference-evidence-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-reference-evidence-");
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
@@ -4405,11 +4397,7 @@ mod tests {
     fn property_keys_create_backlink_membership_with_key_evidence() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-property-key-backlinks-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-property-key-backlinks-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/url.md"),
@@ -4481,11 +4469,7 @@ mod tests {
     fn property_key_membership_uses_canonical_key_fold_and_og_eligibility() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "tine-property-key-eligibility-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-property-key-eligibility-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
         fs::write(
@@ -4511,8 +4495,7 @@ mod tests {
     #[test]
     fn task_marker_pages_link_tasks_instead_of_plain_status_mentions() {
         use std::fs;
-        let dir =
-            std::env::temp_dir().join(format!("tine-task-marker-backlinks-{}", std::process::id()));
+        let dir = crate::test_support::fresh_dir("tine-task-marker-backlinks-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Source.md"),
@@ -4538,9 +4521,7 @@ mod tests {
     #[test]
     fn priority_markers_link_to_the_priority_page_like_og() {
         use std::fs;
-        let dir =
-            std::env::temp_dir().join(format!("tine-priority-backlinks-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-priority-backlinks-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(
             dir.join("pages/Source.md"),
@@ -4567,9 +4548,7 @@ mod tests {
     fn disabled_property_pages_suppress_only_key_membership() {
         use std::fs;
 
-        let dir =
-            std::env::temp_dir().join(format!("tine-property-key-disabled-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-property-key-disabled-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
         fs::write(
@@ -4603,8 +4582,7 @@ mod tests {
     #[test]
     fn og_page_identity_and_reference_grouping_use_nfc_without_accent_folding() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-ref-nfc-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-ref-nfc-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/Café.md"), "- target\n").unwrap();
         fs::write(
@@ -4634,8 +4612,7 @@ mod tests {
     #[test]
     fn plain_page_property_is_unlinked_and_diagnostics_agree() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-page-prop-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-page-prop-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/Target.md"), "- target\n").unwrap();
         fs::write(dir.join("pages/PageProps.md"), "note:: Target\n\n- body\n").unwrap();
@@ -4665,28 +4642,61 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_source_page_names_merge_into_one_reference_group() {
+    fn duplicate_source_page_names_only_include_the_active_file() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-ref-groups-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-ref-groups-");
         fs::create_dir_all(dir.join("pages/a")).unwrap();
         fs::create_dir_all(dir.join("pages/b")).unwrap();
         fs::write(dir.join("pages/a/Note.md"), "- first [[Target]]\n").unwrap();
-        fs::write(dir.join("pages/b/Note.md"), "- second [[Target]]\n").unwrap();
+        fs::write(dir.join("pages/b/Note.org"), "* second [[Target]]\n").unwrap();
         let graph = test_snapshot(&dir);
         let groups = backlinks(&graph, "Target");
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].page, "Note");
-        assert_eq!(groups[0].blocks.len(), 2);
-        assert_eq!(groups[0].evidence.len(), 2);
+        assert_eq!(groups[0].format, Some(Format::Md));
+        assert_eq!(groups[0].blocks.len(), 1);
+        assert_eq!(groups[0].evidence.len(), 1);
+        assert_eq!(groups[0].blocks[0].raw, "first [[Target]]");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reference_and_query_groups_carry_only_the_source_format() {
+        use std::fs;
+        let dir = crate::test_support::fresh_dir("tine-ref-format-");
+        fs::create_dir_all(dir.join("pages")).unwrap();
+        fs::write(dir.join("pages/Target.md"), "- target\n").unwrap();
+        fs::write(
+            dir.join("pages/Source.ORG"),
+            "* /linked/ [[Target]]\n* plainly Target\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("pages/Other.md"),
+            "- _linked_ [[Target]]\n- plainly Target\n",
+        )
+        .unwrap();
+        let graph = test_snapshot(&dir);
+        for groups in [
+            backlinks(&graph, "Target"),
+            unlinked_refs(&graph, "Target"),
+            run_query(&graph, "[[Target]]"),
+            search(&graph, "plainly", 10),
+        ] {
+            for (page, format) in [("Source", "org"), ("Other", "md")] {
+                let source = groups.iter().find(|group| group.page == page).unwrap();
+                let wire = serde_json::to_value(source).unwrap();
+                assert_eq!(wire["format"], format);
+                assert!(wire.get("path").is_none());
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn structural_id_value_never_creates_an_unlinked_group() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-ref-id-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-ref-id-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/6a55b643.md"), "- target\n").unwrap();
         fs::write(
@@ -4702,8 +4712,7 @@ mod tests {
     #[test]
     fn bounded_occurrence_evidence_reaches_reference_results() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-ref-total-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-ref-total-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/Target.md"), "- target\n").unwrap();
         fs::write(
@@ -4723,11 +4732,7 @@ mod tests {
     #[test]
     fn real_title_beats_colliding_alias() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!(
-            "tine-real-page-before-alias-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-real-page-before-alias-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::write(dir.join("pages/X.md"), "- real title\n").unwrap();
         fs::write(dir.join("pages/Y.md"), "alias:: X\n\n- [[X]]\n").unwrap();
@@ -4760,7 +4765,7 @@ mod tests {
             "every path-sorted alias edge must reach component resolution"
         );
         assert_eq!(
-            equivalent_page_names(&RealPageNames::new(), &AliasEdges::new(&aliases), "Z").0,
+            equivalent_page_names(&RealPageOwners::empty(), &AliasEdges::new(&aliases), "Z").0,
             "A"
         );
     }
@@ -4789,9 +4794,7 @@ mod tests {
         }
 
         const DEPTH: usize = crate::model::PARSE_INPUT_MAX_DEPTH;
-        let dir =
-            std::env::temp_dir().join(format!("tine-non-overlap-results-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-non-overlap-results-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         let nested = (0..DEPTH)
@@ -4875,9 +4878,7 @@ mod tests {
         use std::fs;
 
         const TARGET_ID: &str = "11111111-1111-4111-8111-111111111111";
-        let dir =
-            std::env::temp_dir().join(format!("tine-og-query-root-gap-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-og-query-root-gap-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -4941,9 +4942,7 @@ mod tests {
     fn query_export_hydrates_only_selected_subtrees_under_one_session_budget() {
         use std::fs;
 
-        let dir =
-            std::env::temp_dir().join(format!("tine-query-export-budget-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-query-export-budget-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
 
@@ -5027,9 +5026,7 @@ mod tests {
     fn query_export_hydrates_the_header_property_row() {
         use std::fs;
 
-        let dir =
-            std::env::temp_dir().join(format!("tine-query-export-header-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-query-export-header-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::write(
@@ -5067,8 +5064,7 @@ mod tests {
     fn interactive_search_stops_inside_a_page_when_superseded() {
         use std::cell::Cell;
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("tine-search-cancel-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-search-cancel-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -5091,11 +5087,7 @@ mod tests {
     #[test]
     fn result_families_stop_constructing_at_row_and_byte_budgets() {
         use std::fs;
-        let dir = std::env::temp_dir().join(format!(
-            "tine-result-construction-budget-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::test_support::fresh_dir("tine-result-construction-budget-");
         fs::create_dir_all(dir.join("pages")).unwrap();
         fs::create_dir_all(dir.join("journals")).unwrap();
         fs::create_dir_all(dir.join("logseq")).unwrap();
@@ -5147,9 +5139,10 @@ mod tests {
         assert_eq!(sample.total, 1);
         assert_eq!(RESULT_DTO_CONSTRUCTIONS.with(std::cell::Cell::get), 1);
 
-        let (facets, facets_exceeded) = property_facets_bounded(&graph, 2, usize::MAX);
+        let (facets, facets_exceeded) =
+            autocomplete_property_facets_scoped(&graph, AutocompleteFacets::Keys, 2, usize::MAX);
         assert!(facets_exceeded);
-        assert!(facets.iter().map(|(_, values)| values.len()).sum::<usize>() <= 2);
+        assert_eq!(facets.len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -5158,7 +5151,7 @@ mod tests {
 mod region_template_regression {
     #[test]
     fn store_template_query_preserves_literal_metadata() {
-        let root = std::env::temp_dir().join(format!("og-d1-templates-{}", std::process::id()));
+        let root = crate::test_support::fresh_dir("og-d1-templates-");
         std::fs::create_dir_all(root.join("pages")).unwrap();
         std::fs::write(root.join("pages/Template.md"),"- Task\n  template:: Example\n  id:: actual\n  ```\n  id:: literal\n  template:: literal\n  ```\n").unwrap();
         let (store, _, _) = crate::Store::open(&root, crate::OpenOptions::default()).unwrap();

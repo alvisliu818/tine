@@ -1,6 +1,6 @@
 //! Public whole-graph read contract.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use tine_core::model::{BacklinkFilterTarget, PageEntry, PageKind};
@@ -36,12 +36,7 @@ fn page_entry_empty_path_keeps_legacy_wire_form() {
 
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tine-whole-graph-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_support::fresh_dir("tine-whole-graph-");
         std::fs::create_dir_all(path.join("pages")).unwrap();
         std::fs::create_dir_all(path.join("journals")).unwrap();
         std::fs::write(path.join("pages/Target.md"), "- target\n").unwrap();
@@ -104,7 +99,9 @@ fn all_whole_graph_questions_use_the_public_view() {
     let unlinked = view.unlinked_references("Target").unwrap();
     assert!(unlinked.iter().any(|group| group.page == "Source"));
     let source_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_string();
-    let blocks = view.blocks(&[source_id.clone(), "missing".into()]).unwrap();
+    let blocks = view
+        .blocks(&[source_id.clone(), "missing".into()], true)
+        .unwrap();
     assert_eq!(blocks.len(), 2);
     assert_eq!(blocks[0].as_ref().unwrap().page, "Source");
     assert!(blocks[1].is_none());
@@ -149,14 +146,11 @@ fn all_whole_graph_questions_use_the_public_view() {
         .unwrap();
     assert_eq!(export.results.len(), 1);
     assert!(export.results[0].total > 0);
-    assert!(!view
-        .property_facets(FacetPolicy::Budgeted)
-        .unwrap()
-        .is_empty());
-    assert!(!view
-        .property_facets(FacetPolicy::Truncated)
-        .unwrap()
-        .is_empty());
+    assert!(!view.property_facets(FacetPolicy::CompletionKeys).is_empty());
+    assert_eq!(
+        view.property_facets(FacetPolicy::CompletionValues("color".into())),
+        [("color".to_string(), vec!["blue".to_string()])]
+    );
     assert!(view.templates().iter().any(|t| t.name == "Example"));
     let icons = view.page_icons(&["Source".into()]);
     assert_eq!(icons.get("Source").map(String::as_str), Some("⭐"));
@@ -171,7 +165,7 @@ fn bounded_and_cancelled_answers_are_typed() {
     let fixture = Fixture::new();
     let view = fixture.view();
     assert!(matches!(
-        view.blocks(&vec!["missing".into(); 20_001]),
+        view.blocks(&vec!["missing".into(); 20_001], true),
         Err(QueryError::ResultTooLarge { .. })
     ));
     assert!(matches!(

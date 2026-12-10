@@ -13,8 +13,6 @@ toast-copy-failed = 无法复制该消息，请手动选择文字。
 
 toast-graph-folder-reveal-failed = 无法显示图谱文件夹：{ $error }
 
-toast-link-outside-graph = { $dest } 指向图谱文件夹外，Tine 不会打开它。
-
 toast-wsl-rootfs-warning = 此图谱位于 WSL1 rootfs 中。从 Windows 访问可能损坏 Linux 文件。请改用 \\wsl.localhost\<distro>\… 打开。
 
 toast-graph-open-owner-waiting = 正在完成命令行对此图谱的操作（{ $progress }）…
@@ -37,7 +35,9 @@ binding-some-state-of-the-previous-graph-could-not = 无法清除上一图谱的
 
 binding-was-not-saved-it-was-opened-in-a = { $what } 未保存：其所在图谱已关闭。
 
+block-ref-actions-select-an-authored-block-to-remove = 请选择带有作者的块（或编辑一个）以移除其作者
 block-ref-actions-select-blocks-or-edit-one-to-copy-their = 请选择块（或编辑一个块）以复制块引用
+block-ref-actions-select-blocks-or-edit-one-to-set-depth = 请选择块（或编辑一个块）以设置展开深度
 
 block-ref-actions-too-much-selected-to-duplicate = 所选内容过多，无法创建副本
 
@@ -131,9 +131,11 @@ quick-switcher-could-not-create-it-will-be-saved-on = 无法创建“{ $name }�
 
 quick-switcher-could-not-create = 无法创建“{ $name }”：{ $error }
 
+# $error is an untranslated diagnostic from the operating system or backend.
+quick-switcher-could-not-apply-page-template = 已创建“{ $name }”，但未能套用页面模板：{ $error }
+
 quick-switcher-that-pane-is-no-longer-available-close-this = 该窗格已不可用。请关闭此搜索后重试。
 
-sidebar-couldn-t-remove-graph = 无法移除图谱。（{ $error }）
 
 sidebar-couldn-t-open-the-graph-picker = 无法打开图谱选择器。（{ $error }）
 
@@ -190,6 +192,7 @@ moves-outline-is-too-deep-to-move = 大纲层级过深，无法移动
 
 kernel-page-properties-stay-at-the-top-of-the-page = 页面属性始终保留在页面顶部
 kernel-block-cant-be-indented-under-page-properties = 不能将块缩进到页面属性下
+kernel-outline-edit-failed = 无法更改大纲：解析器出错。未做任何更改。{ $detail }
 
 paste-pasted-outline-is-too-deep = 粘贴的大纲层级过深
 
@@ -199,11 +202,29 @@ properties-page-header-properties-must-contain-only-valid-key = 页面头部属�
 
 properties-page-header-bad-line = 页面属性暂时无法保存：属性块的第 { $line } 行“{ $text }”不是 key:: value 属性。请修改或删除该行。
 
+properties-page-header-blank-line-before = 页面属性暂时无法保存：第 { $line } 行“{ $text }”之前的空行结束了页面属性，该行将变成页面正文。请删除这个空行，使属性保持在同一个属性块中。
+
 properties-page-header-has-child-blocks = 页面属性暂时无法保存：属性块下有子块。请将其取消缩进或删除。
 
 selection-outline-is-too-deep-to-indent = 大纲层级过深，无法缩进
 
+selection-merge-needs-two-blocks = 请选择两个或更多块再合并
+
+selection-merge-not-in-results = 结果列表中的块无法合并；请在它们所在的页面中选择
+
+selection-merge-one-page-only = 无法合并来自多个页面的所选块
+
+selection-merge-read-only = 无法合并：所选块位于只读页面
+
+selection-merge-would-break-a-reference = 无法合并这些块：第一个块之外的某个块有被引用的块 ID，而合并后的块只能保留一个块 ID
+
+selection-merge-special-blocks = 无法合并包含查询、嵌入、表格或 PDF 高亮的块
+
+selection-merge-refused = 无法合并这些块
+
 graph-rewrite-rename-failed = 重命名失败：{ $error }
+
+graph-rewrite-config-skipped = “{ $page }”已重命名，但 config.edn 未更改（{ $reason }），因此其中的首页和收藏可能仍指向旧页面。
 
 history-undo-history-for-this-page-was-discarded-the = 此页面的撤销历史已丢弃：这些编辑后，页面曾被重新加载
 
@@ -231,9 +252,9 @@ gpu-tine-is-rendering-on-the-cpu-your-gpu = Tine 正在使用 CPU 渲染：GPU �
 
 graph-open-failure-couldn-t-open-the-graph = 无法打开图谱。（{ $detail }）
 
-graph-preferences-could-not-save = 无法保存 { $label }。
 
 graph-session-couldn-t-save-the-journal-template-setting = 无法保存日记模板设置。（{ $error }）
+graph-session-couldn-t-save-the-page-template-setting = 无法保存页面模板设置。（{ $error }）
 
 guide-couldn-t-open-the-guide = 无法打开指南。（{ $error }）
 
@@ -261,7 +282,6 @@ launcher-ranking-could-not-load-adaptive-launcher-ranking-preference = 无法加
 
 move-notice-moved-in = 已移入 { $page }
 
-preference-writes-could-not-save = 无法保存 { $label }。
 
 preference-writes-could-not-load = 无法加载 { $label }。
 
@@ -344,12 +364,16 @@ ui-failure-logbook = 无法读取或更新时间跟踪记录。
 ui-failure-marker-read = 无法读取块中的任务标记，将以纯文本显示。
 
 ui-failure-page-header-read = 无法读取页面属性头部，将以普通文本显示。
+ui-failure-page-property-edit = 无法修改此页面属性，页面未作更改。
 
 ui-failure-export-preview = 无法为导出预览准备块，将显示未解析的内容。
 
 ui-failure-sheet-export = 无法读取要导出的表格视图，将以普通大纲导出。
+ui-failure-editor-load = 无法加载 CodeMirror 编辑器。你可以继续使用经典编辑器编辑。
 
-ui-failure-config-read = 无法读取 config.edn。图谱以只读方式打开，请修复配置并重新打开图谱。
+ui-failure-config-read = 无法读取 config.edn。图谱为只读，请修复配置以继续编辑。
+
+ui-failure-config-read-after = { $done }，但无法读取 config.edn。图谱为只读，请修复配置以继续编辑。
 
 ui-failure-conflict-inventory = 无法刷新冲突，保留上次成功获取的列表。
 
@@ -503,6 +527,16 @@ graph-rewrite-conflicted-referrers = { $count ->
    *[other] { NUMBER($count, useGrouping: 0) } 个页面仍在合并中，保留其指向“{ $page }”的引用：{ $files }。请解决合并后更新引用。
     }
 
+graph-rewrite-unspellable-sites = { $count ->
+    [one] 重命名“{ $page }”时有一处无法写入新名称，保持原样：位于 { $files }。如有需要请手动修改。
+   *[other] 重命名“{ $page }”时有 { NUMBER($count, useGrouping: 0) } 处无法写入新名称，保持原样：位于 { $files }。如有需要请手动修改。
+    }
+
+graph-rewrite-respelled-keys = { $count ->
+    [one] 重命名“{ $page }”时有一个属性键改写为键名写法（小写，空格改为连字符）：位于 { $files }。
+   *[other] 重命名“{ $page }”时有 { NUMBER($count, useGrouping: 0) } 个属性键改写为键名写法（小写，空格改为连字符）：位于 { $files }。
+    }
+
 block-link-copy-save-failed = { $kind ->
     [ref] 无法保存块 id，未复制引用。
    *[embed] 无法保存块 id，未复制嵌入。
@@ -518,3 +552,17 @@ block-link-copy-copied = { $kind ->
        *[other] 已复制块嵌入
         }
     }
+rename-refused-first-save = 无法重命名或合并：Tine 首次保存 { $file } 时会改变其布局，因此不能在重命名或合并时改写此文件。未重命名或合并任何页面。请先保存此文件一次，再尝试相同的操作。
+rename-refused-check-failed = Tine 对 { $file } 的内部检查失败，操作已停止。未重命名或合并任何页面。请通过帮助中的“{ help-report-a-bug-request-a-feature }”报告此错误。
+rename-save-and-retry = 保存文件并重命名
+rename-recovery-failed = 无法完成保存文件及重命名。如果保存失败，则不会再次尝试重命名。{ $error }
+rename-refused-header-children = 无法合并：{ $file } 中页首下的块会失去父级。请先将这些块移出页首，再重试。未合并任何页面。
+rename-refused-hidden-occurrence = 无法合并：{ $file } 页面属性中的引用移入合并后的页面时会失效。请先将这些引用移到普通块中，再重试。未合并任何页面。
+rename-refused-survivor-identity = 无法合并：{ $file } 首个块中的标题会改变保留页面的名称。请先使用预期的页面标题保存此文件一次，再重试。未合并任何页面。
+rename-refused-taken = 无法重命名：{ $file } 现在占用了此名称。请重新开始重命名以查看合并选项。
+rename-refused-unsaved-mention = 无法重命名：“{ $page }”有 Tine 无法保存的更改，且其中引用了“{ $from }”，因此重命名无法更新它们。请先保存或放弃这些更改，再重命名。待保存的编辑仍在。
+rename-refused-unsaved = 无法重命名：“{ $page }”有 Tine 无法保存的更改。请先保存或放弃它们，再重命名。待保存的编辑仍在。
+rename-unchanged-spelling = 未重命名：“{ $to }”已经使用此拼写。
+rename-unchanged-unused = 未重命名：尚无页面文件或引用使用“{ $from }”。
+rename-refused-busy = 另一个重命名仍在改写图谱。请在完成后重试。
+rename-uncertain = 重命名“{ $from }”时图谱发生了变化。再次尝试前，请检查“{ $to }”是否存在。

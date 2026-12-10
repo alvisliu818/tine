@@ -70,7 +70,7 @@ fn feed_and_routed_page_use_every_og_format_without_rewriting_files() {
             let feed = journals::feed_page(&store, 10, None).unwrap();
             assert_eq!(feed.pages.len(), 1, "{pattern}/{ext}");
             assert_eq!(feed.pages[0].doc.title, title, "{pattern}/{ext}");
-            let routed = store.page(&store.journal_id(Day(20240105))).unwrap();
+            let routed = store.page(&store.journal_id(Day(20240105), false)).unwrap();
             assert_eq!(routed.doc.title, title);
             assert!(routed
                 .doc
@@ -112,7 +112,7 @@ fn settings_modern_write_preserves_legacy_key_and_wins_after_reopen() {
 #[test]
 fn bundled_guide_explains_legacy_precedence_and_weekday_choices() {
     let _integration_guard = crate::integration_lock();
-    let pages = tine_core::guide::bundled_guide_pages();
+    let pages = tine_guide::bundled_guide_pages();
     let page = pages
         .iter()
         .find(|p| p.title == "Reference/Journals, tasks, and scheduling")

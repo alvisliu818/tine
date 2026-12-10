@@ -1,12 +1,14 @@
 //! One platform-specific no-replace move for graph, restore, and device files.
 
-use cap_std::fs::Dir;
-use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use {cap_std::fs::Dir, std::ffi::OsStr};
 
 /// Move an absolute or caller-resolved path atomically if its destination is absent.
 pub(crate) fn move_file_noreplace(src: &Path, dest: &Path) -> io::Result<()> {
+    #[cfg(feature = "test-faults")]
+    crate::cost_counters::file_rename();
     #[cfg(test)]
     if let Some(kind) = MOVE_ERRORS.with(|errors| errors.borrow_mut().pop_front()) {
         return Err(io::Error::new(kind, "injected no-replace move failure"));
@@ -42,6 +44,7 @@ pub(crate) fn move_file_noreplace(src: &Path, dest: &Path) -> io::Result<()> {
 }
 
 /// Move a name between already-open directory handles without replacing a target.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rename_noreplace_dir(
     from_dir: &Dir,
     from: &Path,
@@ -101,7 +104,7 @@ fn move_at(
     let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
     #[cfg(test)]
-    let refused_for_test = REFUSE_NOREPLACE_FLAG.with(std::cell::Cell::get);
+    let refused_for_test = REFUSE_NOREPLACE_FLAG.with(std::cell::Cell::get) || refused_by_name(&to);
     #[cfg(not(test))]
     let refused_for_test = false;
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -199,6 +202,28 @@ fn destination_absent_where_the_flag_is_refused(
         true => Ok(()),
         false => Err(error),
     }
+}
+
+/// A destination leaf with this prefix fails as flag-refusing storage does, on
+/// any thread: the page host publishes off its caller's thread.
+#[cfg(test)]
+pub(crate) const REFUSE_NOREPLACE_LEAF: &str = "gh538-flag-refused";
+#[cfg(test)]
+pub(crate) static REFUSED_BY_NAME: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, unix))]
+fn refused_by_name(to: &std::ffi::CStr) -> bool {
+    let leaf = to
+        .to_bytes()
+        .rsplit(|byte| *byte == b'/')
+        .next()
+        .unwrap_or_default();
+    let refused = leaf.starts_with(REFUSE_NOREPLACE_LEAF.as_bytes());
+    if refused {
+        REFUSED_BY_NAME.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    refused
 }
 
 #[cfg(test)]

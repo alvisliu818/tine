@@ -2,14 +2,46 @@
 /* eslint-disable */
 
 /**
+ * The kind of a link target nothing claims: `JournalFormat::absent_link_is_journal`.
+ */
+export function absent_link_is_journal(name: string, file_format: string, title_format: string): boolean;
+
+/**
+ * Assets-relative link target; O(URL bytes), no parse or filesystem I/O.
+ */
+export function asset_rel_path(url: string): string | undefined;
+
+/**
  * Parser-boundary negative-only prefilter; true still needs drawer ownership.
  */
 export function block_may_have_logbook(raw: string): boolean;
 
 /**
+ * Every page name one block's source references, in source order (may
+ * repeat): the reference evidence's own walk (`reference_evidence/walk.rs`)
+ * over the same block parse, under the default parse config. O(block bytes)
+ * plus one inline parse per property value or macro argument; no I/O.
+ */
+export function block_reference_names(raw: string, is_org: boolean): string[];
+
+/**
+ * Renderer dispatch for a parser-tokenized macro name, O(name bytes).
+ */
+export function builtin_macro(name: string): string;
+
+/**
  * Native group-field grammar: O(value bytes), no I/O; invalid tokens return null.
  */
 export function canonical_group_field(value: string): string | undefined;
+
+/**
+ * The colour declarations each note `style` keeps in rendered output ("" if
+ * none): the export sanitizer's rule, so app and export agree. One call per
+ * sanitized fragment: `values` concatenated with their UTF-16 `lengths` in;
+ * the kept declarations concatenated out, their UTF-16 lengths written to
+ * `kept_lengths` (the same count as `lengths`). O(total bytes).
+ */
+export function color_only_styles(values: string, lengths: Uint32Array, kept_lengths: Uint32Array): string;
 
 /**
  * The same own-property discriminator that editor_text uses to hide comment metadata.
@@ -60,11 +92,25 @@ export function format_journal_date(year: number, month: number, day: number, pa
 export function header_tokens_json(raw: string, is_org: boolean): string;
 
 /**
+ * Whether All pages leaves this name out (a UUID, a drawing, an OG built-in
+ * page; I-12: the one answerer, `tine_core::reference_evidence::hidden_from_all_pages`, shared
+ * with tine-core).
+ */
+export function hidden_from_all_pages(name: string): boolean;
+
+/**
  * Whether hide `policy` hides property `key` (`HidePolicy::hides`).
  */
 export function hide_policy_hides(policy: string, key: string, properties: string): boolean;
 
 export function install_panic_hook(): void;
+
+/**
+ * OG's built-in reference-valued keys (`alias`, `aliases`, `tags`), any case:
+ * `tine_core::query::atom::is_editable_linkable_built_in` (census Q7). The
+ * frontend's fallback when the graph's `linkable_property_keys` is absent.
+ */
+export function is_editable_linkable_built_in(key: string): boolean;
 
 /**
  * OG built-ins excluded from default query-table property columns.
@@ -83,15 +129,56 @@ export function is_query_macro_name(name: string): boolean;
 export function is_render_hidden_prop(key: string, user_hidden: string[], pre_block: boolean): boolean;
 
 /**
+ * Is `name` a journal date, and which day: `tine_core::date::JournalFormat::parse`
+ * (the one list, D-20261102-JDL). `{"y","m","d"}` or null. O(name) warm.
+ */
+export function journal_day_json(name: string, file_format: string, title_format: string): string;
+
+/**
  * The message of the most recent panic in this instance ("" if none). A trapped
  * instance still answers small calls; the glue reads this before reinstantiating.
  */
 export function last_panic(): string;
 
 /**
+ * The anchor route of a destination (relative, web, mail, file, drive,
+ * defer, drop as 0–6). A number: no allocation back. O(prefix bytes).
+ */
+export function link_anchor_route(dest: string): number;
+
+/**
+ * The browser-resource route of a raw HTML resource (local candidate,
+ * browser, drop as 0–2). O(prefix bytes).
+ */
+export function link_preview_route(dest: string): number;
+
+/**
+ * The lowercased URL scheme, or none (no scheme, or a drive letter). O(prefix bytes).
+ */
+export function link_scheme(dest: string): string | undefined;
+
+/**
+ * The one scheme-route rule's bound (`tine_core::link_scheme`): callers pass
+ * at most this many leading bytes, as every answer depends only on them.
+ */
+export function link_scheme_prefix_bytes(): number;
+
+/**
  * OG property tokens, shared with native property atomization. O(value bytes).
  */
 export function linkable_property_names(value: string, is_org: boolean): string[];
+
+/**
+ * The one owner of "which local target does this destination name". A parser
+ * link node arrives as its `url` fields. `url_type` is 0 for a plain text
+ * destination in `v`, else the Url tag (1 page_ref, 2 block_ref, 3 search,
+ * 4 file, 5 embed_data, 6 complex); `origin` indexes the list below. Both
+ * orders are `src/localTarget.ts`'s. The answer is the `LocalTarget` JSON, or
+ * `null` for a number out of range. O(destination bytes), no parse or
+ * filesystem I/O. Numbers, not names or JSON: both modules have a size
+ * ceiling, and matching names cost the app module about 0.5k.
+ */
+export function local_target_json(url_type: number, v: string, protocol: string | null | undefined, link: string | null | undefined, origin: number): string;
 
 export function logbook_apply_marker_transition(raw: string, is_org: boolean, old_raw: string, enabled: boolean, with_seconds: boolean): string;
 
@@ -139,12 +226,22 @@ export function outline_max_depth(): number;
 export function outline_reads_json(verb: string): string;
 
 /**
+ * The alias spellings a page declares (census Q7): the store's own answer,
+ * `tine_core::page_header::page_alias_spellings` (the pre-block, else a
+ * properties-only first root; keys `alias`/`aliases`; quoted values skipped;
+ * one spelling per page identity). The page header's alias list shows this.
+ * O(header bytes).
+ */
+export function page_alias_spellings(pre_block: string | null | undefined, first_root: string | null | undefined, is_org: boolean): string[];
+
+/**
  * The native file-format answer, including mixed-case Org extensions.
  */
 export function page_file_format(path: string): string;
 
 /**
- * Markdown page header (leading accepted properties, see `block_regions::page_header`).
+ * Markdown page header (the parser's page properties, whether they are the
+ * whole text and its first stray line; see `block_regions::page_header`).
  * O(preamble bytes); no I/O.
  */
 export function page_header_json(raw: string): string;
@@ -155,12 +252,31 @@ export function page_header_json(raw: string): string;
 export function page_identity_key(name: string): string;
 
 /**
+ * Opening text's property nodes as UTF-8 byte ranges `[[start, end], ...]`
+ * in source order (I-12: the one answerer, `page_preamble::opening_groups`).
+ */
+export function page_opening_groups_json(text: string, is_org: boolean): string;
+
+/**
+ * The same page-property edit used by the native owner and the page form.
+ */
+export function page_parts_with_property(parts_json: string, is_org: boolean, key: string, value?: string | null): string;
+
+/**
+ * The prose of a page preamble after its page header, as UTF-8 byte
+ * offsets `[start, end]`, or `null` (I-12: the one answerer,
+ * `page_properties::preamble_content_range`, which the store's reference answer
+ * reads too).
+ */
+export function page_preamble_content_json(raw: string, is_org: boolean): string;
+
+/**
  * Whole-preamble property ownership, with parser-owned literals excluded.
  * O(preamble bytes); no block wrapper or I/O.
  */
 export function page_regions_json(raw: string, is_org: boolean): string;
 
-export function parse_block_bundle_json(raw: string, is_org: boolean): string;
+export function parse_block_bundle_json(raw: string, is_org: boolean, untitled: boolean): string;
 
 /**
  * Parse one de-bulleted block body into lsdoc's render AST, serialized to JSON.
@@ -191,6 +307,11 @@ export function parse_inline_json(raw: string, is_org: boolean): string;
  * cold compile, O(title) warm; null means invalid. No clock, graph or I/O.
  */
 export function parse_journal_format_json(text: string, pattern: string): string;
+
+/**
+ * PDF reader/writer asset identity. O(path bytes), no parse or filesystem I/O.
+ */
+export function pdf_asset_file(path: string): string;
 
 /**
  * PDF identity with the existing preview/native suffix policy. O(filename bytes).
@@ -228,8 +349,11 @@ export function raw_byte_of_editor(raw: string, is_org: boolean, regions: any, p
 
 /**
  * Shared native target classification on an accepted AST link. O(target).
+ * `legacy_file_names`: the graph's `:file/name-format` is legacy (GraphMeta
+ * `file_name_format`); only read with `filename_candidates`, where omitting it
+ * means legacy, the graph default (`Config::default`).
  */
-export function reference_target_name(kind: string, value: string, label: string, org: boolean, filename_candidates: boolean): string | undefined;
+export function reference_target_name(kind: string, value: string, label: string, org: boolean, filename_candidates: boolean, legacy_file_names?: boolean | null): string | undefined;
 
 /**
  * The lsdoc git tag this wasm was built against (set by `build:wasm` via the
@@ -306,8 +430,13 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly absent_link_is_journal: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
+    readonly asset_rel_path: (a: number, b: number) => [number, number];
     readonly block_may_have_logbook: (a: number, b: number) => number;
+    readonly block_reference_names: (a: number, b: number, c: number) => [number, number];
+    readonly builtin_macro: (a: number, b: number) => [number, number];
     readonly canonical_group_field: (a: number, b: number) => [number, number];
+    readonly color_only_styles: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number];
     readonly comment_quote: (a: number, b: number) => [number, number, number, number];
     readonly decode_page_name: (a: number, b: number, c: number) => [number, number];
     readonly edit_block_regions_json: (a: number, b: number, c: number, d: any, e: any) => [number, number, number, number];
@@ -317,13 +446,21 @@ export interface InitOutput {
     readonly encode_page_name: (a: number, b: number, c: number) => [number, number];
     readonly format_journal_date: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly header_tokens_json: (a: number, b: number, c: number) => [number, number];
+    readonly hidden_from_all_pages: (a: number, b: number) => number;
     readonly hide_policy_hides: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly install_panic_hook: () => void;
+    readonly is_editable_linkable_built_in: (a: number, b: number) => number;
     readonly is_og_built_in_property: (a: number, b: number) => number;
     readonly is_query_macro_name: (a: number, b: number) => number;
     readonly is_render_hidden_prop: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly journal_day_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly last_panic: () => [number, number];
+    readonly link_anchor_route: (a: number, b: number) => number;
+    readonly link_preview_route: (a: number, b: number) => number;
+    readonly link_scheme: (a: number, b: number) => [number, number];
+    readonly link_scheme_prefix_bytes: () => number;
     readonly linkable_property_names: (a: number, b: number, c: number) => [number, number];
+    readonly local_target_json: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly logbook_apply_marker_transition: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly logbook_clock_in: (a: number, b: number, c: number, d: number) => [number, number];
     readonly logbook_clock_out: (a: number, b: number, c: number, d: number) => [number, number];
@@ -335,22 +472,27 @@ export interface InitOutput {
     readonly outline_apply_json: (a: number, b: number) => [number, number, number, number];
     readonly outline_max_depth: () => number;
     readonly outline_reads_json: (a: number, b: number) => [number, number, number, number];
+    readonly page_alias_spellings: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly page_file_format: (a: number, b: number) => [number, number];
     readonly page_header_json: (a: number, b: number) => [number, number];
     readonly page_identity_key: (a: number, b: number) => [number, number];
+    readonly page_opening_groups_json: (a: number, b: number, c: number) => [number, number];
+    readonly page_parts_with_property: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly page_preamble_content_json: (a: number, b: number, c: number) => [number, number];
     readonly page_regions_json: (a: number, b: number, c: number) => [number, number];
-    readonly parse_block_bundle_json: (a: number, b: number, c: number) => [number, number];
+    readonly parse_block_bundle_json: (a: number, b: number, c: number, d: number) => [number, number];
     readonly parse_block_json: (a: number, b: number, c: number) => [number, number];
     readonly parse_document_json: (a: number, b: number, c: number) => [number, number];
     readonly parse_inline_json: (a: number, b: number, c: number) => [number, number];
     readonly parse_journal_format_json: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly pdf_asset_file: (a: number, b: number) => [number, number];
     readonly pdf_asset_key: (a: number, b: number, c: number) => [number, number];
     readonly property_line_json: (a: number, b: number) => [number, number];
     readonly query_edn_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly query_macro_extents_json: (a: number, b: number) => [number, number];
     readonly query_macro_is_tql: (a: number, b: number) => number;
     readonly raw_byte_of_editor: (a: number, b: number, c: number, d: any, e: number, f: number, g: number) => [number, number, number];
-    readonly reference_target_name: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
+    readonly reference_target_name: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly removal_refs_json: (a: number, b: number, c: number) => [number, number, number, number];
     readonly render_block_html: (a: number, b: number, c: number) => [number, number];
     readonly search_fold: (a: number, b: number, c: number) => [number, number];
@@ -367,8 +509,8 @@ export interface InitOutput {
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

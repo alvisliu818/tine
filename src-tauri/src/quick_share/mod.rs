@@ -9,9 +9,9 @@
 //! error or log line carries either (`tests.rs` pins it). Tine never writes the
 //! graph for sharing: the records are app data.
 //!
-//! Gate: every GitHub command requires a build-time attestation from the
-//! deployed viewer's headless compatibility check. Debug builds and launch
-//! environment variables cannot bypass it.
+//! The release preflight checks the deployed viewer against the writer
+//! fixtures. The initial generation-2 cutover also requires a viewer pin
+//! before creating a new link.
 
 pub(crate) mod github;
 #[cfg(test)]
@@ -84,6 +84,7 @@ fn log(line: impl AsRef<str>) {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum QsError {
+    Disabled,
     NotConnected,
     /// 401: "Reconnect GitHub".
     Reconnect,
@@ -189,6 +190,7 @@ struct Flow {
 
 struct Prepared {
     id: String,
+    generation: u32,
     /// Chosen at prepare (D-20261018-QS3): the share dialog writes
     /// `tine.share:: pending/<share_id>` before it asks for the upload.
     share_id: [u8; 16],
@@ -197,6 +199,7 @@ struct Prepared {
     pages: usize,
     expires: Instant,
     update: Option<reshare::UpdateReview>,
+    replacement_account: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,7 +323,7 @@ pub(crate) fn is_tine_share(gist: &ListedGist) -> bool {
             .all(|f| f == README_FILE || f == SHARE_FILE || extension(f))
 }
 
-/// The share id in an envelope's authenticated header, if it is generation 1.
+/// The share id in the version-1 envelope's authenticated header.
 fn envelope_share_id(envelope: &str) -> Option<Vec<u8>> {
     let bytes = share::b64u_decode(envelope)?;
     (bytes.len() >= 21 && &bytes[..5] == b"TSH1\x01").then(|| bytes[5..21].to_vec())
@@ -328,6 +331,28 @@ fn envelope_share_id(envelope: &str) -> Option<Vec<u8>> {
 
 fn decode_key(row: &ShareRow) -> Option<[u8; 32]> {
     share::b64u_decode(&row.key)?.try_into().ok()
+}
+
+fn generation_one_link(login: &str, gist_id: &str, key: &[u8; 32]) -> String {
+    format!(
+        "https://tine.page/s/1/#{login}/{gist_id}/{}",
+        share::b64u(key)
+    )
+}
+
+fn record_link(row: &ShareRow, gist_id: &str, key: &[u8; 32]) -> Result<String, QsError> {
+    match row.viewer_generation {
+        1 => Ok(generation_one_link(&row.login, gist_id, key)),
+        share::GENERATION => Ok(share::link(&row.login, gist_id, key)),
+        _ => Err(QsError::Unavailable),
+    }
+}
+
+fn viewer_pinned(generation: u32) -> bool {
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../website/s/generations.json"))
+            .expect("valid viewer pins");
+    manifest["generations"][generation.to_string()]["current"]["sha256"].is_string()
 }
 
 fn parse_time(text: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
@@ -630,13 +655,10 @@ impl Service {
         &self,
         store: &tine_store::Store,
         request: &QueryExportRequest,
-        scratch: &std::path::Path,
     ) -> Result<PrepareResult, QsError> {
         let prepared =
-            share::prepare(store, request, &now_rfc3339(), scratch).map_err(|error| {
-                QsError::Refused {
-                    message: error.to_string(),
-                }
+            share::prepare(store, request, &now_rfc3339()).map_err(|error| QsError::Refused {
+                message: error.to_string(),
             })?;
         let id = random_id();
         let share_id = share::fresh_share_id().map_err(|_| QsError::Refused {
@@ -651,12 +673,14 @@ impl Service {
         }
         all.push(Prepared {
             id: id.clone(),
+            generation: share::GENERATION,
             share_id,
             payload: prepared.payload,
             title: prepared.preview.title.clone(),
             pages: prepared.preview.pages.len(),
             expires: now + PREPARED_TTL,
             update: None,
+            replacement_account: None,
         });
         Ok(PrepareResult {
             prepare_id: id,
@@ -685,14 +709,33 @@ impl Service {
         prepare_id: &str,
         copy: impl FnOnce(&str) -> bool,
     ) -> Result<Created, QsError> {
+        self.create_share_with_viewer_check(prepare_id, copy, viewer_pinned)
+            .await
+    }
+
+    async fn create_share_with_viewer_check(
+        &self,
+        prepare_id: &str,
+        copy: impl FnOnce(&str) -> bool,
+        viewer_ready: impl FnOnce(u32) -> bool,
+    ) -> Result<Created, QsError> {
         // Consumed before anything else: a second call with this id fails.
         let prepared = self
             .take_prepared(prepare_id)
             .ok_or(QsError::PreviewExpired)?;
+        if !viewer_ready(prepared.generation) {
+            return Err(QsError::Disabled);
+        }
         if prepared.update.is_some() {
             return self.update_share(prepared, copy).await;
         }
         let account = self.connected()?;
+        if prepared
+            .replacement_account
+            .is_some_and(|id| id != account.account_id)
+        {
+            return Err(QsError::ShareChanged);
+        }
         let sealed = share::seal_fresh_as(&prepared.payload, prepared.share_id).map_err(|_| {
             QsError::Refused {
                 message: "the system random source failed".into(),
@@ -709,6 +752,7 @@ impl Service {
             title: prepared.title.clone(),
             pages: prepared.pages,
             key: share::b64u(&sealed.key),
+            viewer_generation: prepared.generation,
         };
         // The pending row (with key and share id) is on disk before the
         // request: a crash or an unknown outcome can still be recovered.
@@ -734,7 +778,8 @@ impl Service {
                     .map_err(|_| QsError::MaybeUploaded {
                         share_id: share_id.clone(),
                     })?;
-                let copied = copy(&share::link(&account.login, &gist_id, &sealed.key));
+                let url = record_link(&row, &gist_id, &sealed.key)?;
+                let copied = copy(&url);
                 Ok(Created {
                     share_id,
                     gist_id,
@@ -830,9 +875,9 @@ impl Service {
             let (_, document) = self.read_update_snapshot(&account, &row).await?;
             self.refresh_update_record(&row, &document)?;
             return Ok(CheckOutcome::Current {
-                title: document["title"].as_str().unwrap_or(&row.title).to_owned(),
-                created_at: document["created_at"].as_str().unwrap_or("").to_owned(),
-                pages: reshare::snapshot_pages(&document).into_values().collect(),
+                title: document.title,
+                created_at: document.created_at,
+                pages: document.pages.into_values().collect(),
             });
         }
         let key =
@@ -998,7 +1043,7 @@ impl Service {
         let (Some(gist_id), Some(key)) = (row.gist_id.as_deref(), decode_key(&row)) else {
             return Err(QsError::NotFound);
         };
-        Ok(copy(&share::link(&row.login, gist_id, &key)))
+        Ok(copy(&record_link(&row, gist_id, &key)?))
     }
 }
 
@@ -1037,22 +1082,18 @@ pub(crate) async fn quick_share_prepare(
     state: crate::state::GraphContext<'_>,
 ) -> Result<PrepareResult, QsError> {
     use tauri::Manager;
+    if !viewer_pinned(share::GENERATION) {
+        return Err(QsError::Disabled);
+    }
     let app = state.window.app_handle().clone();
     let slot =
         crate::state::slot_for_context(&state).map_err(|message| QsError::Refused { message })?;
     let service = service(&app)?;
-    let scratch = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| records_error("Tine has no cache folder".into()))?;
     let builder = Arc::clone(&service);
-    let prepared = tauri::async_runtime::spawn_blocking(move || {
-        std::fs::create_dir_all(&scratch)
-            .map_err(|_| records_error("Tine could not create its cache folder".into()))?;
-        builder.prepare_share(&slot.store, &request, &scratch)
-    })
-    .await
-    .map_err(|_| QsError::Unavailable)??;
+    let prepared =
+        tauri::async_runtime::spawn_blocking(move || builder.prepare_share(&slot.store, &request))
+            .await
+            .map_err(|_| QsError::Unavailable)??;
     match share_id {
         Some(id) => service.review_update(prepared, &id).await,
         None => Ok(prepared),

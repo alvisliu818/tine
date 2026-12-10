@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { expectOrderedIn } from "./testOrder.test.support";
 
 describe("Android voice-recording bounds", () => {
   it("caps duration and bytes, then hands the native temp to Rust without base64", () => {
@@ -17,7 +18,7 @@ describe("Android voice-recording bounds", () => {
     expect(stop).not.toContain("Base64.encodeToString");
     expect(source).toMatch(/MEDIA_RECORDER_INFO_MAX_DURATION_REACHED/);
     expect(source).toMatch(/MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED/);
-    expect(source.indexOf("recorder = rec")).toBeLessThan(source.indexOf("rec.prepare()"));
+    expectOrderedIn(source, "recorder = rec", "rec.prepare()");
     expect(source).toMatch(/listFiles\(\)[\s\S]*startsWith\("tine_memo_"\)[\s\S]*forEach \{ it\.delete\(\) \}/);
 
     const commands = readFileSync("src-tauri/src/commands.rs", "utf8");
@@ -30,8 +31,8 @@ describe("Android voice-recording bounds", () => {
       bridge.indexOf("#[cfg(target_os = \"android\")]", bridge.indexOf("struct MediaCaptureResult"))
     );
     expect(result).toMatch(/path:\s*Option<String>/);
-    const block = readFileSync("src/components/Block.tsx", "utf8");
-    expect(block).toMatch(/voiceMemoToggle[\s\S]*importCaptureToOrigin\(editorToken, res\.path, candidate\)/);
+    const assets = readFileSync("src/editor/editorAssets.ts", "utf8");
+    expect(assets).toMatch(/voiceMemoToggle[\s\S]*importCaptureToOrigin\(editorToken, res\.path, candidate\)/);
     // og H1b: the capture names the graph it was started in.
     expect(readFileSync("src/assetLanding.ts", "utf8")).toMatch(/backend\(\)\.importNativeCapture\(path, candidate, generation, origin\)/);
   });
@@ -53,7 +54,7 @@ describe("Android voice-recording bounds", () => {
     const commands = readFileSync("src-tauri/src/commands.rs", "utf8");
     expect(commands).toMatch(/tine_photo_/);
     expect(commands).toMatch(/MAX_PHOTO_BYTES/);
-    const block = readFileSync("src/components/Block.tsx", "utf8");
-    expect(block).toMatch(/capturePhoto[\s\S]*importCaptureToOrigin\(editorToken, res\.path, candidate\)/);
+    const assets = readFileSync("src/editor/editorAssets.ts", "utf8");
+    expect(assets).toMatch(/capturePhoto[\s\S]*importCaptureToOrigin\(editorToken, res\.path, candidate\)/);
   });
 });

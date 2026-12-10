@@ -69,7 +69,14 @@ impl PagesIn {
                 let mut roots: Vec<DocBlock> =
                     roots.into_iter().map(CheckpointBlock::into_block).collect();
                 tine_core::projection::assign_doc_runtime_ids(&mut roots, entry.rel_path_str());
-                (slot, (entry, Arc::new(Document { pre_block, roots })))
+                let org = tine_core::model::Format::from_path(&entry.path)
+                    == tine_core::model::Format::Org;
+                let doc = Document {
+                    pre_block,
+                    roots,
+                    org,
+                };
+                (slot, (entry, Arc::new(doc)))
             })
             .collect();
         Arc::new(Pages::from_slots(rows, next))
@@ -220,9 +227,9 @@ impl Graph {
         read: &Arc<ReadSnapshot>,
     ) -> Result<GraphState<PagesOut>, NotCaptured> {
         let (failures, disk_revs, vcs_anchored) =
-            self.checkpoint_rows(&read.pages, read.cache_generation)?;
+            self.checkpoint_rows(&read.physical_pages, read.cache_generation)?;
         Ok(GraphState {
-            pages: PagesOut(Arc::clone(&read.pages)),
+            pages: PagesOut(Arc::clone(&read.physical_pages)),
             cache_generation: read.cache_generation,
             observed_mtimes: Arc::clone(&read.observed_mtimes),
             failures,
@@ -259,6 +266,7 @@ impl Graph {
         };
         let state = state.map_pages(|pages| PagesOut(pages.into_pages(root)));
         let pages = state.pages.0;
+        let physical_pages = Arc::clone(&pages);
         let mut list = state.list;
         list.rows = list
             .rows
@@ -270,20 +278,32 @@ impl Graph {
             })
             .collect();
         let list = Arc::new(EntryList::from_parts(list));
+        // Rebind local paths omitted by PageEntry's wire representation.
+        let real_page_names = Arc::new(crate::query::RealPageNames::capture(
+            None,
+            &physical_pages,
+            &[],
+        ));
+        let (pages, _) = active_pages::capture(
+            &physical_pages,
+            (&real_page_names, &config.journals_dir),
+            None,
+            &[],
+        );
         let mut reference = state.reference_candidate_index;
         reference.positions = Arc::clone(&pages.positions);
         let derived = state.derived;
-        let block_index = derived.block_index.into_index(&pages)?;
+        let block_index = derived.block_index.into_index(&physical_pages)?;
         let query_index = crate::query::index::QueryIndexSlot::from_checkpoint(
             derived.query_index,
             &pages.positions,
         );
         self.install_checkpoint_rows(
-            &pages,
+            &physical_pages,
             &state.observed_mtimes,
             state.failures,
             (state.disk_revs, state.vcs_anchored),
-            (state.cache_generation, list.materialize()),
+            (state.cache_generation, Arc::clone(&list)),
         )?;
         // The alias list names its owners by relative path; the owner map is
         // the same rows keyed the other way and is not read back. A row naming
@@ -292,17 +312,32 @@ impl Graph {
         let alias_relation = derived
             .aliases
             .and_then(|state| match state {
-                AliasListState::In(list) => crate::query::AliasRelation::from_list(&list, |rel| {
-                    let slot = *pages.positions.get(rel)?;
-                    pages.get(slot).map(|(entry, _)| entry.path.clone())
-                }),
+                AliasListState::In(list) => crate::query::AliasRelation::from_list(
+                    &list,
+                    |rel| {
+                        let slot = *pages.positions.get(rel)?;
+                        pages.get(slot).map(|(entry, doc)| {
+                            (
+                                entry.path.clone(),
+                                crate::query::document_alias_spellings(doc),
+                            )
+                        })
+                    },
+                    &config.journal_format(),
+                ),
                 AliasListState::Out(_) => None,
             })
             .map(Arc::new);
         let mut read = ReadSnapshot {
+            template_names: template_names::TemplateNames::capture(None, &pages, &[]),
+            path_membership: Default::default(),
+            calendar_days: calendar_days::CalendarDays::capture(None, &pages, &[]),
+            physical_pages,
             pages,
+            semantic_changed_paths: Vec::new(),
             config,
             list: Arc::clone(&list),
+            active_list: std::sync::OnceLock::new(),
             observed_mtimes: state.observed_mtimes,
             explicit_index: state.explicit_index,
             reference_candidate_index: RwLock::new(reference),
@@ -310,9 +345,13 @@ impl Graph {
             block_index: cell(Some(block_index)),
             alias_index: cell(state.alias_index),
             referenced_name_index: cell(derived.referenced_name_index),
-            real_page_names: state.real_page_names,
+            asset_refs: std::sync::OnceLock::new(),
+            referenced_name_table: std::sync::OnceLock::new(),
+            day_support: std::sync::OnceLock::new(),
+            real_page_names,
             alias_relation: cell(alias_relation),
             link_graph: std::sync::OnceLock::new(),
+            backlink_membership: std::sync::OnceLock::new(),
             referenced_names: cell(derived.referenced_names),
             block_ref_counts: cell(state.block_ref_counts),
             public_block_ref_counts: cell(derived.public_block_ref_counts.map(|counts| counts.0)),
@@ -325,6 +364,9 @@ impl Graph {
             transliteration_names: Arc::new(NameKeyMap::new()),
             transliteration_owners: SharedMap::new(),
             completion_name_keys: Arc::clone(&self.completion_name_keys),
+            completion_rank: crate::query_plan::completion::CompletionCache::new(
+                &self.completion_name_keys,
+            ),
             #[cfg(test)]
             name_cache_work: 0,
             #[cfg(test)]
@@ -332,6 +374,7 @@ impl Graph {
             #[cfg(test)]
             referenced_name_full_builds: std::sync::atomic::AtomicUsize::new(0),
         };
+        read.path_membership = path_membership::PathMembership::capture(None, &read, &[]);
         read.transliteration_names = read.build_name_keys(None, &[]);
         Ok((Arc::new(read), list))
     }
@@ -358,7 +401,7 @@ pub(crate) struct DerivedState {
 impl DerivedState {
     fn of(read: &ReadSnapshot) -> DerivedState {
         DerivedState {
-            block_index: BlockIndexState::Out(Arc::clone(&read.pages)),
+            block_index: BlockIndexState::Out(Arc::clone(&read.physical_pages)),
             referenced_name_index: read.referenced_name_index.get().cloned(),
             aliases: read
                 .alias_relation
@@ -453,6 +496,7 @@ fn block_index_wire_keeps_runtime_ids_compact() {
     let mut doc = Document {
         pre_block: None,
         roots: (0..2048).map(|_| DocBlock::new("ordinary block")).collect(),
+        org: false,
     };
     assign_doc_runtime_ids(&mut doc.roots, "pages/A.md");
     let entry = PageEntry {
@@ -472,7 +516,7 @@ fn block_index_wire_keeps_runtime_ids_compact() {
     let decoded: BlockIndexState = postcard::from_bytes(&bytes).unwrap();
     let index = decoded.into_index(&pages).unwrap();
     for block in &pages[0].1.roots {
-        assert_eq!(index.first_owner(&block.uuid), Some(0));
+        assert_eq!(index.first_owner(&block.uuid.text()), Some(0));
     }
 }
 

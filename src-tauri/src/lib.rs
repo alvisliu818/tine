@@ -30,6 +30,9 @@ mod device_io;
 mod drafts;
 #[cfg(test)]
 mod edit_kind_guard_tests;
+#[cfg(desktop)]
+mod experiment_config_seed;
+mod external_pdf;
 mod file_lock;
 mod flight;
 mod flight_store;
@@ -43,6 +46,7 @@ mod host_retirement;
 #[cfg(test)]
 mod host_slot_guard_tests;
 mod i18n_shell;
+mod identity_follow;
 #[cfg(target_os = "ios")]
 mod ios_folder_picker;
 #[cfg(target_os = "linux")]
@@ -58,10 +62,12 @@ mod migrate_identifier;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod native_integrations;
 mod native_mouse_history;
+mod outside_file;
 mod owner;
 mod owner_protection;
 mod page_backlinks;
 mod page_commands;
+mod paste_menu;
 mod pdf_crop_rollback;
 mod platform;
 mod plugins;
@@ -73,6 +79,7 @@ mod query_ir;
 mod quick_share;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod quit_signal;
+mod rename_would_change;
 mod root_identity;
 mod search_workspace;
 mod seen;
@@ -88,6 +95,8 @@ mod watcher;
 #[cfg(any(target_os = "windows", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod webview2_args;
+#[cfg(target_os = "windows")]
+mod window_frame;
 mod workspace_windows;
 mod youtube_identity;
 use backup::{delete_old_backups, get_backup_keep, list_backups, restore_backup, set_backup_keep};
@@ -98,22 +107,23 @@ use commands::{
     edit_asset_external, edit_custom_css, empty_asset_trash, export_query_subtrees,
     get_backlink_filter_context, get_backlinks, get_page, get_page_by_path, get_unlinked_refs,
     guide_pages, import_asset, import_native_capture, journal_content_days, journal_feed_page,
-    list_journal_conflicts, list_journal_filename_migrations, list_orphan_assets, list_templates,
-    load_workspaces, merge_pages, open_asset, open_graph_file, open_page_file, open_pdf,
-    page_alias_group, page_icons, page_inventory, page_modified, page_print_html, preview_block,
-    publish_html, query_facets, quick_switch, read_asset, read_asset_range, read_custom_css,
-    read_highlights, read_journal_file, read_local_image, read_text_file,
-    register_unlinked_reference, rename_file_to_page, rename_page, resolve_block, resolve_blocks,
-    resolve_page, run_graph_search, save_asset, save_pdf_area_image, save_workspaces, search,
-    set_default_journal_template, set_doc_mode_enter_for_new_block, set_guide_announced,
-    set_journal_title_format, set_logical_outdenting, set_preferred_format, set_preferred_workflow,
-    set_show_brackets, set_start_of_week, set_timetracking_enabled, stat_asset, stream_asset_path,
-    tine_open_devtools, trash_asset, trash_journal_file, write_highlights,
+    list_journal_conflicts, list_journal_filename_migrations, list_orphan_assets,
+    list_template_names, list_templates, load_workspaces, merge_pages, open_asset, open_graph_file,
+    open_page_file, open_pdf, page_alias_group, page_icons, page_inventory, page_modified,
+    page_print_html, preview_block, query_facets, quick_switch, read_asset, read_asset_range,
+    read_custom_css, read_highlights, read_journal_file, read_local_image, read_text_file,
+    register_unlinked_reference, rename_file_to_page, rename_offer, rename_page, resolve_block,
+    resolve_blocks, resolve_page, run_graph_search, save_asset, save_pdf_area_image,
+    save_workspaces, search, set_default_journal_template, set_default_page_template, set_doc_mode_enter_for_new_block,
+    set_enable_tooltip, set_guide_announced, set_journal_title_format, set_logical_outdenting,
+    set_preferred_format, set_preferred_workflow, set_show_brackets, set_start_of_week,
+    set_timetracking_enabled, stat_asset, stream_asset_path, tine_open_devtools, trash_asset,
+    trash_journal_file, write_highlights,
 };
 use concord::{
-    conflict_inventory, duplicate_journal_diff, list_sync_conflicts, live_conflict_diff,
-    merge_live_conflict, resolve_duplicate_journal_day, resolve_sync_conflict,
-    resolve_vcs_marker_conflict, sync_conflict_diff, trash_sync_conflict, vcs_marker_conflict_diff,
+    conflict_inventory, duplicate_journal_diff, live_conflict_diff, merge_live_conflict,
+    resolve_duplicate_journal_day, resolve_sync_conflict, resolve_vcs_marker_conflict,
+    sync_conflict_diff, trash_sync_conflict, vcs_marker_conflict_diff,
 };
 use css_files::{edit_global_css, read_css_file, save_css_file};
 use debug::{
@@ -136,7 +146,7 @@ use plugins::{
 use query_export::{publish_live, publish_query, publish_query_plan, sheet_export_inputs};
 use query_ir::{
     query_explain_empty, query_og_expressible, query_parse, query_print, query_registry, query_run,
-    register_query_subscription, tagged_pages,
+    register_query_subscription, tag_table_available, tagged_pages,
 };
 use settings::{
     forget_known_graph, get_app_bool, get_app_string, get_capture_enter_files,
@@ -304,6 +314,24 @@ fn reopen_stuck(app: &tauri::AppHandle, stuck: Vec<std::path::PathBuf>) {
         };
         if reopened.is_err() {
             diag("page-host-stuck-graph-reopen-failed");
+        }
+    }
+}
+
+/// GH #967: a window-manager close request (Alt+F4, Cmd+W, a taskbar or
+/// task-switcher close) on Quick Capture hides the window like losing focus
+/// does, so the draft stays and the next capture shortcut shows it again. A
+/// real close would destroy the window, lose the text, and leave `show_capture`
+/// a no-op until restart (the window exists only from `tauri.conf.json`).
+/// Quitting is unaffected: it ends through `app.exit` and `destroy`, neither of
+/// which sends a close request, and the process exits when the last graph
+/// window goes, not when Quick Capture does.
+#[cfg(desktop)]
+fn capture_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == "capture" {
+            api.prevent_close();
+            let _ = window.hide();
         }
     }
 }
@@ -665,6 +693,12 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     linux_gpu::configure();
 
+    // TEMPORARY (docs/app-identity.md): an experiment build with no graph of its
+    // own starts from the released Tine's config. Before the Builder, because
+    // WebKitGTK creates the app-data dir while the Builder is assembled.
+    #[cfg(desktop)]
+    experiment_config_seed::seed_from_release_once();
+
     // Wayland resolves the shell/titlebar icon by matching a window app ID to a
     // desktop-entry basename. Packages ship that identity themselves; the raw
     // binary Martin runs is self-contained, so publish its marker-owned entry
@@ -792,11 +826,21 @@ pub fn run() {
             }
         }))
         // In-app self-update. The updater reads `plugins.updater` from
-        // tauri.conf.json (endpoints + minisign pubkey); process powers the
+        // tauri.conf.json (endpoints, minisign pubkey, and requireSignedVersion,
+        // which refuses an update whose signature does not name the version the
+        // endpoint offers: GH #983); process powers the
         // frontend's post-install `relaunch()`. Inert until a signed release with
         // a `latest.json` exists — the frontend catches any check() error and
         // falls back to opening the releases page (see src/update.ts).
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    // GH #1043: a frameless Windows window gets its real frame before the
+    // window-state plugin below restores its size (window_frame.rs).
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(window_frame::plugin(move |label| {
+        window_state_tracks(label, deny_main_window_state_restore)
+    }));
+    #[cfg(desktop)]
+    let builder = builder
         // Remember window size/position/maximized across launches (Wayland
         // compositors don't restore this per-app). Exclude FULLSCREEN so it
         // doesn't conflict with focus mode, which is intentionally not persisted.
@@ -862,6 +906,8 @@ pub fn run() {
             workspace_windows::window_event(window, event);
             #[cfg(desktop)]
             tray::window_event(window, event);
+            #[cfg(desktop)]
+            capture_window_event(window, event);
             let label = window.label();
             if !graph_window(label) {
                 return;
@@ -912,6 +958,10 @@ pub fn run() {
             next_window: AtomicU64::new(1),
         })
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if let Err(error) = paste_menu::install(app) {
+                debug::diag_private("paste-menu", error.to_string());
+            }
             root_identity::capture_container_change(app.handle());
             // After the single-instance plugin: a forwarded second launch has
             // already exited and cannot rotate the primary's diagnostics.
@@ -1055,8 +1105,10 @@ pub fn run() {
             warm_done,
             block_ref_counts,
             block_referrers,
+            rename_offer,
             rename_page,
-            publish_html,
+            rename_would_change::rename_would_change,
+            identity_follow::follow_page_identity,
             publish_query_plan,
             publish_query,
             quick_share::quick_share_prepare,
@@ -1087,18 +1139,21 @@ pub fn run() {
             query_run,
             query_explain_empty,
             tagged_pages,
+            tag_table_available,
             page_icons,
             set_favorites,
             set_default_home,
             set_preferred_workflow,
             set_timetracking_enabled,
             set_show_brackets,
+            set_enable_tooltip,
             set_doc_mode_enter_for_new_block,
             set_logical_outdenting,
             set_guide_announced,
             set_preferred_format,
             set_journal_title_format,
             set_default_journal_template,
+            set_default_page_template,
             set_start_of_week,
             read_custom_css,
             read_css_file,
@@ -1123,7 +1178,6 @@ pub fn run() {
             list_journal_conflicts,
             list_journal_filename_migrations,
             apply_journal_filename_migrations,
-            list_sync_conflicts,
             sync_conflict_diff,
             resolve_sync_conflict,
             duplicate_journal_diff,
@@ -1145,6 +1199,7 @@ pub fn run() {
             capture_import_asset,
             capture_save_asset,
             list_templates,
+            list_template_names,
             journal_content_days,
             resolve_block,
             resolve_blocks,
@@ -1163,6 +1218,7 @@ pub fn run() {
             write_highlights,
             save_pdf_area_image,
             rollback_pdf_area_image,
+            external_pdf::read_external_pdf,
             get_backup_keep,
             set_backup_keep,
             get_capture_enter_files,
@@ -1177,11 +1233,13 @@ pub fn run() {
             page_commands::page_window_reloaded,
             page_commands::page_open,
             page_commands::owner_flush_answer,
+            page_commands::owner_current_page_answer,
             page_commands::page_submit,
             page_commands::page_move,
             page_commands::page_discard,
             page_commands::page_close,
             page_commands::page_delete,
+            page_commands::page_delete_file,
             page_commands::page_wait,
             page_commands::page_save_now,
             page_commands::page_owed,
@@ -1230,6 +1288,7 @@ pub fn run() {
             close_graph_window,
             tine_open_devtools,
             tray::tray_apply,
+            tray::request_app_quit,
             git_settings::git_autocommit_status,
             git_setup::git_clone_graph,
             git_setup::git_init_graph,
@@ -1244,9 +1303,9 @@ pub fn run() {
             git_settings::git_sign_out,
             git_settings::git_app_lifecycle,
             seen::get_page_changes,
+            seen::get_page_last_changed,
             seen::mark_page_seen,
             seen::mark_graph_seen,
-            seen::forget_seen_page,
             seen::forget_seen_state
         ])
         .build(context)
@@ -1259,6 +1318,7 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                workspace_windows::popup_size::flush(app);
                 youtube_identity::cleanup(app);
                 // Queued Concord base-ledger updates get one bounded drain
                 // (`EXIT_DRAIN_BUDGET`); the ledger is never a save authority.
@@ -1301,6 +1361,74 @@ mod window_state_policy_tests {
         }
     }
 
+    /// Closes a one-window mock app's only window and reports whether the
+    /// window is still there after the close request: the mock loop ends as soon
+    /// as a close request leaves no window, and keeps ticking while one remains.
+    #[cfg(desktop)]
+    fn survives_a_close_request(label: &str) -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+            .build()
+            .unwrap();
+        let handle = app.handle().clone();
+        let survived = Arc::new(AtomicBool::new(false));
+        let survived_in_loop = survived.clone();
+        let mut tick = 0;
+        app.run(move |_, event| match event {
+            tauri::RunEvent::Ready => window.close().unwrap(),
+            // The mock runtime hands window events to the run callback instead
+            // of the builder's window-event hook, so deliver them to the same
+            // handler the app registers.
+            tauri::RunEvent::WindowEvent { label, event, .. } => {
+                if let Some(window) = handle
+                    .get_webview_window(&label)
+                    .map(|window| window.as_ref().window())
+                {
+                    crate::capture_window_event(&window, &event);
+                }
+            }
+            tauri::RunEvent::MainEventsCleared => {
+                tick += 1;
+                if tick == 2 {
+                    survived_in_loop.store(true, Ordering::SeqCst);
+                    // Ends the mock loop: destroy sends no close request.
+                    if let Some(window) = handle.webview_windows().into_values().next() {
+                        window.destroy().unwrap();
+                    }
+                }
+            }
+            _ => {}
+        });
+        survived.load(Ordering::SeqCst)
+    }
+
+    /// GH #967: Alt+F4 on Quick Capture used to destroy the window (draft lost,
+    /// capture dead until restart). Drives the real handler with the mock
+    /// runtime's close request: `capture` must survive it, every other window
+    /// must close as before.
+    #[cfg(desktop)]
+    #[test]
+    fn a_close_request_leaves_quick_capture_alive_and_closes_others() {
+        assert!(survives_a_close_request("capture"));
+        for label in ["main", "graph-1"] {
+            assert!(!survives_a_close_request(label), "{label}");
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_app_routes_window_events_through_the_capture_close_guard() {
+        // The needle is split so this test's own text cannot satisfy it.
+        let wired = concat!("capture_window_event", "(window, event);");
+        assert!(include_str!("lib.rs").contains(wired));
+    }
+
     #[test]
     fn graph_windows_keep_their_geometry_and_capture_never_has_one() {
         for deny_main in [false, true] {
@@ -1326,6 +1454,28 @@ mod window_state_policy_tests {
         assert!(builder.contains("window_state_tracks("), "{builder}");
         assert!(!builder.contains(".with_denylist("), "{builder}");
         assert!(!builder.contains(".skip_initial_state("), "{builder}");
+    }
+
+    // GH #1043: the frame refresh must reach a window before the restore that
+    // measures its frame, and only the windows the restore touches.
+    #[test]
+    fn the_frame_refresh_runs_before_the_restore_on_the_same_windows() {
+        let source = include_str!("lib.rs");
+        let refresh = source
+            .find("window_frame::plugin(")
+            .expect("window-frame plugin");
+        let restore = source
+            .find("tauri_plugin_window_state::Builder::default()")
+            .expect("window-state plugin builder");
+        assert!(
+            refresh < restore,
+            "the frame refresh must be registered first"
+        );
+        let filter = source[refresh..restore]
+            .split("}));")
+            .next()
+            .expect("window-frame plugin call");
+        assert!(filter.contains("window_state_tracks("), "{filter}");
     }
 }
 
@@ -1384,6 +1534,19 @@ mod mobile_drawer_policy_tests {
     }
 }
 
+#[cfg(all(test, desktop))]
+mod updater_config_tests {
+    #[test]
+    fn the_updater_requires_the_signed_version() {
+        // GH #983: read through the plugin's own parser, so a misspelt key fails here.
+        let source: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let config: tauri_plugin_updater::Config =
+            serde_json::from_value(source["plugins"]["updater"].clone()).unwrap();
+        assert!(config.require_signed_version);
+    }
+}
+
 #[cfg(all(test, feature = "custom-protocol"))]
 mod packaged_csp_tests {
     #[test]
@@ -1413,160 +1576,4 @@ mod packaged_csp_tests {
 }
 
 #[cfg(test)]
-mod platform_lifecycle_guard_tests {
-    fn lib_source() -> String {
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
-            .expect("read src-tauri/src/lib.rs")
-    }
-
-    /// GH #455: on Windows sign-out/shutdown tao runs the `RunEvent::Exit`
-    /// callback for WM_ENDSESSION but never leaves its message loop, so the
-    /// event loop must terminate the process itself on Windows.
-    #[test]
-    fn windows_session_end_exit_terminates_the_process() {
-        let source = lib_source();
-        let run = &source[source.find(".run(|app, event|").expect("the event loop")..];
-        let run = &run[..run.find("});").expect("the end of the event loop")];
-        assert!(
-            run.contains("tauri::RunEvent::Exit")
-                && run.contains(
-                    "#[cfg(target_os = \"windows\")]\n                std::process::exit(0);"
-                ),
-            "GH #455: the RunEvent::Exit arm must call std::process::exit(0) on Windows, \
-             because WM_ENDSESSION does not break tao's message loop"
-        );
-    }
-
-    /// Master d9763603: `App::run` never returns, so a clean-shutdown call
-    /// placed after it never runs and every relaunch reports an unclean exit.
-    /// The orderly end is the `RunEvent::Exit` arm, before Windows' exit(0).
-    #[test]
-    fn the_exit_arm_clears_the_unclean_exit_marker_before_terminating() {
-        let source = lib_source();
-        let run = &source[source.find(".run(|app, event|").expect("the event loop")..];
-        let run = &run[..run.find("});").expect("the end of the event loop")];
-        let clean = run
-            .find("flight::mark_clean_shutdown();")
-            .expect("RunEvent::Exit must call flight::mark_clean_shutdown()");
-        assert!(clean < run.find("std::process::exit(0)").unwrap());
-        assert!(source.contains("flight::persist_init(dir.join(\"diagnostics\"))"));
-    }
-
-    /// GH #446: the frontend's platform identity comes from the build
-    /// (`graph::app_platform`), injected before any frontend code runs, never
-    /// from the WebView user agent (iPadOS reports a Mac UA).
-    #[test]
-    fn frontend_platform_identity_is_injected_from_the_build() {
-        let source = lib_source();
-        assert!(
-            source.contains(
-                "\"globalThis.__TINE_PLATFORM__ = {:?};\",\n        crate::graph::app_platform()"
-            ),
-            "GH #446: lib.rs must inject __TINE_PLATFORM__ from crate::graph::app_platform()"
-        );
-    }
-
-    /// GH #501/#492: the native touch-gesture E2E asks for a platform through
-    /// `TINE_E2E_TOUCH_GESTURES`; it reaches the frontend ONLY as
-    /// `__TINE_E2E_TOUCH_GESTURES__`, never as `__TINE_PLATFORM__`, so desktop
-    /// chrome keeps its real identity.
-    #[test]
-    fn e2e_touch_gesture_override_never_rewrites_platform_identity() {
-        let source = lib_source();
-        assert!(
-            source.contains("globalThis.__TINE_E2E_TOUCH_GESTURES__ = {kind:?};")
-                && source.contains("std::env::var(\"TINE_E2E_TOUCH_GESTURES\")"),
-            "lib.rs must inject the touch-gesture E2E override as __TINE_E2E_TOUCH_GESTURES__"
-        );
-        let start = source
-            .find("match e2e_touch_gestures_platform() {")
-            .expect("override injection block");
-        let block = &source[start..];
-        let block = &block[..block.find("None => builder,").expect("block end")];
-        assert!(
-            !block.contains("__TINE_PLATFORM__"),
-            "the E2E override must not set __TINE_PLATFORM__ (GH #446)"
-        );
-    }
-
-    /// GH #607: the frontend's calendar is the backend's. The launch offset is
-    /// injected before frontend code runs, from the same zone source as
-    /// `JournalDate::today`; `local_clock` keeps it current.
-    #[test]
-    fn frontend_clock_correction_is_injected_from_the_backend_zone() {
-        let source = lib_source();
-        assert!(
-            source.contains("JournalDate::local_utc_offset_now();")
-                && source.contains("globalThis.__TINE_LOCAL_CLOCK__ = "),
-            "GH #607: lib.rs must inject __TINE_LOCAL_CLOCK__ from JournalDate::local_utc_offset_now()"
-        );
-    }
-
-    /// GH #572: apps get the WebKit that shipped with macOS (a Safari update
-    /// does not change it), and Tine needs the Safari 15.4 engine, which first
-    /// shipped in macOS 12.3. The bundle declares that floor so an older Mac is
-    /// refused at install/launch instead of running a half-working app.
-    #[test]
-    fn macos_bundle_declares_the_webkit_floor() {
-        let config: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tauri.macos.conf.json"
-            ))
-            .expect("read src-tauri/tauri.macos.conf.json"),
-        )
-        .expect("tauri.macos.conf.json is JSON");
-        assert_eq!(
-            config["bundle"]["macOS"]["minimumSystemVersion"], "12.3",
-            "GH #572: macOS bundles must require 12.3 (the Safari 15.4 engine)"
-        );
-    }
-
-    /// GH #241: the updater ships on every desktop target (Windows, Linux,
-    /// macOS) and on no mobile target (Android, iOS). Windows uses native-tls
-    /// (Schannel) plus Reqwest's system-proxy reader; Linux/macOS keep rustls.
-    /// This pins the exact target sections so a cfg edit cannot silently drop
-    /// a platform's updater or its transport.
-    #[test]
-    fn updater_transport_is_declared_for_every_desktop_target() {
-        let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-            .expect("read src-tauri/Cargo.toml");
-        let mut section = "";
-        let mut updater_sections = Vec::new();
-        let mut windows_lines = Vec::new();
-        for line in manifest.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                section = line;
-                continue;
-            }
-            if line.starts_with("tauri-plugin-updater") {
-                updater_sections.push((section, line));
-            }
-            if section == "[target.'cfg(windows)'.dependencies]" && !line.starts_with('#') {
-                windows_lines.push(line);
-            }
-        }
-        assert_eq!(
-            updater_sections,
-            vec![
-                (
-                    "[target.'cfg(windows)'.dependencies]",
-                    "tauri-plugin-updater = { version = \"2\", default-features = false, features = [\"native-tls\", \"zip\"] }",
-                ),
-                (
-                    "[target.'cfg(all(not(target_os = \"android\"), not(target_os = \"ios\"), not(target_os = \"windows\")))'.dependencies]",
-                    "tauri-plugin-updater = \"2\"",
-                ),
-            ],
-            "GH #241: the updater must be declared once for Windows (native-tls) and once for \
-             Linux/macOS (rustls), and never for Android/iOS"
-        );
-        assert!(
-            windows_lines.contains(
-                &"reqwest = { version = \"0.13\", default-features = false, features = [\"native-tls\", \"system-proxy\"] }"
-            ),
-            "GH #241: the Windows updater must follow the system proxy via reqwest's system-proxy feature"
-        );
-    }
-}
+mod platform_lifecycle_guard_tests;

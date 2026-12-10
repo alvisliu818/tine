@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-const guide = (page: string) => readFileSync(`crates/tine-core/src/templates/${page}.md`, "utf8");
+const guide = (page: string) => readFileSync(`crates/tine-guide/src/templates/${page}.md`, "utf8");
 
 it("onboarding explains mouse block-range selection from editing (GH #924)", () => {
   const tips = guide("tips");
-  for (const detail of ["**Shift+click** another block's text", "leave the editor", "first and last blocks", "cutting or moving the range also takes their children"]) expect(tips).toContain(detail);
+  for (const detail of ["**Shift+click** another block's text", "leave the editor", "first and last blocks", "A selected block includes **its whole subtree**"]) expect(tips).toContain(detail);
 });
 
 it("the 0.9 Beta Guide explains creating ordinary comment blocks from the CLI", () => {
@@ -43,6 +43,12 @@ it("the Guide distinguishes referencing blocks from pages (GH #755)", () => {
   expect(refs).toContain("Hover the Linked or Unlinked References count");
   expect(refs).toContain("N blocks on M pages");
   expect(refs).toContain("the count follows the active filter");
+});
+
+it("the Guide explains how Linked References and query results display Markdown and Org", () => {
+  expect(guide("pages-links-references-search")).toContain(
+    "Linked References and query results use the source file’s Markdown or Org formatting as soon as they appear.",
+  );
 });
 
 it("the Guide describes priority and marker page references", () => {

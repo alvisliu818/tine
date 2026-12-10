@@ -14,7 +14,7 @@ import { msg } from "./i18n";
 // statement, projected to config.edn without writing the page back.
 import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js";
 import { backend } from "./backend";
-import type { createPage, favoritesArrangementBlocks, favoritesArrangementPage, reloadHlsIfLoaded } from "./document";
+import type { createPage, favoritesArrangementBlocks, favoritesArrangementPage } from "./document";
 import { graphMeta } from "./graphSession";
 import { hasMarker } from "./tineKeys";
 import { changed, pageChangeKey } from "./changeKeys";
@@ -23,8 +23,7 @@ import { bindingOwner, readOwned, writeOwned } from "./owned";
 import { navigationName } from "./pageIndex";
 import { pageIdentityKey } from "./pageIdentity";
 import { pushToast } from "./toasts";
-import type { BlockDto, Format, PageDto, PageKind } from "./types";
-import type { PageTarget } from "./routeTypes";
+import type { BlockDto, FavoritesAfter, Format, PageDto, PageKind } from "./types";
 import {
   DEFAULT_FAVORITES_PAGE, FAVORITES_PAGE_PROPERTY, type FavItem, type FavLayout, type FavNode,
   carriesArrangement, favoriteNode, blockFavoriteNode, itemKind, labelNode, layoutFromBlocks, layoutMembers,
@@ -91,7 +90,7 @@ const markerFor = (format: Format) =>
  *  this module through ui.ts, so a static import would close a cycle (I-11). */
 export interface FavoritesPageDoor {
   createPage: typeof createPage; favoritesArrangementPage: typeof favoritesArrangementPage;
-  favoritesArrangementBlocks: typeof favoritesArrangementBlocks; reloadHlsIfLoaded: typeof reloadHlsIfLoaded;
+  favoritesArrangementBlocks: typeof favoritesArrangementBlocks;
 }
 let door: FavoritesPageDoor | null = null;
 /** Until installed, persisting a change that needs the page throws (rolled back with a toast). */
@@ -125,7 +124,7 @@ export function setFavorites(items: FavItem[]): void {
 }
 
 function commit(next: FavLayout): void {
-  writeGraphSignal("favorites", layout, setLayout, next, persistArrangement, "favorites");
+  writeGraphSignal("favorites", layout, setLayout, next, persistArrangement, msg("toast-save-favorites-failed"));
 }
 /** The tree without the rows `hit` selects; their children move up. */
 const dropRows = (nodes: FavNode[], hit: (node: FavNode) => boolean): FavNode[] => nodes.flatMap((node) =>
@@ -135,7 +134,7 @@ const without = (nodes: FavNode[], key: string): FavNode[] =>
   dropRows(nodes, (node) => node.target !== null && nodeKey(node) === key);
 
 /** Every favorites mutator below (toggleFavorite, forgetDeletedFavorite,
- *  renameFavorite and the arrangement edits) applies to the tree at once and
+ *  and the arrangement edits) applies to the tree at once and
  *  returns before anything is saved; saves are queued in order. Persisting
  *  writes the arrangement page first, only once the tree holds a label or a
  *  nested row or a page already exists (a new page is "Favorites", else the
@@ -169,28 +168,26 @@ export function forgetDeletedFavorite(name: string, kind: PageKind): void {
 }
 const isFavoriteKey = (key: string) => favorites().some((f) => favoriteKey(f.name, f.kind) === key);
 
-/** A page was renamed on disk. Its links in the arrangement page were
- *  rewritten with it, so only membership is written here. Renaming the
- *  arrangement page itself moves `:tine/favorites-page` to the new name. */
-export function renameFavorite(from: PageTarget, to: PageTarget): void {
-  const key = favoriteKey(from.name, from.pageKind);
-  let changed = false;
-  const retarget = (nodes: FavNode[]): FavNode[] => nodes.map((node) => {
-    const hit = node.target !== null && nodeKey(node) === key;
-    changed ||= hit;
-    return { ...(hit ? favoriteNode(to.name, to.pageKind) : node), collapsed: node.collapsed, children: retarget(node.children) };
-  });
-  // Renaming the arrangement page itself moves `:tine/favorites-page` with it,
-  // or the renamed page would become a reference source and the next edit
-  // would recreate the old name.
-  const pageRenamed = arrangementPage !== null && from.pageKind === "page"
-    && pageIdentityKey(from.name) === pageIdentityKey(arrangementPage);
-  if (pageRenamed) setArrangementPage(to.name);
-  const renamed = retarget(layout());
-  if (!changed && !pageRenamed) return;
-  const next = reconcileLayout(renamed, layoutMembers(renamed).map((f) => f.name), memberKey);
-  if (arrangementPage) pageBase = layoutToMarkdown(next);
-  commit(next);
+/** A rename (or a title:: change) moved config.edn's favorites; the backend
+ *  answered with the new membership and arrangement page (one answerer:
+ *  `pages::commit_config`, which also rewrote the arrangement page's links).
+ *  Adopt them without writing: config.edn and the page already say this. A
+ *  flat list takes the backend's order; an arrangement page is re-read, so its
+ *  groups and order come from disk. O(favorites). */
+export function adoptRenamedFavorites(next: FavoritesAfter): void {
+  const page = next.page?.trim() || null;
+  const current = favorites().map((f) => f.name);
+  if (page === arrangementPage && current.length === next.names.length
+    && current.every((name, i) => name === next.names[i])) return;
+  setArrangementPage(page);
+  if (page) {
+    setLayout(reconcileLayout(layout(), next.names, memberKey));
+    seedGraphSignal("favorites");
+    void readArrangement({ open: next.names });
+  } else {
+    setFavorites(next.names.map((name) => ({ name, kind: itemKind(name) })));
+    seedGraphSignal("favorites");
+  }
 }
 
 /** Adopt a freshly opened graph's favorites. `names` (config.edn) decides
@@ -273,7 +270,7 @@ const toBlocks = (nodes: FavNode[]): BlockDto[] =>
  *  is reused. Returns the page's name. */
 async function writeArrangementPage(next: FavLayout, text: string): Promise<string> {
   const owner = bindingOwner();
-  const { createPage, favoritesArrangementPage, reloadHlsIfLoaded } = pageDoor();
+  const { createPage, favoritesArrangementPage } = pageDoor();
   for (let n = 1; ; n += 1) {
     const name = arrangementPage ?? (n === 1 ? DEFAULT_FAVORITES_PAGE : `${DEFAULT_FAVORITES_PAGE} ${n}`);
     const read = await readOwned(owner, backend().getPage(name, "page"));
@@ -311,7 +308,6 @@ async function writeArrangementPage(next: FavLayout, text: string): Promise<stri
     if (!owner()) throw new Error("graph changed during the Favorites page write");
     setArrangementPage(name);
     pageBase = text;
-    void reloadHlsIfLoaded(name);
     return name;
   }
 }

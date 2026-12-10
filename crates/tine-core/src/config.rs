@@ -1,12 +1,20 @@
 //! `logseq/config.edn` readers and the shared selectors used by its setters.
 //!
-//! Config values are located by the root-map selector shared with graph-feature
-//! setters. Only direct entries own settings, including in nested settings maps.
-//! Surgical setters preserve unrelated bytes, comments and arbitrary forms;
-//! readers decode string tokens through `edn::parse_strict`, the same decoder
-//! used by sidecars. Missing or malformed individual values use defaults.
+//! Direct settings consume effective values from the shared EDN reader.
+//! Surgical setters locate authored spans to preserve unrelated bytes.
 
+use crate::edn::{self, strings_in_vector, ConfigEntry, Edn, Form, Kind, UnreadableExclusion};
 use std::collections::HashMap;
+
+/// OG shortcut values retain a single string or all vector alternatives over IPC.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ShortcutBinding {
+    /// One binding, including the legacy "false" disabled sentinel.
+    Single(String),
+    /// Alternative bindings, in user order; an empty vector disables the command.
+    Multiple(Vec<String>),
+}
 
 /// Effective graph configuration derived from `logseq/config.edn`. Missing or
 /// unrecognized individual values use defaults.
@@ -37,9 +45,8 @@ pub struct Config {
     pub hidden_parse_failed_closed: bool,
     /// Preferred task marker cycle.
     pub preferred_workflow: Workflow,
-    /// User keybinding overrides from `:shortcuts {:cmd "binding"}` (string
-    /// bindings only; vectors take the first binding, `false` disables).
-    pub shortcuts: HashMap<String, String>,
+    /// User keybinding overrides from OG `:shortcuts`: strings, vectors or false.
+    pub shortcuts: HashMap<String, ShortcutBinding>,
     /// `:publishing/all-pages-public?` — when true, HTML export publishes every
     /// page; otherwise only pages with `public:: true`.
     pub all_pages_public: bool,
@@ -55,6 +62,13 @@ pub struct Config {
     /// (OG `(>= total threshold)`, `components/reference.cljs`). Absent or
     /// non-integer means OG's default 100; zero collapses always (GH #479).
     pub linked_references_collapsed_threshold: u32,
+    /// `:ref/default-open-blocks-level` — the level to which a reference or
+    /// query result opens by default: a block at level `>=` this that has
+    /// children starts folded, level 1 being the displayed hit itself (OG
+    /// `block-default-collapsed?`, `handler/editor.cljs`; GH #793). OG takes any
+    /// integer (zero and negative values fold every hit that has children);
+    /// absent or not an integer means 2.
+    pub ref_default_open_blocks_level: i32,
     /// `:property/separated-by-commas #{:a :b}` — keys added to the built-in
     /// `alias`/`aliases`/`tags` set. Tine already comma-splits EVERY key's plain
     /// value (Q21), so this only matters for a value that also contains refs: the
@@ -82,6 +96,9 @@ pub struct Config {
     /// empty journal page: trimmed, and a blank name is `None` (OG
     /// `state/get-default-journal-template`).
     pub default_journal_template: Option<String>,
+    /// `:default-templates {:pages "Name"}` — template applied when a new
+    /// ordinary page is created: trimmed, and a blank name is `None`.
+    pub default_page_template: Option<String>,
     /// `:default-home {:page "Name"}` — the graph's home page (OG
     /// `state/get-default-home`). Only a string `:page` directly inside a
     /// top-level `:default-home` map counts; blank is `None`.
@@ -102,6 +119,17 @@ pub struct Config {
     /// `:quick-capture-templates {:media "…"}` — OG's template for one shared
     /// image or file (`frontend.mobile.intent/embed-asset-file`).
     pub quick_capture_template_media: Option<String>,
+    /// `:quick-capture-options {:default-page "Name"}` — OG's page a capture
+    /// goes to when none is named (`frontend.quick-capture/quick-capture`).
+    /// Only a non-blank string directly inside the top-level map counts.
+    pub quick_capture_default_page: Option<String>,
+    /// `:quick-capture-options {:insert-today? true}` — a capture without a
+    /// named page goes to today's journal, ahead of `:default-page`. Only the
+    /// literal `true` counts; anything else keeps OG's `false`.
+    pub quick_capture_insert_today: bool,
+    /// `:quick-capture-options {:redirect-page? true}` — after a capture the
+    /// app opens the page it landed on. Only the literal `true` counts.
+    pub quick_capture_redirect_page: bool,
     /// `:tine/favorites-page "Name"` — the page holding the Favorites arrangement
     /// (labels, nesting, order). Logseq ignores the key; `:favorites` stays the
     /// flat membership list Logseq reads.
@@ -136,6 +164,9 @@ pub struct Config {
     /// `:ui/show-brackets?` — OG default ON; only explicit false hides the
     /// brackets around page references.
     pub show_brackets: bool,
+    /// `:ui/enable-tooltip?` — OG default ON (`state/enable-tooltip?`); only
+    /// explicit false switches the page, tag and block-reference previews off.
+    pub enable_tooltip: bool,
     /// `:feature/enable-journals?` — OG default ON (`state/enable-journals?`:
     /// `(not (false? …))`); only explicit false turns the journals feature off
     /// (the sidebar offers the configured home page instead of Journals).
@@ -173,6 +204,15 @@ pub struct JournalQuery {
 /// OG's default when `:ref/linked-references-collapsed-threshold` is absent;
 /// the one declaration the `Config` default and the graph-meta DTO share.
 pub const DEFAULT_LINKED_REFERENCES_COLLAPSED_THRESHOLD: u32 = 100;
+
+/// OG's default when `:ref/default-open-blocks-level` is absent or not an
+/// integer (`state/get-ref-open-blocks-level`); shared like the one above.
+pub const DEFAULT_REF_OPEN_BLOCKS_LEVEL: i32 = 2;
+
+/// `logseq/config.edn` for a new graph (triple-lowbar namespace filenames, the
+/// welcome page pinned as a favorite). The store writes it when a new graph's
+/// seed supplies none; the onboarding graph seeds it explicitly.
+pub const NEW_GRAPH_CONFIG_EDN: &str = include_str!("new-graph-config.edn");
 
 /// Preferred task marker cycle.
 #[deny(missing_docs)]
@@ -231,17 +271,22 @@ impl Default for Config {
             start_of_week: 6, // Logseq's default (Sunday) — see field doc
             block_hidden_properties: Vec::new(),
             linked_references_collapsed_threshold: DEFAULT_LINKED_REFERENCES_COLLAPSED_THRESHOLD,
+            ref_default_open_blocks_level: DEFAULT_REF_OPEN_BLOCKS_LEVEL,
             separated_by_commas: Vec::new(),
             ignored_page_references_keywords: Vec::new(),
             property_pages_enabled: true,
             property_pages_excludelist: Vec::new(),
             default_journal_template: None,
+            default_page_template: None,
             default_home: None,
             favorites: Vec::new(),
             favorites_page: None,
             mobile_gestures_disabled_in_block_with_tags: Vec::new(),
             quick_capture_template_text: None,
             quick_capture_template_media: None,
+            quick_capture_default_page: None,
+            quick_capture_insert_today: false,
+            quick_capture_redirect_page: false,
             journal_file_name_format: None,
             journal_page_title_format: None,
             preferred_format: crate::model::Format::Md,
@@ -250,6 +295,7 @@ impl Default for Config {
             enable_timetracking: true,
             enable_search_remove_accents: true,
             show_brackets: true,
+            enable_tooltip: true,
             enable_journals: true,
             doc_mode_enter_for_new_block: false,
             logical_outdenting: false,
@@ -270,70 +316,244 @@ impl Default for LogbookSettings {
 }
 
 impl Config {
+    /// Effective reading settings for a source publication, excluding defaults.
+    /// O(retained settings and their values), with no access to authored text.
+    pub fn publication_reading_values(&self) -> Vec<(&'static str, crate::edn::Edn)> {
+        use crate::edn::Edn;
+
+        // Exhaustive so that a new field requires a disclosure decision.
+        let Self {
+            journals_dir,
+            pages_dir,
+            start_of_week,
+            block_hidden_properties,
+            separated_by_commas,
+            ignored_page_references_keywords,
+            property_pages_enabled,
+            property_pages_excludelist,
+            journal_file_name_format,
+            journal_page_title_format,
+            preferred_format,
+            file_name_format,
+            // Filtered, replaced, or derived from the retained entries.
+            macros: _,
+            default_home: _,
+            journal_config_diagnostics: _,
+            // Device, publication, private graph and editing settings.
+            default_journal_queries: _,
+            disable_scheduled_and_deadline_query: _,
+            scheduled_future_days: _,
+            hidden: _,
+            hidden_parse_failed_closed: _,
+            preferred_workflow: _,
+            shortcuts: _,
+            all_pages_public: _,
+            linked_references_collapsed_threshold: _,
+            ref_default_open_blocks_level: _,
+            default_journal_template: _,
+            default_page_template: _,
+            favorites: _,
+            mobile_gestures_disabled_in_block_with_tags: _,
+            quick_capture_template_text: _,
+            quick_capture_template_media: _,
+            quick_capture_default_page: _,
+            quick_capture_insert_today: _,
+            quick_capture_redirect_page: _,
+            favorites_page: _,
+            enable_timetracking: _,
+            enable_search_remove_accents: _,
+            show_brackets: _,
+            enable_tooltip: _,
+            enable_journals: _,
+            doc_mode_enter_for_new_block: _,
+            logical_outdenting: _,
+            logbook: _,
+            guide_announced: _,
+        } = self;
+        let defaults = Self::default();
+        let set =
+            |members: &[String]| Edn::Set(members.iter().cloned().map(Edn::Keyword).collect());
+        [
+            (
+                ":pages-directory",
+                (pages_dir != &defaults.pages_dir).then(|| Edn::Str(pages_dir.clone())),
+            ),
+            (
+                ":journals-directory",
+                (journals_dir != &defaults.journals_dir).then(|| Edn::Str(journals_dir.clone())),
+            ),
+            (
+                ":journal/page-title-format",
+                journal_page_title_format.clone().map(Edn::Str),
+            ),
+            (
+                ":journal/file-name-format",
+                journal_file_name_format.clone().map(Edn::Str),
+            ),
+            (
+                ":preferred-format",
+                (*preferred_format == crate::model::Format::Org)
+                    .then(|| Edn::Keyword("org".into())),
+            ),
+            (
+                ":file/name-format",
+                (*file_name_format == FileNameFormat::TripleLowbar)
+                    .then(|| Edn::Keyword("triple-lowbar".into())),
+            ),
+            (
+                ":block-hidden-properties",
+                (!block_hidden_properties.is_empty()).then(|| set(block_hidden_properties)),
+            ),
+            (
+                ":property/separated-by-commas",
+                (!separated_by_commas.is_empty()).then(|| set(separated_by_commas)),
+            ),
+            (
+                ":property-pages/enabled?",
+                (*property_pages_enabled != defaults.property_pages_enabled)
+                    .then_some(Edn::Bool(*property_pages_enabled)),
+            ),
+            (
+                ":property-pages/excludelist",
+                (!property_pages_excludelist.is_empty()).then(|| set(property_pages_excludelist)),
+            ),
+            (
+                ":ignored-page-references-keywords",
+                (!ignored_page_references_keywords.is_empty())
+                    .then(|| set(ignored_page_references_keywords)),
+            ),
+            (
+                ":start-of-week",
+                (*start_of_week != defaults.start_of_week)
+                    .then_some(Edn::Int((*start_of_week).into())),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect()
+    }
+
+    /// The graph's journal date answerer: the one place the two config
+    /// strings become a [`crate::date::JournalFormat`] (I-12, CM step 2).
+    pub fn journal_format(&self) -> crate::date::JournalFormat {
+        crate::date::JournalFormat::new(
+            self.journal_file_name_format.as_deref(),
+            self.journal_page_title_format.as_deref(),
+        )
+    }
+
     /// Parse supported EDN keys independently, defaulting missing or malformed
     /// values. A journal date pattern with parts Tine does not support keeps its
     /// value and adds a `journal_config_diagnostics` entry (card g4czVA).
     pub fn parse(edn: &str) -> Config {
-        // Locate only direct root entries, as the graph-feature setters do.
-        // Arbitrary unrelated forms need not fit the small sidecar value model.
-        let mut cfg = Config::default();
-        let journal = parse_journal_settings(edn);
+        Self::parse_settings(crate::edn::config_entries(edn))
+    }
+
+    /// The config of input over the reader's byte limit, for a caller whose
+    /// bounded read refused it before [`Config::parse`]: the reader's own
+    /// verdict for such input (unreadable exclusion, EDN model R4a).
+    pub fn over_read_limit() -> Config {
+        Self::parse_settings(Err(UnreadableExclusion))
+    }
+
+    /// The typed config from Logseq's first-form framing for publication.
+    /// Refuses a malformed form or a non-map. Empty source uses defaults.
+    /// This reads the entire admitted form once, within the config size limit.
+    pub fn parse_for_publication(source: &str) -> Option<Self> {
+        let Some(form) = crate::edn::first_form(source)? else {
+            return Some(Self::default());
+        };
+        let entries = crate::edn::map_entries(form)?;
+        Some(Self::parse_settings(Ok(entries)))
+    }
+
+    fn parse_settings(entries: Result<Vec<ConfigEntry>, UnreadableExclusion>) -> Self {
+        let entries = entries.as_deref().map_err(|&error| error);
+        let settings = &Settings(entries.unwrap_or_default());
+        let mut cfg = Self::default();
+        let journal = parse_journal_settings(settings);
         cfg.default_journal_queries = journal.queries;
         cfg.disable_scheduled_and_deadline_query = journal.disable;
         cfg.scheduled_future_days = journal.future_days;
         cfg.journal_config_diagnostics = journal.diagnostics;
-        if let Some(v) = string_value(edn, ":journals-directory") {
+        if let Some(v) = settings.string(":journals-directory") {
             cfg.journals_dir = v;
         }
-        if let Some(v) = string_value(edn, ":pages-directory") {
+        if let Some(v) = settings.string(":pages-directory") {
             cfg.pages_dir = v;
         }
-        match parse_hidden_paths(edn) {
+        match entries.and_then(edn::config_exclusions) {
             Ok(hidden) => cfg.hidden = hidden,
-            Err(()) => cfg.hidden_parse_failed_closed = true,
+            Err(UnreadableExclusion) => cfg.hidden_parse_failed_closed = true,
         }
-        if let Some(v) = keyword_value(edn, ":preferred-workflow") {
+        if let Some(v) = settings.keyword(":preferred-workflow") {
             cfg.preferred_workflow = if v == "todo" {
                 Workflow::Todo
             } else {
                 Workflow::Now
             };
         }
-        cfg.shortcuts = parse_shortcuts(edn);
-        cfg.all_pages_public =
-            bool_value(edn, ":publishing/all-pages-public?").unwrap_or(cfg.all_pages_public);
-        if let Some(n) = int_value(edn, ":start-of-week") {
+        cfg.shortcuts = parse_shortcuts(settings.get(":shortcuts"));
+        cfg.all_pages_public = settings
+            .boolean(":publishing/all-pages-public?")
+            .unwrap_or(cfg.all_pages_public);
+        if let Some(n) = settings.integer(":start-of-week") {
             if n <= 6 {
                 cfg.start_of_week = n;
             }
         }
-        cfg.block_hidden_properties = parse_keyword_set(edn, ":block-hidden-properties");
-        if let Some(n) = int_value(edn, ":ref/linked-references-collapsed-threshold") {
+        cfg.block_hidden_properties = settings.keyword_set(":block-hidden-properties");
+        if let Some(n) = settings.integer(":ref/linked-references-collapsed-threshold") {
             cfg.linked_references_collapsed_threshold = n;
         }
-        cfg.separated_by_commas = parse_keyword_set(edn, ":property/separated-by-commas");
+        if let Some(n) = settings.signed(":ref/default-open-blocks-level") {
+            cfg.ref_default_open_blocks_level = n;
+        }
+        cfg.separated_by_commas = settings.keyword_set(":property/separated-by-commas");
         cfg.ignored_page_references_keywords =
-            parse_keyword_set(edn, ":ignored-page-references-keywords");
-        cfg.property_pages_enabled =
-            bool_value(edn, ":property-pages/enabled?").unwrap_or(cfg.property_pages_enabled);
-        cfg.property_pages_excludelist = parse_keyword_set(edn, ":property-pages/excludelist");
-        cfg.default_journal_template = nested_string(edn, ":default-templates", ":journals")
+            settings.keyword_set(":ignored-page-references-keywords");
+        cfg.property_pages_enabled = settings
+            .boolean(":property-pages/enabled?")
+            .unwrap_or(cfg.property_pages_enabled);
+        cfg.property_pages_excludelist = settings.keyword_set(":property-pages/excludelist");
+        cfg.default_journal_template = settings
+            .nested_string(":default-templates", ":journals")
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
-        cfg.default_home =
-            nested_string(edn, ":default-home", ":page").filter(|s| !s.trim().is_empty());
-        cfg.favorites = parse_string_vector(edn, ":favorites");
+        cfg.default_page_template = settings
+            .nested_string(":default-templates", ":pages")
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        cfg.default_home = settings
+            .nested_string(":default-home", ":page")
+            .filter(|s| !s.trim().is_empty());
+        cfg.favorites = settings.string_vector(":favorites");
         cfg.mobile_gestures_disabled_in_block_with_tags =
-            nested_string_vector(edn, ":mobile", ":gestures/disabled-in-block-with-tags");
-        cfg.quick_capture_template_text = nested_string(edn, ":quick-capture-templates", ":text");
-        cfg.quick_capture_template_media = nested_string(edn, ":quick-capture-templates", ":media");
-        cfg.favorites_page =
-            string_value(edn, ":tine/favorites-page").filter(|s| !s.trim().is_empty());
-        let file_format = string_value(edn, ":journal/file-name-format").filter(|s| !s.is_empty());
+            settings.nested_string_vector(":mobile", ":gestures/disabled-in-block-with-tags");
+        cfg.quick_capture_template_text =
+            settings.nested_string(":quick-capture-templates", ":text");
+        cfg.quick_capture_template_media =
+            settings.nested_string(":quick-capture-templates", ":media");
+        cfg.quick_capture_default_page = settings
+            .nested_string(":quick-capture-options", ":default-page")
+            .filter(|name| !name.trim().is_empty());
+        cfg.quick_capture_insert_today = settings
+            .nested_bool(":quick-capture-options", ":insert-today?")
+            .unwrap_or(cfg.quick_capture_insert_today);
+        cfg.quick_capture_redirect_page = settings
+            .nested_bool(":quick-capture-options", ":redirect-page?")
+            .unwrap_or(cfg.quick_capture_redirect_page);
+        cfg.favorites_page = settings
+            .string(":tine/favorites-page")
+            .filter(|s| !s.trim().is_empty());
+        let file_format = settings
+            .string(":journal/file-name-format")
+            .filter(|s| !s.is_empty());
         let title_format = [":journal/page-title-format", ":date-formatter"]
             .into_iter()
             .find_map(|key| {
-                string_value(edn, key)
+                settings
+                    .string(key)
                     .filter(|s| !s.is_empty())
                     .map(|v| (key, v))
             });
@@ -354,8 +574,9 @@ impl Config {
         // OG stores `:preferred-format "Markdown"|"Org"` (a capitalized string), but
         // its schema also accepts the keyword form `:preferred-format :org` — read
         // both so a keyword-configured graph isn't silently treated as markdown.
-        if let Some(v) = string_value(edn, ":preferred-format")
-            .or_else(|| keyword_value(edn, ":preferred-format"))
+        if let Some(v) = settings
+            .string(":preferred-format")
+            .or_else(|| settings.keyword(":preferred-format"))
         {
             if v.eq_ignore_ascii_case("org") {
                 cfg.preferred_format = crate::model::Format::Org;
@@ -363,47 +584,48 @@ impl Config {
         }
         // `:file/name-format` is a keyword (`:triple-lowbar` | `:legacy`). Absent
         // ⇒ legacy, matching OG's `(or (:file/name-format config) :legacy)`.
-        cfg.file_name_format = match keyword_value(edn, ":file/name-format").as_deref() {
+        cfg.file_name_format = match settings.keyword(":file/name-format").as_deref() {
             Some("triple-lowbar") => FileNameFormat::TripleLowbar,
             _ => FileNameFormat::Legacy,
         };
-        cfg.macros = parse_macros(edn);
-        cfg.enable_timetracking =
-            bool_value(edn, ":feature/enable-timetracking?").unwrap_or(cfg.enable_timetracking);
-        cfg.enable_search_remove_accents =
-            read_keyword(edn, ":feature/enable-search-remove-accents?")
-                .map(|at| {
-                    let from = skip_blank(edn, at + ":feature/enable-search-remove-accents?".len());
-                    !edn[from..].strip_prefix("false").is_some_and(|rest| {
-                        rest.chars().next().is_none_or(|ch| {
-                            ch.is_whitespace() || matches!(ch, ',' | '}' | ']' | ')' | ';' | '#')
-                        })
-                    })
-                })
-                .unwrap_or(cfg.enable_search_remove_accents);
-        cfg.show_brackets = bool_value(edn, ":ui/show-brackets?").unwrap_or(cfg.show_brackets);
-        cfg.enable_journals =
-            bool_value(edn, ":feature/enable-journals?").unwrap_or(cfg.enable_journals);
-        cfg.doc_mode_enter_for_new_block =
-            bool_value(edn, ":shortcut/doc-mode-enter-for-new-block?")
-                .unwrap_or(cfg.doc_mode_enter_for_new_block);
-        cfg.logical_outdenting =
-            bool_value(edn, ":editor/logical-outdenting?").unwrap_or(cfg.logical_outdenting);
+        cfg.macros = macro_entries(settings.get(":macros"));
+        cfg.enable_timetracking = settings
+            .boolean(":feature/enable-timetracking?")
+            .unwrap_or(cfg.enable_timetracking);
+        cfg.enable_search_remove_accents = settings
+            .get(":feature/enable-search-remove-accents?")
+            .map(|form| form.leaf != Some(Edn::Bool(false)))
+            .unwrap_or(cfg.enable_search_remove_accents);
+        cfg.show_brackets = settings
+            .boolean(":ui/show-brackets?")
+            .unwrap_or(cfg.show_brackets);
+        cfg.enable_tooltip = settings
+            .boolean(":ui/enable-tooltip?")
+            .unwrap_or(cfg.enable_tooltip);
+        cfg.enable_journals = settings
+            .boolean(":feature/enable-journals?")
+            .unwrap_or(cfg.enable_journals);
+        cfg.doc_mode_enter_for_new_block = settings
+            .boolean(":shortcut/doc-mode-enter-for-new-block?")
+            .unwrap_or(cfg.doc_mode_enter_for_new_block);
+        cfg.logical_outdenting = settings
+            .boolean(":editor/logical-outdenting?")
+            .unwrap_or(cfg.logical_outdenting);
         let default = cfg.logbook;
         cfg.logbook = LogbookSettings {
-            with_second_support: nested_bool(edn, ":logbook/settings", ":with-second-support?")
+            with_second_support: settings
+                .nested_bool(":logbook/settings", ":with-second-support?")
                 .unwrap_or(default.with_second_support),
-            enabled_in_timestamped_blocks: nested_bool(
-                edn,
-                ":logbook/settings",
-                ":enabled-in-timestamped-blocks",
-            )
-            .unwrap_or(default.enabled_in_timestamped_blocks),
-            enabled_in_all_blocks: nested_bool(edn, ":logbook/settings", ":enabled-in-all-blocks")
+            enabled_in_timestamped_blocks: settings
+                .nested_bool(":logbook/settings", ":enabled-in-timestamped-blocks")
+                .unwrap_or(default.enabled_in_timestamped_blocks),
+            enabled_in_all_blocks: settings
+                .nested_bool(":logbook/settings", ":enabled-in-all-blocks")
                 .unwrap_or(default.enabled_in_all_blocks),
         };
-        cfg.guide_announced =
-            bool_value(edn, ":tine/guide-announced?").unwrap_or(cfg.guide_announced);
+        cfg.guide_announced = settings
+            .boolean(":tine/guide-announced?")
+            .unwrap_or(cfg.guide_announced);
         cfg
     }
 
@@ -416,214 +638,9 @@ impl Config {
 }
 
 // ---------------------------------------------------------------------------
-// Shared scanner family — byte-offset, string/comment/escape-aware. Used by
-// BOTH the readers above and the writers above. `;` comment handling lives in
-// `find_keyword_at_map_level` (so there's no separate comment-strip pass).
-// ---------------------------------------------------------------------------
-
-/// Index just past the closing quote of an EDN string opening at byte `open` (a
-/// `"`), skipping `\"` / `\\`. Returns end-of-string if unterminated. (`"` is
-/// ASCII → the returned index is a char boundary.)
-pub fn edn_str_end(s: &str, open: usize) -> usize {
-    let b = s.as_bytes();
-    let mut i = open + 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 2,
-            b'"' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    s.len()
-}
-
-/// Matching close `}` for the map whose `{` is at byte `open`, EDN-aware: skips
-/// strings, character literals, `;` comments, and nesting. EOF if unbalanced.
-pub fn match_close_brace(s: &str, open: usize) -> usize {
-    match_close(s, open, b'{', b'}')
-}
-
-/// Matching close `]` for the vector whose `[` is at byte `open`, EDN-aware.
-pub fn match_close_bracket(s: &str, open: usize) -> usize {
-    match_close(s, open, b'[', b']')
-}
-
-fn match_close(s: &str, open: usize, openc: u8, closec: u8) -> usize {
-    let b = s.as_bytes();
-    let mut i = open + 1;
-    let mut depth = 1usize;
-    while i < b.len() {
-        let c = b[i];
-        if matches!(c, b'"' | b'\\') {
-            i = form_end(s, i);
-            continue;
-        }
-        if c == b';' {
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == openc {
-            depth += 1;
-        } else if c == closec {
-            depth -= 1;
-            if depth == 0 {
-                return i;
-            }
-        }
-        i += 1;
-    }
-    s.len()
-}
-
-/// Byte index of `key` as a KEY of the map whose body is `s` (the text between
-/// its braces): a direct entry, never inside a nested map/vector/list/set,
-/// string or `;` comment, and never a VALUE that happens to spell the same
-/// keyword (`{:backup :favorites :private "keep"}` has no `:favorites` key;
-/// C5 L01-S1 spliced over it and the entry after it). The body is walked form
-/// by form, so keys sit at even form positions. A `#_` discard consumes the
-/// next form without counting it; a `#tag` prefix belongs to the form after it.
-/// Linear (every step advances), so arbitrary content cannot hang or mislead it.
-pub fn find_keyword_at_map_level(s: &str, key: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let (mut at, mut forms) = (skip_blank(s, 0), 0usize);
-    let mut discard = false;
-    let mut tagged = false;
-    while at < b.len() {
-        if b[at] == b'#' && b.get(at + 1) == Some(&b'_') {
-            discard = true;
-            at = skip_blank(s, at + 2);
-            continue;
-        }
-        let end = form_end(s, at);
-        if b[at] == b'#' && !matches!(b.get(at + 1), Some(b'{' | b'#')) {
-            tagged = true; // `#inst "…"`: the tag and its value are one form
-        } else {
-            if !discard && !tagged && forms % 2 == 0 && &s[at..end] == key {
-                return Some(at);
-            }
-            if !discard {
-                forms += 1;
-            }
-            discard = false;
-            tagged = false;
-        }
-        at = skip_blank(s, end);
-    }
-    None
-}
-
-/// End of the one EDN form starting at `at` (non-blank): a string, a balanced
-/// collection (`{}`/`[]`/`()`/`#{}`), or a token up to the next delimiter. A
-/// stray closer is a one-byte form so the walk always advances.
-fn form_end(s: &str, at: usize) -> usize {
-    let b = s.as_bytes();
-    let set = b[at] == b'#' && b.get(at + 1) == Some(&b'{');
-    let open = if set { at + 1 } else { at };
-    match b[open] {
-        b'"' => edn_str_end(s, open),
-        b'{' => (match_close_brace(s, open) + 1).min(s.len()),
-        b'[' => (match_close_bracket(s, open) + 1).min(s.len()),
-        b'(' => (match_close(s, open, b'(', b')') + 1).min(s.len()),
-        b'}' | b']' | b')' => open + 1,
-        _ => {
-            // `\(` and `\é`: the char after a backslash belongs to the literal.
-            let mut end = open + usize::from(b[open] == b'\\');
-            end += s[end..].chars().next().map_or(0, char::len_utf8);
-            // Compact EDN: a `#{` set may follow a token with no blank between.
-            while end < b.len()
-                && !crate::edn::is_delim(b[end])
-                && !(b[end] == b'#' && b.get(end + 1) == Some(&b'{'))
-            {
-                end += 1;
-            }
-            end
-        }
-    }
-}
-
-/// Span `[start, end)` of the value token following byte `from` (skipping leading
-/// whitespace/commas) within `..close`, plus whether it is an EDN string. None if
-/// there is no value before `close`. A string's end is escape-aware; a non-string
-/// token ends at the next whitespace/comma/brace/quote.
-pub fn next_value_span(s: &str, from: usize, close: usize) -> Option<(usize, usize, bool)> {
-    let b = s.as_bytes();
-    let mut i = from;
-    loop {
-        while i < close && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | b',') {
-            i += 1;
-        }
-        if i < close && b[i] == b';' {
-            while i < close && b[i] != b'\n' {
-                i += 1; // a `;` comment between key and value isn't the value
-            }
-            continue;
-        }
-        break;
-    }
-    if i >= close {
-        return None;
-    }
-    if matches!(b[i], b'"' | b'\\') {
-        return Some((i, form_end(s, i).min(close), b[i] == b'"'));
-    }
-    let start = i;
-    while i < close
-        && !matches!(
-            b[i],
-            b' ' | b'\t' | b'\n' | b'\r' | b',' | b'{' | b'}' | b'"'
-        )
-    {
-        i += 1;
-    }
-    Some((start, i, false))
-}
-
-// ---------------------------------------------------------------------------
-// Readers — root ownership is shared with `find_top_level_keyword`; complete
-// values before a torn suffix are still readable. Strings use the EDN decoder;
-// the shared scanners.
-// ---------------------------------------------------------------------------
-
-/// First non-blank byte at/after `from`, skipping whitespace, commas, and `;`
-/// comments (a comment can sit between a key and its value).
-pub fn skip_blank(s: &str, from: usize) -> usize {
-    let b = s.as_bytes();
-    let mut i = from;
-    loop {
-        while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | b',') {
-            i += 1;
-        }
-        if i < b.len() && b[i] == b';' {
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        break;
-    }
-    i
-}
-
 /// Decode one complete string token with the shared EDN value parser.
-fn read_string_at(s: &str, open: usize) -> Option<String> {
-    let end = edn_str_end(s, open);
-    match crate::edn::parse_strict(s.get(open..end)?)? {
-        crate::edn::Edn::Str(value) => Some(value),
-        _ => None,
-    }
-}
-
-/// Read a direct root setting with the shared selector and EDN decoder.
-fn journal_setting_value(edn: &str, key: &str) -> Option<Option<crate::edn::Edn>> {
-    let start = read_keyword(edn, key)?;
-    let from = skip_blank(edn, start + key.len());
-    Some(if from < edn.len() {
-        crate::edn::parse_strict(&edn[from..form_end(edn, from)])
-    } else {
-        None
-    })
+fn journal_setting_value(settings: &Settings<'_>, key: &str) -> Option<Option<Edn>> {
+    Some(settings.entry(key)?.as_ref().map(Form::value))
 }
 
 // OG query-title accepts vectors as hiccup. Extract only static text children;
@@ -681,11 +698,11 @@ struct JournalSettings {
     diagnostics: Vec<String>,
 }
 
-fn parse_journal_settings(edn: &str) -> JournalSettings {
+fn parse_journal_settings(settings: &Settings<'_>) -> JournalSettings {
     let mut cfg = JournalSettings::default();
     use crate::edn::{self, Edn};
     let horizon = ":scheduled/future-days";
-    if let Some(value) = journal_setting_value(edn, horizon) {
+    if let Some(value) = journal_setting_value(settings, horizon) {
         match value {
             Some(Edn::Int(n)) if i32::try_from(n).is_ok() => cfg.future_days = Some(n as i32),
             _ => cfg.diagnostics.push(format!(
@@ -694,7 +711,7 @@ fn parse_journal_settings(edn: &str) -> JournalSettings {
         }
     }
     let disable = ":feature/disable-scheduled-and-deadline-query?";
-    if let Some(value) = journal_setting_value(edn, disable) {
+    if let Some(value) = journal_setting_value(settings, disable) {
         match value {
             Some(Edn::Bool(b)) => cfg.disable = b,
             _ => cfg
@@ -702,7 +719,7 @@ fn parse_journal_settings(edn: &str) -> JournalSettings {
                 .push(format!("{disable} must be true or false; using false.")),
         }
     }
-    let Some(value) = journal_setting_value(edn, ":default-queries") else {
+    let Some(value) = journal_setting_value(settings, ":default-queries") else {
         return cfg;
     };
     let Some(Edn::Map(_)) = value.as_ref() else {
@@ -751,234 +768,103 @@ fn parse_journal_settings(edn: &str) -> JournalSettings {
     cfg
 }
 
-/// String value following `key`, e.g. `:journals-directory "journals"`.
-fn string_value(edn: &str, key: &str) -> Option<String> {
-    let start = read_keyword(edn, key)?;
-    let from = skip_blank(edn, start + key.len());
-    (edn.as_bytes().get(from) == Some(&b'"'))
-        .then(|| read_string_at(edn, from))
-        .flatten()
+struct Settings<'a>(&'a [ConfigEntry]);
+
+impl Settings<'_> {
+    fn entry(&self, key: &str) -> Option<&Option<Form>> {
+        let key = key.strip_prefix(':').unwrap_or(key);
+        self.0.iter().find_map(|(name, value)| {
+            matches!(&name.leaf, Some(Edn::Keyword(name)) if name == key).then_some(value)
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<&Form> {
+        self.entry(key)?.as_ref()
+    }
+
+    fn string(&self, key: &str) -> Option<String> {
+        match self.get(key)?.leaf.as_ref()? {
+            Edn::Str(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    fn keyword(&self, key: &str) -> Option<String> {
+        match self.get(key)?.leaf.as_ref()? {
+            Edn::Keyword(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    fn boolean(&self, key: &str) -> Option<bool> {
+        match self.get(key)?.leaf.as_ref()? {
+            Edn::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn integer(&self, key: &str) -> Option<u32> {
+        self.get(key)?
+            .leaf
+            .as_ref()?
+            .exact_integer()?
+            .try_into()
+            .ok()
+    }
+
+    fn signed(&self, key: &str) -> Option<i32> {
+        self.get(key)?
+            .leaf
+            .as_ref()?
+            .exact_integer()
+            .map(|value| value.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    }
+
+    fn keyword_set(&self, key: &str) -> Vec<String> {
+        self.get(key)
+            .filter(|form| form.kind == Kind::Set)
+            .map_or_else(Vec::new, |form| {
+                form.children
+                    .iter()
+                    .filter_map(|item| match &item.leaf {
+                        Some(Edn::Keyword(name)) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+    }
+
+    fn string_vector(&self, key: &str) -> Vec<String> {
+        strings_in_vector(self.get(key))
+    }
+
+    fn nested_string(&self, outer: &str, key: &str) -> Option<String> {
+        match nested(self.get(outer)?, key)?.leaf.as_ref()? {
+            Edn::Str(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    fn nested_bool(&self, outer: &str, key: &str) -> Option<bool> {
+        match nested(self.get(outer)?, key)?.leaf.as_ref()? {
+            Edn::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn nested_string_vector(&self, outer: &str, key: &str) -> Vec<String> {
+        strings_in_vector(self.get(outer).and_then(|form| nested(form, key)))
+    }
 }
 
-/// Keyword value (`:foo` → `foo`) following `key`.
-fn keyword_value(edn: &str, key: &str) -> Option<String> {
-    let start = read_keyword(edn, key)?;
-    let from = skip_blank(edn, start + key.len());
-    let b = edn.as_bytes();
-    if b.get(from) != Some(&b':') {
+fn nested<'a>(form: &'a Form, key: &str) -> Option<&'a Form> {
+    if form.kind != Kind::Map {
         return None;
     }
-    let vstart = from + 1;
-    let mut j = vstart;
-    while j < b.len()
-        && !matches!(
-            b[j],
-            b' ' | b'\t' | b'\n' | b'\r' | b',' | b'}' | b')' | b']'
-        )
-    {
-        j += 1;
-    }
-    Some(edn[vstart..j].to_string())
-}
-
-/// Boolean value (`true`/`false`) following `key`.
-fn bool_value(edn: &str, key: &str) -> Option<bool> {
-    let start = read_keyword(edn, key)?;
-    let from = skip_blank(edn, start + key.len());
-    if edn[from..].starts_with("true") {
-        Some(true)
-    } else if edn[from..].starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Non-negative integer following `key`.
-fn int_value(edn: &str, key: &str) -> Option<u32> {
-    let start = read_keyword(edn, key)?;
-    let from = skip_blank(edn, start + key.len());
-    let digits: String = edn[from..]
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
-}
-
-/// Read `:hidden` as a bounded vector of strings. An invalid value hides all
-/// graph text rather than silently turning an intended exclusion into none.
-fn parse_hidden_paths(edn: &str) -> Result<Vec<String>, ()> {
-    // A torn root must still expose an authored :hidden vector to its bounded
-    // validator; a missing closing brace must not turn exclusions into none.
-    let Some(start) = read_keyword(edn, ":hidden") else {
-        return Ok(Vec::new());
-    };
-    let from = skip_blank(edn, start + ":hidden".len());
-    // OG treats a non-vector value as no configured hidden paths.
-    if edn.as_bytes().get(from) != Some(&b'[') {
-        return Ok(Vec::new());
-    }
-    let mut scan_end = from.saturating_add(64 * 1024).min(edn.len());
-    while !edn.is_char_boundary(scan_end) {
-        scan_end -= 1;
-    }
-    let close_relative = match_close_bracket(&edn[from..scan_end], 0);
-    if close_relative == scan_end - from {
-        return Err(());
-    }
-    let close = from + close_relative;
-    let bytes = edn.as_bytes();
-    let mut paths = Vec::new();
-    let mut entries = 0usize;
-    let mut i = from + 1;
-    while i < close {
-        match bytes[i] {
-            b' ' | b'\t' | b'\n' | b'\r' | b',' => i += 1,
-            b';' => {
-                while i < close && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'"' => {
-                let end = edn_str_end(&edn[..close + 1], i);
-                entries += 1;
-                if end > close || bytes.get(end - 1) != Some(&b'"') || entries > 256 {
-                    return Err(());
-                }
-                paths.push(read_string_at(edn, i).ok_or(())?);
-                i = end;
-            }
-            b'#' if bytes.get(i + 1) == Some(&b'_') => {
-                i = skip_hidden_form(edn, skip_blank(edn, i + 2), close, 0)?;
-            }
-            _ => {
-                entries += 1;
-                if entries > 256 {
-                    return Err(());
-                }
-                i = skip_hidden_form(edn, i, close, 0)?;
-            }
-        }
-    }
-    Ok(paths)
-}
-
-fn skip_hidden_form(edn: &str, start: usize, close: usize, depth: usize) -> Result<usize, ()> {
-    if depth >= 32 || start >= close {
-        return Err(());
-    }
-    let bytes = edn.as_bytes();
-    let (open, left, right) = match bytes[start] {
-        b'[' => (start, b'[', b']'),
-        b'{' => (start, b'{', b'}'),
-        b'(' => (start, b'(', b')'),
-        b'#' if bytes.get(start + 1) == Some(&b'{') => (start + 1, b'{', b'}'),
-        b'#' if bytes.get(start + 1) == Some(&b'_') => {
-            return skip_hidden_form(edn, skip_blank(edn, start + 2), close, depth + 1);
-        }
-        b'"' => {
-            let end = edn_str_end(&edn[..close + 1], start);
-            return (end <= close && bytes.get(end - 1) == Some(&b'"'))
-                .then_some(end)
-                .ok_or(());
-        }
-        _ => {
-            let mut end = start;
-            while end < close
-                && !matches!(
-                    bytes[end],
-                    b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b')' | b';'
-                )
-            {
-                end += 1;
-            }
-            return (end > start).then_some(end).ok_or(());
-        }
-    };
-    let end = match_close(&edn[..close + 1], open, left, right);
-    (end < close).then_some(end + 1).ok_or(())
-}
-
-/// Quoted strings in the vector following `key` (`:favorites ["a" "b"]`),
-/// string-aware so a value containing `]` doesn't end the vector early.
-fn parse_string_vector(edn: &str, key: &str) -> Vec<String> {
-    let Some(start) = read_keyword(edn, key) else {
-        return Vec::new();
-    };
-    string_vector_at(edn, skip_blank(edn, start + key.len()))
-}
-
-/// The quoted strings of the `[...]` vector opening at byte `from`; empty when
-/// there is no `[` there.
-fn string_vector_at(edn: &str, from: usize) -> Vec<String> {
-    let b = edn.as_bytes();
-    if b.get(from) != Some(&b'[') {
-        return Vec::new();
-    }
-    let close = match_close_bracket(edn, from);
-    let mut out = Vec::new();
-    let mut i = from + 1;
-    while i < close {
-        match b[i] {
-            b'"' => {
-                if let Some(value) = read_string_at(edn, i) {
-                    out.push(value);
-                }
-                i = edn_str_end(edn, i);
-            }
-            b';' => {
-                while i < close && b[i] != b'\n' {
-                    i += 1; // skip a `;` comment (a commented-out entry isn't a value)
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    out
-}
-
-/// A vector of strings for `inner` directly inside the map following `outer`
-/// (`:mobile {:gestures/disabled-in-block-with-tags ["kanban"]}`). Nested
-/// extension maps cannot shadow either key.
-fn nested_string_vector(edn: &str, outer: &str, inner: &str) -> Vec<String> {
-    let Some(key) = read_keyword(edn, outer) else {
-        return Vec::new();
-    };
-    let Some((open, close)) = balanced_map_at(edn, skip_blank(edn, key + outer.len())) else {
-        return Vec::new();
-    };
-    let Some(irel) = find_keyword_at_map_level(&edn[open + 1..close], inner) else {
-        return Vec::new();
-    };
-    string_vector_at(edn, skip_blank(edn, open + 1 + irel + inner.len()))
-}
-
-/// A direct string entry in a direct root settings map. Nested extension
-/// maps cannot shadow either the outer setting or its inner entry.
-fn nested_string(edn: &str, outer: &str, inner: &str) -> Option<String> {
-    let key = read_keyword(edn, outer)?;
-    let (open, close) = balanced_map_at(edn, skip_blank(edn, key + outer.len()))?;
-    let irel = find_keyword_at_map_level(&edn[open + 1..close], inner)?;
-    let vfrom = skip_blank(edn, open + 1 + irel + inner.len());
-    (edn.as_bytes().get(vfrom) == Some(&b'"'))
-        .then(|| read_string_at(edn, vfrom))
-        .flatten()
-}
-
-/// `(open, close)` of the balanced `{…}` map opening at byte `open`; `None`
-/// when there is no `{` there or it never closes.
-pub fn balanced_map_at(s: &str, open: usize) -> Option<(usize, usize)> {
-    if s.as_bytes().get(open) != Some(&b'{') {
-        return None;
-    }
-    let close = match_close_brace(s, open);
-    (close < s.len()).then_some((open, close))
-}
-
-/// `(open, close)` of the root map: the first form after blanks and `;`
-/// comments, when it is a balanced `{…}`.
-pub fn root_map_bounds(s: &str) -> Option<(usize, usize)> {
-    balanced_map_at(s, skip_blank(s, 0))
+    let key = key.strip_prefix(':').unwrap_or(key);
+    form.children.chunks_exact(2).find_map(|pair| {
+        matches!(&pair[0].leaf, Some(Edn::Keyword(name)) if name == key).then_some(&pair[1])
+    })
 }
 
 /// Byte index of `key` among the DIRECT entries of the root map, never inside
@@ -987,220 +873,87 @@ pub fn root_map_bounds(s: &str) -> Option<(usize, usize)> {
 /// shadow first and the setter spliced over it (master DUP-3, 4ae2f6f4f).
 /// `None` when the key is absent or there is no balanced root map.
 pub fn find_top_level_keyword(s: &str, key: &str) -> Option<usize> {
-    root_keyword(s, key, true)
+    let map = read_for_edit(s)??;
+    edit_entry(&map, key).map(|(key, _)| key.span.start)
 }
 
-// Readers keep complete values before a torn later form. Writers additionally
-// require a balanced root before applying any edit; both share root ownership.
-fn read_keyword(s: &str, key: &str) -> Option<usize> {
-    root_keyword(s, key, false)
+/// Config edit spans from the shared reader. Missing final values in a closed
+/// map are visible for repair. Blank input is valid without a map.
+pub fn read_for_edit(source: &str) -> Option<Option<Form>> {
+    crate::edn::read_config_edit(source)
 }
 
-fn root_keyword(s: &str, key: &str, require_balanced: bool) -> Option<usize> {
-    let open = skip_blank(s, 0);
-    if s.as_bytes().get(open) != Some(&b'{') {
-        return None;
-    }
-    let close = match_close_brace(s, open);
-    if require_balanced && close == s.len() {
-        return None;
-    }
-    find_keyword_at_map_level(&s[open + 1..close], key).map(|at| open + 1 + at)
+/// A settings write must leave a complete EDN map within the config bound.
+pub fn edit_is_complete(source: &str) -> bool {
+    crate::edn::read(source, crate::edn::MAX_INPUT_BYTES, crate::edn::Mode::Edn)
+        .is_some_and(|form| form.kind == Kind::Map)
 }
 
-/// Boolean value for `inner` inside the map following `outer`, e.g.
-/// `:logbook/settings {:with-second-support? false}`.
-fn nested_bool(edn: &str, outer: &str, inner: &str) -> Option<bool> {
-    let start = read_keyword(edn, outer)?;
-    let from = skip_blank(edn, start + outer.len());
-    if edn.as_bytes().get(from) != Some(&b'{') {
-        return None;
-    }
-    let close = match_close_brace(edn, from);
-    let irel = find_keyword_at_map_level(&edn[from + 1..close], inner)?;
-    let vfrom = skip_blank(edn, from + 1 + irel + inner.len());
-    if edn[vfrom..close].starts_with("true") {
-        Some(true)
-    } else if edn[vfrom..close].starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
+/// The keyword token and optional value at the effective key in this map.
+pub fn edit_entry<'a>(map: &'a Form, key: &str) -> Option<(&'a Form, Option<&'a Form>)> {
+    let key = key.strip_prefix(':').unwrap_or(key);
+    (map.kind == Kind::Map).then_some(())?;
+    map.children
+        .chunks(2)
+        .find_map(|pair| (pair[0].keyword() == Some(key)).then(|| (&pair[0], pair.get(1))))
 }
 
-/// Keywords in the set following `key` (`:block-hidden-properties #{:a :b}`).
-fn parse_keyword_set(edn: &str, key: &str) -> Vec<String> {
-    let Some(start) = read_keyword(edn, key) else {
-        return Vec::new();
+/// The range of a value whose replacement preserves authored trivia.
+pub fn editable_value(form: &Form) -> Option<std::ops::Range<usize>> {
+    (!form.protected_trivia).then(|| form.span.clone())
+}
+
+/// The direct `:shortcuts` entries, with their supported binding shapes.
+fn parse_shortcuts(form: Option<&Form>) -> HashMap<String, ShortcutBinding> {
+    let Some(form) = form.filter(|form| form.kind == Kind::Map) else {
+        return HashMap::new();
     };
-    let from = skip_blank(edn, start + key.len());
-    let b = edn.as_bytes();
-    if b.get(from) != Some(&b'#') || b.get(from + 1) != Some(&b'{') {
-        return Vec::new();
-    }
-    let brace = from + 1;
-    let close = match_close_brace(edn, brace);
-    // Sets hold only keywords (no strings), so a `;` is always a comment — drop
-    // the commented tail of each line before collecting keywords.
-    edn[brace + 1..close]
-        .lines()
-        .map(|l| &l[..l.find(';').unwrap_or(l.len())])
-        .flat_map(str::split_whitespace)
-        .filter_map(|t| t.strip_prefix(':'))
-        .map(str::to_string)
+    form.children
+        .chunks_exact(2)
+        .filter_map(|pair| {
+            let Some(Edn::Keyword(key)) = &pair[0].leaf else {
+                return None;
+            };
+            let value = &pair[1];
+            let binding = match &value.leaf {
+                Some(Edn::Str(value)) => ShortcutBinding::Single(value.clone()),
+                Some(Edn::Bool(false)) => ShortcutBinding::Single("false".into()),
+                _ if value.kind == Kind::Vector => {
+                    let bindings = strings_in_vector(Some(value));
+                    if bindings.len() != value.children.len() {
+                        return None;
+                    }
+                    ShortcutBinding::Multiple(bindings)
+                }
+                _ => return None,
+            };
+            Some((key.clone(), binding))
+        })
         .collect()
 }
 
-/// The `:shortcuts {…}` map as command-id → binding. Values: `"binding"` |
-/// `false` (disable) | `["b1" "b2"]` (first wins). String/brace-aware.
-fn parse_shortcuts(edn: &str) -> HashMap<String, String> {
+// Logseq looks up the string key before its keyword counterpart. The config
+// model stops at the first pair outside the supported name/template shapes.
+fn macro_entries(form: Option<&Form>) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let Some(start) = read_keyword(edn, ":shortcuts") else {
+    let Some(form) = form.filter(|form| form.kind == Kind::Map) else {
         return map;
     };
-    let from = skip_blank(edn, start + ":shortcuts".len());
-    let b = edn.as_bytes();
-    if b.get(from) != Some(&b'{') {
-        return map;
-    }
-    let close = match_close_brace(edn, from);
-    let mut i = from + 1;
-    while i < close {
-        i = skip_blank(edn, i);
-        if i >= close || b[i] != b':' {
-            break; // not a keyword key — stop rather than desync
-        }
-        let kstart = i + 1;
-        let mut j = kstart;
-        while j < close && !matches!(b[j], b' ' | b'\t' | b'\n' | b'\r' | b',') {
-            j += 1;
-        }
-        let key = edn[kstart..j].to_string();
-        let vfrom = skip_blank(edn, j);
-        if vfrom >= close {
-            break;
-        }
-        match b[vfrom] {
-            b'"' => {
-                if let Some(value) = read_string_at(edn, vfrom) {
-                    map.insert(key, value);
-                }
-                i = edn_str_end(edn, vfrom);
-            }
-            b'[' => {
-                let vclose = match_close_bracket(edn, vfrom);
-                let mut k = vfrom + 1;
-                while k < vclose {
-                    if b[k] == b';' {
-                        while k < vclose && b[k] != b'\n' {
-                            k += 1; // skip a `;` comment before the first binding
-                        }
-                        continue;
-                    }
-                    if b[k] == b'"' {
-                        if let Some(value) = read_string_at(edn, k) {
-                            map.insert(key.clone(), value);
-                        }
-                        break;
-                    }
-                    k += 1;
-                }
-                i = vclose + 1;
-            }
-            _ => {
-                if edn[vfrom..close].starts_with("false") {
-                    map.insert(key, "false".to_string());
-                }
-                let mut k = vfrom;
-                while k < close && !matches!(b[k], b' ' | b'\t' | b'\n' | b'\r' | b',') {
-                    k += 1;
-                }
-                i = k;
-            }
-        }
-    }
-    map
-}
-
-/// `:macros {"name" "template" :name "template" …}` — name→template map. Keys
-/// are strings or keywords, mixed freely (GH #854): OG looks a macro up by its
-/// name string, then by `(keyword name)` (`frontend/components/block.cljs`), so
-/// a keyword key `:ns/name` is the macro `ns/name` (namespace kept, as
-/// `(keyword "ns/name")` is `:ns/name`), and a string key wins over a keyword
-/// key of the same name. Values are template strings (with `$1..$N`
-/// placeholders the frontend fills in). Stops cleanly on the first other key or
-/// value rather than desyncing on unexpected EDN.
-fn parse_macros(edn: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let Some(start) = read_keyword(edn, ":macros") else {
-        return map;
-    };
-    let from = skip_blank(edn, start + ":macros".len());
-    let b = edn.as_bytes();
-    if b.get(from) != Some(&b'{') {
-        return map;
-    }
-    let close = match_close_brace(edn, from);
     let mut string_keys = std::collections::HashSet::new();
-    let mut i = from + 1;
-    while i < close {
-        i = skip_blank(edn, i);
-        if i >= close {
-            break;
-        }
-        let (key, keyword) = match b[i] {
-            b'"' => {
-                let Some(key) = read_string_at(edn, i) else {
-                    break;
-                };
-                i = edn_str_end(edn, i);
-                (key, false)
-            }
-            b':' => {
-                let kstart = i + 1;
-                let mut j = kstart;
-                while j < close
-                    && !matches!(
-                        b[j],
-                        b' ' | b'\t'
-                            | b'\n'
-                            | b'\r'
-                            | b','
-                            | b'"'
-                            | b';'
-                            | b'{'
-                            | b'}'
-                            | b'['
-                            | b']'
-                            | b'('
-                            | b')'
-                    )
-                {
-                    j += 1;
-                }
-                i = j;
-                (edn[kstart..j].to_string(), true)
-            }
-            _ => break, // neither a string nor a keyword key
+    for pair in form.children.chunks_exact(2) {
+        let (key, keyword) = match &pair[0].leaf {
+            Some(Edn::Keyword(key)) => (key, true),
+            Some(Edn::Str(key)) => (key, false),
+            _ => break,
         };
-        let vfrom = skip_blank(edn, i);
-        if vfrom >= close || b[vfrom] != b'"' {
-            break; // value must be a string
-        }
-        let Some(val) = read_string_at(edn, vfrom) else {
+        let Some(Edn::Str(template)) = &pair[1].leaf else {
             break;
         };
-        i = edn_str_end(edn, vfrom);
-        if key.is_empty() {
-            continue;
+        if !keyword {
+            string_keys.insert(key);
         }
-        if keyword {
-            if !string_keys.contains(&key) {
-                map.insert(key, val);
-            }
-        } else {
-            string_keys.insert(key.clone());
-            map.insert(key, val);
+        if !key.is_empty() && (!keyword || !string_keys.contains(key)) {
+            map.insert(key.clone(), template.clone());
         }
     }
     map
@@ -1435,6 +1188,229 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_config_suffix_with_either_hidden_spelling_fails_closed() {
+        for (prefix, key) in [
+            ("", ":hidden"),
+            ("#:demo", ":_/hidden"),
+            ("^:meta #:demo", ":_/hidden"),
+            ("#^:meta #:demo", ":_/hidden"),
+        ] {
+            let suffix = format!("{prefix}{{{key} [\"pages/Secret.md\"");
+            for newline in ["\n", "\r\n"] {
+                let root = format!("{prefix}{{}}{newline}");
+                let cfg = Config::parse(&format!("{root}{suffix}"));
+                assert!(cfg.hidden_parse_failed_closed, "{root}{suffix}");
+                let cfg = Config::parse(&format!("{root}; {suffix}"));
+                assert!(!cfg.hidden_parse_failed_closed, "{root}; {suffix}");
+            }
+        }
+    }
+
+    #[test]
+    fn config_trivia_uses_defaults_and_keeps_pages_visible() {
+        let mut failures = Vec::new();
+        for (prefix, key) in [("", ":hidden"), ("#:demo", ":_/hidden")] {
+            let map = format!(r#"{prefix}{{{key} ["pages/Secret.md"]}}"#);
+            for form in [
+                format!("; {map}"),
+                format!("#! {map}"),
+                format!("#_ {map}"),
+                format!("#_ ^:meta {map}"),
+                format!("#_ #^:meta {map}"),
+                format!("#_ {key}"),
+                format!(r#"#_ "{key}""#),
+            ] {
+                for end in ["", "\n", "\r", "\r\n"] {
+                    let source = format!(" , {form}{end}");
+                    let cfg = Config::parse(&source);
+                    if cfg.hidden_parse_failed_closed || !cfg.hidden.is_empty() {
+                        failures.push(format!("{source:?}"));
+                    }
+                    assert_eq!(cfg.pages_dir, Config::default().pages_dir, "{source:?}");
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "Exclusions from trivia:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn config_root_spellings_recover_the_same_entries() {
+        let mut failures = Vec::new();
+        for (prefix, key_ns) in [
+            ("", ""),
+            ("#:demo", "_/"),
+            ("^:meta ", ""),
+            ("#^:meta ", ""),
+            ("^:meta #:demo", "_/"),
+            ("#^:meta #:demo", "_/"),
+            ("^:meta #^{:note true} #:demo", "_/"),
+        ] {
+            let hidden = format!(r#":{key_ns}hidden ["pages/Secret.md"]"#);
+            let pages = format!(r#":{key_ns}pages-directory "notes""#);
+            let namespaced = if key_ns.is_empty() {
+                ""
+            } else {
+                r#":hidden [] :pages-directory "namespace-only""#
+            };
+            // `##` with a complete operand other than NaN/Inf/-Inf is damaged like any other value.
+            let symbolic = [
+                "##unknown",
+                "##nil",
+                "##true",
+                "##1",
+                "##:kw",
+                r#"##"s""#,
+                r"##\c",
+                "##[]",
+                "##()",
+                "##{}",
+                "###{}",
+            ];
+            // An invalid string escape has no extent (EDN model R4b): its witness is in
+            // `recovery_tests`, which stops at it.
+            for broken in [r#"#unknown []"#, r#"\malformed"#]
+                .into_iter()
+                .chain(symbolic)
+            {
+                let broken = format!(":bad {broken}");
+                for [first, second] in [[&broken, &hidden], [&hidden, &broken]] {
+                    for newline in ["\n", "\r\n"] {
+                        let source = format!(
+                            "{prefix}{{{newline}{namespaced}{newline}{first}{newline}{second}{newline}{pages}{newline}}}"
+                        );
+                        let cfg = Config::parse(&source);
+                        if cfg.hidden != ["pages/Secret.md"]
+                            || cfg.hidden_parse_failed_closed
+                            || cfg.pages_dir != "notes"
+                        {
+                            failures.push(format!(
+                                "{source:?} => hidden={:?}, closed={}, pages_dir={:?}",
+                                cfg.hidden, cfg.hidden_parse_failed_closed, cfg.pages_dir
+                            ));
+                        }
+                        assert!(
+                            Config::parse_for_publication(&source).is_none(),
+                            "{source:?}"
+                        );
+                    }
+                }
+            }
+            // A torn exclusion fails closed. A root torn after an admitted exclusion
+            // keeps it (R4b occurrence rule: its only `hidden` keyword is admitted).
+            for (end, closed) in [
+                (r#"["pages/Secret.md""#, true),
+                (r#"["pages/Secret.md"]"#, false),
+            ] {
+                let source = format!("{prefix}{{:{key_ns}hidden {end}");
+                let cfg = Config::parse(&source);
+                if cfg.hidden_parse_failed_closed != closed
+                    || (!closed && cfg.hidden != ["pages/Secret.md"])
+                {
+                    failures.push(format!(
+                        "{source:?} => torn config: closed={closed} expected"
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "Wrong config recovery in {} cases:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn oversized_config_fails_closed() {
+        let limit = crate::edn::MAX_INPUT_BYTES;
+        let source = " ".repeat(limit + 1);
+        let cfg = Config::parse(&source[..limit]);
+        assert!(!cfg.hidden_parse_failed_closed);
+        let cfg = Config::parse(&source);
+        assert!(cfg.hidden_parse_failed_closed);
+    }
+
+    #[test]
+    fn damaged_config_closes_unless_every_exclusion_keyword_is_an_admitted_root_key() {
+        // EDN model R4b replaces R4a's "keys lexed before the failure": after any
+        // refusal, a `hidden` keyword that is a value, nested, discarded or never
+        // reached closes the graph. Text in a string or comment never counts.
+        let mut failures = Vec::new();
+        for (read, suffix, closed, pages_dir) in [
+            ("", r#"^ {:hidden []} {:bad ["torn""#, true, "pages"),
+            ("", r#"#:demo{:hidden ["torn""#, true, "pages"),
+            ("", r#"{:_/hidden ["torn""#, true, "pages"),
+            ("", r#"{:hidden-other ["torn""#, false, "pages"),
+            ("", r#"{:nested {:hidden ["torn""#, true, "pages"),
+            ("", r#"{:other :hidden :bad ["torn""#, true, "pages"),
+            ("", r#"{:note ":hidden" :bad ["torn""#, false, "pages"),
+            ("", r#"#_ {:hidden ["torn""#, true, "pages"),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" ] {:hidden []}"#,
+                true,
+                "pages",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" ":hidden" #unknown []"#,
+                false,
+                "notes",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" #_ {:hidden ["torn""#,
+                true,
+                "pages",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" #_ {:hidden []} #unknown []"#,
+                true,
+                "pages",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" ; :hidden
+                 #unknown []"#,
+                false,
+                "notes",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" nil {:hidden []}"#,
+                true,
+                "pages",
+            ),
+            (
+                r#"{:pages-directory "notes"}"#,
+                r#" {:hidden"#,
+                true,
+                "pages",
+            ),
+            ("", r#"^:meta {:hidden"#, true, "pages"),
+        ] {
+            let source = format!("{read}{suffix}");
+            let cfg = Config::parse(&source);
+            if cfg.hidden_parse_failed_closed != closed || cfg.pages_dir != pages_dir {
+                failures.push(format!(
+                    "{source:?}: expected ({closed}, {pages_dir}), got ({}, {})",
+                    cfg.hidden_parse_failed_closed, cfg.pages_dir
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "Wrong config recovery:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
     fn parses_macros_map() {
         let edn = r#"{:preferred-format "Markdown"
                       :macros {"poem" "Roses are $1, violets are $2"
@@ -1517,12 +1493,12 @@ mod tests {
                                   :ui/toggle-theme "t d"}}"#;
         let cfg = Config::parse(edn);
         assert_eq!(
-            cfg.shortcuts.get("go/search").map(String::as_str),
-            Some("mod+shift+k")
+            cfg.shortcuts.get("go/search"),
+            Some(&ShortcutBinding::Single("mod+shift+k".into()))
         );
         assert_eq!(
-            cfg.shortcuts.get("ui/toggle-theme").map(String::as_str),
-            Some("t d")
+            cfg.shortcuts.get("ui/toggle-theme"),
+            Some(&ShortcutBinding::Single("t d".into()))
         );
     }
 
@@ -1584,13 +1560,42 @@ mod tests {
                                   :editor/indent ["tab" "mod+]"]}}"#;
         let cfg = Config::parse(edn);
         assert_eq!(
-            cfg.shortcuts.get("go/search").map(String::as_str),
-            Some("false")
+            cfg.shortcuts.get("go/search"),
+            Some(&ShortcutBinding::Single("false".into()))
         );
         assert_eq!(
-            cfg.shortcuts.get("editor/indent").map(String::as_str),
-            Some("tab")
+            cfg.shortcuts.get("editor/indent"),
+            Some(&ShortcutBinding::Multiple(vec![
+                "tab".into(),
+                "mod+]".into()
+            ]))
         );
+    }
+
+    #[test]
+    fn shortcut_vectors_preserve_sequences_comments_escapes_and_empty_disable() {
+        let cfg = Config::parse(
+            r#"{:shortcuts {:go/search [; first
+            "mod+k" ; second
+            "g s" "mod+\u006a"] :ui/toggle-theme [] :invalid ["a" false]}}"#,
+        );
+        assert_eq!(
+            cfg.shortcuts["go/search"],
+            ShortcutBinding::Multiple(vec!["mod+k".into(), "g s".into(), "mod+j".into(),])
+        );
+        assert_eq!(
+            cfg.shortcuts["ui/toggle-theme"],
+            ShortcutBinding::Multiple(vec![])
+        );
+        assert!(!cfg.shortcuts.contains_key("invalid"));
+        let json = serde_json::to_value(&cfg.shortcuts).unwrap();
+        assert_eq!(
+            json["go/search"],
+            serde_json::json!(["mod+k", "g s", "mod+j"])
+        );
+        assert_eq!(json["ui/toggle-theme"], serde_json::json!([]));
+        let restored: HashMap<String, ShortcutBinding> = serde_json::from_value(json).unwrap();
+        assert_eq!(restored, cfg.shortcuts);
     }
 
     #[test]
@@ -1726,6 +1731,23 @@ mod tests {
     }
 
     #[test]
+    fn default_page_template() {
+        let edn = r#"{:default-templates {:pages "  Pages  "}}"#;
+        assert_eq!(
+            Config::parse(edn).default_page_template.as_deref(),
+            Some("Pages")
+        );
+        assert_eq!(
+            Config::parse(r#"{:default-templates {:pages "   "}}"#).default_page_template,
+            None
+        );
+        assert_eq!(
+            Config::parse(r#"{:default-templates {:journals "Daily"}}"#).default_page_template,
+            None
+        );
+    }
+
+    #[test]
     fn start_of_week_and_hidden_properties() {
         let edn = r#"{:start-of-week 1
                       :block-hidden-properties #{:public :icon}}"#;
@@ -1787,6 +1809,54 @@ mod tests {
     }
 
     #[test]
+    fn ref_default_open_blocks_level_reads_the_og_key() {
+        // GH #793. OG `state/get-ref-open-blocks-level`: any integer counts
+        // (zero and negative included), anything else is the default 2.
+        let level = |edn: &str| Config::parse(edn).ref_default_open_blocks_level;
+        assert_eq!(level("{}"), 2);
+        assert_eq!(DEFAULT_REF_OPEN_BLOCKS_LEVEL, 2);
+        assert_eq!(Config::default().ref_default_open_blocks_level, 2);
+        assert_eq!(level("{:ref/default-open-blocks-level 5}"), 5);
+        assert_eq!(level("{:ref/default-open-blocks-level 1}"), 1);
+        assert_eq!(level("{:ref/default-open-blocks-level 0}"), 0);
+        assert_eq!(level("{:ref/default-open-blocks-level -3}"), -3);
+        assert_eq!(level("{:ref/default-open-blocks-level +4}"), 4);
+        assert_eq!(
+            level("{:ref/default-open-blocks-level 99999999999999}"),
+            i32::MAX
+        );
+        assert_eq!(
+            level("{:ref/default-open-blocks-level 5 :start-of-week 1}"),
+            5
+        );
+        assert_eq!(level("{:ref/default-open-blocks-level 5}\n"), 5);
+        assert_eq!(level("{:ref/default-open-blocks-level ;; deeper\n 7}"), 7);
+        for integer in ["5N", "5M", "5e0"] {
+            assert_eq!(
+                level(&format!("{{:ref/default-open-blocks-level {integer}}}")),
+                5
+            );
+        }
+        // A nonintegral number or nonnumeric value uses the default.
+        for bad in [
+            "\"5\"", "5.5", "1e-3", ":five", "nil", "[5]", "true", "-", "",
+        ] {
+            assert_eq!(
+                level(&format!("{{:ref/default-open-blocks-level {bad}}}")),
+                2,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_dispatch_cannot_supply_a_later_setting_boundary() {
+        let config =
+            Config::parse("{:ignored #<unreadable payload :block-hidden-properties #{:Private}}");
+        assert!(config.block_hidden_properties.is_empty());
+    }
+
+    #[test]
     fn collection_readers_skip_comments_and_read_compact_edn() {
         // `;` comments INSIDE a vector/set are not read as values (the up-front
         // strip_edn_comments pass was removed; the collection scans skip comments).
@@ -1797,15 +1867,18 @@ mod tests {
             cfg.block_hidden_properties,
             vec!["public".to_string(), "icon".to_string()]
         );
-        // Compact (whitespace-free) EDN: the key boundary now includes `[` / `#`.
+        // A vector opener terminates a keyword, but a '#' belongs to it.
         assert_eq!(
             Config::parse("{:favorites[\"X\"]}").favorites,
             vec!["X".to_string()]
         );
         assert_eq!(
-            Config::parse("{:block-hidden-properties#{:id}}").block_hidden_properties,
-            vec!["id".to_string()]
+            Config::parse("{:block-hidden-properties #{:id}}").block_hidden_properties,
+            ["id"]
         );
+        assert!(Config::parse("{:block-hidden-properties#{:id}}")
+            .block_hidden_properties
+            .is_empty());
     }
 
     #[test]
@@ -1846,7 +1919,7 @@ mod key_position_tests {
     use super::*;
 
     fn at(body: &str, key: &str) -> Option<usize> {
-        find_keyword_at_map_level(body, key)
+        find_top_level_keyword(&format!("{{{body}}}"), key).map(|at| at - 1)
     }
 
     /// C5 L01-S1: a keyword VALUE spelling the key is not the key, in every
@@ -1919,16 +1992,40 @@ mod defaults_tests {
         }
     }
 
+    /// GH #824: Logseq's `:ui/enable-tooltip?` (OG `state/enable-tooltip?`)
+    /// reads true, false or absent; absent means previews on, as in OG.
+    #[test]
+    fn enable_tooltip_reads_true_false_and_absent() {
+        assert!(Config::parse("{}").enable_tooltip, "absent: on");
+        assert!(
+            Config::parse("{:ui/enable-tooltip? true}").enable_tooltip,
+            "true: on"
+        );
+        assert!(
+            !Config::parse("{:ui/enable-tooltip? false}").enable_tooltip,
+            "false: off"
+        );
+        assert!(
+            !Config::parse(
+                "{:ui/show-brackets? true\n :ui/enable-tooltip? false,\n :start-of-week 1}"
+            )
+            .enable_tooltip,
+            "false among other keys"
+        );
+    }
+
     #[test]
     fn an_empty_or_malformed_config_serves_the_declared_defaults() {
         for edn in [
             "",
             "{}",
             "{:ui/show-brackets? maybe :logbook/settings {:with-second-support? 3}}",
+            "{:ui/enable-tooltip? maybe}",
         ] {
             let cfg = Config::parse(edn);
             let default = Config::default();
             assert_eq!(cfg.show_brackets, default.show_brackets, "{edn}");
+            assert_eq!(cfg.enable_tooltip, default.enable_tooltip, "{edn}");
             assert_eq!(
                 cfg.enable_timetracking, default.enable_timetracking,
                 "{edn}"
@@ -1963,11 +2060,7 @@ mod non_ascii_scan_tests {
                 let edn = format!("{}{insert}{}", &base[..at], &base[at..]);
                 let _ = Config::parse(&edn);
                 for key in keys {
-                    let _ = find_keyword_at_map_level(&edn, key);
-                }
-                for from in (0..edn.len()).filter(|from| edn.is_char_boundary(*from)) {
-                    let _ = next_value_span(&edn, from, edn.len());
-                    let _ = skip_blank(&edn, from);
+                    let _ = find_top_level_keyword(&edn, key);
                 }
             }
         }
@@ -2056,3 +2149,71 @@ mod quick_capture_template_tests {
         assert_eq!(config.quick_capture_template_text, None);
     }
 }
+
+#[cfg(test)]
+mod quick_capture_options_tests {
+    use super::*;
+
+    /// OG `:quick-capture-options` (`frontend.quick-capture/quick-capture`):
+    /// absent keys keep OG's defaults (no default page, both flags `false`).
+    #[test]
+    fn reads_the_three_options_and_defaults_the_rest() {
+        let config = Config::parse("{}");
+        assert_eq!(config.quick_capture_default_page, None);
+        assert!(!config.quick_capture_insert_today);
+        assert!(!config.quick_capture_redirect_page);
+        let config = Config::parse(
+            r#"{:quick-capture-options {:default-page "Inbox" :insert-today? true :redirect-page? true}}"#,
+        );
+        assert_eq!(config.quick_capture_default_page.as_deref(), Some("Inbox"));
+        assert!(config.quick_capture_insert_today);
+        assert!(config.quick_capture_redirect_page);
+        let config = Config::parse(r#"{:quick-capture-options {:default-page "Inbox"}}"#);
+        assert!(!config.quick_capture_insert_today && !config.quick_capture_redirect_page);
+    }
+
+    /// A wrong shape never panics and never enables anything: a flag is on only
+    /// for the literal `true`, a page only for a non-blank string, and a nested
+    /// extension map cannot shadow the key.
+    #[test]
+    fn a_malformed_value_keeps_todays_behaviour() {
+        for edn in [
+            r#"{:quick-capture-options {:default-page :Inbox}}"#,
+            r#"{:quick-capture-options {:default-page "  "}}"#,
+            r#"{:quick-capture-options {:default-page ""}}"#,
+            r#"{:quick-capture-options {:default-page 42}}"#,
+            r#"{:quick-capture-options "Inbox"}"#,
+            r#"{:quick-capture-options {:default-page "Inbox""#,
+            r#"{:other {:quick-capture-options {:default-page "Inbox"}}}"#,
+            r#"{:quick-capture-options {:nested {:default-page "Inbox"}}}"#,
+        ] {
+            assert_eq!(Config::parse(edn).quick_capture_default_page, None, "{edn}");
+        }
+        for edn in [
+            r#"{:quick-capture-options {:insert-today? "true" :redirect-page? "true"}}"#,
+            r#"{:quick-capture-options {:insert-today? trueish :redirect-page? 1}}"#,
+            r#"{:quick-capture-options {:insert-today? nil :redirect-page? false}}"#,
+            r#"{:quick-capture-options {:insert-today?"#,
+            r#"{:other {:quick-capture-options {:insert-today? true :redirect-page? true}}}"#,
+            r#"{:quick-capture-options {:nested {:insert-today? true}}}"#,
+            r#"{:quick-capture-options true}"#,
+        ] {
+            let config = Config::parse(edn);
+            assert!(!config.quick_capture_insert_today, "{edn}");
+            assert!(!config.quick_capture_redirect_page, "{edn}");
+        }
+    }
+
+    #[test]
+    fn a_flag_followed_by_the_next_entry_or_the_map_end_counts() {
+        let config =
+            Config::parse(r#"{:quick-capture-options {:insert-today? true,:redirect-page? true}}"#);
+        assert!(config.quick_capture_insert_today && config.quick_capture_redirect_page);
+        let config = Config::parse(r#"{:quick-capture-options {:redirect-page? true}}"#);
+        assert!(config.quick_capture_redirect_page);
+    }
+}
+
+#[cfg(test)]
+#[path = "config_recovery_tests.rs"]
+mod recovery_tests;

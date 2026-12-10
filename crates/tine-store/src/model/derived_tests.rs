@@ -23,6 +23,47 @@ fn graph(files: &[(&str, &[u8])]) -> (tempfile::TempDir, Arc<Store>) {
     (temp, store)
 }
 
+#[test]
+fn active_page_list_materialization_survives_body_only_edits() {
+    let (root, store) = graph(&[
+        ("pages/A.md", b"title:: Shared\n- first\n"),
+        ("pages/Z.md", b"title:: Shared\n- inactive\n"),
+    ]);
+    store.stop_watcher_for_tests();
+    let first = store.whole_graph().unwrap().test_read_snapshot();
+    let list = first.page_list_arc();
+    assert_eq!(list.len(), 1);
+    let count = super::ACTIVE_LIST_MATERIALIZATIONS.with(std::cell::Cell::get);
+    fs::write(
+        root.path().join("pages/A.md"),
+        "title:: Shared\n- edited body\n",
+    )
+    .unwrap();
+    store.refresh(Depth::Bytes).unwrap();
+    let second = store.whole_graph().unwrap().test_read_snapshot();
+    assert!(Arc::ptr_eq(&first.list, &second.list));
+    let after = second.page_list_arc();
+    assert_eq!(
+        super::ACTIVE_LIST_MATERIALIZATIONS.with(std::cell::Cell::get),
+        count
+    );
+    assert!(Arc::ptr_eq(&list, &after));
+    // A title change promotes the unchanged sibling and invalidates the list.
+    fs::write(
+        root.path().join("pages/A.md"),
+        "title:: Elsewhere\n- edited body\n",
+    )
+    .unwrap();
+    store.refresh(Depth::Bytes).unwrap();
+    let third = store.whole_graph().unwrap().test_read_snapshot();
+    assert_eq!(third.page_list_arc().len(), 2);
+    assert_eq!(
+        super::ACTIVE_LIST_MATERIALIZATIONS.with(std::cell::Cell::get),
+        count + 1
+    );
+    store.close();
+}
+
 /// Hold `key` with no host running and nothing published yet.
 fn hold(store: &Store, key: &str) {
     let _writer = store.writer.lock().unwrap();
@@ -107,7 +148,7 @@ fn snapshot_names_a_held_page_from_owner_bytes() {
         None,
         "(G): the published snapshot names a held page from its file"
     );
-    let corpus = store.whole_graph().unwrap().corpus();
+    let corpus = store.whole_graph().unwrap().corpus(None, false);
     let docs: Vec<(String, String)> = corpus
         .pages
         .iter()
@@ -506,7 +547,7 @@ fn an_owner_publication_installs_its_bytes_not_a_foreign_document() {
                 let doc = &row.expect("the owner's row").1;
                 doc.roots
                     .iter()
-                    .map(|block| (block.raw().to_owned(), block.uuid.clone()))
+                    .map(|block| (block.raw().to_owned(), block.uuid.to_string()))
                     .collect::<Vec<_>>()
             })
             .unwrap()
@@ -540,7 +581,7 @@ fn an_owner_publication_installs_its_bytes_not_a_foreign_document() {
             .is_ok());
     }
     let child = store.graph.with_cached(&path, |row| {
-        row.unwrap().1.roots[0].children[0].uuid.clone()
+        row.unwrap().1.roots[0].children[0].uuid.to_string()
     });
     assert_eq!(bodies()[0].1, "saved-root", "R8: the saved root's identity");
     assert_eq!(
@@ -548,6 +589,34 @@ fn an_owner_publication_installs_its_bytes_not_a_foreign_document() {
         Some("saved-child"),
         "R8: the child's identity"
     );
+    store.close();
+}
+
+/// Review N1 of og-perf-publish: a journal the publication's raw file list
+/// does not name (here an owner's bytes, no file yet, taken in from the
+/// retired rows) joins the day index with the page list, so the day's id is
+/// that journal, not a proposed path.
+#[test]
+fn a_journal_only_the_capture_names_joins_the_day_index() {
+    let (_temp, store) = graph(&[("pages/a.md", b"- a\n")]);
+    let key = "journals/Jun 1st, 2031.md";
+    hold(&store, key);
+    publish(&store, key, Some("- the day\n"));
+    {
+        let _writer = store.writer.lock().unwrap();
+        store
+            .changes
+            .publish(crate::Origin::External, Vec::new(), false, Vec::new());
+    }
+    let view = store.whole_graph().unwrap();
+    let listed = (view.list.iter()).find(|entry| entry.date_key == Some(20310601));
+    assert_eq!(
+        listed.and_then(|entry| entry.rel_path.clone()),
+        Some(PageId::from(key)),
+        "the page list names the day"
+    );
+    assert_eq!(store.journal_id(crate::Day(20310601), false).as_str(), key);
+    drop(view);
     store.close();
 }
 
@@ -627,6 +696,49 @@ fn a_name_walk_during_a_release_keeps_the_released_page() {
         if !matches!(tx.plan(), Err(Why::Refused(Refusal::Twin { .. }))) {
             wrong.push(format!("{reader}: a twin of the page was planned"));
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    store.close();
+}
+
+/// REG-NAME-MEMO-SKIPS-HELD-FILE-READ: a path read of a file a host holds is
+/// no name observation ((G)): its owner's bytes name it, not the file. A page
+/// held and not yet published by its owner (withheld), and a journal whose
+/// owner published its deletion while the file is still on disk, must not
+/// join the claimant memo from the file; a walk at the same generation lists
+/// neither.
+#[test]
+fn a_path_read_of_a_held_file_does_not_join_the_claimant_memo() {
+    let (_temp, store) = graph(&[
+        ("pages/a.md", b"title:: Disk\n- a\n"),
+        ("journals/2031_06_01.md", b"- the day\n"),
+    ]);
+    let (page, journal) = ("pages/a.md", "journals/2031_06_01.md");
+    hold(&store, page);
+    hold(&store, journal);
+    publish(&store, journal, None);
+    let mut wrong = Vec::new();
+    for key in [page, journal] {
+        let path = store.graph.root.join(key);
+        // Both kinds walked completely at this generation.
+        store.graph.forget_name_memos();
+        store.graph.list_pages_shared();
+        store.graph.find_claimants("Disk", PageKind::Page);
+        store
+            .graph
+            .find_claimants("Jun 1st, 2031", PageKind::Journal);
+        // An open's read of the file, named from its bytes.
+        let entry = store.graph.entry_for_path(&path).unwrap();
+        let paths = |entries: Vec<crate::model::PageEntry>| -> Vec<_> {
+            entries.into_iter().map(|entry| entry.path).collect()
+        };
+        let memo = paths(store.graph.find_claimants(&entry.name, entry.kind));
+        store.graph.forget_name_memos();
+        let walked = paths(store.graph.find_claimants(&entry.name, entry.kind));
+        if memo != walked {
+            wrong.push(format!("{key}: memo {memo:?}, walk {walked:?}"));
+        }
+        assert!(walked.is_empty(), "{key}: the walk lists the held file");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     store.close();

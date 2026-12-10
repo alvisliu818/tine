@@ -12,17 +12,22 @@ import { installDataRevisionRefresh } from "./dataRevision";
 
 export const [refreshEverything, setRefreshEverything] = createSignal(false);
 const [fullRevision, setFullRevision] = createSignal(0);
+let fullFlushes = 0;
+/** App-lifetime diagnostic count of conservative full flushes, excluding
+ * binding resets. Observation only: every fallback still fires every key. */
+export const fullChangeKeyFlushCount = (): number => fullFlushes;
 const keys = new ChangeKeyRegistry();
 export const changeKeyCount = () => keys.size;
 const invalidators = new Set<(affected: ReadonlySet<string> | null) => void>();
 export const changeKeyHasConsumers = (key: string) => keys.hasConsumers(key);
+export const onChangeKeyReleased = (callback: (keys: readonly string[]) => void) => keys.onRelease(callback);
+export const onChangeKeyAcquired = (callback: (key: string) => void) => keys.onAcquire(callback);
 /** Adoption checks must also see evidence staged behind the publication gate:
  * a relevant change is already stale before its coalesced revision releases. */
 export function changeKeyPending(key: string): boolean {
   ensureEpoch();
   return staged && (pendingFull || pending.has(key));
 }
-export const onChangeKeyReleased = (callback: () => void) => keys.onRelease(callback);
 export const onChangeKeysFlushed = (callback: (affected: ReadonlySet<string> | null) => void) => { invalidators.add(callback); };
 let epoch = -1;
 let pending = new Set<string>();
@@ -87,11 +92,12 @@ export function stageChangeKeys(change: ChangeSummary): void {
   for (const name of change.textTo ?? []) pending.add(`text:${name}`);
   for (const name of change.tagsTo ?? []) pending.add(`tags:${name}`);
   for (const name of change.tagTableTo ?? []) pending.add(`tagTable:${name}`);
+  for (const name of change.tagTableMembershipTo ?? []) pending.add(`tagTableMembership:${name}`);
   for (const id of change.refsTo ?? []) pending.add(`refsTo:${id}`);
   for (const id of change.queryTo ?? []) pending.add(`query:${id}`);
   // Legacy hosts lack S2 evidence: retain conservative refreshes for just
   // these reader families rather than silently keeping their answers stale.
-  for (const [field, prefix] of [[change.textTo, "text:"], [change.tagsTo, "tags:"], [change.tagTableTo, "tagTable:"], [change.refsTo, "refsTo:"], [change.queryTo, "query:"]] as const) {
+  for (const [field, prefix] of [[change.textTo, "text:"], [change.tagsTo, "tags:"], [change.tagTableTo, "tagTable:"], [change.tagTableMembershipTo, "tagTableMembership:"], [change.refsTo, "refsTo:"], [change.queryTo, "query:"]] as const) {
     if (!field) for (const key of keys.keys()) if (key.startsWith(prefix)) pending.add(key);
   }
   for (const [name, props] of Object.entries(change.props)) {
@@ -129,7 +135,7 @@ export function flushChangeKeys(hasSummary = false): boolean {
   serial++;
   batch(() => {
     for (const invalidate of invalidators) invalidate(full ? null : affected);
-    if (full) setFullRevision(n => n + 1);
+    if (full) { fullFlushes++; setFullRevision(n => n + 1); }
     else for (const key of affected) keys.advance(key);
   });
   return full;

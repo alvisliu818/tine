@@ -1,4 +1,94 @@
 use tine_core::block_regions::{parse, Edit};
+
+// OG 6e7afa8eb util/property.cljs remove-empty-properties, called after
+// remove-property by handler/editor.cljs set-block-property-aux!.
+fn assert_last_org_drawer_entry_removed(tail: &str) {
+    for nl in ["\n", "\r\n"] {
+        let tail = tail.replace('\n', nl);
+        for (entries, edit) in [
+            (
+                ":color: blue",
+                Edit::Property {
+                    key: "color".into(),
+                    value: None,
+                    exact: false,
+                },
+            ),
+            (
+                ":collapsed: true",
+                Edit::Property {
+                    key: "collapsed".into(),
+                    value: None,
+                    exact: false,
+                },
+            ),
+            (
+                ":id: real",
+                Edit::Property {
+                    key: "id".into(),
+                    value: None,
+                    exact: false,
+                },
+            ),
+            (":id: real", Edit::StripCopy { template: false }),
+            (
+                ":id: real\n:template: reusable\n:template-including-parent: true",
+                Edit::StripCopy { template: true },
+            ),
+        ] {
+            let entries = entries.replace('\n', nl);
+            let raw = format!("Task{nl}:PROPERTIES:{nl}{entries}{nl}:END:{tail}");
+            let expected = format!("Task{tail}");
+            assert_eq!(
+                parse(&raw, true).apply(&raw, true, edit).unwrap(),
+                expected,
+                "last drawer entry in {raw:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn last_org_drawer_entry_before_directive() {
+    assert_last_org_drawer_entry_removed("\n#+OWNER: retained");
+}
+
+#[test]
+fn last_org_drawer_entry_before_quote() {
+    assert_last_org_drawer_entry_removed("\n#+BEGIN_QUOTE\nquoted body\n#+END_QUOTE");
+}
+
+#[test]
+fn last_org_drawer_entry_before_body() {
+    assert_last_org_drawer_entry_removed("\nBody text");
+}
+
+#[test]
+fn last_org_drawer_entry_before_child_headline() {
+    assert_last_org_drawer_entry_removed("\n** Child");
+}
+
+#[test]
+fn last_org_drawer_entry_at_eof() {
+    assert_last_org_drawer_entry_removed("");
+    assert_last_org_drawer_entry_removed("\n");
+}
+
+#[test]
+fn stripping_ids_keeps_nonempty_drawers_and_folded_directives() {
+    for nl in ["\n", "\r\n"] {
+        let raw = "Task\n:PROPERTIES:\n:id: first\n:color: blue\n:END:\n#+OWNER: retained\n:PROPERTIES:\n:id: second\n:END:".replace('\n', nl);
+        let expected =
+            "Task\n:PROPERTIES:\n:color: blue\n:END:\n#+OWNER: retained".replace('\n', nl);
+        assert_eq!(
+            parse(&raw, true)
+                .apply(&raw, true, Edit::StripCopy { template: false })
+                .unwrap(),
+            expected
+        );
+    }
+}
+
 #[test]
 fn visible_body_only_removes_canonical_org_properties() {
     for nl in ["\n", "\r\n"] {
@@ -50,6 +140,7 @@ fn structural_edits_preserve_literals_and_reparse() {
                 Edit::Property {
                     key: "klíč".into(),
                     value: Some("値".into()),
+                    exact: false,
                 },
             )
             .unwrap();
@@ -62,6 +153,7 @@ fn structural_edits_preserve_literals_and_reparse() {
                 Edit::Property {
                     key: "klíč".into(),
                     value: None,
+                    exact: false,
                 },
             )
             .unwrap();
@@ -88,6 +180,21 @@ fn parity_fixture_is_identical_to_native_regions() {
 }
 
 #[test]
+fn fence_language_starts_after_three_markers_in_both_formats() {
+    for org in [false, true] {
+        for marker in ["````", "~~~~~"] {
+            let raw = format!("{marker}js\nx\n{marker}");
+            let regions = parse(&raw, org);
+            assert_eq!(regions.literal_blocks[0].delim_end, 3);
+            assert_eq!(
+                regions.literal_blocks[0].lang,
+                format!("{}js", &marker[3..])
+            );
+        }
+    }
+}
+
+#[test]
 fn folded_directive_metadata_survives_id_removal() {
     let raw = "Task\n:PROPERTIES:\n:id: original\n:END:\n#+OWNER: retained";
     let r = parse(raw, true);
@@ -102,6 +209,7 @@ fn folded_directive_metadata_survives_id_removal() {
             Edit::Property {
                 key: "id".into(),
                 value: None,
+                exact: false,
             },
         )
         .unwrap();
@@ -131,6 +239,7 @@ fn legacy_trailing_property_moves_to_the_head_without_touching_body() {
             Edit::Property {
                 key: "old".into(),
                 value: Some("new".into()),
+                exact: false,
             },
         )
         .unwrap();
@@ -187,17 +296,24 @@ fn page_header_is_the_parsers_leading_property_run() {
             .map(|e| e.key)
             .collect()
     };
-    assert_eq!(keys("title:: A\n\nalias:: B\nprose"), ["title", "alias"]);
+    // OG reads only the first property node: a line after a blank one is prose.
+    assert_eq!(keys("title:: A\n\nalias:: B\nprose"), ["title"]);
     // I-12 (Martin 2026-10-01): not properties to the parser, so not header lines.
     assert!(keys("title::A").is_empty());
-    assert!(keys(" title:: A").is_empty());
-    assert!(keys("#tag:: x").is_empty());
+    // OG (mldoc 1.5.9 + extract-blocks) reads an indented property line as a
+    // page property; a `#` key stays a property, as in a block, and a property
+    // node after leading prose is opening text (named differences: OG drops
+    // the `#` key and reads `title` after the prose).
+    assert_eq!(keys(" title:: A"), ["title"]);
+    assert_eq!(keys("#tag:: x"), ["#tag"]);
     assert!(keys("prose\ntitle:: A").is_empty());
     assert_eq!(keys("title:: A\n```\nx:: y\n```\nalias:: B"), ["title"]);
     let h = page_header("klíč:: é\r\nb:: c");
     assert_eq!(h.entries.len(), 2);
     assert_eq!(h.end, "klíč:: é\r\nb:: c".len());
-    assert!(page_header_only("a:: 1\n\nb:: 2").is_some());
+    assert!(page_header_only("a:: 1\nb:: 2").is_some());
+    assert!(page_header_only("a:: 1\n\nb:: 2").is_none());
+    assert!(page_header_only("#a:: 1").is_none());
     assert!(page_header_only("a:: 1\n").is_none());
     assert!(page_header_only("a:: 1\nprose").is_none());
     assert!(page_header_only("a:: 1\nb::2").is_none());
@@ -223,16 +339,19 @@ fn literal_blocks_and_open_fence_follow_the_parser() {
         raw.rfind("```").unwrap()
     );
     // Marker/priority spans are located inside the accepted header only.
-    let r = parse("\u{85}TODO [#A] x", false);
+    let r = parse("\u{feff}TODO [#A] x", false);
     assert_eq!(
-        r.header.marker_range.unwrap().slice("\u{85}TODO [#A] x"),
+        r.header.marker_range.unwrap().slice("\u{feff}TODO [#A] x"),
         "TODO"
     );
     assert_eq!(
-        r.header.priority_range.unwrap().slice("\u{85}TODO [#A] x"),
+        r.header
+            .priority_range
+            .unwrap()
+            .slice("\u{feff}TODO [#A] x"),
         "[#A]"
     );
-    assert!(parse("\u{feff}TODO x", false).header.marker.is_none());
+    assert!(parse("\u{85}TODO x", false).header.marker.is_none());
 }
 
 #[test]
@@ -270,6 +389,7 @@ fn trailing_builtin_rows_swallowed_by_a_final_quote_stay_owned() {
                 Edit::Property {
                     key: "collapsed".into(),
                     value: value.map(str::to_string),
+                    exact: false,
                 },
             )
             .unwrap()
@@ -396,6 +516,7 @@ fn collapsing_a_block_with_a_swallowed_row_writes_a_parser_accepted_row() {
                 Edit::Property {
                     key: key.into(),
                     value: value.map(str::to_string),
+                    exact: false,
                 },
             )
             .unwrap()
@@ -473,6 +594,7 @@ fn a_property_added_to_a_quote_block_goes_before_the_quote() {
                 Edit::Property {
                     key: key.into(),
                     value: Some(value.to_string()),
+                    exact: false,
                 },
             )
             .unwrap()
@@ -565,6 +687,7 @@ fn a_property_added_to_a_block_opening_with_a_logbook_stays_outside_the_drawer()
                 Edit::Property {
                     key: key.into(),
                     value: Some("true".into()),
+                    exact: false,
                 },
             )
             .unwrap()
@@ -703,7 +826,8 @@ fn planning_never_enters_an_opening_logbook() {
                 },
             )
             .unwrap();
-        assert_eq!(out, format!("SCHEDULED: <2026-10-03 Sat>{nl}{lb}"));
+        // After an empty first line: the block has no title text (GH #1012).
+        assert_eq!(out, format!("{nl}SCHEDULED: <2026-10-03 Sat>{nl}{lb}"));
         // Read back as the block's schedule (inside the drawer it was not).
         let block = tine_core::doc::DocBlock::new(out.replace("\r\n", "\n"));
         assert!(
@@ -727,7 +851,7 @@ fn edit_exit_planning_tidy_up_hoists_above_an_opening_logbook() {
         let out = parse(&raw, false)
             .apply(&raw, false, Edit::NormalizePlanning)
             .unwrap();
-        assert_eq!(out, format!("SCHEDULED: <2026-10-03 Sat>{nl}{lb}"));
+        assert_eq!(out, format!("{nl}SCHEDULED: <2026-10-03 Sat>{nl}{lb}"));
         let block = tine_core::doc::DocBlock::new(out.replace("\r\n", "\n"));
         assert!(block
             .scheduled()
@@ -739,5 +863,210 @@ fn edit_exit_planning_tidy_up_hoists_above_an_opening_logbook() {
                 .unwrap(),
             out
         );
+    }
+}
+
+fn planning(which: &str, value: &str) -> Edit {
+    Edit::Planning {
+        which: which.into(),
+        value: Some(value.into()),
+    }
+}
+
+/// GH #1012: Logseq reads a block's first line as its title and takes no date
+/// from it, so planning written on a block without title text goes after an
+/// empty first line. Every
+/// kind the edit accepts, both formats, CRLF, and a second kind picked after
+/// the first (which goes below the first, as on a titled block).
+#[test]
+fn planning_on_a_block_without_title_text_goes_after_an_empty_first_line() {
+    const S: &str = "SCHEDULED: <2026-10-03 Sat>";
+    const D: &str = "DEADLINE: <2026-10-04 Sun>";
+    const LB: &str = ":LOGBOOK:\nCLOCK: [2026-10-01 Wed 10:00]\n:END:";
+    // (org, metadata the block opens with); "" is an empty block.
+    let shapes: [(bool, &str); 7] = [
+        (false, ""),
+        (false, LB),
+        (false, "id:: 6679-abc"),
+        (false, "foo:: bar"),
+        (true, ""),
+        (true, LB),
+        (true, ":PROPERTIES:\n:id: 6679-abc\n:END:"),
+    ];
+    for (org, rest) in shapes {
+        for nl in ["\n", "\r\n"] {
+            if !rest.contains('\n') && nl == "\r\n" {
+                continue; // a one-line block has no line ending to follow
+            }
+            let rest = rest.replace('\n', nl);
+            let tail = |lines: &[&str]| {
+                let mut out = format!("{nl}{}", lines.join(nl));
+                if !rest.is_empty() {
+                    out.push_str(nl);
+                    out.push_str(&rest);
+                }
+                out
+            };
+            for (first, first_line, second, second_line) in [
+                ("Scheduled", S, "Deadline", D),
+                ("Deadline", D, "Scheduled", S),
+            ] {
+                let value = |line: &str| line.split_once(": ").unwrap().1.to_string();
+                let once = parse(&rest, org)
+                    .apply(&rest, org, planning(first, &value(first_line)))
+                    .unwrap();
+                assert_eq!(once, tail(&[first_line]), "org={org} {rest:?} + {first}");
+                let twice = parse(&once, org)
+                    .apply(&once, org, planning(second, &value(second_line)))
+                    .unwrap();
+                assert_eq!(
+                    twice,
+                    tail(&[first_line, second_line]),
+                    "org={org} {rest:?} + {first} + {second}"
+                );
+                // Both lists the parser keeps have both dates, neither on line 0.
+                let regions = parse(&twice, org);
+                let mut kinds: Vec<_> = regions.planning.iter().map(|p| p.kind.as_str()).collect();
+                kinds.sort();
+                assert_eq!(kinds, ["Deadline", "Scheduled"], "{twice:?}");
+                assert!(regions.planning.iter().all(|p| p.line.0 > 0), "{twice:?}");
+                let blocks = tine_core::render::parse_block(&twice, org);
+                let shown = tine_core::block_regions::top_level_render_planning(&twice, &blocks);
+                let mut kinds: Vec<_> = shown.iter().map(|p| p.kind).collect();
+                kinds.sort();
+                assert_eq!(kinds, ["Deadline", "Scheduled"], "{twice:?}");
+                assert!(shown.iter().all(|p| p.line_start > 0), "{twice:?}");
+            }
+            // Closed, which the edit also accepts, follows the same rule.
+            let closed = parse(&rest, org)
+                .apply(&rest, org, planning("Closed", "[2026-10-05 Mon 09:00]"))
+                .unwrap();
+            assert_eq!(
+                closed,
+                tail(&["CLOSED: [2026-10-05 Mon 09:00]"]),
+                "{rest:?}"
+            );
+            let regions = parse(&closed, org);
+            assert!(
+                regions
+                    .planning
+                    .iter()
+                    .any(|p| p.kind == "Closed" && p.line.0 > 0),
+                "{closed:?}"
+            );
+        }
+    }
+}
+
+/// Replacing or clearing a date on a block without title text keeps the empty
+/// first line; a date written on the first line by an older Tine is replaced
+/// where it is.
+#[test]
+fn replace_and_clear_below_an_empty_first_line() {
+    let lb = ":LOGBOOK:\nCLOCK: [2026-10-01 Wed 10:00]\n:END:";
+    for org in [false, true] {
+        let raw = "\nSCHEDULED: <2026-10-03 Sat>";
+        let edit = |raw: &str, value: Option<&str>| {
+            parse(raw, org)
+                .apply(
+                    raw,
+                    org,
+                    Edit::Planning {
+                        which: "Scheduled".into(),
+                        value: value.map(Into::into),
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            edit(raw, Some("<2026-10-09 Fri>")),
+            "\nSCHEDULED: <2026-10-09 Fri>"
+        );
+        assert_eq!(edit(raw, None), "");
+        let with_lb = format!("\nSCHEDULED: <2026-10-03 Sat>\n{lb}");
+        let cleared = edit(&with_lb, None);
+        assert_eq!(cleared, format!("\n{lb}"), "org={org}");
+        assert_eq!(
+            edit(&cleared, Some("<2026-10-09 Fri>")),
+            format!("\nSCHEDULED: <2026-10-09 Fri>\n{lb}"),
+            "org={org}"
+        );
+        // Development's first-line shape is replaced in place.
+        assert_eq!(
+            edit("SCHEDULED: <2026-10-03 Sat>", Some("<2026-10-09 Fri>")),
+            "SCHEDULED: <2026-10-09 Fri>"
+        );
+    }
+    // A titled block is unchanged by the rule.
+    assert_eq!(
+        parse("x", false)
+            .apply("x", false, planning("Scheduled", "<2026-10-03 Sat>"))
+            .unwrap(),
+        "x\nSCHEDULED: <2026-10-03 Sat>"
+    );
+}
+
+/// The edit-exit tidy-up and a new Org properties drawer both hoist planning
+/// written below an opening logbook; on a block without title text the hoisted
+/// planning goes after an empty first line, and tidying again is a fixed point.
+#[test]
+fn hoisted_planning_goes_after_an_empty_first_line() {
+    for nl in ["\n", "\r\n"] {
+        let lb = ":LOGBOOK:\nCLOCK: [2026-10-01 Wed 10:00]\n:END:".replace('\n', nl);
+        let raw = format!("{lb}{nl}SCHEDULED: <2026-10-03 Sat>");
+        for org in [false, true] {
+            let out = parse(&raw, org)
+                .apply(&raw, org, Edit::NormalizePlanning)
+                .unwrap();
+            assert_eq!(
+                out,
+                format!("{nl}SCHEDULED: <2026-10-03 Sat>{nl}{lb}"),
+                "org={org}"
+            );
+            assert_eq!(
+                parse(&out, org)
+                    .apply(&out, org, Edit::NormalizePlanning)
+                    .unwrap(),
+                out
+            );
+        }
+        let out = parse(&raw, true)
+            .apply(
+                &raw,
+                true,
+                Edit::Property {
+                    key: "foo".into(),
+                    value: Some("bar".into()),
+                    exact: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            out,
+            format!(
+                "{nl}SCHEDULED: <2026-10-03 Sat>{nl}:PROPERTIES:{nl}:foo: bar{nl}:END:{nl}{lb}"
+            )
+        );
+    }
+}
+
+/// The window's region JSON names `opaque_regions` only when a region is
+/// opaque; the checkpoint's positional binary form always carries the field,
+/// so a decoded block keeps its opaque regions.
+#[test]
+fn opaque_regions_travel_in_json_and_in_the_binary_form() {
+    let plain = parse("Title\n:PROPERTIES:\n:id: A\n:END:\nafter", true);
+    let opaque = parse("Title\n:PROPERTIES:\n:id: A\n:END: keep\nafter", true);
+    assert!(plain.opaque_regions.is_empty());
+    assert_eq!(opaque.opaque_regions, [0]);
+    for regions in [&plain, &opaque] {
+        let json = serde_json::to_string(regions).unwrap();
+        assert_eq!(
+            json.contains("opaque_regions"),
+            !regions.opaque_regions.is_empty()
+        );
+        let bytes = postcard::to_stdvec(regions).unwrap();
+        let back: tine_core::block_regions::BlockRegions = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(&back, regions);
     }
 }

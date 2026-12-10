@@ -5,7 +5,7 @@
 // module that issues `page_*` commands (guard: boundary.guard.test.ts); every
 // page write is the host's (the audited save path).
 
-import { createEffect, createRoot, createSignal, on, untrack } from "solid-js";
+import { createComputed, createEffect, createRoot, createSignal, on, untrack } from "solid-js";
 import { backend } from "../../backend";
 import { captureTransferRollback } from "../history";
 import { benchEvent } from "../../benchEvents";
@@ -30,14 +30,16 @@ import { isBlockMoving } from "../edits/moves";
 import { adoptFoldedPageHeader, pageWritable, reportInvalidPageHeaderOnExit } from "../edits/properties";
 import { graphRewriteFrozen } from "../graphRewriteState";
 import { pageInstanceGeneration, rekeyPageInstance } from "../instance";
-import { doc, pageByName, setPageId } from "../model";
+import { doc, pageByName, pageReadOnly, setPageId } from "../model";
+import { ownerPath } from "../../pageIndex";
 import { draftPinned, ensurePageLoaded, forgetPage, installPageContent, rekeyPageIdentityByPath, reportPageLoadRefusal } from "../workingSet";
+import { admitRead, invalidatePageRead } from "../readAdmission";
 import { applyOwnerPageRename } from "../graphRewrite";
-import { HostClient, reviewedDiskToken, type BaselineRev, type DocumentPort, type HostCutSource } from "./client";
+import { HostClient, reviewedDiskToken, type BaselineRev, type BlockWatch, type DocumentPort, type HostCutSource } from "./client";
 import { runSequence } from "./planner";
 import { planSteps } from "./transferPlan";
 import type { DiskToken, HostPort, MailNotice, PageMail, PageOperation, PageRefusal } from "./protocol";
-import { settle, unpublishedAfterDrain } from "./settle";
+import { settle, UNBOUND, unpublishedAfterDrain, unsettled, type Unsettled } from "./settle";
 import { beginResultsChange, installResultsPendingGate, resetResultsEpoch } from "../../queryResultsEpoch";
 import { refreshReadsIdle, resetRefreshReads } from "../../refreshReads";
 
@@ -114,7 +116,7 @@ function hostPort(): HostPort {
     close: (session, id, key) => b.pageClose(session, id, key).catch(failed),
     saveNow: (session, keys) => b.pageSaveNow(session, keys).catch(ignoreSaveHintFailure),
     // One bounded wait (F1); a failed call is a failed barrier, never success.
-    waitPublished: (session, needs) => b.pageWait(session, needs, 5000).catch(() => false),
+    waitPublished: (session, needs, departure) => b.pageWait(session, needs, 5000, departure).catch(() => false),
     // No answer (another session, a failed read) is unknown debt, never "none".
     owed: (session, paths) => b.pageOwed(session, paths).then((owed) => owed ?? false).catch(() => false as const),
   };
@@ -148,7 +150,9 @@ const documentPort: DocumentPort = {
     return true;
   },
   tombstoned: (name) => deletedPages.has(name),
-  took: (name, rev) => { baseRev.set(name, rev); },
+  took: invalidatePageRead,
+  published: (name, rev) => { baseRev.set(name, rev); },
+  released: invalidatePageRead,
 };
 
 /** The document port for one binding's client: a client the binding has
@@ -160,7 +164,9 @@ function portFor(current: () => boolean): DocumentPort {
     ...documentPort,
     install: (name, content) => { if (current()) documentPort.install(name, content); },
     holdsPush: (name) => current() && documentPort.holdsPush(name),
-    took: (name, rev) => { if (current()) documentPort.took(name, rev); },
+    took: (name) => { if (current()) documentPort.took(name); },
+    published: (name, rev) => { if (current()) documentPort.published(name, rev); },
+    released: name => { if (current()) documentPort.released(name); },
   };
 }
 
@@ -216,7 +222,7 @@ export async function bindHost(options: { refreshLoaded?: boolean } = {}): Promi
  * Input was flushed and frozen before the native saved-stop/relaunch. Cost is
  * one Open/Close per loaded graph page, only on this explicit recovery action. */
 async function refreshLoadedHostPages(c: HostClient): Promise<void> {
-  const names = doc.pages.filter(page => !page.guide && !page.readOnly).map(page => page.name);
+  const names = doc.pages.filter(page => !page.guide && !pageReadOnly(page)).map(page => page.name);
   const releases = names.map(name => c.acquire(name));
   try { await c.drain(names); }
   finally { for (const release of releases) release(); }
@@ -537,7 +543,7 @@ function reportProblems(c: HostClient | null, names: string[]): void {
 /** The dirty funnel: every programmatic page mutation, with its edit kinds. */
 export function markDirty(name: string, kinds: EditKind | EditKinds): void {
   const page = pageByName(name);
-  if (!page || page.readOnly || page.guide || deletedPages.has(name)) return;
+  if (!page || pageReadOnly(page) || page.guide || deletedPages.has(name)) return;
   noteQueryInput();
   const c = host();
   if (!c) {
@@ -623,10 +629,34 @@ export function transferInProgress(): boolean {
   return transferPages.size > 0;
 }
 
-/** A page whose input is frozen for a transition (a delete, transfer or freeze). */
+const frozenPageReads = new WeakMap<object, { name: string; value: () => boolean }>();
+/** A page whose input is frozen for a transition (a delete, transfer or freeze).
+ * Loaded pages share one boolean derivation: save-status changes cannot wake
+ * every row's write gate. O(1); the page's removal/replacement disposes it. */
 export function pageFrozen(name: string): boolean {
-  hostRevision();
-  return deletedPages.has(name) || transferPages.has(name) || !!client?.isFrozen(name);
+  const read = () => {
+    hostRevision();
+    return deletedPages.has(name) || transferPages.has(name) || !!client?.isFrozen(name);
+  };
+  const page = pageByName(name);
+  if (!page) return read();
+  let frozen = frozenPageReads.get(page);
+  if (!frozen || frozen.name !== name) {
+    const entry = { name, value: () => false };
+    entry.value = createRoot(dispose => {
+      const [value, publish] = createSignal(false);
+      createComputed(() => {
+        if (pageByName(name) !== page) {
+          if (frozenPageReads.get(page) === entry) frozenPageReads.delete(page);
+          dispose(); return;
+        }
+        publish(read());
+      });
+      return () => { publish(untrack(read)); return value(); };
+    }, null);
+    frozenPageReads.set(page, frozen = entry);
+  }
+  return frozen.value();
 }
 
 export function refuseConflictedMove(pages: Iterable<string>): boolean {
@@ -646,6 +676,12 @@ export function refuseConflictedMove(pages: Iterable<string>): boolean {
 
 // ------------------------------------------------------------------ barriers
 
+/** Watch whether Tine's own save writes a version of `name` that held the blocks
+ * `ids` (`HostClient.watchBlocks`). Null when no client is bound. */
+export function watchCapture(name: string, ids: readonly string[]): BlockWatch | null {
+  return host()?.watchBlocks(name, ids) ?? null;
+}
+
 /** Send the page's input and wait until the host published it (`settle`). */
 export async function flushPage(name: string): Promise<boolean> {
   const c = host();
@@ -653,11 +689,29 @@ export async function flushPage(name: string): Promise<boolean> {
   return settle(c, [name], { noConflict: true });
 }
 
+const FLUSH_ALL = { assets: true, noConflict: true } as const;
+
+/** With no client bound, why the window's edits cannot all settle: edits
+ * typed before any client bound wait for one (unbound); none means settled.
+ * The one answer `flushAll` and `flushAllUnsettled` both read (tine#1041). */
+function unboundUnsettled(): Unsettled | null {
+  return early.size === 0 ? null : UNBOUND;
+}
+
 /** Every page's input and the tracked asset writes, published (switch, restore, print). */
 export async function flushAll(): Promise<boolean> {
   const c = host();
-  if (!c) return early.size === 0;
-  return settle(c, "all", { assets: true, noConflict: true });
+  if (!c) return unboundUnsettled() === null;
+  return settle(c, "all", FLUSH_ALL);
+}
+
+/** `flushAll`'s barrier with its reason (a graph switch names what it refused
+ * for): null when everything published, else why not. `departure`: the caller
+ * is leaving this graph for another (`SettleOptions.departure`). */
+export function flushAllUnsettled(departure: boolean): Promise<Unsettled | null> {
+  const c = host();
+  if (!c) return Promise.resolve(unboundUnsettled());
+  return unsettled(c, "all", departure ? { ...FLUSH_ALL, departure } : FLUSH_ALL);
 }
 
 /** A block reference's target (§8, Q2): published bytes that contain `witness`. */
@@ -804,8 +858,9 @@ export async function createPage(name: string, dto: PageDto,
       : `Couldn't save “${name}”.`);
   }
   if (pageInstanceGeneration(name) === generation && pageByName(name) && !pageByName(name)!.id) setPageId(name, created.key);
+  // Readers follow the create's precise publication summary through the
+  // host-mail data revision, as for any save (D-20261102-PERF row 3).
   bumpPageInventoryRev();
-  bumpDataRev();
   return baseRev.get(name) ?? null;
 }
 
@@ -833,8 +888,10 @@ async function drainForDelete(c: HostClient, name: string): Promise<boolean> {
  * waits for the deletion to publish (Finding B), so only `applied` means the
  * file is gone; `pending`, `uncertain` and `superseded` keep the page and say
  * why. The backend's identity checks reject a twin or a stale `path`; the
- * rejection reaches the caller, which logs it and can report it (I-9). */
-export async function deletePageOnDisk(name: string, kind: PageKind, path?: string, reportFailure?: (reason: UiText) => void): Promise<boolean> {
+ * rejection reaches the caller, which logs it and can report it (I-9). With
+ * `file`, the host deletes exactly `path` at the revision this window holds once
+ * its own input has published (GH #978); a twin does not refuse it. */
+export async function deletePageOnDisk(name: string, kind: PageKind, path?: string, reportFailure?: (reason: UiText) => void, file = false): Promise<boolean> {
   const c = host();
   const conflicted = !!c?.conflicted(name);
   if (!c || (!conflicted && !await settle(c, [name], { noConflict: true }))) {
@@ -860,7 +917,12 @@ export async function deletePageOnDisk(name: string, kind: PageKind, path?: stri
       return false;
     }
     // A stale delete command deleted nothing the window can count on.
-    const remove = () => writeOwned(owner, backend().pageDelete(c.session, name, kind, path))
+    // The revision is read per attempt: the settle above published own input.
+    const exact = () => {
+      const rev = baseRev.get(name);
+      return path && rev ? backend().pageDeleteFile(c.session, path, rev) : Promise.resolve("refused" as const);
+    };
+    const remove = () => writeOwned(owner, file ? exact() : backend().pageDelete(c.session, name, kind, path))
       .then((done) => done.kind === "current" ? done.value : "refused" as const);
     operation = await remove();
     // The host is still answering this page: once it is clean, once more.
@@ -907,7 +969,11 @@ export function capturePages(names: Iterable<string>): Map<string, PageDto> {
  * transfer are ordinary edits; transfer endpoints run as a planned sequence of
  * host moves (freeze, drain, plan, run), the display showing the edit while the
  * host's text is held apart. A refusal stops it: completed steps stand and each
- * endpoint shows the host's latest text (its undo is dropped). */
+ * endpoint shows the host's latest text (its undo is dropped). `true` means the
+ * host Applied every planned transfer step under its operation draft (crash-safe
+ * custody); with no transfer endpoints, ordinary edits have only been marked
+ * dirty. It does not mean page-published: callers needing publication use
+ * `HostClient.published(needs)`. */
 export function persistTransfer(before: ReadonlyMap<string, PageDto>, kinds: EditKind | EditKinds,
   edges: readonly TransferEdge[] = []): Promise<boolean> {
   const seen = new Set<string>();
@@ -923,11 +989,13 @@ export function persistTransfer(before: ReadonlyMap<string, PageDto>, kinds: Edi
   const c = host();
   // No page host (startup before the bind finishes, or a failed bind): a block
   // moving between pages needs the host's planned sequence, so the move is
-  // refused and restored like an endpoint the host cannot take (L2-14). Edits
-  // with no block moving between pages stay ordinary dirty pages, noted and
-  // saved at bind like any edit made before it.
+  // refused and restored like an endpoint the host cannot take (L2-14). The
+  // check reads the edges as given: filtering drops an endpoint that could not
+  // be captured (an unfinished page header), and that move must refuse too.
+  // Edits with no block moving between pages stay ordinary dirty pages, noted
+  // and saved at bind like any edit made before it.
   const cannotRun = c ? edges.some(([a, b]) => !before.has(a) || !before.has(b)) || [...after.values()].some(dto => !dto)
-    : endpoints.length > 0;
+    : edges.some(([a, b]) => a !== b);
   if (cannotRun) {
     const rollback = transferRollbacks.get(before);
     if (rollback) rollback();
@@ -994,9 +1062,10 @@ export function installAliasDraftRouteHandler(handler: (name: string, kind: Page
 
 function queueAliasLanding(name: string, owners: string[]): void {
   const c = host();
-  if (!c || !owners[0] || landing.has(name) || !pageByName(name) || !c.isDirty(name)) return;
+  const owner = ownerPath({ kind: "alias", owners });
+  if (!c || !owner || landing.has(name) || !pageByName(name) || !c.isDirty(name)) return;
   landing.add(name);
-  void landAliasDraft(c, name, owners[0]).finally(() => landing.delete(name));
+  void landAliasDraft(c, name, owner).finally(() => landing.delete(name));
 }
 
 /** A page with no file whose name became an alias: its text belongs to the
@@ -1005,7 +1074,12 @@ function queueAliasLanding(name: string, owners: string[]): void {
 async function landAliasDraft(c: HostClient, name: string, ownerPath: string): Promise<void> {
   const generation = pageInstanceGeneration(name);
   let owned;
-  try { owned = await readOwned(bindingOwner(), backend().getPageByPath(ownerPath)); }
+  try { owned = await admitRead(bindingOwner(() => host() === c), () => backend().getPageByPath(ownerPath), dto => [name, ...(dto ? [dto.name] : [])], dto => {
+    if (!dto || dto.read_only || dto.guide) return null;
+    const refused = ensurePageLoaded(dto);
+    if (refused) { reportPageLoadRefusal(refused); return null; }
+    return dto;
+  }); }
   catch {
     // The draft stays in the editor, unsaved and listed; say why it did not move.
     pushToast(msg("document-wiring-couldn-t-read-the-page-is-an-alias-of-its", { value1: ownerPath, value2: name }), "error");
@@ -1013,8 +1087,6 @@ async function landAliasDraft(c: HostClient, name: string, ownerPath: string): P
   }
   const read = owned.kind === "current" ? owned.value : null;
   if (!read || read.read_only || read.guide || host() !== c) return;
-  const refused = ensurePageLoaded(read);
-  if (refused) { reportPageLoadRefusal(refused); return; }
   const owner = read.name;
   const release = c.acquire(owner, { pin: true });
   try {

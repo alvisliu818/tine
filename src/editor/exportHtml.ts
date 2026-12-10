@@ -1,4 +1,7 @@
+import { blockTextDirection, type TextDirection } from "../render/textDirection";
 import type { ExportNode } from "./exportText";
+import { exportCommentLabel } from "./exportProjection";
+import { escapeXmlText } from "./exportMarkup";
 import {
   includesChildren,
   expandExportNodes,
@@ -6,14 +9,16 @@ import {
   type MarkupExportOptions,
 } from "./exportMarkup";
 
-function listItem(node: ExportNode, options: MarkupExportOptions, level: number, indent: string): string[] {
-  const text = nodeHtml(node, options);
+function listItem(node: ExportNode, options: MarkupExportOptions, level: number, indent: string, inherited: TextDirection = "ltr"): string[] {
+  const text = (node.comment ? `<aside class="comment"><header>${escapeXmlText(exportCommentLabel(node))}</header>${nodeHtml(node, options)}</aside>` : nodeHtml(node, options));
   const children = includesChildren(level, options.maxDepth) ? node.children : [];
-  if (!children.length) return [`${indent}<li>${text}</li>`];
+  const direction = blockTextDirection(node.raw, node.format ?? "md") ?? inherited;
+  const open = direction !== inherited ? `<li dir="${direction}">` : "<li>";
+  if (!children.length) return [`${indent}${open}${text}</li>`];
   return [
-    `${indent}<li>${text}`,
+    `${indent}${open}${text}`,
     `${indent}  <ul>`,
-    ...children.flatMap((child) => listItem(child, options, level + 1, `${indent}    `)),
+    ...children.flatMap((child) => listItem(child, options, level + 1, `${indent}    `, direction)),
     `${indent}  </ul>`,
     `${indent}</li>`,
   ];

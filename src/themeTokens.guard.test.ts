@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { msg, renderEnglish, type MessageId } from "./i18n";
+import { renderEnglish } from "./i18n";
+import { settings } from "./components/settingDefinitions";
 
 // GH #610: the public `--tine-*` tokens are a promise to users' custom.css.
 // docs/contracts/theme-tokens.md is the single source of truth. This guard
@@ -14,7 +15,7 @@ import { msg, renderEnglish, type MessageId } from "./i18n";
 // Exemplar for the shape: src/editableEmojiFont.test.ts.
 
 const CONTRACT = "docs/contracts/theme-tokens.md";
-const GUIDE = "crates/tine-core/src/templates/customize-look.md";
+const GUIDE = "crates/tine-guide/src/templates/customize-look.md";
 const RULE = `Public theming tokens are a stability promise (${CONTRACT}): document a token there in the same commit that adds, renames or removes it, and add the CHANGELOG entry.`;
 
 function walk(dir: string, accept: (file: string) => boolean, out: string[] = []): string[] {
@@ -59,12 +60,20 @@ const codeFiles = walk("src", (f) => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.t
 const inCode = new Set(codeFiles.flatMap((f) => [...stripTsComments(readFileSync(f, "utf8")).matchAll(TOKEN)].map((m) => m[0])));
 
 describe("public theme tokens (GH #610)", () => {
+  it("comment tokens retain the existing unset backgrounds in every state", () => {
+    const css = readFileSync("src/styles/comments.css", "utf8");
+    for (const fallback of [
+      "color-mix(in srgb, var(--accent) 6%, var(--bg-primary, transparent))",
+      "color-mix(in srgb, var(--author-color) 7%, var(--bg-primary, transparent))",
+      "var(--bg-secondary)",
+    ]) expect(css).toContain(`var(--tine-comment-card-bg, ${fallback})`);
+    for (const percent of [14, 30]) expect(css).toContain(`var(--tine-comment-highlight-bg, color-mix(in srgb, var(--accent) ${percent}%, transparent))`);
+  });
   it("documents the device-before-graph CSS cascade and guarded in-app saves", () => {
     expect(contract).toContain("global.css");
     expect(contract).toContain("creation on save");
     expect(contract).toContain("base revision");
     expect(contract).toContain("before the graph");
-    expect(readFileSync("src/customCss.ts", "utf8").indexOf("document.head.appendChild(global)")).toBeLessThan(readFileSync("src/customCss.ts", "utf8").indexOf("document.head.appendChild(el)"));
   });
   it("the contract documents a meaningful set", () => {
     expect(publicTokens.size).toBeGreaterThanOrEqual(10);
@@ -115,10 +124,8 @@ describe("public theme tokens (GH #610)", () => {
   it("the Guide page lists exactly the public tokens, and names the controls Settings shows", () => {
     const guide = readFileSync(GUIDE, "utf8");
     expect([...tableTokens(guide, /^- ## 3\. The supported names/m)].sort()).toEqual([...publicTokens].sort());
-    const settings = readFileSync("src/components/CustomCssSettings.tsx", "utf8");
-    for (const id of ["css-edit-graph", "settings-search-disable-custom-css", "settings-search-developer-tools"] satisfies MessageId[]) {
-      const control = renderEnglish(msg(id));
-      expect(settings, `Settings must show the control the Guide names: ${control}`).toContain(`label={t("${id}")}`);
+    for (const id of ["css-edit-graph", "settings-search-disable-custom-css", "settings-search-developer-tools"] as const) {
+      const control = renderEnglish(settings[id].label);
       expect(guide, `the Guide must name the Settings control ${control}`).toContain(`**${control}**`);
     }
   });

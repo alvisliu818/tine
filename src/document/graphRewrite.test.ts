@@ -29,7 +29,7 @@ it("refuses typing, paste, and move while rename IPC is in flight", async () => 
   activatePageInstance("A");
   let finish!: () => void;
   // The renamed page moved, so it leaves the working set under its old name.
-  const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ outcome: "renamed", touched: [{ path: "pages/A.md", moved: true }] }); }));
+  const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ outcome: "renamed", renamed: [{ from: "A", to: "B", path: "pages/A.md" }], touched: [{ path: "pages/A.md", moved: true }] }); }));
   installRenameRefreshHandler(() => expect(doc.pages).toHaveLength(0));
   const pending = renamePageOnDisk("A", "B");
   await vi.waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
@@ -54,7 +54,7 @@ it("routes both rename controls through the document intent", () => {
     expect(source).not.toContain("backend().renamePage(");
   }
   // The one app-layer rename entry resolves the collision, then uses the intent.
-  expect(readFileSync("src/graph.ts", "utf8")).toContain("renamePageOnDisk(from, to, target, into, onRefreshed)");
+  expect(readFileSync("src/graph.ts", "utf8")).toContain("renamePageOnDisk(from, name, target, into, onRefreshed, saveFirst)");
 });
 
 it("reports a durable rename failure after the graph owner retires", async () => {
@@ -85,7 +85,7 @@ it("refuses a page creation that started before the rename freeze", async () => 
   const creating = createPage("New", { name: "New", kind: "page", title: "New", pre_block: null, blocks: [] });
   await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
   let finishRename!: () => void;
-  const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((done) => { finishRename = () => done({ outcome: "renamed", touched: [] }); }));
+  const rename = vi.spyOn(backend(), "renamePage").mockImplementationOnce(() => new Promise((done) => { finishRename = () => done({ outcome: "renamed", renamed: [{ from: "A", to: "B", path: null }], touched: [] }); }));
   installRenameRefreshHandler(() => {});
   const renaming = renamePageOnDisk("A", "B");
   // The freeze is taken before the rename's first await (its drain).
@@ -104,7 +104,7 @@ it("refuses a page creation that started before the rename freeze", async () => 
 
 it("names the referrers a rename left untouched because they are mid-merge (og 21a, master a8fd4230d)", async () => {
   setToasts([]);
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", touched: [],
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "A", to: "B", path: null }], touched: [],
     skipped_conflicted_referrers: ["pages/Conflicted.md"] });
   installRenameRefreshHandler(() => {});
   expect(await renamePageOnDisk("A", "B")).toBe("renamed");
@@ -114,13 +114,76 @@ it("names the referrers a rename left untouched because they are mid-merge (og 2
   setToasts([]);
 });
 
+// Model r6 O7: "the report lists every site it could not spell (left as it
+// was) and every property key it respelled, each with its typed location".
+it("names the files where a rename left sites unchanged or respelled a property key (model r6 O7)", async () => {
+  setToasts([]);
+  // An admitted rename that changed no page bytes is still `renamed`
+  // (review round 2, finding 2).
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [], touched: [],
+    site_exceptions: [
+      { path: "pages/r.org", start: 11, end: 14, kind: "tag", disposition: "unspellable" },
+      { path: "pages/r.org", start: 30, end: 33, kind: "tag", disposition: "unspellable" },
+      { path: "pages/k.md", start: 2, end: 5, kind: "propertyKey", disposition: "normalizedKey" },
+    ] });
+  installRenameRefreshHandler(() => {});
+  expect(await renamePageOnDisk("Old", "two words")).toBe("renamed");
+  const left = toasts().find((toast) => toast.message.includes("pages/r.org"));
+  expect(left).toMatchObject({ kind: "warn", sticky: true });
+  expect(left!.message).toContain("2");
+  expect(left!.message).toContain("“Old”");
+  expect(left!.message.match(/pages\/r\.org/g)).toHaveLength(1);
+  const keys = toasts().find((toast) => toast.message.includes("pages/k.md"));
+  expect(keys!.message).toContain("key spelling");
+  setToasts([]);
+});
+
+// Review round 2 follow-up: a site may name a page under the source (`A/x`
+// in a rename of `A`), so the message names the rename and claims no
+// per-site old or new name.
+it("names the rename, not a per-site name, for a site under the renamed page", async () => {
+  setToasts([]);
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "A", to: "B", path: "pages/A.md" }], touched: [{ path: "pages/A.md", moved: true }],
+    site_exceptions: [
+      { path: "pages/k.md", start: 2, end: 5, kind: "propertyKey", disposition: "normalizedKey" },
+      { path: "pages/t.org", start: 4, end: 9, kind: "tag", disposition: "unspellable" },
+    ] });
+  installRenameRefreshHandler(() => {});
+  expect(await renamePageOnDisk("A", "B")).toBe("renamed");
+  for (const file of ["pages/k.md", "pages/t.org"]) {
+    const note = toasts().find((toast) => toast.message.includes(file));
+    expect(note!.message).toContain("“A”");
+    expect(note!.message).not.toContain("“B”");
+  }
+  setToasts([]);
+});
+
+it("says the rename happened when only the config.edn step failed after the page files moved", async () => {
+  // The app's rename command answers this case with the applied report and the
+  // cause in `config_skipped` (`RenameReport::with_config_failure`), not with an error.
+  setToasts([]);
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "A", to: "B", path: "pages/A.md" }], touched: [{ path: "pages/A.md", moved: true }],
+    config_skipped: "Permission denied (os error 13)" });
+  const refreshed = vi.fn();
+  installRenameRefreshHandler(refreshed);
+  expect(await renamePageOnDisk("A", "B")).toBe("renamed");
+  expect(refreshed).toHaveBeenCalledOnce();
+  const note = toasts().at(-1)!;
+  expect(note).toMatchObject({ kind: "warn", sticky: true });
+  expect(note.message).toContain("was renamed");
+  expect(note.message).toContain("Permission denied");
+  expect(note.message).toContain("home page and favorites");
+  expect(toasts().some((toast) => toast.message.includes("Rename failed"))).toBe(false);
+  setToasts([]);
+});
+
 it("takes in the home page a rename moved with it (og 22b, OG rename-page-aux)", async () => {
   setGraphMeta({ root: "/g", default_home: "Start" } as GraphMeta);
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", touched: [], home_page: "Begin" });
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "Start", to: "Begin", path: null }], touched: [], home_page: "Begin" });
   installRenameRefreshHandler(() => {});
   expect(await renamePageOnDisk("Start", "Begin")).toBe("renamed");
   expect(graphMeta()?.default_home).toBe("Begin");
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", touched: [], home_page: null });
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "Other", to: "Kit", path: null }], touched: [], home_page: null });
   expect(await renamePageOnDisk("Other", "Kit")).toBe("renamed");
   expect(graphMeta()?.default_home).toBe("Begin");
   setGraphMeta(null);
@@ -130,7 +193,7 @@ it("keeps rewritten referrers frozen until their disk reload lands (OG-P10C)", a
   setDoc({ byId: { ref: { id: "ref", raw: "[[Old]]", collapsed: false, parent: null, page: "Ref", children: [] } },
     pages: [{ name: "Ref", id: "pages/Ref.md", kind: "page", title: "Ref", preBlock: null, roots: ["ref"], format: "md", readOnly: false, guide: false }], feed: [], loaded: true });
   activatePageInstance("Ref");
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", touched: [{ path: "pages/Ref.md", moved: false }] });
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "Old", to: "New", path: null }], touched: [{ path: "pages/Ref.md", moved: false }] });
   let finish!: (value: null) => void;
   const reload = vi.spyOn(backend(), "getPageByPath").mockImplementationOnce(() => new Promise((done) => { finish = done; }));
   installRenameRefreshHandler(() => bumpGraphEpoch());
@@ -151,7 +214,7 @@ it("GH #623 refresh matches each loaded page once across a large touched set", a
   const loadedCount = loaded.length;
   setDoc({ byId: {}, pages: loaded, feed: [], loaded: true });
   const touched = Array.from({ length: 200 }, (_, i) => ({ path: `pages/Ref${i}.md`, moved: false }));
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", touched });
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "Old", to: "New", path: null }], touched });
   const reload = vi.spyOn(backend(), "getPageByPath").mockResolvedValue(null);
   installRenameRefreshHandler(() => {});
   // Count visits at the literal intent, before unreadable reloads drop pages.
@@ -169,7 +232,7 @@ it("GH #623 refresh matches each loaded page once across a large touched set", a
 it("does not reload a moved page reported again in the touched set", async () => {
   setDoc({ byId: {}, pages: [{ name: "Old", id: "pages/Old.md", kind: "page", title: "Old",
     preBlock: null, roots: [], format: "md", readOnly: false, guide: false }], feed: [], loaded: true });
-  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed",
+  vi.spyOn(backend(), "renamePage").mockResolvedValueOnce({ outcome: "renamed", renamed: [{ from: "Old", to: "New", path: "pages/Old.md" }],
     touched: [{ path: "pages/Old.md", moved: true }, { path: "pages/Old.md", moved: false }] });
   const reload = vi.spyOn(backend(), "getPageByPath").mockResolvedValue(null);
   installRenameRefreshHandler(() => {});

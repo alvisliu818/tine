@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Derive the Flatpak build inputs for the identity this tree ships.
 //
-// The checked-in flatpak/ files carry the RELEASED identity (they are what a
-// Flathub submission would use). Every other identity is derived from them at
+// The checked-in flatpak/ files carry the RELEASED identity.
+// Every other identity is derived from them at
 // build time, so each fact (the build recipe, the permissions, the description)
 // has exactly one source of truth and only the identity-bearing facts differ:
 // application id, product name, and the release list.
@@ -13,7 +13,7 @@
 // `ship`); anything else is refused, because the packaged binary reads its
 // identity from that switch and a mismatched Flatpak id would give it the other
 // app's data directories. The released path is unchanged: it writes only the
-// CI manifest, byte-for-byte what flatpak.yml used to derive inline.
+// CI manifest with the build's viewer attestation and selected identity.
 //
 // Outputs (all untracked; docs/app-identity.md):
 //   flatpak/<id>.ci.yml                      manifest that builds THIS checkout
@@ -60,15 +60,6 @@ export function deriveFlatpak({ root = ROOT, identity, date, version }) {
   const installDir = released ? "flatpak" : "flatpak/derived";
 
   let manifest = read(`${stableId}.yml`);
-  // Replace the Flathub git source (pinned to a released tag) with a local `dir`
-  // source so CI builds THIS commit. Every other source (the vendored cargo/node
-  // files, the pinned Emscripten SDK archives the PDF decoder build needs) is kept
-  // as the recipe lists it.
-  const git = /^      - type: git\n(?:        .*\n)+/m;
-  if (!manifest.includes("    sources:") || !git.test(manifest)) {
-    throw new Error("manifest has no module `sources:` block with a git source to replace");
-  }
-  manifest = manifest.replace(git, "      - type: dir\n        path: ..\n");
   if (!released) {
     manifest = manifest
       .replaceAll(`src-tauri/${stable.iconDirectory}/`, `src-tauri/${target.iconDirectory}/`)

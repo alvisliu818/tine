@@ -4,14 +4,15 @@ import { toasts, setToasts } from "./toasts";
 import { assetNameFormat, setAssetNameFormat, initAssetSettings } from "./assetSettings";
 import { launcherRankingEnabled, setLauncherRankingEnabled } from "./launcherRanking";
 import { mediaEditorCommand, setMediaEditorCommand } from "./mediaEditorSettings";
-import { copyIncludeSubtree, setCopyIncludeSubtree } from "./copySettings";
+import { copyStripCollapsed, setCopyStripCollapsed } from "./copySettings";
 import { navReuseTabs, setNavReuseTabs } from "./navSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "./localFileSettings";
 import { spellcheckEnabled, setSpellcheckEnabled } from "./spellcheckSettings";
 import { linkAutocompletePolicy, setLinkAutocompletePolicy } from "./editor/linkDefault";
-import { selectedGalleryTheme, applyTheme } from "./themeGallery";
+import { selectedThemeColors, applyTheme } from "./themeGallery";
 import { setSmoothScroll, smoothScrollEnabled } from "./smoothScroll";
 import { initThemePackages } from "./themes/manager";
+import { changeStickyParents, stickyParents } from "./stickyParents";
 
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
@@ -23,17 +24,31 @@ it("restores device preferences and reports a rejected write", async () => {
   const beforeAsset = assetNameFormat();
   const beforeRanking = launcherRankingEnabled();
   const beforeMedia = mediaEditorCommand("editor-test");
-  const beforeCopy = copyIncludeSubtree();
+  const beforeCopy = copyStripCollapsed();
   setAssetNameFormat("failed.%ext");
   setLauncherRankingEnabled(!beforeRanking);
   setMediaEditorCommand("editor-test", "failed-editor");
-  setCopyIncludeSubtree(!beforeCopy);
+  setCopyStripCollapsed(!beforeCopy);
   await flush();
   expect(assetNameFormat()).toBe(beforeAsset);
   expect(launcherRankingEnabled()).toBe(beforeRanking);
   expect(mediaEditorCommand("editor-test")).toBe(beforeMedia);
-  expect(copyIncludeSubtree()).toBe(beforeCopy);
+  expect(copyStripCollapsed()).toBe(beforeCopy);
   expect(toasts().filter((toast) => toast.kind === "error")).toHaveLength(4);
+});
+
+it("restores sticky parent bullets to the confirmed value when a save fails", async () => {
+  const write = vi.spyOn(backend(), "setAppString").mockResolvedValue(undefined);
+  const before = stickyParents();
+  changeStickyParents(!before);
+  await flush();
+  expect(write).toHaveBeenLastCalledWith("sticky_parent_bullets", before ? "0" : "1");
+  write.mockRejectedValue(new Error("disk full"));
+  changeStickyParents(before);
+  expect(stickyParents()).toBe(before);
+  await flush();
+  expect(stickyParents()).toBe(!before);
+  expect(toasts().filter((toast) => toast.kind === "error")).toHaveLength(1);
 });
 
 it("restores editor and navigation settings on a rejected write", async () => {
@@ -58,10 +73,10 @@ it("restores editor and navigation settings on a rejected write", async () => {
 
 it("restores the selected gallery theme when persistence fails", async () => {
   vi.spyOn(backend(), "setAppString").mockRejectedValue(new Error("disk full"));
-  const before = selectedGalleryTheme();
+  const before = selectedThemeColors();
   applyTheme(before === "nord" ? "solarized" : "nord");
   await flush();
-  expect(selectedGalleryTheme()).toBe(before);
+  expect(selectedThemeColors()).toBe(before);
   expect(toasts().some((toast) => toast.kind === "error")).toBe(true);
 });
 

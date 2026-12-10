@@ -2,8 +2,19 @@ use super::*;
 use tine_store::{FileId, IoError, Rollback, Store};
 
 #[test]
+fn planning_busy_keeps_its_message_and_retryable_kind() {
+    let message = "Tine is still finishing another change to these pages. Try again in a moment.";
+    let error = why_error(Why::Failed(IoError {
+        kind: io::ErrorKind::WouldBlock,
+        message: message.into(),
+    }));
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(error.to_string(), message);
+}
+
+#[test]
 fn rollback_failure_keeps_recovery_family_and_locations() {
-    let root = std::env::temp_dir().join(format!("tine-tx-error-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-tx-error-");
     std::fs::create_dir_all(&root).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     let graph_rev = store.whole_graph().unwrap().rev();
@@ -43,7 +54,7 @@ fn rollback_failure_keeps_recovery_family_and_locations() {
 
 #[test]
 fn rollback_and_publication_failures_keep_both_locations_and_original_reason() {
-    let root = std::env::temp_dir().join(format!("tine-tx-combined-error-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-tx-combined-error-");
     std::fs::create_dir_all(&root).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     let outcome = TxOutcome::NotCommitted {
@@ -87,7 +98,7 @@ fn rollback_and_publication_failures_keep_both_locations_and_original_reason() {
 
 #[test]
 fn fail_read_conflict_retry_keeps_failed_undo_and_publication() {
-    let root = std::env::temp_dir().join(format!("tine-fail-retry-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-fail-retry-");
     std::fs::create_dir_all(&root).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     for undo in [true, false] {
@@ -127,7 +138,7 @@ fn fail_read_conflict_retry_keeps_failed_undo_and_publication() {
 
 #[test]
 fn fail_read_asset_inventory_cannot_be_an_empty_success() {
-    let root = std::env::temp_dir().join(format!("tine-fail-assets-{}", std::process::id()));
+    let root = crate::test_support::fresh_dir("tine-fail-assets-");
     std::fs::create_dir_all(&root).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     std::fs::write(root.join("assets"), "not a directory").unwrap();
@@ -137,4 +148,26 @@ fn fail_read_asset_inventory_cannot_be_an_empty_success() {
     );
     store.close();
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_config_refusal_after_a_partial_save_keeps_its_family_and_what_was_saved() {
+    // Review of HVgII: the PDF highlights sidecar is saved, then planning the
+    // annotation page is refused because config.edn became unreadable.
+    let refused = why_error(Why::Refused(Refusal::ConfigUnreadable(IoError {
+        kind: io::ErrorKind::InvalidData,
+        message: "invalid utf-8 sequence of 1 bytes from index 35".into(),
+    })));
+    let error = after_partial("The highlights were saved", refused);
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<ConfigUnreadable>()));
+    assert_eq!(
+        error.to_string(),
+        "config-unreadable-after: The highlights were saved\ninvalid utf-8 sequence of 1 bytes from index 35"
+    );
+    // Any other failure keeps the plain prefix.
+    let other = after_partial("The merge was saved", io::Error::other("Disk full"));
+    assert_eq!(other.to_string(), "The merge was saved, but disk full");
 }

@@ -12,7 +12,7 @@ export const RELEASE_LANES = [
   "windows-arm64",
   "android",
   "flatpak-x64",
-  "quick-share-viewer-g1",
+  "quick-share-viewer-g2",
 ];
 
 export function assertReleaseVersion(version) {
@@ -23,8 +23,8 @@ export function releaseLayout(version, identity = IDENTITY) {
   const product = identity.productName.replace(/\s+/g, "-");
   assertReleaseVersion(version);
   const lanes = {
-    "quick-share-viewer-g1": {
-      assets: ["quick-share-viewer-g1.zip"],
+    "quick-share-viewer-g2": {
+      assets: ["quick-share-viewer-g2.zip"],
       platforms: {},
     },
     "linux-x64": {
@@ -140,7 +140,7 @@ export function releaseLayout(version, identity = IDENTITY) {
   for (const spec of Object.values(lanes)) {
     // Tauri uses productName verbatim; our own zip/APK/Flatpak are already canonical.
     spec.sourceAssets = Object.fromEntries(spec.assets.map((name) => [name,
-      name === "quick-share-viewer-g1.zip" || name.endsWith("-portable.zip") || name.endsWith(".apk") || name.endsWith(".flatpak") ? name
+      name === "quick-share-viewer-g2.zip" || name.endsWith("-portable.zip") || name.endsWith(".apk") || name.endsWith(".flatpak") ? name
         : identity.productName + name.slice(product.length),
     ]));
   }
@@ -169,6 +169,19 @@ export function releaseNotes(root, version) {
     }
   }
   return lines.slice(start + 1, end).join("\n").trim();
+}
+
+// The version an updater signature (a base64 minisign signature file) was signed
+// for: the `version:` field of its trusted comment, whose fields the Tauri
+// bundler separates with tabs. Undefined when the comment names none. It looks
+// at the third line (a line ends at LF, less one trailing CR) and does not
+// verify the signature: the app's own verifier is the authority, and it also
+// refuses signatures this check cannot judge, such as wrapped or malformed ones.
+export function signedVersion(signature) {
+  const comment = Buffer.from(signature, "base64").toString("utf8").split("\n")[2]?.replace(/\r$/, "");
+  if (!comment?.startsWith("trusted comment: ")) return undefined;
+  return comment.slice("trusted comment: ".length).split("\t")
+    .find((field) => field.startsWith("version:"))?.slice("version:".length);
 }
 
 export function candidateProblems(directory, version, channel = "stable") {
@@ -227,6 +240,10 @@ export function candidateProblems(directory, version, channel = "stable") {
     if (entry && !entry.url?.endsWith(`/${asset}`)) problems.push(`latest.json ${platform} points at the wrong asset`);
     if (entry && (typeof entry.signature !== "string" || entry.signature.length === 0)) {
       problems.push(`latest.json ${platform} has no signature`);
+    } else if (entry && signedVersion(entry.signature) !== version) {
+      // The app refuses an update whose signature does not name the version
+      // latest.json offers (tauri.conf.json requireSignedVersion).
+      problems.push(`latest.json ${platform} signature is not signed for version ${version}`);
     }
   }
   return problems;

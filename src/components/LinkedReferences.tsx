@@ -1,7 +1,7 @@
 import { createReferenceGroupCollapse } from "../referenceGroupCollapse";
 import { bulkCollapseTarget } from "../collapseToggle";
 import { t } from "../i18n";
-import { For, Show, createResource, createSignal, createMemo, createEffect, mergeProps, onCleanup, type JSX } from "solid-js";
+import { For, Show, createResource, createSignal, createMemo, createEffect, mergeProps, on, onCleanup, onMount, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { classifyReferenceLoadError, referenceLoadErrorMessage, type ReferenceLoadError } from "../referenceLoadError";
 import { graphOwner, latestOwner, readOwned } from "../owned";
@@ -14,22 +14,25 @@ import { LiveRefGroup } from "./LiveRefGroup";
 import type { BacklinkFilterEntry, BacklinkFilterTarget, BlockDto, RefGroup } from "../types";
 import { shouldOpenTextContextMenu } from "../contextMenuPolicy";
 import { createLongPress } from "../render/longPress";
-import { matcherMatches, parseSearchQuery } from "../editor/searchQuery";
+import { matcherMatches, parseSearchQuery, searchSubstringSpans } from "../editor/searchQuery";
 import { searchFold } from "../editor/searchFold";
 import { ReferenceExportChooser } from "./ReferenceExportChooser";
 import { pageIdentityKey } from "../pageIdentity";
 import { mergeReferenceGroups } from "../referenceGroups";
-import { sectionOverride, setSectionOverride } from "../referenceSectionState";
+import { referenceSearchRequest, sectionOverride, setSectionOverride } from "../referenceSectionState";
+import { FIND_REFERENCES_ATTR, FIND_REFERENCES_EMPTY_ATTR, FIND_REFERENCES_PAGE_ATTR } from "../inpageFind";
 import { readOr } from "../resourceRead";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
 import { createMembershipResource, groupsContainEdit } from "../resultMembership";
 import { activeSurface } from "../editorController";
 import { navigationName } from "../pageIndex";
 import { readPageProperty, setPageProperty } from "../document";
+import { bindOutlineSelection, createOutlineOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
 import { parseReferenceFilters, writeReferenceFilters } from "../referenceFilters";
 import { referenceKey, referenceRevision, registerUnlinkedReader } from "../referenceKeys";
 import { createCollapsedRevision } from "../collapsedRevision";
 import { StaleReferenceCount } from "./StaleReferenceCount";
+import { trackViewportAnchor } from "../scrollContainer";
 
 // One identity fold for chips, filters and group merging: the old private `norm`
 // (trim + toLowerCase) split NFC/NFD and boundary-slash spellings of one page
@@ -129,17 +132,33 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   let alive = true;
   onCleanup(() => { alive = false; });
   const [loadError, setLoadError] = createSignal<ReferenceLoadError | null>(null);
-  const registration = registerUnlinkedReader(() => props.unlinked ? props.name : undefined);
   const dependency = referenceRevision(() => referenceKey(props.unlinked ? "text" : "links", props.name));
-  // The first answer establishes the count, including when initially folded.
+  // The first linked answer establishes the count, including when initially folded.
   const [loadedCount, setLoadedCount] = createSignal(0);
   const savedCollapse = () => props.unlinked ? !(sectionOverride(section, props.name) ?? false) : sectionOverride(section, props.name) ?? null;
   const [collapsedOverride, setCollapsedOverrideSignal] = createSignal<boolean | null>(savedCollapse());
   const collapsed = () => collapsedOverride() ?? loadedCount() >= referenceCollapseThreshold();
+  // D-10 (cost audit 2026-11-02 row 6a): the unlinked answer scans every block
+  // signature and may ship MBs, so it is asked for only once this section is
+  // (or becomes) expanded for this page, as OG's foldable renders
+  // `unlinked-references-aux` only when opened (reference.cljs:280-292). After
+  // the first expansion the answer and its live registration stay while folded,
+  // so refolding freezes it (collapsedRevision) instead of discarding it.
+  // The saved choice is read per name (not through the override signal, which
+  // an effect resets after a retarget), so a new page never inherits the old
+  // page's expansion.
+  const [openedFor, setOpenedFor] = createSignal<string | undefined>();
+  createEffect(on(() => props.name, () => setOpenedFor(undefined), { defer: true }));
+  const unlinkedTarget = createMemo<string | undefined>(() => {
+    if (!props.unlinked) return undefined;
+    const name = props.name;
+    return openedFor() === name || !savedCollapse() ? name : undefined;
+  });
+  const registration = registerUnlinkedReader(unlinkedTarget);
   const freshness = createCollapsedRevision(dependency.revision, collapsed, () => props.name);
   const answerRevisions = new WeakMap<RefGroup[], string>();
   const [groupsResource] = createMembershipResource(
-    () => props.name,
+    () => props.unlinked ? unlinkedTarget() : props.name,
     () => props.name,
     async (n) => {
       const token = freshness.revision();
@@ -180,6 +199,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   // Unlinked's saved override is historically "open", linked's is "collapsed".
   const setCollapsedOverride = (value: boolean) => {
     setSectionOverride(section, props.name, props.unlinked ? !value : value);
+    if (props.unlinked && !value) setOpenedFor(props.name);
     setCollapsedOverrideSignal(value);
   };
   const { groupCollapsed, setGroupCollapsed, setAll, reload: reloadGroupCollapse } = createReferenceGroupCollapse(section, () => props.name);
@@ -187,9 +207,28 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   const [exportChooserOpen, setExportChooserOpen] = createSignal(false);
   const [searchDraft, setSearchDraft] = createSignal("");
   const [searchQuery, setSearchQuery] = createSignal("");
+  // GH #935: Find's text arrives as a literal substring (`foo -draft` is not an
+  // exclusion); the panel grammar applies again from the first edit of the box.
+  const [literalSearch, setLiteralSearch] = createSignal(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let searchInput: HTMLInputElement | undefined;
+  // GH #935: Find does not count this panel; its "search linked references"
+  // lands here. This search covers every group, mounted or not.
+  createEffect(on(referenceSearchRequest, (request) => {
+    if (!request || request.section !== section || !request.pages.includes(props.name)) return;
+    setCollapsedOverride(false);
+    setFilterOpen(true);
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+    setLiteralSearch(true);
+    setSearchDraft(request.query);
+    setSearchQuery(request.query);
+    if (focusTimer !== undefined) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => searchInput?.focus());
+  }, { defer: true }));
   onCleanup(() => {
     if (searchTimer !== undefined) clearTimeout(searchTimer);
+    if (focusTimer !== undefined) clearTimeout(focusTimer);
   });
   // page name -> "in" (must also reference) | "out" (must not reference).
   const [rawFilters, setFilters] = createSignal<FilterMap>(loadFilters(savedFilterKey()));
@@ -219,6 +258,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
     setFilterOpen(false);
     setSearchDraft("");
     setSearchQuery("");
+    setLiteralSearch(false);
   });
 
   const targets = createMemo<BacklinkFilterTarget[]>(() =>
@@ -238,11 +278,12 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   // rejected `nativeContext` threw before any Show could render it.
   const nativeContext = () => readOr(nativeContextResource, undefined, "reference filter index");
   const parsedSearch = createMemo(() => parseSearchQuery(searchQuery(), searchRemoveAccents()));
+  const searchKind = () => literalSearch() ? (searchQuery().trim() ? "literal" as const : "empty" as const) : parsedSearch().kind;
   // GH #746: the filter index (folded search text, page facets) costs a wasm
   // fold per reference root and is built only while a filter or search needs
   // it. Memos run eagerly, so an ungated index was rebuilt over every result
   // (13 MB of unlinked references: 0.7 s) after each save, collapsed or not.
-  const indexNeeded = () => filterOpen() || Object.keys(filters()).length > 0 || parsedSearch().kind !== "empty";
+  const indexNeeded = () => filterOpen() || Object.keys(filters()).length > 0 || searchKind() !== "empty";
   const fallbackByRoot = createMemo(() => !indexNeeded() ? new Map<string, SearchableFilterEntry>() :
     new Map(
       mergedGroups().flatMap((group) =>
@@ -273,7 +314,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
 
   const searchError = createMemo(() => {
     const parsed = parsedSearch();
-    return parsed.kind === "invalid" ? parsed.error : null;
+    return !literalSearch() && parsed.kind === "invalid" ? parsed.error : null;
   });
   const filterGroups = (source: RefGroup[], keep: (group: RefGroup, block: BlockDto) => boolean): RefGroup[] =>
     source.map((group) => ({ ...group, blocks: group.blocks.filter((block) => keep(group, block)) }))
@@ -282,8 +323,14 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
         return { ...group, evidence: group.evidence?.filter((item) => ids.has(item.block_id)) };
       }).filter((group) => group.blocks.length > 0);
   const textMatchedGroups = createMemo<RefGroup[]>(() => {
+    const kind = searchKind();
+    if (nativeContextResource.loading || kind === "empty" || kind === "invalid") return mergedGroups();
+    if (kind === "literal") {
+      const needle = searchQuery().trim(), accents = searchRemoveAccents();
+      return filterGroups(mergedGroups(), (group, block) =>
+        searchSubstringSpans(rootEntry(group, block).text, needle, 1, accents).length > 0);
+    }
     const parsed = parsedSearch();
-    if (nativeContextResource.loading || parsed.kind === "empty" || parsed.kind === "invalid") return mergedGroups();
     return filterGroups(mergedGroups(), (group, block) => {
       const entry = rootEntry(group, block);
       return matcherMatches(parsed, entry.normalizedText, entry.text);
@@ -327,8 +374,8 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   // Once the index arrives, filtering is synchronous.
   const filterPending = () => {
     if (!nativeContextResource.loading) return false;
-    const parsed = parsedSearch();
-    return (parsed.kind !== "empty" && parsed.kind !== "invalid") || Object.keys(filters()).length > 0;
+    const kind = searchKind();
+    return (kind !== "empty" && kind !== "invalid") || Object.keys(filters()).length > 0;
   };
   const shown = createMemo<RefGroup[]>(() => {
     const f = filters();
@@ -371,12 +418,14 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   });
   const hasActiveFilter = () => searchDraft().trim() !== "" || Object.keys(filters()).length > 0;
   const updateSearch = (value: string) => {
+    setLiteralSearch(false);
     setSearchDraft(value);
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => setSearchQuery(value), 120);
   };
   const clearAllFilters = () => {
     if (searchTimer !== undefined) clearTimeout(searchTimer);
+    setLiteralSearch(false);
     setSearchDraft("");
     setSearchQuery("");
     setFilters({});
@@ -399,11 +448,16 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
       <Show when={exportChooserOpen()}>
         <ReferenceExportChooser subject={heading()} groups={shown()} onClose={() => setExportChooserOpen(false)} />
       </Show>
-      <div class={`${section}-references`}>
+      <div ref={el => onMount(() => onCleanup(trackViewportAnchor(el)))} class={`${section}-references`}
+        {...{
+          [FIND_REFERENCES_ATTR]: section, [FIND_REFERENCES_PAGE_ATTR]: props.name,
+          // Unlinked answers only once opened; known-empty has nothing to search.
+          [FIND_REFERENCES_EMPTY_ATTR]: props.unlinked && groups() !== undefined && mergedGroups().length === 0 ? "" : undefined,
+        }}>
         <div class="references-header" onClick={() => setCollapsedOverride(!collapsed())}>
           <ReferenceDisclosure collapsed={collapsed()} />
-          {heading()} <span class="references-count" title={t("references-count-title", { blocks: count(), pages: shown().filter((g) => g.blocks.length > 0).length })}>{count()}</span>
-          <StaleReferenceCount stale={freshness.stale()} />
+          {heading()} <Show when={!props.unlinked || groups() !== undefined}><span class="references-count" title={t("references-count-title", { blocks: count(), pages: shown().filter((g) => g.blocks.length > 0).length })}>{count()}</span></Show>
+          <StaleReferenceCount stale={freshness.stale() && (!props.unlinked || groups() !== undefined)} />
           <Show when={props.unlinked && groupsResource.loading && groups() === undefined}><span class="references-loading"> {t("references-loading")}</span></Show>
           <Show when={!collapsed() && shown().length > 1}>
             <span class="reference-bulk-controls" role="group" aria-label={t(props.unlinked ? "references-groups-unlinked" : "references-groups-linked")}>
@@ -443,6 +497,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
             <div class="reference-filter-panel">
               <div class="reference-filter-search-row">
                 <input
+                  ref={searchInput}
                   class="reference-filter-search"
                   type="search"
                   value={searchDraft()}
@@ -507,14 +562,15 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
             </div>
           </Show>
           <For each={shown().map(groupKey)}>
-            {(key) => {
+            {(key, index) => {
               const group = () => shownByKey().get(key)!;
+              const owner = createOutlineOwner();
               let pageButton: HTMLButtonElement | undefined;
               const longPress = createLongPress(() => pageButton);
               onCleanup(longPress.dispose);
               return (
-              <div class="reference-group">
-                <div class="reference-group-header">
+              <div class="reference-group" ref={el => bindOutlineSelection(el, owner)}>
+                <div class="reference-group-header" ref={el => registerOutlineBlankZone(el, owner)}>
                   <button
                     type="button"
                     class="reference-group-disclosure"
@@ -557,16 +613,18 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
                 </div>
                 <Show when={!groupCollapsed(group())}>
                   <div
-                    class="reference-blocks"
+                    class="reference-blocks" ref={el => registerOutlineBlankZone(el, owner)}
                     data-inpage-find-surface={`linked:${props.name}:${group().kind}:${group().page}`}
                   >
                     <LiveRefGroup
+                      selectionOwner={owner}
                       heightKey={`page-refs:${props.name}`}
                       page={group().page}
                       kind={group().kind}
                       blocks={group().blocks}
                       evidence={group().evidence}
                       path={group().path}
+                      format={group().format}
                       surface="ref"
                       showBreadcrumb
                       excerpt={props.unlinked}

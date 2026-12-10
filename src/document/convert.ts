@@ -1,5 +1,5 @@
 import { type BlockDto, type Format, type PageDto, type RefGroup } from "../types";
-import { Node, FeedPage, DocState, doc, freshId } from "./model";
+import { Node, FeedPage, DocState, doc, freshId, pageByName, type ReadonlyFeedPage } from "./model";
 import { facetsFromDto } from "../render/facets";
 import { acquireSeededFacets } from "../render/seededFacets";
 import { trimBlockTrailingSpace } from "../editor/format";
@@ -7,6 +7,7 @@ import { BLOCK_SCOPED_PROPERTY_KEYS, canonicalPageHeaderDraft, hides, isProperti
 import { commentEditorHide } from "../editor/commentProperties";
 import { blockRegions } from "../render/parse";
 import { utf8ByteLength } from "../render/spans";
+import { page_file_format } from "../render/wasm/lsdoc_wasm.js";
 import { journalTitle, appNow } from "../journal";
 import { pageHeaderDraftProblem, rawWithCollapsed } from "./edits/properties";
 import { existingBlockId, orgRawWithProperty } from "./edits/identity";
@@ -17,11 +18,11 @@ export function emptyPage(name: string, kind: "journal" | "page", format?: Forma
     ...(format ? { format } : {}) };
 }
 
-/** The format of the graph text file `path` names, by extension, as the store
- * reads and serializes it (`tine_core::model::Format::from_path`): `.org` is
- * Org, anything else (`.md`, `.markdown`) Markdown. */
+/** The format of the graph text file `path` names: the store's `Format::from_path`
+ * through wasm, never a copy of its rule. Needs the parser loaded:
+ * the main window binds the host and renames only after `initParser()`. O(path). */
 export function formatOfFile(path: string): Format {
-  return /\.org$/i.test(path) ? "org" : "md";
+  return page_file_format(path) as Format;
 }
 
 /** `dto` held in the format of the file it is written to (ORG-CREATED-FORMAT):
@@ -62,8 +63,8 @@ export function demoJournalPage(title: string): PageDto {
   return { name: title, kind: "journal", title, pre_block: null, blocks: [{ id: "", raw: "👋 This is **today's journal** — your daily notes land here. Try your quick-capture hotkey, or open [[Welcome to Tine]] for the tour.", collapsed: false, children: [] }] };
 }
 
-export function switcherPage(name: string): PageDto {
-  return { name, kind: "page", title: name, pre_block: null, blocks: [{ id: "", raw: "", collapsed: false, children: [] }] };
+export function switcherPage(name: string, blocks?: BlockDto[]): PageDto {
+  return { name, kind: "page", title: name, pre_block: null, blocks: blocks?.length ? blocks : [{ id: "", raw: "", collapsed: false, children: [] }] };
 }
 
 /** A saved query workspace: one query block whose properties are written where
@@ -172,7 +173,10 @@ function flatten(
       if (!sameKeys(existing.children, childIds)) existing.children = childIds;
       return key;
     }
-    acquireSeededFacets(d.raw, format, facetsFromDto(d), () => doc.byId[key]);
+    // A block without an id was built by the window from text alone and carries no
+    // facets, so they come from its text, as an edited block's do (GH #1036).
+    // Seeding its empty fields would also overwrite another block's seed for the same text.
+    if (d.id) acquireSeededFacets(d.raw, format, facetsFromDto(d), () => doc.byId[key]);
     byId[key] = {
       id: key,
       raw: d.raw,
@@ -249,7 +253,7 @@ function toDto(id: string): BlockDto {
     // is preserved user data, including its trailing bytes. Ask the same
     // parser and hide policy as the editor, only when trimming changed bytes.
     const end = utf8ByteLength(n.raw);
-    const format = doc.pages.find((page) => page.name === n.page)?.format ?? "md";
+    const format = pageByName(n.page)?.format ?? "md";
     const own = blockRegions(n.raw, format).properties.filter((p) => p.primary);
     const properties = own.map((p): [string, string] => [p.key, p.value]);
     const hide = commentEditorHide(n, properties, format, (parent) => doc.byId[parent]);
@@ -275,7 +279,7 @@ function isPromotablePageHeaderRoot(node: Node): boolean {
  *  page-header root (`beginPageHeaderEdit`) folds back into the pre-block,
  *  with the terminal newlines Enter leaves in the live editor removed. Null
  *  for an invalid header draft, which never reaches the disk. O(1). */
-export function foldMarkedPageHeader(p: FeedPage): { preBlock: string | null; rootIds: string[] } | null {
+export function foldMarkedPageHeader(p: ReadonlyFeedPage): { preBlock: string | null; rootIds: readonly string[] } | null {
   const first = doc.byId[p.roots[0]];
   if (!first?.originatedFromPageHeader) return { preBlock: p.preBlock, rootIds: p.roots };
   // Tolerate only Enter's authoring artifacts (blank edge lines) at the disk firewall; keep the
@@ -289,7 +293,7 @@ export function foldMarkedPageHeader(p: FeedPage): { preBlock: string | null; ro
   return { preBlock: canonicalRaw ? canonicalRaw + (p.preBlock ?? "") : p.preBlock, rootIds: p.roots.slice(1) };
 }
 
-/** Project one loaded page for guarded save. Cost: O(loaded pages + blocks and
+/** Project one loaded page for guarded save. Cost: O(blocks and
  * text bytes of this page). Ordinary loaded blocks with unchanged raw keep it exactly;
  * edited ones get OG's trailing-space trim (which retains a bare list marker's
  * final space). A page-header root is folded into pre_block with terminal
@@ -297,7 +301,7 @@ export function foldMarkedPageHeader(p: FeedPage): { preBlock: string | null; ro
  * an absent page or invalid page-header draft; the save caller leaves an
  * invalid draft dirty for retry. Reads only the in-memory document. */
 export function pageToDto(pageName: string): PageDto | null {
-  const p = doc.pages.find((x) => x.name === pageName);
+  const p = pageByName(pageName);
   if (!p) return null;
   const folded = foldMarkedPageHeader(p);
   if (!folded) return null;

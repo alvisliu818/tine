@@ -1,11 +1,13 @@
 import { msg } from "./i18n";
-import { createSignal } from "solid-js";
+import { batch as batchUpdates } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { backend } from "./backend";
 import { graphOwner, readOwned } from "./owned";
 import { graphEpoch } from "./graphSession";
 import { changed, iconChangeKey } from "./changeKeys";
 import { clearOnBindingInvalidated } from "./binding";
-import { pageByName, readPageProperty } from "./document";
+import { isQuickCaptureWindow } from "./windowRole";
+import { pageByName, pageHeaderProperties } from "./document";
 import { pushToast } from "./toasts";
 import { PAGE_ICON_PROPERTIES } from "./pageIconImage";
 import { pageNameForPath, resolvedTarget } from "./pageIndex";
@@ -23,16 +25,16 @@ import { pageNameForPath, resolvedTarget } from "./pageIndex";
 // edits. Unloaded names refresh on matching property publications or full
 // invalidations, in one batch per microtask.
 let cacheRev = -1;
-const [iconMap, setIconMap] = createSignal<Record<string, string>>({});
+const [iconMap, setIconMap] = createStore<Record<string, string | undefined>>({});
 const requested = new Map<string, string>();
 let pending = new Map<string, string>();
 let scheduled = false;
-clearOnBindingInvalidated(() => { requested.clear(); pending.clear(); cacheRev = -1; setIconMap({}); });
+clearOnBindingInvalidated(() => { requested.clear(); pending.clear(); cacheRev = -1; setIconMap(reconcile({})); });
 
 function ensureRev() {
   const epoch = graphEpoch();
   if (epoch !== cacheRev) {
-    setIconMap({}); // new graph: drop the previous graph's icons
+    setIconMap(reconcile({})); // new graph: drop the previous graph's icons
     cacheRev = epoch;
     requested.clear();
     pending.clear();
@@ -60,16 +62,13 @@ function flush() {
       if (result.kind === "stale") return;
       const map = result.value;
       const current = batch.filter(name => changed(iconChangeKey(name)) === revisions.get(name));
-      // Only re-render if an answer differs from what is shown — otherwise the
-      // signal (and every reference subscribed to it) stays untouched.
-      const prev = iconMap();
-      if (!current.some((n) => (map[n] ?? "") !== (prev[n] ?? ""))) return;
-      const next = { ...prev };
-      for (const n of current) {
-        if (map[n]) next[n] = map[n];
-        else delete next[n];
-      }
-      setIconMap(next);
+      // Publish only changed names. No dictionary copy or unrelated reader
+      // notification when one icon arrives in a later scroll batch.
+      batchUpdates(() => {
+        for (const n of current) {
+          if ((map[n] ?? "") !== (iconMap[n] ?? "")) setIconMap(n, map[n] || undefined);
+        }
+      });
     })
     .catch(() => {
       if (!owner()) return;
@@ -79,9 +78,12 @@ function flush() {
 }
 
 /** Reactive: the referenced page's icon (`tine.icon::`, else `icon::`) or "". Reading it
- *  lazily enqueues a batched fetch; the value fills in once the batch resolves. */
+ *  lazily enqueues a batched fetch; the value fills in once the batch resolves.
+ *  A window granted no graph read (Quick Capture) shows no icon for an unloaded
+ *  page and does not ask. */
 export function pageIcon(name: string): string {
   if (pageByName(name)) return readPageIconProperty(name);
+  if (isQuickCaptureWindow()) return "";
   ensureRev();
   const revision = changed(iconChangeKey(name));
   if (requested.get(name) !== revision) {
@@ -92,14 +94,26 @@ export function pageIcon(name: string): string {
       queueMicrotask(flush);
     }
   }
-  return iconMap()[name] ?? "";
+  return iconMap[name] ?? "";
 }
 
 /** Loaded-page lookup, with the shared policy's property precedence
  *  (`tine.icon::`, then the OG-compatible `icon::`). */
 export function readPageIconProperty(name: string): string {
   const property = pageIconPropertyInUse(name);
-  return property ? readPageProperty(name, property)?.trim() ?? "" : "";
+  return property ? firstNonblank(name, property) : "";
+}
+
+/** The first nonblank value of `property`, as the native index picks it
+ *  (`page_icons.rs` `pre_block_icon`); repeats come only from outside edits. */
+function firstNonblank(name: string, property: string): string {
+  const page = pageByName(name);
+  if (!page) return "";
+  const key = property.toLowerCase();
+  for (const [candidate, value] of pageHeaderProperties(page)) {
+    if (candidate.toLowerCase() === key && value.trim()) return value.trim();
+  }
+  return "";
 }
 
 /** The property currently supplying a loaded page's icon (first nonblank in
@@ -107,7 +121,7 @@ export function readPageIconProperty(name: string): string {
  *  page written for OG (`icon:: 🏁`) keeps a single, OG-visible property. */
 export function pageIconPropertyInUse(name: string): string {
   for (const property of PAGE_ICON_PROPERTIES) {
-    if (readPageProperty(name, property)?.trim()) return property;
+    if (firstNonblank(name, property)) return property;
   }
   return "";
 }
@@ -129,10 +143,3 @@ export function pageIconOwnerPath(name: string, value: string): string {
   return "";
 }
 
-/** `pageIcon(name)` as a label prefix ("🏁 "), or "" when the page has no icon property.
- *  Sidebar rows (Favorites, Recent, All pages) and right-sidebar item titles label
- *  themselves with it, as OG does (GH #346). */
-export function pageIconPrefix(name: string): string {
-  const icon = pageIcon(name);
-  return icon ? `${icon} ` : "";
-}
