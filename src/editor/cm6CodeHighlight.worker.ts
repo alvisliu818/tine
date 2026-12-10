@@ -1,8 +1,9 @@
-import hljs from "highlight.js/lib/common";
 import type { CodeHighlightReply, CodeHighlightRequest } from "./cm6CodeHighlight";
+import { loadHljs } from "../render/hljs";
 
-self.onmessage = (event: MessageEvent<CodeHighlightRequest>) => {
+self.onmessage = async (event: MessageEvent<CodeHighlightRequest>) => {
   const { revision, regions } = event.data;
+  const hljs = await loadHljs();
   self.postMessage({ revision, regions: regions.map(({ code, ...region }) => {
     let html = "";
     try {

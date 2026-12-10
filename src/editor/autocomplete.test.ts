@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, type MockInstance } from "vitest";
-import hljs from "highlight.js/lib/common";
+import { loadHljs } from "../render/hljs";
 import {
   COMMANDS,
   ADVANCED_BLOCK_COMMANDS,
@@ -484,7 +484,8 @@ describe("propertyKeyFold", () => {
 });
 
 describe("codeLanguageItems", () => {
-  it("stays in lockstep with the languages and aliases bundled for rendering", () => {
+  it("stays in lockstep with the languages and aliases bundled for rendering", async () => {
+    const hljs = await loadHljs();
     expect(new Set(COMMON_CODE_LANGUAGES.map((item) => item.id))).toEqual(new Set(hljs.listLanguages()));
     for (const item of COMMON_CODE_LANGUAGES) {
       expect(new Set(item.aliases), item.id).toEqual(new Set(hljs.getLanguage(item.id)?.aliases ?? []));
@@ -495,6 +496,7 @@ describe("codeLanguageItems", () => {
     expect(codeLanguageItems("js")[0]).toMatchObject({ id: "javascript", label: "JavaScript" });
     expect(codeLanguageItems("ts")[0]).toMatchObject({ id: "typescript", label: "TypeScript" });
     expect(codeLanguageItems("html")[0]).toMatchObject({ id: "xml", label: "HTML, XML" });
+    expect(codeLanguageItems("pwsh")[0]).toMatchObject({ id: "powershell", label: "PowerShell" });
   });
 
   it("offers a bounded full picker for the slash-command path", () => {

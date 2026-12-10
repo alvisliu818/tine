@@ -28,16 +28,10 @@ import { QueryMacro } from "../components/Macro";
 import { hasQueryMacroCandidate, queryMacroRenderExtents, queryMacroRenderRun } from "./queryMacroRender";
 import { PeekContext } from "./PeekPopup";
 import { CodeLanguage } from "./CodeLanguage";
+import { loadHljs } from "./hljs";
 
 function escapeHtml(code: string): string {
   return code.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-}
-
-// highlight.js/common is large — load on first code block, cache the promise.
-let hljsMod: Promise<typeof import("highlight.js/lib/common").default> | null = null;
-function loadHljs() {
-  if (!hljsMod) hljsMod = import("highlight.js/lib/common").then((m) => m.default);
-  return hljsMod;
 }
 
 // A fenced code block: renders escaped (plain) immediately, then upgrades to
