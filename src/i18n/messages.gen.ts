@@ -2664,6 +2664,7 @@ export interface MessageArgs {
   "settings-could-not-load-collapsed-copy-preference": {};
   "settings-could-not-load-editor-command": { "id": string | number };
   "settings-could-not-load-local-image-access-preference": {};
+  "settings-could-not-load-page-properties-format": {};
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
   "settings-could-not-load-spellcheck-dictionaries": {};
@@ -2719,6 +2720,10 @@ export interface MessageArgs {
   "settings-orphaned-media": {};
   "settings-outline": {};
   "settings-page-a-z": {};
+  "settings-page-properties-format": {};
+  "settings-page-properties-format-hint": {};
+  "settings-page-properties-format-obsidian": {};
+  "settings-page-properties-format-tine": {};
   "settings-pinyin-description": {};
   "settings-pinyin-label": {};
   "settings-pinyin-reset": {};
@@ -3295,6 +3300,7 @@ export interface MessageArgs {
   "toast-save-note-layout-failed": {};
   "toast-save-outdenting-failed": {};
   "toast-save-page-format-failed": {};
+  "toast-save-page-properties-format-failed": {};
   "toast-save-query-export-limit-failed": {};
   "toast-save-query-text-failed": {};
   "toast-save-reference-click-failed": {};

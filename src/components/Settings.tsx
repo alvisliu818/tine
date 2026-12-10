@@ -57,6 +57,7 @@ import {
   DEFAULT_ASSET_NAME_FORMAT,
   STAMPED_ASSET_NAME_FORMAT,
 } from "../assetSettings";
+import { pagePropertyFormat, setPagePropertyFormat } from "../pagePropertyFormat";
 import { MEDIA_EDITORS, type MediaEditor } from "../mediaEditors";
 import { detectMediaEditorCommand, mediaEditorCommand, setMediaEditorCommand } from "../mediaEditorSettings";
 import { formatAssetName } from "../media";
@@ -1395,6 +1396,21 @@ function FilesTab(props: { search: string }): JSX.Element {
   };
   return (
     <>
+      <Field
+        setting={settings["settings-page-properties-format"]}
+        hint={<><Rich message={settingHint(settings["settings-page-properties-format"])} /></>}
+      >
+        <div class="settings-segment">
+          <button
+            classList={{ active: pagePropertyFormat() === "obsidian" }}
+            onClick={() => setPagePropertyFormat("obsidian")}
+          >{t("settings-page-properties-format-obsidian")}</button>
+          <button
+            classList={{ active: pagePropertyFormat() === "tine" }}
+            onClick={() => setPagePropertyFormat("tine")}
+          >{t("settings-page-properties-format-tine")}</button>
+        </div>
+      </Field>
       <div class="settings-section">{t("settings-ui-asset-names")}</div>
       <Field
         setting={settings["settings-ui-new-asset-filename"]}
