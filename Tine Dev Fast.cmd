@@ -60,29 +60,12 @@ cd /d "%TINE_DIR%" || (
 echo Stopping a stale Vite from this tree...
 powershell -NoProfile -Command "$root = '%TINE_DIR%'; $c = Get-NetTCPConnection -LocalPort %VITE_PORT% -State Listen -ErrorAction SilentlyContinue; if ($c) { foreach ($x in $c) { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $x.OwningProcess) -ErrorAction SilentlyContinue; if ($p -and $p.CommandLine -like ('*' + $root + '\node_modules*vite*')) { Stop-Process -Id $x.OwningProcess -Force; Write-Host 'Freed port %VITE_PORT% from a stale vite.' } } }"
 
-echo Starting Vite...
-powershell -NoProfile -Command "Start-Process -FilePath 'node' -ArgumentList @('%VITE_JS%','--port','%VITE_PORT%','--strictPort') -WorkingDirectory '%TINE_DIR%' -RedirectStandardOutput '%VITE_OUT%' -RedirectStandardError '%VITE_ERR%' -WindowStyle Hidden"
-
-powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $deadline) { try { $r = Invoke-WebRequest -Uri 'http://localhost:%VITE_PORT%/' -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -ge 200) { exit 0 } } catch {}; Start-Sleep -Milliseconds 400 }; exit 1"
-if errorlevel 1 (
-  echo Vite did not become ready on port %VITE_PORT%.
-  if exist "%VITE_ERR%" type "%VITE_ERR%"
-  if exist "%VITE_OUT%" type "%VITE_OUT%"
-  powershell -NoProfile -Command "$root = '%TINE_DIR%'; $c = Get-NetTCPConnection -LocalPort %VITE_PORT% -State Listen -ErrorAction SilentlyContinue; if ($c) { foreach ($x in $c) { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $x.OwningProcess) -ErrorAction SilentlyContinue; if ($p -and $p.CommandLine -like ('*' + $root + '\node_modules*vite*')) { Stop-Process -Id $x.OwningProcess -Force } } }"
-  pause
-  exit /b 1
-)
-
-echo Vite ready on http://localhost:%VITE_PORT%
-echo Launching prebuilt Tine debug binary...
-echo Close Tine to stop Vite and return here.
+echo Starting Vite and Tine under one job object...
+echo Close Tine to stop Vite, or close this window to stop Tine and Vite together.
 echo.
 
-"%TINE_EXE%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TINE_DIR%\scripts\tine-dev-fast-supervise.ps1" -TreeRoot "%TINE_DIR%" -ExePath "%TINE_EXE%" -ViteJs "%VITE_JS%" -VitePort %VITE_PORT% -ViteOut "%VITE_OUT%" -ViteErr "%VITE_ERR%"
 set "TINE_EXIT=%errorlevel%"
-
-echo Stopping Vite...
-powershell -NoProfile -Command "$root = '%TINE_DIR%'; $c = Get-NetTCPConnection -LocalPort %VITE_PORT% -State Listen -ErrorAction SilentlyContinue; if ($c) { foreach ($x in $c) { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $x.OwningProcess) -ErrorAction SilentlyContinue; if ($p -and $p.CommandLine -like ('*' + $root + '\node_modules*vite*')) { Stop-Process -Id $x.OwningProcess -Force } } }"
 
 echo.
 echo Tine Dev Fast exited, code %TINE_EXIT%.
