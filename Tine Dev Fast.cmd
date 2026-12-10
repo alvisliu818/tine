@@ -67,7 +67,10 @@ echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TINE_DIR%\scripts\tine-dev-fast-supervise.ps1" -TreeRoot "%TINE_DIR%" -ExePath "%TINE_EXE%" -ViteJs "%VITE_JS%" -VitePort %VITE_PORT% -ViteOut "%VITE_OUT%" -ViteErr "%VITE_ERR%"
 set "TINE_EXIT=%errorlevel%"
 
-echo.
-echo Tine Dev Fast exited, code %TINE_EXIT%.
-pause
+rem A normal Tine close takes this window with it; only a failure waits for a key.
+if not "%TINE_EXIT%"=="0" (
+  echo.
+  echo Tine Dev Fast exited, code %TINE_EXIT%.
+  pause
+)
 exit /b %TINE_EXIT%
