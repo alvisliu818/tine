@@ -19,14 +19,16 @@ if not exist "%TINE_DIR%\package.json" (
 if not exist "%TINE_EXE%" (
   echo Prebuilt debug binary not found:
   echo   %TINE_EXE%
-  echo Run "Tine Dev.cmd" once to compile Rust, then use this fast launcher.
+  echo Run "pnpm install --frozen-lockfile" and
+  echo "node_modules\.bin\tauri.cmd dev --config src-tauri\tauri.dev.conf.json"
+  echo once to compile Rust, then use this fast launcher.
   pause
   exit /b 1
 )
 
 if not exist "%VITE_JS%" (
   echo Vite is not installed.
-  echo Run "Tine Dev.cmd" once to install dependencies.
+  echo Run "pnpm install --frozen-lockfile" once in this source tree.
   pause
   exit /b 1
 )
