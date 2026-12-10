@@ -193,7 +193,11 @@ try {
   Write-Host 'Close Tine to stop Vite, or close this window to stop Tine and Vite together.'
   Write-Host ''
 
-  $app = Start-Process -FilePath $ExePath -WorkingDirectory $TreeRoot -PassThru
+  # The debug binary is a console-subsystem exe (main.rs keeps the console in
+  # debug builds so logs stay readable). Launched through the shell it would get
+  # a second black console next to this window, so start it in this console and
+  # let its stdout/stderr land here.
+  $app = Start-Process -FilePath $ExePath -WorkingDirectory $TreeRoot -NoNewWindow -PassThru
   if (-not [TineJobObject]::AssignProcessId($job, $app.Id)) {
     Write-Warning ("Could not attach Tine (PID {0}) to the job." -f $app.Id)
   }
