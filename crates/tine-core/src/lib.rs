@@ -30,6 +30,8 @@ pub mod org;
 mod outline;
 pub mod page_header;
 pub mod page_properties;
+/// Obsidian YAML frontmatter ⇄ Tine's `key::` page properties (text only).
+pub mod page_properties_yaml;
 pub mod pdf;
 pub mod projection;
 pub use tine_outline::page_property_edit;

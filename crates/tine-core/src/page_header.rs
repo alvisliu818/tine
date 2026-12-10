@@ -86,9 +86,26 @@ pub fn is_alias_key(key: &str) -> bool {
     key == "alias" || key == "aliases"
 }
 
+/// The header text a page's properties are read from, as Tine's preamble.
+///
+/// A Markdown page may keep its properties in Obsidian's YAML frontmatter
+/// instead of a `key::` pre-block ([`crate::page_properties_yaml`]); every reader
+/// of page properties goes through this one conversion, so aliases, property
+/// queries and the page's own chips see the same properties either way.
+fn header_as_preamble(text: &str, is_org: bool) -> Option<String> {
+    if is_org {
+        return None;
+    }
+    crate::page_properties_yaml::preamble(text)
+}
+
 /// Page properties owned by lsdoc, including Org directives and head drawers.
 /// O(input bytes + AST nodes), without I/O; literal/prose entries are excluded.
+/// A Markdown header in Obsidian's YAML frontmatter is read as the `key::`
+/// preamble it stands for.
 pub fn page_property_lines(text: &str, is_org: bool) -> Vec<(String, String)> {
+    let as_preamble = header_as_preamble(text, is_org);
+    let text = as_preamble.as_deref().unwrap_or(text);
     page_property_lines_in(
         &tine_outline::block_regions::parse_document(text, is_org),
         is_org,
@@ -123,6 +140,8 @@ pub fn page_property_lines_in(
 /// merge's reading too; a wholly quoted value is literal text), one spelling
 /// per page identity (the sorted-first). O(header bytes).
 pub fn header_alias_spellings(text: &str, is_org: bool) -> Vec<String> {
+    let as_preamble = header_as_preamble(text, is_org);
+    let text = as_preamble.as_deref().unwrap_or(text);
     let mut aliases = crate::reference_evidence::header_alias_members(text, is_org);
     aliases.sort_unstable();
     let mut seen = std::collections::HashSet::new();
@@ -140,4 +159,39 @@ pub fn page_alias_spellings(
     page_header_text(pre_block, first_root)
         .map(|text| header_alias_spellings(text, is_org))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod obsidian_header_tests {
+    use super::*;
+
+    #[test]
+    fn a_yaml_header_reads_as_page_properties() {
+        let text = "---\ntitle: 探针\ntags: [alpha, beta]\nrating: 5\n---\n\n- block\n";
+        let lines = page_property_lines(text, false);
+        assert!(lines.contains(&("title".to_owned(), "探针".to_owned())), "{lines:?}");
+        assert!(lines.contains(&("tags".to_owned(), "alpha, beta".to_owned())), "{lines:?}");
+        assert!(lines.contains(&("rating".to_owned(), "5".to_owned())), "{lines:?}");
+    }
+
+    #[test]
+    fn aliases_in_a_yaml_header_are_spelled_like_a_preamble() {
+        let pre_block = "---\nalias: [Old Name, Older]\n---";
+        let aliases = page_alias_spellings(Some(pre_block), None, false);
+        assert!(aliases.contains(&"Old Name".to_owned()), "{aliases:?}");
+        assert!(aliases.contains(&"Older".to_owned()), "{aliases:?}");
+    }
+
+    #[test]
+    fn a_logseq_preamble_is_read_exactly_as_before() {
+        let text = "title:: 探针\ntags:: alpha, beta\n\n- block\n";
+        let lines = page_property_lines(text, false);
+        assert!(lines.contains(&("title".to_owned(), "探针".to_owned())), "{lines:?}");
+        assert_eq!(page_alias_spellings(Some("alias:: Native"), None, false), vec!["Native"]);
+    }
+
+    #[test]
+    fn an_org_page_is_never_read_as_yaml() {
+        assert!(page_property_lines("---\ntitle: 探针\n---", true).is_empty());
+    }
 }

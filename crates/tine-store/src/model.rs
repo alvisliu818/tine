@@ -33,6 +33,8 @@ mod line_endings;
 #[cfg(test)]
 mod md_fidelity_corpus_tests;
 pub(crate) mod namespace_parents;
+/// Obsidian YAML frontmatter ⇄ Tine's `key::` page properties, at the DTO edges.
+pub(crate) mod obsidian_properties;
 mod page_icons;
 mod page_identity;
 pub(crate) mod page_parse;
@@ -4227,7 +4229,17 @@ impl Graph {
         // `:journal/file-name-format` — so custom-format graphs create the correct
         // file for the day instead of a misplaced default-named duplicate.)
         let dto_is_org = matches!(Format::from_path(path), Format::Org);
-        let doc = tine_core::projection::page_dto_document(page, dto_is_org);
+        let mut doc = tine_core::projection::page_dto_document(page, dto_is_org);
+        // A page whose file keeps an Obsidian YAML header is edited through
+        // Tine's `key::` preamble (page_parse::page_dto). Fold what the editor
+        // saved back into that header before the serializer sees it, so no
+        // header line is lost and the content firewalls below compare like with
+        // like (both sides then describe the file's own syntax).
+        doc.pre_block = obsidian_properties::pre_block_for_disk(
+            page.pre_block.as_deref(),
+            existing,
+            dto_is_org,
+        );
         let old = existing.map(|source| {
             #[cfg(feature = "test-faults")]
             crate::cost_counters::old_source_parse();

@@ -243,12 +243,21 @@ pub(super) fn identify_old_blocks(
 /// Build a page DTO from a cached document. `read_only` is left false here (the
 /// on-disk bytes aren't known at this point); `load_page` sets it from the file
 /// it reads.
+///
+/// A page whose file keeps its properties in an Obsidian YAML header carries
+/// that header to the editor as Tine's `key::` preamble
+/// ([`crate::model::obsidian_properties`]); the cached document itself stays
+/// exactly as the disk has it, so the write side can fold an edited preamble
+/// back into the same header.
 pub(crate) fn page_dto(entry: &PageEntry, doc: &Document) -> PageDto {
     PageDto {
         name: entry.name.clone(),
         kind: entry.kind,
         title: entry.name.clone(),
-        pre_block: doc.pre_block.clone(),
+        pre_block: crate::model::obsidian_properties::pre_block_for_editor(
+            &entry.path,
+            doc.pre_block.as_deref(),
+        ),
         blocks: doc.roots.iter().map(block_to_dto).collect(),
         rev: None,
         format: Format::from_path(&entry.path),
