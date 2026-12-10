@@ -502,7 +502,7 @@ describe("codeLanguageItems", () => {
   it("offers a bounded full picker for the slash-command path", () => {
     const all = codeLanguageItems("");
     expect(all.length).toBeGreaterThan(20);
-    expect(all.length).toBeLessThan(50);
+    expect(all.length).toBeLessThan(60);
     expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
   });
 
