@@ -533,6 +533,16 @@ mod tests {
     }
 
     #[test]
+    fn folding_a_raw_fragment_twice_keeps_one_entry() {
+        let original = "---\ntitle: 属性探针\ncover:\n  image: photo.png\nnote: kept # 注释\n---\n\n- 第一块\n";
+        let preamble = "title:: 属性探针\ncover:: {\"yaml\":\"cover:\\n  image: photo.png\"}\nnote:: {\"yaml\":\"note: kept # 注释\"}";
+        let once = fold(preamble, original).expect("header");
+        let twice = fold(preamble, &once).expect("header");
+        assert_eq!(once, twice);
+        assert_eq!(twice.matches("cover:").count(), 1);
+    }
+
+    #[test]
     fn turns_scalars_lists_and_empty_values_into_property_lines() {
         let text = header(
             "title: 属性探针\nstatus: draft\nrating: 5\ndone: true\ntags: [alpha, beta]\nempty:\ncreated: 2026-12-07",

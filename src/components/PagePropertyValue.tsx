@@ -1,4 +1,4 @@
-import { createMemo, For, Show, useContext, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, useContext, type JSX } from "solid-js";
 import type { Format } from "../render/ast";
 import {
   isLinkablePropertyKey,
@@ -10,6 +10,12 @@ import { InlineText, PageRef } from "../render/inline";
 import { linkable_property_names } from "../render/wasm/lsdoc_wasm.js";
 import { PAGE_ICON_PROPERTIES } from "../pageIconImage";
 import { QueryLocationContext, queryBlockLocation, queryPageLocation } from "../render/queryLocation";
+import { flushPage, setPageProperty } from "../document";
+
+/** The raw-YAML editor open in the page-properties rows. It lives outside the
+ *  row component so a background page reload (the save that follows any edit)
+ *  remounts the row without closing the editor mid-keystroke. */
+const [rawEditor, setRawEditor] = createSignal<{ page: string; key: string; draft: string } | null>(null);
 
 /** OG's linkable properties (alias/tags and every `:property/separated-by-commas`
  * key) display their parsed reference set, each comma item a page link.
@@ -48,6 +54,27 @@ export function PagePropertyValue(props: {
       return null;
     }
   });
+  const pageName = props.page?.name ?? "";
+  const editing = () => rawEditor()?.page === pageName && rawEditor()?.key === props.propertyKey;
+  const draft = () => {
+    const open = rawEditor();
+    return open?.page === pageName && open.key === props.propertyKey ? open.draft : "";
+  };
+  const beginEdit = (e: MouseEvent) => {
+    e.stopPropagation();
+    setRawEditor({ page: pageName, key: props.propertyKey, draft: rawYaml() ?? "" });
+  };
+  const commit = (e: MouseEvent) => {
+    e.stopPropagation();
+    const open = rawEditor();
+    if (open?.page === pageName && open.key === props.propertyKey && pageName) {
+      setPageProperty(pageName, props.propertyKey, JSON.stringify({ yaml: open.draft }));
+      // A header edit alone only marks the page dirty; ask the host to save it
+      // now, the same barrier a closed page-properties panel waits for.
+      void flushPage(pageName).catch(() => undefined);
+    }
+    setRawEditor(null);
+  };
   return (
     <Show when={rawYaml()} fallback={
       <Show when={names().length > 0}
@@ -63,7 +90,30 @@ export function PagePropertyValue(props: {
     }>
       <span class="yaml-property-value">
         <span class="yaml-property-badge">YAML</span>
-        <code>{rawYaml()}</code>
+        <Show when={!editing()} fallback={
+          <span class="yaml-property-editor" onClick={(e) => e.stopPropagation()}>
+            <textarea
+              class="yaml-property-input"
+              data-draft={draft()}
+              value={draft()}
+              spellcheck={false}
+              onInput={(e) => setRawEditor({ page: pageName, key: props.propertyKey, draft: e.currentTarget.value })}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Escape") setRawEditor(null);
+              }}
+            />
+            <span class="yaml-property-actions">
+              <button class="yaml-property-save" onClick={commit}>保存</button>
+              <button class="yaml-property-cancel" onClick={(e) => { e.stopPropagation(); setRawEditor(null); }}>取消</button>
+            </span>
+          </span>
+        }>
+          <code>{rawYaml()}</code>
+          <Show when={props.page?.name}>
+            <button class="yaml-property-edit" title="编辑这段 YAML" onClick={beginEdit}>编辑</button>
+          </Show>
+        </Show>
       </span>
     </Show>
   );

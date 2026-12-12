@@ -3286,6 +3286,7 @@ html[data-system-insets="native-viewport"] {
 .yaml-property-value {
   display: inline-flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 6px;
   max-width: 100%;
   vertical-align: top;
@@ -3314,6 +3315,54 @@ html[data-system-insets="native-viewport"] {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.yaml-property-edit,
+.yaml-property-save,
+.yaml-property-cancel {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.yaml-property-edit:hover,
+.yaml-property-save:hover,
+.yaml-property-cancel:hover {
+  color: var(--text-normal);
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+}
+
+.yaml-property-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(520px, 100%);
+}
+
+.yaml-property-input {
+  width: 100%;
+  min-height: 6.5em;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 4px;
+  background: var(--bg-primary, transparent);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.yaml-property-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .page-loading {
