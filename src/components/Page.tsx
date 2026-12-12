@@ -1371,31 +1371,32 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
         inGraph={!props.page.guide}
         onEdit={editPageHeader}
       />
-      <Show when={shownHeaderProperties().length}>
-        <div class="page-properties" onClick={editPageHeader}>
-          {/* `alias` is surfaced by AliasGroupHeader. */}
-          <For each={shownHeaderProperties()}>
-            {([key, value]) => (
-              <div class="prop-row">
-                <span class="prop-key"><Show when={!props.page.guide} fallback={key}><PropertyKey name={key} /></Show></span>{props.page.guide ? " " : ": "}
-                <span class="prop-value">
-                  <PagePropertyValue propertyKey={key} value={value} format={props.page.format} page={props.page} />
-                </span>
-                <ObsidianPropertyType propertyKey={key} />
-              </div>
-            )}
-          </For>
-          <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide}>
-            <button
-              class="page-yaml-edit"
-              title="编辑当前页完整 YAML frontmatter"
-              onClick={openFullYamlFrontmatter}
-            >
-              完整 YAML
-            </button>
-          </Show>
-        </div>
-      </Show>
+      <div
+        class={shownHeaderProperties().length ? "page-properties" : "page-properties page-properties-empty"}
+        onClick={editPageHeader}
+      >
+        {/* `alias` is surfaced by AliasGroupHeader. */}
+        <For each={shownHeaderProperties()}>
+          {([key, value]) => (
+            <div class="prop-row">
+              <span class="prop-key"><Show when={!props.page.guide} fallback={key}><PropertyKey name={key} /></Show></span>{props.page.guide ? " " : ": "}
+              <span class="prop-value">
+                <PagePropertyValue propertyKey={key} value={value} format={props.page.format} page={props.page} />
+              </span>
+              <ObsidianPropertyType propertyKey={key} />
+            </div>
+          )}
+        </For>
+        <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide}>
+          <button
+            class="page-yaml-edit"
+            title="编辑当前页完整 YAML frontmatter"
+            onClick={openFullYamlFrontmatter}
+          >
+            完整 YAML
+          </button>
+        </Show>
+      </div>
       <Show when={props.page.kind === "page" && hasMarker(headerProperties(), JOURNAL_SECTIONS_MARKER)}>
         <JournalSectionsHeader />
       </Show>

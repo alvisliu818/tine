@@ -3189,6 +3189,14 @@ html[data-system-insets="native-viewport"] {
 }
 .page-properties { font-size: 14px; }
 
+/* 没有可显示的行（例如键名带引号或冒号）时，容器只承载「完整 YAML」
+   入口，不要留下一条空的属性背景。 */
+.page-properties-empty {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
 /* Escape hatch for values a `key::` line cannot hold: open the host's full
    YAML frontmatter editor instead of making the user find the command. */
 .page-yaml-edit {
