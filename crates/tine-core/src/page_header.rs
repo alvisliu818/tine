@@ -191,6 +191,14 @@ mod obsidian_header_tests {
     }
 
     #[test]
+    fn a_raw_yaml_fragment_property_is_still_a_page_header() {
+        let preamble = "title:: 探针\nstatus:: draft\ncover:: {\"__yaml__\":\"cover:\\n  image: photo.png\"}";
+        assert!(is_page_header_candidate(preamble), "{:?}", page_property_lines(preamble, false));
+        let lines = page_property_lines(preamble, false);
+        assert!(lines.iter().any(|(key, value)| key == "cover" && value.contains("__yaml__")), "{lines:?}");
+    }
+
+    #[test]
     fn an_org_page_is_never_read_as_yaml() {
         assert!(page_property_lines("---\ntitle: 探针\n---", true).is_empty());
     }

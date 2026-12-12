@@ -35,16 +35,36 @@ export function PagePropertyValue(props: {
       ? linkable_property_names(props.value, props.format === "org")
       : [],
   );
+  // A value the Obsidian bridge cannot put on one property line is carried as
+  // {"yaml":"<the entry's own YAML lines>"}. Show it as the YAML it is instead
+  // of letting markdown turn `__yaml__` into bold and `\n` into a stray `n`.
+  const rawYaml = createMemo(() => {
+    const text = props.value.trim();
+    if (!text.startsWith("{") || !text.includes('"yaml"')) return null;
+    try {
+      const parsed = JSON.parse(text) as { yaml?: unknown };
+      return typeof parsed.yaml === "string" ? parsed.yaml : null;
+    } catch {
+      return null;
+    }
+  });
   return (
-    <Show when={names().length > 0}
-      fallback={<Show when={!PAGE_ICON_PROPERTIES.includes(props.propertyKey.toLowerCase()) && !isQuotedPagePropertyValue(props.value)} fallback={props.value}>
-        <QueryLocationContext.Provider value={location()}>
-          <InlineText text={props.value} format={props.format} blockId={props.blockId} macroExpansion={props.macroExpansion} />
-        </QueryLocationContext.Provider>
-      </Show>}>
-      <For each={names()}>
-        {(name, index) => <>{index() > 0 ? ", " : ""}<PageRef name={name} alias={name} blockId={props.blockId} /></>}
-      </For>
+    <Show when={rawYaml()} fallback={
+      <Show when={names().length > 0}
+        fallback={<Show when={!PAGE_ICON_PROPERTIES.includes(props.propertyKey.toLowerCase()) && !isQuotedPagePropertyValue(props.value)} fallback={props.value}>
+          <QueryLocationContext.Provider value={location()}>
+            <InlineText text={props.value} format={props.format} blockId={props.blockId} macroExpansion={props.macroExpansion} />
+          </QueryLocationContext.Provider>
+        </Show>}>
+        <For each={names()}>
+          {(name, index) => <>{index() > 0 ? ", " : ""}<PageRef name={name} alias={name} blockId={props.blockId} /></>}
+        </For>
+      </Show>
+    }>
+      <span class="yaml-property-value">
+        <span class="yaml-property-badge">YAML</span>
+        <code>{rawYaml()}</code>
+      </span>
     </Show>
   );
 }

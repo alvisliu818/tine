@@ -25,14 +25,19 @@
 //! The format is detected per file: a header at the very top of the file means
 //! Obsidian properties; a Logseq page is left exactly as it was.
 
+//! A header whose every line is something a property line cannot express is no
+//! longer hidden: complex values travel as JSON-wrapped raw YAML fragments, so
+//! the editor sees every top-level key and a save can replace exactly the lines
+//! it edited.
+
 use crate::model::*;
 use tine_core::page_properties_yaml::{fold, has_header, preamble};
 
 /// The pre-block a page DTO carries to the editor for `pre_block` on disk.
 ///
-/// A header whose every line is something a property line cannot express (a
-/// nested map, a block scalar, a commented value) yields `None`: the editor has
-/// no properties to show, and the file keeps its header untouched.
+/// Scalars and scalar lists become ordinary `key::` lines; nested maps, block
+/// scalars, list maps, anchors and commented values become a JSON-wrapped raw
+/// YAML fragment. `None` only when the header has no keys at all.
 pub(crate) fn pre_block_for_editor(path: &Path, pre_block: Option<&str>) -> Option<String> {
     if !matches!(Format::from_path(path), Format::Md) {
         return pre_block.map(str::to_owned);
@@ -111,10 +116,16 @@ mod tests {
             pre_block_for_editor(Path::new("pages/p.md"), Some("title:: native")).as_deref(),
             Some("title:: native"),
         );
-        // A header the editor cannot express shows nothing, and stays on disk.
+        // A complex header is shown as a raw YAML fragment, not hidden.
+        let complex = pre_block_for_editor(
+            Path::new("pages/p.md"),
+            Some(&header("cover:\n  image: x.png")),
+        )
+        .unwrap();
+        assert!(complex.starts_with("cover:: {\"yaml\":"));
         assert_eq!(
-            pre_block_for_editor(Path::new("pages/p.md"), Some(&header("cover:\n  image: x.png"))),
-            None,
+            fold(&complex, &header("cover:\n  image: x.png")),
+            Some(header("cover:\n  image: x.png")),
         );
     }
 
@@ -139,10 +150,11 @@ mod tests {
         let store = std::sync::Arc::new(crate::Store::open(&dir, Default::default()).unwrap().0);
         let id = PageId::from("pages/p.md");
         let dto = store.page(&id).unwrap().doc;
-        assert_eq!(
-            dto.pre_block.as_deref(),
-            Some("title:: 探针\nstatus:: draft"),
-            "the editor gets Tine's preamble for the file's header",
+        assert!(
+            dto.pre_block
+                .as_deref()
+                .is_some_and(|pb| pb.contains("cover:: {\"yaml\":")),
+            "the editor gets a raw fragment for the nested map too",
         );
 
         let unchanged = store
@@ -156,7 +168,10 @@ mod tests {
         );
 
         let mut edited = dto.clone();
-        edited.pre_block = Some("title:: 探针\nstatus:: done".into());
+        edited.pre_block = dto
+            .pre_block
+            .as_deref()
+            .map(|pb| pb.replace("status:: draft", "status:: done"));
         let saved = store
             .page_plan(None)
             .serialize_host_input(&id.file(), &edited, Some(disk.as_bytes()))
@@ -164,7 +179,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(saved.0).unwrap(),
             "---\ntitle: 探针\nstatus: done\ncover:\n  image: photo.png\n---\n\n- 第一块\n",
-            "the edit lands in the header and the key the editor never saw survives",
+            "the edit lands in the header and the untouched raw fragment survives",
         );
         store.close();
         let _ = std::fs::remove_dir_all(&dir);

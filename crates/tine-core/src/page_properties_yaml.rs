@@ -20,11 +20,18 @@
 //!     header line by line, so comments, ordering, quoting and every key the
 //!     editor never saw survive a save.
 //!
-//! Only what both sides can express takes part: scalars, empty values and
-//! sequences of scalars. Multi-line values, nested maps, lists of maps,
-//! anchors and values carrying a YAML comment stay in the header untouched —
-//! the editor never sees them, so a save can never drop them (a preamble the
-//! editor emptied removes the representable keys, not these). `tine.*` keys
+//! Scalars, empty values and sequences of scalars are shown as ordinary
+//! property lines. A value a line cannot hold — a nested map, a list of maps, a
+//! block scalar, an anchored value or a value with an inline comment — is shown
+//! as a JSON-wrapped raw YAML fragment instead:
+//!
+//! ```text
+//! cover:: {"yaml":"cover:\n  image: photo.png"}
+//! ```
+//!
+//! That keeps every top-level key visible and editable in Tine. The fragment is
+//! the entry's own source lines, so an untouched value still round-trips byte
+//! for byte; editing the fragment replaces exactly those lines. `tine.*` keys
 //! are Tine's own page metadata and stay hidden, except
 //! `tine.journal-sections`, which marks the page whose queries show under
 //! today's journal.
@@ -62,12 +69,6 @@ fn property_line(line: &str) -> Option<(&str, &str)> {
 /// Whether `text` opens with an Obsidian YAML frontmatter fence.
 pub fn has_header(text: &str) -> bool {
     leading_fence(text).is_some()
-}
-
-/// Whether `text` opens with the `key::` preamble the editor produces (tests).
-#[cfg(test)]
-fn opens_with_preamble(text: &str) -> bool {
-    !text.starts_with("---") && property_line(text.lines().next().unwrap_or("")).is_some()
 }
 
 /// The inner lines of a header at the very top of `text`, and whether it closes.
@@ -110,6 +111,10 @@ fn list_key(key: &str) -> bool {
     )
 }
 
+/// A value the editor cannot put on one `key::` line is carried as a JSON
+/// object with this key holding the entry's original YAML lines.
+const RAW_VALUE_KEY: &str = "yaml";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValueKind {
     Scalar,
@@ -139,14 +144,15 @@ impl HeaderBlock<'_> {
         match self.kind {
             ValueKind::List => self.items.join(", "),
             ValueKind::Null => String::new(),
-            _ => unquote(self.value),
+            ValueKind::Other => raw_payload(&self.lines),
+            ValueKind::Scalar => unquote(self.value),
         }
     }
 
     fn representable(&self) -> bool {
         self.key
             .as_deref()
-            .is_some_and(|key| self.kind != ValueKind::Other && !hidden_key(key))
+            .is_some_and(|key| !hidden_key(key))
     }
 }
 
@@ -198,7 +204,7 @@ fn parse_header<'a>(inner: &[&'a str]) -> Vec<HeaderBlock<'a>> {
             let all_items = block.value.trim().is_empty()
                 && items
                     .iter()
-                    .all(|item| (*item == "-" || item.starts_with("- ")) && !item.starts_with("- -"));
+                    .all(|item| (*item == "-" || item.starts_with("- ")) && block_item_is_scalar(item));
             if all_items {
                 block.kind = ValueKind::List;
                 block.items = items
@@ -216,6 +222,12 @@ fn parse_header<'a>(inner: &[&'a str]) -> Vec<HeaderBlock<'a>> {
         }
     }
     blocks
+}
+
+/// Whether a block-list item is one scalar, not a nested list or mapping.
+fn block_item_is_scalar(item: &str) -> bool {
+    let body = item.trim_start_matches('-').trim();
+    !body.is_empty() && !body.starts_with('-') && !body.contains(": ") && !body.ends_with(':')
 }
 
 fn classify(value: &str) -> ValueKind {
@@ -293,6 +305,23 @@ fn unquote(text: &str) -> String {
     value.to_owned()
 }
 
+/// Encode a complex entry's source lines as the one-line JSON the editor shows.
+fn raw_payload(lines: &[&str]) -> String {
+    let text = lines.join("\n");
+    serde_json::json!({ RAW_VALUE_KEY: text }).to_string()
+}
+
+/// Decode an edited raw fragment back into the lines that replace the entry.
+fn raw_lines(value: &str) -> Option<Vec<String>> {
+    let parsed: serde_json::Value = serde_json::from_str(value.trim()).ok()?;
+    let text = parsed.get(RAW_VALUE_KEY)?.as_str()?;
+    Some(
+        text.split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+            .collect(),
+    )
+}
+
 /// The preamble the editor should see for a disk header.
 ///
 /// `None` when the text carries no header, and also when nothing in the header
@@ -345,6 +374,8 @@ pub fn fold(preamble: &str, original: &str) -> Option<String> {
         written.insert(key);
         if *value == block.editor_value() {
             lines.extend(block.lines.iter().map(|line| line.to_string()));
+        } else if block.kind == ValueKind::Other {
+            lines.extend(rewritten_raw_lines(&block, value));
         } else {
             lines.push(rewritten_line(&block, value));
         }
@@ -375,6 +406,30 @@ fn header_of(pairs: &[(String, String)]) -> Option<String> {
         .map(|(key, value)| new_line(key, value))
         .collect();
     (!lines.is_empty()).then(|| format!("---\n{}\n---", lines.join("\n")))
+}
+
+/// An edited raw entry: the JSON fragment's YAML lines when they still describe
+/// the same key, otherwise the typed text as that key's scalar value.
+fn rewritten_raw_lines(block: &HeaderBlock<'_>, value: &str) -> Vec<String> {
+    let key = block.key.clone().unwrap_or_default();
+    let Some(raw) = raw_lines(value) else {
+        return vec![if value.trim().is_empty() {
+            format!("{key}:")
+        } else {
+            format!("{key}: {}", yaml_scalar(value.trim()))
+        }];
+    };
+    let keeps_key = raw
+        .first()
+        .is_some_and(|line| line.trim_start().starts_with(&format!("{key}:")));
+    if keeps_key {
+        return raw;
+    }
+    vec![if raw.iter().all(|line| line.trim().is_empty()) {
+        format!("{key}:")
+    } else {
+        format!("{key}: {}", yaml_scalar(&raw.join("\n")))
+    }]
 }
 
 /// An edited value, keeping the entry's own shape (list stays a list, a number
@@ -504,9 +559,21 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_lists_is_not_a_property_the_editor_can_show() {
+    fn a_list_of_lists_is_shown_as_a_raw_yaml_fragment() {
         let text = header("matrix:\n  - - a\n    - b\ntitle: visible");
-        assert_eq!(preamble(&text).as_deref(), Some("title:: visible"));
+        let shown = preamble(&text).unwrap();
+        assert!(shown.contains("matrix:: {\"yaml\":"));
+        assert!(shown.contains("title:: visible"));
+        assert_eq!(fold(&shown, &text).unwrap(), text);
+    }
+
+    #[test]
+    fn a_block_list_of_maps_is_a_raw_fragment_not_a_scalar_list() {
+        let text = header("authors:\n  - name: alvis\n    role: owner\ntags:\n  - alpha");
+        let shown = preamble(&text).unwrap();
+        assert!(shown.contains("authors:: {\"yaml\":"));
+        assert!(shown.contains("tags:: alpha"));
+        assert_eq!(fold(&shown, &text).unwrap(), text);
     }
 
     #[test]
@@ -519,11 +586,26 @@ mod tests {
     }
 
     #[test]
-    fn hides_what_a_property_line_cannot_express() {
+    fn complex_values_are_visible_as_raw_fragments_and_stay_hidden_only_as_tine_keys() {
         let text = header(
             "cover:\n  image: photo.png\nbody: |\n  two lines\nnote: kept # comment\ntine.col-widths: 1,2\ntitle: visible",
         );
-        assert_eq!(preamble(&text).as_deref(), Some("title:: visible"));
+        let shown = preamble(&text).unwrap();
+        assert!(shown.contains("cover:: {\"yaml\":"));
+        assert!(shown.contains("body:: {\"yaml\":"));
+        assert!(shown.contains("note:: {\"yaml\":"));
+        assert!(!shown.contains("tine.col-widths"));
+        assert!(shown.contains("title:: visible"));
+        assert_eq!(fold(&shown, &text).unwrap(), text);
+    }
+
+    #[test]
+    fn an_edited_raw_fragment_replaces_the_entries_lines() {
+        let text = header("cover:\n  image: photo.png\ntitle: visible");
+        let shown = preamble(&text).unwrap();
+        let edited = shown.replace("photo.png", "new.png");
+        let folded = fold(&edited, &text).unwrap();
+        assert_eq!(folded, header("cover:\n  image: new.png\ntitle: visible"));
     }
 
     #[test]
@@ -533,10 +615,9 @@ mod tests {
     }
 
     #[test]
-    fn an_emptied_preamble_removes_the_representable_keys_only() {
+    fn an_emptied_preamble_removes_every_key_now_that_all_are_visible() {
         let text = header("cover:\n  image: photo.png\ntitle: 探针");
-        let folded = fold("", &text).expect("header stays for what a preamble cannot hold");
-        assert_eq!(folded, header("cover:\n  image: photo.png"));
+        assert_eq!(fold("", &text), None);
     }
 
     #[test]

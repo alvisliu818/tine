@@ -3281,6 +3281,41 @@ html[data-system-insets="native-viewport"] {
   font-weight: 500;
 }
 
+/* An Obsidian YAML value a property line cannot hold. Show the entry's own
+   YAML lines in a compact, scrollable code block instead of escaped JSON. */
+.yaml-property-value {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.yaml-property-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+}
+
+.yaml-property-value code {
+  display: block;
+  max-height: 7.5em;
+  overflow: auto;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .page-loading {
   height: calc(50vh / var(--interface-zoom, 1));
 }
