@@ -17,6 +17,7 @@ import type { RenameDone, RenamedPage, RenameProbeText, RenameTouchedPage } from
 import { graphMeta, setGraphMeta } from "../graphSession";
 import { adoptRenamedFavorites } from "../favorites";
 import { activeElement, isHTMLElementNode } from "../windowRealm";
+import { isObsidianEmbed } from "../obsidianEmbed";
 
 /** `follow`: the rename's one map (`followRename`). `reopened`: the page the
  *  initiating dialog reopens under its new name itself. */
@@ -118,7 +119,7 @@ function reportSiteExceptions(from: string, report: RenameDone): void {
  *  own transaction after the page operation. An own write raises no config
  *  event, so the window adopts the backend's answer; it computes nothing. */
 function adoptConfigStep(page: string, step: Pick<RenameDone, "home_page" | "favorites" | "config_skipped">): void {
-  if (step.config_skipped) pushToast(msg("graph-rewrite-config-skipped", { page, reason: step.config_skipped }), "warn", { sticky: true });
+  if (step.config_skipped && !isObsidianEmbed()) pushToast(msg("graph-rewrite-config-skipped", { page, reason: step.config_skipped }), "warn", { sticky: true });
   const home = step.home_page;
   const meta = graphMeta();
   if (home && meta) setGraphMeta({ ...meta, default_home: home });
@@ -135,7 +136,7 @@ export async function followPageIdentity(path: string, old: string): Promise<voi
     const result = await writeOwned(owner, backend().followPageIdentity(path, old));
     if (result.kind === "current") adoptConfigStep(old, result.value);
   } catch (error) {
-    if (owner()) pushToast(msg("graph-rewrite-config-skipped", { page: old, reason: String(error) }), "warn", { sticky: true });
+    if (owner() && !isObsidianEmbed()) pushToast(msg("graph-rewrite-config-skipped", { page: old, reason: String(error) }), "warn", { sticky: true });
   }
 }
 
