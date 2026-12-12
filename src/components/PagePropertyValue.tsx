@@ -11,6 +11,7 @@ import { linkable_property_names } from "../render/wasm/lsdoc_wasm.js";
 import { PAGE_ICON_PROPERTIES } from "../pageIconImage";
 import { QueryLocationContext, queryBlockLocation, queryPageLocation } from "../render/queryLocation";
 import { flushPage, setPageProperty } from "../document";
+import { backend } from "../backend";
 
 /** The raw-YAML editor open in the page-properties rows. It lives outside the
  *  row component so a background page reload (the save that follows any edit)
@@ -39,6 +40,21 @@ function validateRawYaml(key: string, text: string): string | null {
     }
   }
   return null;
+}
+
+/** Ask the host's real YAML parser (Obsidian `parseYaml`) before writing a raw
+ *  fragment. Tauri has no such method: it keeps the cheap checks above. */
+async function validateRawYamlWithHost(text: string): Promise<string | null> {
+  const host = backend() as unknown as {
+    validateYaml?: (text: string) => Promise<{ ok?: boolean; error?: string }>;
+  };
+  if (!host.validateYaml) return null;
+  try {
+    const answer = await host.validateYaml(text);
+    return answer?.ok === false ? answer.error ?? "YAML 语法错误" : null;
+  } catch (error) {
+    return String((error as Error)?.message ?? error);
+  }
 }
 
 /** OG's linkable properties (alias/tags and every `:property/separated-by-commas`
@@ -88,11 +104,12 @@ export function PagePropertyValue(props: {
     e.stopPropagation();
     setRawEditor({ page: pageName, key: props.propertyKey, draft: rawYaml() ?? "" });
   };
-  const commit = (e: MouseEvent) => {
+  const commit = async (e: MouseEvent) => {
     e.stopPropagation();
     const open = rawEditor();
     if (open?.page === pageName && open.key === props.propertyKey && pageName) {
-      const error = validateRawYaml(props.propertyKey, open.draft);
+      const error = validateRawYaml(props.propertyKey, open.draft)
+        ?? await validateRawYamlWithHost(open.draft);
       if (error) {
         setRawEditor({ ...open, error });
         return;
