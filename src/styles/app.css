@@ -3281,6 +3281,20 @@ html[data-system-insets="native-viewport"] {
   font-weight: 500;
 }
 
+/* Obsidian `.obsidian/types.json` 的属性类型，只读提示。 */
+.obsidian-prop-type {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 14px;
+  vertical-align: 1px;
+  opacity: 0.8;
+}
+
 /* An Obsidian YAML value a property line cannot hold. Show the entry's own
    YAML lines in a compact, scrollable code block instead of escaped JSON. */
 .yaml-property-value {

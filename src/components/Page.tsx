@@ -1017,6 +1017,29 @@ function ZoomedView(props: { id: string }): JSX.Element {
   );
 }
 
+const OBSIDIAN_PROPERTY_TYPE_LABEL: Record<string, string> = {
+  aliases: "aliases",
+  checkbox: "checkbox",
+  date: "date",
+  list: "list",
+  number: "number",
+  tags: "tags",
+  text: "text",
+};
+
+/** `.obsidian/types.json` 里声明过的类型，只在页面属性行末尾显示只读徽标。 */
+function ObsidianPropertyType(props: { propertyKey: string }): JSX.Element {
+  const type = () => {
+    const types = graphMeta()?.obsidian_property_types;
+    return types?.[props.propertyKey.trim().toLowerCase()] ?? null;
+  };
+  return <Show when={type()}>{(value) =>
+    <span class="obsidian-prop-type" title={`Obsidian 属性类型: ${value()}`}>
+      {OBSIDIAN_PROPERTY_TYPE_LABEL[value()] ?? value()}
+    </span>
+  }</Show>;
+}
+
 function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
@@ -1344,6 +1367,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
                 <span class="prop-value">
                   <PagePropertyValue propertyKey={key} value={value} format={props.page.format} page={props.page} />
                 </span>
+                <ObsidianPropertyType propertyKey={key} />
               </div>
             )}
           </For>

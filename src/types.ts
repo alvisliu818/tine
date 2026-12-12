@@ -816,6 +816,8 @@ export interface GraphMeta {
   enable_timetracking: boolean; // :feature/enable-timetracking?, default true
   enable_search_remove_accents: boolean; // :feature/enable-search-remove-accents?, default true
   show_brackets: boolean; // :ui/show-brackets?, default true
+  /** Obsidian `.obsidian/types.json` 的只读副本：属性名（小写）→ 类型。 */
+  obsidian_property_types?: Record<string, string>;
   /** Effective :ui/enable-tooltip? (page, tag and block-reference previews), resolved by Rust. */
   enable_tooltip: boolean;
   /** Effective :shortcut/doc-mode-enter-for-new-block?, resolved by Rust. */
