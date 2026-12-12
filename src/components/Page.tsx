@@ -1040,6 +1040,20 @@ function ObsidianPropertyType(props: { propertyKey: string }): JSX.Element {
   }</Show>;
 }
 
+/** The host supplies this only inside the Obsidian embed. */
+function fullYamlEditor(): (() => Promise<boolean>) | null {
+  const open = (window as unknown as { __tineOpenYamlFrontmatter?: () => Promise<boolean> })
+    .__tineOpenYamlFrontmatter;
+  return typeof open === "function" ? open : null;
+}
+
+/** 一行放不下的嵌套值、块标量和注释，从这里回到完整 frontmatter 编辑器。 */
+function openFullYamlFrontmatter(event: MouseEvent): void {
+  event.stopPropagation();
+  const open = fullYamlEditor();
+  if (open) void open();
+}
+
 function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
@@ -1371,6 +1385,15 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
               </div>
             )}
           </For>
+          <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide}>
+            <button
+              class="page-yaml-edit"
+              title="编辑当前页完整 YAML frontmatter"
+              onClick={openFullYamlFrontmatter}
+            >
+              完整 YAML
+            </button>
+          </Show>
         </div>
       </Show>
       <Show when={props.page.kind === "page" && hasMarker(headerProperties(), JOURNAL_SECTIONS_MARKER)}>

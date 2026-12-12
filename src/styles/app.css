@@ -3189,6 +3189,26 @@ html[data-system-insets="native-viewport"] {
 }
 .page-properties { font-size: 14px; }
 
+/* Escape hatch for values a `key::` line cannot hold: open the host's full
+   YAML frontmatter editor instead of making the user find the command. */
+.page-yaml-edit {
+  display: block;
+  width: fit-content;
+  margin: 6px 0 0 auto;
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.page-yaml-edit:hover {
+  color: var(--text-normal);
+  border-color: var(--text-muted);
+}
+
 /* Read-only org page: a quiet banner + a non-text cursor on every block, so it's
    clear the page is viewable but not editable here. */
 .page-readonly-banner {
