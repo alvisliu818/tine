@@ -18,6 +18,7 @@ import { dismissToast, pushToast, toasts } from "../../toasts";
 import { clearOnBindingInvalidated } from "../../binding";
 import { blockHasFoldableBody, blockHasPageEmbed } from "./blocks";
 import { queryOptionFolds, storedFold } from "./queryFoldOption";
+import { pagePropertiesReadOnly } from "../../pagePropertiesReadOnly";
 
 /** Pure Markdown property rewrite for one compound store mutation. It scans only
  * the canonical head (title — or, when the first line is itself a property, no
@@ -294,6 +295,7 @@ export function pageOpening(page: ReadonlyFeedPage): { properties: string | null
  * first-root editor. This is representation-only: no undo entry, dirty flag or
  * save is created until the user actually changes the node. */
 export function beginPageHeaderEdit(pageName: string): string | null {
+  if (pagePropertiesReadOnly()) return null;
   const page = pageByName(pageName);
   if (!page || page.format !== "md" || !pageWritable(pageName)) return null;
   const first = doc.byId[page.roots[0]];

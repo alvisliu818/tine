@@ -3189,6 +3189,12 @@ html[data-system-insets="native-viewport"] {
 }
 .page-properties { font-size: 14px; }
 
+/* Page properties are visible but not editable in Tine. The native Obsidian
+   properties panel remains the editing surface. */
+.page-properties-readonly {
+  cursor: default;
+}
+
 /* 没有可显示的行（例如键名带引号或冒号）时，容器只承载「完整 YAML」
    入口，不要留下一条空的属性背景。 */
 .page-properties-empty {
@@ -3412,6 +3418,343 @@ html[data-system-insets="native-viewport"] {
   font-size: 11px;
   line-height: 1.4;
 }
+
+/* Complex YAML property: a one-line nested summary plus the tree modal. */
+.yaml-property-summary {
+  display: block;
+  max-width: min(560px, 100%);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.yaml-property-summary code {
+  display: block;
+  max-height: 7.5em;
+  overflow: auto;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.nested-property-overlay {
+  z-index: 9200;
+}
+
+.nested-property-modal {
+  width: min(680px, 94vw);
+  height: auto;
+  max-height: min(82vh, 760px);
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.nested-property-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.nested-property-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.nested-property-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.nested-property-subtitle code {
+  padding: 1px 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+}
+
+.nested-property-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nested-property-close:hover {
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+  color: var(--text-normal);
+}
+
+.nested-property-body {
+  flex: 1 1 auto;
+  min-height: 90px;
+  padding: 10px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.nested-property-readonly,
+.nested-property-empty {
+  margin: 4px 6px 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.nested-property-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.nested-property-row:hover {
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+}
+
+.nested-property-chevron,
+.nested-property-chevron-space {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+}
+
+.nested-property-chevron {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nested-property-chevron:hover {
+  color: var(--text-normal);
+}
+
+.nested-property-key {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-normal);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nested-property-colon {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.nested-property-summary,
+.nested-property-empty-value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nested-property-summary {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nested-property-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-normal);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.nested-property-value.is-null {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.nested-property-value.is-readonly {
+  cursor: default;
+}
+
+.nested-property-value:not(.is-readonly):hover {
+  background: var(--bg-primary, rgba(127, 127, 127, 0.08));
+}
+
+.nested-property-value-input,
+.nested-property-add input {
+  min-width: 0;
+  padding: 2px 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary, transparent);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+}
+
+.nested-property-value-input {
+  flex: 1 1 auto;
+}
+
+.nested-property-row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  margin-inline-start: auto;
+  opacity: 0;
+}
+
+.nested-property-row:hover .nested-property-row-actions,
+.nested-property-row:focus-within .nested-property-row-actions {
+  opacity: 1;
+}
+
+.nested-property-row-actions button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nested-property-row-actions button:hover {
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
+  color: var(--text-normal);
+}
+
+.nested-property-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 4px;
+}
+
+.nested-property-add-key {
+  flex: 0 1 34%;
+}
+
+.nested-property-add-value {
+  flex: 1 1 40%;
+}
+
+.nested-property-add button {
+  padding: 2px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nested-property-add button:hover {
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+  color: var(--text-normal);
+}
+
+.nested-property-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.nested-property-error {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-error, #d14);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.nested-property-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.nested-property-actions button {
+  padding: 4px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nested-property-actions button.mod-cta {
+  border-color: var(--interactive-accent, #7c3aed);
+  background: var(--interactive-accent, #7c3aed);
+  color: var(--text-on-accent, #fff);
+}
+
+.nested-property-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 480px) {
+  .nested-property-modal {
+    width: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+
+  .nested-property-row-actions {
+    opacity: 1;
+  }
+}
+
 
 .page-loading {
   height: calc(50vh / var(--interface-zoom, 1));

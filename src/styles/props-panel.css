@@ -57,3 +57,43 @@
 .pp-error {
   color: var(--tine-danger-color, var(--palette-danger));
 }
+.pp-nested-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.pp-nested-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pp-nested-summary code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.pp-nested-summary:hover {
+  background: var(--bg-tertiary);
+}
+.pp-nested-edit {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.pp-nested-edit:hover {
+  background: var(--bg-tertiary);
+}

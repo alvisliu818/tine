@@ -13,6 +13,11 @@ import { bindingCurrent, type Binding } from "../binding";
 import { pushToast } from "../toasts";
 import "../styles/props-panel.css";
 import { viewportOf } from "../windowRealm";
+import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
+import { formatValueSummary, parseNestedProperty } from "../nestedProperties";
+import { decodeYamlKeyAlias } from "../yamlKeyAlias";
+import { rawYamlCarrier } from "./yamlPropertyValidation";
+import { NestedPropertyModal } from "./NestedPropertyModal";
 
 // Properties panel: labelled fields for the properties of a page's pre-block or
 // of one block. Every field reads the current value and writes back through the
@@ -65,6 +70,7 @@ const subjectOf = (scope: PropsPanelScope): object | undefined =>
  *  otherwise it is refused visibly and the panel closes, so a typed edit is
  *  never dropped silently and never overwrites an intervening change. */
 function writeOne(scope: PropsPanelScope, binding: Binding, subject: object | undefined, instance: number | null, key: string, value: string | null): boolean {
+  if (scope.kind === "page" && pagePropertiesReadOnly()) return false;
   const name = scope.kind === "page" ? scope.name : node(scope.id)?.page;
   const stale = !bindingCurrent(binding) ? "graph" : !subject || subjectOf(scope) !== subject || !name || pageInstanceGeneration(name) !== instance
     ? scope.kind : null;
@@ -83,7 +89,7 @@ function writeOne(scope: PropsPanelScope, binding: Binding, subject: object | un
 function scopeWritable(scope: PropsPanelScope): boolean {
   if (scope.kind === "block") return !!node(scope.id) && !blockPageReadOnly(scope.id);
   const page = pageByName(scope.name);
-  return !!page && !pageReadOnly(page) && !page.guide;
+  return !!page && !pageReadOnly(page) && !page.guide && !pagePropertiesReadOnly();
 }
 
 function scopeLabel(scope: PropsPanelScope): { title: string; subject: string } {
@@ -167,6 +173,14 @@ function Field(props: { scope: PropsPanelScope; spec: PagePropSpec; write: Write
   // The value last written or read; only a real local edit writes (see commit).
   let saved = readOne(props.scope, props.spec.key) ?? "";
   const write = (value: string | null) => props.write(props.spec.key, value);
+  const nested = createMemo(() => {
+    if (props.scope.kind !== "page") return null;
+    const raw = rawYamlCarrier(readOne(props.scope, props.spec.key));
+    if (!raw) return null;
+    const parsed = parseNestedProperty(raw, decodeYamlKeyAlias(props.spec.key) ?? props.spec.key);
+    return parsed.ok ? { raw, value: parsed.value } : null;
+  });
+  const page = createMemo(() => props.scope.kind === "page" ? props.scope.name : "");
 
   if (props.spec.kind === "bool") {
     const [on, setOn] = createSignal(saved.toLowerCase() === "true");
@@ -203,35 +217,98 @@ function Field(props: { scope: PropsPanelScope; spec: PagePropSpec; write: Write
   const removable = !PAGE_PROP_SPECS.some((spec) => spec.key === props.spec.key);
   const editable = isEditablePropertyKey(props.spec.key);
   return (
-    <div class="pp-field">
+    <Show
+      when={nested()}
+      fallback={
+        <div class="pp-field">
+          <div class="pp-row-head">
+            <label class="pp-label">{props.spec.label}</label>
+            <Show when={removable}>
+              <button class="pp-remove" title={t("page-props-remove", { key: String(props.spec.key) })} onClick={() => write(null)}>{t("page-props-remove-action")}</button>
+            </Show>
+          </div>
+          <input
+            class="pp-input"
+            disabled={!editable}
+            title={editable ? undefined : t("page-props-tine-can-remove-this-key-but-not-rewrite")}
+            value={v()}
+            placeholder={props.spec.kind === "list" ? t("page-props-comma-separated") : ""}
+            onInput={(e) => setV(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter") {
+                commit();
+                closePageProps();
+              } else if (e.key === "Escape") {
+                if (dismissTopTransient("escape")) e.preventDefault();
+              }
+            }}
+            onBlur={commit}
+          />
+          <Show when={props.spec.hint}>
+            <div class="pp-hint">{props.spec.hint}</div>
+          </Show>
+        </div>
+      }
+    >
+      {(state) => (
+        <NestedField
+          page={page()}
+          spec={props.spec}
+          raw={state().raw}
+          value={state().value}
+          write={write}
+        />
+      )}
+    </Show>
+  );
+}
+
+/** One page property that Tine carries as a raw YAML entry. The properties
+ *  panel shows a one-line summary and opens the same tree editor as the page
+ *  header, so both surfaces edit the same value the same way. */
+function NestedField(props: {
+  page: string;
+  spec: PagePropSpec;
+  raw: string;
+  value: unknown;
+  write: Write;
+}): JSX.Element {
+  const [draft, setDraft] = createSignal<{ raw: string; value: unknown } | null>(null);
+  const summary = () => formatValueSummary(props.value);
+  const removable = !PAGE_PROP_SPECS.some((spec) => spec.key === props.spec.key);
+  const open = () => setDraft({ raw: props.raw, value: props.value });
+  return (
+    <div class="pp-field pp-nested">
       <div class="pp-row-head">
         <label class="pp-label">{props.spec.label}</label>
         <Show when={removable}>
-          <button class="pp-remove" title={t("page-props-remove", { key: String(props.spec.key) })} onClick={() => write(null)}>{t("page-props-remove-action")}</button>
+          <button
+            class="pp-remove"
+            title={t("page-props-remove", { key: String(props.spec.key) })}
+            onClick={() => props.write(props.spec.key, null)}
+          >{t("page-props-remove-action")}</button>
         </Show>
       </div>
-      <input
-        class="pp-input"
-        disabled={!editable}
-        title={editable ? undefined : t("page-props-tine-can-remove-this-key-but-not-rewrite")}
-        value={v()}
-        placeholder={props.spec.kind === "list" ? t("page-props-comma-separated") : ""}
-        onInput={(e) => setV(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.isComposing || e.keyCode === 229) return;
-          if (e.key === "Enter") {
-            commit();
-            closePageProps();
-          } else if (e.key === "Escape") {
-            if (dismissTopTransient("escape")) e.preventDefault();
-          }
-        }}
-        onBlur={commit}
-      />
+      <div class="pp-nested-row">
+        <button class="pp-nested-summary" title="展开嵌套属性" onClick={open}>
+          <code>{summary()}</code>
+        </button>
+        <button class="pp-nested-edit" onClick={open}>
+          {pagePropertiesReadOnly() ? "查看" : "编辑"}
+        </button>
+      </div>
       <Show when={props.spec.hint}>
         <div class="pp-hint">{props.spec.hint}</div>
       </Show>
+      <Show when={draft()}>{state =>
+        <NestedPropertyModal
+          state={{ page: props.page, key: props.spec.key, raw: state().raw, value: state().value }}
+          onChange={(value) => setDraft((open) => open ? { ...open, value } : open)}
+          onClose={() => setDraft(null)}
+        />
+      }</Show>
     </div>
   );
 }

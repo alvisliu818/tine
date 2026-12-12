@@ -31,6 +31,7 @@ import { isPublishedExport } from "../publishedBackend";
 import { pushToast } from "../toasts";
 import { focusPageTrailing } from "./pageTrailing";
 import { ensureJournalTemplateForDay, renameOrMergePage, renameOutcomeMessage, switchGraph } from "../graph";
+import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
 import { Block, OutlineScopeContext } from "./Block";
 import { bindOutlineSelection, createOutlineOwner, OutlineBlankOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
 import { TaggedPages } from "./TaggedPages";
@@ -1143,6 +1144,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
     if (id) startEditing(id, docNode(id).raw.length);
   };
   const editPageHeader = (event?: MouseEvent) => {
+    if (pagePropertiesReadOnly()) return;
     if (isElementNode(event?.target) && event.target.closest("a, button")) return;
     const id = beginPageHeaderEdit(props.page.name);
     if (id) startEditing(id, docNode(id).raw.length, null, editSurface());
@@ -1371,10 +1373,12 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
         name={props.page.name}
         declared={pageAliasNames(props.page)}
         inGraph={!props.page.guide}
-        onEdit={editPageHeader}
+        onEdit={pagePropertiesReadOnly() ? undefined : editPageHeader}
       />
       <div
         class={shownHeaderProperties().length ? "page-properties" : "page-properties page-properties-empty"}
+        classList={{ "page-properties-readonly": pagePropertiesReadOnly() }}
+        title={pagePropertiesReadOnly() ? "页面属性只读（可在插件设置中关闭）" : undefined}
         onClick={editPageHeader}
       >
         {/* `alias` is surfaced by AliasGroupHeader. */}
@@ -1389,7 +1393,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
             </div>
           )}
         </For>
-        <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide}>
+        <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide && !pagePropertiesReadOnly()}>
           <button
             class="page-yaml-edit"
             title="编辑当前页完整 YAML frontmatter"
