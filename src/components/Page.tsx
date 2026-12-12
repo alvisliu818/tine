@@ -19,6 +19,7 @@ import { graphConfigUnreadable } from "../graphConfig";
 import { changed } from "../changeKeys";
 import { PageLoadError, createPinnedPathRecovery, refusedPageOpen, routeAdoptsRead, type PinnedPathRefusal } from "./pageLoadRecovery";
 import { EXPORTS_MARKER, JOURNAL_SECTIONS_MARKER, hasMarker } from "../tineKeys";
+import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { captureBinding, clearOnBindingInvalidated, graphScopedSignal } from "../binding";
 import { createTagTableAvailabilityResource, createTagTableResource } from "../tagTable";
 import { graphOwner, latestOwner, readOwned, type Owner } from "../owned";
@@ -1029,10 +1030,11 @@ const OBSIDIAN_PROPERTY_TYPE_LABEL: Record<string, string> = {
 
 /** `.obsidian/types.json` 里声明过的类型，只在页面属性行末尾显示只读徽标。 */
 function ObsidianPropertyType(props: { propertyKey: string }): JSX.Element {
-  const type = () => {
-    const types = graphMeta()?.obsidian_property_types;
-    return types?.[props.propertyKey.trim().toLowerCase()] ?? null;
-  };
+	const key = () => decodeYamlKeyAlias(props.propertyKey) ?? props.propertyKey;
+	const type = () => {
+		const types = graphMeta()?.obsidian_property_types;
+		return types?.[key().trim().toLowerCase()] ?? null;
+	};
   return <Show when={type()}>{(value) =>
     <span class="obsidian-prop-type" title={`Obsidian 属性类型: ${value()}`}>
       {OBSIDIAN_PROPERTY_TYPE_LABEL[value()] ?? value()}

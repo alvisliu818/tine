@@ -12,6 +12,7 @@ import { PAGE_ICON_PROPERTIES } from "../pageIconImage";
 import { QueryLocationContext, queryBlockLocation, queryPageLocation } from "../render/queryLocation";
 import { flushPage, setPageProperty } from "../document";
 import { backend } from "../backend";
+import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 
 /** The raw-YAML editor open in the page-properties rows. It lives outside the
  *  row component so a background page reload (the save that follows any edit)
@@ -26,11 +27,18 @@ const [rawEditor, setRawEditor] = createSignal<{
 /** Cheap checks for the inline YAML editor: the entry must keep its key,
  *  indentation must stay indentation, and tabs are not YAML indentation. */
 function validateRawYaml(key: string, text: string): string | null {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  if (!lines[0]?.trim()) return "第一行不能为空";
-  if (!new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*:`).test(lines[0])) {
-    return `第一行必须以 “${key}:” 开头`;
-  }
+	const yamlKey = decodeYamlKeyAlias(key) ?? key;
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	if (!lines[0]?.trim()) return "第一行不能为空";
+	const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const spellings = [
+		yamlKey,
+		JSON.stringify(yamlKey),
+		`'${yamlKey.replace(/'/g, "''")}'`,
+	].map(escape);
+	if (!new RegExp(`^(?:${spellings.join("|")})[ \\t]*:`).test(lines[0])) {
+		return `第一行必须以 “${yamlKey}:” 开头`;
+	}
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) continue;

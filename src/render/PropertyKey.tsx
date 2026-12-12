@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import { graphMeta } from "../graphSession";
+import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { PageRef } from "./inline";
 import { isRenderHiddenPageProp, propertyKeyNorm } from "./block";
 
@@ -17,8 +18,11 @@ export function visiblePageProperties(entries: readonly [string, string][]): [st
  * block.cljs get-page-refs-from-property-names). Visibility belongs to the row.
  */
 export function PropertyKey(props: { name: string; blockId?: string }) {
-  const key = () => propertyKeyNorm(props.name);
-  return <Show when={graphMeta()?.property_pages_enabled !== false} fallback={key()}>
-    <PageRef name={key()} alias={key()} blockId={props.blockId} />
-  </Show>;
+	const key = () => propertyKeyNorm(props.name);
+	const yamlKey = () => decodeYamlKeyAlias(props.name);
+	return <Show when={yamlKey()} fallback={
+		<Show when={graphMeta()?.property_pages_enabled !== false} fallback={key()}>
+			<PageRef name={key()} alias={key()} blockId={props.blockId} />
+		</Show>
+	}>{(name) => <span class="prop-key-raw" title="YAML key">{name()}</span>}</Show>;
 }
