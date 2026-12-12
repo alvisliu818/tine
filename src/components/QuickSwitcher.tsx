@@ -22,7 +22,7 @@ import { SearchResultRow } from "./SearchResultRow";
 import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
-import { createPage as saveCreatedPage, CreatePageRefusal, expandTemplateBlocks, switcherPage } from "../document";
+import { createPage as saveCreatedPage, CreatePageRefusal, pageTemplateSeed, switcherPage } from "../document";
 import type { QueryPageScope } from "../types";
 import { ownerPath } from "../pageIndex";
 import { blockDtoExternalId } from "../blockIdentity";
@@ -30,7 +30,6 @@ import { readOr } from "../resourceRead";
 import { ResourceFailure } from "./ResourceFailure";
 import { queryAllWindows } from "../windowRealm";
 import { createGraphResource } from "../graphResource";
-import { prepareTemplateVars } from "../editor/templateVars";
 
 // One selectable result row.
 type Item =
@@ -474,21 +473,15 @@ export function QuickSwitcher(): JSX.Element {
         return { kind: "current", value: { name: target.name, pageKind: target.kind, path: target.id } };
       }
       let page = switcherPage(name);
-      const templateName = graphMeta()?.default_page_template;
-      if (templateName) {
-        try {
-          const templates = await readOwned(owner, backend().listTemplates(templateName));
-          if (templates.kind === "stale") return stale();
-          const template = templates.value.find((candidate) => candidate.name === templateName);
-          if (template) {
-            await prepareTemplateVars();
-            page = switcherPage(name, expandTemplateBlocks(template, name));
-          }
-        } catch (error) {
-          // A missing or unreadable template must not stop the page from being
-          // created; say why it is empty instead of failing the create.
-          pushToast(msg("quick-switcher-could-not-apply-page-template", { name, error: String(error) }), "warn");
-        }
+      // Same merged seed as the route-created page: external note properties
+      // and body first, Tine's configured outline template below.
+      const seed = await pageTemplateSeed(name);
+      if (seed) {
+        page = {
+          ...page,
+          pre_block: seed.preBlock,
+          blocks: seed.blocks.length ? seed.blocks : page.blocks,
+        };
       }
       const saved = await writeOwned(owner, saveCreatedPage(name, page, { bindingGeneration: binding.backendGeneration }));
       return saved.kind === "stale" ? stale() : { kind: "current", value: null };

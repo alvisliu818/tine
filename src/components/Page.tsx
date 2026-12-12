@@ -6,7 +6,7 @@ import { BlockList } from "./BlockList";
 import { t, msg } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
-import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, defaultPageTemplateBlocks, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting } from "../document";
+import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
 import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, openInNewTab, type PageTarget, type PaneRouter } from "../router";
 import { PaneContext, focusedRouter, openRouteInOtherPane, rewritePageTargetAcrossPanes } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
@@ -53,7 +53,7 @@ import { InlineText, PageRef } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { journalTitle, currentDayKey, localDateFromDayKey, localDayKey, appNow, parseJournalTitle, displayJournalTitle } from "../journal";
 import { editingId, endEditForSurface, startEditing } from "../editorController";
-import type { BlockDto, PageRead, PageReadSource } from "../types";
+import type { PageRead, PageReadSource } from "../types";
 import { tagRef } from "../tags";
 import { copyGuideIntoGraph, ensureGuidePagesLoaded, isGuidePageName } from "../guide";
 import { pagePropertyEntries, rendersAsPageHeader } from "../editor/properties";
@@ -552,17 +552,17 @@ export function PageView(): JSX.Element {
           // loadRoutedPage publishes loadedPage below and must not restart us.
           const loadedPath = r.path ? undefined : untrack(() => loadedPage(r.name)?.id);
           let readSource: PageReadSource | null = null;
-          // The page's configured default template, read only when the name has no
-          // file: creating a page by following a `[[link]]` (or any other route that
-          // lands on an absent name) then starts with the same body the Create row
-          // and the New page button insert, instead of a blank page.
-          let newPageTemplate: BlockDto[] | null = null;
+          // The page's configured templates, read only when the name has no file:
+          // creating a page by following a `[[link]]` (or any other route that
+          // lands on an absent name) starts with the external note template plus
+          // Tine's configured outline template, instead of a blank page.
+          let newPageTemplate: PageTemplateSeed | null = null;
           const readPage = async (): Promise<PageRead | null> => {
             const dto: PageRead | null = r.path
               ? await backend().getPageByPath(r.path, source => { readSource = source; }).catch((error: unknown) => { pathRefusal = "unreadable"; throw error; })
               : loadedPath ? await backend().getPageByPath(loadedPath) : await backend().getPage(r.name, r.pageKind);
             if (!dto && !r.path && r.pageKind === "page") {
-              newPageTemplate = await defaultPageTemplateBlocks(r.name).catch(() => null);
+              newPageTemplate = await pageTemplateSeed(r.name).catch(() => null);
             }
             return dto;
           };

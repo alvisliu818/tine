@@ -119,7 +119,7 @@ export { followPageIdentity, installRenameRefreshHandler, renamePageOnDisk } fro
 export { graphRewriteFrozen, tryFreezeGraphRewrite } from "./graphRewriteState";
 export { emptyPage, formatOfFile, captureEmptyPage, favoritesArrangementPage, favoritesArrangementBlocks, journalSectionsPage, exportsPage, queryBlockRaw, resolveGuideBlockRef, resolveGuidePageDto, withToday, toLoadablePage, carryTodayPage, captureScratchPage, journalTemplatePage, demoJournalPage, switcherPage, queryWorkspacePage } from "./convert";
 export { depthOf, nextVisible, pageVisibleOrder, prevVisible, visibleNeighbor, visibleOrder } from "./tree";
-export { defaultPageTemplateBlocks, expandTemplateBlocks, newPageWith } from "./pageTemplate";
+export { defaultPageTemplateBlocks, expandTemplateBlocks, newPageWith, pageTemplateSeed, type PageTemplateSeed } from "./pageTemplate";
 export { commentsFirst } from "./commentOrder";
 export { bodyNeighbor } from "./bodyNavigation";
 export { bodyScopeOf, commentMessageIds, commentThreadVisibleOrder, datedThreadRoot, hasMessageDate, isCommentId, threadRootOf } from "./commentThreads";

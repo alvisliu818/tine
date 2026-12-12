@@ -637,6 +637,9 @@ class TauriBackend implements Backend {
     return this.call<TemplateDto[]>("list_templates", name === undefined ? undefined : { name });
   }
   listTemplateNames() { return this.call<string[]>("list_template_names"); }
+  externalPageTemplate(path: string) {
+    return this.call<{ preBlock: string; body: string } | null>("external_page_template", { key: path });
+  }
   resolveBlock(uuid: string) {
     return this.call<RefGroup | null>("resolve_block", { uuid });
   }

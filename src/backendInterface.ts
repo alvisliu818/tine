@@ -515,6 +515,10 @@ export interface Backend {
   listTemplates(name?: string): Promise<TemplateDto[]>;
   /** Template names in discovery order, duplicates included; no insertion bodies. */
   listTemplateNames(): Promise<string[]>;
+  /** The shared Obsidian new-note template (Templater-rendered) as Tine page
+   *  properties and body, or null when none is configured. The host owns the
+   *  file; this is a read, not a page in the graph. */
+  externalPageTemplate(path: string): Promise<{ preBlock: string; body: string } | null>;
   resolveBlock(uuid: string): Promise<RefGroup | null>;
   resolveBlocks(uuids: string[]): Promise<(RefGroup | null)[]>;
   /** Explicit bounded subtree; ordinary resolution is intentionally shallow. */
