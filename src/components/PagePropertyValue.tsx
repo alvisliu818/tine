@@ -15,7 +15,31 @@ import { flushPage, setPageProperty } from "../document";
 /** The raw-YAML editor open in the page-properties rows. It lives outside the
  *  row component so a background page reload (the save that follows any edit)
  *  remounts the row without closing the editor mid-keystroke. */
-const [rawEditor, setRawEditor] = createSignal<{ page: string; key: string; draft: string } | null>(null);
+const [rawEditor, setRawEditor] = createSignal<{
+  page: string;
+  key: string;
+  draft: string;
+  error?: string;
+} | null>(null);
+
+/** Cheap checks for the inline YAML editor: the entry must keep its key,
+ *  indentation must stay indentation, and tabs are not YAML indentation. */
+function validateRawYaml(key: string, text: string): string | null {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  if (!lines[0]?.trim()) return "第一行不能为空";
+  if (!new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*:`).test(lines[0])) {
+    return `第一行必须以 “${key}:” 开头`;
+  }
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    if (/^[ ]*\t/.test(line)) return "YAML 缩进不能用 Tab";
+    if (!/^[ \t]/.test(line) && !/^-\s/.test(line) && !line.startsWith("#")) {
+      return "嵌套行必须缩进，或写成 “- 项”";
+    }
+  }
+  return null;
+}
 
 /** OG's linkable properties (alias/tags and every `:property/separated-by-commas`
  * key) display their parsed reference set, each comma item a page link.
@@ -68,6 +92,11 @@ export function PagePropertyValue(props: {
     e.stopPropagation();
     const open = rawEditor();
     if (open?.page === pageName && open.key === props.propertyKey && pageName) {
+      const error = validateRawYaml(props.propertyKey, open.draft);
+      if (error) {
+        setRawEditor({ ...open, error });
+        return;
+      }
       setPageProperty(pageName, props.propertyKey, JSON.stringify({ yaml: open.draft }));
       // A header edit alone only marks the page dirty; ask the host to save it
       // now, the same barrier a closed page-properties panel waits for.
@@ -107,6 +136,9 @@ export function PagePropertyValue(props: {
               <button class="yaml-property-save" onClick={commit}>保存</button>
               <button class="yaml-property-cancel" onClick={(e) => { e.stopPropagation(); setRawEditor(null); }}>取消</button>
             </span>
+            <Show when={rawEditor()?.error}>
+              {(error) => <span class="yaml-property-error">{error()}</span>}
+            </Show>
           </span>
         }>
           <code>{rawYaml()}</code>

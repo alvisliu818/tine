@@ -3365,6 +3365,12 @@ html[data-system-insets="native-viewport"] {
   gap: 6px;
 }
 
+.yaml-property-error {
+  color: var(--text-error, #d14);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .page-loading {
   height: calc(50vh / var(--interface-zoom, 1));
 }
