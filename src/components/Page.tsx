@@ -1384,7 +1384,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
         {/* `alias` is surfaced by AliasGroupHeader. */}
         <For each={shownHeaderProperties()}>
           {([key, value]) => (
-            <div class="prop-row">
+            <div class="prop-row" classList={{ "prop-row-block-link": key.trim().toLowerCase() === "tine-link-paths" }}>
               <span class="prop-key"><Show when={!props.page.guide} fallback={key}><PropertyKey name={key} /></Show></span>{props.page.guide ? " " : ": "}
               <span class="prop-value">
                 <PagePropertyValue propertyKey={key} value={value} format={props.page.format} page={props.page} />

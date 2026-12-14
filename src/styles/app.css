@@ -3315,6 +3315,87 @@ html[data-system-insets="native-viewport"] {
   font-weight: 500;
 }
 
+/* `tine-link-paths`：绝对路径逐行显示，路径下方两个动作圆点。 */
+.prop-row-block-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.prop-row-block-link .prop-key,
+.prop-row-block-link .obsidian-prop-type {
+  flex: none;
+}
+.prop-row-block-link .prop-value {
+  flex: 1;
+  min-width: 0;
+}
+.block-link-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.block-link-path-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.block-link-path {
+  font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-normal, inherit);
+  overflow-wrap: anywhere;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: default;
+}
+.block-link-path-row.is-missing .block-link-path {
+  color: var(--text-error, #d04a4a);
+}
+.block-link-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 12px;
+}
+.block-link-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.block-link-dot-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--interactive-accent, #7c5cff);
+  opacity: 0.8;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.block-link-dot.is-tree .block-link-dot-core {
+  background: #3aa675;
+}
+.block-link-dot.is-missing .block-link-dot-core {
+  background: #d04a4a;
+  opacity: 1;
+}
+.block-link-dot:hover .block-link-dot-core {
+  transform: scale(1.35);
+  opacity: 1;
+}
+.block-link-dot:focus-visible {
+  outline: 1px solid var(--interactive-accent, #7c5cff);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+
 /* Obsidian `.obsidian/types.json` 的属性类型，只读提示。 */
 .obsidian-prop-type {
   display: inline-block;
