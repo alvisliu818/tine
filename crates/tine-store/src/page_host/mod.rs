@@ -547,6 +547,9 @@ struct Host<F: HostIo> {
     admission_open: bool,
     switch_confirmation: Option<u64>,
     alive: bool,
+    /// Manual-save hold: while set, dirty pages stay in memory and their
+    /// automatic saves are skipped; `save_now` (urgent) and a stop still save.
+    hold_saves: bool,
     /// Test schedules (`logical::TestKnobs`); none exists in production.
     #[cfg(test)]
     test: logical::TestKnobs,
@@ -595,6 +598,7 @@ impl<F: HostIo> Host<F> {
             admission_open: true,
             switch_confirmation: None,
             alive: true,
+            hold_saves: false,
             #[cfg(test)]
             test: Default::default(),
             #[cfg(any(test, feature = "test-faults"))]

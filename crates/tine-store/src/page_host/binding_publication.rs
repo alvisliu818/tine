@@ -270,6 +270,15 @@ impl PageHost {
         }
     }
 
+    /// Manual-save hold: while set, dirty pages stay in memory and are not
+    /// written until `save_now` hurries them (or a stop saves them). The
+    /// swap wakes the driver, so releasing the hold saves due pages at once.
+    pub fn set_hold_saves(&self, hold: bool) {
+        let _ = self.driver.shared.call(move |state| {
+            state.progress.host.hold_saves = hold;
+        });
+    }
+
     /// `page_save_now`: make these keys' saves due now (a hint), for the
     /// current window `session` only (F1).
     pub fn save_now(&self, session: u64, keys: &[String]) {

@@ -37,6 +37,10 @@ struct Timing {
     /// reference, §4.4): until the page is clean the debounce is skipped; a
     /// failure's backoff is not.
     urgent: bool,
+    /// `save_now` (an explicit save / barrier) asked for this save while the
+    /// manual-save hold is on. Unlike `urgent` (which window submits also
+    /// set to skip the debounce), only a forced save bypasses the hold.
+    forced: bool,
     retry: Option<u64>,
     last_draft: Option<u64>,
     notice: Notice,
@@ -70,6 +74,7 @@ impl Timing {
             first: None,
             last: now,
             urgent: false,
+            forced: false,
             retry: None,
             last_draft: None,
             notice: Notice::default(),
@@ -95,6 +100,7 @@ impl Timing {
         if page.clean() {
             self.first = None;
             self.urgent = false;
+            self.forced = false;
             self.retry = None;
             // An unapplied operation can fail while its old pages remain
             // clean. Keep its surfaced draft error across unrelated calls.
@@ -381,6 +387,7 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
             let dirty = self.host.pages.get(key).is_some_and(|page| !page.clean());
             if let Some(t) = self.times.get_mut(key).filter(|_| dirty) {
                 t.urgent = true;
+                t.forced = true;
             }
             #[cfg(test)]
             self.reference.save_now(key);
@@ -430,7 +437,14 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
             .saves
             .iter()
             .inspect(|_| work(Work::Candidates, 1))
-            .filter(|key| !host.busy(key) && !host.order.gated(key))
+            .filter(|key| {
+                !host.busy(key)
+                    && !host.order.gated(key)
+                    // Held pages only wake the driver once hurried or stopping.
+                    && (!host.hold_saves
+                        || self.stopping.is_some()
+                        || self.times[*key].forced)
+            })
             .filter_map(|key| self.times[key].deadline());
         let refreshes = self
             .drafted
@@ -766,7 +780,8 @@ impl<F: HostIo, C: Clock> Progress<F, C> {
             work(Work::Candidates, 1);
             let t = &self.times[&key];
             let stopping = self.save_first(&key, &self.host.pages[&key]);
-            let due = stopping || t.deadline().is_some_and(|deadline| now >= deadline);
+            let held = self.host.hold_saves && !t.forced && !stopping;
+            let due = !held && (stopping || t.deadline().is_some_and(|deadline| now >= deadline));
             #[cfg(feature = "test-faults")]
             let debounced = !stopping && !t.urgent && t.retry.is_none();
             if due && self.host.start_save(&key) == Disposition::Pending {
@@ -849,6 +864,7 @@ impl Reference {
         let dirty = self.pages.get(key).is_some_and(|page| !page.clean());
         if let Some(t) = self.times.get_mut(key).filter(|_| dirty) {
             t.urgent = true;
+            t.forced = true;
         }
     }
 

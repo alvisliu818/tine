@@ -252,6 +252,7 @@ impl<F: ConformanceIo> Driver<F> {
                 admission_open: h.admission_open,
                 switch_confirmation: h.switch_confirmation,
                 alive: h.alive,
+                hold_saves: h.hold_saves,
                 #[cfg(test)]
                 test: Default::default(),
                 paused_for_tests: BTreeSet::new(),

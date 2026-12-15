@@ -628,11 +628,24 @@ export function App(): JSX.Element {
     const [pagesSaved, cssSaved] = await Promise.all([flushAll(), flushCssEditor()]);
     return pagesSaved && cssSaved;
   };
-  onMount(() => onCleanup(installBackgroundFlush({
-    endEdit: () => endEdit("graph-switch"),
-    flushAll: flushEverything,
-    closeInFlight: safeClose.inFlight,
-  })));
+  // The Obsidian iframe host owns saving (save-control manual/delayed modes and
+  // its close prompts); Tine's own background flush must not force a save when
+  // the Obsidian window merely becomes hidden/unfocused.
+  const embeddedHost = (() => {
+    try {
+      return new URLSearchParams(location.search).get("host") === "obsidian";
+    } catch {
+      return false;
+    }
+  })();
+  onMount(() => {
+    if (embeddedHost) return;
+    onCleanup(installBackgroundFlush({
+      endEdit: () => endEdit("graph-switch"),
+      flushAll: flushEverything,
+      closeInFlight: safeClose.inFlight,
+    }));
+  });
   // GH #426: on mobile an OS reap of a hidden app is not an unclean exit.
   // ADR 0078 slice 3: the same edges commit and sync git graphs.
   onMount(() => onCleanup(installSessionActivity({
