@@ -177,6 +177,11 @@ pub fn document_page_property_block(doc: &Document) -> Option<DocBlock> {
 ///
 /// O(pre-block bytes); `None` when there is no prose.
 pub fn preamble_content_range(pre: &str, is_org: bool) -> Option<std::ops::Range<usize>> {
+    // An Obsidian YAML header is page properties, never prose: its links are
+    // read through `pre_block_parts` below, not as preamble text.
+    if !is_org && crate::page_properties_yaml::has_header(pre) {
+        return None;
+    }
     preamble_range_in(
         pre,
         is_org,
@@ -190,6 +195,22 @@ pub fn preamble_content_range(pre: &str, is_org: bool) -> Option<std::ops::Range
 /// candidate signatures, reference questions), so the prose costs no second
 /// parse of the pre-block.
 pub fn pre_block_parts(pre: &str, is_org: bool) -> (String, Option<std::ops::Range<usize>>) {
+    // A page from an Obsidian vault keeps its properties in a YAML header in
+    // the cached document. Project that header into Tine's `key:: value`
+    // preamble here so every reference/index walker (graph links, backlinks,
+    // property queries) sees the same links as the page-properties panel.
+    if !is_org && crate::page_properties_yaml::has_header(pre) {
+        let raw = crate::page_properties_yaml::preamble(pre)
+            .map(|preamble| {
+                let regions = crate::block_regions::parse_document(&preamble, false);
+                raw_from_lines(
+                    &crate::page_header::page_property_lines_in(&regions, false),
+                    false,
+                )
+            })
+            .unwrap_or_default();
+        return (raw, None);
+    }
     let regions = crate::block_regions::parse_document(pre, is_org);
     let mut raw = raw_from_lines(
         &crate::page_header::page_property_lines_in(&regions, is_org),

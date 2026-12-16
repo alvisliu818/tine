@@ -279,7 +279,12 @@ impl Read<'_> {
                 let token = token(span)?;
                 let run = page_link_run(&self.text[token.clone()], self.org)
                     .map(|r| token.start + r.start..token.start + r.end);
-                Some((v.trim().to_owned(), token, run, Kind::Link))
+                Some((
+                    crate::block_regions::normalize_page_ref_name(v),
+                    token,
+                    run,
+                    Kind::Link,
+                ))
             }
             // `page-ref/get-page-name`: the text between the outermost brackets.
             Inline::NestedLink { content, span } => {
@@ -288,7 +293,12 @@ impl Read<'_> {
                 let node = &self.text[token.clone()];
                 let run = (node.starts_with("[[") && node.ends_with("]]") && node.len() >= 4)
                     .then(|| token.start + 2..token.end - 2);
-                Some((name.trim().to_owned(), token, run, Kind::NestedLink))
+                Some((
+                    crate::block_regions::normalize_page_ref_name(name),
+                    token,
+                    run,
+                    Kind::NestedLink,
+                ))
             }
             Inline::Tag { children, span } => {
                 let token = token(span)?;

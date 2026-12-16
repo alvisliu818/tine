@@ -55,6 +55,24 @@ pub use crate::swallowed_rows::{extend_author_facet, strip_swallowed_rows};
 /// codec the store names that file with, so `[[file:./a.b.org]]` names the
 /// page `a/b` in a legacy graph and `a.b` in a triple-lowbar one (census Q2,
 /// UI-CM-ORG-FILE-LINK-LEGACY-FORMAT). Unused without filename candidates.
+/// Normalize an Obsidian-style wikilink target inside a page ref.
+/// Obsidian writes aliases as `[[folder/note|label]]` (optionally with `.md`),
+/// while Tine page names are the note basename. Only values that actually use
+/// the Obsidian pipe alias are rewritten here, so ordinary Tine namespace links
+/// such as `[[Project/Sub]]` stay untouched.
+pub fn normalize_page_ref_name(value: &str) -> String {
+    let trimmed = value.trim();
+    if let Some((target, _alias)) = trimmed.split_once('|') {
+        let target = target.trim();
+        let target = target.strip_suffix(".md").unwrap_or(target);
+        let base = target.rsplit('/').next().unwrap_or(target).trim();
+        if !base.is_empty() {
+            return base.to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
 pub fn reference_target_name(
     kind: &str,
     value: &str,
@@ -66,7 +84,7 @@ pub fn reference_target_name(
     let path = value.strip_prefix("file:").unwrap_or(value);
     let local_asset = local_asset_target(path);
     match kind {
-        "page_ref" if !local_asset => Some(value.to_owned()),
+        "page_ref" if !local_asset => Some(normalize_page_ref_name(value)),
         "search" if value.trim().starts_with("[[") && value.trim().ends_with("]]") => {
             Some(unbracket(value).to_owned())
         }

@@ -434,6 +434,20 @@ export function PageRef(props: { name: string; alias?: JSX.Element; tag?: boolea
   );
 }
 
+/** Obsidian wikilinks spell aliases with a pipe (`[[folder/note.md|label]]`)
+ *  and point at the vault path; Tine page names are the note basename. The
+ *  kernel normalizes these in reference extraction — mirror it at render time
+ *  so clicking the link (and its data-ref identity) reaches the same page. */
+function normalizeObsidianPageRef(value: string): { name: string; alias?: string } {
+  const raw = value.trim();
+  const pipe = raw.indexOf("|");
+  if (pipe < 0) return { name: raw };
+  const target = raw.slice(0, pipe).trim().replace(/\.md$/i, "");
+  const alias = raw.slice(pipe + 1).trim();
+  const base = target.split("/").filter(Boolean).pop() || target;
+  return { name: base, alias: alias || undefined };
+}
+
 function renderLink(
   s: Extract<Inline, { k: "link" }>,
   blockId?: string,
@@ -455,11 +469,15 @@ function renderLink(
   const searchDecision = url.type === "search" ? anchorDecision(url.v) : undefined;
   if ((url.type === "page_ref" && !orgImage)
       || (url.type === "search" && searchDecision && isSchemeLess(searchDecision) && searchTargetIsPage(url.v))) {
-    // OG `page-reference` brackets a labelled link like a bare one (GH #966).
-    const alias = s.label && s.label.length
+    const obsidianRef = url.type === "page_ref" ? normalizeObsidianPageRef(url.v) : undefined;
+    const upstreamAlias = s.label && s.label.length
       ? <PageReferenceLabel>{renderInlines(s.label, blockId, spanMode, macroExpansion, format)}</PageReferenceLabel>
       : undefined;
-    return <PageRef name={url.v} alias={alias} blockId={blockId} spanAttrs={spanAttrs} />;
+    const alias = upstreamAlias ?? (obsidianRef?.alias
+      ? <PageReferenceLabel>{obsidianRef.alias}</PageReferenceLabel>
+      : undefined);
+    // OG `page-reference` brackets a labelled link like a bare one (GH #966).
+    return <PageRef name={obsidianRef?.name ?? url.v} alias={alias} blockId={blockId} spanAttrs={spanAttrs} />;
   }
   const dest = urlDest(url);
   const decision = searchDecision ?? anchorDecision(dest);

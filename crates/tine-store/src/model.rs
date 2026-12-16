@@ -2029,14 +2029,17 @@ fn visit_document_referenced_names(
         }
     }
     if let Some(pre) = &doc.pre_block {
-        let mut block = DocBlock::new(pre);
-        block.set_org(doc.org);
-        visit_block_property_and_evidence_names(&block, config, f);
-    }
-    // CM step 2, batch 8: the prose before the first block is the page's
-    // first block (OG `with-pre-block-if-exists`), so its names count too.
-    if let Some(preamble) = tine_core::page_properties::document_preamble_block(doc) {
-        visit_block_referenced_names(&preamble, config, f);
+        let (header, prose) = tine_core::page_properties::pre_block_parts(pre, doc.org);
+        if !header.is_empty() {
+            let mut block = DocBlock::new(&header);
+            block.set_org(doc.org);
+            visit_block_property_and_evidence_names(&block, config, f);
+        }
+        if let Some(range) = prose {
+            let mut block = DocBlock::new(&pre[range]);
+            block.set_org(doc.org);
+            visit_block_referenced_names(&block, config, f);
+        }
     }
     for block in &doc.roots {
         visit(block, config, f, baseline);
