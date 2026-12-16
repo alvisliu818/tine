@@ -14,6 +14,8 @@ import { leadingMarker, matchLeadingMarker } from "../markers";
 import { For, Show, createEffect, createRenderEffect, createMemo, createResource, createSignal, onCleanup, useContext, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { assetRelPath, extOf, mediaKind } from "../media";
+import { pageRelativeResourcesEnabled, resolveResourcePath } from "../resourcePath";
+import { pagePathForBlock } from "../pagePathForBlock";
 import { openPage, openPageInNewTab, openPageTarget, openPageTargetInNewTab, openInNewTab } from "../router";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { openRefTarget } from "../blockRefActions";
@@ -483,6 +485,7 @@ function renderLink(
   const decision = searchDecision ?? anchorDecision(dest);
   const relative = isSchemeLess(decision);
   const web = decision === "web";
+  const pagePath = pagePathForBlock(blockId);
   const token: MediaToken = { full: s.full, metadata: s.metadata, span: spanMode ? s.span : undefined };
   if (orgImage && (relative || web)) {
     return <AssetImage url={dest} decision={decision} alt="" blockId={blockId} token={token} spanAttrs={spanAttrs} />;
@@ -490,7 +493,7 @@ function renderLink(
   // Beta: a literal drive prefix names a drive file, never an attachment.
   const assetTarget = relative && !/^[a-z]:/i.test(dest) ? assetLinkRel(dest) : null;
   const fileTarget = assetTarget === null && (relative || decision === "file")
-    ? fileLinkTarget(dest, decision) : null;
+    ? fileLinkTarget(dest, decision, pagePath) : null;
   if (isQuickShareViewer() && (assetTarget !== null || fileTarget !== null)) return <ShareMedia url={dest} />;
   // OG 6e7afa8eb block.cljs show-link?/media-link: Markdown requires !, Org media does not.
   // GH #732: a relative file link reads as the absolute file: URL its resolver names.
@@ -508,7 +511,7 @@ function renderLink(
   if (s.image && (relative || web)) {
     const { width, height } = parseImageMetaBrace(s.metadata);
     const alt = authoredLabel && authoredLabel.length ? astText(authoredLabel) : "";
-    if (assetPdf) return <PdfAssetLink dest={dest} label={alt} spanAttrs={spanAttrs} />;
+    if (assetPdf) return <PdfAssetLink dest={dest} label={alt} blockId={blockId} spanAttrs={spanAttrs} />;
     const k = mediaKind(dest);
     if (k === "video" || k === "audio")
       return <MediaEmbed url={dest} external={web} kind={k} alt={alt} width={width} blockId={blockId} token={token} spanAttrs={spanAttrs} />;
@@ -517,7 +520,7 @@ function renderLink(
   // GH #457: a plain file path resolves from the graph folder, preserving
   // authored parent traversal (relativeFileLink.ts); an asset link
   // keeps the asset routes below and a bare `x.pdf` keeps the reader route.
-  if (fileTarget !== null && (!pdf || /[/\\]/.test(dest))) {
+  if (fileTarget !== null && (!pdf || /[/\\]/.test(dest)) && !(assetPdf && pageRelativeResourcesEnabled() && fileTarget.kind === "graph")) {
     return (
       <span class="link-copy-wrap">
         <RelativeFileLink dest={dest} decision={decision} target={fileTarget} spanAttrs={spanAttrs}>
@@ -529,7 +532,7 @@ function renderLink(
   }
   if (assetPdf) {
     const labelStr = authoredLabel && authoredLabel.length ? astText(authoredLabel) : pdfFilenameFromDest(dest);
-    return <PdfAssetLink dest={dest} label={labelStr} spanAttrs={spanAttrs} />;
+    return <PdfAssetLink dest={dest} label={labelStr} blockId={blockId} spanAttrs={spanAttrs} />;
   }
   // OG parity (og-1.0.0 block.cljs:989-1011 show-link? -> :1213 media-link;
   // util/text.cljs:31 media-link?): a BARE http(s) URL ending in a media
@@ -806,7 +809,7 @@ export function AssetImage(props: {
   });
   const decision = props.decision ?? anchorDecision(props.url);
   const external = decision === "web";
-  const rel = () => isSchemeLess(decision) ? assetRelPath(props.url) : null;
+  const rel = () => isSchemeLess(decision) ? resolveResourcePath(props.url, pagePathForBlock(props.blockId)) : null;
   // Served from a shared, graph-scoped blob cache so repeated references and
   // re-mounts don't re-read the file or mint duplicate blob URLs. The cache owns
   // the URL's lifetime (cleared on graph switch), so we don't revoke on unmount.
@@ -1031,7 +1034,7 @@ function MediaEmbed(props: {
   // Audio has no fullscreen; the "Expand" button (below) opens a wide overlay
   // player with a waveform scrubber instead of stretching the inline control.
   const external = props.external;
-  const rel = () => external ? null : assetRelPath(props.url);
+  const rel = () => external ? null : resolveResourcePath(props.url, pagePathForBlock(props.blockId));
   // Graph media uses native range requests; never copy a multi-GB file into a Blob.
   const [blobResource] = createGraphResource(
     () => (external ? null : rel()),
@@ -1156,7 +1159,7 @@ function MediaEmbed(props: {
         <Show when={props.kind === "audio"}>
           <button
             class="media-audio-widen"
-            onClick={(e) => { e.stopPropagation(); setAudioPlayer({ url: props.url, name: label() }); }}
+            onClick={(e) => { e.stopPropagation(); setAudioPlayer({ url: props.url, name: label(), asset: rel() }); }}
             title={t("render-open-the-expanded-player-waveform-precise-seeking")}
           >
             {t("render-expand")}</button>

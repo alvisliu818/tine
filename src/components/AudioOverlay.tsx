@@ -14,7 +14,7 @@ import { acquireMediaBlobFallback, type MediaBlobLease } from "../mediaBlobFallb
 import { registerTransientLayer } from "../transientLayers";
 import { reportUiFailure } from "../uiFailure";
 import { readOr } from "../resourceRead";
-import { assetRelPath } from "../media";
+import { resolveResourcePath } from "../resourcePath";
 import { anchorDecision, isSchemeLess } from "../linkSchemePolicy";
 import { mime_from_path } from "../render/wasm/lsdoc_wasm";
 import { queryAllWindows, requestFrame, useOwnerWindow, viewportOf } from "../windowRealm";
@@ -76,7 +76,8 @@ export function AudioOverlay(): JSX.Element {
     const decision = anchorDecision(url);
     // The browser screenshot fixture supplies its own inline WAV.
     const external = decision === "web" || (!isTauri() && /^data:audio\//.test(url));
-    return { url, external, asset: isSchemeLess(decision) ? assetRelPath(url) : null };
+    const player = audioPlayer();
+    return { url, external, asset: isSchemeLess(decision) ? (player?.asset ?? resolveResourcePath(url)) : null };
   });
   const [srcResource] = createGraphResource(
     source,

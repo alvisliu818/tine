@@ -3,6 +3,7 @@ import { parserReady } from "./render/parse";
 import { page_file_format, parse_inline_json } from "./render/wasm/lsdoc_wasm";
 import type { Inline } from "./render/ast";
 import { mediaKind } from "./media";
+import { pageRelativeResourcesEnabled } from "./resourcePath";
 
 /** Shared with the store's icon index. Change this file's source policy once
  * to switch the property used by the title, menu, loaded and unloaded pages. */
@@ -50,8 +51,15 @@ export function pageIconAsset(value: string, pagePath: string, node = pageIconIm
       parts.pop();
     } else parts.push(part);
   }
-  if (parts[0] !== "assets" || parts.length < 2) return null;
-  const rel = parts.slice(1).join("/");
+  const rel = parts.join("/");
   const ext = rel.slice(rel.lastIndexOf(".") + 1).toLowerCase();
-  return ["png", "jpg", "jpeg"].includes(ext) ? rel : null;
+  if (!["png", "jpg", "jpeg"].includes(ext) || parts.length < 2) return null;
+  if (pageRelativeResourcesEnabled()) {
+    if (parts[0].toLowerCase() === "assets" && parts.length >= 2) {
+      return parts.slice(1).join("/");
+    }
+    return `/${rel}`;
+  }
+  if (parts[0] !== "assets" || parts.length < 2) return null;
+  return parts.slice(1).join("/");
 }

@@ -1,4 +1,5 @@
 import { anchorDecision, isSchemeLess, type AnchorDecision } from "../linkSchemePolicy";
+import { pageRelativeResourcesEnabled, resolveFromPageDir } from "../resourcePath";
 
 // GH #457: OG 0.10.9 block.cljs relative-assets-path->absolute-path joins
 // paths to the graph root, not the page directory. config.cljs
@@ -10,8 +11,10 @@ export type FileLinkTarget =
   | { kind: "outside"; reason: "absolute" | "escapes"; path: string };
 
 /** Classify authored paths without touching the filesystem. Schemes and
- * page-like destinations stay with their existing renderer. O(dest bytes). */
-export function fileLinkTarget(dest: string, decision?: AnchorDecision): FileLinkTarget | null {
+ * page-like destinations stay with their existing renderer. With a page path
+ * on a page-relative host the target resolves from that page's directory;
+ * otherwise it keeps the legacy graph-root resolution. O(dest bytes). */
+export function fileLinkTarget(dest: string, decision?: AnchorDecision, pagePath?: string | null): FileLinkTarget | null {
   let path = dest.trim();
   // Keep the resolver's trim behavior when the authored prefix changed.
   const route = dest[0] === path[0] && decision !== undefined ? decision : anchorDecision(path);
@@ -26,6 +29,12 @@ export function fileLinkTarget(dest: string, decision?: AnchorDecision): FileLin
     return { kind: "outside", reason: "absolute", path };
   }
   if (!path.includes(".")) return null;
+  if (pageRelativeResourcesEnabled() && pagePath) {
+    const target = resolveFromPageDir(path, pagePath);
+    return target.kind === "outside"
+      ? { kind: "outside", reason: "escapes", path: target.path }
+      : { kind: "graph", path: target.path };
+  }
   return graphRelative(path);
 }
 

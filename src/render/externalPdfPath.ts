@@ -1,4 +1,5 @@
 import { filePathUrl, resolvedFilePath, type FileLinkTarget } from "./relativeFileLink";
+import { pageRelativeResourcesEnabled } from "../resourcePath";
 
 /** Absolute file-URL PDF targets, without filesystem access. It does not read
  * relative spellings: `relativePdfFileUrl` turns those into a file: URL first. */
@@ -22,6 +23,9 @@ export function externalPdfPath(dest: string): { kind: "pdf"; path: string } | {
 export function relativePdfFileUrl(dest: string, target: FileLinkTarget, root: string): string | null {
   if (!root || (target.kind === "outside" && target.reason === "absolute")) return null;
   if (!/^file:|[/\\]/i.test(dest.trim())) return null;
+  // A page-relative host reads every in-graph PDF through its asset reader,
+  // including files outside `assets/` (the leading `/` name).
+  if (pageRelativeResourcesEnabled() && target.kind === "graph") return null;
   const path = resolvedFilePath(target, root);
   const assets = `${resolvedFilePath({ kind: "graph", path: "assets" }, root)}/`.toLowerCase();
   if (path.toLowerCase().startsWith(assets)) return null;

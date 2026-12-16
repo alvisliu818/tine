@@ -1470,7 +1470,7 @@ export function openLightbox(src: string, gallery?: string[]) {
 // markdown asset URL (resolved to a blob like the inline embed); `name` is the
 // display filename. Null = closed.
 export const [audioPlayer, setAudioPlayer] =
-  createSignal<{ url: string; name: string } | null>(null);
+  createSignal<{ url: string; name: string; asset?: string | null } | null>(null);
 
 export const [switcherOpen, setSwitcherOpen] = createSignal(false);
 export const [switcherPluginBlock, setSwitcherPluginBlock] = createSignal<OwnedPluginBlockSnapshot | null>(null);
