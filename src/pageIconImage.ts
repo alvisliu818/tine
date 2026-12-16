@@ -54,12 +54,7 @@ export function pageIconAsset(value: string, pagePath: string, node = pageIconIm
   const rel = parts.join("/");
   const ext = rel.slice(rel.lastIndexOf(".") + 1).toLowerCase();
   if (!["png", "jpg", "jpeg"].includes(ext) || parts.length < 2) return null;
-  if (pageRelativeResourcesEnabled()) {
-    if (parts[0].toLowerCase() === "assets" && parts.length >= 2) {
-      return parts.slice(1).join("/");
-    }
-    return `/${rel}`;
-  }
+  if (pageRelativeResourcesEnabled()) return rel ? `/${rel}` : null;
   if (parts[0] !== "assets" || parts.length < 2) return null;
   return parts.slice(1).join("/");
 }

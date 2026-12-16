@@ -491,7 +491,11 @@ function renderLink(
     return <AssetImage url={dest} decision={decision} alt="" blockId={blockId} token={token} spanAttrs={spanAttrs} />;
   }
   // Beta: a literal drive prefix names a drive file, never an attachment.
-  const assetTarget = relative && !/^[a-z]:/i.test(dest) ? assetLinkRel(dest) : null;
+  // On a page-relative host every local spelling — `assets/` included — goes
+  // through the same page-relative file/media resolvers below instead of the
+  // legacy assets-folder route.
+  const pageRelativeActive = pageRelativeResourcesEnabled() && !!pagePath;
+  const assetTarget = !pageRelativeActive && relative && !/^[a-z]:/i.test(dest) ? assetLinkRel(dest) : null;
   const fileTarget = assetTarget === null && (relative || decision === "file")
     ? fileLinkTarget(dest, decision, pagePath) : null;
   if (isQuickShareViewer() && (assetTarget !== null || fileTarget !== null)) return <ShareMedia url={dest} />;

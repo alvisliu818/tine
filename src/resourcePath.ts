@@ -9,11 +9,11 @@
 // authored paths resolve that way. Without the opt-in every helper here keeps
 // the legacy assets-relative answer byte-for-byte.
 //
-// The backend still receives a single string. A leading `/` marks a
-// graph-root-relative path that does not live under `assets/` (a valid Tine
-// asset name never starts with `/`, so the two namespaces cannot collide); the
-// Obsidian adapter maps it to the vault file and every other backend refuses it
-// as an invalid asset name, exactly as such paths failed before.
+// The backend still receives a single string. On page-relative hosts every
+// in-graph path — including paths inside the vault's own `assets/` directory —
+// is resolved from the page directory first and sent as a graph-root-relative
+// `/…` name; the Obsidian adapter maps it to the exact vault file. Legacy
+// assets-relative names are used only when the host has not opted in.
 
 let pageRelative = false;
 
@@ -77,22 +77,19 @@ function cleanLocalDestination(dest: string): string {
   return path;
 }
 
-/** Map a resolved graph path onto the backend's single-name protocol. */
+/** Map a resolved graph path onto the backend's single-name protocol. Every
+ * in-graph path, including one under `assets/`, keeps its resolved path with
+ * the leading `/` marker; paths that escape the graph root cannot be named. */
 function backendName(target: ResolvedPath): string | null {
-  if (target.kind === "outside") return legacyAssetRelPath(target.path) ?? null;
+  if (target.kind === "outside") return null;
   const path = target.path;
-  if (!path) return null;
-  if (path.toLowerCase().startsWith("assets/")) {
-    const rel = path.slice("assets/".length);
-    return rel || null;
-  }
-  return `/${path}`;
+  return path ? `/${path}` : null;
 }
 
-/** The asset name a rendered resource link reads: the legacy assets-relative
- * name when the target lives under the graph's `assets/`, `/…` for another
- * in-graph file (page-relative hosts only), or null when no local resource can
- * be named. O(destination bytes), no I/O. */
+/** The asset name a rendered resource link reads: `/…` for any in-graph file
+ * (page-relative hosts only, including `assets/` paths), the legacy
+ * assets-relative name when the host is not page-relative, or null when no
+ * local resource can be named. O(destination bytes), no I/O. */
 export function resolveResourcePath(url: string, pagePath?: string | null): string | null {
   const raw = url.trim();
   if (!raw) return null;

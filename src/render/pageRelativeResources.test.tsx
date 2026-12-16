@@ -65,3 +65,36 @@ it("opens a note-relative PDF with its resolved graph path", async () => {
     dispose();
   }
 });
+
+it("resolves assets/ links from the note directory instead of the legacy assets route", () => {
+  setPageRelativeResources(true);
+  loadNotePage("[data](assets/data.txt)");
+  const openGraphFile = vi.spyOn(backend(), "openGraphFile").mockResolvedValue(undefined);
+  const openAsset = vi.spyOn(backend(), "openAsset").mockResolvedValue(undefined);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <InlineText text="[data](assets/data.txt)" blockId="b1" />, host);
+  try {
+    host.querySelector<HTMLAnchorElement>("a")!.click();
+    expect(openGraphFile).toHaveBeenCalledWith("notes/assets/data.txt", backend().graphBindingGeneration(), "link");
+    expect(openAsset).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
+it("reads an assets/ image from the exact vault path", async () => {
+  setPageRelativeResources(true);
+  loadNotePage("![photo](../assets/photo.png)");
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:photo", revokeObjectURL: vi.fn() });
+  const read = vi.spyOn(backend(), "readAsset").mockResolvedValue(new Uint8Array([1, 2, 3]));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <InlineText text="![photo](../assets/photo.png)" blockId="b1" />, host);
+  try {
+    await vi.waitFor(() => expect(host.querySelector("img.inline-image")).not.toBeNull());
+    expect(read.mock.calls[0]?.[0]).toBe("/assets/photo.png");
+  } finally {
+    dispose();
+  }
+});

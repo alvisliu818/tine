@@ -35,17 +35,17 @@ describe("resolveResourcePath", () => {
     expect(resolveResourcePath("./photo.png?v=2#top", "notes/a.md")).toBe("/notes/photo.png");
   });
 
-  it("keeps the assets/ namespace and supports vault-root links", () => {
+  it("resolves assets/ paths relative to the page like every other local path", () => {
     setPageRelativeResources(true);
-    expect(resolveResourcePath("../assets/photo.png", "notes/a.md")).toBe("photo.png");
+    expect(resolveResourcePath("../assets/photo.png", "notes/a.md")).toBe("/assets/photo.png");
     expect(resolveResourcePath("assets/photo.png", "notes/a.md")).toBe("/notes/assets/photo.png");
     expect(resolveResourcePath("/img/photo.png", "notes/a.md")).toBe("/img/photo.png");
-    expect(resolveResourcePath("/assets/photo.png", "notes/a.md")).toBe("photo.png");
+    expect(resolveResourcePath("/assets/photo.png", "notes/a.md")).toBe("/assets/photo.png");
   });
 
-  it("keeps the legacy fallback above the vault root and refuses remote URLs", () => {
+  it("refuses paths above the vault root and remote URLs", () => {
     setPageRelativeResources(true);
-    expect(resolveResourcePath("../assets/photo.png", "note.md")).toBe("photo.png");
+    expect(resolveResourcePath("../assets/photo.png", "note.md")).toBeNull();
     expect(resolveResourcePath("../outside.png", "note.md")).toBeNull();
     expect(resolveResourcePath("https://example.com/a.png", "notes/a.md")).toBeNull();
     expect(resolveResourcePath("data:image/png;base64,AAAA", "notes/a.md")).toBeNull();
