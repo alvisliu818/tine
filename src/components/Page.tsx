@@ -446,6 +446,10 @@ export function PageView(): JSX.Element {
   // again around the loader transition. Besides doubling warm-navigation work,
   // an older rejected request could replace a newer page with its error state.
   const [loadedRoute, setLoadedRoute] = createSignal<ReturnType<PaneRouter["route"]> | null>(null);
+  // Graph epoch the last successful load belongs to. While the next route in
+  // the same graph is loading, keep that page rendered instead of blanking to
+  // the loading placeholder (a full white flash on every tab/page switch).
+  const [loadedEpoch, setLoadedEpoch] = createSignal<number | null>(null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [loadRetry, setLoadRetry] = createSignal(0);
 
@@ -499,6 +503,7 @@ export function PageView(): JSX.Element {
           // Query workspaces are rendered by PaneLeaf, not PageView. Keep this
           // guard so the page loader never interprets a virtual route as a file.
           setLoadedRoute(r);
+          setLoadedEpoch(epoch);
           setReady(true);
           return;
         } else if (r.kind === "journals") {
@@ -541,6 +546,7 @@ export function PageView(): JSX.Element {
             await ensureGuidePagesLoaded(true);
             if (!owned()) return;
             setLoadedRoute(r);
+            setLoadedEpoch(epoch);
             setReady(true);
             router.restoreScrollFor(r);
             return;
@@ -625,6 +631,7 @@ export function PageView(): JSX.Element {
         }
         if (!owned()) return;
         setLoadedRoute(r);
+        setLoadedEpoch(epoch);
         setReady(true);
         // Put the scroll back where it was when we last left this entry (back/
         // forward, or returning to this tab). A new page has no saved offset → top.
@@ -632,6 +639,7 @@ export function PageView(): JSX.Element {
       } catch (e) {
         if (!owned()) return;
         setLoadedRoute(r);
+        setLoadedEpoch(null);
         setLoadError(String(e));
         setReady(true);
         if (pathRefusal) cancelRetry = pinnedPath.refuse(publication, pathRefusal, r, owned);
@@ -782,15 +790,16 @@ export function PageView(): JSX.Element {
     });
   });
 
+  const displayRoute = () => loadedRoute() ?? currentRoute();
   const pagesToRender = () => {
-    const r = loadedRoute() ?? currentRoute();
+    const r = displayRoute();
     if (r.kind === "journals") return mainPages();
     if (r.kind !== "page") return [];
     const p = pageByName(r.name);
     const target = pageTargetFromRoute(r);
     return p && target && pageTargetMatchesLoaded(target, p) ? [p] : [];
   };
-  const zoomValid = () => resolveRouteBlock(router.route());
+  const zoomValid = () => resolveRouteBlock(displayRoute());
   // A restored zoom is saved by position (navigation never writes an `id::`); settle it
   // into the block's live key once its page has loaded.
   createEffect(() => {
@@ -799,14 +808,19 @@ export function PageView(): JSX.Element {
   });
   const contentReady = () => {
     const r = loadedRoute();
-    return !!r && ready() && sameRoute(r, currentRoute()) && (r.kind !== "journals" || isLoaded() || !!feedRefusal());
+    if (!r) return false;
+    const loadedCurrent = ready() && sameRoute(r, currentRoute());
+    // Same-graph route switch: keep the previous page visible until the new
+    // route finishes loading, then swap straight to it (no loading flash).
+    const retaining = loadedEpoch() === graphEpoch();
+    return (loadedCurrent || retaining) && (r.kind !== "journals" || isLoaded() || !!feedRefusal());
   };
-  const renderDay = (p: FeedPage) => <PageSection page={p} routed={currentRoute().kind === "page"}>
+  const renderDay = (p: FeedPage) => <PageSection page={p} routed={displayRoute().kind === "page"}>
     {/* OG page/today-queries and journal: queries precede agenda. */}
     <Show when={p.kind === "journal" && p.name === journalTitle(localDateFromDayKey(currentDayKey()))}>
-      <TodaySections today={p.name} upcoming={<UpcomingSection feed={currentRoute().kind === "journals"} />} />
+      <TodaySections today={p.name} upcoming={<UpcomingSection feed={displayRoute().kind === "journals"} />} />
     </Show>
-    <Show when={currentRoute().kind === "journals"}><JournalLinkedReferences name={p.name} /></Show>
+    <Show when={displayRoute().kind === "journals"}><JournalLinkedReferences name={p.name} /></Show>
   </PageSection>;
 
   return (
@@ -819,15 +833,15 @@ export function PageView(): JSX.Element {
     }>
       <Show when={zoomValid()} fallback={
         <div class="page" ref={feedRoot}>
-          <Show when={currentRoute().kind === "journals"} fallback={
+          <Show when={displayRoute().kind === "journals"} fallback={
             <For each={pagesToRender()}>{renderDay}</For>
           }>
           <JournalFeedDays>{renderDay}</JournalFeedDays>
           </Show>
-          <Show when={currentRoute().kind === "journals" && feedRefusal()}>
+          <Show when={displayRoute().kind === "journals" && feedRefusal()}>
             {(why) => <div class="page-load-error" role="status">{why()}</div>}
           </Show>
-          <Show when={currentRoute().kind === "journals" && mainPages().length === 0 && !feedRefusal()}>
+          <Show when={displayRoute().kind === "journals" && mainPages().length === 0 && !feedRefusal()}>
             <div class="page-load-error">
               {t("page-no-journals")}
               <div class="page-load-error-hint">
@@ -835,10 +849,10 @@ export function PageView(): JSX.Element {
               </div>
             </div>
           </Show>
-          <Show when={currentRoute().kind === "journals"}>
+          <Show when={displayRoute().kind === "journals"}>
             <LoadMore onHit={loadMore} />
           </Show>
-          <Show when={currentRoute().kind === "page" && pagesToRender()[0]}>
+          <Show when={displayRoute().kind === "page" && pagesToRender()[0]}>
             <Show when={pagesToRender()[0].kind === "page" && !pagesToRender()[0].guide}>
               <NamespaceHierarchy name={pagesToRender()[0].name} />
               <FailureBoundary region="Tagged Pages"><TaggedPages name={pagesToRender()[0].name} /></FailureBoundary>

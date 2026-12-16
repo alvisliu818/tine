@@ -1845,6 +1845,46 @@ describe("page route loading", () => {
     }
   });
 
+  it("keeps the previous page visible while the next route is still loading", async () => {
+    const first: PageRead = {
+      id: "pages/First page.md",
+      name: "First page",
+      kind: "page",
+      title: "First page",
+      pre_block: null,
+      blocks: [{ id: "first-page", raw: "First body", collapsed: false, children: [] }],
+    };
+    const second: PageRead = {
+      id: "pages/Second page.md",
+      name: "Second page",
+      kind: "page",
+      title: "Second page",
+      pre_block: null,
+      blocks: [{ id: "second-page", raw: "Second body", collapsed: false, children: [] }],
+    };
+    let resolveSecond!: (value: PageRead) => void;
+    vi.spyOn(backend(), "getPage")
+      .mockResolvedValueOnce(first)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+    mainPaneRouter.openPage(first.name, first.kind, { inPlace: true });
+
+    const { root, dispose } = mount(() => <PageView />);
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain("First body"));
+      mainPaneRouter.openPage(second.name, second.kind, { inPlace: true });
+      await flushMicrotasks();
+      expect(root.querySelector(".page-loading")).toBeNull();
+      expect(root.textContent).toContain("First body");
+
+      resolveSecond(second);
+      await vi.waitFor(() => expect(root.textContent).toContain("Second body"));
+      expect(root.querySelector(".page-loading")).toBeNull();
+      expect(root.textContent).not.toContain("First body");
+    } finally {
+      dispose();
+    }
+  });
+
   it("rekeys a pinned page route and Recent entry to the disk spelling", async () => {
     const dto: PageRead = {
       name: "contents", title: "contents", kind: "page", id: "pages/contents.md",
