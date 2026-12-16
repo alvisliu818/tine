@@ -47,6 +47,22 @@ it("keeps the unfocused page offset in the page's own header property", async ()
   await flushPage("Scroll");
 });
 
+it("writes no scroll property when embedded in Obsidian", async () => {
+  await createPage("Scroll", switcherPage("Scroll"));
+  const g = globalThis as { window?: unknown };
+  const previous = g.window;
+  g.window = { location: { search: "?host=obsidian" } };
+  try {
+    writeScrollMemory("Scroll", null, 640);
+    expect(pageByName("Scroll")!.preBlock ?? "").not.toContain("tine.scroll");
+    expect(readScrollMemory("Scroll", null)).toBe(0);
+    expect(doc.pages.some((p) => p.name === "Scroll")).toBe(true);
+  } finally {
+    if (previous === undefined) delete g.window;
+    else g.window = previous;
+  }
+});
+
 it("reads a stored offset defensively", () => {
   expect(parseScrollOffset(null)).toBe(0);
   expect(parseScrollOffset("")).toBe(0);

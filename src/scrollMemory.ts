@@ -10,6 +10,7 @@
 // uses the page's property.
 
 import { blockProperty, readPageProperty, setBlockViewProperty, setPageViewProperty } from "./document";
+import { isObsidianEmbed } from "./obsidianEmbed";
 import { SCROLL_MEMORY_KEY } from "./scrollMemoryKey";
 
 /** A persisted value is a non-negative whole pixel offset; anything else (a
@@ -24,6 +25,8 @@ export function parseScrollOffset(raw: string | null | undefined): number {
  *  unfocused (`blockId` null). 0 when nothing was saved. Reads the store, so a
  *  page must be loaded to answer. */
 export function readScrollMemory(page: string, blockId: string | null): number {
+  // Obsidian 宿主手动保存模式下，仅浏览/滚动/切标签页不能修改笔记并标脏。
+  if (isObsidianEmbed()) return 0;
   if (blockId) return parseScrollOffset(blockProperty(blockId, SCROLL_MEMORY_KEY));
   return parseScrollOffset(readPageProperty(page, SCROLL_MEMORY_KEY));
 }
@@ -32,6 +35,10 @@ export function readScrollMemory(page: string, blockId: string | null): number {
  *  zero, so files only carry a memory that does something. A read-only page or
  *  guide takes no write; an unchanged value writes nothing. */
 export function writeScrollMemory(page: string, blockId: string | null, scrollTop: number): void {
+  // 隐藏窗口/切走应用/页面内导航都会触发 rememberScroll；在 Obsidian iframe
+  // 里只保留会话内的滚动恢复（router 内存），不要把 tine.scroll 写进笔记，
+  // 否则没有编辑也会出现保存脏标记。
+  if (isObsidianEmbed()) return;
   const offset = Math.max(0, Math.round(scrollTop));
   const value = offset > 0 ? String(offset) : null;
   if (offset === readScrollMemory(page, blockId)) return;
