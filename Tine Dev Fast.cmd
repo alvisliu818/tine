@@ -11,7 +11,7 @@ set "VITE_ERR=%TEMP%\tine-dev-fast-vite.err.log"
 if not exist "%TINE_DIR%\package.json" (
   echo Tine fork source not found:
   echo   %TINE_DIR%
-  echo Clone the Tine fork into modules\tine-upstream first.
+  echo Place the Tine fork at E:\HOME\Code\tine first.
   pause
   exit /b 1
 )
