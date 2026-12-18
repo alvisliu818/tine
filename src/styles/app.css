@@ -1870,6 +1870,25 @@ html[data-system-insets="native-viewport"] {
   filter: brightness(1.05);
 }
 
+/* Duplicate-name import dialog: the Import button is grey and disabled until
+   the new page name is valid, then blue and clickable. */
+.import-rename-modal { width: min(440px, 94vw); }
+.import-rename-message { margin: 0; color: var(--text-secondary); line-height: 1.5; }
+.import-rename-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.import-rename-field input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+.import-rename-hint { margin: 0; color: var(--text-muted); font-size: 12px; }
+.import-rename-error { margin: 0; color: var(--tine-danger-color, var(--palette-danger, #dc2626)); font-size: 13px; }
+.export-btn-primary.import-rename-import { background: #2563eb; border-color: #2563eb; color: #fff; }
+.export-btn-primary.import-rename-import:disabled {
+  background: var(--bg-tertiary, #e5e7eb);
+  border-color: var(--border-color, #d1d5db);
+  color: var(--text-muted, #6b7280);
+  opacity: 1;
+  cursor: not-allowed;
+  filter: none;
+}
+.export-btn-primary.import-rename-import:not(:disabled):hover { background: #1d4ed8; border-color: #1d4ed8; filter: none; }
+
 /* PDF export dialog: a note between the options and the buttons explaining the
    next step (the OS print dialog). */
 .pdf-export-modal {

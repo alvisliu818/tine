@@ -556,6 +556,10 @@ export interface Backend {
   /** Desktop only: import every Markdown file under `path` into the open graph
    *  as pages and copy their referenced local images into `assets/`. */
   importMarkdownFolder?(path: string): Promise<import("./backendTypes").ImportMarkdownResult>;
+  /** Desktop only: import one Markdown file as a page and copy its referenced
+   *  local images into `assets/`. `pageName` overrides the default file stem
+   *  (used when renaming a conflicting page during import). */
+  importMarkdownFile?(path: string, pageName?: string): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Quick Capture only (GH #835): the capture window has no graph of its own, so
    * its pasted files are imported into the graph its show was bound to, by these
    * two narrow commands instead of `importAsset` / `saveAsset`. Same contracts as
@@ -592,8 +596,8 @@ export interface Backend {
   pickGraphFolder(): Promise<GraphFolderPickResult>;
   /** iOS only: make an app-container (local/iCloud) graph readable before Rust enumerates it. */
   prepareGraphFolder(path: string): Promise<PreparedGraphFolder>;
-  /** Native file picker (asset upload). Null if cancelled / unsupported. */
-  pickFile(): Promise<string | null>;
+  /** Native file picker (asset upload or a typed filter). Null if cancelled / unsupported. */
+  pickFile(filters?: { name: string; extensions: string[] }[], title?: string): Promise<string | null>;
   /** Native multi-file picker (`/external-file`): every absolute path chosen,
    *  starting in `defaultPath` when given. Empty when cancelled. */
   pickFiles(defaultPath?: string): Promise<string[]>;

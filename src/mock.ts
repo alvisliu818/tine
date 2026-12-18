@@ -259,6 +259,9 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async importMarkdownFolder(_path: string): Promise<import("./backendTypes").ImportMarkdownResult> {
       return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [] };
     },
+    async importMarkdownFile(_path: string, _pageName?: string): Promise<import("./backendTypes").ImportMarkdownResult> {
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [] };
+    },
     async captureImportAsset(path: string, name?: string): Promise<string> {
       return name ?? path.split("/").pop() ?? path;
     },
@@ -326,7 +329,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async prepareGraphFolder(_path: string) {
       return { status: "ready" as const, location: "local" as const };
     },
-    async pickFile(): Promise<string | null> {
+    async pickFile(_filters?: { name: string; extensions: string[] }[], _title?: string): Promise<string | null> {
       return null;
     },
     async pickFiles(): Promise<string[]> {

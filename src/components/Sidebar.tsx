@@ -13,7 +13,8 @@ import { openRouteInOtherPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { pushToast } from "../toasts";
 import { switchGraph, createNewGraph, loadGraphPath, authorizeGraphAccess, type LoadGraphPathOutcome } from "../graph";
-import { importingMarkdown, importMarkdownFolderFromPicker } from "../importMarkdown";
+import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderFromPicker, type ImportDuplicatePrompt } from "../importMarkdown";
+import { ImportRenameDialog } from "./ImportRenameDialog";
 import { reportGraphOpenFailure } from "../graphOpenFailure";
 import { backend } from "../backend";
 import { graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
@@ -316,6 +317,7 @@ export function GraphSwitcher(props: {
 }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [cloning, setCloning] = createSignal(false);
+  const [renamePrompt, setRenamePrompt] = createSignal<ImportDuplicatePrompt | null>(null);
   let alive = true;
   onCleanup(() => { alive = false; });
   const [knownGraphsResource, { refetch }] = createResource(() => backend().listKnownGraphs());
@@ -441,10 +443,30 @@ export function GraphSwitcher(props: {
               void importMarkdownFolderFromPicker();
             }}
           >{t("sidebar-import-markdown")}</div>
+          <div
+            class="ctx-item"
+            classList={{ disabled: importingMarkdown() }}
+            aria-disabled={importingMarkdown()}
+            onClick={() => {
+              if (importingMarkdown()) return;
+              close();
+              void importMarkdownFileFromPicker((prompt) => setRenamePrompt(prompt));
+            }}
+          >{t("sidebar-import-markdown-file")}</div>
           <div class="ctx-item" onClick={() => { close(); setCloning(true); }}>{t("git-clone-label")}</div>
         </div>
       </Show>
       <Show when={cloning()}><CloneGraphDialog onClose={() => setCloning(false)} onOpened={props.onActiveNavigationComplete} /></Show>
+      <Show when={renamePrompt()}>
+        {(prompt) => (
+          <ImportRenameDialog
+            path={prompt().path}
+            originalName={prompt().originalName}
+            onClose={() => setRenamePrompt(null)}
+            onImport={(name) => importMarkdownFileWithName(prompt().path, name)}
+          />
+        )}
+      </Show>
     </div>
   );
 }

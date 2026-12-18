@@ -1,10 +1,11 @@
-//! Import a folder of Markdown files into the open graph.
+//! Import a folder or a single Markdown file into the open graph.
 //!
-//! Every `.md` / `.markdown` file under the chosen folder becomes a page named
+//! Every `.md` / `.markdown` file under a chosen folder becomes a page named
 //! by its path relative to that folder (`notes/daily/2026-12-18.md` → page
 //! `notes/daily/2026-12-18`), so folder structure is kept as page namespaces
-//! and same-named files in different folders do not collide. Existing pages
-//! are never overwritten: a name already in the graph is skipped.
+//! and same-named files in different folders do not collide. A single chosen
+//! file becomes a page named by its file stem. Existing pages are never
+//! overwritten: a name already in the graph is skipped.
 //!
 //! Local images referenced by the Markdown are copied into the graph's
 //! `assets/` directory and the references are rewritten to the stored asset
@@ -30,7 +31,7 @@ const WARNING_LIMIT: usize = 20;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
 
-/// Summary of one Markdown folder import.
+/// Summary of one Markdown import.
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
 pub struct ImportMarkdownResult {
     /// Pages created in the graph.
@@ -47,6 +48,13 @@ pub struct ImportMarkdownResult {
     pub images_missing: usize,
     /// Bounded human-readable notes about skipped/failed inputs.
     pub warnings: Vec<String>,
+}
+
+struct MarkdownCandidate {
+    /// Path shown in warnings and (for folder imports) used for the page name.
+    relative: String,
+    path: PathBuf,
+    page_name: String,
 }
 
 /// Import every Markdown file below `source_root` into the graph behind
@@ -71,12 +79,7 @@ pub fn import_markdown_folder(
             "the Markdown source is not a folder",
         ));
     }
-    let graph = fs::canonicalize(graph_root).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("cannot resolve the current graph folder: {error}"),
-        )
-    })?;
+    let graph = canonical_graph(graph_root)?;
     if source == graph || source.starts_with(&graph) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -85,8 +88,151 @@ pub fn import_markdown_folder(
     }
 
     let scanned = scan_source(&source, &graph)?;
+    let candidates: Vec<MarkdownCandidate> = scanned
+        .markdown
+        .into_iter()
+        .map(|(relative, path)| {
+            // Strip the Markdown extension case-insensitively (.md, .MD, .markdown).
+            let stem = Path::new(&relative).with_extension("");
+            let page_name = stem.to_string_lossy().replace('\\', "/").trim().to_owned();
+            MarkdownCandidate {
+                relative,
+                path,
+                page_name,
+            }
+        })
+        .collect();
+    import_candidates(store, host, &source, true, candidates, scanned.images)
+}
+
+/// Import one Markdown file into the graph behind `store`, named by its file
+/// stem. Referenced local images are copied into `assets/`; relative image
+/// paths resolve from the file's directory and also search the nearest
+/// vault/Logseq root (a parent with `.obsidian/` or `logseq/config.edn`) so
+/// Obsidian wiki embeds and vault-root links resolve.
+pub fn import_markdown_file(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_file: &Path,
+) -> io::Result<ImportMarkdownResult> {
+    import_markdown_file_as(store, host, graph_root, source_file, None)
+}
+
+/// Like [`import_markdown_file`], with an optional custom page name (used when
+/// the file's stem already names an existing page and the user renames it).
+pub fn import_markdown_file_as(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_file: &Path,
+    page_name_override: Option<&str>,
+) -> io::Result<ImportMarkdownResult> {
+    let file = fs::canonicalize(source_file).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot open the Markdown file: {error}"),
+        )
+    })?;
+    let metadata = fs::metadata(&file)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Markdown source is not a file",
+        ));
+    }
+    let extension = file
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if extension != "md" && extension != "markdown" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the chosen file is not a Markdown file",
+        ));
+    }
+    let graph = canonical_graph(graph_root)?;
+    if file.starts_with(&graph) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choose a file outside the current graph",
+        ));
+    }
+    let page_name = match page_name_override {
+        Some(name) => name.trim().to_owned(),
+        None => file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().trim().to_owned())
+            .unwrap_or_default(),
+    };
+    if page_name.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Markdown file has no page name",
+        ));
+    }
+    if page_name.chars().any(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the page name contains control characters",
+        ));
+    }
+    let relative = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| page_name.clone());
+    let vault_root = vault_root_for(&file);
+    let source_root = fs::canonicalize(&vault_root).unwrap_or(vault_root);
+    let images = scan_images(&source_root, &graph)?;
+    let candidates = vec![MarkdownCandidate {
+        relative,
+        path: file,
+        page_name,
+    }];
+    // A single chosen file may reference "../sibling.png"; allow images outside
+    // its own folder while still requiring real local image files.
+    import_candidates(store, host, &source_root, false, candidates, images)
+}
+
+fn canonical_graph(graph_root: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(graph_root).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot resolve the current graph folder: {error}"),
+        )
+    })
+}
+
+/// The nearest ancestor folder that looks like an Obsidian vault or a Logseq
+/// graph, else the file's own folder. Used only to widen image lookup for a
+/// single imported file (never for page naming).
+fn vault_root_for(file: &Path) -> PathBuf {
+    let Some(parent) = file.parent() else {
+        return PathBuf::new();
+    };
+    let mut current = Some(parent);
+    while let Some(dir) = current {
+        if dir.join(".obsidian").is_dir()
+            || (dir.join("logseq").is_dir() && dir.join("logseq").join("config.edn").is_file())
+        {
+            return dir.to_path_buf();
+        }
+        current = dir.parent();
+    }
+    parent.to_path_buf()
+}
+
+fn import_candidates(
+    store: &Store,
+    host: &PageHost,
+    source_root: &Path,
+    contained: bool,
+    candidates: Vec<MarkdownCandidate>,
+    images: ImageIndex,
+) -> io::Result<ImportMarkdownResult> {
     let mut result = ImportMarkdownResult::default();
-    if scanned.markdown.is_empty() {
+    if candidates.is_empty() {
         return Ok(result);
     }
 
@@ -107,12 +253,11 @@ pub fn import_markdown_folder(
         imported: 0,
         reused: 0,
     };
+    let imported_at = import_timestamp();
 
-    for (relative, path) in &scanned.markdown {
-        // Strip the Markdown extension case-insensitively (`.md`, `.MD`, `.markdown`).
-        let stem_path = Path::new(relative).with_extension("");
-        let page_name = stem_path.to_string_lossy().replace('\\', "/");
-        let page_name = page_name.trim();
+    for candidate in &candidates {
+        let relative = &candidate.relative;
+        let page_name = candidate.page_name.as_str();
         if page_name.is_empty() {
             result.pages_failed += 1;
             push_warning(&mut result, format!("{relative}: empty page name"));
@@ -125,6 +270,7 @@ pub fn import_markdown_folder(
             result.pages_skipped += 1;
             continue;
         }
+        let path = &candidate.path;
         let metadata = match fs::metadata(path) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -177,13 +323,16 @@ pub fn import_markdown_folder(
         let (rewritten, missing) = rewrite_markdown(
             &text,
             path,
-            &source,
-            &scanned.images,
+            source_root,
+            &images,
             &mut assets,
             id.as_str(),
+            contained,
         );
         result.images_missing += missing;
-        match create_page_if_absent(store, host, &id, rewritten.into_bytes()) {
+        let source_path = absolute_source_path(path);
+        let content = add_import_properties(&rewritten, &imported_at, &source_path);
+        match create_page_if_absent(store, host, &id, content.into_bytes()) {
             Ok(CreateOutcome::Created) => {
                 result.pages_imported += 1;
                 created.insert(key);
@@ -199,6 +348,190 @@ pub fn import_markdown_folder(
     result.assets_imported = assets.imported;
     result.assets_reused = assets.reused;
     Ok(result)
+}
+
+/// Page property recording when this import ran (local time, RFC 3339 with offset).
+const IMPORTED_AT_KEY: &str = "imported-at";
+/// Page property recording the source Markdown file's absolute path.
+const IMPORTED_FROM_KEY: &str = "imported-from";
+
+fn import_timestamp() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use time::format_description::well_known::Rfc3339;
+        let (offset_minutes, millis) = tine_core::date::JournalDate::local_utc_offset_now();
+        if let Ok(offset) = time::UtcOffset::from_whole_seconds(offset_minutes * 60) {
+            if let Ok(moment) = time::OffsetDateTime::from_unix_timestamp(millis.div_euclid(1000)) {
+                if let Ok(text) = moment.to_offset(offset).format(&Rfc3339) {
+                    return text;
+                }
+            }
+        }
+    }
+    let seconds = tine_core::clock::system_now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()
+        .and_then(|moment| {
+            moment
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// The source path as shown to the user: absolute, without Windows `\\?\`.
+fn absolute_source_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    tine_core::graph_paths::normalize_graph_path(&text)
+}
+
+fn yaml_scalar(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Split one `split_inclusive('\n')` line into its content and its line ending
+/// (`\r\n`, `\n`, or `""` for a final line without a newline).
+fn split_line_ending(line: &str) -> (&str, &str) {
+    if let Some(content) = line.strip_suffix("\r\n") {
+        (content, "\r\n")
+    } else if let Some(content) = line.strip_suffix('\n') {
+        (content, "\n")
+    } else {
+        (line, "")
+    }
+}
+
+fn yaml_line_has_key(content: &str, key: &str) -> bool {
+    let Some(rest) = content.strip_prefix(key) else {
+        return false;
+    };
+    rest.trim_start().starts_with(':')
+}
+
+/// The property key of a Logseq `key:: value` preamble line at column zero.
+fn logseq_property_key(content: &str) -> Option<&str> {
+    let first = content.chars().next()?;
+    if first.is_whitespace() || first == '#' || first == ':' {
+        return None;
+    }
+    let at = content.find("::")?;
+    let key = content[..at].trim();
+    if key.is_empty() || key.contains(':') {
+        return None;
+    }
+    Some(key)
+}
+
+/// Add the import record as page properties in the Markdown's own property
+/// style: an existing Obsidian YAML frontmatter keeps its format, an existing
+/// Logseq `key::` preamble keeps its format, and other Markdown gets a YAML
+/// frontmatter (Tine's default Obsidian-compatible format). Existing values of
+/// the two keys are updated in place; other content and line endings survive.
+fn add_import_properties(markdown: &str, imported_at: &str, source_path: &str) -> String {
+    let eol = if markdown.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let lines: Vec<&str> = markdown.split_inclusive('\n').collect();
+    let at_yaml = format!("{IMPORTED_AT_KEY}: {}", yaml_scalar(imported_at));
+    let from_yaml = format!("{IMPORTED_FROM_KEY}: {}", yaml_scalar(source_path));
+
+    // Existing Obsidian YAML frontmatter at the very top.
+    if let Some(first) = lines.first() {
+        let (first_content, _) = split_line_ending(first);
+        if first_content.trim_end_matches([' ', '\t']) == "---" {
+            if let Some(close) = (1..lines.len()).find(|&index| {
+                let (content, _) = split_line_ending(lines[index]);
+                content.trim_end_matches([' ', '\t']) == "---"
+            }) {
+                let mut out = String::with_capacity(markdown.len() + 96);
+                let mut seen_at = false;
+                let mut seen_from = false;
+                for (index, line) in lines.iter().enumerate() {
+                    let (content, ending) = split_line_ending(line);
+                    if index == close {
+                        if !seen_at {
+                            out.push_str(&at_yaml);
+                            out.push_str(eol);
+                        }
+                        if !seen_from {
+                            out.push_str(&from_yaml);
+                            out.push_str(eol);
+                        }
+                        out.push_str(line);
+                    } else if index > 0 && index < close {
+                        if yaml_line_has_key(content, IMPORTED_AT_KEY) {
+                            seen_at = true;
+                            out.push_str(&at_yaml);
+                            out.push_str(ending);
+                        } else if yaml_line_has_key(content, IMPORTED_FROM_KEY) {
+                            seen_from = true;
+                            out.push_str(&from_yaml);
+                            out.push_str(ending);
+                        } else {
+                            out.push_str(line);
+                        }
+                    } else {
+                        out.push_str(line);
+                    }
+                }
+                return out;
+            }
+        }
+    }
+
+    // Existing Logseq `key:: value` preamble at the very top.
+    let preamble_len = lines
+        .iter()
+        .take_while(|line| logseq_property_key(split_line_ending(line).0).is_some())
+        .count();
+    if preamble_len > 0 {
+        let at_logseq = format!("{IMPORTED_AT_KEY}:: {imported_at}");
+        let from_logseq = format!("{IMPORTED_FROM_KEY}:: {source_path}");
+        let mut out = String::with_capacity(markdown.len() + 96);
+        let mut seen_at = false;
+        let mut seen_from = false;
+        for line in &lines[..preamble_len] {
+            let (content, ending) = split_line_ending(line);
+            match logseq_property_key(content) {
+                Some(key) if key == IMPORTED_AT_KEY => {
+                    seen_at = true;
+                    out.push_str(&at_logseq);
+                    out.push_str(ending);
+                }
+                Some(key) if key == IMPORTED_FROM_KEY => {
+                    seen_from = true;
+                    out.push_str(&from_logseq);
+                    out.push_str(ending);
+                }
+                _ => out.push_str(line),
+            }
+        }
+        if !seen_at || !seen_from {
+            if !out.ends_with('\n') {
+                out.push_str(eol);
+            }
+            if !seen_at {
+                out.push_str(&at_logseq);
+                out.push_str(eol);
+            }
+            if !seen_from {
+                out.push_str(&from_logseq);
+                out.push_str(eol);
+            }
+        }
+        for line in &lines[preamble_len..] {
+            out.push_str(line);
+        }
+        return out;
+    }
+
+    // Plain Markdown: prepend Obsidian-compatible YAML frontmatter.
+    format!("---{eol}{at_yaml}{eol}{from_yaml}{eol}---{eol}{eol}{markdown}")
 }
 
 fn push_warning(result: &mut ImportMarkdownResult, warning: String) {
@@ -250,7 +583,7 @@ fn create_page_if_absent(
         host,
         Input::Flush,
         std::slice::from_ref(&page),
-        "importing a Markdown folder",
+        "importing Markdown",
         "a page changed repeatedly during the import",
         crate::retained::unsaved,
         plan,
@@ -301,6 +634,7 @@ impl ImageIndex {
         note_dir: &Path,
         source_root: &Path,
         wiki: bool,
+        contained: bool,
     ) -> Option<PathBuf> {
         let raw = raw.trim();
         let raw = raw
@@ -317,12 +651,12 @@ impl ImageIndex {
         }
         let candidate = Path::new(path_part);
         if candidate.is_absolute() {
-            return accept_image(candidate, source_root);
+            return accept_image(candidate, source_root, contained);
         }
-        if let Some(found) = accept_image(&note_dir.join(candidate), source_root) {
+        if let Some(found) = accept_image(&note_dir.join(candidate), source_root, contained) {
             return Some(found);
         }
-        if let Some(found) = accept_image(&source_root.join(candidate), source_root) {
+        if let Some(found) = accept_image(&source_root.join(candidate), source_root, contained) {
             return Some(found);
         }
         if wiki {
@@ -341,6 +675,23 @@ impl ImageIndex {
 }
 
 fn scan_source(root: &Path, graph_root: &Path) -> io::Result<ScannedSource> {
+    let (markdown, image_files) = walk_source(root, graph_root, true)?;
+    Ok(ScannedSource {
+        markdown,
+        images: ImageIndex::build(image_files),
+    })
+}
+
+fn scan_images(root: &Path, graph_root: &Path) -> io::Result<ImageIndex> {
+    let (_, image_files) = walk_source(root, graph_root, false)?;
+    Ok(ImageIndex::build(image_files))
+}
+
+fn walk_source(
+    root: &Path,
+    graph_root: &Path,
+    collect_markdown: bool,
+) -> io::Result<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>)> {
     let mut markdown = Vec::new();
     let mut image_files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -382,7 +733,7 @@ fn scan_source(root: &Path, graph_root: &Path) -> io::Result<ScannedSource> {
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if extension == "md" || extension == "markdown" {
+            if collect_markdown && (extension == "md" || extension == "markdown") {
                 markdown.push((relative, path));
             } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
                 image_files.push((relative, path));
@@ -390,10 +741,7 @@ fn scan_source(root: &Path, graph_root: &Path) -> io::Result<ScannedSource> {
         }
     }
     markdown.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(ScannedSource {
-        markdown,
-        images: ImageIndex::build(image_files),
-    })
+    Ok((markdown, image_files))
 }
 
 fn is_image_path(path: &Path) -> bool {
@@ -406,9 +754,9 @@ fn is_image_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn accept_image(candidate: &Path, source_root: &Path) -> Option<PathBuf> {
+fn accept_image(candidate: &Path, source_root: &Path, contained: bool) -> Option<PathBuf> {
     let resolved = fs::canonicalize(candidate).ok()?;
-    if !resolved.starts_with(source_root) || !is_image_path(&resolved) {
+    if (contained && !resolved.starts_with(source_root)) || !is_image_path(&resolved) {
         return None;
     }
     fs::metadata(&resolved).ok().filter(|m| m.is_file())?;
@@ -589,12 +937,13 @@ fn rewrite_target(
     images: &ImageIndex,
     assets: &mut AssetImporter<'_>,
     page_id: &str,
+    contained: bool,
 ) -> TargetOutcome {
     let trimmed = raw.trim();
     if trimmed.is_empty() || is_remote_target(trimmed) {
         return TargetOutcome::Ignored;
     }
-    let Some(path) = images.resolve(trimmed, note_dir, source_root, wiki) else {
+    let Some(path) = images.resolve(trimmed, note_dir, source_root, wiki, contained) else {
         return if looks_like_image_target(trimmed) {
             TargetOutcome::Missing
         } else {
@@ -629,6 +978,7 @@ fn rewrite_markdown(
     images: &ImageIndex,
     assets: &mut AssetImporter<'_>,
     page_id: &str,
+    contained: bool,
 ) -> (String, usize) {
     let note_dir = note_path.parent().unwrap_or(source_root);
     let bytes = markdown.as_bytes();
@@ -732,6 +1082,7 @@ fn rewrite_markdown(
                             images,
                             assets,
                             page_id,
+                            contained,
                         ) {
                             TargetOutcome::Rewritten(new_target) => {
                                 edits.push((i, end, format!("![]({new_target})")));
@@ -746,7 +1097,16 @@ fn rewrite_markdown(
                 }
             } else if let Some(parsed) = parse_markdown_image(markdown, i) {
                 let raw = &markdown[parsed.dest_start..parsed.dest_end];
-                match rewrite_target(raw, false, note_dir, source_root, images, assets, page_id) {
+                match rewrite_target(
+                    raw,
+                    false,
+                    note_dir,
+                    source_root,
+                    images,
+                    assets,
+                    page_id,
+                    contained,
+                ) {
                     TargetOutcome::Rewritten(new_target) => {
                         edits.push((parsed.dest_start, parsed.dest_end, new_target));
                     }
@@ -762,8 +1122,16 @@ fn rewrite_markdown(
             if let Some(tag) = parse_img_tag(markdown, i) {
                 if let Some((value_start, value_end)) = tag.src {
                     let raw = &markdown[value_start..value_end];
-                    match rewrite_target(raw, false, note_dir, source_root, images, assets, page_id)
-                    {
+                    match rewrite_target(
+                        raw,
+                        false,
+                        note_dir,
+                        source_root,
+                        images,
+                        assets,
+                        page_id,
+                        contained,
+                    ) {
                         TargetOutcome::Rewritten(new_target) => {
                             edits.push((value_start, value_end, new_target));
                         }
@@ -1148,8 +1516,18 @@ mod tests {
         let alpha = page_text(&fixture, "notes/alpha");
         assert!(alpha.contains("![shot](../assets/My_Shot.png)"), "{alpha}");
         assert!(alpha.contains("title: Alpha"), "{alpha}");
-        assert_eq!(page_text(&fixture, "root"), "# Root\n");
-        assert_eq!(page_text(&fixture, "daily/2026-12-18"), "hello\n");
+        assert!(alpha.contains("imported-at: '"), "{alpha}");
+        assert!(alpha.contains("imported-from: '"), "{alpha}");
+        assert!(alpha.contains("alpha.md'"), "{alpha}");
+        let root = page_text(&fixture, "root");
+        assert!(root.contains("# Root\n"), "{root}");
+        assert!(root.contains("imported-at: '"), "{root}");
+        assert!(root.contains("imported-from: '"), "{root}");
+        assert!(root.contains("root.md'"), "{root}");
+        let daily = page_text(&fixture, "daily/2026-12-18");
+        assert!(daily.contains("hello\n"), "{daily}");
+        assert!(daily.contains("imported-from: '"), "{daily}");
+        assert!(daily.contains("2026-12-18.md'"), "{daily}");
         // The source folder is never modified.
         assert!(source.join("notes/img/My Shot.png").is_file());
         assert!(!source.join("assets").exists());
@@ -1206,20 +1584,113 @@ mod tests {
         assert_eq!(result.pages_skipped, 1);
         assert_eq!(result.assets_imported, 1);
         assert_eq!(result.images_missing, 1);
-        assert_eq!(page_text(&fixture, "Wiki"), "![](../assets/photo.jpg)\n");
-        assert_eq!(
-            page_text(&fixture, "html"),
-            "<img src=\"../assets/photo.jpg\" alt=\"x\">\n"
+        let wiki = page_text(&fixture, "Wiki");
+        assert!(wiki.contains("![](../assets/photo.jpg)\n"), "{wiki}");
+        assert!(wiki.contains("imported-from: '"), "{wiki}");
+        assert!(wiki.contains("Wiki.md'"), "{wiki}");
+        let html = page_text(&fixture, "html");
+        assert!(
+            html.contains("<img src=\"../assets/photo.jpg\" alt=\"x\">\n"),
+            "{html}"
         );
-        assert_eq!(
-            page_text(&fixture, "Code"),
-            "```\n![x](pics/photo.jpg)\n```\n`![](pics/photo.jpg)`\n"
+        let code = page_text(&fixture, "Code");
+        assert!(
+            code.contains("```\n![x](pics/photo.jpg)\n```\n`![](pics/photo.jpg)`\n"),
+            "{code}"
         );
-        assert_eq!(
-            page_text(&fixture, "Remote"),
-            "![x](https://example.com/a.png)\n![y](missing.png)\n"
+        assert!(code.contains("imported-from: '"), "{code}");
+        let remote = page_text(&fixture, "Remote");
+        assert!(
+            remote.contains("![x](https://example.com/a.png)\n![y](missing.png)\n"),
+            "{remote}"
         );
         assert_eq!(page_text(&fixture, "Existing"), "keep me\n");
+    }
+
+    #[test]
+    fn imports_one_markdown_file_with_relative_vault_and_parent_images() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        fs::create_dir_all(vault.join("notes")).unwrap();
+        fs::create_dir_all(vault.join("attachments")).unwrap();
+        fs::write(vault.join("notes/pic.png"), b"png-sibling").unwrap();
+        fs::write(vault.join("attachments/shared.png"), b"png-shared").unwrap();
+        let note = vault.join("notes/Note.md");
+        fs::write(
+            &note,
+            "# Note\n![sibling](pic.png)\n![[shared.png|200]]\n![up](../attachments/shared.png)\n",
+        )
+        .unwrap();
+
+        let result =
+            import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &note)
+                .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
+        assert_eq!(result.pages_failed, 0);
+        assert_eq!(result.assets_imported, 2, "{result:?}");
+        assert_eq!(result.images_missing, 0);
+        assert_eq!(asset_names(&fixture), ["pic.png", "shared.png"]);
+        let page = page_text(&fixture, "Note");
+        assert!(page.contains("![sibling](../assets/pic.png)"), "{page}");
+        assert!(page.contains("![](../assets/shared.png)"), "{page}");
+        assert!(page.contains("![up](../assets/shared.png)"), "{page}");
+        assert!(page.contains("imported-at: '"), "{page}");
+        assert!(page.contains("imported-from: '"), "{page}");
+        assert!(page.contains("Note.md'"), "{page}");
+
+        let again = import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &note)
+            .unwrap();
+        assert_eq!(again.pages_imported, 0);
+        assert_eq!(again.pages_skipped, 1);
+        assert_eq!(asset_names(&fixture), ["pic.png", "shared.png"]);
+    }
+
+    #[test]
+    fn imports_a_single_file_under_a_renamed_page() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Note.md");
+        fs::write(&source, "# Same content\n").unwrap();
+        let result = import_markdown_file_as(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Renamed Note"),
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Renamed Note");
+        assert!(page.contains("# Same content\n"), "{page}");
+        assert!(page.contains("imported-from: '"), "{page}");
+        assert!(page.contains("Note.md'"), "{page}");
+        assert!(!fixture
+            .graph_root
+            .join(format!("pages/{}.md", "Note"))
+            .exists());
+        let error = import_markdown_file_as(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("  "),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn refuses_a_non_markdown_single_file() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        fs::write(&file, "text").unwrap();
+        let error = import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &file)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
@@ -1230,6 +1701,49 @@ mod tests {
             import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &inner)
                 .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn adds_import_properties_in_each_markdown_property_style() {
+        let at = "2026-12-18T21:52:09+08:00";
+        let from = r"E:\vault\notes\a.md";
+
+        // Existing Obsidian YAML frontmatter keeps its other keys; values are
+        // single-quoted so Windows backslashes stay literal.
+        let yaml = "---\ntitle: A\ntags: [x]\n---\n\n- body\n";
+        assert_eq!(
+            add_import_properties(yaml, at, from),
+            "---\ntitle: A\ntags: [x]\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n- body\n"
+        );
+
+        // Existing values update in place, including a single quote in the path.
+        let existing = "---\nimported-at: 'old'\nimported-from: 'old'\n---\nbody\n";
+        assert_eq!(
+            add_import_properties(existing, at, r"E:\it's.md"),
+            "---\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\it''s.md'\n---\nbody\n"
+        );
+
+        // CRLF frontmatter keeps CRLF for the new lines.
+        let crlf = "---\r\ntitle: A\r\n---\r\nbody\r\n";
+        let out = add_import_properties(crlf, at, from);
+        assert!(
+            out.contains("title: A\r\nimported-at: '2026-12-18T21:52:09+08:00'\r\nimported-from: 'E:\\vault\\notes\\a.md'\r\n---\r\nbody\r\n"),
+            "{out:?}"
+        );
+
+        // A Logseq `key::` preamble keeps its style.
+        let logseq = "title:: A\ntags:: x\n\n- body\n";
+        assert_eq!(
+            add_import_properties(logseq, at, from),
+            "title:: A\ntags:: x\nimported-at:: 2026-12-18T21:52:09+08:00\nimported-from:: E:\\vault\\notes\\a.md\n\n- body\n"
+        );
+
+        // Plain Markdown gets Obsidian-compatible YAML frontmatter.
+        let plain = "# Heading\n\nbody\n";
+        assert_eq!(
+            add_import_properties(plain, at, from),
+            "---\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n# Heading\n\nbody\n"
+        );
     }
 
     #[test]

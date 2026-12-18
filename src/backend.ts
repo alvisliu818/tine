@@ -798,6 +798,9 @@ class TauriBackend implements Backend {
   importMarkdownFolder(path: string) {
     return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path });
   }
+  importMarkdownFile(path: string, pageName?: string) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName });
+  }
   captureImportAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("capture_import_asset", { path, name }, bindingGeneration);
   }
@@ -844,9 +847,13 @@ class TauriBackend implements Backend {
   cancelRecording(): Promise<MediaCaptureResult> {
     return this.call<MediaCaptureResult>("cancel_recording");
   }
-  async pickFile(): Promise<string | null> {
+  async pickFile(filters?: { name: string; extensions: string[] }[], title?: string): Promise<string | null> {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const res = await open({ multiple: false, title: t("backend-backend-choose-a-file") });
+    const res = await open({
+      multiple: false,
+      title: title ?? t("backend-backend-choose-a-file"),
+      filters: filters?.map(({ name, extensions }) => ({ name, extensions })),
+    });
     return typeof res === "string" ? res : null;
   }
   /** One native file chooser, any number of files, reopening at `defaultPath`.
