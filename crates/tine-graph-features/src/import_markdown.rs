@@ -350,21 +350,31 @@ fn import_candidates(
     Ok(result)
 }
 
-/// Page property recording when this import ran (local time, RFC 3339 with offset).
+/// Page property recording when this import ran (local wall-clock time,
+/// `yyyy-MM-ddTHH:mm:ss`, without a timezone suffix).
 const IMPORTED_AT_KEY: &str = "imported-at";
 /// Page property recording the source Markdown file's absolute path.
 const IMPORTED_FROM_KEY: &str = "imported-from";
 
+fn format_wall_time(moment: time::OffsetDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        moment.year(),
+        u8::from(moment.month()),
+        moment.day(),
+        moment.hour(),
+        moment.minute(),
+        moment.second()
+    )
+}
+
 fn import_timestamp() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use time::format_description::well_known::Rfc3339;
         let (offset_minutes, millis) = tine_core::date::JournalDate::local_utc_offset_now();
         if let Ok(offset) = time::UtcOffset::from_whole_seconds(offset_minutes * 60) {
             if let Ok(moment) = time::OffsetDateTime::from_unix_timestamp(millis.div_euclid(1000)) {
-                if let Ok(text) = moment.to_offset(offset).format(&Rfc3339) {
-                    return text;
-                }
+                return format_wall_time(moment.to_offset(offset));
             }
         }
     }
@@ -373,12 +383,7 @@ fn import_timestamp() -> String {
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
     time::OffsetDateTime::from_unix_timestamp(seconds)
-        .ok()
-        .and_then(|moment| {
-            moment
-                .format(&time::format_description::well_known::Rfc3339)
-                .ok()
-        })
+        .map(format_wall_time)
         .unwrap_or_default()
 }
 
@@ -1705,7 +1710,7 @@ mod tests {
 
     #[test]
     fn adds_import_properties_in_each_markdown_property_style() {
-        let at = "2026-12-18T21:52:09+08:00";
+        let at = "2026-12-18T21:52:09";
         let from = r"E:\vault\notes\a.md";
 
         // Existing Obsidian YAML frontmatter keeps its other keys; values are
@@ -1713,21 +1718,21 @@ mod tests {
         let yaml = "---\ntitle: A\ntags: [x]\n---\n\n- body\n";
         assert_eq!(
             add_import_properties(yaml, at, from),
-            "---\ntitle: A\ntags: [x]\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n- body\n"
+            "---\ntitle: A\ntags: [x]\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n- body\n"
         );
 
         // Existing values update in place, including a single quote in the path.
         let existing = "---\nimported-at: 'old'\nimported-from: 'old'\n---\nbody\n";
         assert_eq!(
             add_import_properties(existing, at, r"E:\it's.md"),
-            "---\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\it''s.md'\n---\nbody\n"
+            "---\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\it''s.md'\n---\nbody\n"
         );
 
         // CRLF frontmatter keeps CRLF for the new lines.
         let crlf = "---\r\ntitle: A\r\n---\r\nbody\r\n";
         let out = add_import_properties(crlf, at, from);
         assert!(
-            out.contains("title: A\r\nimported-at: '2026-12-18T21:52:09+08:00'\r\nimported-from: 'E:\\vault\\notes\\a.md'\r\n---\r\nbody\r\n"),
+            out.contains("title: A\r\nimported-at: '2026-12-18T21:52:09'\r\nimported-from: 'E:\\vault\\notes\\a.md'\r\n---\r\nbody\r\n"),
             "{out:?}"
         );
 
@@ -1735,15 +1740,28 @@ mod tests {
         let logseq = "title:: A\ntags:: x\n\n- body\n";
         assert_eq!(
             add_import_properties(logseq, at, from),
-            "title:: A\ntags:: x\nimported-at:: 2026-12-18T21:52:09+08:00\nimported-from:: E:\\vault\\notes\\a.md\n\n- body\n"
+            "title:: A\ntags:: x\nimported-at:: 2026-12-18T21:52:09\nimported-from:: E:\\vault\\notes\\a.md\n\n- body\n"
         );
 
         // Plain Markdown gets Obsidian-compatible YAML frontmatter.
         let plain = "# Heading\n\nbody\n";
         assert_eq!(
             add_import_properties(plain, at, from),
-            "---\nimported-at: '2026-12-18T21:52:09+08:00'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n# Heading\n\nbody\n"
+            "---\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n# Heading\n\nbody\n"
         );
+    }
+
+    #[test]
+    fn import_timestamp_is_local_wall_time_without_offset() {
+        let now = import_timestamp();
+        assert_eq!(now.len(), 19, "{now}");
+        let bytes = now.as_bytes();
+        assert_eq!(bytes[4], b'-', "{now}");
+        assert_eq!(bytes[7], b'-', "{now}");
+        assert_eq!(bytes[10], b'T', "{now}");
+        assert_eq!(bytes[13], b':', "{now}");
+        assert_eq!(bytes[16], b':', "{now}");
+        assert!(!now.ends_with('Z') && !now.contains('+'), "{now}");
     }
 
     #[test]
