@@ -604,3 +604,7 @@ toast-save-auto-embed-failed = Could not save { settings-auto-embed-video-links 
 toast-save-tray-show-failed = Could not save { settings-prose-show-tine-in-the-system-tray }.
 toast-save-tray-minimize-failed = Could not save { settings-prose-minimize-to-tray }.
 toast-save-tray-start-failed = Could not save { settings-prose-start-minimized-to-tray }.
+settings-manual-save = Save only with Ctrl+S
+settings-manual-save-hint = Edits stay in memory until you press Ctrl+S (Cmd+S on macOS). A dirty dot appears on the page title and tab while changes are unsaved. Off (the default) keeps autosave on every edit. Saved on this device.
+toast-save-manual-save-failed = Could not save the manual-save preference.
+settings-could-not-load-manual-save = Could not load the manual-save preference.

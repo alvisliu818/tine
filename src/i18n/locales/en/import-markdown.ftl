@@ -1,0 +1,9 @@
+import-markdown-title = Import Markdown folder
+import-markdown-choose-folder = Choose a Markdown folder to import
+import-markdown-confirm = Import every Markdown file in “{ $path }” into this graph? Folder paths become page names; pages that already exist are skipped, and local images they reference are copied into assets/.
+import-markdown-import = Import
+import-markdown-cancel = Cancel
+import-markdown-importing = Importing Markdown from { $path }…
+import-markdown-result = Imported { $pages } pages; skipped { $skipped } existing; { $failed } failed. Images copied or reused: { $images }; missing images: { $missing }.
+import-markdown-failed = Could not import the Markdown folder: { $detail }
+import-markdown-unavailable = Importing Markdown folders is only available in the desktop app.

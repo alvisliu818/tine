@@ -265,6 +265,17 @@ export type PreparedGraphFolder =
   | { status: "ready"; location: "local" | "icloud"; path?: string }
   | { status: "refused"; location?: undefined };
 
+/** Summary of a Markdown folder import (Tauri command `import_markdown_folder`). */
+export interface ImportMarkdownResult {
+  pages_imported: number;
+  pages_skipped: number;
+  pages_failed: number;
+  assets_imported: number;
+  assets_reused: number;
+  images_missing: number;
+  warnings: string[];
+}
+
 export interface ClipboardAssetFile {
   path: string;
   name: string;

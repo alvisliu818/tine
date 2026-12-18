@@ -3,7 +3,7 @@ import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, onMou
 import { FloatingPortal } from "./FloatingPortal";
 import { hoverIntent } from "./hoverIntent";
 import { resolveRouteBlock, routeTitle, type PaneRouter, type Route, type Tab } from "../router";
-import { formatForBlock, node as docNode } from "../document";
+import { feedNames, formatForBlock, isDirty, node as docNode } from "../document";
 import { splitProps, BUILTIN_HIDE, type PropFormat } from "../editor/properties";
 import { EmojiText } from "../render/emoji";
 import { parseBlock, parserReady } from "../render/parse";
@@ -74,6 +74,13 @@ export function tabTitle(r: Route): string {
 
 export function tabFullTitle(r: Route): string {
   return zoomedLabel(r, false);
+}
+
+/** Whether the tab shows a page (or the journals feed) with unsaved edits. */
+function tabUnsaved(r: Route): boolean {
+  if (r.kind === "page") return isDirty(r.name);
+  if (r.kind === "journals") return feedNames().some(isDirty);
+  return false;
 }
 
 type SplitSide = "left" | "right" | "top" | "bottom";
@@ -645,6 +652,9 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
               </span>
             </Show>
             <span class="tab-title"><EmojiText text={tabTitle(router.tabRoute(t))} /></span>
+            <Show when={tabUnsaved(router.tabRoute(t))}>
+              <span class="unsaved-dot tab-unsaved-dot" role="status" title={translate("save-unsaved-changes")} aria-label={translate("save-unsaved-changes")} />
+            </Show>
             {/* Offer ✕ only when closing actually works: another tab remains, OR
                 this lone tab can close its whole split pane (GH #207 — closeTab
                 hands a lone non-feed tab to the pane's last-tab handler). The
@@ -750,6 +760,9 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                   <span class="tab-overview-active" aria-hidden="true">{tab.id === router.activeId() ? "✓" : ""}</span>
                   <Show when={tab.pinned}><span class="tab-overview-pin" title={translate("tab-bar-pinned")}><EmojiText text="📌" /></span></Show>
                   <span class="tab-overview-title"><EmojiText text={tabFullTitle(router.tabRoute(tab))} /></span>
+                  <Show when={tabUnsaved(router.tabRoute(tab))}>
+                    <span class="unsaved-dot" title={translate("save-unsaved-changes")} aria-label={translate("save-unsaved-changes")} />
+                  </Show>
                   <Show when={closeOffered(router, tab)}>
                     <button
                       class="tab-overview-close"

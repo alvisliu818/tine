@@ -553,6 +553,9 @@ export interface Backend {
    * No source-byte cap. Bad source/name or write failures reject.
    * Cost O(source bytes + collision candidates). */
   importAsset(path: string, name: string | undefined, bindingGeneration: number): Promise<string>;
+  /** Desktop only: import every Markdown file under `path` into the open graph
+   *  as pages and copy their referenced local images into `assets/`. */
+  importMarkdownFolder?(path: string): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Quick Capture only (GH #835): the capture window has no graph of its own, so
    * its pasted files are imported into the graph its show was bound to, by these
    * two narrow commands instead of `importAsset` / `saveAsset`. Same contracts as

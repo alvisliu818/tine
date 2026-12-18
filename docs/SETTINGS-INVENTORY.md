@@ -105,6 +105,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | Setting ID | Catalog key / package label | Label | Level |
 |---|---|---|---|
 | `settings-ui-file-format` | `settings-ui-file-format` | File format | Basic |
+| `settings-manual-save` | `settings-manual-save` | Save only with Ctrl+S | Basic |
 | `settings-auto-embed-video-links` | `settings-auto-embed-video-links` | Auto-embed pasted video links | Basic |
 | `settings-ui-spell-checker` | `settings-ui-spell-checker` | Spell checker | Basic |
 | `settings-ui-logical-outdenting` | `settings-ui-logical-outdenting` | Logical outdenting | Basic |
@@ -141,6 +142,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 
 | Setting ID | Catalog key / package label | Label | Level |
 |---|---|---|---|
+| `settings-page-properties-format` | `settings-page-properties-format` | Page properties format | Advanced |
 | `settings-ui-new-asset-filename` | `settings-ui-new-asset-filename` | New asset filename | Basic |
 | `settings-ui-watch-for-external-edits` | `settings-ui-watch-for-external-edits` | Watch for external edits | Basic |
 | `settings-ui-diagram-editors` | `settings-ui-diagram-editors` | Diagram editors | Advanced |

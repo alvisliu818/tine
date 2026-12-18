@@ -1,0 +1,73 @@
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { initParser } from "./render/parse";
+import { backend } from "./backend";
+import { flushAll, isDirty, resetStore, setRaw, unsavedDrafts } from "./document";
+import { loadRoutedPage } from "./document/workingSet";
+import { bindTestHost, submittedPages } from "./document/host/wiring.test.support";
+import { setManualSave } from "./manualSave";
+import { saveActiveDocument } from "./saveDocument";
+import { installBackgroundFlush } from "./backgroundFlush";
+import { setGraphMeta } from "./graphSession";
+
+beforeAll(() => initParser());
+afterEach(() => {
+  setManualSave(false);
+  resetStore();
+  vi.restoreAllMocks();
+});
+
+function loadPage() {
+  loadRoutedPage({ name: "Manual", kind: "page", title: "Manual", id: "pages/Manual.md", rev: "r1", pre_block: null,
+    blocks: [{ id: "m1", raw: "old", collapsed: false, children: [] }] } as never);
+}
+
+it("manual-save mode keeps edits dirty until Ctrl+S (flushAll), and reports them as unsaved", async () => {
+  setManualSave(true);
+  loadPage();
+  await bindTestHost();
+  const submit = vi.spyOn(backend(), "pageSubmit");
+  setRaw("m1", "new");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(submit).not.toHaveBeenCalled();
+  expect(isDirty("Manual")).toBe(true);
+  expect(unsavedDrafts().some((draft) => draft.name === "Manual" && draft.state === "Not saved")).toBe(true);
+  // Ctrl+S / flushAll sends the dirty input and waits for publication.
+  expect(await flushAll()).toBe(true);
+  expect(submittedPages(submit, "Manual").some((dto) => JSON.stringify(dto).includes("new"))).toBe(true);
+  expect(isDirty("Manual")).toBe(false);
+});
+
+it("hiding the window does not autosave dirty input in manual-save mode", async () => {
+  setManualSave(true);
+  loadPage();
+  await bindTestHost();
+  const submit = vi.spyOn(backend(), "pageSubmit");
+  setRaw("m1", "while hidden");
+  const handlers = new Map<string, () => void>();
+  const dispose = installBackgroundFlush({
+    endEdit: () => {},
+    flushAll: () => flushAll(),
+    closeInFlight: () => false,
+    isHidden: () => true,
+    externalActivityHeld: () => false,
+    addEventListener: ((name: string, fn: () => void) => { handlers.set(name, fn); }) as typeof document.addEventListener,
+    removeEventListener: ((name: string) => { handlers.delete(name); }) as typeof document.removeEventListener,
+  });
+  handlers.get("visibilitychange")!();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(submit).not.toHaveBeenCalled();
+  expect(isDirty("Manual")).toBe(true);
+  dispose();
+});
+
+it("saveActiveDocument saves dirty pages on demand and toasts the result", async () => {
+  setGraphMeta({ root: "C:/test-graph" } as never);
+  setManualSave(true);
+  loadPage();
+  await bindTestHost();
+  const submit = vi.spyOn(backend(), "pageSubmit");
+  setRaw("m1", "saved by shortcut");
+  await saveActiveDocument();
+  expect(submittedPages(submit, "Manual").some((dto) => JSON.stringify(dto).includes("saved by shortcut"))).toBe(true);
+  expect(isDirty("Manual")).toBe(false);
+});

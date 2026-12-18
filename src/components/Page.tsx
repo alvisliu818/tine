@@ -1301,6 +1301,9 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
               )}
             </Show>
             <EmojiText text={displayedTitle()} />
+            <Show when={isDirty(props.page.name) || isSaving(props.page.name)}>
+              <span class="unsaved-dot page-unsaved-dot" role="status" title={t("save-unsaved-changes")} aria-label={t("save-unsaved-changes")} />
+            </Show>
           </h1>
         </Show>
         <Show when={isTodayJournal() && selectedThemePresentation().todayTaskSummary === "compact"}>

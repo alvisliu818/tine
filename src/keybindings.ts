@@ -10,6 +10,7 @@ import { openWorkspaceCreation } from "./workspaceCreation";
 import { showWorkspaces } from "./navSettings";
 import { adjustSidebarWidth } from "./sidebarSizing";
 import { openTodayInSidebar } from "./journalsNavigation";
+import { saveActiveDocument } from "./saveDocument";
 import { openCssEditor, openCssInDefaultApp } from "./cssEditor";
 import { isMobilePlatform } from "./nativeChrome";
 import { openWorkspaceWindow, workspaceWindowsSupported } from "./workspaceWindows";
@@ -342,6 +343,9 @@ const COMMANDS: CommandDef[] = [
   // in its native menu, with no second default handler here.
   { id: "app/quit", binding: isMac || isMobilePlatform ? "" : "mod+q", label: msg("command-app-quit"), scope: "global", available: () => isTauri() && !isMobilePlatform, run: () => { if (!isMobilePlatform) requestAppQuit(); }, global: true },
   { id: "ui/toggle-code-block-wrap", binding: "", label: msg("command-ui-toggle-code-block-wrap"), scope: "global", run: () => changeCodeWrapping(!codeWrapping()), global: true },
+  // Explicit save: in manual-save mode this is the only editing trigger that
+  // writes dirty pages; with autosave on it flushes pending edits immediately.
+  { id: "document/save", binding: "mod+s", label: msg("command-document-save"), scope: "global", run: () => { void saveActiveDocument(); }, global: true },
   { id: "editor/edit-selected-block", binding: "", label: msg("command-editor-edit-selected-block"), scope: "global", run: () => { editSelectedBlock(); }, global: true },
   { id: "go/search", binding: "mod+k", label: msg("command-go-search"), scope: "global", run: () => openSwitcherKeepingSelection({ pluginBlock: pluginFocusedBlock() ?? null }), global: true },
   { id: "go/search-pages", binding: "", label: msg("command-go-search-pages"), scope: "global", run: () => openSwitcher({ mode: "pages" }), global: true },

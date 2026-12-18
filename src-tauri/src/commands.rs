@@ -426,6 +426,27 @@ pub(crate) async fn copy_guide_into_graph(
 }
 
 #[tauri::command]
+pub(crate) async fn import_markdown_folder(
+    path: String,
+    state: GraphContext<'_>,
+) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host_slot = slot.host_slot()?;
+        let host = host_slot.running()?;
+        tine_graph_features::import_markdown::import_markdown_folder(
+            &slot.store,
+            host,
+            &slot.root_key,
+            std::path::Path::new(&path),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn get_backlinks(
     name: String,
     state: GraphContext<'_>,

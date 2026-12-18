@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reviewedDiskToken } from "./client";
+import { setManualSave } from "../../manualSave";
 import { applied, heldVersion, mail, mailPage, NOTICE, opened, page, setup, textOf, tick, took, versionOf } from "./fakes.test.support";
 
 // Debounced sends stay scheduled and never fire unless a test advances time.
@@ -68,6 +69,51 @@ describe("§4.2 send and answer (model wSend/wRecv)", () => {
       await vi.advanceTimersByTimeAsync(400);
       expect(host.count("submit")).toBe(1);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("manual-save mode keeps edits dirty and sends no autosave until an explicit send", async () => {
+    vi.useFakeTimers();
+    setManualSave(true);
+    try {
+      const ctx = await setup();
+      const { host, doc, client } = ctx;
+      await opened(ctx, "P", 3);
+      doc.type("P", "ab");
+      client.noteEdit("P", "save-block");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(host.count("submit")).toBe(0);
+      expect(client.isDirty("P")).toBe(true);
+      expect(textOf(doc.dto("P"))).toBe("ab");
+      // An explicit save/barrier (Ctrl+S, flushAll) drains the dirty input.
+      client.sendNow("P");
+      await tick();
+      expect(host.count("submit")).toBe(1);
+      expect(textOf(host.last("submit").dto)).toBe("ab");
+    } finally {
+      setManualSave(false);
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaving manual-save mode resumes autosave for pages still dirty", async () => {
+    vi.useFakeTimers();
+    setManualSave(true);
+    try {
+      const ctx = await setup();
+      const { host, doc, client } = ctx;
+      await opened(ctx, "P", 3);
+      doc.type("P", "ab");
+      client.noteEdit("P", "save-block");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(host.count("submit")).toBe(0);
+      setManualSave(false);
+      client.refreshSaveMode();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(host.count("submit")).toBe(1);
+    } finally {
+      setManualSave(false);
       vi.useRealTimers();
     }
   });

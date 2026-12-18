@@ -21,6 +21,7 @@ pub mod graph_change_wire;
 pub mod graph_read_wire;
 pub mod graph_verification;
 pub mod guide;
+pub mod import_markdown;
 pub mod inventory_wire;
 pub mod journals;
 pub mod live_conflict;

@@ -12,6 +12,7 @@
 import type { ClipboardSourcePage } from "../../clipboard";
 import type { EditKind, EditKinds } from "../../editKind";
 import type { Format, PageDto, PageKind } from "../../types";
+import { manualSave } from "../../manualSave";
 import { cutSourceMatches } from "../cutSource";
 import { inFileFormat } from "../convert";
 import {
@@ -413,6 +414,26 @@ export class HostClient {
   sendNow(name: string): void {
     const page = this.pages.get(name);
     if (page) this.send(page);
+  }
+
+  /** The manual-save preference changed. Turning it on cancels queued autosave
+   * timers (the input stays dirty); turning it off schedules the dirty pages
+   * again so ordinary autosave resumes. O(open pages). */
+  refreshSaveMode(): void {
+    const manual = manualSave();
+    for (const page of this.pages.values()) {
+      if (!page.timer) continue;
+      if (manual) {
+        clearTimeout(page.timer);
+        page.timer = null;
+        page.burst = null;
+      }
+    }
+    if (!manual) {
+      for (const page of this.pages.values()) {
+        if (page.on && page.phase.kind === "idle" && page.editSeq > page.sentSeq) this.schedule(page);
+      }
+    }
   }
 
   /** Resolves when the page has no request outstanding (or the client dropped it). */
@@ -953,6 +974,13 @@ export class HostClient {
   }
 
   private schedule(page: Page): void {
+    if (manualSave()) {
+      // Manual-save mode: input stays dirty until an explicit save/barrier
+      // drains it (Ctrl+S, rename, close). Never arm the autosave timer.
+      if (page.timer) { clearTimeout(page.timer); page.timer = null; }
+      page.burst = null;
+      return;
+    }
     if (!page.on || page.phase.kind !== "idle") return;
     if (page.timer) clearTimeout(page.timer);
     const now = Date.now();

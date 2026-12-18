@@ -600,6 +600,20 @@ html[data-system-insets="native-viewport"] {
 
 .tab-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* close pinned right; titles ellipsize */
 
+/* Unsaved-changes marker (manual save or while a save is in flight): a small
+   accent dot in the page title and the tab strip. */
+.unsaved-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, var(--link-color));
+  vertical-align: middle;
+}
+.tab-unsaved-dot { margin-inline-start: -2px; }
+.page-unsaved-dot { margin-inline-start: 8px; }
+
 .tab-pin {
   flex: none;
   display: inline-flex;

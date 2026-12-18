@@ -38,6 +38,7 @@ import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompl
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "../localFileSettings";
+import { manualSave, setManualSave } from "../manualSave";
 import { linkAutocompletePolicy, setLinkAutocompletePolicy, type LinkAutocompletePolicy } from "../editor/linkDefault";
 import { cm6EditorEnabled, setCm6EditorEnabled } from "../editor/cm6Setting";
 import {
@@ -798,6 +799,12 @@ function EditorTab(props: { search: string }): JSX.Element {
     <>
       <CommentNameSetting />
       <LinkSchemeSettings />
+      <Field
+        setting={settings["settings-manual-save"]}
+        hint={<><Rich message={settingHint(settings["settings-manual-save"])} /></>}
+      >
+        <Toggle on={manualSave()} onClick={() => setManualSave(!manualSave())} />
+      </Field>
       <Field setting={settings["settings-auto-embed-video-links"]}>
         <Toggle on={autoEmbedVideoLinks()} onClick={() => setAutoEmbedVideoLinks(!autoEmbedVideoLinks())} />
       </Field>

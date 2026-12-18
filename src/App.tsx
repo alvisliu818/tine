@@ -94,6 +94,7 @@ import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
+import { initManualSaveSetting } from "./manualSave";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initPagePropertyFormat } from "./pagePropertyFormat";
@@ -912,6 +913,7 @@ export function App(): JSX.Element {
   onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
+  onMount(() => void initManualSaveSetting());
   onMount(() => void loadLinkSchemeSettings());
   // A conflict copy appearing/vanishing on disk (watcher) refreshes the list.
   onMount(() => {

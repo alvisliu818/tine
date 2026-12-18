@@ -13,6 +13,7 @@ import { openRouteInOtherPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { pushToast } from "../toasts";
 import { switchGraph, createNewGraph, loadGraphPath, authorizeGraphAccess, type LoadGraphPathOutcome } from "../graph";
+import { importingMarkdown, importMarkdownFolderFromPicker } from "../importMarkdown";
 import { reportGraphOpenFailure } from "../graphOpenFailure";
 import { backend } from "../backend";
 import { graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
@@ -430,6 +431,16 @@ export function GraphSwitcher(props: {
                 .catch((error) => pushToast(msg("sidebar-couldn-t-create-the-graph", { error: String(error) }), "error"));
             }}
           >{t("sidebar-new-graph")}</div>
+          <div
+            class="ctx-item"
+            classList={{ disabled: importingMarkdown() }}
+            aria-disabled={importingMarkdown()}
+            onClick={() => {
+              if (importingMarkdown()) return;
+              close();
+              void importMarkdownFolderFromPicker();
+            }}
+          >{t("sidebar-import-markdown")}</div>
           <div class="ctx-item" onClick={() => { close(); setCloning(true); }}>{t("git-clone-label")}</div>
         </div>
       </Show>

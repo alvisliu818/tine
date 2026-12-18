@@ -168,6 +168,7 @@ export interface MessageArgs {
   "command-comment-previous": {};
   "command-comment-review": {};
   "command-comment-review-graph": {};
+  "command-document-save": {};
   "command-editor-backward-kill-word": {};
   "command-editor-backward-word": {};
   "command-editor-bold": {};
@@ -1288,6 +1289,15 @@ export interface MessageArgs {
   "home-page-setting-search-home-pages": {};
   "home-page-setting-search-pages": {};
   "image-copy-progress": {};
+  "import-markdown-cancel": {};
+  "import-markdown-choose-folder": {};
+  "import-markdown-confirm": { "path": string | number };
+  "import-markdown-failed": { "detail": string | number };
+  "import-markdown-import": {};
+  "import-markdown-importing": { "path": string | number };
+  "import-markdown-result": { "failed": string | number; "images": string | number; "missing": string | number; "pages": string | number; "skipped": string | number };
+  "import-markdown-title": {};
+  "import-markdown-unavailable": {};
   "in-page-find-close-esc": {};
   "in-page-find-find-and-replace": {};
   "in-page-find-find-in-page": {};
@@ -2579,6 +2589,10 @@ export interface MessageArgs {
   "router-close-pinned-tab": { "title": string | number };
   "row-chrome-collapse-all-descendants": {};
   "row-chrome-expand-all-descendants": {};
+  "save-document-failed": {};
+  "save-document-failed-detail": { "detail": string | number };
+  "save-document-saved": {};
+  "save-unsaved-changes": {};
   "search-result-row-block": {};
   "search-result-row-comment": {};
   "seen-change-position": { "index": string | number; "total": string | number };
@@ -2664,6 +2678,7 @@ export interface MessageArgs {
   "settings-could-not-load-collapsed-copy-preference": {};
   "settings-could-not-load-editor-command": { "id": string | number };
   "settings-could-not-load-local-image-access-preference": {};
+  "settings-could-not-load-manual-save": {};
   "settings-could-not-load-page-properties-format": {};
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
@@ -2704,6 +2719,8 @@ export interface MessageArgs {
   "settings-links": {};
   "settings-links-to-pages-that-do-not-exist": {};
   "settings-links-to-the-web-or-a-file": {};
+  "settings-manual-save": {};
+  "settings-manual-save-hint": {};
   "settings-mobile-navigation-hint": {};
   "settings-mobile-navigation-label": {};
   "settings-most-recent-first-journal-pages-by": {};
@@ -3173,6 +3190,7 @@ export interface MessageArgs {
   "sidebar-favorites-new-group": {};
   "sidebar-favorites-rename-group": { "groupName": string | number };
   "sidebar-favorites-tagged-pages": {};
+  "sidebar-import-markdown": {};
   "sidebar-journals": {};
   "sidebar-namespaces": {};
   "sidebar-namespaces-title": {};
@@ -3295,6 +3313,7 @@ export interface MessageArgs {
   "toast-save-launcher-ranking-failed": {};
   "toast-save-link-autocomplete-failed": {};
   "toast-save-local-images-failed": {};
+  "toast-save-manual-save-failed": {};
   "toast-save-media-editor-failed": {};
   "toast-save-navigation-buttons-failed": {};
   "toast-save-note-layout-failed": {};

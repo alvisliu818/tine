@@ -1,4 +1,5 @@
 import { externalActivityHeld } from "./externalActivity";
+import { manualSave } from "./manualSave";
 import { anyWindowVisible, mainWindow, onEachWindow } from "./windowRealm";
 
 export interface BackgroundFlushDeps {
@@ -35,6 +36,9 @@ export function installBackgroundFlush(deps: BackgroundFlushDeps): () => void {
   let inFlight = false;
   const flush = (force = false) => {
     if ((!force && !isHidden()) || inFlight || deps.closeInFlight()) return;
+    // Manual-save mode: hiding or minimizing the window is not a save. Keep
+    // the dirty input in memory until Ctrl/Cmd+S or an explicit leaving action.
+    if (manualSave()) return;
     inFlight = true;
     try {
       if (!pickerHeld()) deps.endEdit();

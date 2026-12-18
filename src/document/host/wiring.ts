@@ -22,6 +22,7 @@ import { installChangeKeyPublicationHold } from "../../changeKeys";
 import { noteQueryInput } from "../../querySubscription";
 import { dismissToast, pushToast } from "../../toasts";
 import { msg, renderEnglish, type UiText } from "../../i18n";
+import { manualSave } from "../../manualSave";
 import type { BlockDto, MergeDecision, PageDto, PageKind } from "../../types";
 import { openUnsavedRecovery } from "../../unsavedRecovery";
 import { assetWritesStarted, pendingAssetWrites } from "../assetWrites";
@@ -298,6 +299,9 @@ function watch(): void {
       });
     });
     createEffect(on(() => isBlockMoving(), (moving) => { if (!moving) releaseHolds(); }, { defer: true }));
+    // Manual-save toggle: cancel queued autosave timers when it turns on, and
+    // re-arm them for dirty pages when it turns off.
+    createEffect(on(manualSave, () => host()?.refreshSaveMode(), { defer: true }));
   });
 }
 
@@ -414,6 +418,17 @@ export function isConflicted(name: string): boolean {
   return !!host()?.conflicted(name);
 }
 
+/** Pages whose edits are not handed to the host yet (every dirty page,
+ * including manual-save input that waits for Ctrl+S). Frozen reads the
+ * hostRevision signal so reactive callers update on each edit. */
+export function dirtyPageNames(): string[] {
+  hostRevision();
+  const names = new Set<string>(early.keys());
+  const c = host();
+  if (c) for (const name of c.names()) if (c.isDirty(name)) names.add(name);
+  return [...names];
+}
+
 export function conflictReason(name: string): ConflictReason | undefined {
   if (!isConflicted(name)) return undefined;
   const disk = host()?.disk(name);
@@ -425,13 +440,15 @@ export function conflictReason(name: string): ConflictReason | undefined {
 export function unsettledPages(): string[] {
   const c = host();
   return [...early.keys(), ...transferPages,
-    ...(c ? c.names().filter((name) => c.busy(name) || c.owes(name) || c.conflicted(name)) : [])];
+    ...(c ? c.names().filter((name) => c.busy(name) || c.owes(name) || c.conflicted(name)
+      || (manualSave() && c.isDirty(name))) : [])];
 }
 
 /** The page's client state blocks a reload: input unanswered or unpublished, or a conflict. */
 export function hostBlocksReload(name: string): boolean {
   const c = host();
-  return early.has(name) || transferPages.has(name) || (!!c && (c.busy(name) || c.owes(name) || c.conflicted(name)));
+  return early.has(name) || transferPages.has(name)
+    || (!!c && (c.busy(name) || c.owes(name) || c.conflicted(name) || (manualSave() && c.isDirty(name))));
 }
 
 /** The host holds the page for this window: its mail is the page's authority. */
@@ -451,7 +468,8 @@ export function acceptHeldPush(name: string): void {
 export function unsavedDrafts(): { name: string; state: UnsavedState; path: string | null; page: PageDto | null }[] {
   const c = host();
   const names = new Set([...early.keys(),
-    ...(c ? c.names().filter((name) => c.busy(name) || c.owes(name) || c.conflicted(name) || c.notice(name)?.saveError) : [])]);
+    ...(c ? c.names().filter((name) => c.busy(name) || c.owes(name) || c.conflicted(name) || c.notice(name)?.saveError
+      || (manualSave() && c.isDirty(name))) : [])]);
   return [...names].map((name) => ({
     name,
     state: c?.conflicted(name) ? "Conflict" as const

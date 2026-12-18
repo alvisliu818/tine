@@ -61,3 +61,7 @@ document-wiring-changed-since-was-added-to-it-copy-the-rest-of = 将“{ $value2
 
 document-wiring-moved-into-its-alias-owner = 已将“{ $value1 }”移入其别名所属页面“{ $value2 }”。
 document-transfer-rolled-back = 无法保存这次移动。已还原块和页面输入。
+save-document-saved = 已保存
+save-document-failed = 无法保存修改；更改仍保留在编辑器里。
+save-document-failed-detail = 无法保存修改：{ $detail }
+save-unsaved-changes = 有未保存的修改 — 按 Ctrl+S 保存

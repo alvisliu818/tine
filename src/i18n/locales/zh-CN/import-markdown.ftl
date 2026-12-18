@@ -1,0 +1,9 @@
+import-markdown-title = 导入 Markdown 文件夹
+import-markdown-choose-folder = 选择要导入的 Markdown 文件夹
+import-markdown-confirm = 将“{ $path }”下的所有 Markdown 文件导入当前图谱？文件夹路径会变成页面名称（命名空间）；已存在的同名页面会跳过，引用的本地图片会复制到 assets/。
+import-markdown-import = 导入
+import-markdown-cancel = 取消
+import-markdown-importing = 正在从 { $path } 导入 Markdown…
+import-markdown-result = 已导入 { $pages } 个页面；跳过已存在 { $skipped } 个；失败 { $failed } 个。图片复制或复用 { $images } 张；缺失图片 { $missing } 张。
+import-markdown-failed = 无法导入 Markdown 文件夹：{ $detail }
+import-markdown-unavailable = Markdown 文件夹导入仅在桌面应用中可用。

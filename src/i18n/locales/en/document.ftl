@@ -58,3 +58,7 @@ document-wiring-moved-into-its-alias-owner = Moved “{ $value1 }” into its al
 
 
 document-transfer-rolled-back = The move could not be saved. The blocks and page input were restored.
+save-document-saved = Saved
+save-document-failed = Couldn't save the changes; they stay in the editor.
+save-document-failed-detail = Couldn't save the changes: { $detail }
+save-unsaved-changes = Unsaved changes — press Ctrl+S to save

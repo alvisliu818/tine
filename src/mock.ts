@@ -256,6 +256,9 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async importAsset(path: string, name?: string): Promise<string> {
       return name ?? path.split("/").pop() ?? path;
     },
+    async importMarkdownFolder(_path: string): Promise<import("./backendTypes").ImportMarkdownResult> {
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [] };
+    },
     async captureImportAsset(path: string, name?: string): Promise<string> {
       return name ?? path.split("/").pop() ?? path;
     },
