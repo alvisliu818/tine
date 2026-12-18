@@ -17,9 +17,26 @@ export interface ImportDuplicatePrompt {
   originalName: string;
 }
 
+/** Folder import finished with skipped duplicate names for the result dialog. */
+export interface FolderImportConflicts {
+  sourceRoot: string;
+  result: ImportMarkdownResult;
+}
+
 function markdownFileStem(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? "";
   return name.replace(/\.(md|markdown)$/i, "");
+}
+
+function notifyImportResult(result: ImportMarkdownResult): void {
+  const attention = result.pages_failed > 0 || result.images_missing > 0;
+  pushToast(msg("import-markdown-result", {
+    pages: result.pages_imported,
+    skipped: result.pages_skipped,
+    failed: result.pages_failed,
+    images: result.assets_imported + result.assets_reused,
+    missing: result.images_missing,
+  }), attention ? "warn" : "success", attention ? { sticky: true } : {});
 }
 
 async function runImport(
@@ -27,27 +44,20 @@ async function runImport(
   path: string,
   progressId: "import-markdown-importing" | "import-markdown-file-importing",
   run: (path: string) => Promise<ImportMarkdownResult>,
-): Promise<boolean> {
-  if (importing()) return false;
+): Promise<ImportMarkdownResult | null> {
+  if (importing()) return null;
   setImporting(true);
   const progressToastId = pushToast(msg(progressId, { path }), "info", { sticky: true });
   try {
     const outcome = await writeOwned(owner, run(path));
-    if (outcome.kind === "stale") return false;
+    if (outcome.kind === "stale") return null;
     const result = outcome.value;
     if (result.pages_imported > 0) bumpPageInventoryRev();
-    const attention = result.pages_failed > 0 || result.images_missing > 0;
-    pushToast(msg("import-markdown-result", {
-      pages: result.pages_imported,
-      skipped: result.pages_skipped,
-      failed: result.pages_failed,
-      images: result.assets_imported + result.assets_reused,
-      missing: result.images_missing,
-    }), attention ? "warn" : "success", attention ? { sticky: true } : {});
-    return result.pages_failed === 0;
+    notifyImportResult(result);
+    return result;
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
-    return false;
+    return null;
   } finally {
     dismissToast(progressToastId);
     setImporting(false);
@@ -56,8 +66,11 @@ async function runImport(
 
 /** Pick a folder, confirm, and import every Markdown file under it into the
  * open graph (referenced local images copied to assets/). Errors are shown as
- * toasts; the returned promise resolves after the import finished or stopped. */
-export async function importMarkdownFolderFromPicker(): Promise<void> {
+ * toasts; when duplicate page names were skipped, `onConflicts` receives them
+ * for the per-file rename-and-import result dialog. */
+export async function importMarkdownFolderFromPicker(
+  onConflicts?: (summary: FolderImportConflicts) => void,
+): Promise<void> {
   if (importing()) return;
   const owner = bindingOwner();
   if (!owner()) return;
@@ -86,7 +99,8 @@ export async function importMarkdownFolderFromPicker(): Promise<void> {
     pushToast(msg("import-markdown-unavailable"), "error");
     return;
   }
-  await runImport(owner, folder, "import-markdown-importing", (path) => run(path));
+  const result = await runImport(owner, folder, "import-markdown-importing", (path) => run(path));
+  if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
 /** Pick one Markdown file. When its default page name already exists and
@@ -144,7 +158,7 @@ export async function importMarkdownFileFromPicker(
 }
 
 /** Import a picked Markdown file under a user-chosen page name (duplicate-name
- * dialog). Resolves true after the import finished without page failures. */
+ * dialog). Resolves true once the page was created. */
 export async function importMarkdownFileWithName(path: string, pageName: string): Promise<boolean> {
   if (importing()) return false;
   const owner = bindingOwner();
@@ -154,5 +168,29 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
     pushToast(msg("import-markdown-unavailable"), "error");
     return false;
   }
-  return runImport(owner, path, "import-markdown-file-importing", (target) => run(target, pageName));
+  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => run(target, pageName));
+  return result !== null && result.pages_imported > 0;
+}
+
+/** Import one skipped duplicate from a folder import under a new page name
+ * (the result dialog's per-row Import button). Returns the backend summary, or
+ * null when no graph binding is current. */
+export async function importMarkdownFolderEntryWithName(
+  sourceRoot: string,
+  relative: string,
+  pageName: string,
+): Promise<ImportMarkdownResult | null> {
+  const owner = bindingOwner();
+  if (!owner()) return null;
+  const run = backend().importMarkdownFolderEntry;
+  if (!run) {
+    pushToast(msg("import-markdown-unavailable"), "error");
+    return null;
+  }
+  const outcome = await writeOwned(owner, run(sourceRoot, relative, pageName));
+  if (outcome.kind === "stale") return null;
+  const result = outcome.value;
+  if (result.pages_imported > 0) bumpPageInventoryRev();
+  notifyImportResult(result);
+  return result;
 }

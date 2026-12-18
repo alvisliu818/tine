@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderFromPicker } from "./importMarkdown";
+import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderEntryWithName, importMarkdownFolderFromPicker } from "./importMarkdown";
 import { setGraphMeta } from "./graphSession";
 import { setToasts, toasts } from "./toasts";
 
@@ -29,11 +29,52 @@ it("picks a folder, confirms, calls the native import and reports the summary", 
     assets_reused: 1,
     images_missing: 0,
     warnings: [],
+    conflicts: [],
   } as never);
   await importMarkdownFolderFromPicker();
   expect(confirm).toHaveBeenCalledOnce();
   expect(run).toHaveBeenCalledWith("C:/vault");
   expect(importingMarkdown()).toBe(false);
+  expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
+});
+
+it("reports skipped folder duplicates to the result dialog, then imports one under a renamed page", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const skipped = {
+    relative: "notes/README.md",
+    page_name: "notes/README",
+  };
+  vi.spyOn(backend(), "importMarkdownFolder" as never).mockResolvedValue({
+    pages_imported: 2,
+    pages_skipped: 1,
+    pages_failed: 0,
+    assets_imported: 1,
+    assets_reused: 0,
+    images_missing: 0,
+    warnings: [],
+    conflicts: [skipped],
+  } as never);
+  const onConflicts = vi.fn();
+  await importMarkdownFolderFromPicker(onConflicts);
+  expect(onConflicts).toHaveBeenCalledWith({
+    sourceRoot: "C:/vault",
+    result: expect.objectContaining({ pages_imported: 2, conflicts: [skipped] }),
+  });
+  const entry = vi.spyOn(backend(), "importMarkdownFolderEntry" as never).mockResolvedValue({
+    pages_imported: 1,
+    pages_skipped: 0,
+    pages_failed: 0,
+    assets_imported: 0,
+    assets_reused: 1,
+    images_missing: 0,
+    warnings: [],
+    conflicts: [],
+  } as never);
+  const result = await importMarkdownFolderEntryWithName("C:/vault", "notes/README.md", "notes/README-2");
+  expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2");
+  expect(result?.pages_imported).toBe(1);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });
 
@@ -59,6 +100,7 @@ it("picks one Markdown file, confirms, imports it and reports the summary", asyn
     assets_reused: 0,
     images_missing: 0,
     warnings: [],
+    conflicts: [],
   } as never);
   await importMarkdownFileFromPicker();
   expect(pick).toHaveBeenCalledWith(
@@ -104,6 +146,7 @@ it("imports a picked file under a renamed page", async () => {
     assets_reused: 0,
     images_missing: 0,
     warnings: [],
+    conflicts: [],
   } as never);
   expect(await importMarkdownFileWithName("C:/vault/Note.md", "Note 2")).toBe(true);
   expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2");

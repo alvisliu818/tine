@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
 
@@ -48,6 +48,17 @@ pub struct ImportMarkdownResult {
     pub images_missing: usize,
     /// Bounded human-readable notes about skipped/failed inputs.
     pub warnings: Vec<String>,
+    /// Files skipped because their proposed page name already exists in the
+    /// graph (or earlier in this import), listed for a rename-and-import UI.
+    pub conflicts: Vec<MarkdownImportConflict>,
+}
+
+/// One skipped duplicate: the source file's path relative to the imported
+/// folder (or file name for a single-file import) and its proposed page name.
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
+pub struct MarkdownImportConflict {
+    pub relative: String,
+    pub page_name: String,
 }
 
 struct MarkdownCandidate {
@@ -103,6 +114,95 @@ pub fn import_markdown_folder(
         })
         .collect();
     import_candidates(store, host, &source, true, candidates, scanned.images)
+}
+
+/// Import one file from a previously scanned folder under a renamed page name
+/// (the duplicate-name result dialog). The page name is taken verbatim from
+/// `page_name`; image resolution stays scoped to `source_root` exactly like a
+/// folder import.
+pub fn import_markdown_folder_entry(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_root: &Path,
+    relative: &str,
+    page_name: &str,
+) -> io::Result<ImportMarkdownResult> {
+    let source = fs::canonicalize(source_root).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot open the Markdown folder: {error}"),
+        )
+    })?;
+    if !source.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Markdown source is not a folder",
+        ));
+    }
+    let graph = canonical_graph(graph_root)?;
+    if source == graph || source.starts_with(&graph) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choose a folder outside the current graph",
+        ));
+    }
+    let relative_path = Path::new(relative);
+    if relative.is_empty()
+        || relative_path.is_absolute()
+        || relative_path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Markdown source path",
+        ));
+    }
+    let path = fs::canonicalize(source.join(relative_path)).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot open the Markdown file: {error}"),
+        )
+    })?;
+    if !path.starts_with(&source) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choose a file inside the imported folder",
+        ));
+    }
+    let metadata = fs::metadata(&path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Markdown source is not a file",
+        ));
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if extension != "md" && extension != "markdown" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the chosen file is not a Markdown file",
+        ));
+    }
+    let page_name = page_name.trim();
+    if page_name.is_empty() || page_name.chars().any(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the page name is empty or invalid",
+        ));
+    }
+    let images = scan_images(&source, &graph)?;
+    let candidates = vec![MarkdownCandidate {
+        relative: relative.replace('\\', "/"),
+        path,
+        page_name: page_name.to_owned(),
+    }];
+    import_candidates(store, host, &source, true, candidates, images)
 }
 
 /// Import one Markdown file into the graph behind `store`, named by its file
@@ -268,6 +368,10 @@ fn import_candidates(
             || !matches!(view.resolve(page_name, false), Resolved::Absent { .. })
         {
             result.pages_skipped += 1;
+            result.conflicts.push(MarkdownImportConflict {
+                relative: relative.clone(),
+                page_name: page_name.to_owned(),
+            });
             continue;
         }
         let path = &candidate.path;
@@ -337,7 +441,13 @@ fn import_candidates(
                 result.pages_imported += 1;
                 created.insert(key);
             }
-            Ok(CreateOutcome::Exists) => result.pages_skipped += 1,
+            Ok(CreateOutcome::Exists) => {
+                result.pages_skipped += 1;
+                result.conflicts.push(MarkdownImportConflict {
+                    relative: relative.clone(),
+                    page_name: page_name.to_owned(),
+                });
+            }
             Err(error) => {
                 result.pages_failed += 1;
                 push_warning(&mut result, format!("{relative}: {error}"));
@@ -1589,6 +1699,13 @@ mod tests {
         assert_eq!(result.pages_skipped, 1);
         assert_eq!(result.assets_imported, 1);
         assert_eq!(result.images_missing, 1);
+        assert_eq!(
+            result.conflicts,
+            [MarkdownImportConflict {
+                relative: "Existing.md".into(),
+                page_name: "Existing".into(),
+            }]
+        );
         let wiki = page_text(&fixture, "Wiki");
         assert!(wiki.contains("![](../assets/photo.jpg)\n"), "{wiki}");
         assert!(wiki.contains("imported-from: '"), "{wiki}");
@@ -1610,6 +1727,34 @@ mod tests {
             "{remote}"
         );
         assert_eq!(page_text(&fixture, "Existing"), "keep me\n");
+
+        // A skipped duplicate can be imported afterwards from the result
+        // dialog under a renamed page; the existing page stays untouched.
+        let renamed = import_markdown_folder_entry(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            "Existing.md",
+            "Existing Renamed",
+        )
+        .unwrap();
+        assert_eq!(renamed.pages_imported, 1, "{renamed:?}");
+        let page = page_text(&fixture, "Existing Renamed");
+        assert!(page.contains("not replaced\n"), "{page}");
+        assert!(page.contains("imported-from: '"), "{page}");
+        assert!(page.contains("Existing.md'"), "{page}");
+        assert_eq!(page_text(&fixture, "Existing"), "keep me\n");
+        let bad = import_markdown_folder_entry(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            "../outside.md",
+            "Whatever",
+        )
+        .unwrap_err();
+        assert_eq!(bad.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

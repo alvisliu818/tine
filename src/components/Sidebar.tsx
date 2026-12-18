@@ -13,8 +13,9 @@ import { openRouteInOtherPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { pushToast } from "../toasts";
 import { switchGraph, createNewGraph, loadGraphPath, authorizeGraphAccess, type LoadGraphPathOutcome } from "../graph";
-import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderFromPicker, type ImportDuplicatePrompt } from "../importMarkdown";
+import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderFromPicker, type FolderImportConflicts, type ImportDuplicatePrompt } from "../importMarkdown";
 import { ImportRenameDialog } from "./ImportRenameDialog";
+import { ImportConflictsDialog } from "./ImportConflictsDialog";
 import { reportGraphOpenFailure } from "../graphOpenFailure";
 import { backend } from "../backend";
 import { graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
@@ -318,6 +319,7 @@ export function GraphSwitcher(props: {
   const [open, setOpen] = createSignal(false);
   const [cloning, setCloning] = createSignal(false);
   const [renamePrompt, setRenamePrompt] = createSignal<ImportDuplicatePrompt | null>(null);
+  const [folderConflicts, setFolderConflicts] = createSignal<FolderImportConflicts | null>(null);
   let alive = true;
   onCleanup(() => { alive = false; });
   const [knownGraphsResource, { refetch }] = createResource(() => backend().listKnownGraphs());
@@ -440,7 +442,7 @@ export function GraphSwitcher(props: {
             onClick={() => {
               if (importingMarkdown()) return;
               close();
-              void importMarkdownFolderFromPicker();
+              void importMarkdownFolderFromPicker((summary) => setFolderConflicts(summary));
             }}
           >{t("sidebar-import-markdown")}</div>
           <div
@@ -464,6 +466,15 @@ export function GraphSwitcher(props: {
             originalName={prompt().originalName}
             onClose={() => setRenamePrompt(null)}
             onImport={(name) => importMarkdownFileWithName(prompt().path, name)}
+          />
+        )}
+      </Show>
+      <Show when={folderConflicts()}>
+        {(summary) => (
+          <ImportConflictsDialog
+            sourceRoot={summary().sourceRoot}
+            result={summary().result}
+            onClose={() => setFolderConflicts(null)}
           />
         )}
       </Show>

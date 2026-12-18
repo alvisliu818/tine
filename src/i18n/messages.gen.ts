@@ -1289,6 +1289,11 @@ export interface MessageArgs {
   "home-page-setting-search-home-pages": {};
   "home-page-setting-search-pages": {};
   "image-copy-progress": {};
+  "import-conflicts-close": {};
+  "import-conflicts-imported": {};
+  "import-conflicts-original": { "name": string | number };
+  "import-conflicts-summary": { "conflicts": string | number; "imported": string | number };
+  "import-conflicts-title": {};
   "import-markdown-cancel": {};
   "import-markdown-choose-folder": {};
   "import-markdown-confirm": { "path": string | number };

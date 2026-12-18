@@ -1889,6 +1889,18 @@ html[data-system-insets="native-viewport"] {
 }
 .export-btn-primary.import-rename-import:not(:disabled):hover { background: #1d4ed8; border-color: #1d4ed8; filter: none; }
 
+/* Folder-import duplicate result dialog: one rename input + Import button per
+   skipped file, in a bounded scrollable list. */
+.import-conflicts-modal { width: min(640px, 94vw); }
+.import-conflicts-list { display: flex; flex-direction: column; gap: 10px; max-height: calc(52vh / var(--interface-zoom, 1)); overflow-y: auto; padding-right: 4px; }
+.import-conflict-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-secondary); }
+.import-conflict-row.import-conflict-done { opacity: 0.75; }
+.import-conflict-source { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.import-conflict-original { font-size: 13px; color: var(--text-secondary); }
+.import-conflict-controls { display: flex; align-items: center; gap: 8px; }
+.import-conflict-controls input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 6px 8px; font: inherit; }
+.import-conflict-controls button { flex: none; white-space: nowrap; }
+
 /* PDF export dialog: a note between the options and the buttons explaining the
    next step (the OS print dialog). */
 .pdf-export-modal {

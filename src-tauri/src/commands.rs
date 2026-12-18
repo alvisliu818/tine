@@ -447,6 +447,31 @@ pub(crate) async fn import_markdown_folder(
 }
 
 #[tauri::command]
+pub(crate) async fn import_markdown_folder_entry(
+    source_root: String,
+    relative: String,
+    page_name: String,
+    state: GraphContext<'_>,
+) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host_slot = slot.host_slot()?;
+        let host = host_slot.running()?;
+        tine_graph_features::import_markdown::import_markdown_folder_entry(
+            &slot.store,
+            host,
+            &slot.root_key,
+            std::path::Path::new(&source_root),
+            &relative,
+            &page_name,
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn import_markdown_file(
     path: String,
     page_name: Option<String>,

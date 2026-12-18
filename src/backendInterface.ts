@@ -556,6 +556,10 @@ export interface Backend {
   /** Desktop only: import every Markdown file under `path` into the open graph
    *  as pages and copy their referenced local images into `assets/`. */
   importMarkdownFolder?(path: string): Promise<import("./backendTypes").ImportMarkdownResult>;
+  /** Desktop only: import one skipped duplicate from `sourceRoot` under a new
+   *  page name (the duplicate-name result dialog). `relative` is the path
+   *  reported in `ImportMarkdownResult.conflicts`. */
+  importMarkdownFolderEntry?(sourceRoot: string, relative: string, pageName: string): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Desktop only: import one Markdown file as a page and copy its referenced
    *  local images into `assets/`. `pageName` overrides the default file stem
    *  (used when renaming a conflicting page during import). */

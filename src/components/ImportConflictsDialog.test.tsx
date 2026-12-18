@@ -1,0 +1,77 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { ImportConflictsDialog } from "./ImportConflictsDialog";
+import { backend } from "../backend";
+import { setToasts } from "../toasts";
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  document.body.replaceChildren();
+  setToasts([]);
+  vi.restoreAllMocks();
+});
+
+const type = (input: HTMLInputElement, value: string) => {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+const summary = {
+  pages_imported: 1,
+  pages_skipped: 2,
+  pages_failed: 0,
+  assets_imported: 1,
+  assets_reused: 0,
+  images_missing: 0,
+  warnings: [],
+  conflicts: [
+    { relative: "notes/README.md", page_name: "notes/README" },
+    { relative: "other.md", page_name: "other" },
+  ],
+};
+
+it("lists each skipped duplicate with a rename field and per-row Import enabled after rename", async () => {
+  vi.spyOn(backend(), "resolvePage").mockImplementation(async (name: string) => {
+    if (name === "notes/README-2") return { kind: "absent", id: "pages/notes/README-2.md" };
+    return { kind: "existing", id: "pages/existing.md", others: [] };
+  });
+  const entry = vi.spyOn(backend(), "importMarkdownFolderEntry" as never).mockResolvedValue({
+    pages_imported: 1,
+    pages_skipped: 0,
+    pages_failed: 0,
+    assets_imported: 0,
+    assets_reused: 1,
+    images_missing: 0,
+    warnings: [],
+    conflicts: [],
+  } as never);
+  const close = vi.fn();
+  dispose = render(
+    () => <ImportConflictsDialog sourceRoot="C:/vault" result={summary} onClose={close} />,
+    document.body,
+  );
+  const rows = [...document.querySelectorAll<HTMLElement>(".import-conflict-row")];
+  expect(rows).toHaveLength(2);
+  const input = rows[0].querySelector<HTMLInputElement>("input")!;
+  const button = rows[0].querySelector<HTMLButtonElement>("button")!;
+  expect(document.body.textContent).toContain("notes/README.md");
+  expect(document.body.textContent).toContain("notes/README");
+  expect(button.disabled).toBe(true);
+
+  // Another existing name keeps that row's Import button disabled.
+  type(input, "taken");
+  await vi.waitFor(() => expect(rows[0].querySelector('[role="alert"]')?.textContent).toContain("already in use"));
+  expect(button.disabled).toBe(true);
+
+  // A free renamed page enables the row's button; clicking imports that file.
+  type(input, "notes/README-2");
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+  button.click();
+  await vi.waitFor(() => expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2"));
+  await vi.waitFor(() => expect(rows[0].textContent).toContain("Imported"));
+  expect(button.disabled).toBe(true);
+  // The second row still has its own disabled Import button.
+  expect(rows[1].querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+  expect(close).not.toHaveBeenCalled();
+});

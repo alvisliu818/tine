@@ -798,6 +798,9 @@ class TauriBackend implements Backend {
   importMarkdownFolder(path: string) {
     return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path });
   }
+  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName });
+  }
   importMarkdownFile(path: string, pageName?: string) {
     return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName });
   }
