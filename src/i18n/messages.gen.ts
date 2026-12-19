@@ -45,6 +45,10 @@ export interface MessageArgs {
   "app-ctrl-k-open-a-page-in-this-pane": {};
   "app-drafts-on-volatile-storage": {};
   "app-exit-focus-esc": {};
+  "app-exit-unsaved-body": { "count": string | number };
+  "app-exit-unsaved-discard": {};
+  "app-exit-unsaved-save": {};
+  "app-exit-unsaved-title": {};
   "app-finishing-graph-operation": {};
   "app-journals": {};
   "app-move-onto-seams-edges": {};
@@ -2693,6 +2697,7 @@ export interface MessageArgs {
   "settings-could-not-load-block-reference-preference": {};
   "settings-could-not-load-collapsed-copy-preference": {};
   "settings-could-not-load-editor-command": { "id": string | number };
+  "settings-could-not-load-exit-app-autosave": {};
   "settings-could-not-load-exit-edit-autosave": {};
   "settings-could-not-load-local-image-access-preference": {};
   "settings-could-not-load-manual-save": {};
@@ -2715,6 +2720,8 @@ export interface MessageArgs {
   "settings-embed-breadcrumbs-hint": {};
   "settings-embedded-blocks": {};
   "settings-embeds": {};
+  "settings-exit-app-autosave": {};
+  "settings-exit-app-autosave-hint": {};
   "settings-exit-edit-autosave": {};
   "settings-exit-edit-autosave-hint": {};
   "settings-fine-tuning": {};
@@ -3325,6 +3332,7 @@ export interface MessageArgs {
   "toast-save-comment-prompt-failed": {};
   "toast-save-copy-collapsed-failed": {};
   "toast-save-document-enter-failed": {};
+  "toast-save-exit-app-autosave-failed": {};
   "toast-save-exit-edit-autosave-failed": {};
   "toast-save-favorites-failed": {};
   "toast-save-file-watcher-failed": {};

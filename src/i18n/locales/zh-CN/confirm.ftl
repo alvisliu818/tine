@@ -41,3 +41,7 @@ confirm-open-link = 打开链接
 confirm-discard-and-reload = 丢弃并重新加载
 
 confirm-discard-changes = 放弃更改
+app-exit-unsaved-title = 未保存的修改
+app-exit-unsaved-body = 有 { $count } 个页面未保存。退出前保存它们？
+app-exit-unsaved-save = 保存并退出
+app-exit-unsaved-discard = 不保存，直接退出

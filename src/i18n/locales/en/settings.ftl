@@ -612,3 +612,7 @@ settings-exit-edit-autosave = Auto-save when leaving edit mode
 settings-exit-edit-autosave-hint = Leaving the block editor (clicking elsewhere, switching blocks or pages, or closing a property editor) saves that page immediately. Off keeps manual-save changes dirty until you press Ctrl+S. Saved on this device.
 toast-save-exit-edit-autosave-failed = Could not save the exit-edit auto-save preference.
 settings-could-not-load-exit-edit-autosave = Could not load the exit-edit auto-save preference.
+settings-exit-app-autosave = Auto-save when closing the app
+settings-exit-app-autosave-hint = Closing Tine saves every dirty page automatically. Off asks whether to save unsaved pages before exiting. Saved on this device.
+toast-save-exit-app-autosave-failed = Could not save the exit-app auto-save preference.
+settings-could-not-load-exit-app-autosave = Could not load the exit-app auto-save preference.

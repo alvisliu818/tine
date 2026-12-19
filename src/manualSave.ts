@@ -12,15 +12,23 @@ const KEY = "manual_save";
 /** Device-local choice: when ON, leaving block/property editing saves that
  * page immediately. Default OFF keeps the dirty mark until Ctrl/Cmd+S. */
 const EXIT_KEY = "exit_edit_autosave";
+/** Device-local choice: when ON (the default), closing the app auto-saves
+ * every dirty page. When OFF, closing with unsaved pages asks whether to save
+ * them first. */
+const APP_EXIT_KEY = "exit_app_autosave";
 
 const [manual, setManual] = createSignal(true);
 const [exitAuto, setExitAuto] = createSignal(false);
+const [appExitAuto, setAppExitAuto] = createSignal(true);
 
 /** Reactive: true when pages save only on an explicit Ctrl/Cmd+S. */
 export const manualSave = manual;
 
 /** Reactive: true when leaving edit mode auto-saves the edited page. */
 export const exitEditAutoSave = exitAuto;
+
+/** Reactive: true when closing the app auto-saves dirty pages. */
+export const exitAppAutoSave = appExitAuto;
 
 /** Apply the device choice now and queue its persistence. A failed write rolls
  * back and toasts; return does not confirm persistence. */
@@ -33,8 +41,14 @@ export function setExitEditAutoSave(on: boolean): void {
   writePreference(exitAuto, setExitAuto, on, (value) => backend().setAppBool(EXIT_KEY, value), msg("toast-save-exit-edit-autosave-failed"));
 }
 
-/** Load the device preferences at startup (default ON = manual save). A read
- * failure toasts and resolves; a later user write wins. */
+/** Apply the app-exit auto-save choice now and queue its persistence. */
+export function setExitAppAutoSave(on: boolean): void {
+  writePreference(appExitAuto, setAppExitAuto, on, (value) => backend().setAppBool(APP_EXIT_KEY, value), msg("toast-save-exit-app-autosave-failed"));
+}
+
+/** Load the device preferences at startup. Manual save defaults ON; the two
+ * auto-save refinements default to their documented values. A read failure
+ * toasts and resolves; a later user write wins. */
 export async function initManualSaveSetting(): Promise<void> {
   const revision = preferenceRevision(manual);
   try {
@@ -55,5 +69,15 @@ export async function initManualSaveSetting(): Promise<void> {
     }
   } catch {
     pushToast(msg("settings-could-not-load-exit-edit-autosave"), "error");
+  }
+  const appExitRevision = preferenceRevision(appExitAuto);
+  try {
+    const value = await backend().getAppBool(APP_EXIT_KEY, true);
+    if (preferenceReadCurrent(appExitAuto, appExitRevision)) {
+      setAppExitAuto(value);
+      seedPreference(appExitAuto);
+    }
+  } catch {
+    pushToast(msg("settings-could-not-load-exit-app-autosave"), "error");
   }
 }

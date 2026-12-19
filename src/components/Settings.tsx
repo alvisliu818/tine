@@ -38,7 +38,7 @@ import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompl
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "../localFileSettings";
-import { manualSave, setManualSave, exitEditAutoSave, setExitEditAutoSave } from "../manualSave";
+import { manualSave, setManualSave, exitEditAutoSave, setExitEditAutoSave, exitAppAutoSave, setExitAppAutoSave } from "../manualSave";
 import { linkAutocompletePolicy, setLinkAutocompletePolicy, type LinkAutocompletePolicy } from "../editor/linkDefault";
 import { cm6EditorEnabled, setCm6EditorEnabled } from "../editor/cm6Setting";
 import {
@@ -810,6 +810,12 @@ function EditorTab(props: { search: string }): JSX.Element {
         hint={<><Rich message={settingHint(settings["settings-exit-edit-autosave"])} /></>}
       >
         <Toggle on={exitEditAutoSave()} onClick={() => setExitEditAutoSave(!exitEditAutoSave())} />
+      </Field>
+      <Field
+        setting={settings["settings-exit-app-autosave"]}
+        hint={<><Rich message={settingHint(settings["settings-exit-app-autosave"])} /></>}
+      >
+        <Toggle on={exitAppAutoSave()} onClick={() => setExitAppAutoSave(!exitAppAutoSave())} />
       </Field>
       <Field setting={settings["settings-auto-embed-video-links"]}>
         <Toggle on={autoEmbedVideoLinks()} onClick={() => setAutoEmbedVideoLinks(!autoEmbedVideoLinks())} />

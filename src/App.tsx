@@ -94,7 +94,7 @@ import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
-import { initManualSaveSetting, manualSave } from "./manualSave";
+import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initPagePropertyFormat } from "./pagePropertyFormat";
@@ -626,8 +626,23 @@ export function App(): JSX.Element {
   // Every graph window mounts App and owns its own page-host client. Split panes
   // share it; the capture mini-window owns only an unsaved scratch page.
   const flushEverything = async () => {
-    const [pagesSaved, cssSaved] = await Promise.all([flushAll(), flushCssEditor()]);
-    return pagesSaved && cssSaved;
+    const cssSaved = await flushCssEditor();
+    // Exit-app auto-save switch OFF: closing with unsaved pages asks first.
+    // "Exit without saving" proceeds without flushing page input (drafts stay
+    // recoverable); "Save and exit" falls through to the normal flush.
+    if (!exitAppAutoSave() && unsavedPageCount() > 0) {
+      const confirmed = await readOwned(
+        bindingOwner(),
+        backend().confirm(t("app-exit-unsaved-body", { count: unsavedPageCount() }), {
+          title: t("app-exit-unsaved-title"),
+          okLabel: t("app-exit-unsaved-save"),
+          cancelLabel: t("app-exit-unsaved-discard"),
+        }),
+      );
+      if (confirmed.kind === "current" && !confirmed.value) return cssSaved && true;
+    }
+    const pagesSaved = await flushAll();
+    return cssSaved && pagesSaved;
   };
   // The Obsidian iframe host owns saving (save-control manual/delayed modes and
   // its close prompts); Tine's own background flush must not force a save when

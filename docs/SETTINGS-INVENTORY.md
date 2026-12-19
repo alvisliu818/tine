@@ -107,6 +107,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-file-format` | `settings-ui-file-format` | File format | Basic |
 | `settings-manual-save` | `settings-manual-save` | Save only with Ctrl+S | Basic |
 | `settings-exit-edit-autosave` | `settings-exit-edit-autosave` | Auto-save when leaving edit mode | Basic |
+| `settings-exit-app-autosave` | `settings-exit-app-autosave` | Auto-save when closing the app | Basic |
 | `settings-auto-embed-video-links` | `settings-auto-embed-video-links` | Auto-embed pasted video links | Basic |
 | `settings-ui-spell-checker` | `settings-ui-spell-checker` | Spell checker | Basic |
 | `settings-ui-logical-outdenting` | `settings-ui-logical-outdenting` | Logical outdenting | Basic |

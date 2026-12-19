@@ -44,3 +44,7 @@ confirm-open-link = Open link
 confirm-discard-and-reload = Discard and reload
 
 confirm-discard-changes = Discard changes
+app-exit-unsaved-title = Unsaved changes
+app-exit-unsaved-body = { $count } page(s) have unsaved changes. Save them before exiting?
+app-exit-unsaved-save = Save and exit
+app-exit-unsaved-discard = Exit without saving
