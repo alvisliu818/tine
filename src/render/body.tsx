@@ -337,7 +337,10 @@ function withQuoteListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
       || (prev.kind === "custom" && prev.name.toLowerCase() === "quote"));
     if (!quoted && !afterQuote) return [b];
     const items = quoteListItems(rawLines.join("\n"), format === "org");
-    return items?.length ? [{ kind: "list", items }] : [b];
+    if (!items?.length) return [b];
+    // The promoted list IS the quote's body: keep the blockquote wrapper so
+    // `> - 想` renders quote-styled, not as a bare top-level list.
+    return [{ kind: "quote", children: [{ kind: "list", items }], ...(b.span ? { span: b.span } : {}) }];
   });
 }
 

@@ -14,9 +14,9 @@ it("renders list blocks inside a markdown quote", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   // lsdoc splits the `> - 想` lazy lines out of the quote into a following
-  // paragraph; the renderer promotes that paragraph into the quote's list.
+  // paragraph; the renderer promotes that paragraph into a quote-wrapped list.
   const dispose = render(() => renderBlocks(blocks), host);
-  const items = host.querySelectorAll("ul.md-list > li");
+  const items = host.querySelectorAll("blockquote.md-quote ul.md-list > li");
   expect(items.length).toBe(2);
   expect(items[0].textContent).toBe("想");
   expect(items[1].textContent).toBe("二");
@@ -45,7 +45,9 @@ it("renders a quote-list bullet block as a list", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const dispose = render(() => renderBlocks(blocks), host);
-  const items = host.querySelectorAll("ul.md-list > li");
+  const quoteEl = host.querySelector("blockquote.md-quote");
+  expect(quoteEl).not.toBeNull();
+  const items = quoteEl!.querySelectorAll("ul.md-list > li");
   expect(items.length).toBe(1);
   expect(items[0].textContent).toBe("想");
   dispose();
