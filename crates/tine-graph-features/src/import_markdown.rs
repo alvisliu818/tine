@@ -1002,11 +1002,20 @@ impl AssetImporter<'_> {
                 break;
             };
             if let Ok(id) = self.store.file_id(Area::Assets, &actual) {
-                if let Ok((existing, _)) = self.store.read(&id, Some(MAX_IMAGE_BYTES)) {
-                    if existing == bytes {
-                        self.reused += 1;
-                        self.by_source.insert(source.to_path_buf(), actual.clone());
-                        return Ok(actual);
+                // Different sizes can never be byte-identical: check the length
+                // first so a mismatched candidate is not read into memory.
+                let same_size = self
+                    .store
+                    .open_read(&id)
+                    .map(|(_, len)| len == bytes.len() as u64)
+                    .unwrap_or(false);
+                if same_size {
+                    if let Ok((existing, _)) = self.store.read(&id, Some(MAX_IMAGE_BYTES)) {
+                        if existing == bytes {
+                            self.reused += 1;
+                            self.by_source.insert(source.to_path_buf(), actual.clone());
+                            return Ok(actual);
+                        }
                     }
                 }
             }
