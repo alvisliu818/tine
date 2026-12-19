@@ -27,6 +27,24 @@ pub(crate) async fn list_templates(
     named_template(super::slot_for_context(&state)?, name).await
 }
 
+/// The shared Obsidian new-note template as Tine page properties and body.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExternalPageTemplate {
+    pre_block: String,
+    body: String,
+}
+
+/// The desktop host has no Templater. The Obsidian plugin's bridge answers this
+/// command inside its embed, where the shared new-note template belongs to that
+/// host; here the answer is none, so a new page starts from Tine's own
+/// `:default-templates` only.
+#[tauri::command]
+pub(crate) async fn external_page_template(key: String) -> Option<ExternalPageTemplate> {
+    let _ = key;
+    None
+}
+
 /// Whether this binding's launch warm already holds a graph view (a served
 /// launch checkpoint or the loaded graph; `graph::warm_cache_async` sets it
 /// once `whole_graph` returned). The early file answers stand down then: the

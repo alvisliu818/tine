@@ -3,7 +3,7 @@ import { readJournalFeedWindow, reportUnreadableJournals, responseMatches } from
 import { pageIcon } from "../pageIconBatch";
 import { Rich } from "../i18n/Rich";
 import { BlockList } from "./BlockList";
-import { t, msg } from "../i18n";
+import { t, msg, type MessageId } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
 import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isPageWriting, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
@@ -56,7 +56,7 @@ import { editingId, endEditForSurface, startEditing } from "../editorController"
 import type { PageRead, PageReadSource } from "../types";
 import { tagRef } from "../tags";
 import { copyGuideIntoGraph, ensureGuidePagesLoaded, isGuidePageName } from "../guide";
-import { pagePropertyEntries, rendersAsPageHeader } from "../editor/properties";
+import { rendersAsPageHeader } from "../editor/properties";
 import { shouldOpenTextContextMenu } from "../contextMenuPolicy";
 import { PagePropertyValue } from "./PagePropertyValue";
 import { PropertyKey } from "../render/PropertyKey";
@@ -563,16 +563,21 @@ export function PageView(): JSX.Element {
           // lands on an absent name) starts with the external note template plus
           // Tine's configured outline template, instead of a blank page.
           let newPageTemplate: PageTemplateSeed | null = null;
-          const readPage = async (): Promise<PageRead | null> => {
-            const dto: PageRead | null = r.path
-              ? await backend().getPageByPath(r.path, source => { readSource = source; }).catch((error: unknown) => { pathRefusal = "unreadable"; throw error; })
-              : loadedPath ? await backend().getPageByPath(loadedPath) : await backend().getPage(r.name, r.pageKind);
-            if (!dto && !r.path && r.pageKind === "page") {
-              newPageTemplate = await pageTemplateSeed(r.name).catch(() => null);
-            }
-            return dto;
-          };
-          const result = await admitRead(routeOwner, readPage, dto => [r.name, ...(dto ? [dto.name] : [])], dto => {
+          // The read is handed to `admitRead` as one expression, the form the
+          // owned-result guard (lateLanding) can see: `admitRead` owns its landing.
+          // A path read that fails is the catch's to report: `pathRefusal` stays
+          // set unless the read lands, and lands without a `.catch` of its own.
+          pathRefusal = r.path ? "unreadable" : undefined;
+          const result = await admitRead(routeOwner, () => (r.path
+            ? backend().getPageByPath(r.path, source => { readSource = source; })
+            : loadedPath ? backend().getPageByPath(loadedPath) : backend().getPage(r.name, r.pageKind))
+            .then((dto) => {
+              pathRefusal = undefined;
+              return !dto && !r.path && r.pageKind === "page"
+                ? pageTemplateSeed(r.name).then((seed): PageRead | null => { newPageTemplate = seed; return dto; })
+                : dto;
+            }),
+            dto => [r.name, ...(dto ? [dto.name] : [])], dto => {
             // A saved path can use another case spelling on a case-insensitive
             // volume, and a route can guess the wrong kind (GH #863: whether a file
             // is a journal day is the store's answer for its path). Adopt the file's
@@ -1033,14 +1038,14 @@ function ZoomedView(props: { id: string }): JSX.Element {
   );
 }
 
-const OBSIDIAN_PROPERTY_TYPE_LABEL: Record<string, string> = {
-  aliases: "aliases",
-  checkbox: "checkbox",
-  date: "date",
-  list: "list",
-  number: "number",
-  tags: "tags",
-  text: "text",
+const OBSIDIAN_PROPERTY_TYPE_LABEL: Record<string, MessageId> = {
+  aliases: "obsidian-property-type-aliases",
+  checkbox: "obsidian-property-type-checkbox",
+  date: "obsidian-property-type-date",
+  list: "obsidian-property-type-list",
+  number: "obsidian-property-type-number",
+  tags: "obsidian-property-type-tags",
+  text: "obsidian-property-type-text",
 };
 
 /** `.obsidian/types.json` 里声明过的类型，只在页面属性行末尾显示只读徽标。 */
@@ -1051,8 +1056,8 @@ function ObsidianPropertyType(props: { propertyKey: string }): JSX.Element {
 		return types?.[key().trim().toLowerCase()] ?? null;
 	};
   return <Show when={type()}>{(value) =>
-    <span class="obsidian-prop-type" title={`Obsidian 属性类型: ${value()}`}>
-      {OBSIDIAN_PROPERTY_TYPE_LABEL[value()] ?? value()}
+    <span class="obsidian-prop-type" title={t("obsidian-property-type-title", { type: value() })}>
+      {OBSIDIAN_PROPERTY_TYPE_LABEL[value()] ? t(OBSIDIAN_PROPERTY_TYPE_LABEL[value()]) : value()}
     </span>
   }</Show>;
 }
@@ -1383,7 +1388,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
           roots={props.page.roots}
           surface={editSurface()}
           within={() => outline ?? null}
-          pageProperties={pagePropertyEntries(props.page.preBlock, props.page.format)}
+          pageProperties={pageHeaderProperties(props.page).map(([key, value]) => ({ key, value }))}
         />
       </Show>
       <AliasGroupHeader
@@ -1395,7 +1400,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
       <div
         class={shownHeaderProperties().length ? "page-properties" : "page-properties page-properties-empty"}
         classList={{ "page-properties-readonly": pagePropertiesReadOnly() }}
-        title={pagePropertiesReadOnly() ? "页面属性只读（可在插件设置中关闭）" : undefined}
+        title={pagePropertiesReadOnly() ? t("page-properties-readonly-title") : undefined}
         onClick={editPageHeader}
       >
         {/* `alias` is surfaced by AliasGroupHeader. */}
@@ -1413,10 +1418,10 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
         <Show when={props.routed && fullYamlEditor() && !pageReadOnly(props.page) && !props.page.guide && !pagePropertiesReadOnly()}>
           <button
             class="page-yaml-edit"
-            title="编辑当前页完整 YAML frontmatter"
+            title={t("page-yaml-edit-title")}
             onClick={openFullYamlFrontmatter}
           >
-            完整 YAML
+            {t("page-yaml-edit")}
           </button>
         </Show>
       </div>

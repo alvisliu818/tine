@@ -57,7 +57,7 @@ if (opts.list) {
   process.exit(0);
 }
 if (!Number.isInteger(opts.runs) || opts.runs < (opts.pilot ? 1 : 5)) throw new Error("the stability budget needs at least 5 runs per arm (--pilot allows fewer, for harness debugging only)");
-if (process.platform !== "linux") throw new Error("bench-storage-ab is Linux only");
+if (process.platform !== "linux" && !opts.summarizeOnly) throw new Error("bench-storage-ab is Linux only");
 if (!process.env.DISPLAY && !opts.summarizeOnly) throw new Error("start under xvfb-run -a -s \"-screen 0 1920x1080x24\"");
 
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");

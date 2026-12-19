@@ -687,7 +687,7 @@ function AppearanceTab(props: { search: string }): JSX.Element {
             input.value = String(breadcrumbPanelWidth());
           }}
         />
-        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>px</span>
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-pixels")}</span>
       </Field>
       <Field setting={settings["settings-breadcrumb-panel-height"]}>
         <input
@@ -700,7 +700,7 @@ function AppearanceTab(props: { search: string }): JSX.Element {
             input.value = String(breadcrumbPanelHeight());
           }}
         />
-        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>px</span>
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-pixels")}</span>
       </Field>
       <Field setting={settings["settings-breadcrumb-sticky"]}>
         <Toggle on={breadcrumbSticky()} onClick={() => setBreadcrumbSticky(!breadcrumbSticky())} />

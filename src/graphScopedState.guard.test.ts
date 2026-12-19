@@ -368,6 +368,8 @@ describe("graph-scoped UI state (I-20)", () => {
       "src/components/DatePicker.tsx#datePicker",
       "src/components/FormulaEditor.tsx#formulaEditor",
       "src/components/GraphNamePrompt.tsx#graphNameRequest",
+      "src/components/PagePropertyValue.tsx#nestedEditor",
+      "src/components/PagePropertyValue.tsx#rawEditor",
       "src/components/QuickShareAll.tsx#batchOwner",
       "src/components/RenameAliasDialog.tsx#aliasDialogRequest",
       "src/components/RenameHelperDialog.tsx#renameHelperRequest",

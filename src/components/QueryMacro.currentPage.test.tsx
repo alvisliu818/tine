@@ -149,6 +149,7 @@ describe("query `<% current page %>` dispatch to the focused pane (GH #301)", ()
     const { dispose } = mount(() => <QueryMacro body="query (task TODO)" currentPage="Embedded" />);
     try {
       await vi.waitFor(() => expect(run).toHaveBeenCalled());
+      // No host block: the read-only macro has no scaffold of its own to omit.
       expect(run.mock.calls[0][2]).toEqual({ current_page: "Embedded" });
     } finally {
       dispose();
@@ -238,7 +239,8 @@ describe("query `<% current page %>` dispatch to the focused pane (GH #301)", ()
       expect(ranText(calls[0])).not.toContain("<%");
       // The execution context still binds the OWNER page: this form has no
       // `:inputs [:current-page]`, so it is not a focused-pane query (§4.4).
-      expect(calls[0][2]).toEqual({ current_page: "Sheet" });
+      // The query's own block is the scaffold its answer must not list back.
+      expect(calls[0][2]).toEqual({ current_page: "Sheet", omit_blocks: ["query"] });
     } finally {
       dispose();
     }
@@ -253,13 +255,13 @@ describe("query `<% current page %>` dispatch to the focused pane (GH #301)", ()
     const { dispose } = mount(() => <Block id="query" />);
     try {
       await vi.waitFor(() =>
-        expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Focus A" })
+        expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Focus A", omit_blocks: ["query"] })
       );
       const callsOnA = runQuery.mock.calls.length;
 
       openPage("Focus B", "page");
       await vi.waitFor(() =>
-        expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Focus B" })
+        expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Focus B", omit_blocks: ["query"] })
       );
       expect(runQuery.mock.calls.length).toBeGreaterThan(callsOnA);
       const callsOnB = runQuery.mock.calls.length;
@@ -279,9 +281,9 @@ describe("query `<% current page %>` dispatch to the focused pane (GH #301)", ()
       .mockResolvedValue(blockRunResult(groupsFor("todo"), { ran: ["current-page-ref"] }));
     const { dispose } = mount(() => <Block id="query" />);
     try {
-      await vi.waitFor(() => expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Home" }));
+      await vi.waitFor(() => expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Home", omit_blocks: ["query"] }));
       setGraphMeta({ root: "/tmp/current-page-home", default_home: null } as Parameters<typeof setGraphMeta>[0]);
-      await vi.waitFor(() => expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: journalTitle(new Date()) }));
+      await vi.waitFor(() => expect(runQuery.mock.calls.at(-1)?.[2]).toEqual({ current_page: journalTitle(new Date()), omit_blocks: ["query"] }));
     } finally { dispose(); }
   });
 
@@ -299,7 +301,7 @@ describe("query `<% current page %>` dispatch to the focused pane (GH #301)", ()
       await vi.waitFor(() => expect(root.textContent).toContain("from second"));
       expect(backend().parseQuery).toHaveBeenCalledWith(argument, "macro_query", []);
       expect(ranText(run.mock.calls.at(-1))).toBe(argument);
-      expect(run.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Public" });
+      expect(run.mock.calls.at(-1)?.[2]).toEqual({ current_page: "Public", omit_blocks: ["query"] });
       expect(root.textContent).not.toContain("No matching blocks");
     } finally { dispose(); }
   });

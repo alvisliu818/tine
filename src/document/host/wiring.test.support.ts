@@ -45,6 +45,11 @@ export function acceptPageMoves() {
       ?? submit(session, id, receiver[0], receiver[1], receiver[2], null, kinds));
 }
 
+/** The warm-up read below is best-effort: binding already succeeded, and the
+ * test's next real read fails loudly on its own if the session is still not
+ * open. */
+function ignoreTemplateNamesWarmupFailure(): void {}
+
 export async function bindTestHost(): Promise<TestHost> {
   const b = backend();
   const subscribe = b.onPageMail.bind(b);
@@ -64,6 +69,10 @@ export async function bindTestHost(): Promise<TestHost> {
     onMail.mockRestore();
     reload.mockRestore();
   }
+  // The bind opens a fresh mock graph session, and the mock answers nothing
+  // until it is open (most of a second on a slow core). One read waits for it,
+  // so a test's first ticks see the answers its `settle()` was written against.
+  await b.listTemplateNames().then(undefined, ignoreTemplateNamesWarmupFailure);
   const bound = session;
   const deliver: TestHost["deliver"] = (mail) => {
     if (!listener) throw new Error("bindTestHost: the page-mail listener was registered before this helper bound");

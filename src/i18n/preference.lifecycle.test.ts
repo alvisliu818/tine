@@ -27,6 +27,14 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
   emit: async () => { if (emitHold) await emitHold; },
 }));
+// `""` follows the system's language. Pin it to English: the machine running
+// the tests may speak another one (Node reports the OS locale), and a held
+// load of that language would keep startup from ever settling.
+if (typeof navigator !== "undefined") {
+  for (const [name, value] of [["languages", ["en-US"]], ["language", "en-US"]] as const) {
+    Object.defineProperty(navigator, name, { configurable: true, get: () => value });
+  }
+}
 
 const { backend } = await import("../backend");
 const { activeLocale } = await import("./index");

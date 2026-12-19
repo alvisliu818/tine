@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { ImportConflictsDialog } from "./ImportConflictsDialog";
 import { backend } from "../backend";
+import { pageIdentityKey } from "../pageIdentity";
+import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import { setToasts } from "../toasts";
 
 let dispose: (() => void) | undefined;
@@ -9,6 +11,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   setToasts([]);
+  resetPageIndex();
   vi.restoreAllMocks();
 });
 
@@ -32,10 +35,11 @@ const summary = {
 };
 
 it("lists each skipped duplicate with a rename field and per-row Import enabled after rename", async () => {
-  vi.spyOn(backend(), "resolvePage").mockImplementation(async (name: string) => {
-    if (name === "notes/README-2") return { kind: "absent", id: "pages/notes/README-2.md" };
-    return { kind: "existing", id: "pages/existing.md", others: [] };
-  });
+  // The skipped names and the first try exist; `notes/README-2` is free.
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: ["notes/README", "other", "taken"].map((name) => ({
+    key: pageIdentityKey(name), name, is_journal: false, day: null, target: { kind: "existing", id: `pages/${name}.md`, others: [] },
+  })) });
+  await refreshPageIndex();
   const entry = vi.spyOn(backend(), "importMarkdownFolderEntry" as never).mockResolvedValue({
     pages_imported: 1,
     pages_skipped: 0,
@@ -68,7 +72,7 @@ it("lists each skipped duplicate with a rename field and per-row Import enabled 
   type(input, "notes/README-2");
   await vi.waitFor(() => expect(button.disabled).toBe(false));
   button.click();
-  await vi.waitFor(() => expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2"));
+  await vi.waitFor(() => expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2", undefined));
   await vi.waitFor(() => expect(rows[0].textContent).toContain("Imported"));
   expect(button.disabled).toBe(true);
   // The second row still has its own disabled Import button.

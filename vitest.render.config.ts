@@ -28,7 +28,7 @@ export default defineConfig({
     testTimeout: 60_000,
     hookTimeout: 60_000,
     include: ["src/**/*.test.tsx"],
-    setupFiles: ["./src/testSetup.waitFor.ts", "./src/testSetup.parser.ts", "./src/testSetup.mock.ts", "./src/testSetup.render.ts"],
+    setupFiles: ["./src/testSetup.storage.ts", "./src/testSetup.waitFor.ts", "./src/testSetup.parser.ts", "./src/testSetup.mock.ts", "./src/testSetup.render.ts"],
     server: { deps: { inline: ["solid-js"] } },
   },
   resolve: {

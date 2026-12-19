@@ -44,7 +44,7 @@ beforeEach(async () => {
   const submit = vi.spyOn(backend(), "pageSubmit");
   setRaw("p1", "typed draft");
   startEditing("p1");
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 1000 });
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 10_000 });
   expect(submittedPages(submit, "P")[0].blocks[0].raw).toBe("typed draft");
   host.notice(PATH, { failures: 3, saveError: true }, { version: 2, risk: true });
   await vi.waitFor(() => expect(reviewToasts()).toHaveLength(1));

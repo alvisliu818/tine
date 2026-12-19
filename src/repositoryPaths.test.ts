@@ -20,7 +20,8 @@ it("GH #579: tracked files use portable paths", () => {
   });
   expect(violations, "Use repository-relative paths, environment variables with documented defaults, "
     + "or neutral wording for historical machine-path evidence (GH #579).").toEqual([]);
-}, 30_000);
+  // Reads every tracked file: on a loaded host that outran half a minute.
+}, 120_000);
 
 it("touched scripts expose help from a different working directory", () => {
   for (const script of ["e2e-journal-rollover.mjs", "e2e-multigraph.mjs",

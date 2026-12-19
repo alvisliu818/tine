@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "./backend";
 import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderEntryWithName, importMarkdownFolderFromPicker } from "./importMarkdown";
-import { setGraphMeta } from "./graphSession";
+import { graphMeta, setGraphMeta } from "./graphSession";
+import { pageIdentityKey } from "./pageIdentity";
+import { refreshPageIndex, resetPageIndex } from "./pageIndex";
 import { setToasts, toasts } from "./toasts";
 
 async function seedGraph() {
@@ -11,9 +13,18 @@ async function seedGraph() {
   setToasts([]);
 }
 
+/** List `names` as existing pages in the store's page inventory. */
+async function listPages(...names: string[]) {
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: names.map((name) => ({
+    key: pageIdentityKey(name), name, is_journal: false, day: null, target: { kind: "existing", id: `pages/${name}.md`, others: [] },
+  })) });
+  await refreshPageIndex();
+}
+
 afterEach(() => {
   setToasts([]);
   setGraphMeta(null);
+  resetPageIndex();
   vi.restoreAllMocks();
 });
 
@@ -33,10 +44,59 @@ it("picks a folder, confirms, calls the native import and reports the summary", 
   } as never);
   await importMarkdownFolderFromPicker();
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault");
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
+});
+
+it("hands the configured new-page template, variables expanded, to the native import", async () => {
+  await seedGraph();
+  setGraphMeta({ ...(graphMeta() ?? {}), default_page_template: "Pages" } as never);
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  // The usual template: the `template::` block has no text of its own.
+  vi.spyOn(backend(), "listTemplates").mockResolvedValue([{
+    name: "Pages", page: "Pages", kind: "page",
+    blocks: [{ id: "t", raw: "", collapsed: false, children: [
+      { id: "t", raw: "## 要点", collapsed: false, children: [{ id: "t", raw: "子项", collapsed: false, children: [] }] },
+      { id: "t", raw: "创建于 <% current page %>", collapsed: false, children: [] },
+    ] }],
+  }] as never);
+  const run = vi.spyOn(backend(), "importMarkdownFolder" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFolderFromPicker();
+  // Fresh blocks with the whole depth kept; `<% current page %>` is a link to
+  // a stand-in page, which the backend names per imported page.
+  expect(run).toHaveBeenCalledWith("C:/vault", [{
+    id: "", raw: "", collapsed: false, children: [
+      { id: "", raw: "## 要点", collapsed: false, children: [{ id: "", raw: "子项", collapsed: false, children: [] }] },
+      { id: "", raw: "创建于 [[\u0000tine-import-page\u0000]]", collapsed: false, children: [] },
+    ],
+  }]);
+});
+
+it("imports without a template when the configured one is missing, and reports one it cannot read", async () => {
+  await seedGraph();
+  setGraphMeta({ ...(graphMeta() ?? {}), default_page_template: "Pages" } as never);
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:/vault/Note.md");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const listTemplates = vi.spyOn(backend(), "listTemplates").mockResolvedValue([]);
+  const run = vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFileFromPicker();
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined);
+  expect(toasts().some((toast) => toast.kind === "error")).toBe(false);
+
+  listTemplates.mockRejectedValue(new Error("graph closed"));
+  await importMarkdownFileFromPicker();
+  // The pages are still imported, without the template; that is reported.
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined);
+  expect(toasts().some((toast) => toast.kind === "error")).toBe(true);
 });
 
 it("reports skipped folder duplicates to the result dialog, then imports one under a renamed page", async () => {
@@ -74,7 +134,7 @@ it("reports skipped folder duplicates to the result dialog, then imports one und
     conflicts: [],
   } as never);
   const result = await importMarkdownFolderEntryWithName("C:/vault", "notes/README.md", "notes/README-2");
-  expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2");
+  expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2", undefined);
   expect(entry.mock.contexts[0]).toBe(backend());
   expect(result?.pages_imported).toBe(1);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -92,7 +152,6 @@ it("does nothing when the folder picker is cancelled", async () => {
 it("picks one Markdown file, confirms, imports it and reports the summary", async () => {
   await seedGraph();
   const pick = vi.spyOn(backend(), "pickFile").mockResolvedValue("C:/vault/Note.md");
-  vi.spyOn(backend(), "resolvePage").mockResolvedValue({ kind: "absent", id: "pages/Note.md" });
   const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
   const run = vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
     pages_imported: 1,
@@ -110,7 +169,7 @@ it("picks one Markdown file, confirms, imports it and reports the summary", asyn
     "Choose a Markdown file to import",
   );
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault/Note.md");
+  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", undefined, undefined);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -128,7 +187,7 @@ it("does nothing when the single-file picker is cancelled", async () => {
 it("hands a duplicate default page name to the rename dialog instead of importing", async () => {
   await seedGraph();
   vi.spyOn(backend(), "pickFile").mockResolvedValue("C:\\vault\\Note.md");
-  vi.spyOn(backend(), "resolvePage").mockResolvedValue({ kind: "existing", id: "pages/Note.md", others: [] });
+  await listPages("Note");
   const confirm = vi.spyOn(backend(), "confirm");
   const run = vi.spyOn(backend(), "importMarkdownFile" as never);
   const duplicate = vi.fn();
@@ -152,6 +211,6 @@ it("imports a picked file under a renamed page", async () => {
     conflicts: [],
   } as never);
   expect(await importMarkdownFileWithName("C:/vault/Note.md", "Note 2")).toBe(true);
-  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2");
+  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2", undefined);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });

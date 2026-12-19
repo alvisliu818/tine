@@ -50,7 +50,8 @@ export function validateDisposition(owner, value, problems) {
 export function auditableSourceFingerprint(root) {
   const pluginRoots = ["plugin-sdk", "community-plugins"];
   const roots = ["src", "src-tauri/src", "crates", "fixtures", ...pluginRoots];
-  const individual = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "src-tauri/tauri.conf.json"];
+  // Both lockfiles are listed: `walk` skips the one this checkout does not use.
+  const individual = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pnpm-lock.yaml", "src-tauri/tauri.conf.json"];
   // These files attest to the signed native test journey; they are not inputs
   // to the shipped application or to the production behavior audited by the
   // v0.6.0 lanes. Keep the exemption explicit so real revocation fixtures and

@@ -60,7 +60,7 @@ describe("I-3 cross-page save ratchet", () => {
   it("does not grow inherited frontend choreography", () => {
     const root = process.cwd();
     for (const absolute of sourceFiles(path.join(root, "src"))) {
-      assertRatchet(path.relative(root, absolute), readFileSync(absolute, "utf8"));
+      assertRatchet(path.relative(root, absolute).split(path.sep).join("/"), readFileSync(absolute, "utf8"));
     }
   });
 

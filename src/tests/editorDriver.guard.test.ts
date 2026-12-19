@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -47,7 +48,7 @@ const DIRECT = /textarea\.block-editor|querySelector(?:All)?(?:<[^>]*>)?\(["']te
 describe("block-editor tests go through the editor driver", () => {
   const tests = readdirSync("src", { recursive: true, encoding: "utf8" })
     .filter((f) => /\.test\.tsx?$/u.test(f))
-    .map((f) => `src/${f}`)
+    .map((f) => `src/${f.split(sep).join("/")}`)
     .filter((f) => f !== "src/tests/editorDriver.guard.test.ts");
   const direct = tests.filter((f) => DIRECT.test(readFileSync(f, "utf8"))).sort();
 

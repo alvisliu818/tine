@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /** I-2 / GH #492, #501: the Back ladder (transient, then drawer, then router
@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  * shared deps object built in App.tsx, never by re-encoding the order. */
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
+    const p = join(dir, name).split(sep).join("/");
     if (statSync(p).isDirectory()) sources(p, out);
     else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(p);
   }

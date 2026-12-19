@@ -52,7 +52,7 @@ it("typing the title of a table block that is a page's first bullet toasts nothi
   try {
     await tick(); await tick();
     // The title-less table block is an ordinary block now (not a page-properties row); clicking it opens its editor.
-    expect(root.querySelector(".page-properties")).toBeNull();
+    expect(root.querySelector(".page-properties .prop-row")).toBeNull();
     root.querySelector('[data-block-id="t1"] .block-content')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     await tick();
     type(editorIn(root, "t1"), config);

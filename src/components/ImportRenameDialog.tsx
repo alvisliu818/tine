@@ -1,14 +1,13 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js";
-import { backend } from "../backend";
-import { bindingOwner, readOwned } from "../owned";
 import { registerTransientLayer } from "../transientLayers";
 import { t } from "../i18n";
+import { importNameFree } from "../importMarkdown";
 import { DialogActions } from "./DialogActions";
 
 /** Duplicate-name import dialog: the source file's default page name already
  * exists, so the user picks another name. The Import button stays grey and
- * disabled until the typed name differs from the original and resolves to an
- * absent page; then it turns blue and submits the import under that name. */
+ * disabled until the typed name differs from the original and is free in the
+ * page inventory; then it turns blue and submits the import under that name. */
 export function ImportRenameDialog(props: {
   path: string;
   originalName: string;
@@ -16,7 +15,6 @@ export function ImportRenameDialog(props: {
   onImport: (name: string) => Promise<boolean>;
 }) {
   let alive = true;
-  const owner = bindingOwner(() => alive);
   const [name, setName] = createSignal(props.originalName);
   const [available, setAvailable] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
@@ -41,21 +39,12 @@ export function ImportRenameDialog(props: {
       return;
     }
     setChecking(true);
-    timer = setTimeout(async () => {
-      try {
-        const result = await readOwned(owner, backend().resolvePage(value, "page"));
-        if (!alive || seq !== checkSeq) return;
-        setChecking(false);
-        if (result.kind === "stale") return;
-        const free = result.value.kind === "absent";
-        setAvailable(free);
-        setError(free ? null : t("import-rename-name-exists"));
-      } catch (failure) {
-        if (!alive || seq !== checkSeq) return;
-        setChecking(false);
-        setAvailable(false);
-        setError(t("import-markdown-failed", { detail: String(failure) }));
-      }
+    timer = setTimeout(() => {
+      if (!alive || seq !== checkSeq) return;
+      const free = importNameFree(value);
+      setChecking(false);
+      setAvailable(free);
+      setError(free ? null : t("import-rename-name-exists"));
     }, 120);
   };
 

@@ -11,11 +11,19 @@ import { vi } from "vitest";
 // It resolves in the same tick as vitest's: callers that dispatch events right
 // after a wait see the microtask order they were written against.
 
+// An unspecified deadline is the hang detector, not a clock: like the configs'
+// 60 s test timeout it has to survive a loaded host (a cold fixture load missed
+// vitest's 1 s under 19 workers on a 6P+8E laptop, 2026-12-19). A caller's
+// explicit `timeout` keeps the meaning it was given (waits for an event that
+// must come name the same 10 s); a condition still false at the deadline still
+// fails.
+const DEFAULT_TIMEOUT = 10_000;
+
 // The real timers, taken before any test can install fake ones (as vitest's own).
 const { setTimeout, setInterval, clearTimeout, clearInterval } = globalThis;
 
 vi.waitFor = ((callback, options = {}) => {
-  const { interval = 50, timeout = 1000 } = typeof options === "number" ? { timeout: options } : options;
+  const { interval = 50, timeout = DEFAULT_TIMEOUT } = typeof options === "number" ? { timeout: options } : options;
   return new Promise((resolve, reject) => {
     let lastError: unknown;
     let pending = false;

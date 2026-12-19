@@ -15,9 +15,11 @@ import {
 } from "../nestedProperties";
 import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
 import { FloatingPortal } from "./FloatingPortal";
-import { flushPage, setPageProperty } from "../document";
+import { DialogActions } from "./DialogActions";
+import { t } from "../i18n";
 import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { validateRawYaml, validateRawYamlWithHost } from "./yamlPropertyValidation";
+import { documentOf } from "../windowRealm";
 
 /** The draft a page-property row hands to the nested editor. `value` is the
  *  parsed property value; the row keeps it outside its own DOM so a page save
@@ -38,10 +40,15 @@ type Edit =
 
 /** A tree editor for one complex frontmatter entry. It is deliberately a
  *  modal: a nested object can be taller than the page header, and the page
- *  row stays a single readable line. */
+ *  row stays a single readable line. The editor validates; the surface that
+ *  opened it writes (`onSave`) and answers false when the draft is no longer
+ *  the open one or its graph changed while the host validated the entry. */
 export function NestedPropertyModal(props: {
 	state: NestedEditorState;
 	onChange: (value: unknown) => void;
+	/** Writes the validated entry, serialized as the property's YAML. Resolves
+	 *  false when refused; the editor then stays open. */
+	onSave: (serialized: string) => boolean | Promise<boolean>;
 	onClose: () => void;
 }): JSX.Element {
 	let root!: HTMLDivElement;
@@ -76,7 +83,7 @@ export function NestedPropertyModal(props: {
 	const save = async () => {
 		if (readOnly()) return;
 		if (!props.state.page) {
-			setError("当前没有可写入的页面");
+			setError(t("nested-property-no-page"));
 			return;
 		}
 		const serialized = serializeNestedProperty(key(), props.state.value);
@@ -86,9 +93,8 @@ export function NestedPropertyModal(props: {
 			setError(invalid);
 			return;
 		}
-		setPageProperty(props.state.page, props.state.key, JSON.stringify({ yaml: serialized }));
-		await flushPage(props.state.page).catch(() => undefined);
-		props.onClose();
+		// The host check took a moment: the owner rechecks the draft before writing.
+		if (await props.onSave(serialized)) props.onClose();
 	};
 
 	return (
@@ -99,7 +105,7 @@ export function NestedPropertyModal(props: {
 				class="settings-modal nested-property-modal"
 				role="dialog"
 				aria-modal="true"
-				aria-label={`页面属性 ${key()}`}
+				aria-label={t("nested-property-dialog-label", { key: key() })}
 				tabIndex={-1}
 				onClick={(event) => event.stopPropagation()}
 				onKeyDown={(event) => {
@@ -109,20 +115,20 @@ export function NestedPropertyModal(props: {
 			>
 				<div class="nested-property-head">
 					<div>
-						<h2>页面属性</h2>
+						<h2>{t("nested-property-title")}</h2>
 						<div class="nested-property-subtitle">
 							<code>{key()}</code>
-							<span>Nested Properties 树形编辑</span>
+							<span>{t("nested-property-tree-editor-hint")}</span>
 						</div>
 					</div>
-					<button type="button" class="nested-property-close" onClick={props.onClose} aria-label="关闭">×</button>
+					<button type="button" class="nested-property-close" onClick={props.onClose} aria-label={t("nested-property-close")}>×</button>
 				</div>
 				<div class="nested-property-body">
 					<Show when={readOnly()}>
-						<p class="nested-property-readonly">页面属性只读已开启，这里只能查看。关闭只读后可逐项编辑。</p>
+						<p class="nested-property-readonly">{t("nested-property-readonly-notice")}</p>
 					</Show>
 					<Show when={props.state.value && typeof props.state.value === "object" && Object.keys(props.state.value as object).length > 0}
-						fallback={<p class="nested-property-empty">这个属性还是空的。</p>}>
+						fallback={<p class="nested-property-empty">{t("nested-property-empty")}</p>}>
 						<For each={rootChildren(props.state.value)}>
 							{(node) => <NestedRow node={node} depth={0} readOnly={readOnly()} expanded={expanded()} toggle={toggle} apply={apply} />}
 						</For>
@@ -130,12 +136,13 @@ export function NestedPropertyModal(props: {
 				</div>
 				<div class="nested-property-foot">
 					<Show when={error()}>{(message) => <span class="nested-property-error">{message()}</span>}</Show>
-					<div class="nested-property-actions">
-						<button type="button" onClick={props.onClose}>{readOnly() ? "关闭" : "取消"}</button>
-						<Show when={!readOnly()}>
-							<button type="button" class="mod-cta" disabled={!dirty()} onClick={() => void save()}>保存</button>
-						</Show>
-					</div>
+					<DialogActions
+						class="nested-property-actions"
+						cancel={<button type="button" onClick={props.onClose}>{t(readOnly() ? "nested-property-close" : "nested-property-cancel")}</button>}
+						primary={<Show when={!readOnly()}>
+							<button type="button" class="mod-cta" disabled={!dirty()} onClick={() => void save()}>{t("nested-property-save")}</button>
+						</Show>}
+					/>
 				</div>
 			</div>
 		</div>
@@ -163,7 +170,7 @@ function NestedRow(props: {
 						type="button"
 						class="nested-property-chevron"
 						onClick={() => props.toggle(props.node.path)}
-						aria-label={open() ? "收起" : "展开"}
+						aria-label={open() ? t("nested-property-collapse") : t("nested-property-expand")}
 					>{open() ? "▾" : "▸"}</button>
 				</Show>
 				<span class="nested-property-key">{props.node.key}</span>
@@ -178,12 +185,12 @@ function NestedRow(props: {
 				<Show when={!props.readOnly}>
 					<span class="nested-property-row-actions">
 						<Show when={container()}>
-							<button type="button" title="添加子项" onClick={() => setAdding(!adding())}>＋</button>
+							<button type="button" title={t("nested-property-add-child")} onClick={() => setAdding(!adding())}>＋</button>
 						</Show>
 						<Show when={isArrayItem()}>
 							<button
 								type="button"
-								title="上移"
+								title={t("nested-property-move-up")}
 								onClick={() => props.apply({
 									type: "move",
 									path: props.node.path.slice(0, -1),
@@ -193,7 +200,7 @@ function NestedRow(props: {
 							>↑</button>
 							<button
 								type="button"
-								title="下移"
+								title={t("nested-property-move-down")}
 								onClick={() => props.apply({
 									type: "move",
 									path: props.node.path.slice(0, -1),
@@ -203,7 +210,7 @@ function NestedRow(props: {
 							>↓</button>
 						</Show>
 						<Show when={props.node.path.length > 0}>
-							<button type="button" title="删除" onClick={() => props.apply({ type: "delete", path: props.node.path })}>×</button>
+							<button type="button" title={t("nested-property-delete")} onClick={() => props.apply({ type: "delete", path: props.node.path })}>×</button>
 						</Show>
 					</span>
 				</Show>
@@ -256,7 +263,7 @@ function LeafValue(props: {
 				class="nested-property-value"
 				classList={{ "is-null": props.node.kind === "null", "is-readonly": props.readOnly }}
 				onClick={begin}
-				title={props.readOnly ? undefined : "点击编辑"}
+				title={props.readOnly ? undefined : t("nested-property-click-to-edit")}
 			>{valueText()}</button>
 		}>
 			<input
@@ -300,7 +307,7 @@ function AddRow(props: {
 				<input
 					ref={first}
 					class="nested-property-add-key"
-					placeholder="属性名"
+					placeholder={t("nested-property-key-placeholder")}
 					value={key()}
 					onInput={(event) => setKey(event.currentTarget.value)}
 					onKeyDown={(event) => {
@@ -313,7 +320,7 @@ function AddRow(props: {
 			<input
 				ref={(element) => { if (array) first = element; }}
 				class="nested-property-add-value"
-				placeholder="值（支持 true / 42 / 文本）"
+				placeholder={t("nested-property-value-placeholder")}
 				value={value()}
 				onInput={(event) => setValue(event.currentTarget.value)}
 				onKeyDown={(event) => {
@@ -322,8 +329,8 @@ function AddRow(props: {
 					if (event.key === "Escape") props.done();
 				}}
 			/>
-			<button type="button" onClick={commit}>添加</button>
-			<button type="button" onClick={props.done}>取消</button>
+			<button type="button" onClick={commit}>{t("nested-property-add")}</button>
+			<button type="button" class="nested-property-add-cancel" onClick={props.done}>{t("nested-property-add-cancel")}</button>
 			<Show when={error()}>{(message) => <span class="nested-property-error">{message()}</span>}</Show>
 		</div>
 	);
@@ -375,10 +382,11 @@ function trapTab(event: KeyboardEvent, root: HTMLElement): void {
 	if (!focusable.length) return;
 	const first = focusable[0];
 	const last = focusable.at(-1);
-	if (event.shiftKey && document.activeElement === first) {
+	const focused = documentOf(root).activeElement;
+	if (event.shiftKey && focused === first) {
 		event.preventDefault();
 		last?.focus();
-	} else if (!event.shiftKey && document.activeElement === last) {
+	} else if (!event.shiftKey && focused === last) {
 		event.preventDefault();
 		first?.focus();
 	}

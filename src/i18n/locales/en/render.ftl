@@ -32,3 +32,6 @@ render-click-to-go-to-the-block-shift-click-sidebar-right-click-for-more = Click
 render-couldn-t-find-the-pdf-for-this-highlight = Couldn't find the PDF for this highlight
 render-couldn-t-open-the-pdf-for-this-highlight = Couldn't open the PDF for this highlight
 render-embed = embed
+
+# A property key shown as written because Tine's `key::` grammar cannot spell it.
+property-key-yaml-title = YAML key

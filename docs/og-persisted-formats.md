@@ -68,7 +68,9 @@ than a second store, with the envelope still `version: 1` (no new format; ADR
 Restore recovery contains the original file bytes, not a new syntax.
 
 The count test pins the vocabulary and compares low-level writer-site counts
-against `2d0349368` to catch uncensused new writes. A caller may still route a
+against the checked-in snapshot `scripts/fixtures/og-baseline.json` (frozen
+2026-12-19; the og baseline commit `2d0349368` is not in this clone's squashed
+history) to catch uncensused new writes. A caller may still route a
 new name through an existing generic writer, so review of store entry points
 remains necessary. New formats require an ADR and Martin's approval under
 OG-RULES Rule 8; their writer sites are listed in `APPROVED_WRITER_SITES`.

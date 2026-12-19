@@ -25,6 +25,7 @@ import type {
   PageEntry,
   RefGroup,
   BlockPreview,
+  BlockDto,
   TemplateDto,
   TrashStats,
   JournalConflict,
@@ -554,16 +555,19 @@ export interface Backend {
    * Cost O(source bytes + collision candidates). */
   importAsset(path: string, name: string | undefined, bindingGeneration: number): Promise<string>;
   /** Desktop only: import every Markdown file under `path` into the open graph
-   *  as pages and copy their referenced local images into `assets/`. */
-  importMarkdownFolder?(path: string): Promise<import("./backendTypes").ImportMarkdownResult>;
+   *  as pages and copy their referenced local images into `assets/`. On all three
+   *  import commands `templateBlocks` is the graph's new-page template
+   *  (`defaultPageTemplateBlocks`), appended below each imported page's
+   *  content; the two import record properties stay in the page header. */
+  importMarkdownFolder?(path: string, templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Desktop only: import one skipped duplicate from `sourceRoot` under a new
    *  page name (the duplicate-name result dialog). `relative` is the path
    *  reported in `ImportMarkdownResult.conflicts`. */
-  importMarkdownFolderEntry?(sourceRoot: string, relative: string, pageName: string): Promise<import("./backendTypes").ImportMarkdownResult>;
+  importMarkdownFolderEntry?(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Desktop only: import one Markdown file as a page and copy its referenced
    *  local images into `assets/`. `pageName` overrides the default file stem
    *  (used when renaming a conflicting page during import). */
-  importMarkdownFile?(path: string, pageName?: string): Promise<import("./backendTypes").ImportMarkdownResult>;
+  importMarkdownFile?(path: string, pageName?: string, templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Quick Capture only (GH #835): the capture window has no graph of its own, so
    * its pasted files are imported into the graph its show was bound to, by these
    * two narrow commands instead of `importAsset` / `saveAsset`. Same contracts as

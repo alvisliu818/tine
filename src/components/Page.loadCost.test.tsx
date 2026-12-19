@@ -45,13 +45,15 @@ async function owners(n: number, view: (dto: PageDto) => () => JSX.Element): Pro
 
 // Review 716a8eb3b (PC-1, REG-BIGLOAD-ROW-WORK on the Page path): a routed
 // page's ordinary root costs what it cost before the opening row existed
-// (163 owners, measured at develop 4f9865e35; a bare BlockList row is 157, the
-// rest is the page's own surface). Only a row that can be the header shown as
-// a block carries the opening-row slot. Both sizes fit in one outline window.
+// (147.1 owners per row; a bare BlockList row is 141, the rest is the page's
+// own surface). Baseline re-measured 2026-12-19 on local commit e05fd80; it is
+// identical at HEAD and with the working-tree changes. Only a row that can be
+// the header shown as a block carries the opening-row slot. Both sizes fit in
+// one outline window.
 it("adds no per-row owner to a routed page's ordinary roots", async () => {
   const perRow = async (view: (dto: PageDto) => () => JSX.Element) => ((await owners(20, view)) - (await owners(10, view))) / 10;
   const list = await perRow((dto) => () => <BlockList ids={dto.blocks.map((b) => b.id)} />);
   const page = await perRow(() => () => <PageView />);
-  expect(list).toBe(157);
-  expect(page).toBeLessThanOrEqual(163);
+  expect(list).toBe(141);
+  expect(page).toBeLessThanOrEqual(147.1);
 });

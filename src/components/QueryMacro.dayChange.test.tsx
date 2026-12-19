@@ -166,6 +166,7 @@ it("an advanced query whose :current-page falls back to today's journal follows 
   const { dispose } = mount(() => <QueryMacro body={`query ${argument}`} />);
   try {
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    // No host block: the macro-mounted query has no scaffold of its own to omit.
     expect(run.mock.calls[0][2]).toEqual({ current_page: today() });
     const before = today();
     setCurrentDayKeyForTest(nextDay(currentDayKey()));

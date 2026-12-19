@@ -11,6 +11,7 @@ PageLoadRefusal  # why: GH #254 family: one typed answer to whether a page file 
 PageMail  # why: backend wire type of the page host protocol; batch-og-s3b
 PageOperation  # why: backend wire type of the page host protocol; batch-og-s3b
 PageRefusal  # why: backend wire type of the page host protocol; batch-og-s3b
+PageTemplateSeed  # why: what the merged new-page templates supply: the preamble and the outline blocks; batch-new-page-template
 PendingEdit  # why: a text edit staged by an editor and written only once the kernel answers; batch-og-wasm-enter-trap
 PublicationRefused  # why: backend wire type: a refused publication wait names the files that refused (tine#1041); batch-fix-1041
 PublishedNeed  # why: backend wire type of the page host protocol; batch-og-s3b
@@ -65,11 +66,13 @@ createPage
 cycleSelectionTasks
 datedThreadRoot  # why: dated margin replies are messages with outline bodies (MC5/MC6, #891); batch-mc-messages-1111
 dayMovePlan  # why: the one day-transfer planner: which root is the retained header (decided before the alias release) and which blocks move (D-20261111-CMDF, D-20261115-HELP); batch-cm-helpers-day-move
+defaultPageTemplateBlocks  # why: the configured new-page template read, shared by every path that seeds a page; batch-new-page-template
 deleteBlock
 deletePage
 deleteSelection
 demoJournalPage
 depthOf
+dirtyPageNames  # why: manual save and app exit name the dirty pages they must flush; batch-manual-save
 dtoSubtreeMarkdown
 emptyPage
 ensureBlockId
@@ -81,6 +84,7 @@ existingBlockId  # why: editor buffers reuse the shared parser-owned identity an
 exitMultilineBlock  # why: the double-Enter exit writes its trailing-line trim and inserts the sibling as one gesture, asking the kernel before it writes; batch-og-wasm-enter-trap
 expandAncestors  # why: navigation reveals a block hidden in collapsed ancestors (GH #258); batch17a
 expandBlockSelection  # why: Ctrl/Cmd+A ladder in block selection (GH #262); batch17a
+expandTemplateBlocks  # why: a template's outline as insertable blocks with its variables expanded; batch-new-page-template
 exportNodesFor
 exportsPage  # why: the exports page DTO uses the canonical guarded-create boundary (export definitions); batch-share-dialog-ui
 extendFeedForScroll
@@ -93,6 +97,7 @@ flushAll
 flushAllUnsettled  # why: the graph switch reads why the barrier refused, to name the stuck pages (tine#1041); batch-fix-1041
 flushPage
 followPageIdentity  # why: a title:: name change moves home and favorites through the rename's Rust config step (FAV-RETITLE, I-12); batch-cm-favorites
+forgetPage
 formatForBlock
 formatForPage
 formatOfFile  # why: the day move holds a new destination in its file's format, so the format check sees an Org page as Org (merge review d326456c6 finding 3); batch-cm-helpers-day-move
@@ -119,6 +124,7 @@ isCommentId  # why: GH #891: one parsed comment discriminator for document struc
 isConflicted
 isDirty
 isLoaded
+isPageWriting  # why: a page write in flight, apart from a page that is merely loading, for the dirty mark; batch-dirty-mark
 isSaving
 isSelected
 journalSectionsPage  # why: seeded sections page DTO uses the canonical guarded-create boundary (GH #605); batchSections
@@ -142,6 +148,7 @@ moveDayBlocks  # why: the day move moves a day's blocks to a page in one two-pag
 moveItem
 moveSelection
 moveSelectionItems
+newPageWith  # why: a not-yet-written page with its template seed; batch-new-page-template
 nextVisible
 nextVisibleOrExtend
 node
@@ -160,6 +167,7 @@ pageLoadRefusalMessage  # why: a surface shows why its page did not load inline;
 pageOpening  # why: one answer for where a page header ends and its opening text, kept while the header is edited (D-20261119-PG); batch-cm-nightly-reds
 pageReadOnly  # why: graph config and intrinsic Org restrictions share one reactive presentation check; batch-config-unreadable-1113
 pageRoots
+pageTemplateSeed  # why: the external and Tine templates a new page starts from, merged in one read; batch-new-page-template
 pageVisibleOrder
 pasteClipboardPayload
 pendingDataRevision  # why: query and reference membership waits for the ordinary final save revision without changing autosave; batchog-w5-refs
@@ -169,6 +177,7 @@ pinPageWhileDrafting  # why: a draft outside the block editor (sheet prop cell) 
 prevVisible
 promotePagePreamble
 queryBlockRaw  # why: quick-share Delete recognises the definition appendQueryBlock wrote (D-20261026-QSD); batch-og-qs-delete-definition
+queryScaffoldIds  # why: the dashboard block group a query must not list itself from; batch-query-scaffold
 queryWorkspacePage
 rawToWrite  # why: the text an edit would write, so a structural gesture can ask the kernel before publishing it (a refused Enter over a selection changes nothing); batch-og-wasm-enter-trap
 readPageProperties  # why: list every page property for the GH #164 properties editor; batch14q5
@@ -194,6 +203,7 @@ retireFeedPages  # why: releases measured offscreen journal documents through th
 revealNode
 sameLiveDraft  # why: a live resolution applies only to the exact draft the user reviewed (og 8e); batch21a
 sanitizeOutlineIdsForPaste  # why: prevent off-screen ID collisions in ordinary paste; batch05
+seededPage  # why: the one PageDto builder for a new page's template seed (route and switcher); batch-new-page-template
 seenPageSnapshot  # why: "changed since you last looked" sends the page's unsaved-inclusive text to the git read and maps block paths back to runtime ids (ADR 0079); batch-og-seen-ui
 selectBlock
 selectBlockSubtree  # why: Ctrl/Cmd+A escalation from the editor (GH #262); batch17a
@@ -202,6 +212,7 @@ selectionClaim  # why: one answer to whether a pending Cut still owns the select
 selectionMarkdown
 selectionScope  # why: one-level fold commands resolve the selected occurrence's collapse surface instead of its source (GH #768); batch-fix-gh768
 setBlockProperty
+setBlockViewProperty  # why: a block's remembered reading position is saved without an undo entry; batch-view-properties
 setCellProperty  # why: a table or board cell's property write refuses beside another spelling of its key; batch-fix-key-spelling-step1
 setCollapsed
 setCollapsedBlocks  # why: D-20261030-EMB inner block/page embed folds save the source in one undo step (GH #868); batch-fix-embed-look-08
@@ -211,6 +222,7 @@ setCollapsedTrees  # why: GH #785 batches page and selected subtree folding into
 setFeedExtender
 setHeading
 setPageProperty
+setPageViewProperty  # why: a page's remembered reading position is saved without an undo entry; batch-view-properties
 setRaw
 setSchedule
 setSelectionHeading  # why: context-menu heading applies to the whole selection in one undo (GH #240); batch19b

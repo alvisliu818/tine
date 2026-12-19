@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +19,11 @@ function files(dir: string, keep: RegExp): string[] {
     }
     return keep.test(entry.name) ? [full] : [];
   });
+}
+
+/** Whether git ignores a path (`git check-ignore` exits 0 for one it does). */
+function gitIgnored(file: string): boolean {
+  return spawnSync("git", ["check-ignore", "-q", "--", file], { cwd: ROOT }).status === 0;
 }
 
 const SHORTCUTS = "src-tauri/gen/android/app/src/main/res/xml/shortcuts.xml";
@@ -215,11 +221,14 @@ describe("app identity switch", () => {
       ...files(path.join(ROOT, "crates"), /\.rs$/),
     ];
     const offenders = scanned
-      .map((file) => path.relative(ROOT, file))
+      .map((file) => path.relative(ROOT, file).split(path.sep).join("/"))
       .filter((file) => !DERIVED.includes(file) && file !== FRONT_DOOR && !RELEASE_PACKAGING.test(file))
       .filter((file) => !file.startsWith("src-tauri/gen/schemas/") && !file.startsWith("src-tauri/schemas/"))
       .filter((file) => file !== "src/appIdentity.guard.test.ts")
-      .filter((file) => pattern.test(stripComments(fs.readFileSync(path.join(ROOT, file), "utf8"))));
+      .filter((file) => pattern.test(stripComments(fs.readFileSync(path.join(ROOT, file), "utf8"))))
+      // Build output that git ignores is not a source: `tauri android` copies
+      // the tracked tauri.conf.json into its generated project's assets.
+      .filter((file) => !gitIgnored(file));
     expect(offenders).toEqual([]);
   });
 });

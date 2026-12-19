@@ -89,6 +89,11 @@ export const OPTIONAL_METHODS = new Set([
   // back to the publication key; refusing them blanked every query and board.
   "registerUnlinkedReference",
   "registerQuerySubscription",
+  // Importing Markdown writes pages behind native folder/file pickers; a
+  // read-only publication has neither, and the import entries report it.
+  "importMarkdownFolder",
+  "importMarkdownFolderEntry",
+  "importMarkdownFile",
 ]);
 
 /** Build the browser publication backend. Its graph is opened once for all reads. */
@@ -278,6 +283,10 @@ export function publishedBackend(load: () => Promise<{ name: string; read: Graph
       return [];
     },
     async listTemplateNames() { return []; },
+    // The external note template is rendered by the desktop host; a publication has none.
+    async externalPageTemplate() {
+      return null;
+    },
     async guidePages() {
       return [];
     },

@@ -49,3 +49,16 @@ page-ui-last-d = Last { $value1 }d
 page-prose-key-grammar = Keys may use only letters, numbers, _, ., / or -, so every Tine reader finds them again.
 page-prose-key-managed = "{ $key }" is managed by Tine and cannot be set here.
 page-prose-key-exists = "{ $key }" already exists; edit its row above.
+
+# The Obsidian property type badge (`.obsidian/types.json`), and the page header's YAML editor.
+obsidian-property-type-title = Obsidian property type: { $type }
+obsidian-property-type-aliases = aliases
+obsidian-property-type-checkbox = checkbox
+obsidian-property-type-date = date
+obsidian-property-type-list = list
+obsidian-property-type-number = number
+obsidian-property-type-tags = tags
+obsidian-property-type-text = text
+page-properties-readonly-title = Page properties are read-only (turn it off in the plugin settings)
+page-yaml-edit-title = Edit this page's whole YAML frontmatter
+page-yaml-edit = Full YAML

@@ -616,3 +616,5 @@ settings-exit-app-autosave = Auto-save when closing the app
 settings-exit-app-autosave-hint = Closing Tine saves every dirty page automatically. Off asks whether to save unsaved pages before exiting. Saved on this device.
 toast-save-exit-app-autosave-failed = Could not save the exit-app auto-save preference.
 settings-could-not-load-exit-app-autosave = Could not load the exit-app auto-save preference.
+
+settings-pixels = px

@@ -38,10 +38,16 @@ it.each(["logo.png", "unrelated.pdf"])("refreshes all icons on an asset event (%
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it("refreshes an in-assets symlink icon when its target changes", async () => {
+it("refreshes an in-assets symlink icon when its target changes", async ({ skip }) => {
   mkdirSync("artifacts/page-image-icons", { recursive: true });
   const graph = mkdtempSync("artifacts/page-image-icons/symlink-r5-");
-  mkdirSync(`${graph}/assets`); writeFileSync(`${graph}/assets/actual.png`, png); symlinkSync("actual.png", `${graph}/assets/link.png`);
+  mkdirSync(`${graph}/assets`); writeFileSync(`${graph}/assets/actual.png`, png);
+  try { symlinkSync("actual.png", `${graph}/assets/link.png`); }
+  catch (error) {
+    // Creating a file symlink is a privilege a Windows account may not have.
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return skip();
+    throw error;
+  }
   load("![](../assets/link.png)");
   const read = vi.spyOn(backend(), "readAsset").mockImplementation(async rel => new Uint8Array(readFileSync(`${graph}/assets/${rel}`)));
   dispose = render(() => <PageIcon value="![](../assets/link.png)" name="Image" />, root);

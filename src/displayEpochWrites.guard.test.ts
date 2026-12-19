@@ -6,7 +6,7 @@
 // its failure report (dirty + toast). Exemplars: `bindingOwner` (src/owned.ts)
 // and `bindingCurrent` (src/binding.ts).
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bindingOwner, graphOwner, serializeDurable, serializeOwned, writeOwned } from "./owned";
 
@@ -26,7 +26,7 @@ function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return sources(path);
-    return /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+    return /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path.split(sep).join("/")] : [];
   });
 }
 

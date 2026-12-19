@@ -11,9 +11,16 @@ beforeAll(async () => {
 
 // Tests are written against Tine's legacy autosave defaults. The app's
 // manual-save preference now defaults to ON; restore the autosave defaults so
-// suites that exercise the debounced save keep working unchanged.
+// suites that exercise the debounced save keep working unchanged. Seeded
+// through the mock module, not the setting's setter: that persists through
+// `backend()`, which would choose the backend (the browser mock) before a test
+// that installs the Tauri runtime in its own body asks for it. A test that
+// mounts the app loads the choices back at startup, so the mock's device store
+// holds the same defaults.
 beforeEach(async () => {
-  const { setManualSave, setExitEditAutoSave } = await import("./manualSave");
-  setManualSave(false);
-  setExitEditAutoSave(false);
+  const [{ resetExitEditAutoSaveForTests, resetManualSaveForTests }, { loadBrowserMock }] =
+    await Promise.all([import("./manualSave"), import("./browserMock")]);
+  const mock = await loadBrowserMock();
+  resetManualSaveForTests(false, mock.seedMockAppBool);
+  resetExitEditAutoSaveForTests(false, mock.seedMockAppBool);
 });

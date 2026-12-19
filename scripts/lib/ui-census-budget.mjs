@@ -34,23 +34,23 @@ const mobileMenu = (key, budget) => ({ env: "mobile", budget, what: `rows, menu.
 export const SURFACES = Object.freeze({
   // --- Commands: registries, no rendering ---------------------------------
   // GH #805 (0.10 lane brief): Quit Tine must be remappable in Shortcuts.
-  "commands.registry": { env: "desktop", budget: 157, // +2 open-comments review (this page / the graph), margin DESIGN §12 (D-20261108-MC4 family); +2 sidebar commands, GH #928
+  "commands.registry": { env: "desktop", budget: 158, // +2 open-comments review (this page / the graph), margin DESIGN §12 (D-20261108-MC4 family); +2 sidebar commands, GH #928; +1 Save, 2026-12-19
     what: "command ids in the Shortcuts list (remappable)", source: "src/keybindings.ts COMMANDS via commandDefaults()" },
   "commands.registry.editor": { env: "desktop", budget: 27, what: "editor-scope command ids", source: "commandDefaults() rows with scope \"editor\"" },
-  "commands.palette": { env: "desktop", budget: 97, // +2 open-comments review commands, margin DESIGN §12; +1 open today in sidebar, GH #928; +1 Remove author listed without a block in play, GH #918
+  "commands.palette": { env: "desktop", budget: 98, // +2 open-comments review commands, margin DESIGN §12; +1 open today in sidebar, GH #928; +1 Remove author listed without a block in play, GH #918; +1 Save, 2026-12-19
     what: "built-in rows in the command palette (plugin rows excluded)", source: "paletteCommands() minus plugin: ids; a registry command with paletteHidden stays out of it" },
   "keys.builtin": { env: "desktop", budget: 23, what: "non-remappable builtin key rows (documentation only)", source: "src/keybindings.ts BUILTIN_KEYS" },
-  "slash.menu": { env: "desktop", budget: 53, what: "slash-menu rows", source: "src/editor/autocomplete.ts COMMANDS (COMMAND_DEFINITIONS)" },
+  "slash.menu": { env: "desktop", budget: 54, what: "slash-menu rows", source: "src/editor/autocomplete.ts COMMANDS (COMMAND_DEFINITIONS)" }, // +1 Link external file, 2026-12-19
   "angle.menu": { env: "desktop", budget: 16, what: "`<` block-menu rows", source: "src/editor/autocomplete.ts ADVANCED_BLOCK_COMMANDS" },
 
   // --- Settings ---------------------------------------------------------------
   "settings.tabs": { env: "desktop", budget: 11, what: "Settings tabs", source: "Settings nav items (components/Settings.tsx TABS, plugins tab included)" }, // D-20261113 / #926: Themes is its own category.
   "settings.appearance.open": settingsOpen("appearance", 45), // D-20261113-UI / #926: 23 after Themes moved out, + 3 move controls × 7 toolbar actions + Reset
   // D-20261102-GUIDES / GH #856: Martin asked for one advanced toggle to turn the level colours off.
-  "settings.appearance.advanced": settingsAdvanced("appearance", 19), // D-20261111-QP2 / GH #926: Show the help button; D-20261115-ALF / GH #892: Author marks
+  "settings.appearance.advanced": settingsAdvanced("appearance", 26), // D-20261111-QP2 / GH #926: Show the help button; D-20261115-ALF / GH #892: Author marks; +7 breadcrumb controls, 2026-12-19
   "settings.themes.open": settingsOpen("themes", 8),
   // GH #861 (roadmap AG, 2026-11-03): the approved default-on video-paste setting.
-  "settings.editor.open": settingsOpen("editor", 10),
+  "settings.editor.open": settingsOpen("editor", 13), // +3 save switches (manual save, when leaving edit mode, when closing), 2026-12-19
   // Original per-identity ceilings; the CM6-default lane reports the new
 // all-channel classic opt-out without raising either budget.
   // D-20261031-PEEK / GH #824 explicitly adds one numeric hover-delay setting;
@@ -58,7 +58,7 @@ export const SURFACES = Object.freeze({
   "settings.editor.advanced": settingsAdvanced("editor", SHIP === "experiment" ? 12 : 11),
   "settings.journals.open": settingsOpen("journals", 13),
   "settings.journals.advanced": settingsAdvanced("journals", 1),
-  "settings.files.open": settingsOpen("files", 7),
+  "settings.files.open": settingsOpen("files", 9), // +2 page properties format choice (Obsidian YAML frontmatter / Tine key:: value), 2026-12-19
   "settings.files.advanced": settingsAdvanced("files", 3),
   "settings.backups.open": settingsOpen("backups", 3),
   "settings.graph.open": settingsOpen("graph", 8),

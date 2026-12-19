@@ -38,12 +38,21 @@ it("transfers one snapshot, pairs overlapping reads with their answers and drain
     static instance: TestWorker;
     onmessage?: (event: { data: GraphReply }) => void;
     onerror?: (event: { message: string; preventDefault(): void }) => void;
-    terminate = vi.fn();
+    // The real worker holds the publication's Web Lock for its life: the window
+    // queues behind it and wakes only when the worker's realm goes away. (Node
+    // 24+ has navigator.locks too, so a fake that never takes it would be
+    // granted the window's request at once.)
+    private releaseLock?: () => void;
+    terminate = vi.fn(() => this.releaseLock?.());
     constructor() { TestWorker.instance = this; }
     postMessage(request: GraphRequest, transfer: Transferable[]) {
       received.push(structuredClone(request, { transfer }));
       if (request.method === "open") {
         detached.push(request.args[0].byteLength);
+        const lock = request.args[2];
+        if (lock && navigator.locks) {
+          void navigator.locks.request(lock, () => new Promise<void>((release) => { this.releaseLock = release; }));
+        }
         this.reply({ id: request.id, json: JSON.stringify("Example") });
       }
     }

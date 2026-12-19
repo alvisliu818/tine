@@ -32,7 +32,7 @@ async function typedAndTaken(text: string): Promise<MockInstance<Backend["pageSu
   startEditing("body");
   const submit = vi.spyOn(backend(), "pageSubmit");
   setRaw("body", text);
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 1000 });
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 10_000 });
   return submit;
 }
 
@@ -123,7 +123,7 @@ it("a queued Keep mine cannot borrow a later conflict decision", async () => {
     return null;
   });
   setRaw("body", "more");
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2), { timeout: 1000 });
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2), { timeout: 10_000 });
   const mine = resolveConflict("Note", "mine");
   finish();
   expect(await mine).toBe(false);

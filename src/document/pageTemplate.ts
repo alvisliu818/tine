@@ -1,8 +1,11 @@
 import type { BlockDto, PageDto, TemplateDto } from "../types";
 import { backend } from "../backend";
+import { dbg } from "../debug";
 import { graphMeta } from "../graphSession";
+import { bindingOwner, readOwned } from "../owned";
+import { reportUiFailure } from "../uiFailure";
 import { prepareTemplateVars, applyTemplateVars } from "../editor/templateVars";
-import { emptyPage } from "./convert";
+import { emptyPage, seededPage } from "./convert";
 import { externalTemplateBlocks } from "./externalTemplate";
 
 /** What a not-yet-written page starts with. `preBlock` is Tine's `key::`
@@ -14,16 +17,26 @@ export interface PageTemplateSeed {
 
 /** The configured `:default-templates {:pages "Name"}` body, expanded for
  *  `pageName`, or null when no template is configured, the named template does
- *  not exist, or the read failed. One read of the template inventory per new
- *  page, which is the only time this runs. */
+ *  not exist, the graph changed under the read, or the read failed. A failed
+ *  read is reported (I-9) and the page opens without the template, as a page
+ *  created by following a link does. One read of the template inventory per
+ *  new page, which is the only time this runs. */
 export async function defaultPageTemplateBlocks(pageName: string): Promise<BlockDto[] | null> {
   const templateName = graphMeta()?.default_page_template;
   if (!templateName) return null;
-  const templates = await backend().listTemplates(templateName);
-  const template = templates.find((candidate) => candidate.name === templateName);
-  if (!template) return null;
-  await prepareTemplateVars();
-  return expandTemplateBlocks(template, pageName);
+  let blocks: BlockDto[] | null = null;
+  try {
+    const read = await readOwned(bindingOwner(), backend().listTemplates(templateName));
+    const template = read.kind === "current" ? read.value.find((candidate) => candidate.name === templateName) : undefined;
+    if (template) {
+      await prepareTemplateVars();
+      blocks = expandTemplateBlocks(template, pageName);
+    }
+  } catch (error) {
+    // Not "no template": the user configured one and it could not be read.
+    reportUiFailure("template-read", error);
+  }
+  return blocks;
 }
 
 /** A template's blocks as insertable page blocks: fresh ids, template variables
@@ -37,6 +50,18 @@ export function expandTemplateBlocks(template: TemplateDto, pageName: string): B
     children: block.children.map(resolve),
   });
   return template.blocks.map(resolve);
+}
+
+/** The host's shared new-note template, or null when that host has none. A host
+ *  without the command (an older Obsidian bridge) or a failed read leaves the
+ *  page without this template; the debug log keeps it out of the UI, as before. */
+async function readExternalTemplate(pageName: string): Promise<{ preBlock: string; body: string } | null | undefined> {
+  try {
+    const read = await readOwned(bindingOwner(), backend().externalPageTemplate(`${pageName}.md`));
+    return read.kind === "current" ? read.value : null;
+  } catch (error) {
+    dbg(`page-template: ${String(error)}`);
+  }
 }
 
 /**
@@ -53,10 +78,8 @@ export function expandTemplateBlocks(template: TemplateDto, pageName: string): B
  */
 export async function pageTemplateSeed(pageName: string): Promise<PageTemplateSeed | null> {
   const [builtin, external] = await Promise.all([
-    defaultPageTemplateBlocks(pageName).catch(() => null),
-    Promise.resolve()
-      .then(() => backend().externalPageTemplate(`${pageName}.md`))
-      .catch(() => null),
+    defaultPageTemplateBlocks(pageName),
+    readExternalTemplate(pageName),
   ]);
   const blocks = [
     ...(external ? externalTemplateBlocks(external.body) : []),
@@ -69,11 +92,5 @@ export async function pageTemplateSeed(pageName: string): Promise<PageTemplateSe
 /** A not-yet-written page: the merged template when there is one, otherwise the
  *  single empty block every new page starts with. */
 export function newPageWith(name: string, kind: "journal" | "page", seed: PageTemplateSeed | null): PageDto {
-  const page = emptyPage(name, kind);
-  if (!seed) return page;
-  return {
-    ...page,
-    pre_block: seed.preBlock,
-    blocks: seed.blocks.length ? seed.blocks : page.blocks,
-  };
+  return seededPage(emptyPage(name, kind), seed);
 }

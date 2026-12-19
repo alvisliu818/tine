@@ -128,6 +128,10 @@ const CANCEL_OUTSIDE_PRIMITIVE: Array<[string, RegExp]> = [
   // Inline settings rows, not dialog footers (census: Settings rows): Cancel stops a running verification / closes the home-page picker.
   ["/GraphVerification.tsx", /graph-verification-cancel/],
   ["/HomePageSetting.tsx", /home-page-setting-cancel/],
+  // Inline editors, not dialog footers: the add-a-child row inside the nested property
+  // tree (its dialog's Cancel/Save pair is the primitive) and the raw-YAML editor under a page header row.
+  ["/NestedPropertyModal.tsx", /nested-property-add-cancel/],
+  ["/PagePropertyValue.tsx", /yaml-property-cancel/],
 ];
 
 const NOT_A_CONFIRM_ROW: Record<string, string> = {
@@ -140,7 +144,11 @@ const NOT_A_CONFIRM_ROW: Record<string, string> = {
   "qs-anchor-prompt-actions": "DialogActions extra class (anchor-switch prompt)",
   "query-advanced-actions": "DialogActions extra class (advanced query dialog)",
   "query-text-pane-actions": "DialogActions extra class (query text pane)",
+  "nested-property-actions": "DialogActions extra class (NestedPropertyModal)",
   // Not confirm/cancel surfaces.
+  "nested-property-foot": "the tree editor's error line, above its DialogActions row",
+  "nested-property-row-actions": "per-row Add child / Move up / Move down / Delete controls inside the tree editor; no Cancel choice",
+  "yaml-property-actions": "the inline raw-YAML editor's Save/Cancel under a page header property row; an inline row, not a dialog footer",
   "navigation-actions": "topbar navigation buttons",
   "capture-actions": "quick capture: one Capture button",
   "quick-share-settings-actions": "Settings > Sharing: account and per-share row actions (Copy, Check, Delete, Forget), no Cancel",

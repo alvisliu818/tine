@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 // No reader exceptions. The definition is the only allowed site (nothing re-exports
@@ -11,14 +12,14 @@ const allowed = new Map([
 ]);
 
 it("production readers cannot subscribe to dataRev directly, including aliases and namespace access", () => {
-  const root = new URL(".", import.meta.url).pathname;
+  const root = fileURLToPath(new URL(".", import.meta.url));
   const violations: string[] = [];
   function visitDirectory(directory: string) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = join(directory, entry.name);
       if (entry.isDirectory()) { visitDirectory(file); continue; }
       if (!/\.tsx?$/.test(file) || /\.(test|support)\./.test(file)) continue;
-      const name = relative(root, file);
+      const name = relative(root, file).split(sep).join("/");
       if (allowed.has(name)) continue;
       const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
       function visit(node: ts.Node) {

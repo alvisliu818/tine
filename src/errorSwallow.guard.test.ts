@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
-    return entry.isDirectory() ? sources(file) : /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) ? [file] : [];
+    return entry.isDirectory() ? sources(file) : /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) ? [file.split(path.sep).join("/")] : [];
   });
 }
 
@@ -14,8 +14,10 @@ const PROSE_BRANCH = /(?:\b(?:message|msg|errorText|errText)|\b\w+\.message|(?<!
 
 const NAMED_BEST_EFFORT_HELPERS: Record<string, string[]> = {
   "src/assetCache.ts": ["ignoreEvictedAssetCleanupFailure", "revokeEvictedUrl"],
+  "src/components/PagePropertyValue.tsx": ["ignoreExitFlushFailure"],
   "src/components/pdfViewerPrimitives.ts": ["ignorePdfDestroyFailure", "discardPdfDocument"],
-  "src/document/host/wiring.ts": ["ignoreSaveHintFailure", "ignoreLostFlushAnswer"],
+  "src/document/host/wiring.ts": ["ignoreSaveHintFailure", "ignoreLostFlushAnswer", "ignoreExitEditFlushFailure"],
+  "src/document/host/wiring.test.support.ts": ["ignoreTemplateNamesWarmupFailure"],
   "src/plugins/startup.ts": ["observePluginInitializationFailure"],
   "src/workspaceWindows.ts": ["ignoreOpenStageDiagnosticFailure"],
 };

@@ -16,22 +16,45 @@ import { exitEditAutoSave, manualSave } from "../manualSave";
 import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
 import { formatValueSummary, parseNestedProperty } from "../nestedProperties";
+import { graphScopedSignal, refuseStaleWrite } from "../binding";
+import { listen, useOwnerWindow } from "../windowRealm";
+import { t } from "../i18n";
 import { NestedPropertyModal, type NestedEditorState } from "./NestedPropertyModal";
 import { rawYamlCarrier, validateRawYaml, validateRawYamlWithHost } from "./yamlPropertyValidation";
 
 /** The raw-YAML editor open in the page-properties rows. It lives outside the
  *  row component so a background page reload (the save that follows any edit)
- *  remounts the row without closing the editor mid-keystroke. */
-const [rawEditor, setRawEditor] = createSignal<{
+ *  remounts the row without closing the editor mid-keystroke. Graph-scoped: a
+ *  graph switch closes it, and `commit` writes only while it is still the open
+ *  draft. */
+const [rawEditor, setRawEditor] = graphScopedSignal<{
   page: string;
   key: string;
   draft: string;
   error?: string;
-} | null>(null);
+}>();
 
 /** The nested tree editor's draft. Kept here for the same reason as the raw
- *  editor: a page save must not unmount an in-progress edit. */
-const [nestedEditor, setNestedEditor] = createSignal<NestedEditorState | null>(null);
+ *  editor: a page save must not unmount an in-progress edit. Graph-scoped like
+ *  `rawEditor`. */
+const [nestedEditor, setNestedEditor] = graphScopedSignal<NestedEditorState>();
+
+/** A failed save here is reported by the page host's own sticky error toast
+ *  (host/wiring.ts); the row only needed the save started, and the page stays
+ *  dirty for Ctrl/Cmd+S. */
+function ignoreExitFlushFailure(_error: unknown): void {}
+
+/** A host answer's field as text; a missing field reads as the empty string. */
+const asText = (value: unknown): string => String(value ?? "");
+
+/** The nested editor's save: written only while this draft is still the open
+ *  one. A graph switch closed the editor while the host validated the entry. */
+async function saveNestedDraft(draft: NestedEditorState, serialized: string): Promise<boolean> {
+  if (nestedEditor() !== draft) { refuseStaleWrite(draft.key); return false; }
+  setPageProperty(draft.page, draft.key, JSON.stringify({ yaml: serialized }));
+  await flushPage(draft.page).catch(ignoreExitFlushFailure);
+  return true;
+}
 
 /** OG's linkable properties (alias/tags and every `:property/separated-by-commas`
  * key) display their parsed reference set, each comma item a page link.
@@ -117,11 +140,13 @@ export function PagePropertyValue(props: {
         setRawEditor({ ...open, error });
         return;
       }
+      // The host check took a moment: a graph switch closed the editor meanwhile.
+      if (rawEditor() !== open) { refuseStaleWrite(props.propertyKey); return; }
       setPageProperty(pageName, props.propertyKey, JSON.stringify({ yaml: open.draft }));
       // A header edit alone only marks the page dirty; ask the host to save it
       // now when exiting edit auto-save is on (or in ordinary autosave mode).
       if (!manualSave() || exitEditAutoSave()) {
-        void flushPage(pageName).catch(() => undefined);
+        void flushPage(pageName).catch(ignoreExitFlushFailure);
       }
     }
     setRawEditor(null);
@@ -141,7 +166,7 @@ export function PagePropertyValue(props: {
       </Show>
     }>
       <span class="yaml-property-value">
-        <span class="yaml-property-badge">YAML</span>
+        <span class="yaml-property-badge">{t("yaml-property-badge")}</span>
         <Show when={!editing()} fallback={
           <span class="yaml-property-editor" onClick={(event) => event.stopPropagation()}>
             <textarea
@@ -156,24 +181,24 @@ export function PagePropertyValue(props: {
               }}
             />
             <span class="yaml-property-actions">
-              <button class="yaml-property-save" onClick={commit}>保存</button>
-              <button class="yaml-property-cancel" onClick={(event) => { event.stopPropagation(); setRawEditor(null); }}>取消</button>
+              <button class="yaml-property-save" onClick={commit}>{t("yaml-property-save")}</button>
+              <button class="yaml-property-cancel" onClick={(event) => { event.stopPropagation(); setRawEditor(null); }}>{t("yaml-property-cancel")}</button>
             </span>
             <Show when={rawEditor()?.error}>
               {(error) => <span class="yaml-property-error">{error()}</span>}
             </Show>
           </span>
         }>
-          <button class="yaml-property-summary" title="展开嵌套属性" onClick={beginNestedEdit}>
+          <button class="yaml-property-summary" title={t("page-property-edit-nested")} onClick={beginNestedEdit}>
             <code>{yamlSummary()}</code>
           </button>
           <button
             class="yaml-property-edit"
-            title={pagePropertiesReadOnly() ? "查看嵌套属性" : "树形编辑嵌套属性"}
+            title={t(pagePropertiesReadOnly() ? "page-property-nested-view-title" : "page-property-nested-edit-title")}
             onClick={beginNestedEdit}
-          >{pagePropertiesReadOnly() ? "查看" : "编辑"}</button>
+          >{t(pagePropertiesReadOnly() ? "page-property-view" : "page-property-edit")}</button>
           <Show when={!pagePropertiesReadOnly()}>
-            <button class="yaml-property-edit" title="编辑这段原始 YAML" onClick={beginRawEdit}>原文</button>
+            <button class="yaml-property-edit" title={t("yaml-property-edit-raw-title")} onClick={beginRawEdit}>{t("yaml-property-raw")}</button>
           </Show>
         </Show>
       </span>
@@ -181,7 +206,8 @@ export function PagePropertyValue(props: {
     <Show when={nested()}>{state =>
       <NestedPropertyModal
         state={state()}
-        onChange={(value) => setNestedEditor((open) => open ? { ...open, value } : open)}
+        onChange={(value) => { const open = nestedEditor(); if (open) setNestedEditor({ ...open, value }); }}
+        onSave={(serialized) => saveNestedDraft(state(), serialized)}
         onClose={() => setNestedEditor(null)}
       />
     }</Show>
@@ -220,6 +246,7 @@ function blockLinkHost(): BlockLinkHost {
 function BlockLinkPathList(props: { value: string }): JSX.Element {
   const [rows, setRows] = createSignal<BlockLinkPathRow[]>([]);
   let sequence = 0;
+  const owner = useOwnerWindow();
 
   const paths = createMemo(() => splitBlockLinkPaths(props.value));
   const load = async (): Promise<void> => {
@@ -239,7 +266,7 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
       if (current !== sequence) return;
       const raw = Array.isArray(reply) ? reply as Array<Record<string, unknown>> : [];
       setRows(list.map((locator, index) => {
-        const hit = raw.find((entry) => String(entry?.locator ?? "") === locator) ?? raw[index];
+        const hit = raw.find((entry) => asText(entry?.locator) === locator) ?? raw[index];
         const absolute = String(hit?.absolute ?? "") || locator;
         const exists = typeof hit?.exists === "boolean" ? hit.exists : null;
         return { locator, absolute, exists };
@@ -258,12 +285,12 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
   onMount(() => {
     // 文件可能在窗口失焦期间被删除/恢复；回到窗口时重查一次。
     const refresh = () => void load();
-    window.addEventListener("focus", refresh);
+    const unlisten = listen(owner, "focus", refresh);
     // 文件系统变化不会穿过 iframe 送进来，低频轮询保证红点能自己出现。
-    const timer = window.setInterval(refresh, 4_000);
+    const timer = owner.setInterval(refresh, 4_000);
     onCleanup(() => {
-      window.removeEventListener("focus", refresh);
-      window.clearInterval(timer);
+      unlisten();
+      owner.clearInterval(timer);
     });
   });
   onCleanup(() => { sequence += 1; });
@@ -288,7 +315,7 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
     <span class="block-link-paths">
       <For each={items()}>{(item) => {
         const missing = () => item.exists === false;
-        const label = () => missing() ? "文件已不存在" : item.exists === true ? "文件存在" : "正在检查文件";
+        const label = () => missing() ? t("block-link-file-missing") : item.exists === true ? t("block-link-file-exists") : t("block-link-file-checking");
         return (
           <span class="block-link-path-row" classList={{ "is-missing": missing() }}>
             <span class="block-link-path" title={`${item.absolute}\n${label()}`}>{item.absolute}</span>
@@ -297,8 +324,8 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
                 type="button"
                 class="block-link-dot is-explorer"
                 classList={{ "is-missing": missing() }}
-                title={missing() ? "文件已不存在，在资源管理器中打开所在文件夹" : "在资源管理器中打开并选中该文件"}
-                aria-label="在资源管理器中打开"
+                title={missing() ? t("block-link-reveal-missing-title") : t("block-link-reveal-title")}
+                aria-label={t("block-link-reveal")}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -309,8 +336,8 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
                 type="button"
                 class="block-link-dot is-tree"
                 classList={{ "is-missing": missing() }}
-                title={missing() ? "文件已不存在，在虚拟文档树中定位所在文件夹" : "在虚拟文档树中定位该文件"}
-                aria-label="在虚拟文档树中定位"
+                title={missing() ? t("block-link-locate-missing-title") : t("block-link-locate-title")}
+                aria-label={t("block-link-locate")}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();

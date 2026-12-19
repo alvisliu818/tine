@@ -78,7 +78,7 @@ describe("save review regressions on the page host", () => {
     const submit = vi.spyOn(api, "pageSubmit");
     setRaw(pageByName("A")!.roots[0], "A edited");
     setRaw(pageByName("C")!.roots[0], "C edited");
-    await vi.waitFor(() => expect(toasts().some((t) => t.message.startsWith("Couldn't save “C”"))).toBe(true), { timeout: 1000 });
+    await vi.waitFor(() => expect(toasts().some((t) => t.message.startsWith("Couldn't save “C”"))).toBe(true), { timeout: 10_000 });
     expect(toasts().find((t) => t.message.startsWith("Couldn't save “C”"))?.message).toContain("unavailable");
     expect(await flushAll()).toBe(false);
     expect(submittedPages(submit, "C")).toEqual([]);

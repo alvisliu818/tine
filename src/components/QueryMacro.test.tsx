@@ -1590,8 +1590,9 @@ describe("QueryMacro through query_parse + query_run", () => {
       // Only `tine.*` keys travel; the engine merges them into the view
       // (master semantics: `tine.sample::` on the host block samples).
       expect(parse).toHaveBeenCalledWith("(page-property type book)", "macro_query", [["tine.sample", "5"]]);
-      // The run is bound to the page the query block is on (master semantics).
-      expect(run.mock.calls[0][2]).toEqual({ current_page: "Sheet" });
+      // The run is bound to the page the query block is on (master semantics), and
+      // omits the scaffold the query is written inside: here its own block.
+      expect(run.mock.calls[0][2]).toEqual({ current_page: "Sheet", omit_blocks: ["query"] });
       expect([...root.querySelectorAll(".query-page-link")].map((el) => el.textContent)).toEqual(["Dune", "Emma"]);
       expect(root.querySelector(".query-count")?.textContent).toBe("2");
     } finally {

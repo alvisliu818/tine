@@ -68,6 +68,10 @@ function legacyState() {
 // after another. `npm test` ends with this file, so its wall time is every
 // gate's; the total CPU work and every assertion are unchanged.
 const SLOTS = Math.max(2, Math.min(os.availableParallelism(), 6));
+// The fake `gh`/`curl` below are `/bin/sh` shims found through PATH, and the
+// script calls them with execFileSync, which cannot launch a Windows .cmd
+// shim. The journeys that drive the script therefore run on POSIX only.
+const POSIX_TOOLS = process.platform !== "win32";
 let freeSlots = SLOTS;
 const queued = [];
 async function inSlot(task) {
@@ -144,7 +148,7 @@ async function recovers(faults, initial) {
   }
 }
 
-test("a dry run reports the plan and changes nothing", async () => {
+test("a dry run reports the plan and changes nothing", { skip: !POSIX_TOOLS }, async () => {
   const github = harness();
   try {
     const run = await github.run([]);
@@ -157,7 +161,7 @@ test("a dry run reports the plan and changes nothing", async () => {
   }
 });
 
-test("an execute run that fails at any GitHub mutation completes on a rerun, and a further rerun changes nothing", async () => {
+test("an execute run that fails at any GitHub mutation completes on a rerun, and a further rerun changes nothing", { skip: !POSIX_TOOLS }, async () => {
   const cleanRun = async () => {
     const clean = harness();
     try {
@@ -172,13 +176,13 @@ test("an execute run that fails at any GitHub mutation completes on a rerun, and
   await allScenarios([cleanRun(), ...[1, 2, 3, 4, 5].map((failAt) => recovers({ failAt: String(failAt) }))]);
 });
 
-test("a failed upload that leaves any mix of complete, empty (starter) and missing files is repaired", async () => {
+test("a failed upload that leaves any mix of complete, empty (starter) and missing files is repaired", { skip: !POSIX_TOOLS }, async () => {
   // Mutation 4 is the bridge upload of latest.json and both zsync files.
   await allScenarios(["complete,starter,absent", "starter,complete,complete", "starter,starter,starter", "absent,complete,starter"]
     .map((partial) => recovers({ failAt: "4", partial })));
 });
 
-test("a failed read of the beta tag stops the run instead of leaving the bridge on the old commit", async () => {
+test("a failed read of the beta tag stops the run instead of leaving the bridge on the old commit", { skip: !POSIX_TOOLS }, async () => {
   await allScenarios([
     // Reads of commits/beta: before the move, before re-creating, before publishing, in the final check.
     ...[1, 2, 3, 4].map((nth) => recovers({ failRead: `commits/beta:${nth}` })),
@@ -190,7 +194,7 @@ test("a failed read of the beta tag stops the run instead of leaving the bridge 
   ]);
 });
 
-test("a draft bridge left on the old beta tag is published at the new Beta's commit", async () => {
+test("a draft bridge left on the old beta tag is published at the new Beta's commit", { skip: !POSIX_TOOLS }, async () => {
   const state = legacyState();
   const legacy = state.releases.find((release) => release.tagName === "beta");
   legacy.tagName = "v0.8.0-beta.2";
@@ -205,7 +209,7 @@ test("a draft bridge left on the old beta tag is published at the new Beta's com
   }
 });
 
-test("refuses, before any change, a target whose manual downloads are missing, and a bridge frozen at another Beta", async () => {
+test("refuses, before any change, a target whose manual downloads are missing, and a bridge frozen at another Beta", { skip: !POSIX_TOOLS }, async () => {
   const missing = legacyState();
   const assets = missing.releases.find((release) => release.tagName === target).assets;
   for (const name of Object.keys(assets)) if (/_universal\.dmg$|_x86-setup\.exe$/.test(name)) delete assets[name];
@@ -236,7 +240,7 @@ test("refuses, before any change, a target whose manual downloads are missing, a
   }
 });
 
-test("a bridge tag that is not the new Beta's commit after publishing fails the run, on every run", async () => {
+test("a bridge tag that is not the new Beta's commit after publishing fails the run, on every run", { skip: !POSIX_TOOLS }, async () => {
   // Mutation 5 is the publish. A tag moved right after it (a concurrent retag) must
   // not be reported as a finished bridge: only the final check of commits/beta sees it.
   const state = legacyState();

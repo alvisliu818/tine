@@ -84,3 +84,16 @@ page-ui-last-d = 最近 { $value1 } 天
 page-prose-key-grammar = 键只能包含字母、数字、_、.、/ 或 -，以便 Tine 的所有读取功能都能识别。
 page-prose-key-managed = “{ $key }”由 Tine 管理，无法在此设置。
 page-prose-key-exists = “{ $key }”已存在，请编辑上方对应的行。
+
+# Obsidian 属性类型徽标（`.obsidian/types.json`），以及页面头部的完整 YAML 编辑按钮。
+obsidian-property-type-title = Obsidian 属性类型：{ $type }
+obsidian-property-type-aliases = 别名
+obsidian-property-type-checkbox = 复选框
+obsidian-property-type-date = 日期
+obsidian-property-type-list = 列表
+obsidian-property-type-number = 数字
+obsidian-property-type-tags = 标签
+obsidian-property-type-text = 文本
+page-properties-readonly-title = 页面属性只读（可在插件设置中关闭）
+page-yaml-edit-title = 编辑当前页完整 YAML frontmatter
+page-yaml-edit = 完整 YAML

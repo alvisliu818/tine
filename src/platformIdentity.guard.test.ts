@@ -15,7 +15,7 @@
 //  - a `data-platform` selector in CSS.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -39,7 +39,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) sourceFiles(path, out);
-    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|dom\.test|guard\.test)\.tsx?$|\.test\.tsx?$/.test(entry.name)) out.push(path);
+    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|dom\.test|guard\.test)\.tsx?$|\.test\.tsx?$/.test(entry.name)) out.push(path.split(sep).join("/"));
   }
   return out;
 }
@@ -120,14 +120,14 @@ export function identityReads(text: string, fileName = "x.ts"): Map<string, numb
 export function scanTree(srcDir = SRC, rootDir = ROOT): Map<string, number> {
   const keys = new Map<string, number>();
   for (const path of sourceFiles(srcDir)) {
-    const rel = relative(rootDir, path);
+    const rel = relative(rootDir, path).split(sep).join("/");
     if (DEFINERS.has(rel)) continue;
     for (const [symbol, uses] of identityReads(readFileSync(path, "utf8"), path)) keys.set(`${rel} ${symbol}`, uses);
   }
   const styles = join(srcDir, "styles");
   if (existsSync(styles)) {
     for (const css of readdirSync(styles).filter((name) => name.endsWith(".css"))) {
-      if (/data-platform/.test(readFileSync(join(styles, css), "utf8"))) keys.set(`${relative(rootDir, join(styles, css))} data-platform`, 1);
+      if (/data-platform/.test(readFileSync(join(styles, css), "utf8"))) keys.set(`${relative(rootDir, join(styles, css)).split(sep).join("/")} data-platform`, 1);
     }
   }
   return keys;

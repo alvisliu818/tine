@@ -8,7 +8,10 @@ import { afterEach, expect, it, vi } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke, convertFileSrc: (path: string) => path }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); invoke.mockReset(); });
+// A command still running at the 500 ms slow threshold reports through
+// `invoke` after the test; keep the reset double promise-shaped so that late
+// report cannot throw (`reportIpcPhase` expects a promise).
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); invoke.mockReset(); invoke.mockImplementation(() => Promise.resolve(null)); });
 
 async function tauriBackend() {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });

@@ -428,6 +428,7 @@ pub(crate) async fn copy_guide_into_graph(
 #[tauri::command]
 pub(crate) async fn import_markdown_folder(
     path: String,
+    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
@@ -439,6 +440,7 @@ pub(crate) async fn import_markdown_folder(
             host,
             &slot.root_key,
             std::path::Path::new(&path),
+            template_blocks.as_deref(),
         )
         .map_err(|error| error.to_string())
     })
@@ -451,6 +453,7 @@ pub(crate) async fn import_markdown_folder_entry(
     source_root: String,
     relative: String,
     page_name: String,
+    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
@@ -464,6 +467,7 @@ pub(crate) async fn import_markdown_folder_entry(
             std::path::Path::new(&source_root),
             &relative,
             &page_name,
+            template_blocks.as_deref(),
         )
         .map_err(|error| error.to_string())
     })
@@ -475,6 +479,7 @@ pub(crate) async fn import_markdown_folder_entry(
 pub(crate) async fn import_markdown_file(
     path: String,
     page_name: Option<String>,
+    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
@@ -487,6 +492,7 @@ pub(crate) async fn import_markdown_file(
             &slot.root_key,
             std::path::Path::new(&path),
             page_name.as_deref(),
+            template_blocks.as_deref(),
         )
         .map_err(|error| error.to_string())
     })
@@ -1264,7 +1270,7 @@ pub(crate) async fn off_ui_graph_read<T: Send + 'static>(
     .map_err(|error| error.to_string())?
 }
 
-pub(crate) use templates::{list_template_names, list_templates};
+pub(crate) use templates::{external_page_template, list_template_names, list_templates};
 
 #[tauri::command]
 pub(crate) async fn journal_content_days(state: GraphContext<'_>) -> Result<Vec<i64>, String> {

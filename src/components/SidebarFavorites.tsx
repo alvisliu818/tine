@@ -199,7 +199,8 @@ function SidebarTreePage(props: {
       : `${name}\0${changed(referenceKey("tags", name))}\0${changed(pageChangeKey(name))}\0${graphEpoch()}\0${pageInventoryRev()}\0${pageNameListVersion()}`,
     () => readChildRows(name, kind, owners, "favorite-child"),
   );
-  const children = () => (answer() ?? [])
+  // No rows while the children are still loading, or after a failed read.
+  const children = () => (readOr(answer, undefined, "favorite child pages") ?? [])
     .filter((row) => !props.ancestors.includes(pageIdentityKey(row.name)))
     .slice(0, TAGGED_LIMIT);
   const style = () => ({ "padding-left": `${6 + props.depth * INDENT_PX}px` });
@@ -332,7 +333,8 @@ export function SidebarFavorites(props: {
               : null),
             () => readChildRows(name!, kind, treeOwners, "favorite-root"),
           );
-          const treeChildren = () => (treeAnswer() ?? [])
+          // No rows while the tree is still loading, or after a failed read.
+          const treeChildren = () => (readOr(treeAnswer, undefined, "favorite page tree") ?? [])
             .filter((child) => name === null || pageIdentityKey(child.name) !== pageIdentityKey(name))
             .slice(0, TAGGED_LIMIT);
           const treeOpen = () => name !== null && (treeExpanded()[name] ?? false);

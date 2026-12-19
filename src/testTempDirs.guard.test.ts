@@ -7,10 +7,13 @@
 // A line that only READS a pre-built artifact under target/ carries the marker
 // comment `// target-read-only: <reason>` on the line above.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+/** A file's repo-relative name, with forward slashes on every platform. */
+const repoPath = (file: string): string => relative(ROOT, file).split(sep).join("/");
 const RULE =
   "Rust tests must not create directories under target/: use a self-deleting tempfile::TempDir " +
   "(exemplar crates/tine-store/tests/i13_edit_cost.rs graph()); a read-only use of a pre-built " +
@@ -42,7 +45,7 @@ describe("test scratch directories", () => {
       const pattern = /\btemp_dir\s*\(\s*\)\s*\)*\s*\.\s*join\s*\(\s*format!\s*\(/g;
       for (const match of source.matchAll(pattern)) {
         const line = source.slice(0, match.index).split("\n").length;
-        offenders.push(`${relative(ROOT, file)}:${line}`);
+        offenders.push(`${repoPath(file)}:${line}`);
       }
     }
     expect(offenders, "Allocate fixtures atomically with test_support::fresh_dir or tempfile::TempDir").toEqual([]);
@@ -59,7 +62,7 @@ describe("test scratch directories", () => {
       lines.forEach((line, index) => {
         if (/^\s*\/\//.test(line) || !BUILDS_INTO_TARGET.test(line)) return;
         if (/target-read-only:/.test(lines[index - 1] ?? "")) return;
-        offenders.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+        offenders.push(`${repoPath(file)}:${index + 1}: ${line.trim()}`);
       });
     }
     expect(offenders, `${RULE}\n${offenders.join("\n")}`).toEqual([]);

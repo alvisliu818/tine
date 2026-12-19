@@ -56,8 +56,10 @@ const THIS_FILE = "keystrokeProbe.test.support";
 function frames(stack: string | undefined, limit: number): string[] {
   const out: string[] = [];
   for (const line of (stack ?? "").split("\n")) {
-    if (!line.includes("/src/") || line.includes("node_modules") || line.includes(THIS_FILE)) continue;
-    const m = /\(?([^()\s]*\/src\/[^():\s]+):(\d+):\d+\)?\s*$/.exec(line.trim());
+    // vite-node spells a Windows file with backslashes; site keys are POSIX-style.
+    const frame = line.replaceAll("\\", "/");
+    if (!frame.includes("/src/") || frame.includes("node_modules") || frame.includes(THIS_FILE)) continue;
+    const m = /\(?([^()\s]*\/src\/[^():\s]+):(\d+):\d+\)?\s*$/.exec(frame.trim());
     if (!m) continue;
     out.push(`${m[1].replace(/^.*\/src\//, "src/")}:${m[2]}`);
     if (out.length >= limit) break;

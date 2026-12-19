@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 const RULE = "I-20: an async write or navigation must prove its captured graph and route/tab owner; exemplar src/components/ContextMenu.tsx MakeTemplate";
 
 function section(file: string, start: string, end: string): string {
-  const source = readFileSync(file, "utf8");
+  // The markers are spelled with LF; a working copy may carry CRLF.
+  const source = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
   const from = source.indexOf(start);
   const to = source.indexOf(end, from + start.length);
   if (from < 0 || to < 0) throw new Error(`${RULE}: missing source boundary ${file} ${start}`);

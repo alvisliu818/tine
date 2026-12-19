@@ -96,3 +96,20 @@ editor-completion-center = Center
 editor-completion-comment = Comment
 
 editor-completion-prose-alias-of = alias of { $owner }
+
+editor-completion-powershell = PowerShell
+editor-completion-dockerfile = Dockerfile
+editor-completion-nginx = Nginx
+editor-completion-cmake = CMake
+editor-completion-protocol-buffers = Protocol Buffers
+editor-completion-scala = Scala
+editor-completion-dart = Dart
+editor-completion-elixir = Elixir
+editor-completion-haskell = Haskell
+editor-completion-clojure = Clojure
+editor-completion-julia = Julia
+editor-completion-groovy = Groovy
+editor-completion-gradle = Gradle
+editor-completion-http = HTTP
+editor-completion-latex = LaTeX
+editor-completion-nix = Nix

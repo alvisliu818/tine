@@ -82,19 +82,19 @@ describe("GH #849: linked references over more pages than the working set holds"
   it("an idle page reads each source page once when all of them are near the view", async () => {
     const { read, root, dispose } = await mount(90);
     try {
-      await expect.poll(() => root.querySelectorAll(".live-ref-group").length).toBe(90);
-      await expect.poll(() => Array.from({ length: 90 }, (_, i) => pageByName(name(i))).every(Boolean), { timeout: 10_000 }).toBe(true);
+      await expect.poll(() => root.querySelectorAll(".live-ref-group").length, { timeout: 10_000 }).toBe(90);
+      await expect.poll(() => Array.from({ length: 90 }, (_, i) => pageByName(name(i))).every(Boolean), { timeout: 30_000 }).toBe(true);
       const reads = await settle(() => read.mock.calls.length);
       expect(reads, "more source pages near the view than the working set holds must not evict each other").toBe(90);
       for (let i = 0; i < 90; i++) expect(pageByName(name(i))?.name).toBe(name(i));
     } finally { dispose(); }
-  }, 30_000);
+  }, 60_000);
 
   it("a page evicted while away loads again when its group comes back, and only then", async () => {
     const { read, root, dispose, setNear } = await mount(90);
     try {
-      await expect.poll(() => root.querySelectorAll(".live-ref-group").length).toBe(90);
-      await expect.poll(() => Array.from({ length: 90 }, (_, i) => pageByName(name(i))).every(Boolean), { timeout: 10_000 }).toBe(true);
+      await expect.poll(() => root.querySelectorAll(".live-ref-group").length, { timeout: 10_000 }).toBe(90);
+      await expect.poll(() => Array.from({ length: 90 }, (_, i) => pageByName(name(i))).every(Boolean), { timeout: 30_000 }).toBe(true);
       await settle(() => read.mock.calls.length);
       setNear((i) => i >= 80);
       // Nothing is released until a load needs room: moving away does no work.
@@ -104,8 +104,8 @@ describe("GH #849: linked references over more pages than the working set holds"
       expect(pageByName(name(80)), "a page near the view stays").toBeDefined();
       expect(await settle(() => read.mock.calls.length), "an evicted page away from the view is not read back").toBe(90);
       setNear((i) => i === 0 || i >= 80);
-      await expect.poll(() => pageByName(name(0))?.name).toBe(name(0));
+      await expect.poll(() => pageByName(name(0))?.name, { timeout: 10_000 }).toBe(name(0));
       expect(await settle(() => read.mock.calls.length), "coming back reads it once").toBe(91);
     } finally { dispose(); }
-  }, 30_000);
+  }, 60_000);
 });

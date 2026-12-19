@@ -287,3 +287,47 @@ unsaved-recovery-summary =
         [one] { NUMBER($count, useGrouping: 0) } affected page. Review or copy your drafts before closing. Copying does not save the graph.
        *[other] { NUMBER($count, useGrouping: 0) } affected pages. Review or copy your drafts before closing. Copying does not save the graph.
     }
+
+# The nested property tree editor: a page header property row and the properties panel.
+nested-property-dialog-label = Page property { $key }
+nested-property-title = Page property
+nested-property-tree-editor-hint = Nested Properties tree editor
+nested-property-close = Close
+nested-property-cancel = Cancel
+nested-property-save = Save
+nested-property-readonly-notice = Page properties are read-only, so this view is read-only too. Turn read-only off to edit the entries one by one.
+nested-property-empty = This property is still empty.
+nested-property-no-page = There is no page to write to right now.
+nested-property-collapse = Collapse
+nested-property-expand = Expand
+nested-property-add-child = Add a child
+nested-property-move-up = Move up
+nested-property-move-down = Move down
+nested-property-delete = Delete
+nested-property-click-to-edit = Click to edit
+nested-property-key-placeholder = Property name
+nested-property-value-placeholder = Value (true, 42 or text)
+nested-property-add = Add
+nested-property-add-cancel = Cancel
+# A nested entry's row: its summary opens the tree editor (page header, properties panel).
+page-property-edit-nested = Edit nested properties
+page-property-view = View
+page-property-edit = Edit
+page-property-nested-view-title = View nested properties
+page-property-nested-edit-title = Edit nested properties as a tree
+# The raw YAML editor behind a nested entry (page header).
+yaml-property-badge = YAML
+yaml-property-edit-raw-title = Edit this raw YAML
+yaml-property-raw = Raw
+yaml-property-save = Save
+yaml-property-cancel = Cancel
+# A `tine-link-paths` value: each path with its two dots (file manager, document tree).
+block-link-file-missing = The file no longer exists
+block-link-file-exists = The file exists
+block-link-file-checking = Checking the file
+block-link-reveal-title = Open and select the file in the file manager
+block-link-reveal-missing-title = The file no longer exists; open its folder in the file manager
+block-link-reveal = Open in the file manager
+block-link-locate-title = Locate the file in the document tree
+block-link-locate-missing-title = The file no longer exists; locate its folder in the document tree
+block-link-locate = Locate in the document tree

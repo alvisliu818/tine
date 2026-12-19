@@ -2,13 +2,24 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { ImportRenameDialog } from "./ImportRenameDialog";
 import { backend } from "../backend";
+import { pageIdentityKey } from "../pageIdentity";
+import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
+  resetPageIndex();
   vi.restoreAllMocks();
 });
+
+/** List `names` as existing pages in the store's page inventory. */
+async function listPages(...names: string[]) {
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: names.map((name) => ({
+    key: pageIdentityKey(name), name, is_journal: false, day: null, target: { kind: "existing", id: `pages/${name}.md`, others: [] },
+  })) });
+  await refreshPageIndex();
+}
 
 const submit = () => document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 const type = (input: HTMLInputElement, value: string) => {
@@ -17,10 +28,7 @@ const type = (input: HTMLInputElement, value: string) => {
 };
 
 it("keeps Import disabled until the renamed page name is available, then imports under it", async () => {
-  vi.spyOn(backend(), "resolvePage").mockImplementation(async (name: string) => {
-    if (name === "Note 2") return { kind: "absent", id: "pages/Note 2.md" };
-    return { kind: "existing", id: `pages/${name}.md`, others: [] };
-  });
+  await listPages("Note", "Other");
   const imported = vi.fn().mockResolvedValue(true);
   const close = vi.fn();
   dispose = render(

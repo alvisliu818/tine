@@ -15,7 +15,7 @@ import { setDoc, structureRevision, writeRaw, type Node } from "./model";
 function productionSources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
-    return entry.isDirectory() ? productionSources(file) : /\.tsx?$/.test(file) && !/\.test(?:\.support)?\.tsx?$/.test(file) ? [file] : [];
+    return entry.isDirectory() ? productionSources(file) : /\.tsx?$/.test(file) && !/\.test(?:\.support)?\.tsx?$/.test(file) ? [file.split(path.sep).join("/")] : [];
   });
 }
 
@@ -23,6 +23,7 @@ function productionSources(dir: string): string[] {
 const RAW_ASSIGNMENTS: Record<string, { count: number; why: string }> = {
   "src/document/model.ts": { count: 1, why: "writeRaw itself: the funnel's in-place assignment" },
   "src/editor/outline.ts": { count: 2, why: "local paste-parse OutlineNode objects, never store nodes" },
+  "src/document/externalTemplate.ts": { count: 2, why: "the template reader's own BlockDto objects before any page holds them, never store nodes" },
 };
 
 const isRawName = (name: ts.Node) =>

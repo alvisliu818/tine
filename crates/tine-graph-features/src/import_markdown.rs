@@ -17,12 +17,18 @@
 //! Pages are written through the page host's guarded operation (the same
 //! path as the Guide copy), one page per operation; assets use the store's
 //! guarded asset transaction. Nothing is written to the source folder.
+//!
+//! A caller that passes the graph's new-page template (`:default-templates
+//! {:pages …}`, its variables already expanded) has it appended below each
+//! imported page's content, as the outline a new page starts with. The two
+//! import record properties stay in the page header above the content.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use tine_core::model::BlockDto;
 use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
 
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -77,6 +83,7 @@ pub fn import_markdown_folder(
     host: &PageHost,
     graph_root: &Path,
     source_root: &Path,
+    template_blocks: Option<&[BlockDto]>,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
         io::Error::new(
@@ -113,7 +120,15 @@ pub fn import_markdown_folder(
             }
         })
         .collect();
-    import_candidates(store, host, &source, true, candidates, scanned.images)
+    import_candidates(
+        store,
+        host,
+        &source,
+        true,
+        candidates,
+        scanned.images,
+        template_blocks,
+    )
 }
 
 /// Import one file from a previously scanned folder under a renamed page name
@@ -127,6 +142,7 @@ pub fn import_markdown_folder_entry(
     source_root: &Path,
     relative: &str,
     page_name: &str,
+    template_blocks: Option<&[BlockDto]>,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
         io::Error::new(
@@ -202,7 +218,15 @@ pub fn import_markdown_folder_entry(
         path,
         page_name: page_name.to_owned(),
     }];
-    import_candidates(store, host, &source, true, candidates, images)
+    import_candidates(
+        store,
+        host,
+        &source,
+        true,
+        candidates,
+        images,
+        template_blocks,
+    )
 }
 
 /// Import one Markdown file into the graph behind `store`, named by its file
@@ -215,8 +239,9 @@ pub fn import_markdown_file(
     host: &PageHost,
     graph_root: &Path,
     source_file: &Path,
+    template_blocks: Option<&[BlockDto]>,
 ) -> io::Result<ImportMarkdownResult> {
-    import_markdown_file_as(store, host, graph_root, source_file, None)
+    import_markdown_file_as(store, host, graph_root, source_file, None, template_blocks)
 }
 
 /// Like [`import_markdown_file`], with an optional custom page name (used when
@@ -227,6 +252,7 @@ pub fn import_markdown_file_as(
     graph_root: &Path,
     source_file: &Path,
     page_name_override: Option<&str>,
+    template_blocks: Option<&[BlockDto]>,
 ) -> io::Result<ImportMarkdownResult> {
     let file = fs::canonicalize(source_file).map_err(|error| {
         io::Error::new(
@@ -292,7 +318,15 @@ pub fn import_markdown_file_as(
     }];
     // A single chosen file may reference "../sibling.png"; allow images outside
     // its own folder while still requiring real local image files.
-    import_candidates(store, host, &source_root, false, candidates, images)
+    import_candidates(
+        store,
+        host,
+        &source_root,
+        false,
+        candidates,
+        images,
+        template_blocks,
+    )
 }
 
 fn canonical_graph(graph_root: &Path) -> io::Result<PathBuf> {
@@ -330,6 +364,7 @@ fn import_candidates(
     contained: bool,
     candidates: Vec<MarkdownCandidate>,
     images: ImageIndex,
+    template_blocks: Option<&[BlockDto]>,
 ) -> io::Result<ImportMarkdownResult> {
     let mut result = ImportMarkdownResult::default();
     if candidates.is_empty() {
@@ -437,6 +472,7 @@ fn import_candidates(
         result.images_missing += missing;
         let source_path = absolute_source_path(path);
         let content = add_import_properties(&rewritten, &imported_at, &source_path);
+        let content = append_page_template(&content, template_blocks, page_name);
         match create_page_if_absent(store, host, &id, content.into_bytes()) {
             Ok(CreateOutcome::Created) => {
                 result.pages_imported += 1;
@@ -648,6 +684,76 @@ fn add_import_properties(markdown: &str, imported_at: &str, source_path: &str) -
 
     // Plain Markdown: prepend Obsidian-compatible YAML frontmatter.
     format!("---{eol}{at_yaml}{eol}{from_yaml}{eol}---{eol}{eol}{markdown}")
+}
+
+/// Stands in for the page a template was expanded for while that page's name
+/// was not known yet: the frontend leaves `[[` + this + `]]` wherever the
+/// template said `<% current page %>`, and each imported page gets its own
+/// name here. The same string is `IMPORT_PAGE_SENTINEL` in
+/// `src/importMarkdown.ts`.
+const IMPORT_PAGE_SENTINEL: &str = "\0tine-import-page\0";
+
+/// Append the new-page template below the imported content, as the outline a
+/// new page's file holds it in: one bullet per block in the store's own shape
+/// (`tine_core::doc` `emit_block`), indented the way the imported file is.
+/// A link to [`IMPORT_PAGE_SENTINEL`] names the imported page. The content
+/// keeps its line endings and ends in a newline only if it did. Nothing
+/// changes without a template.
+fn append_page_template(content: &str, template: Option<&[BlockDto]>, page_name: &str) -> String {
+    let Some(template) = template.filter(|blocks| !blocks.is_empty()) else {
+        return content.to_owned();
+    };
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let indent = tine_core::doc::SerializeOpts::detect(Some(content)).indent;
+    let mut lines = Vec::new();
+    for block in template {
+        emit_template_block(block, 0, &indent, &mut lines);
+    }
+    let outline = lines
+        .join("\n")
+        .replace(IMPORT_PAGE_SENTINEL, page_name)
+        .replace('\n', eol);
+    let mut out = String::with_capacity(
+        content.trim_end_matches(['\r', '\n']).len() + 2 * eol.len() + outline.len() + eol.len(),
+    );
+    // One blank line between the content and the outline, whatever blank lines
+    // ended the content.
+    out.push_str(content.trim_end_matches(['\r', '\n']));
+    out.push_str(eol);
+    out.push_str(eol);
+    out.push_str(&outline);
+    if content.ends_with('\n') {
+        out.push_str(eol);
+    }
+    out
+}
+
+/// The lines of one template block and its children at `level`, as the store
+/// writes a block: `- ` before the first line (`-` alone when it is empty),
+/// two spaces more before each further line (an empty one stays empty).
+fn emit_template_block(block: &BlockDto, level: usize, unit: &str, out: &mut Vec<String>) {
+    let ind = unit.repeat(level);
+    let mut lines = block.raw.split('\n');
+    let first = lines.next().unwrap_or("");
+    if first.is_empty() {
+        out.push(format!("{ind}-"));
+    } else {
+        out.push(format!("{ind}- {first}"));
+    }
+    for line in lines {
+        if line.is_empty() {
+            out.push(String::new());
+        } else {
+            out.push(format!("{ind}  {line}"));
+        }
+    }
+    for child in &block.children {
+        emit_template_block(child, level + 1, unit, out);
+    }
 }
 
 fn push_warning(result: &mut ImportMarkdownResult, warning: String) {
@@ -1723,9 +1829,14 @@ mod tests {
         fs::write(source.join("daily/2026-12-18.md"), "hello\n").unwrap();
         fs::write(source.join(".obsidian/hidden.md"), "secret\n").unwrap();
 
-        let result =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(result.pages_imported, 3, "{result:?}");
         assert_eq!(result.pages_skipped, 0);
         assert_eq!(result.pages_failed, 0);
@@ -1752,9 +1863,14 @@ mod tests {
         assert!(!source.join("assets").exists());
 
         // A second import skips every existing page and reuses the asset.
-        let again =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let again = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(again.pages_imported, 0);
         assert_eq!(again.pages_skipped, 3);
         assert_eq!(again.assets_imported, 0);
@@ -1796,9 +1912,14 @@ mod tests {
         )
         .unwrap();
 
-        let result =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(result.pages_imported, 4, "{result:?}");
         assert_eq!(result.pages_skipped, 1);
         assert_eq!(result.assets_imported, 1);
@@ -1841,6 +1962,7 @@ mod tests {
             &source,
             "Existing.md",
             "Existing Renamed",
+            None,
         )
         .unwrap();
         assert_eq!(renamed.pages_imported, 1, "{renamed:?}");
@@ -1856,6 +1978,7 @@ mod tests {
             &source,
             "../outside.md",
             "Whatever",
+            None,
         )
         .unwrap_err();
         assert_eq!(bad.kind(), io::ErrorKind::InvalidInput);
@@ -1878,9 +2001,14 @@ mod tests {
         )
         .unwrap();
 
-        let result =
-            import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &note)
-                .unwrap();
+        let result = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            None,
+        )
+        .unwrap();
         assert_eq!(result.pages_imported, 1, "{result:?}");
         assert_eq!(result.pages_skipped, 0);
         assert_eq!(result.pages_failed, 0);
@@ -1895,8 +2023,14 @@ mod tests {
         assert!(page.contains("imported-from: '"), "{page}");
         assert!(page.contains("Note.md'"), "{page}");
 
-        let again = import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &note)
-            .unwrap();
+        let again = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            None,
+        )
+        .unwrap();
         assert_eq!(again.pages_imported, 0);
         assert_eq!(again.pages_skipped, 1);
         assert_eq!(asset_names(&fixture), ["pic.png", "shared.png"]);
@@ -1914,6 +2048,7 @@ mod tests {
             &fixture.graph_root,
             &source,
             Some("Renamed Note"),
+            None,
         )
         .unwrap();
         assert_eq!(result.pages_imported, 1, "{result:?}");
@@ -1931,6 +2066,7 @@ mod tests {
             &fixture.graph_root,
             &source,
             Some("  "),
+            None,
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
@@ -1946,9 +2082,14 @@ mod tests {
         fs::write(source.join("image.png"), b"new-bytes").unwrap();
         fs::write(source.join("one.md"), "![x](image.png)\n").unwrap();
 
-        let first =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let first = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(first.pages_imported, 1, "{first:?}");
         assert_eq!(first.assets_imported, 1);
         assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
@@ -1957,9 +2098,14 @@ mod tests {
         // A later import of another page with the same source picture reuses
         // image_1.png instead of creating image_2.png.
         fs::write(source.join("two.md"), "![y](image.png)\n").unwrap();
-        let second =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let second = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(second.pages_imported, 1, "{second:?}");
         assert_eq!(second.pages_skipped, 1);
         assert_eq!(second.assets_imported, 0, "{second:?}");
@@ -1972,6 +2118,201 @@ mod tests {
         );
     }
 
+    /// A template block as the frontend hands it over: `raw` with every
+    /// template variable expanded, `<% current page %>` a link to the sentinel.
+    fn template_block(raw: &str, children: Vec<BlockDto>) -> BlockDto {
+        BlockDto {
+            raw: raw.to_owned(),
+            children,
+            ..Default::default()
+        }
+    }
+
+    /// The page as the store reads it back from disk.
+    fn read_back(fixture: &Fixture, page: &str) -> tine_core::model::PageDto {
+        let format = tine_core::config::Config::parse(CONFIG).file_name_format;
+        let id = fixture
+            .store
+            .file_id(
+                Area::Pages,
+                &format!("{}.md", tine_core::model::encode_page_name(page, format)),
+            )
+            .unwrap();
+        let page = fixture.store.as_page(&id).unwrap();
+        fixture.store.page(&page).unwrap().doc
+    }
+
+    /// A block tree as each block's text and its children's.
+    fn shape(blocks: &[BlockDto]) -> Vec<(String, Vec<String>)> {
+        blocks
+            .iter()
+            .map(|block| {
+                (
+                    block.raw.clone(),
+                    block
+                        .children
+                        .iter()
+                        .map(|child| child.raw.clone())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn applies_the_new_page_template_and_keeps_the_import_properties() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("one.md"), "body\n").unwrap();
+        // The usual template: the `template::` block itself, with no text of
+        // its own, and its outline beneath it.
+        let template = [template_block(
+            "",
+            vec![
+                template_block("type:: note", vec![]),
+                template_block("## 要点", vec![template_block("子项", vec![])]),
+                template_block(&format!("创建于 [[{IMPORT_PAGE_SENTINEL}]]"), vec![]),
+            ],
+        )];
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some(&template),
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "one");
+        // The import record is still the page header, and nothing else is.
+        let header = page.split("\n\n").next().unwrap();
+        assert!(header.starts_with("---\nimported-at: '"), "{page}");
+        assert!(header.contains("\nimported-from: '"), "{page}");
+        assert!(header.ends_with("one.md'\n---"), "{page}");
+        assert!(
+            page.ends_with(
+                "\n\nbody\n\n-\n\t- type:: note\n\t- ## 要点\n\t\t- 子项\n\t- 创建于 [[one]]\n"
+            ),
+            "{page}"
+        );
+        // Read back, both import record properties are the page's properties
+        // (the YAML header reads as `key:: value`) and the template's outline
+        // is the page's, as on a new page.
+        let read = read_back(&fixture, "one");
+        let pre_block = read.pre_block.as_deref().unwrap_or_default();
+        assert!(pre_block.contains("imported-at:: "), "{pre_block}");
+        assert!(pre_block.contains("imported-from:: "), "{pre_block}");
+        assert_eq!(
+            shape(&read.blocks),
+            [(
+                String::new(),
+                vec![
+                    String::from("type:: note"),
+                    String::from("## 要点"),
+                    String::from("创建于 [[one]]"),
+                ],
+            )]
+        );
+
+        // No template: the page is the import record and the content alone.
+        fs::write(source.join("two.md"), "body2\n").unwrap();
+        let plain = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(plain.pages_imported, 1, "{plain:?}");
+        let two = page_text(&fixture, "two");
+        let mut lines = two.lines();
+        assert_eq!(lines.next(), Some("---"), "{two}");
+        let at = lines.next().unwrap();
+        assert!(
+            at.starts_with("imported-at: '") && at.ends_with('\''),
+            "{two}"
+        );
+        let from = lines.next().unwrap();
+        assert!(
+            from.starts_with("imported-from: '") && from.ends_with("two.md'"),
+            "{two}"
+        );
+        assert_eq!(lines.next(), Some("---"), "{two}");
+        assert_eq!(lines.collect::<Vec<_>>(), ["", "body2"], "{two}");
+    }
+
+    #[test]
+    fn template_follows_the_imported_files_line_endings_and_indent() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.md");
+        fs::write(&file, "# Title\r\n\r\n- item\r\n  - nested\r\n").unwrap();
+        let template = [
+            template_block("## 概述", vec![template_block("子项", vec![])]),
+            template_block("多行\n第二行", vec![]),
+        ];
+        let result = import_markdown_file_as(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &file,
+            Some("Renamed"),
+            Some(&template),
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Renamed");
+        assert!(
+            page.ends_with(
+                "# Title\r\n\r\n- item\r\n  - nested\r\n\r\n- ## 概述\r\n  - 子项\r\n- 多行\r\n  第二行\r\n"
+            ),
+            "{page}"
+        );
+        assert!(page.starts_with("---\r\nimported-at: '"), "{page}");
+        let read = read_back(&fixture, "Renamed");
+        assert!(
+            read.pre_block
+                .as_deref()
+                .is_some_and(|pre| pre.contains("imported-from:: ")),
+            "{:?}",
+            read.pre_block
+        );
+        let blocks = shape(&read.blocks);
+        assert!(
+            blocks.contains(&(String::from("## 概述"), vec![String::from("子项")])),
+            "{blocks:?}"
+        );
+        assert!(
+            blocks.contains(&(String::from("多行\n第二行"), vec![])),
+            "{blocks:?}"
+        );
+    }
+
+    #[test]
+    fn appended_template_is_separated_by_exactly_one_blank_line() {
+        let template = [template_block("a", vec![])];
+        // Nothing to append leaves the content as it is.
+        assert_eq!(append_page_template("body\n", None, "p"), "body\n");
+        assert_eq!(append_page_template("body\n", Some(&[]), "p"), "body\n");
+        // A file that did not end in a newline still does not.
+        assert_eq!(
+            append_page_template("body", Some(&template), "p"),
+            "body\n\n- a"
+        );
+        // Blank lines that ended the content fold into the one separator.
+        assert_eq!(
+            append_page_template("body\n\n\n", Some(&template), "p"),
+            "body\n\n- a\n"
+        );
+        assert_eq!(
+            append_page_template("body\r\n\r\n", Some(&template), "p"),
+            "body\r\n\r\n- a\r\n"
+        );
+    }
+
     #[test]
     fn same_size_but_different_asset_bytes_are_not_reused() {
         let fixture = fixture();
@@ -1981,9 +2322,14 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("photo.png"), b"BBBBBBBB").unwrap();
         fs::write(source.join("pic.md"), "![p](photo.png)\n").unwrap();
-        let result =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
-                .unwrap();
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.assets_reused, 0);
         assert_eq!(asset_names(&fixture), ["photo.png", "photo_1.png"]);
@@ -2000,8 +2346,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("note.txt");
         fs::write(&file, "text").unwrap();
-        let error = import_markdown_file(&fixture.store, &fixture.host, &fixture.graph_root, &file)
-            .unwrap_err();
+        let error = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &file,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
@@ -2009,9 +2361,14 @@ mod tests {
     fn refuses_a_source_folder_inside_the_graph() {
         let fixture = fixture();
         let inner = fixture.graph_root.join("pages");
-        let error =
-            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &inner)
-                .unwrap_err();
+        let error = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &inner,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 

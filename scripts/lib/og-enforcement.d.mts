@@ -1,4 +1,4 @@
-export const BASE: string;
+export const BASELINE_FILE: string;
 export const SIZE_LIMIT: number;
 export const PERSISTED_FORMATS: readonly string[];
 export const PINNED_FORMAT_COUNT: number;

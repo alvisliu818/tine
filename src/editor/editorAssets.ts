@@ -322,14 +322,23 @@ export function editorAssets(ctx: {
   // put them, and opening still goes through the native `file:` gate. The picker
   // reopens in the folder that last supplied a file.
   const linkExternalFile = () => withNativeAssetPicker(async (editorToken) => {
+    // Every answer here lands on this editor, so one owner covers the
+    // remembered folder, the picker and the write below.
+    const mounted = ownedWhen(() => ctx.mounted());
     if (!externalFileDirLoaded) {
-      try { externalFileDir = await backend().getAppString(LAST_EXTERNAL_FILE_DIR, ""); }
-      catch (error) { pushToast(msg("editor-block-couldn-t-read-the-last-file-folder", { detail: String(error) }), "error"); }
+      try {
+        const remembered = await readOwned(mounted, backend().getAppString(LAST_EXTERNAL_FILE_DIR, ""));
+        if (remembered.kind === "stale") return;
+        externalFileDir = remembered.value;
+      } catch (error) { pushToast(msg("editor-block-couldn-t-read-the-last-file-folder", { detail: String(error) }), "error"); }
       externalFileDirLoaded = true;
     }
     let picked: string[];
-    try { picked = await backend().pickFiles(externalFileDir || undefined); }
-    catch (error) {
+    try {
+      const chosen = await readOwned(mounted, backend().pickFiles(externalFileDir || undefined));
+      if (chosen.kind === "stale") return;
+      picked = chosen.value;
+    } catch (error) {
       pushToast(msg("editor-block-couldn-t-open-the-file-picker", { detail: String(error) }), "error");
       return;
     }
@@ -337,7 +346,7 @@ export function editorAssets(ctx: {
     const folder = picked[0].replace(/\\/g, "/").replace(/\/[^/]*$/, "");
     if (folder && folder !== externalFileDir) {
       externalFileDir = folder;
-      void backend().setAppString(LAST_EXTERNAL_FILE_DIR, folder)
+      void writeOwned(mounted, backend().setAppString(LAST_EXTERNAL_FILE_DIR, folder))
         .catch(error => pushToast(msg("editor-block-couldn-t-remember-the-file-folder", { detail: String(error) }), "error"));
     }
     const format = formatForBlock(ctx.id);

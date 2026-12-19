@@ -17,8 +17,9 @@ import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, br
 import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
-import { useOwnerWindow } from "../windowRealm";
+import { requestFrame, useOwnerWindow } from "../windowRealm";
 import { backend } from "../backend";
+import { graphOwner, readOwned } from "../owned";
 import { pageIdentityKey } from "../pageIdentity";
 import type { PageKind } from "../types";
 import type { PageRow } from "../editor/queryIr";
@@ -83,7 +84,8 @@ export function PageBreadcrumb(props: {
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   let expandToken = 0;
-  let scrollRaf: number | null = null;
+  /** The pending scroll-reposition frame's cancel function, when one is queued. */
+  let scrollRaf: (() => void) | null = null;
   let relatedCache: { key: string; time: number; items: PopupItem[] } | null = null;
 
   const currentId = createMemo(() => {
@@ -165,9 +167,14 @@ export function PageBreadcrumb(props: {
       return [];
     }
     const pages = new Map<string, Extract<PopupItem, { kind: "page" }>>();
+    const owner = graphOwner();
     for (const tag of tags.slice(0, 8)) {
       try {
-        const result = await backend().taggedPages(tag);
+        const read = await readOwned(owner, backend().taggedPages(tag));
+        // A graph switch while reading: the menu belongs to the page it was
+        // opened for, so it shows no related pages rather than another graph's.
+        if (read.kind === "stale") return [];
+        const result = read.value;
         if (result.anchor !== "page") continue;
         for (const row of result.pages as PageRow[]) {
           if (pageIdentityKey(row.name) === pageIdentityKey(props.pageName)) continue;
@@ -222,7 +229,7 @@ export function PageBreadcrumb(props: {
   const closeAll = () => {
     clearTimers();
     cancelClose();
-    if (scrollRaf !== null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; }
+    if (scrollRaf !== null) { scrollRaf(); scrollRaf = null; }
     expandToken++;
     menuEl = undefined;
     menuAnchor = undefined;
@@ -261,7 +268,7 @@ export function PageBreadcrumb(props: {
     menuAnchor = spec.anchor;
     setExpanded({});
     setMenu({ items: spec.items.slice(0, MENU_LIMIT), active: spec.active ?? null });
-    requestAnimationFrame(positionMenu);
+    requestFrame(owner, positionMenu);
   };
 
   const hoverOpen = (
@@ -302,7 +309,7 @@ export function PageBreadcrumb(props: {
       const children = blockItems(childrenOf(id));
       if (children.length === 0) return;
       setExpanded((current) => ({ ...current, [key]: children }));
-      requestAnimationFrame(positionMenu);
+      requestFrame(owner, positionMenu);
     }, SUBMENU_DELAY_MS);
   };
 
@@ -330,13 +337,13 @@ export function PageBreadcrumb(props: {
         delete next[key];
         return next;
       });
-      requestAnimationFrame(positionMenu);
+      requestFrame(owner, positionMenu);
       return;
     }
     const children = blockItems(childrenOf(id));
     if (children.length === 0) return;
     setExpanded((current) => ({ ...current, [key]: children }));
-    requestAnimationFrame(() => {
+    requestFrame(owner, () => {
       positionMenu();
       scrollRowToLeft(id);
     });
@@ -466,7 +473,7 @@ export function PageBreadcrumb(props: {
   createEffect(() => {
     breadcrumbPanelWidth();
     breadcrumbPanelHeight();
-    if (menu()) requestAnimationFrame(positionMenu);
+    if (menu()) requestFrame(owner, positionMenu);
   });
   onMount(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -476,7 +483,7 @@ export function PageBreadcrumb(props: {
       if (!menu()) return;
       if ((event.target as Element | null)?.closest?.(".page-breadcrumb-menu")) return;
       if (scrollRaf !== null) return;
-      scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = requestFrame(owner, () => {
         scrollRaf = null;
         positionMenu();
       });
@@ -577,7 +584,7 @@ export function PageBreadcrumb(props: {
               onPointerLeave={closeSoon}
               ref={(element) => {
                 menuEl = element;
-                requestAnimationFrame(positionMenu);
+                requestFrame(owner, positionMenu);
               }}>
               {renderPopup(open().items, 0, false)}
             </div>

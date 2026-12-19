@@ -325,12 +325,18 @@ describe("B1: a TQL block executes through query_run", () => {
   });
   it("coalesces twenty identical visible query runs after a save revision", async () => {
     const ids = Array.from({ length: 20 }, (_, index) => `query-${index}`);
+    // One dashboard holds the twenty queries, so they share the scaffold their
+    // answers omit (`queryScaffoldIds`): the runs are identical work.
     setDoc({
-      byId: Object.fromEntries([...ids.map((id) => [id, node(id, TQL_MACRO)]), ["todo", node("todo", "TODO A tracked row")]]),
-      pages: [page([...ids, "todo"])], feed: ["Sheet"], loaded: true,
+      byId: Object.fromEntries([
+        ["dashboard", { ...node("dashboard", "Dashboard"), children: [...ids] }],
+        ...ids.map((id) => [id, { ...node(id, TQL_MACRO), parent: "dashboard" }]),
+        ["todo", node("todo", "TODO A tracked row")],
+      ]),
+      pages: [page(["dashboard", "todo"])], feed: ["Sheet"], loaded: true,
     });
     const run = vi.spyOn(backend(), "queryRun").mockResolvedValue(blockRunResult(groups()));
-    const { root, dispose } = mount(() => <>{ids.map((id) => <Block id={id} />)}</>);
+    const { root, dispose } = mount(() => <Block id="dashboard" />);
     try {
       await vi.waitFor(() => expect(root.querySelectorAll(".query-count")).toHaveLength(20));
       await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));

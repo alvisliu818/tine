@@ -15,7 +15,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (relative) => JSON.parse(fs.readFileSync(path.join(root, relative), "utf8"));
 const tauri = readJson("src-tauri/tauri.conf.json");
 const pkg = readJson("package.json");
-const pkgLock = readJson("package-lock.json");
+// npm's lockfile repeats the root package's version; pnpm's (`pnpm-lock.yaml`)
+// does not, so there is nothing in it to compare.
+const pkgLock = fs.existsSync(path.join(root, "package-lock.json")) ? readJson("package-lock.json") : null;
 const cargo = fs.readFileSync(path.join(root, "Cargo.toml"), "utf8");
 const cargoLock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
 const changelog = fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
@@ -34,8 +36,10 @@ const lockedWorkspaceVersions = new Map(
 const versions = new Map([
   ["src-tauri/tauri.conf.json", tauri.version],
   ["package.json", pkg.version],
-  ["package-lock.json", pkgLock.version],
-  ["package-lock.json root package", pkgLock.packages?.[""]?.version],
+  ...(pkgLock ? [
+    ["package-lock.json", pkgLock.version],
+    ["package-lock.json root package", pkgLock.packages?.[""]?.version],
+  ] : []),
   ["Cargo.toml workspace", cargoVersion],
   ["Cargo.lock tine", lockedWorkspaceVersions.get("tine")],
   ["Cargo.lock tine-core", lockedWorkspaceVersions.get("tine-core")],

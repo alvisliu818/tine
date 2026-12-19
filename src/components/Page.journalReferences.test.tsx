@@ -374,6 +374,6 @@ it("GH #710: fileless mentions render without writes and Upcoming is opt-in, kee
     feed.mockResolvedValue({ pages: [], upcoming: [], as_of_day: currentDayKey(), next_before_day: null, done: true } as JournalFeedPage);
     bumpDataRev();
     await vi.waitFor(() => expect(host.querySelectorAll(".page-section")).toHaveLength(1));
-    expect(host.querySelector(".journal-upcoming")).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector(".journal-upcoming")).toBeNull());
   } finally { dispose(); }
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import baseline from "../crates/tine-core/tests/fixtures/structural-recognizers.json";
 
 const rule = "I-12: ask lsdoc through the block-region door; no regex over content structure. Exemplar: crates/tine-outline/src/block_regions.rs";
@@ -20,7 +20,7 @@ function count(source: string, rust: boolean): number {
 function scan(dir: string, relative = ""): Record<string,number> {
   const result:Record<string,number>={};
   for (const entry of readdirSync(dir,{withFileTypes:true})) {
-    const file=join(relative,entry.name);
+    const file=join(relative,entry.name).split(sep).join("/");
     if (entry.isDirectory()) {
       if (["target","node_modules","tests","examples","fixtures","wasm"].includes(entry.name)) continue;
       Object.assign(result,scan(join(dir,entry.name),file));

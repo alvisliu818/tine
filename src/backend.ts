@@ -33,6 +33,7 @@ import type {
   PageEntry,
   RefGroup,
   BlockPreview,
+  BlockDto,
   TemplateDto,
   TrashStats,
   JournalConflict,
@@ -795,14 +796,14 @@ class TauriBackend implements Backend {
   importAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("import_asset", { path, name }, bindingGeneration);
   }
-  importMarkdownFolder(path: string) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path });
+  importMarkdownFolder(path: string, templateBlocks?: BlockDto[]) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks });
   }
-  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName });
+  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[]) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks });
   }
-  importMarkdownFile(path: string, pageName?: string) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName });
+  importMarkdownFile(path: string, pageName?: string, templateBlocks?: BlockDto[]) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName, templateBlocks });
   }
   captureImportAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("capture_import_asset", { path, name }, bindingGeneration);

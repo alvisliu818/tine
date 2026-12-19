@@ -41,6 +41,22 @@ export function setExitEditAutoSave(on: boolean): void {
   writePreference(exitAuto, setExitAuto, on, (value) => backend().setAppBool(EXIT_KEY, value), msg("toast-save-exit-edit-autosave-failed"));
 }
 
+/** Test seam: set the choice without persisting. `store`, when given, also
+ *  holds the device value a mounted app reads back at startup
+ *  (`initManualSaveSetting`), so the two agree. */
+export function resetManualSaveForTests(on = false, store: (key: string, value: boolean) => void = () => {}): void {
+  setManual(on);
+  seedPreference(manual);
+  store(KEY, on);
+}
+
+/** Test seam: set the choice without persisting (as `resetManualSaveForTests`). */
+export function resetExitEditAutoSaveForTests(on = false, store: (key: string, value: boolean) => void = () => {}): void {
+  setExitAuto(on);
+  seedPreference(exitAuto);
+  store(EXIT_KEY, on);
+}
+
 /** Apply the app-exit auto-save choice now and queue its persistence. */
 export function setExitAppAutoSave(on: boolean): void {
   writePreference(appExitAuto, setAppExitAuto, on, (value) => backend().setAppBool(APP_EXIT_KEY, value), msg("toast-save-exit-app-autosave-failed"));

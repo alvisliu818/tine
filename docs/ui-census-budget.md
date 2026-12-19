@@ -65,6 +65,17 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-19, the Obsidian-outline and manual-save work in this repository
+  (recorded when the desktop census first ran green here): `commands.registry`
+  157→158 and `commands.palette` 97→98 for the remappable **Save**
+  (`Ctrl/Cmd+S`), the explicit save of manual-save mode; `slash.menu` 53→54 for
+  **Link external file**; `settings.editor.open` 10→13 for its three save
+  switches (**Save only on Ctrl/Cmd+S**, **Auto-save when leaving edit mode**,
+  **Auto-save when closing Tine**); `settings.files.open` 7→9 for the **Page
+  properties format** choice (Obsidian — YAML frontmatter / Tine — `key:: value`
+  block); `settings.appearance.advanced` 19→26 for the seven breadcrumb controls
+  (auto-expand on hover, headings only, panel width and height, scroll expanded
+  to the left, sticky panel, sidebar headings only).
 - 2026-12-05: `menu.block.full` 21→22 and `mobile.menu.block.full` 21→22 for
   **Use for new pages**, the per-template toggle that makes newly created
   ordinary pages start from that template. The action belongs beside **Use for

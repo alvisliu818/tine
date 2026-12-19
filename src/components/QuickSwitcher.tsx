@@ -22,7 +22,7 @@ import { SearchResultRow } from "./SearchResultRow";
 import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
-import { createPage as saveCreatedPage, CreatePageRefusal, pageTemplateSeed, switcherPage } from "../document";
+import { createPage as saveCreatedPage, CreatePageRefusal, pageTemplateSeed, seededPage, switcherPage } from "../document";
 import type { QueryPageScope } from "../types";
 import { ownerPath } from "../pageIndex";
 import { blockDtoExternalId } from "../blockIdentity";
@@ -472,17 +472,9 @@ export function QuickSwitcher(): JSX.Element {
         if (!target) throw new Error("resolved page disappeared");
         return { kind: "current", value: { name: target.name, pageKind: target.kind, path: target.id } };
       }
-      let page = switcherPage(name);
       // Same merged seed as the route-created page: external note properties
       // and body first, Tine's configured outline template below.
-      const seed = await pageTemplateSeed(name);
-      if (seed) {
-        page = {
-          ...page,
-          pre_block: seed.preBlock,
-          blocks: seed.blocks.length ? seed.blocks : page.blocks,
-        };
-      }
+      const page = seededPage(switcherPage(name), await pageTemplateSeed(name));
       const saved = await writeOwned(owner, saveCreatedPage(name, page, { bindingGeneration: binding.backendGeneration }));
       return saved.kind === "stale" ? stale() : { kind: "current", value: null };
     } catch (error) {

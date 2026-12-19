@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { releaseTag } from "../scripts/release-policy.mjs";
 
+/** Whether this clone's history contains `ref`: og's own commits are not in a
+ *  history that begins with a squashed import. */
+const hasCommit = (ref: string) =>
+  spawnSync("git", ["cat-file", "-e", `${ref}^{commit}`], { encoding: "utf8" }).status === 0;
+
 it("preflights the performance baseline policy, including the release tag context", () => {
   const tauri = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
   const tag = releaseTag(tauri);
@@ -25,11 +30,19 @@ it("preflights the performance baseline policy, including the release tag contex
     expect(atTag.stderr).toContain(`CHANGELOG.md has no dated [${tauri.version}] release heading`);
     expect(atTag.stderr).toContain("(1 problem(s))");
   }
+});
+
+// The preflight landed on og's 0.6.5 cut: a fact of og's own history.
+it.skipIf(!hasCommit("6e0e69e34"))("the preflight anchor commit is the 0.6.5 cut", () => {
   expect(JSON.parse(execFileSync("git", ["show", "6e0e69e34:src-tauri/tauri.conf.json"], { encoding: "utf8" })).version).toBe("0.6.5");
 });
 
 it("keeps every inherited performance budget; only Martin's anchor move and the bounded rerun differ", () => {
-  const before = JSON.parse(execFileSync("git", ["show", "224aa18e4:scripts/bench-policy.json"], { encoding: "utf8" }));
+  // The policy as og committed it (224aa18e4), kept as a fixture for a clone
+  // whose history does not carry that commit.
+  const inherited = readFileSync("fixtures/release/bench-policy-og-224aa18e4.json", "utf8");
+  if (hasCommit("224aa18e4")) expect(inherited).toBe(execFileSync("git", ["show", "224aa18e4:scripts/bench-policy.json"], { encoding: "utf8" }));
+  const before = JSON.parse(inherited);
   const after = JSON.parse(readFileSync("scripts/bench-policy.json", "utf8"));
   delete before.previousRelease;
   delete after.previousRelease;

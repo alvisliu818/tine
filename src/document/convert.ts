@@ -67,6 +67,14 @@ export function switcherPage(name: string, blocks?: BlockDto[]): PageDto {
   return { name, kind: "page", title: name, pre_block: null, blocks: blocks?.length ? blocks : [{ id: "", raw: "", collapsed: false, children: [] }] };
 }
 
+/** `page` as a not-yet-written page starts with its templates: the seed's
+ *  preamble and outline, or `page` itself (its single empty block) without a
+ *  seed. */
+export function seededPage(page: PageDto, seed: { preBlock: string | null; blocks: BlockDto[] } | null): PageDto {
+  if (!seed) return page;
+  return { ...page, pre_block: seed.preBlock, blocks: seed.blocks.length ? seed.blocks : page.blocks };
+}
+
 /** A saved query workspace: one query block whose properties are written where
  *  the page's FORMAT keeps them. Markdown appends `key:: value` lines (the bytes
  *  it always wrote); Org puts them in a `:PROPERTIES:` drawer, because a markdown

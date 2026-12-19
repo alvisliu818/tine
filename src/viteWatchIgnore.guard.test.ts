@@ -10,7 +10,7 @@ import path from "node:path";
 
 describe("vite watcher", () => {
   it("ignores target/ and toolchain build dirs", async () => {
-    const config = await resolveConfig({ configFile: new URL("../vite.config.ts", import.meta.url).pathname }, "serve");
+    const config = await resolveConfig({ configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)) }, "serve");
     const ignored = (config.server.watch?.ignored ?? []) as string[];
     for (const pattern of ["**/target/**", "**/.toolchain/**"]) {
       expect(ignored, `vite server.watch.ignored must contain ${pattern} (inotify ENOSPC on target/)`).toContain(pattern);

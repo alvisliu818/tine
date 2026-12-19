@@ -43,7 +43,8 @@ describe("a page-title rename draft survives an external reload (og 20b)", () =>
     document.body.appendChild(root);
     const dispose = render(() => <PageView />, root);
     try {
-      await tick(); await tick();
+      // The route read lands through admitRead: wait for the page, not for a tick count.
+      await vi.waitFor(() => expect(root.querySelector<HTMLElement>(".page-title")).not.toBeNull());
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
       const input = root.querySelector<HTMLInputElement>(".page-title-input")!;

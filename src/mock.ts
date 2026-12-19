@@ -16,7 +16,7 @@ import { mockQuickShareCommands } from "./mockQuickShare";
 import { mockGitCommands } from "./mockGit";
 import { mockPageHost } from "./mockPageHost";
 import { createMockCaptureReceipts } from "./mockCaptureReceipts";
-import type { Highlight, PdfState } from "./types";
+import type { BlockDto, Highlight, PdfState } from "./types";
 import { SAMPLE_PDF_B64 } from "./sample-pdf";
 import { mockJournalFiles } from "./mockJournalFiles";
 import { checkBrowserHandoff } from "./linkSchemePolicy";
@@ -42,6 +42,12 @@ let mockGuideAnnounced = false;
 const mockAssets: Record<string, Uint8Array> = {};
 const mockAppBools: Record<string, boolean> = {};
 const mockAppStrings: Record<string, string> = {};
+
+/** Test seam: hold a device boolean where `getAppBool` answers it, without
+ *  opening a mock graph (and without choosing `backend()` for the test). */
+export function seedMockAppBool(key: string, value: boolean): void {
+  mockAppBools[key] = value;
+}
 
 // A tiny valid silent WAV (0.2s, 8kHz/8-bit mono) so the mock audio asset actually
 // renders the <audio> player — WAV is natively decodable in headless Chromium,
@@ -211,6 +217,8 @@ export function mockBackend(options: MockOptions = {}): Backend {
     },
     async setDefaultJournalTemplate(): Promise<void> {},
     async setDefaultPageTemplate(): Promise<void> {},
+    // The browser preview has no Obsidian/Templater host: no external note template.
+    async externalPageTemplate(): Promise<{ preBlock: string; body: string } | null> { return null; },
     async setStartOfWeek(): Promise<void> {},
     async openExternal(url: string, confirmedScheme?: string): Promise<void> {
       checkBrowserHandoff(url, confirmedScheme, window.document?.baseURI ?? window.location.href);
@@ -256,13 +264,13 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async importAsset(path: string, name?: string): Promise<string> {
       return name ?? path.split("/").pop() ?? path;
     },
-    async importMarkdownFolder(_path: string): Promise<import("./backendTypes").ImportMarkdownResult> {
+    async importMarkdownFolder(_path: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
       return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
     },
-    async importMarkdownFolderEntry(_sourceRoot: string, _relative: string, _pageName: string): Promise<import("./backendTypes").ImportMarkdownResult> {
+    async importMarkdownFolderEntry(_sourceRoot: string, _relative: string, _pageName: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
       return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
     },
-    async importMarkdownFile(_path: string, _pageName?: string): Promise<import("./backendTypes").ImportMarkdownResult> {
+    async importMarkdownFile(_path: string, _pageName?: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
       return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
     },
     async captureImportAsset(path: string, name?: string): Promise<string> {

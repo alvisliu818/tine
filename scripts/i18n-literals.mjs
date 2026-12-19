@@ -25,6 +25,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -280,7 +281,8 @@ function i18nImports(source, rel) {
   const namespaces = new Set();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const target = path.normalize(path.join(path.dirname(rel), statement.moduleSpecifier.text));
+    // `rel` is repo-relative with forward slashes; keep it so on every platform.
+    const target = path.normalize(path.join(path.dirname(rel), statement.moduleSpecifier.text)).split(path.sep).join("/");
     if (!/^src\/i18n(?:\/index)?$/.test(target)) continue;
     const bindings = statement.importClause?.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) {
@@ -622,7 +624,8 @@ export function compare(sites, baseline) {
   return { added, gone };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// `pathToFileURL` spells a drive-letter path the way Node spells this module's URL.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { sites, violations } = scan();
   if (process.argv.includes("--update")) {
     // Preserve the justification attached to intentionally untranslated sites.

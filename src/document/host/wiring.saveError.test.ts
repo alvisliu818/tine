@@ -23,7 +23,9 @@ async function heldPage() {
   const submit = vi.spyOn(backend(), "pageSubmit");
   setRaw("failing-block", "after", { timetracking: false });
   startEditing("failing-block");
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 1000 });
+  // The first submit follows the editor's own debounce: on a loaded host it
+  // missed vitest's 1 s more than once. This waits for a save that must come.
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 10_000 });
   return host;
 }
 

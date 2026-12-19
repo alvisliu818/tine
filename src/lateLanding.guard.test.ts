@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 function productionSources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
-    return entry.isDirectory() ? productionSources(file) : /\.tsx?$/.test(file) && !/\.test(?:\.support)?\.tsx?$/.test(file) ? [file] : [];
+    return entry.isDirectory() ? productionSources(file) : /\.tsx?$/.test(file) && !/\.test(?:\.support)?\.tsx?$/.test(file) ? [file.split(path.sep).join("/")] : [];
   });
 }
 
@@ -28,7 +28,9 @@ const EXEMPT: Record<string, string> = {
   "src/launcherRanking.ts#initLauncherRankingSetting": "preference revision gates the device-local signal",
   "src/localFileSettings.ts#initLocalFileSettings": "preference revision gates the device-local signal",
   "src/mediaEditorSettings.ts#initMediaEditorSettings": "preference revision gates the device-local signal",
+  "src/manualSave.ts#initManualSaveSetting": "preference revision gates each device-local signal",
   "src/navSettings.ts#initNavSettings": "preference revision gates the device-local signal",
+  "src/pagePropertyFormat.ts#initPagePropertyFormat": "preference revision gates the device-local signal",
   "src/plugins/manager.ts#loadSettings": "process-wide plugin settings have no graph owner",
   "src/plugins/manager.ts#storeSettings": "process-wide plugin settings queue owns writes",
   "src/plugins/registry.ts#loadSafetyReport": "process-wide safety cache owns its publication",
@@ -76,7 +78,9 @@ const EXEMPT_CALLS: Record<string, string[]> = {
   "src/launcherRanking.ts#initLauncherRankingSetting": ["getAppBool"],
   "src/localFileSettings.ts#initLocalFileSettings": ["getAppBool"],
   "src/mediaEditorSettings.ts#initMediaEditorSettings": ["getAppString", "getAppString"],
+  "src/manualSave.ts#initManualSaveSetting": ["getAppBool", "getAppBool", "getAppBool"],
   "src/navSettings.ts#initNavSettings": ["getAppBool"],
+  "src/pagePropertyFormat.ts#initPagePropertyFormat": ["getAppString"],
   "src/plugins/manager.ts#loadSettings": ["getAppString"],
   "src/plugins/manager.ts#storeSettings": ["setAppString", "setAppString"],
   "src/plugins/registry.ts#loadSafetyReport": ["setAppString", "getAppString"],
@@ -130,6 +134,7 @@ const DURABLE_BACKEND_METHODS = new Set([
   "applyJournalFilenameMigrations",
   "mergePages", "renameFileToPage", "resolveSyncConflict", "resolveVcsMarkerConflict", "resolveDuplicateJournalDay", "trashSyncConflict", "saveAsset",
   "importAsset", "captureImportAsset", "captureSaveAsset", "importNativeCapture", "writeText", "writeRich", "copyImageToClipboard", "copyAssetFileToClipboard",
+  "importMarkdownFolder", "importMarkdownFolderEntry", "importMarkdownFile",
   "writeHighlights", "savePdfAreaImage", "rollbackPdfAreaImage",
   "setBackupKeep", "setGitAutocommit", "gitSyncNow", "gitDisableLineEndings", "gitRemoveStaleLock", "gitSignIn", "gitSignOut", "gitAppLifecycle", "setCaptureEnterFiles", "setWatchMode", "restoreBackup", "recoverOrphanDrafts", "deleteOldBackups",
   "saveSession", "saveWorkspaces", "setSmoothScroll", "setAppBool", "setAppString", "applySpellcheck", "setUiLocale",
@@ -166,11 +171,11 @@ const NON_DURABLE_BACKEND_METHODS = new Set([
   "readCustomCss", "openExternal", "openAsset", "openGraphFile", "openPageFile", "detectMediaEditor", "listOrphanAssets",
   "assetTrashStats", "listJournalConflicts", "listJournalFilenameMigrations", "readJournalFile", "getPageByPath",
   "syncConflictDiff", "duplicateJournalDiff", "conflictInventory", "vcsMarkerConflictDiff", "liveConflictDiff", "onConflictsChanged", "search", "runGraphSearch", "quickSwitch", "captureQuickSwitch",
-  "listTemplates", "listTemplateNames", "resolveBlock", "resolveBlocks", "previewBlock", "readAsset", "pdfAssetSource", "readExternalPdf", "streamAsset",
+  "listTemplates", "listTemplateNames", "externalPageTemplate", "resolveBlock", "resolveBlocks", "previewBlock", "readAsset", "pdfAssetSource", "readExternalPdf", "streamAsset",
   "readLocalImage", "readClipboardImage", "clipboardFiles", "readTextFile", "confirm", "pickFolder", "readCssFile", "saveCssFile", "revealExport",
   // prepareGraphFolder: iOS container check + iCloud download before a graph
   // bind; it writes no graph data (master 027b5ae15).
-  "pickGraphFolder", "prepareGraphFolder", "pickFile", "capturePhoto", "startRecording", "stopRecording", "cancelRecording",
+  "pickGraphFolder", "prepareGraphFolder", "pickFile", "pickFiles", "capturePhoto", "startRecording", "stopRecording", "cancelRecording",
   "openPdf", "readHighlights", "onGraphChanged", "onGraphChangedBulk", "onGraphWatchStatus", "onGraphRescanComplete", "rescanGraphNow", "onGraphConfigChanged", "onCustomCssChanged", "onAssetChanged", "onOwnerFlushRequest", "ownerFlushAnswer", "getBackupKeep", "gitAutocommitStatus", "gitSyncNotice", "getCaptureEnterFiles", "getLinkFirstMatch",
   "getWatchMode", "listBackups", "orphanDrafts", "loadSession", "loadWorkspaces", "localClock", "gpuEnv", "getSmoothScroll",
   "getAppBool", "getAppString", "listSpellcheckDictionaries", "debugInfo",

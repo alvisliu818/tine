@@ -282,3 +282,47 @@ unsaved-recovery-summary = { $count ->
     [one] { NUMBER($count, useGrouping: 0) } 个页面受影响。关闭前请检查或复制草稿。复制不会保存图谱。
    *[other] { NUMBER($count, useGrouping: 0) } 个页面受影响。关闭前请检查或复制草稿。复制不会保存图谱。
     }
+
+# 嵌套属性树形编辑器：页面头部属性行与属性面板共用。
+nested-property-dialog-label = 页面属性 { $key }
+nested-property-title = 页面属性
+nested-property-tree-editor-hint = Nested Properties 树形编辑
+nested-property-close = 关闭
+nested-property-cancel = 取消
+nested-property-save = 保存
+nested-property-readonly-notice = 页面属性只读已开启，这里只能查看。关闭只读后可逐项编辑。
+nested-property-empty = 这个属性还是空的。
+nested-property-no-page = 当前没有可写入的页面
+nested-property-collapse = 收起
+nested-property-expand = 展开
+nested-property-add-child = 添加子项
+nested-property-move-up = 上移
+nested-property-move-down = 下移
+nested-property-delete = 删除
+nested-property-click-to-edit = 点击编辑
+nested-property-key-placeholder = 属性名
+nested-property-value-placeholder = 值（支持 true / 42 / 文本）
+nested-property-add = 添加
+nested-property-add-cancel = 取消
+# 嵌套属性行：摘要按钮打开树形编辑器（页面头部、属性面板）。
+page-property-edit-nested = 展开嵌套属性
+page-property-view = 查看
+page-property-edit = 编辑
+page-property-nested-view-title = 查看嵌套属性
+page-property-nested-edit-title = 树形编辑嵌套属性
+# 嵌套属性背后的原始 YAML 编辑器（页面头部）。
+yaml-property-badge = YAML
+yaml-property-edit-raw-title = 编辑这段原始 YAML
+yaml-property-raw = 原文
+yaml-property-save = 保存
+yaml-property-cancel = 取消
+# `tine-link-paths` 的值：每个路径下方两个圆点（资源管理器、虚拟文档树）。
+block-link-file-missing = 文件已不存在
+block-link-file-exists = 文件存在
+block-link-file-checking = 正在检查文件
+block-link-reveal-title = 在资源管理器中打开并选中该文件
+block-link-reveal-missing-title = 文件已不存在，在资源管理器中打开所在文件夹
+block-link-reveal = 在资源管理器中打开
+block-link-locate-title = 在虚拟文档树中定位该文件
+block-link-locate-missing-title = 文件已不存在，在虚拟文档树中定位所在文件夹
+block-link-locate = 在虚拟文档树中定位

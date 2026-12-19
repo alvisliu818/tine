@@ -9,8 +9,10 @@ import {
 } from "../scripts/lib/og-enforcement.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Whole-repository scans belong to collection, outside Vitest's per-assertion
-// timer; the assertions still inspect the exact source snapshot read here.
+// The ratchets compare against the checked-in baseline snapshot
+// (scripts/fixtures/og-baseline.json), so every clone runs them regardless of
+// its history. Whole-repository scans belong to collection, outside Vitest's
+// per-assertion timer; the assertions still inspect the exact snapshot read here.
 const sizeCounts = readSizeCounts(root);
 const writerCounts = readWriterSiteCounts(root);
 const orgExtensionCounts = readOrgExtensionSites(root);
@@ -30,12 +32,12 @@ describe("og campaign enforcement", () => {
     expect(readFileSync(path.join(root, "crates/tine-store/src/lib.rs"), "utf8")).toMatch(/#\[cfg\(test\)\]\nmod page_state;/);
   });
 
-  it("ratchets production file size against the post-batch-5 baseline", () => {
+  it("ratchets production file size against the checked-in baseline", () => {
     const { current, baseline } = sizeCounts;
     expect(() => checkSizeRatchet(current, baseline)).not.toThrow();
   }, 30_000);
 
-  it("pins persisted format count and low-level writer sites", () => {
+  it("pins the persisted format count", () => {
     expect(PINNED_FORMAT_COUNT).toBe(35);
     expect(PERSISTED_FORMATS).toEqual([
       "page-markdown", "page-org", "graph-config-edn", "graph-custom-css",
@@ -57,6 +59,9 @@ describe("og campaign enforcement", () => {
       "seen-git-json",
     ]);
     expect(() => checkFormatCount()).not.toThrow();
+  });
+
+  it("keeps low-level writer sites at their audited count", () => {
     const { current, baseline } = writerCounts;
     expect(() => checkWriterSites(current, baseline)).not.toThrow();
   }, 30_000);

@@ -98,6 +98,11 @@ function ignoreSaveHintFailure(_error: unknown): void {}
 // command-line write as `page-busy`; nothing is written.
 function ignoreLostFlushAnswer(_error: unknown): void {}
 
+/** The exit-edit auto-save only starts a save the dirty page still owes: a
+ *  failure is reported by the save path's own sticky error toast, and the
+ *  page stays dirty for Ctrl/Cmd+S. */
+function ignoreExitEditFlushFailure(_error: unknown): void {}
+
 function hostPort(): HostPort {
   const b = backend();
   return {
@@ -305,7 +310,7 @@ function watch(): void {
           const c = host();
           if (c && c.isDirty(previousPage)) {
             queueMicrotask(() => {
-              if (host() === c) void flushPage(previousPage).catch(() => {});
+              if (host() === c) void flushPage(previousPage).catch(ignoreExitEditFlushFailure);
             });
           }
         }

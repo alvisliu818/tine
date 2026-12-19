@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { selectScenarios } from "./lib/e2e-scenario-selection.mjs";
 
 const ordinary = ["ordinary", "scripts/ordinary.mjs", {}];
@@ -25,7 +26,7 @@ test("explicit dispatch retains by-name journeys on every host", () => {
 test("no release scenario needs a test-faults build that a release binary cannot give it", async () => {
   const { spawnSync } = await import("node:child_process");
   const fs = await import("node:fs");
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const contracts = JSON.parse(fs.readFileSync(`${root}tests/ui-regressions/e2e-contracts.json`, "utf8")).scenarios;
   for (const suite of ["linux-release", "linux-smoke", "windows-smoke"]) {
     const listed = spawnSync(process.execPath, [`${root}scripts/run-e2e.mjs`, suite, "--scripts"], { cwd: root, encoding: "utf8" });

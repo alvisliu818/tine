@@ -49,7 +49,7 @@ it("loads a note-relative image from the owning page directory", async () => {
 it("opens a note-relative PDF with its resolved graph path", async () => {
   setPageRelativeResources(true);
   loadNotePage("![paper](../docs/report.pdf)");
-  const openPdf = vi.spyOn(panes, "openPdf").mockImplementation(() => {});
+  const openPdf = vi.spyOn(panes, "openPdf").mockImplementation(() => null);
   const host = document.createElement("div");
   document.body.append(host);
   const dispose = render(() => <InlineText text="![paper](../docs/report.pdf)" blockId="b1" />, host);

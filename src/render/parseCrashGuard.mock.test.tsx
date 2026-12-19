@@ -21,6 +21,8 @@ vi.mock("./wasm/lsdoc_wasm.js", () => ({
   parse_block_bundle_json: wasmMock.parseBlockJson,
   __tineReinstantiate: wasmMock.reinstantiate,
   lsdoc_tag: wasmMock.tag,
+  // The parser's module graph reaches pageIdentity (refs::page_key); this test never asks it.
+  page_identity_key: (name: string) => name.trim().toLowerCase().normalize("NFC"),
 }));
 
 import { initParser, isQuarantined, parseBlock } from "./parse";

@@ -881,3 +881,5 @@ toast-save-auto-embed-failed = 无法保存{ settings-auto-embed-video-links }�
 toast-save-tray-show-failed = 无法保存{ settings-prose-show-tine-in-the-system-tray }。
 toast-save-tray-minimize-failed = 无法保存{ settings-prose-minimize-to-tray }。
 toast-save-tray-start-failed = 无法保存{ settings-prose-start-minimized-to-tray }。
+
+settings-pixels = px

@@ -7,6 +7,7 @@
 // `--check` exits 1 when a committed derivative differs (the catalog test runs it).
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   checkCatalog, literalText, localeMeta, SHELL_FILE, SOURCE_LOCALE, variablesOf,
 } from "./lib/i18n-catalog.mjs";
@@ -69,7 +70,8 @@ ${shellArms.join("\n")}
   return [[TS_OUT, ts], [RS_OUT, rs]];
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// `pathToFileURL` spells a drive-letter path the way Node spells this module's URL.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const check = process.argv.includes("--check");
   let stale = false;
   for (const [file, text] of generate()) {

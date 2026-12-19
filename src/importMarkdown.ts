@@ -1,9 +1,12 @@
 import { createSignal } from "solid-js";
 import { msg, t } from "./i18n";
 import { backend } from "./backend";
-import { bindingOwner, readOwned, writeOwned, type WriteOwner } from "./owned";
+import { bindingOwner, readOwned, writeOwned, type Owned, type WriteOwner } from "./owned";
+import { defaultPageTemplateBlocks } from "./document";
 import { dismissToast, pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
+import { resolvedTarget } from "./pageIndex";
+import type { BlockDto } from "./types";
 import type { ImportMarkdownResult } from "./backendTypes";
 
 const [importing, setImporting] = createSignal(false);
@@ -28,6 +31,33 @@ function markdownFileStem(path: string): string {
   return name.replace(/\.(md|markdown)$/i, "");
 }
 
+/** Whether `name` is free for an imported page: the store's page inventory
+ *  (held by pageIndex.ts; O(1), no IPC) lists no page or alias of it. The
+ *  import itself still refuses a duplicate the inventory has not caught up
+ *  with, so a stale answer costs a skipped file, never an overwritten page. */
+export function importNameFree(name: string): boolean {
+  const target = resolvedTarget(name);
+  return target === undefined || target.kind === "absent";
+}
+
+/** Stands in for the page a template is read for while that page's name is
+ *  not known yet (a Markdown import names its pages in the backend): every
+ *  `<% current page %>` becomes a link to this, and the backend gives each
+ *  imported page its own name. The same string is `IMPORT_PAGE_SENTINEL` in
+ *  `crates/tine-graph-features/src/import_markdown.rs`. */
+const IMPORT_PAGE_SENTINEL = "\u0000tine-import-page\u0000";
+
+/** The configured new-page template (`:default-templates {:pages ...}`) as
+ *  the blocks a new page starts with, every template variable expanded as
+ *  for a page named `IMPORT_PAGE_SENTINEL`; the backend appends them below
+ *  each imported page. Undefined when no template is configured or its read
+ *  failed (reported by `defaultPageTemplateBlocks`): the pages are then
+ *  imported without it, as a page created by following a link is. */
+async function importTemplateBlocks(): Promise<BlockDto[] | undefined> {
+  const blocks = await defaultPageTemplateBlocks(IMPORT_PAGE_SENTINEL);
+  return blocks?.length ? blocks : undefined;
+}
+
 function notifyImportResult(result: ImportMarkdownResult): void {
   const attention = result.pages_failed > 0 || result.images_missing > 0;
   pushToast(msg("import-markdown-result", {
@@ -48,20 +78,23 @@ async function runImport(
   if (importing()) return null;
   setImporting(true);
   const progressToastId = pushToast(msg(progressId, { path }), "info", { sticky: true });
+  // Null when nothing was imported: the graph changed under the run (the run
+  // was dropped), or it failed, which the error toast reports.
+  let imported: ImportMarkdownResult | null = null;
   try {
     const outcome = await writeOwned(owner, run(path));
-    if (outcome.kind === "stale") return null;
-    const result = outcome.value;
-    if (result.pages_imported > 0) bumpPageInventoryRev();
-    notifyImportResult(result);
-    return result;
+    if (outcome.kind !== "stale") {
+      imported = outcome.value;
+      if (imported.pages_imported > 0) bumpPageInventoryRev();
+      notifyImportResult(imported);
+    }
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
-    return null;
   } finally {
     dismissToast(progressToastId);
     setImporting(false);
   }
+  return imported;
 }
 
 /** Pick a folder, confirm, and import every Markdown file under it into the
@@ -76,7 +109,9 @@ export async function importMarkdownFolderFromPicker(
   if (!owner()) return;
   let folder: string | null;
   try {
-    folder = await backend().pickFolder(t("import-markdown-choose-folder"));
+    const picked = await readOwned(owner, backend().pickFolder(t("import-markdown-choose-folder")));
+    if (picked.kind === "stale") return;
+    folder = picked.value;
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
     return;
@@ -84,11 +119,13 @@ export async function importMarkdownFolderFromPicker(
   if (!folder) return;
   let confirmed = false;
   try {
-    confirmed = await backend().confirm(t("import-markdown-confirm", { path: folder }), {
+    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(t("import-markdown-confirm", { path: folder }), {
       title: t("import-markdown-title"),
       okLabel: t("import-markdown-import"),
       cancelLabel: t("import-markdown-cancel"),
-    });
+    }));
+    if (answer.kind === "stale") return;
+    confirmed = answer.value;
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
     return;
@@ -99,7 +136,8 @@ export async function importMarkdownFolderFromPicker(
     pushToast(msg("import-markdown-unavailable"), "error");
     return;
   }
-  const result = await runImport(owner, folder, "import-markdown-importing", (path) => api.importMarkdownFolder!(path));
+  const templateBlocks = await importTemplateBlocks();
+  const result = await runImport(owner, folder, "import-markdown-importing", (path) => api.importMarkdownFolder!(path, templateBlocks));
   if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
@@ -114,36 +152,31 @@ export async function importMarkdownFileFromPicker(
   if (!owner()) return;
   let file: string | null;
   try {
-    file = await backend().pickFile(
+    const picked = await readOwned(owner, backend().pickFile(
       [{ name: t("import-markdown-file-filter"), extensions: ["md", "markdown"] }],
       t("import-markdown-file-choose"),
-    );
+    ));
+    if (picked.kind === "stale") return;
+    file = picked.value;
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
     return;
   }
   if (!file) return;
   const originalName = markdownFileStem(file);
-  if (onDuplicate && originalName) {
-    try {
-      const resolution = await readOwned(owner, backend().resolvePage(originalName, "page"));
-      if (resolution.kind === "stale") return;
-      if (resolution.value.kind !== "absent") {
-        onDuplicate({ path: file, originalName });
-        return;
-      }
-    } catch (error) {
-      pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
-      return;
-    }
+  if (onDuplicate && originalName && !importNameFree(originalName)) {
+    onDuplicate({ path: file, originalName });
+    return;
   }
   let confirmed = false;
   try {
-    confirmed = await backend().confirm(t("import-markdown-file-confirm", { path: file }), {
+    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(t("import-markdown-file-confirm", { path: file }), {
       title: t("import-markdown-file-title"),
       okLabel: t("import-markdown-import"),
       cancelLabel: t("import-markdown-cancel"),
-    });
+    }));
+    if (answer.kind === "stale") return;
+    confirmed = answer.value;
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
     return;
@@ -154,7 +187,8 @@ export async function importMarkdownFileFromPicker(
     pushToast(msg("import-markdown-unavailable"), "error");
     return;
   }
-  await runImport(owner, file, "import-markdown-file-importing", (path) => api.importMarkdownFile!(path));
+  const templateBlocks = await importTemplateBlocks();
+  await runImport(owner, file, "import-markdown-file-importing", (path) => api.importMarkdownFile!(path, undefined, templateBlocks));
 }
 
 /** Import a picked Markdown file under a user-chosen page name (duplicate-name
@@ -168,7 +202,8 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
     pushToast(msg("import-markdown-unavailable"), "error");
     return false;
   }
-  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => api.importMarkdownFile!(target, pageName));
+  const templateBlocks = await importTemplateBlocks();
+  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => api.importMarkdownFile!(target, pageName, templateBlocks));
   return result !== null && result.pages_imported > 0;
 }
 
@@ -187,7 +222,8 @@ export async function importMarkdownFolderEntryWithName(
     pushToast(msg("import-markdown-unavailable"), "error");
     return null;
   }
-  const outcome = await writeOwned(owner, api.importMarkdownFolderEntry(sourceRoot, relative, pageName));
+  const templateBlocks = await importTemplateBlocks();
+  const outcome = await writeOwned(owner, api.importMarkdownFolderEntry(sourceRoot, relative, pageName, templateBlocks));
   if (outcome.kind === "stale") return null;
   const result = outcome.value;
   if (result.pages_imported > 0) bumpPageInventoryRev();

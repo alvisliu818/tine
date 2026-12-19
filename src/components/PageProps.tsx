@@ -292,11 +292,11 @@ function NestedField(props: {
         </Show>
       </div>
       <div class="pp-nested-row">
-        <button class="pp-nested-summary" title="展开嵌套属性" onClick={open}>
+        <button class="pp-nested-summary" title={t("page-property-edit-nested")} onClick={open}>
           <code>{summary()}</code>
         </button>
         <button class="pp-nested-edit" onClick={open}>
-          {pagePropertiesReadOnly() ? "查看" : "编辑"}
+          {t(pagePropertiesReadOnly() ? "page-property-view" : "page-property-edit")}
         </button>
       </div>
       <Show when={props.spec.hint}>
@@ -306,6 +306,8 @@ function NestedField(props: {
         <NestedPropertyModal
           state={{ page: props.page, key: props.spec.key, raw: state().raw, value: state().value }}
           onChange={(value) => setDraft((open) => open ? { ...open, value } : open)}
+          // Through the panel's one write door, like every other field here.
+          onSave={(serialized) => props.write(props.spec.key, JSON.stringify({ yaml: serialized }))}
           onClose={() => setDraft(null)}
         />
       }</Show>

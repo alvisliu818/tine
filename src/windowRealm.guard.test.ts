@@ -204,7 +204,7 @@ function sourceFiles(dir: string): string[] {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === "fixtures" || entry.name === "tests" ? [] : sourceFiles(file);
     return /\.tsx?$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")
-      ? [file] : [];
+      ? [file.split(path.sep).join("/")] : [];
   });
 }
 

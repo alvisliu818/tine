@@ -2203,7 +2203,8 @@ describe("page properties", () => {
       expect(root.querySelector(".page-properties")?.textContent).toContain("Updated");
       expect(doc.pages[0].preBlock).toBe(updated);
       setDoc("pages", 0, "preBlock", format === "md" ? "filters:: {}" : "#+filters: {}");
-      expect(root.querySelector(".page-properties")).toBeNull();
+      // Every row is filtered out; the header's click-to-edit container may remain.
+      expect(root.querySelector(".page-properties .prop-row")).toBeNull();
     } finally { dispose(); }
   });
   it.each(["{:tag true}", "{}", ""])("GH #730: hides page filters %j while retaining raw editing", async (value) => {

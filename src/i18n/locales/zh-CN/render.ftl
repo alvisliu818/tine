@@ -60,3 +60,6 @@ render-couldn-t-find-the-pdf-for-this-highlight = 找不到此高亮对应的 PD
 render-couldn-t-open-the-pdf-for-this-highlight = 无法打开此高亮对应的 PDF
 
 render-embed = 嵌入
+
+# Tine 的 `key::` 语法写不出的属性键，按原样显示。
+property-key-yaml-title = YAML 键

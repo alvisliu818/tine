@@ -72,6 +72,7 @@ describe("git lifecycle edges (ADR 0078 slice 3)", () => {
     const install = app.slice(app.indexOf("installSessionActivity({"));
     const body = install.slice(0, install.indexOf("})));"));
     expect(body).toContain("isMobile: isMobilePlatform");
-    expect(body).toContain("gitLifecycleEdge(active, flushEverything)");
+    // Manual-save mode: hiding or reaping the app is not an explicit save.
+    expect(body).toContain("gitLifecycleEdge(active, () => (manualSave() ? Promise.resolve(true) : flushEverything()))");
   });
 });

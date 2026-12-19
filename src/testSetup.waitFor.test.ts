@@ -11,10 +11,16 @@ describe("vi.waitFor across a stalled worker (card HBaE8)", () => {
     let shown = false;
     // The picker tests' shape: a 90 ms debounce armed just before the wait begins.
     setTimeout(() => { shown = true; }, 90);
-    const waiting = vi.waitFor(() => expect(shown).toBe(true));
+    const waiting = vi.waitFor(() => expect(shown).toBe(true), { timeout: 1000 });
     stall(1100);
     await waiting;
   });
+
+  it("waits past vitest's 1 s when the caller names no deadline", async () => {
+    let shownLate = false;
+    setTimeout(() => { shownLate = true; }, 1300);
+    await vi.waitFor(() => expect(shownLate).toBe(true));
+  }, 10_000);
 
   it("still fails a condition that is false at its deadline", async () => {
     await expect(vi.waitFor(() => expect("absent").toBe("shown"), { timeout: 100 }))

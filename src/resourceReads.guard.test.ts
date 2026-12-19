@@ -201,7 +201,7 @@ describe("resource reads never throw into render (GH #490/#332)", () => {
   it("calls no resource binding anywhere in src/ outside the shrinking pending list", () => {
     const offenders: string[] = [];
     for (const { file, offending } of scans) {
-      const relative = path.relative(SRC, file);
+      const relative = path.relative(SRC, file).split(path.sep).join("/");
       if (relative in PENDING_OWNED_FILES) continue;
       if (offending.length) offenders.push(`${relative}: ${offending.join(", ")}`);
     }

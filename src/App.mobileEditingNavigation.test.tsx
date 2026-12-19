@@ -1,5 +1,5 @@
 import { maybeEditorIn } from "./tests/editorDriver";
-import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createEffect, createRoot, createSignal } from "solid-js";
 
@@ -23,8 +23,18 @@ import { resetPaneLayoutToSingle } from "./panes";
 import { mainPaneRouter, route } from "./router";
 import { resetMobileNavigationAtBottomForTests } from "./navSettings";
 import { firstLoadDone, setFirstLoadDone } from "./graphSession";
+import { loadBrowserMock } from "./browserMock";
+import { resetManualSaveForTests } from "./manualSave";
 
 beforeAll(async () => { await initParser(); await bindTestHost(); });
+
+// These journeys end an edit through Back/Search and expect the text to be
+// submitted; manual-save mode would keep it dirty, so the file states its own
+// precondition instead of relying on the shared test setup.
+beforeEach(async () => {
+  const mock = await loadBrowserMock();
+  resetManualSaveForTests(false, mock.seedMockAppBool);
+});
 
 let disposeApp: (() => void) | undefined;
 afterEach(() => {

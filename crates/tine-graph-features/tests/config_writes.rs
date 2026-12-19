@@ -476,17 +476,26 @@ fn every_config_setter_goes_through_the_one_guarded_update() {
     let setters: Vec<&str> = SOURCE.split("\npub fn set_").skip(1).collect();
     assert_eq!(
         setters.len(),
-        13,
+        14,
         "a new config setter must be added to `setters()` above"
     );
     for body in setters {
         let body = &body[..body.find("\n}\n").unwrap()];
         assert!(
-            body.contains("update(") || body.contains("update_scalar("),
+            body.contains("update(")
+                || body.contains("update_scalar(")
+                || body.contains("set_default_template("),
             "I-1: config setter bypasses `update`: {}",
             &body[..body.find('(').unwrap()]
         );
     }
+    // The two `:default-templates` setters share one writer; that writer must
+    // be the guarded `update` itself.
+    let shared = &SOURCE[SOURCE.find("fn set_default_template(").unwrap()..];
+    assert!(
+        shared[..shared.find("\n}\n").unwrap()].contains("update("),
+        "I-1: set_default_template bypasses `update`: set_default_template"
+    );
 }
 
 /// Living contract: every test docs/contracts/config-live-reload.md cites

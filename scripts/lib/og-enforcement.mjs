@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 
-// Ratchet baseline: og after batch 5 and its one-time `cargo fmt --all` reflow
-// (the ratchet landed after that batch; see og/batches/05-edit-vocabulary.md).
-export const BASE = "2d0349368";
+// Ratchet baseline: a checked-in snapshot of the tree the ratchet froze. The
+// og campaign's own baseline commit (2d0349368) is not in this repository's
+// squashed history, so the counts live in a file instead of a `git show`.
+// Regenerate it only with the tree it describes: a green run after adding code
+// that grew an oversized file would otherwise launder the growth.
+export const BASELINE_FILE = "scripts/fixtures/og-baseline.json";
 export const SIZE_LIMIT = 1500;
 const roots = ["src", "src-tauri/src", "crates"];
 const extensions = new Set([".rs", ".ts", ".tsx", ".css"]);
@@ -25,9 +27,8 @@ export function isProduction(file) {
   return true;
 }
 
-export function filesAtBase(root) {
-  return execFileSync("git", ["ls-tree", "-r", "--name-only", BASE], { cwd: root, encoding: "utf8" })
-    .trim().split("\n").filter(isProduction);
+export function readBaseline(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, BASELINE_FILE), "utf8"));
 }
 
 export function currentFiles(root) {
@@ -72,7 +73,7 @@ export function checkSizeRatchet(current, baseline) {
 }
 
 export function readSizeCounts(root) {
-  const baseline = Object.fromEntries(filesAtBase(root).map((file) => [file, lines(execFileSync("git", ["show", `${BASE}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }))]));
+  const baseline = readBaseline(root).size;
   const current = Object.fromEntries(currentFiles(root).map((file) => [file, lines(fs.readFileSync(path.join(root, file), "utf8"))]));
   return { current, baseline };
 }
@@ -183,20 +184,7 @@ export function checkWriterSites(current, baseline, approved = APPROVED_WRITER_S
 }
 
 export function readWriterSiteCounts(root) {
-  const baseline = Object.fromEntries(filesAtBase(root).map((file) => [file, writerSiteCounts(execFileSync("git", ["show", `${BASE}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }))]));
-  // QBC moved the two existing device-local width writes out of ui.ts.
-  // Transfer their allowance; neither the total nor the persisted formats grow.
-  baseline["src/ui.ts"] -= 2;
-  baseline["src/sidebarSizing.ts"] = 2;
-  // QF3b moved stage-2 verification, with its five test-fault writes of
-  // simulated external edits, out of transaction.rs. Transfer their allowance.
-  baseline["crates/tine-store/src/transaction.rs"] -= 5;
-  baseline["crates/tine-store/src/transaction/read_checks.rs"] = 5;
-  // The refused-link-scheme list is compiled into tine-core, which answers
-  // membership; its generated-source write moved from the app's build script.
-  // A build output, not a persisted format.
-  baseline["src-tauri/build.rs"] -= 1;
-  baseline["crates/tine-core/build.rs"] = 1;
+  const baseline = readBaseline(root).writers;
   const current = Object.fromEntries(currentFiles(root).map((file) => [file, writerSiteCounts(fs.readFileSync(path.join(root, file), "utf8"))]));
   return { current, baseline };
 }

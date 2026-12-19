@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import { graphMeta } from "../graphSession";
 import { decodeYamlKeyAlias } from "../yamlKeyAlias";
+import { t } from "../i18n";
 import { PageRef } from "./inline";
 import { isRenderHiddenPageProp, propertyKeyNorm } from "./block";
 
@@ -24,5 +25,5 @@ export function PropertyKey(props: { name: string; blockId?: string }) {
 		<Show when={graphMeta()?.property_pages_enabled !== false} fallback={key()}>
 			<PageRef name={key()} alias={key()} blockId={props.blockId} />
 		</Show>
-	}>{(name) => <span class="prop-key-raw" title="YAML key">{name()}</span>}</Show>;
+	}>{(name) => <span class="prop-key-raw" title={t("property-key-yaml-title")}>{name()}</span>}</Show>;
 }
