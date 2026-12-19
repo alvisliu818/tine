@@ -9,11 +9,18 @@ import { pushToast } from "./toasts";
  * autosave and the background visibility flush are disabled. Default OFF keeps
  * Tine's ordinary autosave behaviour. */
 const KEY = "manual_save";
+/** Device-local choice: when ON, leaving block/property editing saves that
+ * page immediately. Default OFF keeps the dirty mark until Ctrl/Cmd+S. */
+const EXIT_KEY = "exit_edit_autosave";
 
 const [manual, setManual] = createSignal(false);
+const [exitAuto, setExitAuto] = createSignal(false);
 
 /** Reactive: true when pages save only on an explicit Ctrl/Cmd+S. */
 export const manualSave = manual;
+
+/** Reactive: true when leaving edit mode auto-saves the edited page. */
+export const exitEditAutoSave = exitAuto;
 
 /** Apply the device choice now and queue its persistence. A failed write rolls
  * back and toasts; return does not confirm persistence. */
@@ -21,7 +28,12 @@ export function setManualSave(on: boolean): void {
   writePreference(manual, setManual, on, (value) => backend().setAppBool(KEY, value), msg("toast-save-manual-save-failed"));
 }
 
-/** Load the device preference at startup (default OFF = autosave). A read
+/** Apply the exit-edit auto-save choice now and queue its persistence. */
+export function setExitEditAutoSave(on: boolean): void {
+  writePreference(exitAuto, setExitAuto, on, (value) => backend().setAppBool(EXIT_KEY, value), msg("toast-save-exit-edit-autosave-failed"));
+}
+
+/** Load the device preferences at startup (default OFF = autosave). A read
  * failure toasts and resolves; a later user write wins. */
 export async function initManualSaveSetting(): Promise<void> {
   const revision = preferenceRevision(manual);
@@ -33,5 +45,15 @@ export async function initManualSaveSetting(): Promise<void> {
     }
   } catch {
     pushToast(msg("settings-could-not-load-manual-save"), "error");
+  }
+  const exitRevision = preferenceRevision(exitAuto);
+  try {
+    const value = await backend().getAppBool(EXIT_KEY, false);
+    if (preferenceReadCurrent(exitAuto, exitRevision)) {
+      setExitAuto(value);
+      seedPreference(exitAuto);
+    }
+  } catch {
+    pushToast(msg("settings-could-not-load-exit-edit-autosave"), "error");
   }
 }

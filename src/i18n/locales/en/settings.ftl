@@ -608,3 +608,7 @@ settings-manual-save = Save only with Ctrl+S
 settings-manual-save-hint = Edits stay in memory until you press Ctrl+S (Cmd+S on macOS). A dirty dot appears on the page title and tab while changes are unsaved. Off (the default) keeps autosave on every edit. Saved on this device.
 toast-save-manual-save-failed = Could not save the manual-save preference.
 settings-could-not-load-manual-save = Could not load the manual-save preference.
+settings-exit-edit-autosave = Auto-save when leaving edit mode
+settings-exit-edit-autosave-hint = Leaving the block editor (clicking elsewhere, switching blocks or pages, or closing a property editor) saves that page immediately. Off keeps manual-save changes dirty until you press Ctrl+S. Saved on this device.
+toast-save-exit-edit-autosave-failed = Could not save the exit-edit auto-save preference.
+settings-could-not-load-exit-edit-autosave = Could not load the exit-edit auto-save preference.

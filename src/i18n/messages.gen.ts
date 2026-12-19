@@ -2693,6 +2693,7 @@ export interface MessageArgs {
   "settings-could-not-load-block-reference-preference": {};
   "settings-could-not-load-collapsed-copy-preference": {};
   "settings-could-not-load-editor-command": { "id": string | number };
+  "settings-could-not-load-exit-edit-autosave": {};
   "settings-could-not-load-local-image-access-preference": {};
   "settings-could-not-load-manual-save": {};
   "settings-could-not-load-page-properties-format": {};
@@ -2714,6 +2715,8 @@ export interface MessageArgs {
   "settings-embed-breadcrumbs-hint": {};
   "settings-embedded-blocks": {};
   "settings-embeds": {};
+  "settings-exit-edit-autosave": {};
+  "settings-exit-edit-autosave-hint": {};
   "settings-fine-tuning": {};
   "settings-graph-folder-label": {};
   "settings-graph-folder-reveal": {};
@@ -3322,6 +3325,7 @@ export interface MessageArgs {
   "toast-save-comment-prompt-failed": {};
   "toast-save-copy-collapsed-failed": {};
   "toast-save-document-enter-failed": {};
+  "toast-save-exit-edit-autosave-failed": {};
   "toast-save-favorites-failed": {};
   "toast-save-file-watcher-failed": {};
   "toast-save-gallery-theme-failed": {};

@@ -22,7 +22,7 @@ import { installChangeKeyPublicationHold } from "../../changeKeys";
 import { noteQueryInput } from "../../querySubscription";
 import { dismissToast, pushToast } from "../../toasts";
 import { msg, renderEnglish, type UiText } from "../../i18n";
-import { manualSave } from "../../manualSave";
+import { exitEditAutoSave, manualSave } from "../../manualSave";
 import type { BlockDto, MergeDecision, PageDto, PageKind } from "../../types";
 import { openUnsavedRecovery } from "../../unsavedRecovery";
 import { assetWritesStarted, pendingAssetWrites } from "../assetWrites";
@@ -286,11 +286,29 @@ function watch(): void {
   createRoot(() => {
     // B-Q2: a block entering editing opens its page; leaving releases it.
     let held: { name: string; client: HostClient; release: () => void } | null = null;
+    let editingBlock: string | null = null;
+    let editingPage: string | null = null;
     createEffect(() => {
       hostRevision();
       const ed = editingId();
       const name = ed ? doc.byId[ed]?.page ?? null : null;
       untrack(() => {
+        const previousBlock = editingBlock;
+        const previousPage = editingPage;
+        editingBlock = ed;
+        editingPage = name;
+        // Exit-edit auto-save: leaving a block editor (blur, Escape, another
+        // block/page, panel close) or closing a property editor can save the
+        // dirty page immediately when the preference is on. Off keeps only the
+        // dirty mark until Ctrl/Cmd+S.
+        if (previousBlock !== null && ed !== previousBlock && previousPage && exitEditAutoSave()) {
+          const c = host();
+          if (c && c.isDirty(previousPage)) {
+            queueMicrotask(() => {
+              if (host() === c) void flushPage(previousPage).catch(() => {});
+            });
+          }
+        }
         const c = host();
         if (held && held.name === name && held.client === c) return;
         held?.release();

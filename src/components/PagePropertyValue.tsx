@@ -12,6 +12,7 @@ import { linkable_property_names } from "../render/wasm/lsdoc_wasm.js";
 import { PAGE_ICON_PROPERTIES } from "../pageIconImage";
 import { QueryLocationContext, queryBlockLocation, queryPageLocation } from "../render/queryLocation";
 import { flushPage, setPageProperty } from "../document";
+import { exitEditAutoSave, manualSave } from "../manualSave";
 import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
 import { formatValueSummary, parseNestedProperty } from "../nestedProperties";
@@ -118,8 +119,10 @@ export function PagePropertyValue(props: {
       }
       setPageProperty(pageName, props.propertyKey, JSON.stringify({ yaml: open.draft }));
       // A header edit alone only marks the page dirty; ask the host to save it
-      // now, the same barrier a closed page-properties panel waits for.
-      void flushPage(pageName).catch(() => undefined);
+      // now when exiting edit auto-save is on (or in ordinary autosave mode).
+      if (!manualSave() || exitEditAutoSave()) {
+        void flushPage(pageName).catch(() => undefined);
+      }
     }
     setRawEditor(null);
   };

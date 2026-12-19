@@ -4,14 +4,16 @@ import { backend } from "./backend";
 import { flushAll, isDirty, resetStore, setRaw, unsavedDrafts } from "./document";
 import { loadRoutedPage } from "./document/workingSet";
 import { bindTestHost, submittedPages } from "./document/host/wiring.test.support";
-import { setManualSave } from "./manualSave";
+import { setExitEditAutoSave, setManualSave } from "./manualSave";
 import { saveActiveDocument } from "./saveDocument";
 import { installBackgroundFlush } from "./backgroundFlush";
 import { setGraphMeta } from "./graphSession";
+import { endEdit, startEditing } from "./editorController";
 
 beforeAll(() => initParser());
 afterEach(() => {
   setManualSave(false);
+  setExitEditAutoSave(false);
   resetStore();
   vi.restoreAllMocks();
 });
@@ -70,4 +72,25 @@ it("saveActiveDocument saves dirty pages on demand and toasts the result", async
   await saveActiveDocument();
   expect(submittedPages(submit, "Manual").some((dto) => JSON.stringify(dto).includes("saved by shortcut"))).toBe(true);
   expect(isDirty("Manual")).toBe(false);
+});
+
+it("exit-edit auto-save switch controls saving when block editing ends", async () => {
+  setManualSave(true);
+  setExitEditAutoSave(false);
+  loadPage();
+  await bindTestHost();
+  const submit = vi.spyOn(backend(), "pageSubmit");
+  setRaw("m1", "changed before blur");
+  startEditing("m1", 0);
+  endEdit("blur");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(submit).not.toHaveBeenCalled();
+  expect(isDirty("Manual")).toBe(true);
+
+  setExitEditAutoSave(true);
+  startEditing("m1", 0);
+  endEdit("blur");
+  await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+  await vi.waitFor(() => expect(isDirty("Manual")).toBe(false));
+  expect(submittedPages(submit, "Manual").some((dto) => JSON.stringify(dto).includes("changed before blur"))).toBe(true);
 });

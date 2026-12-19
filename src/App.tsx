@@ -94,7 +94,7 @@ import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
-import { initManualSaveSetting } from "./manualSave";
+import { initManualSaveSetting, manualSave } from "./manualSave";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initPagePropertyFormat } from "./pagePropertyFormat";
@@ -653,7 +653,8 @@ export function App(): JSX.Element {
     isMobile: isMobilePlatform,
     setActive: (active) => {
       void recordSessionActive(active);
-      void gitLifecycleEdge(active, flushEverything);
+      // Manual-save mode: hiding/reaping the app is not an explicit save.
+      void gitLifecycleEdge(active, () => (manualSave() ? Promise.resolve(true) : flushEverything()));
     },
   })));
   let openCalendarJump = () => {};
