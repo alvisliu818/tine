@@ -7210,7 +7210,7 @@ ol.md-list { list-style: decimal; }
 ul.md-list > li::marker,
 ol.md-list > li::marker {
   color: var(--text-muted);
-  color: color-mix(in srgb, var(--bullet-color) 45%, var(--text-muted));
+  color: color-mix(in srgb, var(--bullet-color) 20%, var(--text-muted));
 }
 .md-list .md-list-item { margin: 1px 0; }
 .md-list .md-list-item.has-checkbox {
