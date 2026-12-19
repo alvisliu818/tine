@@ -525,7 +525,7 @@ export function PageBreadcrumb(props: {
                   onMouseDown={(event) => event.preventDefault()}
                   onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, blockItems(siblings(id)), id)}
                   onClick={() => focusCrumb(id)}>
-                  <InlineText text={label(id)} format={formatForBlock(id)} />
+                  <span class="page-breadcrumb-block-label"><InlineText text={label(id)} format={formatForBlock(id)} /></span>
                 </a>
               </>
             );

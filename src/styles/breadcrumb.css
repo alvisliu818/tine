@@ -4,9 +4,11 @@
 .page-breadcrumb {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 2px;
   min-height: 22px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 0 4px;
   font-size: 0.78rem;
   line-height: 1.4;
@@ -40,7 +42,9 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  max-width: 220px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   padding: 1px 4px;
   border-radius: 4px;
   color: var(--text-muted);
@@ -64,9 +68,14 @@
   font-weight: 500;
 }
 
-.page-breadcrumb-page-label {
+.page-breadcrumb-page-label,
+.page-breadcrumb-block-label {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-breadcrumb-icon {
