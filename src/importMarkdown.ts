@@ -94,12 +94,12 @@ export async function importMarkdownFolderFromPicker(
     return;
   }
   if (!confirmed) return;
-  const run = backend().importMarkdownFolder;
-  if (!run) {
+  const api = backend();
+  if (!api.importMarkdownFolder) {
     pushToast(msg("import-markdown-unavailable"), "error");
     return;
   }
-  const result = await runImport(owner, folder, "import-markdown-importing", (path) => run(path));
+  const result = await runImport(owner, folder, "import-markdown-importing", (path) => api.importMarkdownFolder!(path));
   if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
@@ -149,12 +149,12 @@ export async function importMarkdownFileFromPicker(
     return;
   }
   if (!confirmed) return;
-  const run = backend().importMarkdownFile;
-  if (!run) {
+  const api = backend();
+  if (!api.importMarkdownFile) {
     pushToast(msg("import-markdown-unavailable"), "error");
     return;
   }
-  await runImport(owner, file, "import-markdown-file-importing", (path) => run(path));
+  await runImport(owner, file, "import-markdown-file-importing", (path) => api.importMarkdownFile!(path));
 }
 
 /** Import a picked Markdown file under a user-chosen page name (duplicate-name
@@ -163,12 +163,12 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
   if (importing()) return false;
   const owner = bindingOwner();
   if (!owner()) return false;
-  const run = backend().importMarkdownFile;
-  if (!run) {
+  const api = backend();
+  if (!api.importMarkdownFile) {
     pushToast(msg("import-markdown-unavailable"), "error");
     return false;
   }
-  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => run(target, pageName));
+  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => api.importMarkdownFile!(target, pageName));
   return result !== null && result.pages_imported > 0;
 }
 
@@ -182,12 +182,12 @@ export async function importMarkdownFolderEntryWithName(
 ): Promise<ImportMarkdownResult | null> {
   const owner = bindingOwner();
   if (!owner()) return null;
-  const run = backend().importMarkdownFolderEntry;
-  if (!run) {
+  const api = backend();
+  if (!api.importMarkdownFolderEntry) {
     pushToast(msg("import-markdown-unavailable"), "error");
     return null;
   }
-  const outcome = await writeOwned(owner, run(sourceRoot, relative, pageName));
+  const outcome = await writeOwned(owner, api.importMarkdownFolderEntry(sourceRoot, relative, pageName));
   if (outcome.kind === "stale") return null;
   const result = outcome.value;
   if (result.pages_imported > 0) bumpPageInventoryRev();

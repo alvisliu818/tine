@@ -34,6 +34,7 @@ it("picks a folder, confirms, calls the native import and reports the summary", 
   await importMarkdownFolderFromPicker();
   expect(confirm).toHaveBeenCalledOnce();
   expect(run).toHaveBeenCalledWith("C:/vault");
+  expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });
@@ -74,6 +75,7 @@ it("reports skipped folder duplicates to the result dialog, then imports one und
   } as never);
   const result = await importMarkdownFolderEntryWithName("C:/vault", "notes/README.md", "notes/README-2");
   expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2");
+  expect(entry.mock.contexts[0]).toBe(backend());
   expect(result?.pages_imported).toBe(1);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });
@@ -109,6 +111,7 @@ it("picks one Markdown file, confirms, imports it and reports the summary", asyn
   );
   expect(confirm).toHaveBeenCalledOnce();
   expect(run).toHaveBeenCalledWith("C:/vault/Note.md");
+  expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });
