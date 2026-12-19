@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { t } from "../i18n";
 import { PaneContext, focusedRouter, openRouteInOtherPane } from "../panes";
 import {
-  blockRef, expandAncestors, formatForBlock, isDirty, isSaving, node as docNode, selectedIds, singleSelectedId,
+  blockRef, expandAncestors, formatForBlock, isDirty, isPageWriting, node as docNode, selectedIds, singleSelectedId,
 } from "../document";
 import { activeSurface, editingId, editingSurface } from "../editorController";
 import { openPageTargetInNewTab, pageTargetFromBlockRef, type PageTarget } from "../router";
@@ -520,7 +520,7 @@ export function PageBreadcrumb(props: {
             {(value) => <PageIcon value={value()} name={props.pageName} />}
           </Show>
           <span class="page-breadcrumb-page-label"><EmojiText text={props.pageLabel} /></span>
-          <Show when={isDirty(props.pageName) || isSaving(props.pageName)}>
+          <Show when={isDirty(props.pageName) || isPageWriting(props.pageName)}>
             <span class="unsaved-dot page-unsaved-dot" role="status" title={t("save-unsaved-changes")} aria-label={t("save-unsaved-changes")} />
           </Show>
         </a>

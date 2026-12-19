@@ -431,6 +431,14 @@ export function isSaving(name: string): boolean {
   return !!c && c.busy(name) && !c.isDirty(name);
 }
 
+/** A page write (submit/move) is in flight: the save indicator shows, but a
+ * mere page open in flight does not (it would flash the dot on every click
+ * into edit mode). */
+export function isPageWriting(name: string): boolean {
+  hostRevision();
+  return !!host()?.isWriting(name);
+}
+
 export function isConflicted(name: string): boolean {
   hostRevision();
   return !!host()?.conflicted(name);

@@ -339,6 +339,14 @@ export class HostClient {
     return !!page && page.editSeq > page.sentSeq;
   }
 
+  /** A write (submit/move) is in flight. Opens/reads/closes don't change what
+   *  is on disk, so save indicators must not flash during them. */
+  isWriting(name: string): boolean {
+    const page = this.pages.get(name);
+    return !!page && page.phase.kind !== "idle"
+      && (page.phase.request === "submit" || page.phase.request === "move");
+  }
+
   /** Dirty, a request outstanding, or mail not yet replayed: work the host has not answered. */
   busy(name: string): boolean {
     const page = this.pages.get(name);
