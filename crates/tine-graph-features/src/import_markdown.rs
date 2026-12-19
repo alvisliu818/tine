@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
@@ -1004,18 +1004,13 @@ impl AssetImporter<'_> {
             if let Ok(id) = self.store.file_id(Area::Assets, &actual) {
                 // Different sizes can never be byte-identical: check the length
                 // first so a mismatched candidate is not read into memory.
-                let same_size = self
-                    .store
-                    .open_read(&id)
-                    .map(|(_, len)| len == bytes.len() as u64)
-                    .unwrap_or(false);
-                if same_size {
-                    if let Ok((existing, _)) = self.store.read(&id, Some(MAX_IMAGE_BYTES)) {
-                        if existing == bytes {
-                            self.reused += 1;
-                            self.by_source.insert(source.to_path_buf(), actual.clone());
-                            return Ok(actual);
-                        }
+                if let Ok((mut file, len)) = self.store.open_read(&id) {
+                    if len == bytes.len() as u64
+                        && asset_bytes_equal(&mut file, &bytes).unwrap_or(false)
+                    {
+                        self.reused += 1;
+                        self.by_source.insert(source.to_path_buf(), actual.clone());
+                        return Ok(actual);
                     }
                 }
             }
@@ -1047,6 +1042,46 @@ fn split_asset_name(name: &str) -> (&str, &str) {
         Some(index) => name.split_at(index),
         None => (name, ""),
     }
+}
+
+/// How many leading bytes are compared before the rest of a candidate asset is
+/// read: different magic bytes or image dimensions fail here after a small
+/// read instead of loading a same-size candidate in full.
+const ASSET_PROBE_BYTES: usize = 64 * 1024;
+
+fn read_some(file: &mut fs::File, buffer: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match file.read(buffer) {
+            Ok(count) => return Ok(count),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Byte-for-byte comparison that stops as soon as the candidate differs within
+/// the first `ASSET_PROBE_BYTES` (format signature, dimensions, header data, or
+/// any other early difference). Only a matching prefix reads the remaining
+/// bytes, in bounded chunks; no full copy of the candidate is held in memory.
+fn asset_bytes_equal(file: &mut fs::File, source: &[u8]) -> io::Result<bool> {
+    let mut buffer = [0u8; 64 * 1024];
+    let mut offset = 0usize;
+    while offset < source.len() {
+        let limit = if offset == 0 {
+            ASSET_PROBE_BYTES.min(buffer.len()).min(source.len())
+        } else {
+            buffer.len().min(source.len() - offset)
+        };
+        let count = read_some(file, &mut buffer[..limit])?;
+        if count == 0 {
+            return Ok(false);
+        }
+        if buffer[..count] != source[offset..offset + count] {
+            return Ok(false);
+        }
+        offset += count;
+    }
+    Ok(read_some(file, &mut buffer[..1])? == 0)
 }
 
 fn sanitized_asset_name(path: &Path) -> String {
@@ -1934,6 +1969,28 @@ mod tests {
         assert_eq!(
             fs::read(fixture.graph_root.join("assets/image.png")).unwrap(),
             b"existing"
+        );
+    }
+
+    #[test]
+    fn same_size_but_different_asset_bytes_are_not_reused() {
+        let fixture = fixture();
+        fs::write(fixture.graph_root.join("assets/photo.png"), b"AAAAAAAA").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("photo.png"), b"BBBBBBBB").unwrap();
+        fs::write(source.join("pic.md"), "![p](photo.png)\n").unwrap();
+        let result =
+            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
+                .unwrap();
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        assert_eq!(result.assets_reused, 0);
+        assert_eq!(asset_names(&fixture), ["photo.png", "photo_1.png"]);
+        assert!(page_text(&fixture, "pic").contains("../assets/photo_1.png"));
+        assert_eq!(
+            fs::read(fixture.graph_root.join("assets/photo.png")).unwrap(),
+            b"AAAAAAAA"
         );
     }
 
