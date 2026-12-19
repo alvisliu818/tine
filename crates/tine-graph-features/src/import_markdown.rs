@@ -352,6 +352,7 @@ fn import_candidates(
         by_source: HashMap::new(),
         imported: 0,
         reused: 0,
+        known_assets: None,
     };
     let imported_at = import_timestamp();
 
@@ -940,9 +941,27 @@ struct AssetImporter<'a> {
     by_source: HashMap<PathBuf, String>,
     imported: usize,
     reused: usize,
+    /// Existing top-level asset names (folded to lowercase) mapped to their
+    /// actual on-disk spelling, loaded once when the first image is imported.
+    known_assets: Option<HashMap<String, String>>,
 }
 
 impl AssetImporter<'_> {
+    fn ensure_known_assets(&mut self) {
+        if self.known_assets.is_some() {
+            return;
+        }
+        let names = match self.store.scan_area(Area::Assets, None) {
+            Ok(listing) => listing
+                .files
+                .into_iter()
+                .map(|entry| (entry.rel.to_lowercase(), entry.rel))
+                .collect(),
+            Err(_) => HashMap::new(),
+        };
+        self.known_assets = Some(names);
+    }
+
     fn asset_for(&mut self, source: &Path) -> io::Result<String> {
         if let Some(name) = self.by_source.get(source) {
             return Ok(name.clone());
@@ -962,21 +981,62 @@ impl AssetImporter<'_> {
         }
         let bytes = fs::read(source)?;
         let name = sanitized_asset_name(source);
-        // Re-use an identical asset already in the graph (repeat imports do
-        // not pile up duplicate copies of the same picture).
-        if let Ok(id) = self.store.file_id(Area::Assets, &name) {
-            if let Ok((existing, _)) = self.store.read(&id, Some(MAX_IMAGE_BYTES)) {
-                if existing == bytes {
-                    self.reused += 1;
-                    self.by_source.insert(source.to_path_buf(), name.clone());
-                    return Ok(name);
+        let (stem, ext) = split_asset_name(&name);
+        // Re-use an identical asset already in the graph, including a suffixed
+        // one from an earlier collision (base.png occupied by other content,
+        // earlier import stored base_1.png). This keeps repeat imports from
+        // piling up base_2.png, base_3.png copies of the same picture.
+        let mut index = 0usize;
+        loop {
+            let candidate = if index == 0 {
+                name.clone()
+            } else {
+                format!("{stem}_{index}{ext}")
+            };
+            self.ensure_known_assets();
+            let actual = self
+                .known_assets
+                .as_ref()
+                .and_then(|names| names.get(&candidate.to_lowercase()).cloned());
+            let Some(actual) = actual else {
+                break;
+            };
+            if let Ok(id) = self.store.file_id(Area::Assets, &actual) {
+                if let Ok((existing, _)) = self.store.read(&id, Some(MAX_IMAGE_BYTES)) {
+                    if existing == bytes {
+                        self.reused += 1;
+                        self.by_source.insert(source.to_path_buf(), actual.clone());
+                        return Ok(actual);
+                    }
                 }
+            }
+            index += 1;
+            if index > 100_000 {
+                break;
             }
         }
         let stored = crate::assets::save_asset(self.store, &name, &bytes)?;
         self.imported += 1;
+        if let Some(names) = self.known_assets.as_mut() {
+            names.insert(stored.to_lowercase(), stored.clone());
+        }
         self.by_source.insert(source.to_path_buf(), stored.clone());
         Ok(stored)
+    }
+}
+
+/// Split an asset filename the way the store's unique naming does (compound
+/// extensions such as `.drawio.svg` stay in the extension).
+fn split_asset_name(name: &str) -> (&str, &str) {
+    let lower = name.to_ascii_lowercase();
+    for ext in [".drawio.svg", ".excalidraw.svg", ".excalidraw.png"] {
+        if lower.ends_with(ext) {
+            return name.split_at(name.len() - ext.len());
+        }
+    }
+    match name.rfind('.') {
+        Some(index) => name.split_at(index),
+        None => (name, ""),
     }
 }
 
@@ -1830,6 +1890,42 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn reimport_reuses_a_suffixed_asset_when_the_base_name_holds_other_bytes() {
+        let fixture = fixture();
+        fs::write(fixture.graph_root.join("assets/image.png"), b"existing").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("image.png"), b"new-bytes").unwrap();
+        fs::write(source.join("one.md"), "![x](image.png)\n").unwrap();
+
+        let first =
+            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
+                .unwrap();
+        assert_eq!(first.pages_imported, 1, "{first:?}");
+        assert_eq!(first.assets_imported, 1);
+        assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
+        assert!(page_text(&fixture, "one").contains("../assets/image_1.png"));
+
+        // A later import of another page with the same source picture reuses
+        // image_1.png instead of creating image_2.png.
+        fs::write(source.join("two.md"), "![y](image.png)\n").unwrap();
+        let second =
+            import_markdown_folder(&fixture.store, &fixture.host, &fixture.graph_root, &source)
+                .unwrap();
+        assert_eq!(second.pages_imported, 1, "{second:?}");
+        assert_eq!(second.pages_skipped, 1);
+        assert_eq!(second.assets_imported, 0, "{second:?}");
+        assert_eq!(second.assets_reused, 1, "{second:?}");
+        assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
+        assert!(page_text(&fixture, "two").contains("../assets/image_1.png"));
+        assert_eq!(
+            fs::read(fixture.graph_root.join("assets/image.png")).unwrap(),
+            b"existing"
+        );
     }
 
     #[test]
