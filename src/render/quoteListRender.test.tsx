@@ -18,8 +18,8 @@ it("renders list blocks inside a markdown quote", () => {
   const dispose = render(() => renderBlocks(blocks), host);
   const items = host.querySelectorAll("ul.md-list > li");
   expect(items.length).toBe(2);
-  expect(items[0].textContent).toContain("想");
-  expect(items[1].textContent).toContain("二");
+  expect(items[0].textContent).toBe("想");
+  expect(items[1].textContent).toBe("二");
   dispose();
   host.remove();
 });
@@ -47,7 +47,7 @@ it("renders a quote-list bullet block as a list", () => {
   const dispose = render(() => renderBlocks(blocks), host);
   const items = host.querySelectorAll("ul.md-list > li");
   expect(items.length).toBe(1);
-  expect(items[0].textContent).toContain("想");
+  expect(items[0].textContent).toBe("想");
   dispose();
   host.remove();
 });

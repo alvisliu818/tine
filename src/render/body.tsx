@@ -288,11 +288,14 @@ function quoteListItems(text: string, isOrg: boolean): AstListItem[] | null {
     if (!m) return null;
     const ordered = m[3] !== undefined;
     const number = ordered ? Number(m[3]) : undefined;
-    // Re-parse the item line: the bullet block's inline sequence is the item
-    // body with its marker already stripped (formatted text stays formatted).
-    const parsed = parseBlock(line, isOrg);
-    const bullet = parsed.find((b) => b.kind === "bullet");
-    const inline = bullet?.inline ?? [{ k: "plain", text: m[4], span: undefined }] as AstInline[];
+    // Parse the item BODY (marker already stripped by the regex): lsdoc keeps
+    // the `- ` marker inside a bullet's inline sequence, so parsing the full
+    // line would double the marker into the list item text.
+    const parsed = parseBlock(m[4], isOrg);
+    const first = parsed[0];
+    const inline = first && (first.kind === "paragraph" || first.kind === "bullet")
+      ? first.inline
+      : [{ k: "plain", text: m[4], span: undefined }] as AstInline[];
     items.push({
       ordered,
       ...(number !== undefined ? { number } : {}),
