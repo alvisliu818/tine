@@ -4,16 +4,16 @@ import { backend } from "./backend";
 import { preferenceReadCurrent, preferenceRevision, seedPreference, writePreference } from "./preferenceWrites";
 import { pushToast } from "./toasts";
 
-/** Device-local manual-save preference. When ON, edits stay in the window as
- * dirty input until the user explicitly saves (Ctrl/Cmd+S); the debounced
- * autosave and the background visibility flush are disabled. Default OFF keeps
- * Tine's ordinary autosave behaviour. */
+/** Device-local manual-save preference. When ON (the default), edits stay in
+ * the window as dirty input until the user explicitly saves (Ctrl/Cmd+S); the
+ * debounced autosave and the background visibility flush are disabled. OFF
+ * restores Tine's ordinary autosave behaviour. */
 const KEY = "manual_save";
 /** Device-local choice: when ON, leaving block/property editing saves that
  * page immediately. Default OFF keeps the dirty mark until Ctrl/Cmd+S. */
 const EXIT_KEY = "exit_edit_autosave";
 
-const [manual, setManual] = createSignal(false);
+const [manual, setManual] = createSignal(true);
 const [exitAuto, setExitAuto] = createSignal(false);
 
 /** Reactive: true when pages save only on an explicit Ctrl/Cmd+S. */
@@ -33,12 +33,12 @@ export function setExitEditAutoSave(on: boolean): void {
   writePreference(exitAuto, setExitAuto, on, (value) => backend().setAppBool(EXIT_KEY, value), msg("toast-save-exit-edit-autosave-failed"));
 }
 
-/** Load the device preferences at startup (default OFF = autosave). A read
+/** Load the device preferences at startup (default ON = manual save). A read
  * failure toasts and resolves; a later user write wins. */
 export async function initManualSaveSetting(): Promise<void> {
   const revision = preferenceRevision(manual);
   try {
-    const value = await backend().getAppBool(KEY, false);
+    const value = await backend().getAppBool(KEY, true);
     if (preferenceReadCurrent(manual, revision)) {
       setManual(value);
       seedPreference(manual);
