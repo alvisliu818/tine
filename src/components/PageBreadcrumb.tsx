@@ -498,6 +498,15 @@ export function PageBreadcrumb(props: {
   return (
     <>
       <div class="page-breadcrumb" classList={{ "page-breadcrumb-sticky": breadcrumbSticky() }} aria-label={t("page-breadcrumb-block-path")}
+        onWheel={(event) => {
+          const bar = event.currentTarget;
+          if (bar.scrollWidth <= bar.clientWidth) return;
+          const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+          if (!delta) return;
+          const before = bar.scrollLeft;
+          bar.scrollLeft = before + delta;
+          if (bar.scrollLeft !== before) event.preventDefault();
+        }}
         onPointerEnter={cancelClose}
         onPointerLeave={() => { if (menu()) closeSoon(); else clearTimers(); }}>
         <a class="crumb crumb-page page-breadcrumb-page"
