@@ -17,8 +17,8 @@ import { toggleListItemAtIndex, formatForBlock, node as docNode } from "../docum
 import { PropertyRows } from "./PropertyRows";
 import { isPropertyLine } from "./block";
 import { TableV2, tableV2Options, type TableV2Options } from "./tableV2";
-import { isQuarantined, parserReady } from "./parse";
-import { parseBody, renderedProperties, stripPlanningLines } from "./facets";
+import { isQuarantined, parserReady, parseBlock } from "./parse";
+import { parseBody, renderedProperties, stripPlanningLines, inlineText } from "./facets";
 import { createNearBlockMount } from "../createNearBlockMount";
 import { BeginQuery } from "../components/BeginQuery";
 import { inspectBeginQuery } from "./beginQuery";
@@ -153,7 +153,10 @@ export function renderBlocks(
   tableOptions?: TableV2Options,
 ): JSX.Element {
   const propertyEntries = renderedProperties(blocks, format);
-  const displayBlocks = blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries);
+  const displayBlocks = withQuoteListParagraphs(
+    blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries),
+    format,
+  );
   const content = (
     <For each={displayBlocks}>
       {(b, i) => (
@@ -252,6 +255,83 @@ export function calloutLead(b: Extract<AstBlock, { kind: "quote" }>): { lead: As
   return lead && match ? { lead, match } : null;
 }
 
+// mldoc/lsdoc keep `- item` lines inside a `>` quote as paragraph text (bullets
+// are suppressed in blockquote bodies). Re-parse quote paragraphs whose first
+// line is a list marker into real list blocks so `> - 想` renders as a list.
+const QUOTE_LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
+const QUOTE_LIST_ITEM = /^(\s*)([-*+]|(\d+)[.)])\s+(.*)$/;
+
+/** `> - item` lazy lines keep their `>` prefix when lsdoc moves them out of the
+ *  quote; strip it per line before matching list markers. */
+function stripQuotePrefix(line: string): string {
+  const m = /^\s*>\s?(.*)$/.exec(line);
+  return m ? m[1] : line;
+}
+
+/** Like `inlineText`, but soft/hard breaks contribute newlines (the quote-list
+ *  transform splits paragraphs back into source lines). */
+function inlineLinesText(inlines: readonly AstInline[]): string {
+  let out = "";
+  for (const i of inlines) {
+    if (i.k === "break" || i.k === "hardbreak") out += "\n";
+    else out += inlineText([i]);
+  }
+  return out;
+}
+
+function quoteListItems(text: string, isOrg: boolean): AstListItem[] | null {
+  const items: AstListItem[] = [];
+  for (const rawLine of text.split("\n")) {
+    const line = stripQuotePrefix(rawLine);
+    if (!QUOTE_LIST_LINE.test(line)) return null;
+    const m = QUOTE_LIST_ITEM.exec(line);
+    if (!m) return null;
+    const ordered = m[3] !== undefined;
+    const number = ordered ? Number(m[3]) : undefined;
+    // Re-parse the item line: the bullet block's inline sequence is the item
+    // body with its marker already stripped (formatted text stays formatted).
+    const parsed = parseBlock(line, isOrg);
+    const bullet = parsed.find((b) => b.kind === "bullet");
+    const inline = bullet?.inline ?? [{ k: "plain", text: m[4], span: undefined }] as AstInline[];
+    items.push({
+      ordered,
+      ...(number !== undefined ? { number } : {}),
+      indent: m[1].length,
+      content: [{ kind: "paragraph", inline }],
+      items: [],
+    });
+  }
+  return items;
+}
+
+function quoteChildrenWithLists(b: Extract<AstBlock, { kind: "quote" | "custom" }>, format: Format): AstBlock[] {
+  if (!parserReady()) return b.children;
+  const isOrg = format === "org";
+  return b.children.flatMap((child): AstBlock[] => {
+    if (child.kind !== "paragraph") return [child];
+    const text = inlineLinesText(child.inline);
+    if (!QUOTE_LIST_LINE.test(stripQuotePrefix(text))) return [child];
+    const items = quoteListItems(text, isOrg);
+    if (!items?.length) return [child];
+    return [{ kind: "list", items }];
+  });
+}
+
+/** lsdoc also splits `> - item` lazy lines out of the quote into a following
+ *  paragraph; a paragraph that starts with a list marker right after a quote
+ *  renders as the quote's list body. */
+function withQuoteListParagraphs(blocks: AstBlock[], format: Format): AstBlock[] {
+  return blocks.flatMap((b, i): AstBlock[] => {
+    if (b.kind !== "paragraph" || i === 0) return [b];
+    const prev = blocks[i - 1];
+    const afterQuote = prev.kind === "quote"
+      || (prev.kind === "custom" && prev.name.toLowerCase() === "quote");
+    if (!afterQuote) return [b];
+    const items = quoteListItems(inlineLinesText(b.inline), format === "org");
+    return items?.length ? [{ kind: "list", items }] : [b];
+  });
+}
+
 function renderQuote(b: Extract<AstBlock, { kind: "quote" }>, blockId?: string, macroExpansion = false, format: Format = "md", tableOptions?: TableV2Options): JSX.Element {
   const first = b.children[0];
   const m = calloutLead(b)?.match;
@@ -282,7 +362,7 @@ function renderQuote(b: Extract<AstBlock, { kind: "quote" }>, blockId?: string, 
       </div>
     );
   }
-  return <blockquote class="md-quote" {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(b.children, blockId, undefined, macroExpansion, format, tableOptions)}</blockquote>;
+  return <blockquote class="md-quote" {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(quoteChildrenWithLists(b, format), blockId, undefined, macroExpansion, format, tableOptions)}</blockquote>;
 }
 
 function renderCustom(b: Extract<AstBlock, { kind: "custom" }>, blockId?: string, macroExpansion = false, format: Format = "md", tableOptions?: TableV2Options): JSX.Element {
@@ -297,8 +377,7 @@ function renderCustom(b: Extract<AstBlock, { kind: "custom" }>, blockId?: string
       </div>
     );
   }
-  if (type === "quote") return <blockquote class="md-quote" {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(b.children, blockId, undefined, macroExpansion, format, tableOptions)}</blockquote>;
-  // OG 6e7afa8eb preserves non-special Custom blocks in a div whose class is
+  if (type === "quote") return <blockquote class="md-quote" {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(quoteChildrenWithLists(b, format), blockId, undefined, macroExpansion, format, tableOptions)}</blockquote>;  // OG 6e7afa8eb preserves non-special Custom blocks in a div whose class is
   // the custom name (og/src/main/frontend/components/block.cljs:3309-3313).
   return <div class={type} {...(coarseSpanAttrs(b.span) ?? {})}>{renderBlocks(b.children, blockId, undefined, macroExpansion, format, tableOptions)}</div>;
 }
