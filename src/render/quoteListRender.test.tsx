@@ -37,3 +37,17 @@ it("renders ordered list blocks inside a quote", () => {
   dispose();
   host.remove();
 });
+
+it("renders a quote-list bullet block as a list", () => {
+  // A top-level `> - 想` block: lsdoc yields a bullet whose inline keeps the
+  // full `> - 想` text; the renderer promotes it to a real list.
+  const blocks = parseBlock("> - 想", false);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => renderBlocks(blocks), host);
+  const items = host.querySelectorAll("ul.md-list > li");
+  expect(items.length).toBe(1);
+  expect(items[0].textContent).toContain("想");
+  dispose();
+  host.remove();
+});

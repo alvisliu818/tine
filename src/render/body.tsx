@@ -153,7 +153,7 @@ export function renderBlocks(
   tableOptions?: TableV2Options,
 ): JSX.Element {
   const propertyEntries = renderedProperties(blocks, format);
-  const displayBlocks = withQuoteListParagraphs(
+  const displayBlocks = withQuoteListBlocks(
     blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries),
     format,
   );
@@ -317,17 +317,23 @@ function quoteChildrenWithLists(b: Extract<AstBlock, { kind: "quote" | "custom" 
   });
 }
 
-/** lsdoc also splits `> - item` lazy lines out of the quote into a following
- *  paragraph; a paragraph that starts with a list marker right after a quote
- *  renders as the quote's list body. */
-function withQuoteListParagraphs(blocks: AstBlock[], format: Format): AstBlock[] {
+/** Quote-list blocks: lsdoc keeps `- item` lines inside `>` quotes as plain
+ *  paragraph/bullet text (and splits lazy `> - item` lines out of the quote
+ *  with their `>` prefix intact). Any bullet/paragraph whose lines — after
+ *  stripping `> ` prefixes — are all list markers renders as a real list. */
+function withQuoteListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
   return blocks.flatMap((b, i): AstBlock[] => {
-    if (b.kind !== "paragraph" || i === 0) return [b];
+    if (b.kind !== "bullet" && b.kind !== "paragraph") return [b];
+    const rawLines = inlineLinesText(b.inline).split("\n");
+    const stripped = rawLines.map(stripQuotePrefix);
+    const nonblank = stripped.filter((line) => line.trim().length > 0);
+    if (nonblank.length === 0 || !nonblank.every((line) => QUOTE_LIST_LINE.test(line))) return [b];
+    const quoted = rawLines.some((line) => /^\s*>/.test(line));
     const prev = blocks[i - 1];
-    const afterQuote = prev.kind === "quote"
-      || (prev.kind === "custom" && prev.name.toLowerCase() === "quote");
-    if (!afterQuote) return [b];
-    const items = quoteListItems(inlineLinesText(b.inline), format === "org");
+    const afterQuote = !!prev && (prev.kind === "quote"
+      || (prev.kind === "custom" && prev.name.toLowerCase() === "quote"));
+    if (!quoted && !afterQuote) return [b];
+    const items = quoteListItems(rawLines.join("\n"), format === "org");
     return items?.length ? [{ kind: "list", items }] : [b];
   });
 }
