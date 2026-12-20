@@ -6,7 +6,7 @@ import { bindingOwner, readOwned, writeOwned, type Owned, type WriteOwner } from
 import { defaultPageTemplateBlocks } from "./document";
 import { pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
-import { resolvedTarget } from "./pageIndex";
+import { resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
 import type { BlockDto } from "./types";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
 
@@ -181,6 +181,16 @@ function notifyImportResult(result: ImportMarkdownResult): void {
   }), attention ? "warn" : "success", attention ? { sticky: true } : {});
 }
 
+/** The physical page files the inventory gained while the import ran. A folder
+ *  import knows no page names itself, so a host that reports counts alone (an
+ *  older bridge) still gets clickable rows named by the store. */
+async function pagesCreatedSince(before: ReadonlySet<string>): Promise<{ relative: string; pageName: string }[]> {
+  await refreshPageIndex();
+  return (allPages() ?? [])
+    .filter((page) => !before.has(page.path))
+    .map((page) => ({ relative: page.name, pageName: page.name }));
+}
+
 async function runImport(
   owner: WriteOwner,
   path: string,
@@ -191,6 +201,10 @@ async function runImport(
   setImporting(true);
   setImportView(emptyImportView(path));
   setImportPanelOpen(true);
+  // The inventory before the run (null until the first load): the fallback page
+  // list for a host whose result carries counts only.
+  const beforeFiles = allPages()?.map((page) => page.path);
+  const beforePaths = beforeFiles ? new Set(beforeFiles) : null;
   // The desktop host reports each page; a host without the event (an older
   // bridge) leaves the panel on its scanning state and still gets the result.
   let stopProgress = () => {};
@@ -205,18 +219,24 @@ async function runImport(
   // Null when nothing was imported: the graph changed under the run (the run
   // was dropped), or it failed, which the error toast reports.
   let imported: ImportMarkdownResult | null = null;
+  let rows = knownPages;
   try {
     const outcome = await writeOwned(owner, run(path));
     if (outcome.kind !== "stale") {
       imported = outcome.value;
-      if (imported.pages_imported > 0) bumpPageInventoryRev();
+      if (imported.pages_imported > 0) {
+        bumpPageInventoryRev();
+        if ((imported.pages ?? []).length === 0 && rows.length === 0 && beforePaths) {
+          rows = await pagesCreatedSince(beforePaths);
+        }
+      }
       notifyImportResult(imported);
     }
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
   } finally {
     stopProgress();
-    finishImportView(path, imported, knownPages);
+    finishImportView(path, imported, rows);
     setImporting(false);
   }
   return imported;

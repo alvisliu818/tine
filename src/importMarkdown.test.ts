@@ -288,3 +288,27 @@ it("lists a single-file import's page when the host reports counts alone", async
     warning: null,
   }]);
 });
+
+it("lists a folder import's new pages from the inventory when the host reports counts alone", async () => {
+  await seedGraph();
+  const inventory = (names: string[], rev: string) => ({
+    rev,
+    entries: names.map((name) => ({
+      key: pageIdentityKey(name), name, is_journal: false, day: null,
+      target: { kind: "existing" as const, id: `pages/${name}.md`, others: [] },
+    })),
+  });
+  const pageInventory = vi.spyOn(backend(), "pageInventory").mockResolvedValueOnce(inventory(["Existing"], "1"));
+  pageInventory.mockResolvedValue(inventory(["Existing", "notes/A", "notes/B"], "2"));
+  await refreshPageIndex();
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  vi.spyOn(backend(), "importMarkdownFolder" as never).mockResolvedValue({
+    pages_imported: 2, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFolderFromPicker();
+  const view = markdownImportView();
+  expect(view?.items.map((item) => item.pageName)).toEqual(["notes/A", "notes/B"]);
+  expect(view?.counts).toEqual({ imported: 2, skipped: 0, failed: 0 });
+});
