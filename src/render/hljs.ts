@@ -45,6 +45,12 @@ export function loadHljs(): Promise<CommonHljs> {
           }
         })
       );
+      // MySQL has no highlight.js grammar of its own; the SQL grammar is the
+      // dialect grammar for it. Without this alias a ```mysql fence missed
+      // `getLanguage` and fell back to auto-detection.
+      if (hljs.getLanguage("sql") && !hljs.getLanguage("mysql")) {
+        hljs.registerAliases(["mysql"], { languageName: "sql" });
+      }
       return hljs;
     });
   }

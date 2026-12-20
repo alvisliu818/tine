@@ -46,4 +46,14 @@ describe("loadHljs", () => {
     expect(html).toContain("FROM");
     expect(html).toContain("RUN");
   });
+
+  it("highlights a MySQL fence with the SQL grammar", async () => {
+    const hljs = await loadHljs();
+    expect(hljs.getLanguage("mysql")?.name).toBe("SQL");
+    const html = hljs.highlight("SELECT id FROM users WHERE name = 'ada' LIMIT 1", {
+      language: "mysql",
+    }).value;
+    expect(html).toContain('class="hljs-keyword"');
+    expect(html).toContain("SELECT");
+  });
 });
