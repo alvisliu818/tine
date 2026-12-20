@@ -4,18 +4,21 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { switcherPage } from "./document/convert";
-import { createPage, flushPage } from "./document/host/wiring";
+import { createPage, flushPage, isDirty } from "./document/host/wiring";
 import { bindTestHost } from "./document/host/wiring.test.support";
 import { doc, pageByName } from "./document/model";
 import { resetStore } from "./document/workingSet";
+import { resetManualSaveForTests } from "./manualSave";
 import { parseScrollOffset, readScrollMemory, writeScrollMemory } from "./scrollMemory";
 
 beforeEach(async () => {
   resetStore();
+  resetManualSaveForTests(false);
   await bindTestHost();
 });
 afterEach(() => {
   resetStore();
+  resetManualSaveForTests(false);
   vi.restoreAllMocks();
 });
 
@@ -61,6 +64,21 @@ it("writes no scroll property when embedded in Obsidian", async () => {
     if (previous === undefined) delete g.window;
     else g.window = previous;
   }
+});
+
+it("writes no scroll property while the window saves only on Ctrl/Cmd+S", async () => {
+  await createPage("Scroll", switcherPage("Scroll"));
+  resetManualSaveForTests(true);
+  // Saving the session (a sidebar toggle, a tab switch) snapshots every open
+  // route: a reading position must not dirty a note nobody edited.
+  writeScrollMemory("Scroll", null, 640);
+  expect(pageByName("Scroll")!.preBlock ?? "").not.toContain("tine.scroll");
+  expect(isDirty("Scroll")).toBe(false);
+  // An autosave window keeps the memory in the note.
+  resetManualSaveForTests(false);
+  writeScrollMemory("Scroll", null, 640);
+  expect(pageByName("Scroll")!.preBlock ?? "").toContain("tine.scroll:: 640");
+  await flushPage("Scroll");
 });
 
 it("reads a stored offset defensively", () => {
