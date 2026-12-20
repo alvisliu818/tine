@@ -214,6 +214,7 @@ it("imports a picked file under a renamed page", async () => {
   } as never);
   expect(await importMarkdownFileWithName("C:/vault/Note.md", "Note 2")).toBe(true);
   expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2", undefined);
+  expect(markdownImportView()?.items[0]).toMatchObject({ pageName: "Note 2", status: "imported" });
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });
 
@@ -269,4 +270,21 @@ it("fills the panel from the result when no progress event arrived", async () =>
     warning: null,
   }]);
   expect(view?.counts).toEqual({ imported: 1, skipped: 0, failed: 0 });
+});
+
+it("lists a single-file import's page when the host reports counts alone", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:\\vault\\day05 项目.md");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFileFromPicker();
+  expect(markdownImportView()?.items).toEqual([{
+    relative: "day05 项目.md",
+    pageName: "day05 项目",
+    status: "imported",
+    warning: null,
+  }]);
 });

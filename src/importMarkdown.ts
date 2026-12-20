@@ -88,9 +88,15 @@ function applyImportProgress(source: string, progress: MarkdownImportProgress): 
 
 /** Stop the progress bar and let the result summary settle the counts. The
  *  result's page list also fills any row whose progress event was missed (an
- *  older host, or a listener that started after a very fast import). Does
- *  nothing when the panel was closed or the graph moved on. */
-function finishImportView(source: string, result: ImportMarkdownResult | null): void {
+ *  older host, or a listener that started after a very fast import). A
+ *  single-file import knows its page name itself, so the row is added even when
+ *  the host reports counts alone. Does nothing when the panel was closed or the
+ *  graph moved on. */
+function finishImportView(
+  source: string,
+  result: ImportMarkdownResult | null,
+  knownPages: readonly { relative: string; pageName: string }[],
+): void {
   const view = markdownImportView();
   if (!view || view.source !== source) return;
   const counts = result
@@ -99,17 +105,18 @@ function finishImportView(source: string, result: ImportMarkdownResult | null): 
   let items = view.items;
   if (result) {
     items = view.items.slice();
-    // An older host may not send the page list yet; the counts still settle.
-    for (const page of result.pages ?? []) {
-      const at = items.findIndex((candidate) => candidate.relative === page.relative);
-      const item: MarkdownImportItem = {
-        relative: page.relative,
-        pageName: page.page_name,
-        status: "imported",
-        warning: null,
-      };
+    const addImported = (relative: string, pageName: string) => {
+      const at = items.findIndex((candidate) => candidate.relative === relative || candidate.pageName === pageName);
+      const item: MarkdownImportItem = { relative, pageName, status: "imported", warning: null };
       if (at >= 0) items[at] = item;
       else items.push(item);
+    };
+    const pages = result.pages ?? [];
+    for (const page of pages) addImported(page.relative, page.page_name);
+    // An older host sends no page list; a single-file import still knows the one
+    // page it asked for, so it stays clickable in the panel.
+    if (pages.length === 0 && result.pages_imported > 0) {
+      for (const page of knownPages) addImported(page.relative, page.pageName);
     }
   }
   const done = counts.imported + counts.skipped + counts.failed;
@@ -128,9 +135,12 @@ export interface FolderImportConflicts {
   result: ImportMarkdownResult;
 }
 
+function markdownFileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
 function markdownFileStem(path: string): string {
-  const name = path.split(/[\\/]/).pop() ?? "";
-  return name.replace(/\.(md|markdown)$/i, "");
+  return markdownFileName(path).replace(/\.(md|markdown)$/i, "");
 }
 
 /** Whether `name` is free for an imported page: the store's page inventory
@@ -175,6 +185,7 @@ async function runImport(
   owner: WriteOwner,
   path: string,
   run: (path: string) => Promise<ImportMarkdownResult>,
+  knownPages: readonly { relative: string; pageName: string }[] = [],
 ): Promise<ImportMarkdownResult | null> {
   if (importing()) return null;
   setImporting(true);
@@ -205,7 +216,7 @@ async function runImport(
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
   } finally {
     stopProgress();
-    finishImportView(path, imported);
+    finishImportView(path, imported, knownPages);
     setImporting(false);
   }
   return imported;
@@ -302,7 +313,12 @@ export async function importMarkdownFileFromPicker(
     return;
   }
   const templateBlocks = await importTemplateBlocks();
-  await runImport(owner, file, (path) => api.importMarkdownFile!(path, undefined, templateBlocks));
+  await runImport(
+    owner,
+    file,
+    (path) => api.importMarkdownFile!(path, undefined, templateBlocks),
+    originalName ? [{ relative: markdownFileName(file), pageName: originalName }] : [],
+  );
 }
 
 /** Import a picked Markdown file under a user-chosen page name (duplicate-name
@@ -317,7 +333,12 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
     return false;
   }
   const templateBlocks = await importTemplateBlocks();
-  const result = await runImport(owner, path, (target) => api.importMarkdownFile!(target, pageName, templateBlocks));
+  const result = await runImport(
+    owner,
+    path,
+    (target) => api.importMarkdownFile!(target, pageName, templateBlocks),
+    [{ relative: markdownFileName(path), pageName }],
+  );
   return result !== null && result.pages_imported > 0;
 }
 
