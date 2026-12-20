@@ -34,6 +34,7 @@ import { installReloadOnFocus, refreshingFromDisk, subscribeWatcherFreshness, tr
 import { subscribeAssetChanges } from "./assetRefresh";
 import { initConflictPolicy } from "./conflictPolicy";
 import { RightSidebar } from "./components/RightSidebar";
+import { MarkdownImportPanel } from "./components/MarkdownImportPanel";
 import { MobileKeyboardToolbar } from "./components/MobileKeyboardToolbar";
 import { RenderedSelectionToolbar } from "./components/RenderedSelectionToolbar";
 import {
@@ -1445,6 +1446,7 @@ export function App(): JSX.Element {
           </DrawerBackground>
         </Show>
       </DrawerBackground>
+      <FailureBoundary region="The Markdown import"><MarkdownImportPanel /></FailureBoundary>
       <MobileDrawerController />
       <DrawerBackground class="drawer-floating-background" blockedBy="any">
         <Show when={focusMode()}>

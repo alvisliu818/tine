@@ -1337,6 +1337,17 @@ export interface MessageArgs {
   "import-markdown-result": { "failed": string | number; "images": string | number; "missing": string | number; "pages": string | number; "skipped": string | number };
   "import-markdown-title": {};
   "import-markdown-unavailable": {};
+  "import-progress-close": {};
+  "import-progress-count": { "done": string | number; "total": string | number };
+  "import-progress-open": {};
+  "import-progress-pending": { "count": string | number };
+  "import-progress-scanning": {};
+  "import-progress-status-failed": {};
+  "import-progress-status-imported": {};
+  "import-progress-status-importing": {};
+  "import-progress-status-skipped": {};
+  "import-progress-summary": { "failed": string | number; "imported": string | number; "skipped": string | number };
+  "import-progress-title": {};
   "import-rename-checking": {};
   "import-rename-importing": {};
   "import-rename-label": {};

@@ -10,6 +10,7 @@ import { orderedLane } from "./orderedWrites";
 import { REFRESH_READ_COMMANDS, trackRefreshRead } from "./refreshReads";
 import { timingNamesForCommand } from "./focusTiming";
 import type { GraphVerificationProgress, GraphVerificationReport } from "./graphVerification";
+import type { MarkdownImportProgress } from "./backendTypes";
 import type {
   ExecutionContext,
   ExplainEmptyResult,
@@ -1075,6 +1076,7 @@ class TauriBackend implements Backend {
   cancelGraphVerification(operationId: string) { return this.call<void>("cancel_graph_verification", { operationId }); }
   saveGraphVerificationReport(text: string) { return this.call<boolean>("save_graph_verification_report", { text }); }
   onGraphVerificationProgress(cb: (progress: GraphVerificationProgress) => void) { return this.on("graph-verification-progress", cb); }
+  onMarkdownImportProgress(cb: (progress: MarkdownImportProgress) => void) { return this.on("import-markdown-progress", cb); }
   diagnosticSessionActive(active: boolean) {
     return this.call<void>("diagnostic_session_active", { active });
   }

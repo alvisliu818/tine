@@ -25,7 +25,11 @@ use tine_store::{PageId, Resolved, StoreError, WholeGraph};
 mod browser_core_fixture_tests;
 mod device_reads;
 pub(crate) mod discovery;
+mod import_markdown;
 mod templates;
+pub(crate) use import_markdown::{
+    import_markdown_file, import_markdown_folder, import_markdown_folder_entry,
+};
 
 pub(crate) fn feature_asset_error(error: std::io::Error, slot: &GraphSlot) -> String {
     tine_graph_features::assets::error_for_user(&slot.store, error)
@@ -418,81 +422,6 @@ pub(crate) async fn copy_guide_into_graph(
             &slot.store,
             slot.host_slot()?.running()?,
             &title,
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-pub(crate) async fn import_markdown_folder(
-    path: String,
-    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
-    state: GraphContext<'_>,
-) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let host_slot = slot.host_slot()?;
-        let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_folder(
-            &slot.store,
-            host,
-            &slot.root_key,
-            std::path::Path::new(&path),
-            template_blocks.as_deref(),
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-pub(crate) async fn import_markdown_folder_entry(
-    source_root: String,
-    relative: String,
-    page_name: String,
-    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
-    state: GraphContext<'_>,
-) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let host_slot = slot.host_slot()?;
-        let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_folder_entry(
-            &slot.store,
-            host,
-            &slot.root_key,
-            std::path::Path::new(&source_root),
-            &relative,
-            &page_name,
-            template_blocks.as_deref(),
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-pub(crate) async fn import_markdown_file(
-    path: String,
-    page_name: Option<String>,
-    template_blocks: Option<Vec<tine_core::model::BlockDto>>,
-    state: GraphContext<'_>,
-) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
-    let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let host_slot = slot.host_slot()?;
-        let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_file_as(
-            &slot.store,
-            host,
-            &slot.root_key,
-            std::path::Path::new(&path),
-            page_name.as_deref(),
-            template_blocks.as_deref(),
         )
         .map_err(|error| error.to_string())
     })

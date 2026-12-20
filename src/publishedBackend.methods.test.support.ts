@@ -152,6 +152,7 @@ export const PUBLISHED_CONSTANT_METHODS = [
   "onGraphWatchStatus",
   "onGraphUnreadablePages",
   "onGraphVerificationProgress",
+  "onMarkdownImportProgress",
   "pageWindowReloaded",
   "pageOwed",
   "onPageMail",

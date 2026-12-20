@@ -477,6 +477,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async cancelGraphVerification(): Promise<void> {},
     async saveGraphVerificationReport(): Promise<boolean> { return false; },
     async onGraphVerificationProgress(): Promise<() => void> { return () => {}; },
+    async onMarkdownImportProgress(): Promise<() => void> { return () => {}; },
     async diagnosticSessionActive(): Promise<void> { /* no session marker in the mock */ },
     async diagnosticFrontendEvent(kind: DiagnosticFrontendKind): Promise<void> { mockDiagnostics.push(kind); },
     async localClock() {

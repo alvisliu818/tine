@@ -41,4 +41,10 @@ conflict naming). Then the files the Obsidian-outline work pushed across 1,500:
 `page_host/mod.rs`, `router.ts`, `keybindings.ts`, `Page.tsx`. Until a split
 lands, these files may not grow.
 
+Since the freeze (2026-12-20): `import_markdown.rs` was split — its Markdown
+image-rewrite parser moved to `import_markdown/rewrite.rs` and its production
+size fell below 1,500; the three Markdown import commands moved to
+`commands/import_markdown.rs`. Both new files are far below the limit, and a
+shrunk baseline entry needs no snapshot change.
+
 The failure names PARITY-CAMPAIGN §3 "Right shape" and asks for a seam split.

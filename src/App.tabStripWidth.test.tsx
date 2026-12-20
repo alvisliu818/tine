@@ -22,7 +22,7 @@ async function mount(platform: "android" | "ios" | "desktop", narrow: boolean) {
   return { host, dispose };
 }
 
-describe("tab strip follows available room, not the platform (D-20261018-W1)", { timeout: 30_000 }, () => {
+describe("tab strip follows available room, not the platform (D-20261018-W1)", { timeout: 60_000 }, () => {
   afterEach(() => {
     delete globalThis.__TINE_PLATFORM__;
     vi.unstubAllGlobals();

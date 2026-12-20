@@ -1,18 +1,97 @@
 import { createSignal } from "solid-js";
 import { msg, t } from "./i18n";
 import { backend } from "./backend";
+import { graphScopedSignal } from "./binding";
 import { bindingOwner, readOwned, writeOwned, type Owned, type WriteOwner } from "./owned";
 import { defaultPageTemplateBlocks } from "./document";
-import { dismissToast, pushToast } from "./toasts";
+import { pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
 import { resolvedTarget } from "./pageIndex";
 import type { BlockDto } from "./types";
-import type { ImportMarkdownResult } from "./backendTypes";
+import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
 
 const [importing, setImporting] = createSignal(false);
 
 /** Reactive: a Markdown import is currently running. */
 export const importingMarkdown = importing;
+
+/** One file's row in the import panel. */
+export interface MarkdownImportItem {
+  relative: string;
+  pageName: string;
+  status: MarkdownImportProgress["status"];
+  warning: string | null;
+}
+
+/** The import panel's state: every file seen so far, the running totals, and
+ *  whether the import is still running. Held per graph binding so a graph
+ *  switch cannot leave one graph's page names on another graph's panel. */
+export interface MarkdownImportView {
+  source: string;
+  total: number;
+  done: number;
+  running: boolean;
+  items: MarkdownImportItem[];
+  counts: { imported: number; skipped: number; failed: number };
+}
+
+const [importView, setImportView] = graphScopedSignal<MarkdownImportView>();
+/** Reactive: the Markdown import panel, or null when there is none. */
+export const markdownImportView = importView;
+
+/** Close the import panel; a running import keeps going and still reports its
+ *  result toast. */
+export function dismissMarkdownImportView(): void {
+  setImportView(null);
+}
+
+/** Test seam: set the panel without running an import. */
+export function setMarkdownImportViewForTests(view: MarkdownImportView | null): void {
+  setImportView(view);
+}
+
+function emptyImportView(source: string): MarkdownImportView {
+  return { source, total: 0, done: 0, running: true, items: [], counts: { imported: 0, skipped: 0, failed: 0 } };
+}
+
+/** Fold one backend event into the panel. A page is keyed by its source file:
+ *  `importing` replaces the previous state, the final status counts once. */
+function applyImportProgress(source: string, progress: MarkdownImportProgress): void {
+  const held = markdownImportView();
+  const view = held && held.source === source ? held : emptyImportView(source);
+  const items = view.items.slice();
+  const item: MarkdownImportItem = {
+    relative: progress.relative,
+    pageName: progress.page_name,
+    status: progress.status,
+    warning: progress.warning,
+  };
+  const at = items.findIndex((candidate) => candidate.relative === progress.relative);
+  if (at >= 0) items[at] = item;
+  else items.push(item);
+  const counts = { imported: 0, skipped: 0, failed: 0 };
+  let done = 0;
+  for (const candidate of items) {
+    if (candidate.status === "importing") continue;
+    done += 1;
+    if (candidate.status === "imported") counts.imported += 1;
+    else if (candidate.status === "skipped") counts.skipped += 1;
+    else counts.failed += 1;
+  }
+  setImportView({ ...view, total: progress.total, items, done, counts });
+}
+
+/** Stop the progress bar and let the result summary settle the counts. Does
+ *  nothing when the panel was closed or the graph moved on. */
+function finishImportView(source: string, result: ImportMarkdownResult | null): void {
+  const view = markdownImportView();
+  if (!view || view.source !== source) return;
+  const counts = result
+    ? { imported: result.pages_imported, skipped: result.pages_skipped, failed: result.pages_failed }
+    : view.counts;
+  const done = counts.imported + counts.skipped + counts.failed;
+  setImportView({ ...view, running: false, counts, done, total: Math.max(view.total, done) });
+}
 
 /** A picked Markdown file whose default page name already exists. */
 export interface ImportDuplicatePrompt {
@@ -72,12 +151,22 @@ function notifyImportResult(result: ImportMarkdownResult): void {
 async function runImport(
   owner: WriteOwner,
   path: string,
-  progressId: "import-markdown-importing" | "import-markdown-file-importing",
   run: (path: string) => Promise<ImportMarkdownResult>,
 ): Promise<ImportMarkdownResult | null> {
   if (importing()) return null;
   setImporting(true);
-  const progressToastId = pushToast(msg(progressId, { path }), "info", { sticky: true });
+  setImportView(emptyImportView(path));
+  // The desktop host reports each page; a host without the event (an older
+  // bridge) leaves the panel on its scanning state and still gets the result.
+  let stopProgress = () => {};
+  const subscribe = backend().onMarkdownImportProgress;
+  if (typeof subscribe === "function") {
+    try {
+      stopProgress = await subscribe.call(backend(), (progress) => applyImportProgress(path, progress));
+    } catch {
+      // No per-page progress: the summary below is still reported.
+    }
+  }
   // Null when nothing was imported: the graph changed under the run (the run
   // was dropped), or it failed, which the error toast reports.
   let imported: ImportMarkdownResult | null = null;
@@ -91,7 +180,8 @@ async function runImport(
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
   } finally {
-    dismissToast(progressToastId);
+    stopProgress();
+    finishImportView(path, imported);
     setImporting(false);
   }
   return imported;
@@ -137,7 +227,7 @@ export async function importMarkdownFolderFromPicker(
     return;
   }
   const templateBlocks = await importTemplateBlocks();
-  const result = await runImport(owner, folder, "import-markdown-importing", (path) => api.importMarkdownFolder!(path, templateBlocks));
+  const result = await runImport(owner, folder, (path) => api.importMarkdownFolder!(path, templateBlocks));
   if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
@@ -188,7 +278,7 @@ export async function importMarkdownFileFromPicker(
     return;
   }
   const templateBlocks = await importTemplateBlocks();
-  await runImport(owner, file, "import-markdown-file-importing", (path) => api.importMarkdownFile!(path, undefined, templateBlocks));
+  await runImport(owner, file, (path) => api.importMarkdownFile!(path, undefined, templateBlocks));
 }
 
 /** Import a picked Markdown file under a user-chosen page name (duplicate-name
@@ -203,7 +293,7 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
     return false;
   }
   const templateBlocks = await importTemplateBlocks();
-  const result = await runImport(owner, path, "import-markdown-file-importing", (target) => api.importMarkdownFile!(target, pageName, templateBlocks));
+  const result = await runImport(owner, path, (target) => api.importMarkdownFile!(target, pageName, templateBlocks));
   return result !== null && result.pages_imported > 0;
 }
 

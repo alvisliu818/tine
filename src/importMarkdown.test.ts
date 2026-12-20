@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderEntryWithName, importMarkdownFolderFromPicker } from "./importMarkdown";
+import { dismissMarkdownImportView, importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderEntryWithName, importMarkdownFolderFromPicker, markdownImportView } from "./importMarkdown";
 import { graphMeta, setGraphMeta } from "./graphSession";
 import { pageIdentityKey } from "./pageIdentity";
 import { refreshPageIndex, resetPageIndex } from "./pageIndex";
 import { setToasts, toasts } from "./toasts";
+import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
 
 async function seedGraph() {
   const result = await backend().loadGraph("");
@@ -22,6 +23,7 @@ async function listPages(...names: string[]) {
 }
 
 afterEach(() => {
+  dismissMarkdownImportView();
   setToasts([]);
   setGraphMeta(null);
   resetPageIndex();
@@ -213,4 +215,36 @@ it("imports a picked file under a renamed page", async () => {
   expect(await importMarkdownFileWithName("C:/vault/Note.md", "Note 2")).toBe(true);
   expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2", undefined);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
+});
+
+it("shows each file in the import panel and settles the summary from the result", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  let deliver: ((progress: MarkdownImportProgress) => void) | undefined;
+  vi.spyOn(backend(), "onMarkdownImportProgress").mockImplementation(async (cb) => {
+    deliver = cb;
+    return () => {};
+  });
+  let finish!: (result: ImportMarkdownResult) => void;
+  vi.spyOn(backend(), "importMarkdownFolder" as never).mockImplementation((() =>
+    new Promise((resolve) => { finish = resolve; })) as never);
+  const running = importMarkdownFolderFromPicker();
+  await vi.waitFor(() => expect(deliver).toBeDefined());
+  deliver!({ index: 1, total: 2, relative: "notes/A.md", page_name: "notes/A", status: "importing", warning: null });
+  await vi.waitFor(() => expect(markdownImportView()?.items).toHaveLength(1));
+  expect(markdownImportView()?.items[0]).toMatchObject({ pageName: "notes/A", status: "importing" });
+  expect(markdownImportView()?.total).toBe(2);
+  deliver!({ index: 1, total: 2, relative: "notes/A.md", page_name: "notes/A", status: "imported", warning: null });
+  deliver!({ index: 2, total: 2, relative: "notes/B.md", page_name: "notes/B", status: "failed", warning: "notes/B.md: unreadable" });
+  await vi.waitFor(() => expect(markdownImportView()?.counts).toEqual({ imported: 1, skipped: 0, failed: 1 }));
+  finish({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 1, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: ["notes/B.md: unreadable"], conflicts: [],
+  });
+  await running;
+  const view = markdownImportView();
+  expect(view?.running).toBe(false);
+  expect(view?.done).toBe(2);
+  expect(view?.source).toBe("C:/vault");
 });

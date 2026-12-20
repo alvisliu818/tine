@@ -51,6 +51,7 @@ import "./styles/namespacesView.css";
 import "./styles/comments.css";
 import "./styles/region-failure.css";
 import "./styles/published.css";
+import "./styles/importPanel.css";
 
 // The ES5 check already explains GH #572; preserve its card and reveal the window.
 if ((window as { __tineUnsupportedEngine?: boolean }).__tineUnsupportedEngine) {

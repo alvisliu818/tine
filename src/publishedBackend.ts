@@ -419,6 +419,7 @@ export function publishedBackend(load: () => Promise<{ name: string; read: Graph
     onGraphWatchStatus: unsubscribed,
     onGraphUnreadablePages: unsubscribed,
     onGraphVerificationProgress: unsubscribed,
+    onMarkdownImportProgress: unsubscribed,
     // A read-only export binds a page host that never holds a page: every page
     // command is refused, so there is no mail, no debt and no draft file.
     async pageWindowReloaded() {

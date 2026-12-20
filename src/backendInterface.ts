@@ -43,7 +43,7 @@ import type {
   QueryPublicationPlan,
   PublicationReceipt,
 } from "./types";
-import type { GraphFolderPickResult, PreparedGraphFolder, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheLoad, LoadGraphResult, GraphAccessInspection, TrayStatus, GitAutocommitStatus, GitPolicy, GitSyncStatus } from "./backendTypes";
+import type { GraphFolderPickResult, PreparedGraphFolder, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheLoad, LoadGraphResult, GraphAccessInspection, TrayStatus, GitAutocommitStatus, GitPolicy, GitSyncStatus, MarkdownImportProgress } from "./backendTypes";
 import type { EditKinds } from "./editKind";
 import type { SheetExport, SheetInput, SheetScope } from "./sheet/staticExport";
 import type { NativeTineLinks } from "./nativeTineLinks";
@@ -516,6 +516,8 @@ export interface Backend {
   listTemplates(name?: string): Promise<TemplateDto[]>;
   /** Template names in discovery order, duplicates included; no insertion bodies. */
   listTemplateNames(): Promise<string[]>;
+  /** One page at a time while a Markdown import runs (folder or single file). */
+  onMarkdownImportProgress(cb: (progress: MarkdownImportProgress) => void): Promise<() => void>;
   /** The shared Obsidian new-note template (Templater-rendered) as Tine page
    *  properties and body, or null when none is configured. The host owns the
    *  file; this is a read, not a page in the graph. */

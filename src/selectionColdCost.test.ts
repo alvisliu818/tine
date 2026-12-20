@@ -71,6 +71,10 @@ const rows: object[] = [];
 // entire job in which they were dereferenced. Normal CI pins counts and the two
 // release invariants; the full heap measurement table is opt-in.
 const measuring = !!process.env.SEL_COST_OUTPUT;
+// The 500 ms interaction budget is a wall-clock gate. A sharded, parallel run
+// charges another worker's scheduler pause to this sample, so the gate runs in
+// the serial `pnpm run test:perf` step; shards still pin every count invariant.
+const perfGate = !!process.env.TINE_PERF_GATE;
 let gc: (() => void) | undefined;
 async function heap() {
   if (!gc) {
@@ -153,7 +157,8 @@ it.each([1000, 10000, 50000].flatMap(size => (["flat", "deep", "folded"] as Shap
     if (measuring) writeFileSync(process.env.SEL_COST_OUTPUT!, JSON.stringify(rows, null, 2));
     // First selection must fit the 500 ms interaction budget at 10k blocks,
     // including the counter instrumentation (Ryzen 5 8600G reference host).
-    if (size === 10000 && shape === "deep") expect.soft(ms).toBeLessThan(500);
+    // Enforced by `pnpm run test:perf`, never by a parallel shard.
+    if (perfGate && size === 10000 && shape === "deep") expect.soft(ms).toBeLessThan(500);
     expect(counts.reads).toBeLessThanOrEqual(visible * (shape === "deep" ? 12 : 9) + 64);
     expect(counts.nodesVisited).toBeLessThanOrEqual(visible + 32);
     expect(counts.childEntries).toBeLessThanOrEqual(1);

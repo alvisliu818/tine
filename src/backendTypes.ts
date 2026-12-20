@@ -282,6 +282,17 @@ export interface ImportMarkdownResult {
   conflicts: MarkdownImportConflict[];
 }
 
+/** One page's progress while a Markdown import runs; `importing` is sent when
+ *  its file is read, then `imported`, `skipped` (duplicate name) or `failed`. */
+export interface MarkdownImportProgress {
+  index: number;
+  total: number;
+  relative: string;
+  page_name: string;
+  status: "importing" | "imported" | "skipped" | "failed";
+  warning: string | null;
+}
+
 export interface ClipboardAssetFile {
   path: string;
   name: string;

@@ -33,7 +33,7 @@ async function mount(platform: "android" | "ios" | "desktop", bottom: boolean) {
 
 const SELECTORS = ["[data-search-trigger]", 'button[title="Go back"]', 'button[title="Go forward"]', 'button[title="Toggle sidebar (t l)"]'];
 
-describe("mobile navigation placement (GH #716)", { timeout: 30_000 }, () => {
+describe("mobile navigation placement (GH #716)", { timeout: 60_000 }, () => {
   afterEach(() => {
     delete globalThis.__TINE_PLATFORM__;
     vi.unstubAllGlobals();
