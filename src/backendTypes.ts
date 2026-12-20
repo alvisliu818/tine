@@ -280,6 +280,8 @@ export interface ImportMarkdownResult {
   images_missing: number;
   warnings: string[];
   conflicts: MarkdownImportConflict[];
+  /** Pages created by this import, in import order. */
+  pages: { relative: string; page_name: string }[];
 }
 
 /** One page's progress while a Markdown import runs; `importing` is sent when

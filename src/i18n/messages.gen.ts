@@ -1340,6 +1340,8 @@ export interface MessageArgs {
   "import-progress-close": {};
   "import-progress-count": { "done": string | number; "total": string | number };
   "import-progress-open": {};
+  "import-progress-open-tab": {};
+  "import-progress-open-tab-short": {};
   "import-progress-pending": { "count": string | number };
   "import-progress-scanning": {};
   "import-progress-status-failed": {};

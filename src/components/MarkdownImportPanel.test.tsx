@@ -5,7 +5,8 @@ import { dismissMarkdownImportView, setMarkdownImportViewForTests } from "../imp
 import { setToasts } from "../toasts";
 
 const openPage = vi.hoisted(() => vi.fn());
-vi.mock("../router", () => ({ openPage }));
+const openPageInNewTab = vi.hoisted(() => vi.fn());
+vi.mock("../router", () => ({ openPage, openPageInNewTab }));
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -14,6 +15,7 @@ afterEach(() => {
   document.body.replaceChildren();
   setToasts([]);
   openPage.mockReset();
+  openPageInNewTab.mockReset();
 });
 
 it("lists each file's state and opens an imported page on click", () => {
@@ -39,6 +41,11 @@ it("lists each file's state and opens an imported page on click", () => {
   expect(imported.textContent).toBe("notes/A");
   imported.click();
   expect(openPage).toHaveBeenCalledWith("notes/A", "page");
+  const tab = document.querySelector<HTMLButtonElement>(".markdown-import-tab")!;
+  expect(tab.textContent).toBe("Tab");
+  tab.click();
+  expect(openPageInNewTab).toHaveBeenCalledWith("notes/A", "page");
+  expect(document.querySelector(".markdown-import-panel")).not.toBeNull();
 });
 
 it("shows the summary when the import ends, and the close button dismisses it", () => {

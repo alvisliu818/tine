@@ -241,10 +241,32 @@ it("shows each file in the import panel and settles the summary from the result"
   finish({
     pages_imported: 1, pages_skipped: 0, pages_failed: 1, assets_imported: 0, assets_reused: 0,
     images_missing: 0, warnings: ["notes/B.md: unreadable"], conflicts: [],
+    pages: [{ relative: "notes/A.md", page_name: "notes/A" }],
   });
   await running;
   const view = markdownImportView();
   expect(view?.running).toBe(false);
   expect(view?.done).toBe(2);
   expect(view?.source).toBe("C:/vault");
+});
+
+it("fills the panel from the result when no progress event arrived", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:\\vault\\Customer Service 项目总结与面试指南.md");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+    pages: [{ relative: "Customer Service 项目总结与面试指南.md", page_name: "Customer Service 项目总结与面试指南" }],
+  } as never);
+  await importMarkdownFileFromPicker();
+  const view = markdownImportView();
+  expect(view?.running).toBe(false);
+  expect(view?.items).toEqual([{
+    relative: "Customer Service 项目总结与面试指南.md",
+    pageName: "Customer Service 项目总结与面试指南",
+    status: "imported",
+    warning: null,
+  }]);
+  expect(view?.counts).toEqual({ imported: 1, skipped: 0, failed: 0 });
 });

@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import { dismissMarkdownImportView, markdownImportView, type MarkdownImportItem } from "../importMarkdown";
-import { openPage } from "../router";
+import { openPage, openPageInNewTab } from "../router";
 
 const STATUS_MESSAGE = {
   importing: "import-progress-status-importing",
@@ -56,9 +56,16 @@ export function MarkdownImportPanel() {
                       <button
                         type="button"
                         class="markdown-import-open"
-                        title={`${t("import-progress-open")}: ${item.relative}`}
+                        title={t("import-progress-open")}
                         onClick={() => openPage(item.pageName, "page")}
                       >{item.pageName}</button>
+                      <button
+                        type="button"
+                        class="markdown-import-tab"
+                        title={t("import-progress-open-tab")}
+                        aria-label={t("import-progress-open-tab")}
+                        onClick={() => openPageInNewTab(item.pageName, "page")}
+                      >{t("import-progress-open-tab-short")}</button>
                     </Show>
                     <span classList={{ "markdown-import-state": true, [`markdown-import-state-${item.status}`]: true }}>
                       {t(STATUS_MESSAGE[item.status])}

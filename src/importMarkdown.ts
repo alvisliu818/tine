@@ -81,7 +81,9 @@ function applyImportProgress(source: string, progress: MarkdownImportProgress): 
   setImportView({ ...view, total: progress.total, items, done, counts });
 }
 
-/** Stop the progress bar and let the result summary settle the counts. Does
+/** Stop the progress bar and let the result summary settle the counts. The
+ *  result's page list also fills any row whose progress event was missed (an
+ *  older host, or a listener that started after a very fast import). Does
  *  nothing when the panel was closed or the graph moved on. */
 function finishImportView(source: string, result: ImportMarkdownResult | null): void {
   const view = markdownImportView();
@@ -89,8 +91,24 @@ function finishImportView(source: string, result: ImportMarkdownResult | null): 
   const counts = result
     ? { imported: result.pages_imported, skipped: result.pages_skipped, failed: result.pages_failed }
     : view.counts;
+  let items = view.items;
+  if (result) {
+    items = view.items.slice();
+    // An older host may not send the page list yet; the counts still settle.
+    for (const page of result.pages ?? []) {
+      const at = items.findIndex((candidate) => candidate.relative === page.relative);
+      const item: MarkdownImportItem = {
+        relative: page.relative,
+        pageName: page.page_name,
+        status: "imported",
+        warning: null,
+      };
+      if (at >= 0) items[at] = item;
+      else items.push(item);
+    }
+  }
   const done = counts.imported + counts.skipped + counts.failed;
-  setImportView({ ...view, running: false, counts, done, total: Math.max(view.total, done) });
+  setImportView({ ...view, running: false, counts, items, done, total: Math.max(view.total, done) });
 }
 
 /** A picked Markdown file whose default page name already exists. */

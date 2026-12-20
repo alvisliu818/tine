@@ -1337,6 +1337,8 @@
   "import-progress-close": "d765be094c158f2b",
   "import-progress-count": "4cb6303bb7528181",
   "import-progress-open": "7399dbcc75614aa5",
+  "import-progress-open-tab": "70dec98e5bd09142",
+  "import-progress-open-tab-short": "a49f2489b134b9b3",
   "import-progress-pending": "1cb064b3fe7ca9d3",
   "import-progress-scanning": "bb5a3655c9ade129",
   "import-progress-status-failed": "c1d29cae0114948e",

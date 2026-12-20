@@ -60,6 +60,16 @@ pub struct ImportMarkdownResult {
     /// Files skipped because their proposed page name already exists in the
     /// graph (or earlier in this import), listed for a rename-and-import UI.
     pub conflicts: Vec<MarkdownImportConflict>,
+    /// Pages created by this import, in import order. A result panel needs the
+    /// names to link them; the counts alone cannot name a page.
+    pub pages: Vec<MarkdownImportedPage>,
+}
+
+/// One page this import created: its source path and the page name it got.
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
+pub struct MarkdownImportedPage {
+    pub relative: String,
+    pub page_name: String,
 }
 
 /// One skipped duplicate: the source file's path relative to the imported
@@ -509,6 +519,10 @@ fn import_candidates(
         let (status, warning) = match outcome {
             CandidateOutcome::Imported => {
                 result.pages_imported += 1;
+                result.pages.push(MarkdownImportedPage {
+                    relative: candidate.relative.clone(),
+                    page_name: candidate.page_name.clone(),
+                });
                 (ImportMarkdownStatus::Imported, None)
             }
             CandidateOutcome::Skipped => {

@@ -32,6 +32,7 @@ const summary = {
     { relative: "notes/README.md", page_name: "notes/README" },
     { relative: "other.md", page_name: "other" },
   ],
+  pages: [{ relative: "Imported.md", page_name: "Imported" }],
 };
 
 it("lists each skipped duplicate with a rename field and per-row Import enabled after rename", async () => {

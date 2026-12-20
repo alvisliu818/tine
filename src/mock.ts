@@ -265,13 +265,13 @@ export function mockBackend(options: MockOptions = {}): Backend {
       return name ?? path.split("/").pop() ?? path;
     },
     async importMarkdownFolder(_path: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
-      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [] };
     },
     async importMarkdownFolderEntry(_sourceRoot: string, _relative: string, _pageName: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
-      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [] };
     },
     async importMarkdownFile(_path: string, _pageName?: string, _templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult> {
-      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [] };
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [] };
     },
     async captureImportAsset(path: string, name?: string): Promise<string> {
       return name ?? path.split("/").pop() ?? path;
