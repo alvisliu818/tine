@@ -1,5 +1,8 @@
 //! The Markdown image-rewrite parser: inline `![…](…)`, Obsidian `![[…]]`
 //! and HTML `<img>` targets, with fenced and inline code left untouched.
+//! A resolvable `<img>` becomes a Markdown image, because Tine's raw-HTML
+//! renderer only loads web URLs and absolute local paths, while `![…](…)`
+//! reads the graph's assets.
 //! Split out of `import_markdown.rs` to keep that file under the size ratchet.
 
 use super::*;
@@ -217,7 +220,16 @@ pub(super) fn rewrite_markdown(
                         contained,
                     ) {
                         TargetOutcome::Rewritten(new_target) => {
-                            edits.push((value_start, value_end, new_target));
+                            // The whole tag becomes one Markdown image: its
+                            // `alt`, then the rewritten asset target. `style`
+                            // and other attributes have no Markdown image
+                            // equivalent and are dropped (the sanitizer drops
+                            // `style` anyway).
+                            let alt = tag
+                                .alt
+                                .map(|(start, end)| markdown_alt(&markdown[start..end]))
+                                .unwrap_or_default();
+                            edits.push((i, tag.end, format!("![{alt}]({new_target})")));
                         }
                         TargetOutcome::Missing => missing += 1,
                         TargetOutcome::Ignored => {}
@@ -431,6 +443,24 @@ fn starts_img_tag(markdown: &str, i: usize) -> bool {
 struct ParsedImgTag {
     end: usize,
     src: Option<(usize, usize)>,
+    alt: Option<(usize, usize)>,
+}
+
+/// An `alt` attribute as a Markdown image's label: one line, with the
+/// characters that would end or nest the label escaped.
+fn markdown_alt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\n' | '\r' | '\t' => out.push(' '),
+            '\\' | '[' | ']' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn parse_img_tag(markdown: &str, start: usize) -> Option<ParsedImgTag> {
@@ -454,6 +484,7 @@ fn parse_img_tag(markdown: &str, start: usize) -> Option<ParsedImgTag> {
     }
     let tag_end = tag_end?;
     let mut src = None;
+    let mut alt = None;
     let mut p = start + 4;
     while p < tag_end {
         while p < tag_end && (bytes[p].is_ascii_whitespace() || bytes[p] == b'/') {
@@ -505,10 +536,13 @@ fn parse_img_tag(markdown: &str, start: usize) -> Option<ParsedImgTag> {
         };
         if name.eq_ignore_ascii_case("src") && src.is_none() {
             src = Some((value_start, value_end));
+        } else if name.eq_ignore_ascii_case("alt") && alt.is_none() {
+            alt = Some((value_start, value_end));
         }
     }
     Some(ParsedImgTag {
         end: tag_end + 1,
         src,
+        alt,
     })
 }

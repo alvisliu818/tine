@@ -1911,10 +1911,7 @@ mod tests {
         assert!(wiki.contains("imported-from: '"), "{wiki}");
         assert!(wiki.contains("Wiki.md](file:///"), "{wiki}");
         let html = page_text(&fixture, "html");
-        assert!(
-            html.contains("<img src=\"../assets/photo.jpg\" alt=\"x\">\n"),
-            "{html}"
-        );
+        assert!(html.contains("![x](../assets/photo.jpg)\n"), "{html}");
         let code = page_text(&fixture, "Code");
         assert!(
             code.contains("```\n![x](pics/photo.jpg)\n```\n`![](pics/photo.jpg)`\n"),
@@ -2383,6 +2380,47 @@ mod tests {
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.images_missing, 0, "{result:?}");
         assert_eq!(asset_names(&fixture), ["pic.png"]);
+    }
+
+    #[test]
+    fn an_html_image_becomes_a_markdown_image_with_its_alt() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".obsidian")).unwrap();
+        let note_dir = dir.path().join("sub");
+        fs::create_dir_all(note_dir.join("assets")).unwrap();
+        fs::write(note_dir.join("assets/pic.png"), b"PNG").unwrap();
+        let note = note_dir.join("note.md");
+        fs::write(
+            &note,
+            "### 1.1 目录分层\n\n<img src=\"../assets/pic.png\" style=\"zoom:50%;\" />\n\n<img src=\"assets/pic.png\" alt=\"图 [一]\" style=\"width: 50%\" />\n\n<img src=\"assets/gone.png\" alt=\"gone\" />\n",
+        )
+        .unwrap();
+        let result = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        assert_eq!(result.images_missing, 1, "{result:?}");
+        let page = page_text(&fixture, "note");
+        // Tine renders a Markdown image from the graph's assets; a raw-HTML
+        // `<img>` with a page-relative src never loads, so the tag becomes
+        // `![alt](target)` and its style is dropped.
+        assert!(page.contains("![](../assets/pic.png)\n"), "{page}");
+        assert!(
+            page.contains("![图 \\[一\\]](../assets/pic.png)\n"),
+            "{page}"
+        );
+        // Nothing was copied for a missing image, so its tag is left as written.
+        assert!(
+            page.contains("<img src=\"assets/gone.png\" alt=\"gone\" />\n"),
+            "{page}"
+        );
     }
 
     #[test]
