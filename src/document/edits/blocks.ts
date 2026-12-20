@@ -104,13 +104,19 @@ export interface PendingEdit { raw: string; write(): void }
 export function setRaw(id: string, raw: string, opts?: SetRawOptions) {
   if (!blockWritable(id)) return;
   const prev = doc.byId[id].raw;
+  const next = rawToWrite(id, raw, opts);
+  // A write of the bytes already held is not an edit: it must not mark the page
+  // dirty, push undo, or move the page's identity. Browser-only navigation
+  // (closing a panel, toggling the sidebar, re-mounting a page) reaches text
+  // commits that show unchanged text; without this guard the page shows an
+  // unsaved dot for a byte that never changed.
+  if (next === prev) return;
   const page = pageByName(doc.byId[id].page);
   if (page?.kind === "page" && page.roots[0] === id
       && (doc.byId[id].originatedFromPageHeader || (!page.preBlock && isPropertiesOnly(prev)))
       && readPropertyValue(prev, "title") !== readPropertyValue(raw, "title")) {
     noteTitleIdentityIntent(page.name);
   }
-  const next = rawToWrite(id, raw, opts);
   pushRawUndo(id, prev);
   setDoc("byId", id, "raw", next);
   markDirty(doc.byId[id].page, "save-block");
