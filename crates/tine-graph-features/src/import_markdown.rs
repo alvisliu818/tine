@@ -2359,6 +2359,51 @@ mod tests {
     }
 
     #[test]
+    fn linked_local_attachments_are_copied_and_rewritten() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(source.join("notes/assets")).unwrap();
+        fs::write(
+            source.join("notes/assets/walkthrough.html"),
+            b"<html></html>",
+        )
+        .unwrap();
+        fs::write(source.join("notes/paper.pdf"), b"%PDF-1.4").unwrap();
+        fs::write(
+            source.join("notes/Note.md"),
+            "[全链路](assets/walkthrough.html)\n\n![](paper.pdf)\n\n[另一个笔记](Other.md)\n\n[缺失](assets/missing.zip)\n",
+        )
+        .unwrap();
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 2, "{result:?}");
+        let page = page_text(&fixture, "notes/Note");
+        // A local attachment (an HTML walkthrough, a PDF) is copied into the
+        // graph and the link points at it, so the OS opener can open it.
+        assert!(
+            page.contains("[全链路](../assets/walkthrough.html)"),
+            "{page}"
+        );
+        assert!(page.contains("![](../assets/paper.pdf)"), "{page}");
+        // A note link stays a page link; a missing attachment stays as written.
+        assert!(page.contains("[另一个笔记](Other.md)"), "{page}");
+        assert!(page.contains("[缺失](assets/missing.zip)"), "{page}");
+        assert_eq!(
+            asset_names(&fixture),
+            ["paper.pdf", "walkthrough.html"],
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn finds_an_image_beside_the_note_when_the_link_keeps_a_parent_step() {
         let fixture = fixture();
         let dir = tempfile::tempdir().unwrap();

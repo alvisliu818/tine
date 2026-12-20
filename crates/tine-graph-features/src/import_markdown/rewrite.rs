@@ -56,6 +56,69 @@ fn looks_like_image_target(raw: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Copy one linked local attachment into the graph's assets and return its
+/// page-relative target. Page files, web/mail destinations and anchors stay
+/// untouched; a missing file also stays as written, so a dead link in the
+/// source stays visible instead of pointing at a file nothing created.
+fn rewrite_attachment(
+    raw: &str,
+    note_dir: &Path,
+    source_root: &Path,
+    assets: &mut AssetImporter<'_>,
+    page_id: &str,
+    contained: bool,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    let dest = trimmed
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(trimmed);
+    let path_part = dest.split(['?', '#']).next().unwrap_or(dest);
+    if path_part.is_empty() || path_part.starts_with('#') || is_remote_target(path_part) {
+        return None;
+    }
+    let extension = Path::new(path_part)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // A link to another note is a page reference, not an attachment.
+    if matches!(extension.as_str(), "md" | "markdown" | "org") {
+        return None;
+    }
+    let path = resolve_attachment_file(path_part, note_dir, source_root, contained)?;
+    let name = assets.asset_for(&path).ok()?;
+    Some(asset_target(page_id, &name))
+}
+
+/// The local file an attachment destination names: the note's own folder
+/// first, then the import's source root, then the same path with its leading
+/// `../` steps dropped (a vault whose `assets/` sits beside the note). A folder
+/// import stays inside its source root; a single-file import may follow a `../`
+/// step outside the note's folder.
+fn resolve_attachment_file(
+    path_part: &str,
+    note_dir: &Path,
+    source_root: &Path,
+    contained: bool,
+) -> Option<PathBuf> {
+    let decoded = percent_decode(path_part);
+    let candidate = Path::new(&decoded);
+    if candidate.is_absolute() {
+        let path = std::fs::canonicalize(candidate).ok()?;
+        return (path.is_file() && !contained).then_some(path);
+    }
+    let stripped = strip_leading_parent_steps(&decoded);
+    [
+        note_dir.join(&decoded),
+        source_root.join(&decoded),
+        note_dir.join(&stripped),
+        source_root.join(&stripped),
+    ]
+    .into_iter()
+    .find(|path| path.is_file() && (!contained || path.starts_with(source_root)))
+}
+
 /// Rewrite image references in one Markdown document. Returns the new text
 /// and how many local image references could not be resolved.
 pub(super) fn rewrite_markdown(
@@ -198,7 +261,37 @@ pub(super) fn rewrite_markdown(
                         edits.push((parsed.dest_start, parsed.dest_end, new_target));
                     }
                     TargetOutcome::Missing => missing += 1,
-                    TargetOutcome::Ignored => {}
+                    TargetOutcome::Ignored => {
+                        // `![](paper.pdf)` / `![](guide.html)` names an
+                        // attachment the image index does not hold; copy it
+                        // instead of leaving a link to the source folder.
+                        if let Some(new_target) = rewrite_attachment(
+                            raw,
+                            note_dir,
+                            source_root,
+                            assets,
+                            page_id,
+                            contained,
+                        ) {
+                            edits.push((parsed.dest_start, parsed.dest_end, new_target));
+                        }
+                    }
+                }
+                i = parsed.end;
+                line_start = i > 0 && bytes[i - 1] == b'\n';
+                continue;
+            }
+        }
+        if byte == b'[' && !matches!(bytes.get(i + 1), Some(b'[' | b'^')) {
+            if let Some(parsed) = parse_markdown_link(markdown, i) {
+                // A plain link is a local attachment when it names one (an HTML
+                // walkthrough, a PDF, a zip): copy it into assets and rewrite
+                // the path, so the link opens from the page.
+                let raw = &markdown[parsed.dest_start..parsed.dest_end];
+                if let Some(new_target) =
+                    rewrite_attachment(raw, note_dir, source_root, assets, page_id, contained)
+                {
+                    edits.push((parsed.dest_start, parsed.dest_end, new_target));
                 }
                 i = parsed.end;
                 line_start = i > 0 && bytes[i - 1] == b'\n';
@@ -294,11 +387,27 @@ struct ParsedImage {
 /// Parse a Markdown inline image `![alt](destination "title")` starting at
 /// `start`. Returns the byte spans of the destination and the end after `)`.
 fn parse_markdown_image(markdown: &str, start: usize) -> Option<ParsedImage> {
-    let bytes = markdown.as_bytes();
-    if !markdown[start..].starts_with("![") || markdown[start..].starts_with("![[") {
+    if markdown[start..].starts_with("![[") {
         return None;
     }
-    let mut i = start + 2;
+    parse_bracketed(markdown, start, 2)
+}
+
+/// Parse a Markdown inline link `[label](destination "title")` starting at
+/// `start`, in the image's shape.
+fn parse_markdown_link(markdown: &str, start: usize) -> Option<ParsedImage> {
+    parse_bracketed(markdown, start, 1)
+}
+
+/// The common shape of `![label](dest)` and `[label](dest)`: `skip` is the
+/// opener's byte length (`![` or `[`). Returns the destination's byte span and
+/// the end after `)`.
+fn parse_bracketed(markdown: &str, start: usize, skip: usize) -> Option<ParsedImage> {
+    let bytes = markdown.as_bytes();
+    if bytes.get(start + skip - 1) != Some(&b'[') {
+        return None;
+    }
+    let mut i = start + skip;
     let mut depth = 0usize;
     while i < bytes.len() {
         match bytes[i] {
