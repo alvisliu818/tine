@@ -497,6 +497,7 @@ describe("codeLanguageItems", () => {
     expect(codeLanguageItems("ts")[0]).toMatchObject({ id: "typescript", label: "TypeScript" });
     expect(codeLanguageItems("html")[0]).toMatchObject({ id: "xml", label: "HTML, XML" });
     expect(codeLanguageItems("pwsh")[0]).toMatchObject({ id: "powershell", label: "PowerShell" });
+    expect(codeLanguageItems("mysql")[0]).toMatchObject({ id: "mysql", label: "MySQL" });
   });
 
   it("offers a bounded full picker for the slash-command path", () => {

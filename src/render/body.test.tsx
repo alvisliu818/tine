@@ -51,6 +51,23 @@ describe("AstBody (no-IO degrade path)", () => {
     }
   });
 
+  it("highlights a mysql fence in the reading view", async () => {
+    const raw = "```mysql\nSELECT id FROM users;\n```";
+    loadSingle({ name: "Test", kind: "page", title: "Test", pre_block: null, blocks: [{ id: "body", raw, collapsed: false, children: [] }], format: "md" });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => AstBody({ raw, blockId: "body" }), host);
+    try {
+      await vi.waitFor(
+        () => expect(host.querySelector(".code-text .hljs-keyword")?.textContent).toBe("SELECT"),
+        { timeout: 10_000 },
+      );
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   it("ignores a fenced checkbox line before the first rendered checkbox", async () => {
     const raw = "Task\n```md\n+ [ ] code\n```\n+ [ ] real";
     loadSingle({ name: "Test", kind: "page", title: "Test", pre_block: null, blocks: [{ id: "body", raw, collapsed: false, children: [] }], format: "md" });

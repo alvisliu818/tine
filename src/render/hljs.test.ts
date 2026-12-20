@@ -47,9 +47,10 @@ describe("loadHljs", () => {
     expect(html).toContain("RUN");
   });
 
-  it("highlights a MySQL fence with the SQL grammar", async () => {
+  it("registers MySQL as the SQL grammar under its own fence name", async () => {
     const hljs = await loadHljs();
-    expect(hljs.getLanguage("mysql")?.name).toBe("SQL");
+    expect(hljs.listLanguages()).toContain("mysql");
+    expect(hljs.getLanguage("mysql")?.name).toBe("MySQL");
     const html = hljs.highlight("SELECT id FROM users WHERE name = 'ada' LIMIT 1", {
       language: "mysql",
     }).value;

@@ -162,6 +162,7 @@ export const COMMON_CODE_LANGUAGES: readonly CodeLanguageItem[] = [
   { id: "xml", matchLabel: "HTML, XML", get label() { return render(UI_MESSAGES["editor-completion-html-xml"]); }, aliases: ["html", "xhtml", "rss", "atom", "xjb", "xsd", "xsl", "plist", "wsf", "svg"] },
   { id: "css", matchLabel: "CSS", get label() { return render(UI_MESSAGES["editor-completion-css"]); }, aliases: [] },
   { id: "sql", matchLabel: "SQL", get label() { return render(UI_MESSAGES["editor-completion-sql"]); }, aliases: [] },
+  { id: "mysql", label: "MySQL", aliases: [] },
   { id: "java", matchLabel: "Java", get label() { return render(UI_MESSAGES["editor-completion-java"]); }, aliases: ["jsp"] },
   { id: "c", label: "C", aliases: ["h"] },
   { id: "cpp", label: "C++", aliases: ["cc", "c++", "h++", "hpp", "hh", "hxx", "cxx"] },
