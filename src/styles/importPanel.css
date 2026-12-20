@@ -181,3 +181,8 @@
   margin-left: 6px;
   vertical-align: middle;
 }
+/* The link's own copy button sits at the link's right edge and would cover the
+ * file-manager dot on hover; this property does not need it. */
+.imported-from-value .copy-inline {
+  display: none;
+}

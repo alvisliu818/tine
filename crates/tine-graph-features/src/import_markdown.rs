@@ -711,12 +711,16 @@ fn linked_import_time(imported_at: &str) -> String {
 /// The `imported-from` value: the source path as a Markdown link whose label is
 /// the whole path (the value it replaces) and whose destination is a `file:`
 /// URL, so a click opens the source and its title shows where it came from.
+/// The destination stays readable (no percent-encoding) and is angle-bracketed
+/// only when a space or parenthesis would otherwise end it early.
 fn import_source_link(source_path: &str) -> String {
-    format!(
-        "[{}]({})",
-        escape_link_label(source_path),
-        file_url(source_path)
-    )
+    let dest = file_url(source_path);
+    let dest = if dest.contains(|ch: char| ch.is_whitespace() || ch == '(' || ch == ')') {
+        format!("<{dest}>")
+    } else {
+        dest
+    };
+    format!("[{}]({dest})", escape_link_label(source_path))
 }
 
 /// A path label keeps its spelling; only the characters that would end the
@@ -734,52 +738,19 @@ fn escape_link_label(label: &str) -> String {
 
 /// A local path as the `file:` URL the renderer's native gate parses: Windows
 /// drives (`C:/x`), UNC shares (`//server/share/x`) and POSIX roots keep their
-/// shape, and each segment is percent-encoded like `encodeURIComponent`.
+/// shape, and the path stays readable (only `%`, `<` and `>` are escaped,
+/// because those would change how the URL itself is parsed).
 fn file_url(path: &str) -> String {
     let slash = path.replace('\\', "/");
     let (prefix, body) = match slash.strip_prefix("//") {
         Some(unc) => ("file://", unc),
         None => ("file:///", slash.strip_prefix('/').unwrap_or(&slash)),
     };
-    let encoded: Vec<String> = body
-        .split('/')
-        .enumerate()
-        .map(|(index, segment)| {
-            let drive = index == 0
-                && segment.len() == 2
-                && segment.ends_with(':')
-                && segment.as_bytes()[0].is_ascii_alphabetic();
-            if drive {
-                segment.to_owned()
-            } else {
-                encode_uri_component(segment)
-            }
-        })
-        .collect();
-    format!("{prefix}{}", encoded.join("/"))
-}
-
-/// `encodeURIComponent`'s safe set; everything else is UTF-8 percent-encoded.
-fn encode_uri_component(segment: &str) -> String {
-    let mut out = String::with_capacity(segment.len());
-    for byte in segment.bytes() {
-        match byte {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => out.push(byte as char),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
+    let escaped = body
+        .replace('%', "%25")
+        .replace('<', "%3C")
+        .replace('>', "%3E");
+    format!("{prefix}{escaped}")
 }
 
 /// Split one `split_inclusive('\n')` line into its content and its line ending
@@ -2197,10 +2168,11 @@ mod tests {
     #[test]
     fn import_record_values_link_the_source_path_and_the_day() {
         // The label keeps the path's own spelling; only a bracket that would end
-        // the label is escaped, while the destination percent-encodes it.
+        // the label is escaped. The destination stays readable and is only
+        // angle-bracketed where a space or parenthesis would end it early.
         assert_eq!(
             import_source_link(r"E:\我的 笔记\a]b.md"),
-            r"[E:\我的 笔记\a\]b.md](file:///E:/%E6%88%91%E7%9A%84%20%E7%AC%94%E8%AE%B0/a%5Db.md)"
+            r"[E:\我的 笔记\a\]b.md](<file:///E:/我的 笔记/a]b.md>)"
         );
         // UNC shares and POSIX roots keep their shapes.
         assert_eq!(
@@ -2209,7 +2181,7 @@ mod tests {
         );
         assert_eq!(
             import_source_link("/home/u/a b.md"),
-            "[/home/u/a b.md](file:///home/u/a%20b.md)"
+            "[/home/u/a b.md](<file:///home/u/a b.md>)"
         );
         // The day is a journal link; the time stays readable text.
         assert_eq!(

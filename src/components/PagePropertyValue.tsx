@@ -366,12 +366,17 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
   );
 }
 
-/** The source path a Markdown import recorded as `[<path>](file:///…)`. An
- *  older import stored a plain path; that keeps its ordinary text rendering. */
+/** The source path a Markdown import recorded as `[<path>](file:///…)`. The
+ *  destination may be angle-bracketed when it contains spaces. An older import
+ *  stored a plain path; that keeps its ordinary text rendering. */
 function importedFromPath(value: string): string | null {
-  const match = value.trim().match(/^\[[\s\S]*\]\((file:[^)\s]+)\)$/i);
+  const trimmed = value.trim();
+  const match = trimmed.match(/^\[[\s\S]*\]\(<([^>]+)>\)$/i)
+    ?? trimmed.match(/^\[[\s\S]*\]\((file:[^)\s]+)\)$/i);
   if (!match) return null;
-  const path = fileUrlTitle(match[1]);
+  const dest = match[1].trim();
+  if (!/^file:/i.test(dest)) return null;
+  const path = fileUrlTitle(dest);
   return path && !path.startsWith("file:") ? path : null;
 }
 

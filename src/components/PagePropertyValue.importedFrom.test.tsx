@@ -10,8 +10,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** What a new Markdown import records: the source path as a file link. */
-const SOURCE_LINK = String.raw`[E:\vault\notes\a.md](file:///E:/vault/notes/a.md)`;
+/** What a new Markdown import records: the source path as a readable file link
+ *  (angle-bracketed because the path contains spaces). */
+const SOURCE_LINK = String.raw`[E:\vault\notes\day08 AI 服务 Agent.md](<file:///E:/vault/notes/day08 AI 服务 Agent.md>)`;
 
 it("renders imported-from as a file link with a file-manager dot", async () => {
   const reveal = vi.spyOn(backend(), "revealExport").mockResolvedValue(undefined);
@@ -21,11 +22,11 @@ it("renders imported-from as a file link with a file-manager dot", async () => {
   ), host);
   try {
     const link = host.querySelector<HTMLAnchorElement>("a.external-link")!;
-    expect(link.textContent).toBe(String.raw`E:\vault\notes\a.md`);
+    expect(link.textContent).toBe(String.raw`E:\vault\notes\day08 AI 服务 Agent.md`);
     // The link's title is the decoded path the native opener receives.
-    expect(link.title).toBe("E:/vault/notes/a.md");
+    expect(link.title).toBe("E:/vault/notes/day08 AI 服务 Agent.md");
     host.querySelector<HTMLButtonElement>(".imported-from-value .block-link-dot.is-explorer")!.click();
-    await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("E:/vault/notes/a.md"));
+    await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("E:/vault/notes/day08 AI 服务 Agent.md"));
   } finally {
     dispose();
   }
