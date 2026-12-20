@@ -568,17 +568,22 @@ mod graph_wide_command_boundary_tests {
     }
 }
 
-/// Reveal an exported site using the shared desktop file-manager helper.
+/// Reveal an exported site folder or an imported page's source file using the
+/// shared desktop file-manager helper. Any absolute path is accepted; a path
+/// that no longer exists opens its containing folder.
 #[tauri::command]
 pub(crate) async fn reveal_export(path: String) -> Result<(), String> {
     #[cfg(desktop)]
     {
         tauri::async_runtime::spawn_blocking(move || {
-            let path = std::path::Path::new(&path);
-            if !path.is_absolute() || !path.is_dir() {
-                return Err("export folder is unavailable".into());
+            #[cfg(target_os = "windows")]
+            let path = std::path::PathBuf::from(path.replace('/', "\\"));
+            #[cfg(not(target_os = "windows"))]
+            let path = std::path::PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err("path is unavailable".into());
             }
-            reveal_page_source(path)
+            reveal_page_source(&path)
         })
         .await
         .map_err(|e| e.to_string())?
@@ -586,7 +591,7 @@ pub(crate) async fn reveal_export(path: String) -> Result<(), String> {
     #[cfg(not(desktop))]
     {
         let _ = path;
-        Err("showing an export folder is available on desktop only".into())
+        Err("showing a path is available on desktop only".into())
     }
 }
 

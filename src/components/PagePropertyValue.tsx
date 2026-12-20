@@ -7,7 +7,12 @@ import {
 } from "../render/block";
 import { graphMeta } from "../graphSession";
 import { InlineText, PageRef } from "../render/inline";
+import { fileUrlTitle } from "../render/relativeFileLink";
 import { backend } from "../backend";
+import { graphOwner, readOwned } from "../owned";
+import { isPublishedExport } from "../publishedBackend";
+import { canRevealInFileManager } from "../nativeChrome";
+import { pushToast } from "../toasts";
 import { linkable_property_names } from "../render/wasm/lsdoc_wasm.js";
 import { PAGE_ICON_PROPERTIES } from "../pageIconImage";
 import { QueryLocationContext, queryBlockLocation, queryPageLocation } from "../render/queryLocation";
@@ -18,7 +23,7 @@ import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
 import { formatValueSummary, parseNestedProperty } from "../nestedProperties";
 import { graphScopedSignal, refuseStaleWrite } from "../binding";
 import { listen, useOwnerWindow } from "../windowRealm";
-import { t } from "../i18n";
+import { msg, t } from "../i18n";
 import { NestedPropertyModal, type NestedEditorState } from "./NestedPropertyModal";
 import { rawYamlCarrier, validateRawYaml, validateRawYamlWithHost } from "./yamlPropertyValidation";
 
@@ -73,6 +78,15 @@ export function PagePropertyValue(props: {
   // 资源管理器 / 虚拟文档树。值可能是旧的相对路径，宿主会先绝对化。
   if (props.propertyKey.trim().toLowerCase() === "tine-link-paths") {
     return <BlockLinkPathList value={props.value} />;
+  }
+  // `imported-from` is a file link (new imports) or a plain path (older ones):
+  // a link opens the source file and offers the file-manager dot; a plain path
+  // keeps the ordinary text rendering.
+  const importedFrom = props.propertyKey.trim().toLowerCase() === "imported-from" && !rawYamlCarrier(props.value)
+    ? importedFromPath(props.value)
+    : null;
+  if (importedFrom !== null) {
+    return <ImportedFromValue value={props.value} path={importedFrom} format={props.format} blockId={props.blockId} />;
   }
   const parent = useContext(QueryLocationContext);
   const location = () => {
@@ -348,6 +362,48 @@ function BlockLinkPathList(props: { value: string }): JSX.Element {
           </span>
         );
       }}</For>
+    </span>
+  );
+}
+
+/** The source path a Markdown import recorded as `[<path>](file:///…)`. An
+ *  older import stored a plain path; that keeps its ordinary text rendering. */
+function importedFromPath(value: string): string | null {
+  const match = value.trim().match(/^\[[\s\S]*\]\((file:[^)\s]+)\)$/i);
+  if (!match) return null;
+  const path = fileUrlTitle(match[1]);
+  return path && !path.startsWith("file:") ? path : null;
+}
+
+/** `imported-from` as a link that opens the source file. The dot beside it
+ *  reveals the same path in the OS file manager (desktop, published graphs
+ *  excluded); opening the file itself stays the link's `file:` consent path. */
+function ImportedFromValue(props: { value: string; path: string; format: Format; blockId?: string }): JSX.Element {
+  const reveal = async (): Promise<void> => {
+    try {
+      await readOwned(graphOwner(), backend().revealExport(props.path));
+    } catch (error) {
+      pushToast(msg("imported-from-reveal-failed", { error: String(error) }), "error");
+    }
+  };
+  return (
+    <span class="imported-from-value">
+      <InlineText text={props.value} format={props.format} blockId={props.blockId} />
+      <Show when={!isPublishedExport() && canRevealInFileManager()}>
+        <span class="block-link-dots">
+          <button
+            type="button"
+            class="block-link-dot is-explorer"
+            title={t("block-link-reveal-title")}
+            aria-label={t("block-link-reveal")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void reveal();
+            }}
+          ><span class="block-link-dot-core" /></button>
+        </span>
+      </Show>
     </span>
   );
 }

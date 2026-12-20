@@ -690,6 +690,98 @@ fn yaml_scalar(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The `imported-at` value as written into the page: its day becomes a journal
+/// page link (`[[2026-12-18]]`) so the import record is a reference to that
+/// day, while the wall-clock time stays text.
+fn linked_import_time(imported_at: &str) -> String {
+    let (Some(day), Some(time)) = (imported_at.get(..10), imported_at.get(11..)) else {
+        return imported_at.to_owned();
+    };
+    let bytes = day.as_bytes();
+    let shaped = imported_at.as_bytes().get(10) == Some(&b'T')
+        && bytes.get(4) == Some(&b'-')
+        && bytes.get(7) == Some(&b'-');
+    if shaped {
+        format!("[[{day}]] {time}")
+    } else {
+        imported_at.to_owned()
+    }
+}
+
+/// The `imported-from` value: the source path as a Markdown link whose label is
+/// the whole path (the value it replaces) and whose destination is a `file:`
+/// URL, so a click opens the source and its title shows where it came from.
+fn import_source_link(source_path: &str) -> String {
+    format!(
+        "[{}]({})",
+        escape_link_label(source_path),
+        file_url(source_path)
+    )
+}
+
+/// A path label keeps its spelling; only the characters that would end the
+/// Markdown label are escaped.
+fn escape_link_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for ch in label.chars() {
+        if ch == '[' || ch == ']' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// A local path as the `file:` URL the renderer's native gate parses: Windows
+/// drives (`C:/x`), UNC shares (`//server/share/x`) and POSIX roots keep their
+/// shape, and each segment is percent-encoded like `encodeURIComponent`.
+fn file_url(path: &str) -> String {
+    let slash = path.replace('\\', "/");
+    let (prefix, body) = match slash.strip_prefix("//") {
+        Some(unc) => ("file://", unc),
+        None => ("file:///", slash.strip_prefix('/').unwrap_or(&slash)),
+    };
+    let encoded: Vec<String> = body
+        .split('/')
+        .enumerate()
+        .map(|(index, segment)| {
+            let drive = index == 0
+                && segment.len() == 2
+                && segment.ends_with(':')
+                && segment.as_bytes()[0].is_ascii_alphabetic();
+            if drive {
+                segment.to_owned()
+            } else {
+                encode_uri_component(segment)
+            }
+        })
+        .collect();
+    format!("{prefix}{}", encoded.join("/"))
+}
+
+/// `encodeURIComponent`'s safe set; everything else is UTF-8 percent-encoded.
+fn encode_uri_component(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 /// Split one `split_inclusive('\n')` line into its content and its line ending
 /// (`\r\n`, `\n`, or `""` for a final line without a newline).
 fn split_line_ending(line: &str) -> (&str, &str) {
@@ -735,8 +827,10 @@ fn add_import_properties(markdown: &str, imported_at: &str, source_path: &str) -
         "\n"
     };
     let lines: Vec<&str> = markdown.split_inclusive('\n').collect();
-    let at_yaml = format!("{IMPORTED_AT_KEY}: {}", yaml_scalar(imported_at));
-    let from_yaml = format!("{IMPORTED_FROM_KEY}: {}", yaml_scalar(source_path));
+    let at_value = linked_import_time(imported_at);
+    let from_value = import_source_link(source_path);
+    let at_yaml = format!("{IMPORTED_AT_KEY}: {}", yaml_scalar(&at_value));
+    let from_yaml = format!("{IMPORTED_FROM_KEY}: {}", yaml_scalar(&from_value));
 
     // Existing Obsidian YAML frontmatter at the very top.
     if let Some(first) = lines.first() {
@@ -788,8 +882,8 @@ fn add_import_properties(markdown: &str, imported_at: &str, source_path: &str) -
         .take_while(|line| logseq_property_key(split_line_ending(line).0).is_some())
         .count();
     if preamble_len > 0 {
-        let at_logseq = format!("{IMPORTED_AT_KEY}:: {imported_at}");
-        let from_logseq = format!("{IMPORTED_FROM_KEY}:: {source_path}");
+        let at_logseq = format!("{IMPORTED_AT_KEY}:: {at_value}");
+        let from_logseq = format!("{IMPORTED_FROM_KEY}:: {from_value}");
         let mut out = String::with_capacity(markdown.len() + 96);
         let mut seen_at = false;
         let mut seen_from = false;
@@ -1485,16 +1579,16 @@ mod tests {
         assert!(alpha.contains("title: Alpha"), "{alpha}");
         assert!(alpha.contains("imported-at: '"), "{alpha}");
         assert!(alpha.contains("imported-from: '"), "{alpha}");
-        assert!(alpha.contains("alpha.md'"), "{alpha}");
+        assert!(alpha.contains("alpha.md](file:///"), "{alpha}");
         let root = page_text(&fixture, "root");
         assert!(root.contains("# Root\n"), "{root}");
         assert!(root.contains("imported-at: '"), "{root}");
         assert!(root.contains("imported-from: '"), "{root}");
-        assert!(root.contains("root.md'"), "{root}");
+        assert!(root.contains("root.md](file:///"), "{root}");
         let daily = page_text(&fixture, "daily/2026-12-18");
         assert!(daily.contains("hello\n"), "{daily}");
         assert!(daily.contains("imported-from: '"), "{daily}");
-        assert!(daily.contains("2026-12-18.md'"), "{daily}");
+        assert!(daily.contains("2026-12-18.md](file:///"), "{daily}");
         // The source folder is never modified.
         assert!(source.join("notes/img/My Shot.png").is_file());
         assert!(!source.join("assets").exists());
@@ -1617,7 +1711,7 @@ mod tests {
         let wiki = page_text(&fixture, "Wiki");
         assert!(wiki.contains("![](../assets/photo.jpg)\n"), "{wiki}");
         assert!(wiki.contains("imported-from: '"), "{wiki}");
-        assert!(wiki.contains("Wiki.md'"), "{wiki}");
+        assert!(wiki.contains("Wiki.md](file:///"), "{wiki}");
         let html = page_text(&fixture, "html");
         assert!(
             html.contains("<img src=\"../assets/photo.jpg\" alt=\"x\">\n"),
@@ -1652,7 +1746,7 @@ mod tests {
         let page = page_text(&fixture, "Existing Renamed");
         assert!(page.contains("not replaced\n"), "{page}");
         assert!(page.contains("imported-from: '"), "{page}");
-        assert!(page.contains("Existing.md'"), "{page}");
+        assert!(page.contains("Existing.md](file:///"), "{page}");
         assert_eq!(page_text(&fixture, "Existing"), "keep me\n");
         let bad = import_markdown_folder_entry(
             &fixture.store,
@@ -1704,7 +1798,7 @@ mod tests {
         assert!(page.contains("![up](../assets/shared.png)"), "{page}");
         assert!(page.contains("imported-at: '"), "{page}");
         assert!(page.contains("imported-from: '"), "{page}");
-        assert!(page.contains("Note.md'"), "{page}");
+        assert!(page.contains("Note.md](file:///"), "{page}");
 
         let again = import_markdown_file(
             &fixture.store,
@@ -1738,7 +1832,7 @@ mod tests {
         let page = page_text(&fixture, "Renamed Note");
         assert!(page.contains("# Same content\n"), "{page}");
         assert!(page.contains("imported-from: '"), "{page}");
-        assert!(page.contains("Note.md'"), "{page}");
+        assert!(page.contains("Note.md](file:///"), "{page}");
         assert!(!fixture
             .graph_root
             .join(format!("pages/{}.md", "Note"))
@@ -1873,7 +1967,7 @@ mod tests {
         let header = page.split("\n\n").next().unwrap();
         assert!(header.starts_with("---\nimported-at: '"), "{page}");
         assert!(header.contains("\nimported-from: '"), "{page}");
-        assert!(header.ends_with("one.md'\n---"), "{page}");
+        assert!(header.ends_with("one.md)'\n---"), "{page}");
         assert!(
             page.ends_with(
                 "\n\nbody\n\n-\n\t- type:: note\n\t- ## 要点\n\t\t- 子项\n\t- 创建于 [[one]]\n"
@@ -1920,7 +2014,9 @@ mod tests {
         );
         let from = lines.next().unwrap();
         assert!(
-            from.starts_with("imported-from: '") && from.ends_with("two.md'"),
+            from.starts_with("imported-from: '[")
+                && from.contains("](file:///")
+                && from.ends_with("two.md)'"),
             "{two}"
         );
         assert_eq!(lines.next(), Some("---"), "{two}");
@@ -2065,21 +2161,21 @@ mod tests {
         let yaml = "---\ntitle: A\ntags: [x]\n---\n\n- body\n";
         assert_eq!(
             add_import_properties(yaml, at, from),
-            "---\ntitle: A\ntags: [x]\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n- body\n"
+            "---\ntitle: A\ntags: [x]\nimported-at: '[[2026-12-18]] 21:52:09'\nimported-from: '[E:\\vault\\notes\\a.md](file:///E:/vault/notes/a.md)'\n---\n\n- body\n"
         );
 
         // Existing values update in place, including a single quote in the path.
         let existing = "---\nimported-at: 'old'\nimported-from: 'old'\n---\nbody\n";
         assert_eq!(
             add_import_properties(existing, at, r"E:\it's.md"),
-            "---\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\it''s.md'\n---\nbody\n"
+            "---\nimported-at: '[[2026-12-18]] 21:52:09'\nimported-from: '[E:\\it''s.md](file:///E:/it''s.md)'\n---\nbody\n"
         );
 
         // CRLF frontmatter keeps CRLF for the new lines.
         let crlf = "---\r\ntitle: A\r\n---\r\nbody\r\n";
         let out = add_import_properties(crlf, at, from);
         assert!(
-            out.contains("title: A\r\nimported-at: '2026-12-18T21:52:09'\r\nimported-from: 'E:\\vault\\notes\\a.md'\r\n---\r\nbody\r\n"),
+            out.contains("title: A\r\nimported-at: '[[2026-12-18]] 21:52:09'\r\nimported-from: '[E:\\vault\\notes\\a.md](file:///E:/vault/notes/a.md)'\r\n---\r\nbody\r\n"),
             "{out:?}"
         );
 
@@ -2087,15 +2183,40 @@ mod tests {
         let logseq = "title:: A\ntags:: x\n\n- body\n";
         assert_eq!(
             add_import_properties(logseq, at, from),
-            "title:: A\ntags:: x\nimported-at:: 2026-12-18T21:52:09\nimported-from:: E:\\vault\\notes\\a.md\n\n- body\n"
+            "title:: A\ntags:: x\nimported-at:: [[2026-12-18]] 21:52:09\nimported-from:: [E:\\vault\\notes\\a.md](file:///E:/vault/notes/a.md)\n\n- body\n"
         );
 
         // Plain Markdown gets Obsidian-compatible YAML frontmatter.
         let plain = "# Heading\n\nbody\n";
         assert_eq!(
             add_import_properties(plain, at, from),
-            "---\nimported-at: '2026-12-18T21:52:09'\nimported-from: 'E:\\vault\\notes\\a.md'\n---\n\n# Heading\n\nbody\n"
+            "---\nimported-at: '[[2026-12-18]] 21:52:09'\nimported-from: '[E:\\vault\\notes\\a.md](file:///E:/vault/notes/a.md)'\n---\n\n# Heading\n\nbody\n"
         );
+    }
+
+    #[test]
+    fn import_record_values_link_the_source_path_and_the_day() {
+        // The label keeps the path's own spelling; only a bracket that would end
+        // the label is escaped, while the destination percent-encodes it.
+        assert_eq!(
+            import_source_link(r"E:\我的 笔记\a]b.md"),
+            r"[E:\我的 笔记\a\]b.md](file:///E:/%E6%88%91%E7%9A%84%20%E7%AC%94%E8%AE%B0/a%5Db.md)"
+        );
+        // UNC shares and POSIX roots keep their shapes.
+        assert_eq!(
+            import_source_link(r"\\server\share\a.md"),
+            r"[\\server\share\a.md](file://server/share/a.md)"
+        );
+        assert_eq!(
+            import_source_link("/home/u/a b.md"),
+            "[/home/u/a b.md](file:///home/u/a%20b.md)"
+        );
+        // The day is a journal link; the time stays readable text.
+        assert_eq!(
+            linked_import_time("2026-12-18T21:52:09"),
+            "[[2026-12-18]] 21:52:09"
+        );
+        assert_eq!(linked_import_time("2026-12-18"), "2026-12-18");
     }
 
     #[test]

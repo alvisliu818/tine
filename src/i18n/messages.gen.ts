@@ -1359,6 +1359,7 @@ export interface MessageArgs {
   "import-rename-message": { "name": string | number };
   "import-rename-name-exists": {};
   "import-rename-title": {};
+  "imported-from-reveal-failed": { "error": string | number };
   "in-page-find-close-esc": {};
   "in-page-find-find-and-replace": {};
   "in-page-find-find-in-page": {};

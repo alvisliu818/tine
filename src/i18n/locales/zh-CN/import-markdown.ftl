@@ -28,6 +28,7 @@ import-progress-open-as-tab = 在标签页打开此面板
 import-progress-tab-title = Markdown 导入
 import-progress-empty = 还没有运行过 Markdown 导入。
 import-progress-summary = 完成：导入 { $imported } 个，跳过 { $skipped } 个，失败 { $failed } 个。
+imported-from-reveal-failed = 无法在文件管理器中显示：{ $error }
 import-rename-title = 重命名导入的页面
 import-rename-message = 页面“{ $name }”已存在。请输入新的页面名称来导入这个文件。
 import-rename-label = 新的页面名称

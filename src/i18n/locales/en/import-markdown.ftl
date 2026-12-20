@@ -28,6 +28,7 @@ import-progress-open-as-tab = Open this panel in a tab
 import-progress-tab-title = Markdown import
 import-progress-empty = No Markdown import has run yet.
 import-progress-summary = Finished: { $imported } imported, { $skipped } skipped, { $failed } failed.
+imported-from-reveal-failed = Could not show it in the file manager: { $error }
 import-rename-title = Rename imported page
 import-rename-message = A page named “{ $name }” already exists. Enter a new page name to import this file.
 import-rename-label = New page name

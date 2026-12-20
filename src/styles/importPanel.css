@@ -171,3 +171,13 @@
   margin: 0;
   color: var(--text-secondary);
 }
+
+/* `imported-from`：链接 + 在文件管理器中显示的小圆点。 */
+.imported-from-value {
+  display: inline;
+}
+.imported-from-value .block-link-dots {
+  display: inline-flex;
+  margin-left: 6px;
+  vertical-align: middle;
+}
