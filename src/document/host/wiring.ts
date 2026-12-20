@@ -157,7 +157,11 @@ const documentPort: DocumentPort = {
   },
   tombstoned: (name) => deletedPages.has(name),
   took: invalidatePageRead,
-  published: (name, rev) => { baseRev.set(name, rev); },
+  published: (name, rev) => {
+    baseRev.set(name, rev);
+    // The page's input is on disk: its queued view state may auto-write again.
+    userEdited.delete(name);
+  },
   released: invalidatePageRead,
 };
 
@@ -593,6 +597,9 @@ function reportProblems(c: HostClient | null, names: string[]): void {
 export function markDirty(name: string, kinds: EditKind | EditKinds): void {
   const page = pageByName(name);
   if (!page || pageReadOnly(page) || page.guide || deletedPages.has(name)) return;
+  // A user/programmatic edit: its page may not auto-write view state on a
+  // boundary until that edit is saved (a manual-save window keeps Ctrl+S).
+  userEdited.add(name);
   noteQueryInput();
   const c = host();
   if (!c) {
@@ -603,6 +610,54 @@ export function markDirty(name: string, kinds: EditKind | EditKinds): void {
     return;
   }
   c.noteEdit(name, kinds);
+}
+
+/** Pages whose view state (reading position, fold state) changed in this window
+ *  and waits for the next automatic save: leaving the page, the app hiding, or
+ *  the window closing writes it. Reading is not an edit, so this never sets the
+ *  unsaved dot and never asks a manual-save window for Ctrl/Cmd+S. */
+const viewStateWrites = new Set<string>();
+/** Pages with an unsaved user edit: their view state must not ride that save. */
+const userEdited = new Set<string>();
+
+/** Record that `name`'s view state changed; it is written at the next boundary. */
+export function noteViewStateWrite(name: string): void {
+  if (deletedPages.has(name)) return;
+  viewStateWrites.add(name);
+}
+
+/** The automatic save boundary (`flushAll`, or a navigation leaving the page):
+ *  send the pages whose view state changed through the ordinary guarded save
+ *  path. A page still holding an unsaved user edit keeps its view state queued —
+ *  writing it would save that edit behind a manual-save window's Ctrl/Cmd+S. */
+export function flushViewStateWrites(): void {
+  if (!viewStateWrites.size) return;
+  const names = [...viewStateWrites];
+  viewStateWrites.clear();
+  for (const name of names) {
+    const page = pageByName(name);
+    if (!page || pageReadOnly(page) || page.guide) continue;
+    if (userEdited.has(name)) {
+      viewStateWrites.add(name);
+      continue;
+    }
+    const c = host();
+    if (!c) {
+      const pending = early.get(name) ?? [];
+      if (!pending.includes("save-block")) pending.push("save-block");
+      early.set(name, pending);
+      hostChanged();
+      continue;
+    }
+    c.noteEdit(name, "save-block");
+    void flushPage(name);
+  }
+}
+
+/** A graph switch drops the queued names: they belong to the old graph. */
+export function clearViewStateWrites(): void {
+  viewStateWrites.clear();
+  userEdited.clear();
 }
 
 /** Only explicit edits to the page's own title read the file's effective name
@@ -749,6 +804,8 @@ function unboundUnsettled(): Unsettled | null {
 
 /** Every page's input and the tracked asset writes, published (switch, restore, print). */
 export async function flushAll(): Promise<boolean> {
+  // The view-state pages queued by reading join this automatic save.
+  flushViewStateWrites();
   const c = host();
   if (!c) return unboundUnsettled() === null;
   return settle(c, "all", FLUSH_ALL);
@@ -758,6 +815,7 @@ export async function flushAll(): Promise<boolean> {
  * for): null when everything published, else why not. `departure`: the caller
  * is leaving this graph for another (`SettleOptions.departure`). */
 export function flushAllUnsettled(departure: boolean): Promise<Unsettled | null> {
+  flushViewStateWrites();
   const c = host();
   if (!c) return Promise.resolve(unboundUnsettled());
   return unsettled(c, "all", departure ? { ...FLUSH_ALL, departure } : FLUSH_ALL);

@@ -8,7 +8,7 @@ import { facetsOf } from "../../render/facets";
 import { propertyKeyNorm } from "../../render/block";
 import { pushUndo } from "../history";
 import { orgRawWithProperty } from "./identity";
-import { markDirty, noteTitleIdentityIntent, pageFrozen } from "../host/wiring";
+import { markDirty, noteTitleIdentityIntent, noteViewStateWrite, pageFrozen } from "../host/wiring";
 import { canonicalPageHeaderDraft, withoutLeadingBlankLines, isPropertiesOnly, splitPagePreamble, isPageHeaderPropertiesOnly, pageHeaderBadLine, splitProps, joinProps, BUILTIN_HIDE, hideKeys, pagePropertyEntries, pagePartsWithProperty, isEditorEmpty } from "../../editor/properties";
 import { produce } from "solid-js/store";
 import { batch } from "solid-js";
@@ -89,10 +89,10 @@ export function setBlockProperty(target: string | readonly string[], key: string
 }
 
 /** Set/remove a block VIEW property (the remembered scroll position) with the
- *  same raw rewrite as {@link setBlockProperty}, but no undo entry: a reading
- *  position is not an edit, so scrolling must not fill the undo stack and
- *  restoring a position must never consume Ctrl+Z. Still a real edit that marks
- *  the page dirty and saves. */
+ *  same raw rewrite as {@link setBlockProperty}, but no undo entry and no dirty
+ *  mark: a reading position is not an edit, so scrolling must not fill the undo
+ *  stack, restore must never consume Ctrl+Z, and the write waits for the next
+ *  automatic save boundary. */
 export function setBlockViewProperty(target: string, key: string, value: string | null) {
   const node = doc.byId[target];
   if (!node || !blockWritable(target)) return;
@@ -105,7 +105,7 @@ export function setBlockViewProperty(target: string, key: string, value: string 
   }
   if (raw === node.raw) return;
   setDoc("byId", target, "raw", raw);
-  markDirty(node.page, "save-block");
+  noteViewStateWrite(node.page);
 }
 
 /** A table or board cell's write of property `key`: {@link setBlockProperty},
@@ -240,13 +240,13 @@ export function setPageProperty(pageName: string, key: string, value: string | n
 }
 
 /** {@link setPageProperty} without an undo entry, for view state kept in a page
- *  property (the page's own remembered scroll). Same text change, dirty mark and
- *  guarded save. */
+ *  property (the page's own remembered scroll). Same text change, but the page
+ *  stays clean: the write joins the next automatic save boundary. */
 export function setPageViewProperty(pageName: string, key: string, value: string | null) {
   const edit = pagePropertyEdit(pageName, key, value);
   if (!edit) return;
   setDoc(produce(edit));
-  markDirty(pageName, "save-block");
+  noteViewStateWrite(pageName);
 }
 
 /** {@link setPageProperty}'s text change alone, against the page as it stands
@@ -688,7 +688,9 @@ export function rawWithCollapsed(raw: string, collapsed: boolean, format: Format
 }
 
 /** Set a block's collapsed state AND mirror it into its raw `collapsed::` so it
- *  persists — the on-disk markdown is the source of truth on the next load. */
+ *  persists — the on-disk markdown is the source of truth on the next load. The
+ *  callers below leave the page clean and write at the next automatic save
+ *  boundary (see `noteViewStateWrite`): a fold is view state, not an edit. */
 export function writeCollapsed(id: string, collapsed: boolean, explicit = false) {
   const n = doc.byId[id];
   if (!n || !blockWritable(id)) return;
@@ -721,7 +723,7 @@ export function expandAncestors(id: string): boolean {
   if (!collapsedAncestors.every((ancestor) => blockWritable(ancestor))) return false;
   pushUndo("reveal-block", [target.page]);
   for (const ancestor of collapsedAncestors) writeCollapsed(ancestor, false);
-  markDirty(target.page, "save-block");
+  noteViewStateWrite(target.page);
   return true;
 }
 
@@ -746,7 +748,9 @@ export function setCollapsedTrees(roots: readonly string[], collapsed?: boolean)
     if (blockHasFoldableBody(id)) foldable.push(id);
   }
   const value = collapsed ?? !foldable.some(id => storedFold(id));
-  const changes = foldable.filter(id => storedFold(id) !== value).map(id => {
+  const targets = foldable.filter(id => storedFold(id) !== value);
+  if (!targets.length) return;
+  const changes = targets.map(id => {
     const n = doc.byId[id];
     // Query/page-embed defaults require an explicit false, like a single fold.
     const raw = blockHasPageEmbed(id) || queryOptionFolds(id)
@@ -754,7 +758,6 @@ export function setCollapsedTrees(roots: readonly string[], collapsed?: boolean)
       : rawWithCollapsed(n.raw, value, formatForBlock(id));
     return { id, raw, page: n.page };
   });
-  if (!changes.length) return;
   const pages = [...new Set(changes.map(change => change.page))];
   pushUndo("collapse-all", pages);
   setDoc(produce(state => {
@@ -764,7 +767,7 @@ export function setCollapsedTrees(roots: readonly string[], collapsed?: boolean)
     }
   }));
   bumpCollapseEpochs(changes.map(change => change.id));
-  for (const page of pages) markDirty(page, "save-block");
+  for (const page of pages) noteViewStateWrite(page);
 }
 
 /** Every descendant that can itself be folded, including descendants hidden by
@@ -799,17 +802,15 @@ export function setCollapsedDescendants(id: string, collapsed: boolean) {
 export function setCollapsedBlocks(ids: readonly string[], collapsed: boolean) {
   const page = ids.length ? doc.byId[ids[0]]?.page : undefined;
   if (!page) return;
-  const changes = ids
-    .map((childId) => {
-      const child = doc.byId[childId];
-      if (!child || child.page !== page || !blockWritable(childId) || child.collapsed === collapsed) return null;
-      return {
-        id: childId,
-        raw: rawWithCollapsed(child.raw, collapsed, formatForBlock(childId)),
-      };
-    })
-    .filter((change): change is { id: string; raw: string } => change !== null);
-  if (!changes.length) return;
+  const targets = ids.filter((childId) => {
+    const child = doc.byId[childId];
+    return !!child && child.page === page && blockWritable(childId) && child.collapsed !== collapsed;
+  });
+  if (!targets.length) return;
+  const changes = targets.map((childId) => ({
+    id: childId,
+    raw: rawWithCollapsed(doc.byId[childId].raw, collapsed, formatForBlock(childId)),
+  }));
   pushUndo("collapse-descendants", [page]);
   setDoc(
     produce((state) => {
@@ -822,5 +823,5 @@ export function setCollapsedBlocks(ids: readonly string[], collapsed: boolean) {
     })
   );
   bumpCollapseEpochs(changes.map((change) => change.id));
-  markDirty(page, "save-block");
+  noteViewStateWrite(page);
 }

@@ -10,7 +10,6 @@
 // uses the page's property.
 
 import { blockProperty, readPageProperty, setBlockViewProperty, setPageViewProperty } from "./document";
-import { manualSave } from "./manualSave";
 import { isObsidianEmbed } from "./obsidianEmbed";
 import { SCROLL_MEMORY_KEY } from "./scrollMemoryKey";
 
@@ -40,12 +39,6 @@ export function writeScrollMemory(page: string, blockId: string | null, scrollTo
   // 里只保留会话内的滚动恢复（router 内存），不要把 tine.scroll 写进笔记，
   // 否则没有编辑也会出现保存脏标记。
   if (isObsidianEmbed()) return;
-  // The same rule for a manual-save window: saving the session (toggling the
-  // sidebar, switching tabs, closing a page) snapshots every open route, and a
-  // reading position that exists to restore the view must not dirty a note
-  // nobody edited. The session-internal memory (`scrollByRoute`, the scroll
-  // anchor) still restores the place within this window.
-  if (manualSave()) return;
   const offset = Math.max(0, Math.round(scrollTop));
   const value = offset > 0 ? String(offset) : null;
   if (offset === readScrollMemory(page, blockId)) return;

@@ -54,6 +54,7 @@ carryTodayPage
 carryUnfinished
 childIds
 clearSelection
+clearViewStateWrites  # why: a graph switch drops the fold/reading-position writes queued for the old graph; batch-view-state-writes
 collapseEpochOf  # why: query bulk-fold requests reject stale source collapse generations (GH #792); batch21c
 collapsibleDescendantIds
 commentMessageIds  # why: dated margin replies are messages with outline bodies (MC5/MC6, #891); batch-mc-messages-1111
@@ -96,6 +97,7 @@ finishPageHeaderEdit
 flushAll
 flushAllUnsettled  # why: the graph switch reads why the barrier refused, to name the stuck pages (tine#1041); batch-fix-1041
 flushPage
+flushViewStateWrites  # why: leaving a page or closing the window writes the view state queued without a dirty mark; batch-view-state-writes
 followPageIdentity  # why: a title:: name change moves home and favorites through the rename's Rust config step (FAV-RETITLE, I-12); batch-cm-favorites
 forgetPage
 formatForBlock
@@ -152,6 +154,7 @@ newPageWith  # why: a not-yet-written page with its template seed; batch-new-pag
 nextVisible
 nextVisibleOrExtend
 node
+noteViewStateWrite  # why: a fold or reading position changes without dirtying the page; the write waits for the next automatic save; batch-view-state-writes
 onBlockRawChanged  # why: outline window geometry keeps one raw-change listener per window, not one tracked computation per row (BIGLOAD-090b); batch-og-bigload-090b
 onPageRawChanged  # why: one comment index per surface follows raw edits of its pages with one listener per page, not one per block (GH #891 review round 3); batch-og-mc010-popup
 orderedListMarker

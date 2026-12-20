@@ -10,7 +10,7 @@ export function revealNode(id: string): void {
 import { applyMarkerTransition } from "../../logbook";
 import { timetrackingEnabled, logbookWithSecondSupport, logicalOutdenting, removeDeletedBlocksFromSidebar } from "../../ui";
 import { pushRawUndo, pushUndo, undo, undoTopTag, withUndoUnit } from "../history";
-import { markDirty, noteTitleIdentityIntent } from "../host/wiring";
+import { markDirty, noteTitleIdentityIntent, noteViewStateWrite } from "../host/wiring";
 import { produce } from "solid-js/store";
 import { applyOutlineChange, markOutlineDirty, noteOutlineRefusal, outlineChange, type OutlineChange, type OutlinePlace } from "../kernel";
 import { outlineMaxDepth, outlineDepth, type OutlineNode } from "../../editor/outline";
@@ -557,7 +557,9 @@ export function toggleCollapse(id: string) {
   if (!n || !blockWritable(id) || !blockHasFoldableBody(id)) return;
   pushUndo("collapse", [n.page]);
   writeCollapsed(id, !storedFold(id), blockHasPageEmbed(id) || queryOptionFolds(id));
-  markDirty(n.page, "save-block");
+  // A fold is view state: the page stays clean and the write waits for the next
+  // automatic save boundary (leaving the page, closing the window).
+  noteViewStateWrite(n.page);
 }
 
 /** Explicitly collapse or expand a block (no-op if it has no foldable body or is
@@ -568,5 +570,5 @@ export function setCollapsed(id: string, collapsed: boolean) {
   pushUndo("collapse", [n.page]);
   // A query authored `:collapsed? true` writes `collapsed:: false` explicitly, or the default would fold it again.
   writeCollapsed(id, collapsed, blockHasPageEmbed(id) || queryOptionFolds(id));
-  markDirty(n.page, "save-block");
+  noteViewStateWrite(n.page);
 }

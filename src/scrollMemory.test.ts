@@ -66,18 +66,14 @@ it("writes no scroll property when embedded in Obsidian", async () => {
   }
 });
 
-it("writes no scroll property while the window saves only on Ctrl/Cmd+S", async () => {
+it("writes a reading position without dirtying the page", async () => {
   await createPage("Scroll", switcherPage("Scroll"));
   resetManualSaveForTests(true);
-  // Saving the session (a sidebar toggle, a tab switch) snapshots every open
-  // route: a reading position must not dirty a note nobody edited.
-  writeScrollMemory("Scroll", null, 640);
-  expect(pageByName("Scroll")!.preBlock ?? "").not.toContain("tine.scroll");
-  expect(isDirty("Scroll")).toBe(false);
-  // An autosave window keeps the memory in the note.
-  resetManualSaveForTests(false);
+  // A position is view state: it lands in the note at the next automatic save
+  // boundary, and saving the session (a sidebar toggle) must not dirty the page.
   writeScrollMemory("Scroll", null, 640);
   expect(pageByName("Scroll")!.preBlock ?? "").toContain("tine.scroll:: 640");
+  expect(isDirty("Scroll")).toBe(false);
   await flushPage("Scroll");
 });
 

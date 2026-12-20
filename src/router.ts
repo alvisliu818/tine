@@ -26,6 +26,7 @@ import { sameRoute, type PageFollower, type PageTarget, type Route, type QueryPr
 import { mainWindow } from "./windowRealm";
 import { captureScrollAnchor, pursueScroll, type ScrollAnchor } from "./routeScrollAnchor";
 import { readScrollMemory, writeScrollMemory } from "./scrollMemory";
+import { flushViewStateWrites } from "./document";
 import {
   moveTabOutOfGroup as treeMoveOutOfGroup, moveTabSubtree, removeTabPromoting,
   rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree,
@@ -448,12 +449,21 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   /** Record the current scroll offset against the active tab's current route.
    *  Called right before any navigation that leaves the current entry; `force`
    *  also records it while the entry does not own the position yet (a window
-   *  that closes mid-restore still keeps the reader's place). */
-  function rememberScroll(force = false) {
+   *  that closes mid-restore still keeps the reader's place). `boundary` is an
+   *  automatic save boundary: the view state just recorded (and any fold queued
+   *  since the last one) is written now. A session snapshot passes false — it
+   *  reads the position into the session file, and must not write the note. */
+  function rememberScroll(force = false, boundary = true) {
     const el = mainScroller();
-    if (!el) return;
+    if (!el) {
+      if (boundary) flushViewStateWrites();
+      return;
+    }
     const visit = routeVisit();
-    if (!force && (visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner) return;
+    if (!force && (visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner) {
+      if (boundary) flushViewStateWrites();
+      return;
+    }
     const route = visit.route;
     scrollByRoute.set(route, el.scrollTop);
     const anchor = captureScrollAnchor(el);
@@ -462,6 +472,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     // Persist the same offset in the note itself: one property per zoom level,
     // so it survives a relaunch and is shared by every window/tab.
     if (route.kind === "page") writeScrollMemory(route.name, resolveRouteBlock(route), el.scrollTop);
+    if (boundary) flushViewStateWrites();
   }
 
   function applyRouterBack() {
@@ -1123,7 +1134,8 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
 
   function snapshot(): PaneSnapshot {
     const list = tabs();
-    rememberScroll();
+    // A session snapshot reads the position; it is not a save boundary.
+    rememberScroll(false, false);
     const indexOf = new Map(list.map((t, i) => [t.id, i] as const));
     return {
       tabs: list.map((t) => {

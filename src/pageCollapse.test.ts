@@ -12,20 +12,24 @@ beforeAll(() => initParser());
 
 afterEach(() => { resetPaneLayoutToSingle(); resetStore(); vi.restoreAllMocks(); });
 
-it("offers OG's t o and explicit page commands, batching 60 blocks into one dirty page", () => {
+it("offers OG's t o and explicit page commands, batching 60 blocks into one view-state write", () => {
   loadSingle({ name: "Folding", title: "Folding", kind: "page", pre_block: null,
     blocks: Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, raw: `Parent ${i}`, collapsed: false,
       children: [{ id: `c${i}`, raw: `Child ${i}`, collapsed: false, children: [] }] })) });
   openPage("Folding", "page");
+  // Folding is view state: it writes `collapsed::` at the next automatic save
+  // boundary instead of dirtying the page now.
+  const view = vi.spyOn(wiring, "noteViewStateWrite");
   const dirty = vi.spyOn(wiring, "markDirty");
   expect(commandDefaults().find(c => c.id === "editor/toggle-open-blocks")?.binding).toBe("t o");
   expect(runGlobalCommand("editor/collapse-all")).toBe(true);
   expect(doc.byId.p0.collapsed).toBe(true);
   expect(doc.byId.p29.raw).toContain("collapsed:: true");
   expect(doc.byId.c0.raw).toBe("Child 0");
-  expect(dirty).toHaveBeenCalledTimes(1);
+  expect(view).toHaveBeenCalledTimes(1);
+  expect(dirty).not.toHaveBeenCalled();
   runGlobalCommand("editor/collapse-all");
-  expect(dirty).toHaveBeenCalledTimes(1); // already folded: no save or Undo
+  expect(view).toHaveBeenCalledTimes(1); // already folded: no boundary write or Undo
   undo();
   expect(doc.byId.p29.collapsed).toBe(false);
   runGlobalCommand("editor/toggle-open-blocks");
@@ -42,13 +46,13 @@ it.each(["md", "org"] as const)("folds hidden subtree descendants, preserves unr
       { id: "nested", raw: "Nested", collapsed: false, children: [{ id: "leaf", raw: "Leaf", collapsed: false, children: [] }] },
     ] }, { id: "other", raw: "Unrelated", collapsed: false, children: [] },
   ] });
-  const dirty = vi.spyOn(wiring, "markDirty");
+  const view = vi.spyOn(wiring, "noteViewStateWrite");
   setCollapsedDeep("root", true);
   expect(doc.byId.nested.collapsed).toBe(true);
   expect(doc.byId.root.raw).toContain(format === "md" ? "collapsed:: true" : ":collapsed: true");
   expect(doc.byId.root.raw).toContain("Avery");
   expect(doc.byId.other.raw).toBe("Unrelated");
-  expect(dirty).toHaveBeenCalledTimes(1);
+  expect(view).toHaveBeenCalledTimes(1);
   undo();
   expect(doc.byId.root.raw).toBe(raw);
   expect(doc.byId.nested.collapsed).toBe(false);
@@ -61,9 +65,11 @@ it.each(["md", "org"] as const)("folds hidden subtree descendants, preserves unr
 it("does not persist folding on read-only pages", () => {
   loadSingle({ name: "Protected", title: "Protected", kind: "page", pre_block: null, read_only: true,
     blocks: [{ id: "protected", raw: "Keep", collapsed: false, children: [{ id: "child", raw: "Child", collapsed: false, children: [] }] }] });
+  const view = vi.spyOn(wiring, "noteViewStateWrite");
   const dirty = vi.spyOn(wiring, "markDirty");
   setCollapsedTrees(["protected"], true);
   expect(doc.byId.protected.raw).toBe("Keep");
+  expect(view).not.toHaveBeenCalled();
   expect(dirty).not.toHaveBeenCalled();
 });
 
