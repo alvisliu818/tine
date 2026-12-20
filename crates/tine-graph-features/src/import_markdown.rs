@@ -1252,6 +1252,19 @@ impl ImageIndex {
         if let Some(found) = accept_image(&source_root.join(candidate), source_root, contained) {
             return Some(found);
         }
+        // A link often keeps a `../` prefix while the picture sits in the
+        // note's own `assets/` folder (a copy between folders, or a vault-root
+        // link in a nested note). Retry the same tail beside the note.
+        let stripped = strip_leading_parent_steps(path_part);
+        if stripped != path_part {
+            if let Some(found) = accept_image(&note_dir.join(&stripped), source_root, contained) {
+                return Some(found);
+            }
+            if let Some(found) = accept_image(&source_root.join(&stripped), source_root, contained)
+            {
+                return Some(found);
+            }
+        }
         if wiki {
             let rel_key = path_part.trim_start_matches("./").to_lowercase();
             if let Some(found) = self.by_rel.get(&rel_key) {
@@ -1354,6 +1367,21 @@ fn accept_image(candidate: &Path, source_root: &Path, contained: bool) -> Option
     }
     fs::metadata(&resolved).ok().filter(|m| m.is_file())?;
     Some(resolved)
+}
+
+/// Drop the leading `./` and `../` steps of a relative image reference so the
+/// remaining tail can be retried beside the note.
+fn strip_leading_parent_steps(path: &str) -> String {
+    let mut rest = path;
+    loop {
+        if let Some(next) = rest.strip_prefix("./") {
+            rest = next;
+        } else if let Some(next) = rest.strip_prefix("../") {
+            rest = next;
+        } else {
+            return rest.to_owned();
+        }
+    }
 }
 
 fn is_remote_target(raw: &str) -> bool {
@@ -2255,6 +2283,30 @@ mod tests {
         assert!(out.contains("- parent"), "{out}");
         assert!(out.contains(&format!("{unit}- body")), "{out}");
         assert!(!out.contains(IMPORT_CONTENT_PLACEHOLDER), "{out}");
+    }
+
+    #[test]
+    fn finds_an_image_beside_the_note_when_the_link_keeps_a_parent_step() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".obsidian")).unwrap();
+        let note_dir = dir.path().join("sub");
+        fs::create_dir_all(note_dir.join("assets")).unwrap();
+        fs::write(note_dir.join("assets/pic.png"), b"PNG").unwrap();
+        let note = note_dir.join("note.md");
+        fs::write(&note, "![](../assets/pic.png)\n").unwrap();
+        let result = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        assert_eq!(result.images_missing, 0, "{result:?}");
+        assert_eq!(asset_names(&fixture), ["pic.png"]);
     }
 
     #[test]

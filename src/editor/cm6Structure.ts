@@ -27,7 +27,8 @@ import { type CollapseSurfaceApi } from "../components/Block";
 import { isBlockEmbedMacro } from "../components/blockParts";
 import { isAnnotationBlock } from "./annotation";
 import { calcSource } from "./calc";
-import { caretInFence, caretInDisplayMath, caretOnOpeningFence } from "./fences";
+import { caretInFence, caretInDisplayMath, caretOnOpeningFence, codeFences } from "./fences";
+import { codeIndentEdit, selectionInsideCode } from "./codeIndent";
 import { codeBodyExitTrim } from "./codeFence";
 import type { SheetCellCtx } from "../sheet/context";
 import { gridNestedBlock, openGridTarget, type StructuralWriters } from "../sheet/gridEditMove";
@@ -258,6 +259,25 @@ export function cm6Structure(ctx: StructureContext) {
     if (!ctx.current() || v.compositionStarted || e.isComposing || e.keyCode === 229) return false;
     if (commentKey(e, ctx.id, () => { softNewline(v); }, () => { ctx.commit(v.state.doc.toString()); endEdit("page-navigation"); })) return true;
     if (isTabLikeEvent(e) && !isPermittedTabGesture(e)) return false;
+    if (isPermittedTabGesture(e)) {
+      const s = v.state.selection.main;
+      if (!s.empty) {
+        const raw = v.state.doc.toString();
+        // A selection inside a fenced code body indents that code; a bare caret
+        // keeps the outline nesting gesture.
+        if (ctx.code() || selectionInsideCode(s.from, s.to, codeFences(raw, ctx.format))) {
+          const edit = codeIndentEdit(raw, s.from, s.to, e.shiftKey);
+          if (edit) {
+            v.dispatch({
+              changes: { from: 0, to: raw.length, insert: edit.text },
+              selection: { anchor: edit.start, head: edit.end },
+              userEvent: "input.indent",
+            });
+          }
+          return true;
+        }
+      }
+    }
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     if (e.key === "Enter" && plain) {
       const newline = documentMode() && !docModeEnterForNewBlock();

@@ -70,12 +70,11 @@ function openCompletion(textarea: EditorDriver) {
 }
 
 describe("outline Tab ownership (GH #157)", () => {
-  it.each([false, true])("keeps code-body selection when Tab changes nesting (outdent=%s)", async outdent => {
+  it("indents the selected code line instead of changing outline nesting", async () => {
     const raw = "```js\nhello world\n```";
     const current = block("current", raw);
     const previous = block("previous", "parent");
-    if (outdent) previous.children = [current];
-    loadSingle(page("Tabs", outdent ? [previous] : [previous, current]));
+    loadSingle(page("Tabs", [previous, current]));
     disposeKeys = installKeybindings();
     startEditing("current", "```js\n".length);
     const { root, dispose } = mount(() => (
@@ -85,14 +84,19 @@ describe("outline Tab ownership (GH #157)", () => {
       const editor = activeEditor(root);
       expect(editor.value()).toBe("hello world");
       editor.select(2, 8, "backward");
-      keydown(editor, "Tab", { shiftKey: outdent });
+      keydown(editor, "Tab");
       await vi.waitFor(() => {
         const next = activeEditor(root);
-        expect(next.value()).toBe("hello world");
-        expect([next.selection()[0], next.selection()[1], next.direction()]).toEqual([2, 8, "backward"]);
-        expect(doc.byId.current.parent).toBe(outdent ? null : "previous");
-        expect(doc.byId.current.raw).toBe(raw);
+        expect(next.value()).toBe("  hello world");
+        expect([next.selection()[0], next.selection()[1]]).toEqual([4, 10]);
+        expect(doc.byId.current.parent).toBe(null);
+        expect(doc.byId.current.raw).toBe("```js\n  hello world\n```");
       });
+      // Shift+Tab removes the added indent, still without touching the outline.
+      keydown(activeEditor(root), "Tab", { shiftKey: true });
+      await vi.waitFor(() => expect(activeEditor(root).value()).toBe("hello world"));
+      expect(doc.byId.current.parent).toBe(null);
+      expect(doc.byId.current.raw).toBe(raw);
     } finally { dispose(); }
   });
 

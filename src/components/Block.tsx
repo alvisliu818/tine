@@ -10,6 +10,7 @@ import { AstBody } from "../render/body";
 import { CodeLanguage, blurToOwnCodeLanguage } from "../render/CodeLanguage";
 import { BlockRenderBoundary } from "./BlockRenderBoundary";
 import { codeFences, caretInFence, caretOnOpeningFence, caretInDisplayMath } from "../editor/fences";
+import { tabTextEdit } from "../editor/blockTab";
 import { codeGutterStyle, LineGutter } from "../render/LineGutter";
 import { Show, Switch, Match, For, createMemo, createSignal, createContext, useContext, createUniqueId, createEffect, onMount, onCleanup, type JSX } from "solid-js";
 import { editorCompletions, propertyNameInputCaret } from "../editor/editorCompletions";
@@ -651,23 +652,7 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
   };
 
   // Nest/un-nest an in-block list item by ±2 leading spaces (Tab/Shift-Tab when
-  // the caret is on a `+`/`*`/ordered list line).
-  // In-block list line at the caret. A body-only code view (and a calc block) is all literal text, so it
-  // has no list lines; a raw view asks the parser which lines are literal (blockParts `listLineAt`).
-  const listLine = (text: string, caret: number) =>
-    codeShown() !== null || isCalc() ? null : listLineAt(text, caret, pageFmt());
-  const nudgeListItem = (ll: NonNullable<ReturnType<typeof listLineAt>>, delta: number) => {
-    const text = ref.value;
-    const caret = ref.selectionStart;
-    if (delta > 0) {
-      const c = caret + 2;
-      applyEdit({ text: text.slice(0, ll.lineStart) + "  " + text.slice(ll.lineStart), start: c, end: c });
-    } else {
-      const lead = Math.min(2, ll.indent.length);
-      const c = Math.max(ll.lineStart, caret - lead);
-      applyEdit({ text: text.slice(0, ll.lineStart) + text.slice(ll.lineStart + lead), start: c, end: c });
-    }
-  };
+  // the caret is on a `+`/`*`/ordered list line) lives in editor/blockTab.ts.
 
   const completion = editorCompletions({
     id: props.id, format: pageFmt,
@@ -1297,6 +1282,8 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
     ));
   };
 
+  // Tab over a selection inside a fenced code body indents that code instead of
+  // nesting the outline block; a bare caret keeps the outline gesture.
   // Editor command handlers keyed by command id (see keybindings.ts). Each does
   // its own preventDefault when it handles the event and returns whether it did
   // (false → fall through to native handling). Read ref fresh at call time.
@@ -1353,10 +1340,8 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
     },
     "editor/indent": (e) => {
       e.preventDefault();
-      // First-line Markdown markers keep OG outline Tab semantics (GH #632).
-      // Later in-block list lines and Org retain their list-item nudges.
-      const ll = listLine(ref.value, ref.selectionStart);
-      if (ll && (pageFmt() === "org" || ll.lineStart > 0)) { nudgeListItem(ll, +2); return true; }
+      const tab = tabTextEdit(ref.value, ref.selectionStart, ref.selectionEnd, false, codeShown() !== null, isCalc(), pageFmt());
+      if (tab.claimed) { if (tab.edit) applyEdit(tab.edit); return true; }
       const { id, scope } = position();
       if (!gridNestedBlock(props.id, sheetCell) && !scope?.navOnly && scope?.roots.includes(id)) return true;
       const selection = { start: ref.selectionStart, end: ref.selectionEnd, direction: ref.selectionDirection, codeBodyStart: codeShown()?.open.length };
@@ -1366,8 +1351,8 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
     },
     "editor/outdent": (e) => {
       e.preventDefault();
-      const ll = listLine(ref.value, ref.selectionStart);
-      if (ll && (pageFmt() === "org" || ll.lineStart > 0) && ll.indent.length > 0) { nudgeListItem(ll, -2); return true; }
+      const tab = tabTextEdit(ref.value, ref.selectionStart, ref.selectionEnd, true, codeShown() !== null, isCalc(), pageFmt());
+      if (tab.claimed) { if (tab.edit) applyEdit(tab.edit); return true; }
       const { id, scope } = position();
       if (scope?.forceExpandedRoot === docNode(id)?.parent) return true;
       const selection = { start: ref.selectionStart, end: ref.selectionEnd, direction: ref.selectionDirection, codeBodyStart: codeShown()?.open.length };
@@ -1786,7 +1771,7 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
       // (new item below, same marker/indent; a checkbox item starts a fresh `[ ]`)
       // instead of splitting the block. To exit, Backspace the empty item down to a
       // blank line, then Enter on that non-list line makes a new bullet.
-      const ll = !isAnnot() ? listLine(raw, start) : null;
+      const ll = !isAnnot() ? listLineAt(raw, start, pageFmt()) : null;
       if (ll) {
         const ordered = /\d/.test(ll.marker);
         const nextMarker = ordered ? parseInt(ll.marker) + 1 + ll.marker.replace(/\d+/, "") : ll.marker;
@@ -1829,7 +1814,7 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
       }
       // In-block list: Backspace at the head of a list item's text removes the
       // marker (turns it into a blank/plain line) — the way to exit the list.
-      const ll = listLine(raw, start);
+      const ll = listLineAt(raw, start, pageFmt());
       if (ll && start === ll.lineStart + ll.prefixLen) {
         e.preventDefault();
         applyEdit({ text: raw.slice(0, ll.lineStart) + raw.slice(start), start: ll.lineStart, end: ll.lineStart });
