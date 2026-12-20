@@ -3,6 +3,8 @@ import { Node, FeedPage, DocState, doc, freshId, pageByName, type ReadonlyFeedPa
 import { facetsFromDto } from "../render/facets";
 import { acquireSeededFacets } from "../render/seededFacets";
 import { trimBlockTrailingSpace } from "../editor/format";
+import { trimBlockText } from "../editor/blockTrim";
+import { blockTrimOptions } from "../blockTrimSettings";
 import { BLOCK_SCOPED_PROPERTY_KEYS, canonicalPageHeaderDraft, hides, isPropertiesOnly } from "../editor/properties";
 import { commentEditorHide } from "../editor/commentProperties";
 import { blockRegions } from "../render/parse";
@@ -256,6 +258,12 @@ function toDto(id: string): BlockDto {
   // Only an edited block gets OG's trailing-space trim. Loaded siblings must
   // retain their exact raw bytes when another block on the page is saved.
   let raw = n.loadedRaw === n.raw ? n.raw : trimBlockTrailingSpace(n.raw);
+  // The two device switches (both off by default) additionally trim blank edge
+  // lines and each line's edge spaces of an edited block (Settings → Editor).
+  const trim = blockTrimOptions();
+  if (n.loadedRaw !== n.raw && (trim.blankLines || trim.lineSpaces)) {
+    raw = trimBlockText(raw, trim, pageByName(n.page)?.format ?? "md");
+  }
   if (raw !== n.raw) {
     // Convenience spaces belong to editor text. A final hidden property line
     // is preserved user data, including its trailing bytes. Ask the same

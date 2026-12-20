@@ -3,11 +3,13 @@
 
 use crate::state::{slot_for_context, GraphContext};
 use tauri::Emitter;
+use tine_graph_features::import_markdown::ImportTrimOptions;
 
 #[tauri::command]
 pub(crate) async fn import_markdown_folder(
     path: String,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
+    trim: Option<ImportTrimOptions>,
     app: tauri::AppHandle,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
@@ -21,6 +23,7 @@ pub(crate) async fn import_markdown_folder(
             &slot.root_key,
             std::path::Path::new(&path),
             template_blocks.as_deref(),
+            trim.unwrap_or_default(),
             &mut |progress| {
                 let _ = app.emit("import-markdown-progress", progress);
             },
@@ -37,6 +40,7 @@ pub(crate) async fn import_markdown_folder_entry(
     relative: String,
     page_name: String,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
+    trim: Option<ImportTrimOptions>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
@@ -51,6 +55,7 @@ pub(crate) async fn import_markdown_folder_entry(
             &relative,
             &page_name,
             template_blocks.as_deref(),
+            trim.unwrap_or_default(),
         )
         .map_err(|error| error.to_string())
     })
@@ -63,6 +68,7 @@ pub(crate) async fn import_markdown_file(
     path: String,
     page_name: Option<String>,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
+    trim: Option<ImportTrimOptions>,
     app: tauri::AppHandle,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
@@ -77,6 +83,7 @@ pub(crate) async fn import_markdown_file(
             std::path::Path::new(&path),
             page_name.as_deref(),
             template_blocks.as_deref(),
+            trim.unwrap_or_default(),
             &mut |progress| {
                 let _ = app.emit("import-markdown-progress", progress);
             },

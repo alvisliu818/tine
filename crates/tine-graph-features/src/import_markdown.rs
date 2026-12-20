@@ -33,6 +33,8 @@ use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
 
 mod rewrite;
 use rewrite::rewrite_markdown;
+mod trim;
+use trim::trim_imported_content;
 
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -110,6 +112,24 @@ pub struct ImportMarkdownProgress {
     pub warning: Option<String>,
 }
 
+/// Which block-text trims an import applies (Settings → Editor, both off by
+/// default). Blank edge lines and edge spaces of each line are dropped from
+/// every imported block; with either on, the imported body is written as an
+/// outline rather than as the file's own bytes. [`ImportTrimOptions::default`]
+/// keeps the old behaviour byte for byte.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportTrimOptions {
+    pub blank_lines: bool,
+    pub line_spaces: bool,
+}
+
+impl ImportTrimOptions {
+    fn any(&self) -> bool {
+        self.blank_lines || self.line_spaces
+    }
+}
+
 /// A host's progress sink. The page host remains the only writer; the callback
 /// reports one page at a time and cannot change the import.
 pub type ImportProgressCallback<'a> = &'a mut dyn FnMut(ImportMarkdownProgress);
@@ -138,6 +158,7 @@ pub fn import_markdown_folder(
         graph_root,
         source_root,
         template_blocks,
+        ImportTrimOptions::default(),
         &mut |_| {},
     )
 }
@@ -150,6 +171,7 @@ pub fn import_markdown_folder_with_progress(
     graph_root: &Path,
     source_root: &Path,
     template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
@@ -195,6 +217,7 @@ pub fn import_markdown_folder_with_progress(
         candidates,
         scanned.images,
         template_blocks,
+        trim,
         progress,
     )
 }
@@ -211,6 +234,7 @@ pub fn import_markdown_folder_entry(
     relative: &str,
     page_name: &str,
     template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
         io::Error::new(
@@ -294,6 +318,7 @@ pub fn import_markdown_folder_entry(
         candidates,
         images,
         template_blocks,
+        trim,
         &mut |_| {},
     )
 }
@@ -330,6 +355,7 @@ pub fn import_markdown_file_as(
         source_file,
         page_name_override,
         template_blocks,
+        ImportTrimOptions::default(),
         &mut |_| {},
     )
 }
@@ -342,6 +368,7 @@ pub fn import_markdown_file_as_with_progress(
     source_file: &Path,
     page_name_override: Option<&str>,
     template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let file = fs::canonicalize(source_file).map_err(|error| {
@@ -416,6 +443,7 @@ pub fn import_markdown_file_as_with_progress(
         candidates,
         images,
         template_blocks,
+        trim,
         progress,
     )
 }
@@ -463,6 +491,7 @@ fn import_candidates(
     candidates: Vec<MarkdownCandidate>,
     images: ImageIndex,
     template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let mut result = ImportMarkdownResult::default();
@@ -514,6 +543,7 @@ fn import_candidates(
             &imported_at,
             name_format,
             template_blocks,
+            trim,
         );
         result.images_missing += missing_images;
         let (status, warning) = match outcome {
@@ -563,6 +593,7 @@ fn import_candidate(
     imported_at: &str,
     name_format: tine_core::config::FileNameFormat,
     template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
 ) -> (CandidateOutcome, usize) {
     let relative = &candidate.relative;
     let page_name = candidate.page_name.as_str();
@@ -631,6 +662,13 @@ fn import_candidate(
     );
     let source_path = absolute_source_path(path);
     let content = add_import_properties(&rewritten, imported_at, &source_path);
+    // Either trim switch on rewrites the body as a trimmed outline; both off
+    // keeps the file's own bytes.
+    let content = if trim.any() {
+        trim_imported_content(&content, trim)
+    } else {
+        content
+    };
     let content = apply_page_template(&content, template_blocks, page_name);
     let outcome = match create_page_if_absent(store, host, &id, content.into_bytes()) {
         Ok(CreateOutcome::Created) => {
@@ -1785,6 +1823,7 @@ mod tests {
             &fixture.graph_root,
             &source,
             None,
+            ImportTrimOptions::default(),
             &mut |progress| events.push(progress),
         )
         .unwrap();
@@ -1899,6 +1938,7 @@ mod tests {
             "Existing.md",
             "Existing Renamed",
             None,
+            ImportTrimOptions::default(),
         )
         .unwrap();
         assert_eq!(renamed.pages_imported, 1, "{renamed:?}");
@@ -1915,6 +1955,7 @@ mod tests {
             "../outside.md",
             "Whatever",
             None,
+            ImportTrimOptions::default(),
         )
         .unwrap_err();
         assert_eq!(bad.kind(), io::ErrorKind::InvalidInput);
@@ -2006,6 +2047,41 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_trimmed_import_writes_the_body_as_a_trimmed_outline() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Trimmed.md");
+        fs::write(
+            &source,
+            "\n# Kept heading   \n\n  prose with edges  \n\n```sh\n  code  \n```\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Trimmed"),
+            None,
+            ImportTrimOptions {
+                blank_lines: true,
+                line_spaces: true,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Trimmed");
+        // The import record stays the page header; the body becomes one outline
+        // bullet whose lines lost their edge spaces, the fence keeping all of its.
+        assert!(page.contains("\n- # Kept heading\n"), "{page}");
+        assert!(page.contains("\n  prose with edges\n"), "{page}");
+        assert!(page.contains("    code  \n"), "{page}");
+        assert!(!page.contains("Kept heading   "), "{page}");
+        assert!(!page.contains("prose with edges  "), "{page}");
     }
 
     #[test]

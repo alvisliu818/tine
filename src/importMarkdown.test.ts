@@ -5,7 +5,11 @@ import { graphMeta, setGraphMeta } from "./graphSession";
 import { pageIdentityKey } from "./pageIdentity";
 import { refreshPageIndex, resetPageIndex } from "./pageIndex";
 import { setToasts, toasts } from "./toasts";
+import { resetBlockTrimForTests } from "./blockTrimSettings";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
+
+/** Both block-trim switches off: the device default every import starts with. */
+const NO_TRIM = { blankLines: false, lineSpaces: false };
 
 async function seedGraph() {
   const result = await backend().loadGraph("");
@@ -27,6 +31,7 @@ afterEach(() => {
   setToasts([]);
   setGraphMeta(null);
   resetPageIndex();
+  resetBlockTrimForTests({ blankLines: false, lineSpaces: false });
   vi.restoreAllMocks();
 });
 
@@ -46,7 +51,7 @@ it("picks a folder, confirms, calls the native import and reports the summary", 
   } as never);
   await importMarkdownFolderFromPicker();
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault", undefined);
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined, NO_TRIM);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -77,7 +82,20 @@ it("hands the configured new-page template, variables expanded, to the native im
       { id: "", raw: "## 要点", collapsed: false, children: [{ id: "", raw: "子项", collapsed: false, children: [] }] },
       { id: "", raw: "创建于 [[\u0000tine-import-page\u0000]]", collapsed: false, children: [] },
     ],
-  }]);
+  }], NO_TRIM);
+});
+
+it("hands the two block-trim switches to the native import", async () => {
+  await seedGraph();
+  resetBlockTrimForTests({ blankLines: true, lineSpaces: true });
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const run = vi.spyOn(backend(), "importMarkdownFolder" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFolderFromPicker();
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined, { blankLines: true, lineSpaces: true });
 });
 
 it("imports without a template when the configured one is missing, and reports one it cannot read", async () => {
@@ -91,13 +109,13 @@ it("imports without a template when the configured one is missing, and reports o
     images_missing: 0, warnings: [], conflicts: [],
   } as never);
   await importMarkdownFileFromPicker();
-  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined);
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
   expect(toasts().some((toast) => toast.kind === "error")).toBe(false);
 
   listTemplates.mockRejectedValue(new Error("graph closed"));
   await importMarkdownFileFromPicker();
   // The pages are still imported, without the template; that is reported.
-  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined);
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
   expect(toasts().some((toast) => toast.kind === "error")).toBe(true);
 });
 
@@ -136,7 +154,7 @@ it("reports skipped folder duplicates to the result dialog, then imports one und
     conflicts: [],
   } as never);
   const result = await importMarkdownFolderEntryWithName("C:/vault", "notes/README.md", "notes/README-2");
-  expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2", undefined);
+  expect(entry).toHaveBeenCalledWith("C:/vault", "notes/README.md", "notes/README-2", undefined, NO_TRIM);
   expect(entry.mock.contexts[0]).toBe(backend());
   expect(result?.pages_imported).toBe(1);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -171,7 +189,7 @@ it("picks one Markdown file, confirms, imports it and reports the summary", asyn
     "Choose a Markdown file to import",
   );
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", undefined, undefined);
+  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -213,7 +231,7 @@ it("imports a picked file under a renamed page", async () => {
     conflicts: [],
   } as never);
   expect(await importMarkdownFileWithName("C:/vault/Note.md", "Note 2")).toBe(true);
-  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2", undefined);
+  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", "Note 2", undefined, NO_TRIM);
   expect(markdownImportView()?.items[0]).toMatchObject({ pageName: "Note 2", status: "imported" });
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
 });

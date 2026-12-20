@@ -96,6 +96,7 @@ import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
 import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
+import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initPagePropertyFormat } from "./pagePropertyFormat";
@@ -934,6 +935,7 @@ export function App(): JSX.Element {
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());
+  onMount(() => void initBlockTrimSettings());
   onMount(() => void loadLinkSchemeSettings());
   // A conflict copy appearing/vanishing on disk (watcher) refreshes the list.
   onMount(() => {

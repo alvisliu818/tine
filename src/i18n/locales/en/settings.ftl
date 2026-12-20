@@ -616,5 +616,11 @@ settings-exit-app-autosave = Auto-save when closing the app
 settings-exit-app-autosave-hint = Closing Tine saves every dirty page automatically. Off asks whether to save unsaved pages before exiting. Saved on this device.
 toast-save-exit-app-autosave-failed = Could not save the exit-app auto-save preference.
 settings-could-not-load-exit-app-autosave = Could not load the exit-app auto-save preference.
+settings-trim-block-blank-lines = Remove blank lines at the start and end of a block
+settings-trim-block-blank-lines-hint = When a page is saved or a Markdown file is imported, blank lines at the start and the end of each block are dropped. Off by default: the text you typed is kept as it is. Saved on this device.
+settings-trim-block-line-spaces = Remove spaces at the start and end of each block line
+settings-trim-block-line-spaces-hint = When a page is saved or a Markdown file is imported, spaces at the edges of each line inside a block are dropped. Code lines and structure lines (list items, quotes, tables, headings and indented continuations) keep their indentation. A Markdown import with either switch on writes the page as an outline. Off by default. Saved on this device.
+toast-save-trim-preference-failed = Could not save the block-trim preference.
+settings-could-not-load-trim-preference = Could not load the block-trim preference.
 
 settings-pixels = px

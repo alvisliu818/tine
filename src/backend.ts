@@ -797,14 +797,14 @@ class TauriBackend implements Backend {
   importAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("import_asset", { path, name }, bindingGeneration);
   }
-  importMarkdownFolder(path: string, templateBlocks?: BlockDto[]) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks });
+  importMarkdownFolder(path: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks, trim });
   }
-  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[]) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks });
+  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks, trim });
   }
-  importMarkdownFile(path: string, pageName?: string, templateBlocks?: BlockDto[]) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName, templateBlocks });
+  importMarkdownFile(path: string, pageName?: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName, templateBlocks, trim });
   }
   captureImportAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("capture_import_asset", { path, name }, bindingGeneration);

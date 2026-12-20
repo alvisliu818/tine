@@ -6,6 +6,7 @@ import { bindingOwner, readOwned, writeOwned, type Owned, type WriteOwner } from
 import { defaultPageTemplateBlocks } from "./document";
 import { pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
+import { blockTrimOptions } from "./blockTrimSettings";
 import { resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
 import type { BlockDto } from "./types";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
@@ -284,7 +285,8 @@ export async function importMarkdownFolderFromPicker(
     return;
   }
   const templateBlocks = await importTemplateBlocks();
-  const result = await runImport(owner, folder, (path) => api.importMarkdownFolder!(path, templateBlocks));
+  const trim = blockTrimOptions();
+  const result = await runImport(owner, folder, (path) => api.importMarkdownFolder!(path, templateBlocks, trim));
   if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
@@ -338,7 +340,7 @@ export async function importMarkdownFileFromPicker(
   await runImport(
     owner,
     file,
-    (path) => api.importMarkdownFile!(path, undefined, templateBlocks),
+    (path) => api.importMarkdownFile!(path, undefined, templateBlocks, blockTrimOptions()),
     originalName ? [{ relative: markdownFileName(file), pageName: originalName }] : [],
   );
 }
@@ -358,7 +360,7 @@ export async function importMarkdownFileWithName(path: string, pageName: string)
   const result = await runImport(
     owner,
     path,
-    (target) => api.importMarkdownFile!(target, pageName, templateBlocks),
+    (target) => api.importMarkdownFile!(target, pageName, templateBlocks, blockTrimOptions()),
     [{ relative: markdownFileName(path), pageName }],
   );
   return result !== null && result.pages_imported > 0;
@@ -380,7 +382,7 @@ export async function importMarkdownFolderEntryWithName(
     return null;
   }
   const templateBlocks = await importTemplateBlocks();
-  const outcome = await writeOwned(owner, api.importMarkdownFolderEntry(sourceRoot, relative, pageName, templateBlocks));
+  const outcome = await writeOwned(owner, api.importMarkdownFolderEntry(sourceRoot, relative, pageName, templateBlocks, blockTrimOptions()));
   if (outcome.kind === "stale") return null;
   const result = outcome.value;
   if (result.pages_imported > 0) bumpPageInventoryRev();

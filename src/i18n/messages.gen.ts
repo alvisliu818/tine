@@ -2789,6 +2789,7 @@ export interface MessageArgs {
   "settings-could-not-load-spellcheck-preference": {};
   "settings-could-not-load-style-settings": {};
   "settings-could-not-load-tab-reuse-preference": {};
+  "settings-could-not-load-trim-preference": {};
   "settings-could-not-read-the-system-tray-state": {};
   "settings-could-not-remember-settings-size": { "error": string | number };
   "settings-custom-css": {};
@@ -2964,6 +2965,10 @@ export interface MessageArgs {
   "settings-trash-protected-other": { "beforeOther": number; "other": number };
   "settings-trash-protected-pages": { "pages": number };
   "settings-trash-protected-summary": { "beforeConflicts": number; "beforeJournals": number; "beforeOther": number; "conflicts": number; "journals": number; "other": number; "pages": number };
+  "settings-trim-block-blank-lines": {};
+  "settings-trim-block-blank-lines-hint": {};
+  "settings-trim-block-line-spaces": {};
+  "settings-trim-block-line-spaces-hint": {};
   "settings-ui-a-collapsed-block-carries-a-hidden-collapsed-true-property": {};
   "settings-ui-about": {};
   "settings-ui-accent-color": {};
@@ -3445,6 +3450,7 @@ export interface MessageArgs {
   "toast-save-tray-minimize-failed": {};
   "toast-save-tray-show-failed": {};
   "toast-save-tray-start-failed": {};
+  "toast-save-trim-preference-failed": {};
   "toast-save-week-start-failed": {};
   "toast-save-workflow-failed": {};
   "toast-save-workspaces-failed": {};
