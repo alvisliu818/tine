@@ -4,7 +4,7 @@ import { backend } from "./backend";
 import { flushAll, isDirty, resetStore, setRaw, unsavedDrafts } from "./document";
 import { loadRoutedPage } from "./document/workingSet";
 import { bindTestHost, submittedPages } from "./document/host/wiring.test.support";
-import { setExitEditAutoSave, setManualSave } from "./manualSave";
+import { initManualSaveSetting, setExitEditAutoSave, setManualSave } from "./manualSave";
 import { saveActiveDocument } from "./saveDocument";
 import { installBackgroundFlush } from "./backgroundFlush";
 import { setGraphMeta } from "./graphSession";
@@ -93,4 +93,10 @@ it("exit-edit auto-save switch controls saving when block editing ends", async (
   await vi.waitFor(() => expect(submit).toHaveBeenCalled());
   await vi.waitFor(() => expect(isDirty("Manual")).toBe(false));
   expect(submittedPages(submit, "Manual").some((dto) => JSON.stringify(dto).includes("changed before blur"))).toBe(true);
+});
+
+it("asks for the device choice with the platform default (manual save on desktop)", async () => {
+  const read = vi.spyOn(backend(), "getAppBool");
+  await initManualSaveSetting();
+  expect(read).toHaveBeenCalledWith("manual_save", true);
 });

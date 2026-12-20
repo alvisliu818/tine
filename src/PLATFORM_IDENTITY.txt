@@ -62,6 +62,7 @@ src/graph.ts platformKind x4  # why: native-api; folder picking and graph contai
 src/keybindings.ts browserPlatform x1  # why: os-convention; the macOS Cmd key convention
 src/keybindings.ts isMobilePlatform x7  # why: native-api; hide and guard both desktop-only CSS default-app handoffs; GH #805 enables the app Quit shortcut only on desktop hosts
 src/keybindings.ts navigator.platform x1  # why: os-convention; mod key is Cmd on macOS
+src/manualSave.ts isMobilePlatform x1  # why: os-convention; a phone or tablet has no Ctrl/Cmd+S, so a device without a saved choice starts in autosave mode
 src/plugins/manager.ts platformKind x1  # why: native-api; plugin manifests declare the platforms they support (ADR 0052)
 src/plugins/startup.ts platform-literal x1  # why: native-api; plugin host initialisation differs on iOS (ADR 0052)
 src/plugins/startup.ts platformKind x1  # why: native-api; plugin host initialisation differs on iOS (ADR 0052)

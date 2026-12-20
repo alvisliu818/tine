@@ -837,6 +837,7 @@ export interface MessageArgs {
   "editor-completion-makefile": {};
   "editor-completion-markdown": {};
   "editor-completion-math-block": {};
+  "editor-completion-mysql": {};
   "editor-completion-nginx": {};
   "editor-completion-nix": {};
   "editor-completion-note": {};

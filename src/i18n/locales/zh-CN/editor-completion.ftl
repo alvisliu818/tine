@@ -16,6 +16,8 @@ editor-completion-css = CSS
 
 editor-completion-sql = SQL
 
+editor-completion-mysql = MySQL
+
 editor-completion-java = Java
 
 editor-completion-go = Go

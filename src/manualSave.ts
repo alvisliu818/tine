@@ -1,14 +1,18 @@
 import { createSignal } from "solid-js";
 import { msg } from "./i18n";
 import { backend } from "./backend";
+import { isMobilePlatform } from "./nativeChrome";
 import { preferenceReadCurrent, preferenceRevision, seedPreference, writePreference } from "./preferenceWrites";
 import { pushToast } from "./toasts";
 
-/** Device-local manual-save preference. When ON (the default), edits stay in
- * the window as dirty input until the user explicitly saves (Ctrl/Cmd+S); the
- * debounced autosave and the background visibility flush are disabled. OFF
- * restores Tine's ordinary autosave behaviour. */
+/** Device-local manual-save preference. When ON (the default on desktop),
+ * edits stay in the window as dirty input until the user explicitly saves
+ * (Ctrl/Cmd+S); the debounced autosave and the background visibility flush are
+ * disabled. OFF restores Tine's ordinary autosave behaviour, the default on
+ * mobile: a phone or tablet has no Ctrl/Cmd+S, and apps there conventionally
+ * save as you type. A saved device choice always wins over either default. */
 const KEY = "manual_save";
+const MANUAL_SAVE_DEFAULT = !isMobilePlatform;
 /** Device-local choice: when ON, leaving block/property editing saves that
  * page immediately. Default OFF keeps the dirty mark until Ctrl/Cmd+S. */
 const EXIT_KEY = "exit_edit_autosave";
@@ -17,7 +21,7 @@ const EXIT_KEY = "exit_edit_autosave";
  * them first. */
 const APP_EXIT_KEY = "exit_app_autosave";
 
-const [manual, setManual] = createSignal(true);
+const [manual, setManual] = createSignal(MANUAL_SAVE_DEFAULT);
 const [exitAuto, setExitAuto] = createSignal(false);
 const [appExitAuto, setAppExitAuto] = createSignal(true);
 
@@ -62,13 +66,14 @@ export function setExitAppAutoSave(on: boolean): void {
   writePreference(appExitAuto, setAppExitAuto, on, (value) => backend().setAppBool(APP_EXIT_KEY, value), msg("toast-save-exit-app-autosave-failed"));
 }
 
-/** Load the device preferences at startup. Manual save defaults ON; the two
- * auto-save refinements default to their documented values. A read failure
- * toasts and resolves; a later user write wins. */
+/** Load the device preferences at startup. Manual save defaults on for desktop
+ * hosts and off (autosave) on mobile; the two auto-save refinements default to
+ * their documented values. A read failure toasts and resolves; a later user
+ * write wins. */
 export async function initManualSaveSetting(): Promise<void> {
   const revision = preferenceRevision(manual);
   try {
-    const value = await backend().getAppBool(KEY, true);
+    const value = await backend().getAppBool(KEY, MANUAL_SAVE_DEFAULT);
     if (preferenceReadCurrent(manual, revision)) {
       setManual(value);
       seedPreference(manual);

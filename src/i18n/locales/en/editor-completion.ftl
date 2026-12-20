@@ -9,6 +9,7 @@ editor-completion-markdown = Markdown
 editor-completion-html-xml = HTML, XML
 editor-completion-css = CSS
 editor-completion-sql = SQL
+editor-completion-mysql = MySQL
 editor-completion-java = Java
 editor-completion-go = Go
 editor-completion-rust = Rust
