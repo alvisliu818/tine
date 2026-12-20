@@ -100,6 +100,60 @@ describe("outline Tab ownership (GH #157)", () => {
     } finally { dispose(); }
   });
 
+  it("indents the selected lines of a body-only code block", async () => {
+    const body = "const a = 1;\nconst b = 2;";
+    const raw = `\`\`\`js\n${body}\n\`\`\``;
+    loadSingle(page("Tabs", [block("current", raw)]));
+    disposeKeys = installKeybindings();
+    const { root, dispose } = mount(() => <Block id="current" />);
+    try {
+      // A code click enters the body-only view (GH #489); the editor then holds
+      // the payload, not the wrapper.
+      const code = root.querySelector("pre.code-block > code")!;
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      const text = walker.nextNode() as Text;
+      (document as unknown as { caretRangeFromPoint: () => Range }).caretRangeFromPoint = () => {
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.collapse(true);
+        return range;
+      };
+      code.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      const editor = activeEditor(root);
+      expect(editor.value()).toBe(body);
+      editor.select(0, body.indexOf("\n"));
+      keydown(editor, "Tab");
+      await vi.waitFor(() => {
+        expect(activeEditor(root).value()).toBe("  const a = 1;\nconst b = 2;");
+        expect(doc.byId.current.raw).toBe("```js\n  const a = 1;\nconst b = 2;\n```");
+      });
+    } finally {
+      dispose();
+      delete (document as { caretRangeFromPoint?: unknown }).caretRangeFromPoint;
+    }
+  });
+
+  it("indents the code lines when the selection also covers the fence lines", async () => {
+    const raw = "```js\nconst a = 1;\nconst b = 2;\n```";
+    loadSingle(page("Tabs", [block("current", raw)]));
+    disposeKeys = installKeybindings();
+    startEditing("current", 0);
+    const { root, dispose } = mount(() => <Block id="current" />);
+    try {
+      const editor = activeEditor(root);
+      expect(editor.value()).toBe(raw);
+      editor.select(0, raw.length, "forward");
+      keydown(editor, "Tab");
+      await vi.waitFor(() => {
+        expect(doc.byId.current.raw).toBe("```js\n  const a = 1;\n  const b = 2;\n```");
+      });
+      expect(doc.byId.current.parent).toBe(null);
+    } finally {
+      dispose();
+    }
+  });
+
   it.each([
     [0, 0, "none"],
     [6, 6, "none"],
@@ -157,12 +211,16 @@ describe("outline Tab ownership (GH #157)", () => {
       document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
       const editor = activeEditor(root);
       expect(editor.value()).toBe(visible);
-      editor.select(2, 8, "backward");
+      // Keep the selection on the first line: a code block's raw view reports
+      // the fences too, and a selection that reaches a code line is the code
+      // gesture (tested above), not this outline one.
+      const selectEnd = raw.startsWith("```") ? 5 : 8;
+      editor.select(2, selectEnd, "backward");
       keydown(editor, "Tab", { shiftKey: outdent });
       await vi.waitFor(() => {
         const next = activeEditor(root);
         expect(document.activeElement).toBe(next.element);
-        expect([next.selection()[0], next.selection()[1], next.direction()]).toEqual([2, 8, "backward"]);
+        expect([next.selection()[0], next.selection()[1], next.direction()]).toEqual([2, selectEnd, "backward"]);
         expect(next.value()).toBe(visible);
         expect(doc.byId.current.parent).toBe(outdent ? null : "previous");
         expect(doc.byId.current.raw).toBe(raw);

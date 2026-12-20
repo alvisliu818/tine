@@ -28,7 +28,7 @@ import { isBlockEmbedMacro } from "../components/blockParts";
 import { isAnnotationBlock } from "./annotation";
 import { calcSource } from "./calc";
 import { caretInFence, caretInDisplayMath, caretOnOpeningFence, codeFences } from "./fences";
-import { codeIndentEdit, selectionInsideCode } from "./codeIndent";
+import { codeBodyForSelection, codeIndentEdit } from "./codeIndent";
 import { codeBodyExitTrim } from "./codeFence";
 import type { SheetCellCtx } from "../sheet/context";
 import { gridNestedBlock, openGridTarget, type StructuralWriters } from "../sheet/gridEditMove";
@@ -101,6 +101,22 @@ export function cm6Structure(ctx: StructureContext) {
   };
   const nudge = (v: EditorView, out: boolean) => {
     const s = selection(v), text = v.state.doc.toString();
+    // A selection that meets a fenced code body indents that code (the fence
+    // lines stay put); a bare caret keeps the outline gesture.
+    if (s.start !== s.end) {
+      const body = ctx.code() ? undefined : codeBodyForSelection(text, s.start, s.end, codeFences(text, ctx.format));
+      if (ctx.code() || body) {
+        const edit = codeIndentEdit(text, s.start, s.end, out, body ?? undefined);
+        if (edit) {
+          v.dispatch({
+            changes: { from: 0, to: text.length, insert: edit.text },
+            selection: { anchor: edit.start, head: edit.end },
+            userEvent: "input.indent",
+          });
+        }
+        return true;
+      }
+    }
     const ll = ctx.code() || ctx.calc() ? null : listLineAt(text, s.start, ctx.format);
     if (ll && (ctx.format === "org" || ll.lineStart > 0) && (!out || ll.indent.length > 0)) {
       const removed = out ? Math.min(2, ll.indent.length) : 0;
@@ -259,25 +275,6 @@ export function cm6Structure(ctx: StructureContext) {
     if (!ctx.current() || v.compositionStarted || e.isComposing || e.keyCode === 229) return false;
     if (commentKey(e, ctx.id, () => { softNewline(v); }, () => { ctx.commit(v.state.doc.toString()); endEdit("page-navigation"); })) return true;
     if (isTabLikeEvent(e) && !isPermittedTabGesture(e)) return false;
-    if (isPermittedTabGesture(e)) {
-      const s = v.state.selection.main;
-      if (!s.empty) {
-        const raw = v.state.doc.toString();
-        // A selection inside a fenced code body indents that code; a bare caret
-        // keeps the outline nesting gesture.
-        if (ctx.code() || selectionInsideCode(s.from, s.to, codeFences(raw, ctx.format))) {
-          const edit = codeIndentEdit(raw, s.from, s.to, e.shiftKey);
-          if (edit) {
-            v.dispatch({
-              changes: { from: 0, to: raw.length, insert: edit.text },
-              selection: { anchor: edit.start, head: edit.end },
-              userEvent: "input.indent",
-            });
-          }
-          return true;
-        }
-      }
-    }
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     if (e.key === "Enter" && plain) {
       const newline = documentMode() && !docModeEnterForNewBlock();

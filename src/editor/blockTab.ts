@@ -3,7 +3,7 @@
 import { listLineAt } from "../components/blockParts";
 import type { Format } from "../render/ast";
 import { codeFences } from "./fences";
-import { codeIndentEdit, selectionInsideCode, type CodeIndentEdit } from "./codeIndent";
+import { codeBodyForSelection, codeIndentEdit, type CodeIndentEdit } from "./codeIndent";
 
 export interface CodeTabTarget {
   /** The selection sits in a fenced code body (the edit may still be null when
@@ -13,7 +13,9 @@ export interface CodeTabTarget {
 }
 
 /** What Tab/Shift+Tab do over the current selection: code indentation when it
- *  lies inside a code body, and whether this gesture belongs to code at all. */
+ *  meets a code body (a selection that also covers the fence lines still
+ *  indents the code between them), and whether this gesture belongs to code at
+ *  all. */
 export function codeTabTarget(
   text: string,
   start: number,
@@ -23,10 +25,10 @@ export function codeTabTarget(
   outdent: boolean,
 ): CodeTabTarget {
   if (start === end) return { inCode: false, edit: null };
-  if (!bodyOnly && !selectionInsideCode(start, end, codeFences(text, format))) {
-    return { inCode: false, edit: null };
-  }
-  return { inCode: true, edit: codeIndentEdit(text, start, end, outdent) };
+  if (bodyOnly) return { inCode: true, edit: codeIndentEdit(text, start, end, outdent) };
+  const body = codeBodyForSelection(text, start, end, codeFences(text, format));
+  if (!body) return { inCode: false, edit: null };
+  return { inCode: true, edit: codeIndentEdit(text, start, end, outdent, body) };
 }
 
 /** The in-block list line at `caret`, or null when the text is code/calc.
