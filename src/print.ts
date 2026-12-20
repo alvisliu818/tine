@@ -16,6 +16,7 @@ import { pushToast } from "./toasts";
 import { flushAll } from "./document";
 import type { PrintOpts } from "./types";
 import { mainWindow } from "./windowRealm";
+import { loadHljs } from "./render/hljs";
 
 /** The default export options (match the Rust `PrintOpts::default`). */
 export const DEFAULT_PRINT_OPTS: PrintOpts = {
@@ -41,7 +42,9 @@ function loadPrintRenderers() {
         await import("katex/contrib/mhchem");
         return module.default;
       }),
-      import("highlight.js/lib/common").then((module) => module.default),
+      // The one highlighter and language set the screen uses, so a printed
+      // fence (```vim, ```bat, ```mysql …) is highlighted like the page.
+      loadHljs(),
     ]).then(([katex, hljs]) => ({ katex, hljs }));
   }
   return printRenderers;

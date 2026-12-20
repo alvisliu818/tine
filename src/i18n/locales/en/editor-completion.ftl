@@ -114,3 +114,5 @@ editor-completion-gradle = Gradle
 editor-completion-http = HTTP
 editor-completion-latex = LaTeX
 editor-completion-nix = Nix
+editor-completion-vim = Vim script
+editor-completion-batch-file-dos = Batch file (DOS)

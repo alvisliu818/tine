@@ -199,3 +199,5 @@ editor-completion-gradle = Gradle
 editor-completion-http = HTTP
 editor-completion-latex = LaTeX
 editor-completion-nix = Nix
+editor-completion-vim = Vim 脚本
+editor-completion-batch-file-dos = 批处理文件（DOS）

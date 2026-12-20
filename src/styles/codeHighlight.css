@@ -1,0 +1,40 @@
+/* highlight.js token colours beyond the shared base in app.css. highlight.js 11
+   emits token names app.css never styled (`hljs-property`, `hljs-tag`,
+   `hljs-attribute`, `hljs-operator`, `hljs-punctuation`, `hljs-selector-*`, …),
+   so those kept the body colour and a code block looked only partly
+   highlighted. Theme variables only, so every palette keeps working. */
+.hljs-property,
+.hljs-attribute,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-selector-pseudo,
+.hljs-selector-attr {
+  color: var(--marker-now);
+}
+.hljs-tag,
+.hljs-doctag,
+.hljs-template-tag {
+  color: var(--marker-later);
+}
+.hljs-operator,
+.hljs-punctuation {
+  color: var(--text-muted);
+}
+.hljs-bullet,
+.hljs-code,
+.hljs-formula,
+.hljs-addition {
+  color: var(--marker-done);
+}
+.hljs-deletion {
+  color: var(--marker-doing);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-link {
+  text-decoration: underline;
+}

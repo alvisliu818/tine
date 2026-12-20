@@ -57,4 +57,16 @@ describe("loadHljs", () => {
     expect(html).toContain('class="hljs-keyword"');
     expect(html).toContain("SELECT");
   });
+
+  it("registers Vim script and DOS batch under the names people fence with", async () => {
+    const hljs = await loadHljs();
+    expect(hljs.getLanguage("vim")?.name).toBe("Vim Script");
+    expect(hljs.getLanguage("dos")?.name).toBe("Batch file (DOS)");
+    expect(hljs.getLanguage("bat")?.name).toBe("Batch file (DOS)");
+    expect(hljs.getLanguage("cmd")?.name).toBe("Batch file (DOS)");
+    const vim = hljs.highlight("set number\nnnoremap <leader>w :w<CR>", { language: "vim" }).value;
+    expect(vim).toContain("hljs-");
+    const batch = hljs.highlight("@echo off\nset PATH=%PATH%;C:\\bin", { language: "bat" }).value;
+    expect(batch).toContain("hljs-");
+  });
 });

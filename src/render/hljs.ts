@@ -20,6 +20,9 @@ const EXTRA_LANGUAGES = {
   http: () => import("highlight.js/lib/languages/http"),
   latex: () => import("highlight.js/lib/languages/latex"),
   nix: () => import("highlight.js/lib/languages/nix"),
+  vim: () => import("highlight.js/lib/languages/vim"),
+  // DOS batch; its own aliases (`bat`, `cmd`) are the fence names people write.
+  dos: () => import("highlight.js/lib/languages/dos"),
 } as const;
 
 /**

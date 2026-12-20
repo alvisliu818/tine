@@ -782,6 +782,7 @@ export interface MessageArgs {
   "editor-completion-admonition": { "type": string | number };
   "editor-completion-ascii": {};
   "editor-completion-bash": {};
+  "editor-completion-batch-file-dos": {};
   "editor-completion-board": {};
   "editor-completion-calculator": {};
   "editor-completion-canceled": {};
@@ -881,6 +882,7 @@ export interface MessageArgs {
   "editor-completion-typescript": {};
   "editor-completion-upload-an-asset": {};
   "editor-completion-verse": {};
+  "editor-completion-vim": {};
   "editor-completion-visual-basic-net": {};
   "editor-completion-voice-recording": {};
   "editor-completion-wait": {};
