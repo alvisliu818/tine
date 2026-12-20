@@ -170,6 +170,7 @@ function validRoute(r: unknown, seenViewIds: Set<string>): Route | null {
   if (o.kind === "all-pages") return { kind: "all-pages" };
   if (o.kind === "namespaces") return { kind: "namespaces" };
   if (o.kind === "all-graphs") return { kind: "all-graphs" };
+  if (o.kind === "import") return { kind: "import" };
   if (o.kind === "query") {
     const presentation = normalizeQueryPresentation(o.presentation);
     if (!(typeof o.id === "string" && o.id.length > 0 && o.id.length <= 128

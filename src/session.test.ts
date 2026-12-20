@@ -263,6 +263,11 @@ describe("persisted split session", () => {
     expect(JSON.stringify(parsed)).not.toContain("results");
   });
 
+  it("restores the Markdown import tab as a virtual route", () => {
+    const raw = JSON.stringify({ tabs: [{ history: [{ kind: "import" }], pos: 0 }], activeIndex: 0 });
+    expect(parsePersistedSession(raw)?.snapshots.get("main")?.tabs[0].history[0]).toEqual({ kind: "import" });
+  });
+
   it("keeps a Pages-and-blocks query workspace's result kinds across a restart, and drops an unreadable value only", () => {
     const entry = (resultKinds: unknown) => JSON.stringify({
       tabs: [{ history: [{ kind: "query", id: "query-2", sourceKind: "dsl", source: "{{tine-query @block}}", presentation: "list", resultKinds }], pos: 0 }],

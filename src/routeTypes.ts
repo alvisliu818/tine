@@ -60,6 +60,9 @@ export type Route =
   /** The full Namespaces tree: a view of the page-name inventory, never a file. */
   | { kind: "namespaces" }
   | { kind: "all-graphs" }
+  /** The Markdown import panel as a tab: the same live progress/result view,
+   *  never a file. */
+  | { kind: "import" }
   | QueryRoute
   | PdfRoute
   | InvalidRoute
@@ -77,4 +80,19 @@ export type Route =
 export function parseBlockPos(raw: unknown): number[] | null {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 256) return null;
   return raw.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000) ? raw.slice() as number[] : null;
+}
+
+/** Whether two routes name the same destination. History and session equality
+ *  stay exact; a virtual route (Journals, Conflicts, All Pages, Namespaces,
+ *  All graphs, the Markdown import tab) equals every route of its kind. */
+export function sameRoute(a: Route, b: Route): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "journals" || a.kind === "conflicts" || a.kind === "all-pages" || a.kind === "namespaces" || a.kind === "all-graphs" || a.kind === "import") return true;
+  if (a.kind === "query") return a.id === (b as QueryRoute).id;
+  if (a.kind === "pdf") return a.viewId === (b as PdfRoute).viewId;
+  if (a.kind === "invalid") return a === b;
+  const bb = b as typeof a;
+  return (
+    a.name === bb.name && a.pageKind === bb.pageKind && a.block === bb.block && a.path === bb.path
+  );
 }

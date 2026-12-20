@@ -22,7 +22,7 @@ import type { PageKind } from "./types";
 import { installRouterBridge } from "./routerBridge";
 import { retirePdfNavigationIntent } from "./pdfNavigation";
 import { applyQueryRoutePatch, type QueryRoutePatch } from "./queryRoutePatch";
-import type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
+import { sameRoute, type PageFollower, type PageTarget, type Route, type QueryPresentation, type QueryRoute, type PdfRoute } from "./routeTypes";
 import { mainWindow } from "./windowRealm";
 import { captureScrollAnchor, pursueScroll, type ScrollAnchor } from "./routeScrollAnchor";
 import { readScrollMemory, writeScrollMemory } from "./scrollMemory";
@@ -31,6 +31,7 @@ import {
   rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree,
 } from "./tabTree";
 export type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
+export { sameRoute } from "./routeTypes";
 export { normalizeQueryPresentation, applyQueryRoutePatch, type QueryRoutePatch } from "./queryRoutePatch";
 
 /** One logical page plus its optional concrete graph-relative file owner. */
@@ -202,6 +203,7 @@ export function routeTitle(r: Route): string {
   if (r.kind === "all-pages") return translate("navigation-prose-all-pages");
   if (r.kind === "namespaces") return translate("sidebar-namespaces-title");
   if (r.kind === "all-graphs") return translate("command-go-all-graphs");
+  if (r.kind === "import") return translate("import-progress-tab-title");
   if (r.kind === "pdf") return r.label.trim() || r.filename;
   if (r.kind === "invalid") return r.title;
   if (r.kind === "query") {
@@ -226,18 +228,6 @@ export function resolveRouteBlock(r: Route): string | null {
     ...(r.path ? { path: r.path } : {}),
     ...(r.blockPos ? { blockPos: r.blockPos } : {}),
   }, { navigation: true });
-}
-
-export function sameRoute(a: Route, b: Route): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "journals" || a.kind === "conflicts" || a.kind === "all-pages" || a.kind === "namespaces" || a.kind === "all-graphs") return true;
-  if (a.kind === "query") return a.id === (b as QueryRoute).id;
-  if (a.kind === "pdf") return a.viewId === (b as PdfRoute).viewId;
-  if (a.kind === "invalid") return a === b;
-  const bb = b as typeof a;
-  return (
-    a.name === bb.name && a.pageKind === bb.pageKind && a.block === bb.block && a.path === bb.path
-  );
 }
 
 /** Reuse compares destinations, while history/session equality stays exact.

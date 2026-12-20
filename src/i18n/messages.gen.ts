@@ -1339,7 +1339,9 @@ export interface MessageArgs {
   "import-markdown-unavailable": {};
   "import-progress-close": {};
   "import-progress-count": { "done": string | number; "total": string | number };
+  "import-progress-empty": {};
   "import-progress-open": {};
+  "import-progress-open-as-tab": {};
   "import-progress-open-tab": {};
   "import-progress-open-tab-short": {};
   "import-progress-pending": { "count": string | number };
@@ -1349,6 +1351,7 @@ export interface MessageArgs {
   "import-progress-status-importing": {};
   "import-progress-status-skipped": {};
   "import-progress-summary": { "failed": string | number; "imported": string | number; "skipped": string | number };
+  "import-progress-tab-title": {};
   "import-progress-title": {};
   "import-rename-checking": {};
   "import-rename-importing": {};

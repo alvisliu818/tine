@@ -34,7 +34,7 @@ import { installReloadOnFocus, refreshingFromDisk, subscribeWatcherFreshness, tr
 import { subscribeAssetChanges } from "./assetRefresh";
 import { initConflictPolicy } from "./conflictPolicy";
 import { RightSidebar } from "./components/RightSidebar";
-import { MarkdownImportPanel } from "./components/MarkdownImportPanel";
+import { MarkdownImportPanel, MarkdownImportTab } from "./components/MarkdownImportPanel";
 import { MobileKeyboardToolbar } from "./components/MobileKeyboardToolbar";
 import { RenderedSelectionToolbar } from "./components/RenderedSelectionToolbar";
 import {
@@ -357,6 +357,9 @@ function PaneContent(props: { router: PaneRouter }): JSX.Element {
       </Match>
       <Match when={props.router.route().kind === "all-graphs"}>
         <AllGraphs />
+      </Match>
+      <Match when={props.router.route().kind === "import"}>
+        <MarkdownImportTab />
       </Match>
     </Switch>
   );

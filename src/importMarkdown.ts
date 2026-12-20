@@ -38,16 +38,21 @@ export interface MarkdownImportView {
 const [importView, setImportView] = graphScopedSignal<MarkdownImportView>();
 /** Reactive: the Markdown import panel, or null when there is none. */
 export const markdownImportView = importView;
+const [importPanelOpen, setImportPanelOpen] = createSignal(false);
+/** Reactive: whether the floating panel is shown. Closing it keeps the last
+ *  import's data, so a tab that already shows that import stays complete. */
+export const markdownImportPanelOpen = importPanelOpen;
 
-/** Close the import panel; a running import keeps going and still reports its
- *  result toast. */
+/** Close the floating panel; the last import's data stays for its tab, and a
+ *  running import keeps going and still reports its result toast. */
 export function dismissMarkdownImportView(): void {
-  setImportView(null);
+  setImportPanelOpen(false);
 }
 
 /** Test seam: set the panel without running an import. */
 export function setMarkdownImportViewForTests(view: MarkdownImportView | null): void {
   setImportView(view);
+  setImportPanelOpen(view !== null);
 }
 
 function emptyImportView(source: string): MarkdownImportView {
@@ -174,6 +179,7 @@ async function runImport(
   if (importing()) return null;
   setImporting(true);
   setImportView(emptyImportView(path));
+  setImportPanelOpen(true);
   // The desktop host reports each page; a host without the event (an older
   // bridge) leaves the panel on its scanning state and still gets the result.
   let stopProgress = () => {};
