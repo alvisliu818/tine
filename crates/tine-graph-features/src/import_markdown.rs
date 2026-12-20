@@ -631,7 +631,7 @@ fn import_candidate(
     );
     let source_path = absolute_source_path(path);
     let content = add_import_properties(&rewritten, imported_at, &source_path);
-    let content = append_page_template(&content, template_blocks, page_name);
+    let content = apply_page_template(&content, template_blocks, page_name);
     let outcome = match create_page_if_absent(store, host, &id, content.into_bytes()) {
         Ok(CreateOutcome::Created) => {
             created.insert(key);
@@ -947,6 +947,14 @@ fn append_page_template(content: &str, template: Option<&[BlockDto]>, page_name:
 /// writes a block: `- ` before the first line (`-` alone when it is empty),
 /// two spaces more before each further line (an empty one stays empty).
 fn emit_template_block(block: &BlockDto, level: usize, unit: &str, out: &mut Vec<String>) {
+    emit_block_lines(block, level, unit, out);
+    for child in &block.children {
+        emit_template_block(child, level + 1, unit, out);
+    }
+}
+
+/// A template block's own lines, without its children.
+fn emit_block_lines(block: &BlockDto, level: usize, unit: &str, out: &mut Vec<String>) {
     let ind = unit.repeat(level);
     let mut lines = block.raw.split('\n');
     let first = lines.next().unwrap_or("");
@@ -962,8 +970,160 @@ fn emit_template_block(block: &BlockDto, level: usize, unit: &str, out: &mut Vec
             out.push(format!("{ind}  {line}"));
         }
     }
+}
+
+/// A template block whose whole text is this marker is replaced by the
+/// imported content, expanded into outline blocks at the marker's level.
+const IMPORT_CONTENT_PLACEHOLDER: &str = "<% imported content %>";
+
+fn is_import_placeholder(block: &BlockDto) -> bool {
+    block.raw.trim() == IMPORT_CONTENT_PLACEHOLDER
+}
+
+fn has_import_placeholder(blocks: &[BlockDto]) -> bool {
+    blocks
+        .iter()
+        .any(|block| is_import_placeholder(block) || has_import_placeholder(&block.children))
+}
+
+/// Place the page template around the imported content. Without a placeholder
+/// the outline is appended below the content, as before. With one, the import
+/// properties stay in the page header and the content is expanded into outline
+/// blocks at the placeholder's level, between that block's template siblings.
+fn apply_page_template(content: &str, template: Option<&[BlockDto]>, page_name: &str) -> String {
+    let Some(template) = template.filter(|blocks| !blocks.is_empty()) else {
+        return content.to_owned();
+    };
+    if !has_import_placeholder(template) {
+        return append_page_template(content, Some(template), page_name);
+    }
+    let (header, body) = split_import_header(content);
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let indent = tine_core::doc::SerializeOpts::detect(Some(content)).indent;
+    let body_blocks = import_body_blocks(body);
+    let mut lines = Vec::new();
+    let mut placed = false;
+    for block in template {
+        emit_template_with_import(block, 0, &indent, &mut lines, &body_blocks, &mut placed);
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let outline = lines
+        .join("\n")
+        .replace(IMPORT_PAGE_SENTINEL, page_name)
+        .replace('\n', eol);
+    let mut out = String::with_capacity(header.len() + outline.len() + 4 * eol.len());
+    let header = header.trim_end_matches(['\r', '\n']);
+    if !header.is_empty() {
+        out.push_str(header);
+        out.push_str(eol);
+        out.push_str(eol);
+    }
+    out.push_str(&outline);
+    out.push_str(eol);
+    out
+}
+
+/// One template block, expanding the first import placeholder it meets into
+/// `body` at that block's level. Later placeholders are removed so the marker
+/// never reaches the page text.
+fn emit_template_with_import(
+    block: &BlockDto,
+    level: usize,
+    unit: &str,
+    out: &mut Vec<String>,
+    body: &[BlockDto],
+    placed: &mut bool,
+) {
+    if is_import_placeholder(block) {
+        if *placed {
+            return;
+        }
+        *placed = true;
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        for imported in body {
+            emit_template_block(imported, level, unit, out);
+        }
+        out.push(String::new());
+        return;
+    }
+    emit_block_lines(block, level, unit, out);
     for child in &block.children {
-        emit_template_block(child, level + 1, unit, out);
+        emit_template_with_import(child, level + 1, unit, out, body, placed);
+    }
+}
+
+/// The import properties stay at the top of the page; the rest is the body a
+/// template placeholder receives.
+fn split_import_header(content: &str) -> (&str, &str) {
+    let mut lines = content.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return ("", content);
+    };
+    let mut offset = first.len();
+    if split_line_ending(first).0.trim_end_matches([' ', '\t']) == "---" {
+        for line in lines {
+            offset += line.len();
+            if split_line_ending(line).0.trim_end_matches([' ', '\t']) == "---" {
+                return content.split_at(offset);
+            }
+        }
+        return ("", content);
+    }
+    offset = 0;
+    for line in content.split_inclusive('\n') {
+        if logseq_property_key(split_line_ending(line).0).is_some() {
+            offset += line.len();
+        } else {
+            break;
+        }
+    }
+    if offset > 0 {
+        content.split_at(offset)
+    } else {
+        ("", content)
+    }
+}
+
+/// The imported body as page blocks: headings, paragraphs and lists parsed by
+/// the page reader, each emitted later as one outline block at the placeholder.
+fn import_body_blocks(body: &str) -> Vec<BlockDto> {
+    let text = body.trim_matches(['\r', '\n']);
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let document = tine_core::doc::parse(text);
+    let mut blocks: Vec<BlockDto> = document.roots.iter().map(doc_block_to_template).collect();
+    if let Some(pre) = document
+        .pre_block
+        .as_deref()
+        .filter(|pre| !pre.trim().is_empty())
+    {
+        blocks.insert(
+            0,
+            BlockDto {
+                raw: pre.trim_end().to_owned(),
+                ..Default::default()
+            },
+        );
+    }
+    blocks
+}
+
+/// One parsed page block as the template emitter's shape. The parsed block has
+/// no runtime identity yet; only its text and children are needed here.
+fn doc_block_to_template(block: &tine_core::doc::DocBlock) -> BlockDto {
+    BlockDto {
+        raw: block.raw().to_owned(),
+        children: block.children.iter().map(doc_block_to_template).collect(),
+        ..Default::default()
     }
 }
 
@@ -2061,6 +2221,40 @@ mod tests {
             append_page_template("body\r\n\r\n", Some(&template), "p"),
             "body\r\n\r\n- a\r\n"
         );
+    }
+
+    #[test]
+    fn template_placeholder_expands_the_body_into_sibling_outline_blocks() {
+        let content = "---\nimported-at: 'x'\nimported-from: 'y'\n---\n\n# Heading\n\nbody text\n";
+        let template = [
+            template_block("{{query @page}}", vec![]),
+            template_block(IMPORT_CONTENT_PLACEHOLDER, vec![]),
+            template_block("outro", vec![]),
+            // A second placeholder never reaches the page text.
+            template_block(IMPORT_CONTENT_PLACEHOLDER, vec![]),
+        ];
+        let out = apply_page_template(content, Some(&template), "Page");
+        assert!(out.starts_with("---\nimported-at: 'x'"), "{out}");
+        let query = out.find("- {{query @page}}").expect("query block kept");
+        let heading = out.find("- # Heading").expect("body expanded as a block");
+        let outro = out.find("- outro").expect("outro kept");
+        assert!(query < heading && heading < outro, "{out}");
+        assert!(out.contains("body text"), "{out}");
+        assert!(!out.contains(IMPORT_CONTENT_PLACEHOLDER), "{out}");
+        assert_eq!(out.matches("- # Heading").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn template_placeholder_in_a_child_block_keeps_its_level() {
+        let template = [template_block(
+            "parent",
+            vec![template_block(IMPORT_CONTENT_PLACEHOLDER, vec![])],
+        )];
+        let out = apply_page_template("body\n", Some(&template), "p");
+        let unit = tine_core::doc::SerializeOpts::detect(Some("body\n")).indent;
+        assert!(out.contains("- parent"), "{out}");
+        assert!(out.contains(&format!("{unit}- body")), "{out}");
+        assert!(!out.contains(IMPORT_CONTENT_PLACEHOLDER), "{out}");
     }
 
     #[test]

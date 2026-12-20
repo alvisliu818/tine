@@ -559,8 +559,9 @@ export interface Backend {
   /** Desktop only: import every Markdown file under `path` into the open graph
    *  as pages and copy their referenced local images into `assets/`. On all three
    *  import commands `templateBlocks` is the graph's new-page template
-   *  (`defaultPageTemplateBlocks`), appended below each imported page's
-   *  content; the two import record properties stay in the page header. */
+   *  (`defaultPageTemplateBlocks`), appended below each imported page's content
+   *  or expanded at its `<% imported content %>` block; the two import record
+   *  properties stay in the page header. */
   importMarkdownFolder?(path: string, templateBlocks?: BlockDto[]): Promise<import("./backendTypes").ImportMarkdownResult>;
   /** Desktop only: import one skipped duplicate from `sourceRoot` under a new
    *  page name (the duplicate-name result dialog). `relative` is the path

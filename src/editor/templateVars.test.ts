@@ -52,6 +52,12 @@ describe("applyTemplateVars", () => {
     expect(applyTemplateVars("see {{query <% current page %>}}", "Foo")).toBe("see {{query [[Foo]]}}");
   });
 
+  it("leaves the import-content placeholder verbatim", () => {
+    // Markdown import reads this marker from the template; it is not a variable.
+    expect(applyTemplateVars("<% imported content %>")).toBe("<% imported content %>");
+    expect(applyTemplateVars("see <% imported content %> here", "Page")).toBe("see <% imported content %> here");
+  });
+
   it("expands a date: token via the shared date resolver", () => {
     const t = new Date(NOW);
     t.setDate(t.getDate() + 3);

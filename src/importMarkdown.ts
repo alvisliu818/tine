@@ -162,9 +162,11 @@ const IMPORT_PAGE_SENTINEL = "\u0000tine-import-page\u0000";
 /** The configured new-page template (`:default-templates {:pages ...}`) as
  *  the blocks a new page starts with, every template variable expanded as
  *  for a page named `IMPORT_PAGE_SENTINEL`; the backend appends them below
- *  each imported page. Undefined when no template is configured or its read
- *  failed (reported by `defaultPageTemplateBlocks`): the pages are then
- *  imported without it, as a page created by following a link is. */
+ *  each imported page, or expands the content at the template's
+ *  `<% imported content %>` block when it has one. Undefined when no template
+ *  is configured or its read failed (reported by `defaultPageTemplateBlocks`):
+ *  the pages are then imported without it, as a page created by following a
+ *  link is. */
 async function importTemplateBlocks(): Promise<BlockDto[] | undefined> {
   const blocks = await defaultPageTemplateBlocks(IMPORT_PAGE_SENTINEL);
   return blocks?.length ? blocks : undefined;
