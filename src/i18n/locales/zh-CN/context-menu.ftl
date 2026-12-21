@@ -175,6 +175,7 @@ context-menu-ui-copy-block-refs = 复制块引用
 context-menu-ui-copy-block-embeds = 复制块嵌入
 
 context-menu-ui-convert-to-grid = 转换为网格
+context-menu-ui-convert-details-to-outline = 将 details 转为大纲
 
 context-menu-ui-cut = { $count ->
     [one] 剪切块

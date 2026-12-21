@@ -112,6 +112,7 @@ context-menu-ui-insert-block-above = Insert block above
 context-menu-ui-copy-block-refs = Copy block refs
 context-menu-ui-copy-block-embeds = Copy block embeds
 context-menu-ui-convert-to-grid = Convert to grid
+context-menu-ui-convert-details-to-outline = Convert details to outline
 context-menu-ui-cut =
     { $count ->
         [one] Cut block

@@ -37,7 +37,7 @@ import { favoriteBlock, isFavoriteBlock, unfavoriteBlock } from "../favorites";
 import { t, msg, render as renderUiText, type UiText, type Msg } from "../i18n";
 import { canFlatten, flatten, hierarchify } from "../sheet/restructure";
 import { isFlattenPropertyOn } from "../flattenOutlineSetting";
-import { convertBlockToPage, splitBlocks, splitPageBlockContents } from "../blockContentActions";
+import { canConvertDetailsToOutline, convertBlockToPage, convertDetailsToOutline, splitBlocks, splitPageBlockContents } from "../blockContentActions";
 import { canConvertPipeTableToGrid, convertGridToPipeTable, convertPipeTableToGrid } from "../sheet/conversions";
 import { appendSheetCellChild, deleteColumn, setBoardGroupBy } from "../sheet/mutations";
 import { cellBlockId, cellForBlockId, cellOwner, cellSel, focusCell, setCellSel } from "../sheet/selection";
@@ -1254,6 +1254,9 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     },
     ...(canConvertPipeTableToGrid(id)
       ? [{ label: msg("context-menu-ui-convert-to-grid"), run: () => { convertPipeTableToGrid(id); } }]
+      : []),
+    ...(!multi && canConvertDetailsToOutline(id)
+      ? [{ label: msg("context-menu-ui-convert-details-to-outline"), run: () => { convertDetailsToOutline(id); } }]
       : []),
     {
       label: msg("context-menu-ui-cut", { count: ids.length }),

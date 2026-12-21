@@ -533,6 +533,7 @@ export interface MessageArgs {
   "context-menu-ui-collapse-all": {};
   "context-menu-ui-convert-block-to-page": {};
   "context-menu-ui-convert-block-to-page-failed": { "error": string | number };
+  "context-menu-ui-convert-details-to-outline": {};
   "context-menu-ui-convert-to-grid": {};
   "context-menu-ui-convert-to-pipe-table": {};
   "context-menu-ui-converted-block-to-page": { "name": string | number };

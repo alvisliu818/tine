@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
 import {
   blockPageParts,
+  canConvertDetailsToOutline,
   convertBlockToPage,
+  convertDetailsToOutline,
+  imgTagsToMarkdownImages,
+  parseDetailsBlock,
   splitBlockContent,
   splitBlocks,
   splitPageBlockContents,
@@ -100,6 +104,140 @@ describe("splitBlockContent (pure)", () => {
       "<details>one line</details>",
       "next",
     ]);
+  });
+});
+
+describe("parseDetailsBlock (pure)", () => {
+  it("extracts the summary and body of a standalone details container", () => {
+    const parsed = parseDetailsBlock(
+      '  <details>\n<summary>点击展开：工具按业务领域分组</summary>\n<img src="assets/a.jpg" alt="a" />\n</details>  '
+    );
+    expect(parsed?.summary).toBe("点击展开：工具按业务领域分组");
+    expect(splitBlockContent(parsed!.body)).toEqual(['<img src="assets/a.jpg" alt="a" />']);
+  });
+
+  it("handles attributes, case and a > inside a quoted attribute", () => {
+    const parsed = parseDetailsBlock(
+      '<DETAILS open data-x=">">\n<SUMMARY class="x">标题</SUMMARY>\n正文\n</DETAILS>'
+    );
+    expect(parsed?.summary).toBe("标题");
+    expect(splitBlockContent(parsed!.body)).toEqual(["正文"]);
+  });
+
+  it("keeps nested details inside the body", () => {
+    const parsed = parseDetailsBlock(
+      "<details>\n<summary>外层</summary>\n<details>\n<summary>内层</summary>\n<img src=\"a.png\" alt=\"a\" />\n</details>\n</details>"
+    );
+    expect(parsed?.summary).toBe("外层");
+    expect(splitBlockContent(parsed!.body)).toEqual([
+      '<details>\n<summary>内层</summary>\n<img src="a.png" alt="a" />\n</details>',
+    ]);
+  });
+
+  it("rejects non-details, summary-less, unclosed and non-standalone input", () => {
+    expect(parseDetailsBlock("普通文本")).toBeNull();
+    expect(parseDetailsBlock("<details>\nbody\n</details>")).toBeNull();
+    expect(parseDetailsBlock("<details><summary>  </summary>x</details>")).toBeNull();
+    expect(parseDetailsBlock("<details><summary>x</summary>")).toBeNull();
+    expect(parseDetailsBlock("<details><summary>x</summary></details> tail")).toBeNull();
+    expect(parseDetailsBlock("前 <details><summary>x</summary></details>")).toBeNull();
+  });
+});
+
+describe("imgTagsToMarkdownImages (pure)", () => {
+  it("converts quoted, single-quoted, unquoted and uppercase img tags", () => {
+    expect(imgTagsToMarkdownImages('<img src="assets/a.jpg" alt="工具按业务领域分组" />')).toBe(
+      "![工具按业务领域分组](assets/a.jpg)"
+    );
+    expect(imgTagsToMarkdownImages("<IMG SRC='../assets/b c.png' ALT=''/>")).toBe("![](<../assets/b c.png>)");
+    expect(imgTagsToMarkdownImages('<img src=https://x/y.png alt="x">')).toBe("![x](https://x/y.png)");
+  });
+
+  it("escapes markdown characters in alt and keeps surrounding inline text", () => {
+    expect(imgTagsToMarkdownImages('前 <img src="a.png" alt="图 [一] \\ 二" /> 后')).toBe(
+      "前 ![图 \\[一\\] \\\\ 二](a.png) 后"
+    );
+    expect(imgTagsToMarkdownImages('<img src="a.png"><img src="b.png" alt="b">')).toBe(
+      "![](a.png)![b](b.png)"
+    );
+  });
+
+  it("leaves tags without src alone and skips fenced and inline code", () => {
+    expect(imgTagsToMarkdownImages('<img alt="no src" />')).toBe('<img alt="no src" />');
+    expect(imgTagsToMarkdownImages('`<img src="a.png" alt="x" />`')).toBe('`<img src="a.png" alt="x" />`');
+    expect(imgTagsToMarkdownImages('```\n<img src="a.png" alt="x" />\n```')).toBe(
+      '```\n<img src="a.png" alt="x" />\n```'
+    );
+  });
+
+  it("maps width/height attributes to size metadata and drops style", () => {
+    expect(
+      imgTagsToMarkdownImages('<img src="a.png" alt="x" width="50%" height=100 style="zoom:50%" />')
+    ).toBe('![x](a.png){:width "50%" :height "100px"}');
+    expect(imgTagsToMarkdownImages('<img src="a.png" alt="x" width="wide" height="0">')).toBe("![x](a.png)");
+  });
+});
+
+describe("convertDetailsToOutline", () => {
+  afterEach(() => resetStore());
+
+  it("turns details + summary + img into an outline block with a markdown image child", () => {
+    loadSingle({
+      name: "P", title: "P", kind: "page", format: "md", pre_block: null,
+      blocks: [{
+        id: "b",
+        raw: '<details>\n<summary>点击展开：工具按业务领域分组</summary>\n<img src="assets/day08_工具领域分组.jpg" alt="工具按业务领域分组" />\n</details>',
+        collapsed: false,
+        children: [],
+      }],
+    });
+    expect(canConvertDetailsToOutline("b")).toBe(true);
+    expect(convertDetailsToOutline("b")).toBe(true);
+    expect(doc.byId.b.raw).toBe("点击展开：工具按业务领域分组");
+    expect(doc.byId.b.children).toHaveLength(1);
+    expect(doc.byId[doc.byId.b.children[0]!]!.raw).toBe(
+      "![工具按业务领域分组](assets/day08_工具领域分组.jpg)"
+    );
+    expect(undo()).toBe(true);
+    expect(doc.byId.b.raw).toContain("<details>");
+    expect(doc.byId.b.children).toEqual([]);
+  });
+
+  it("keeps hidden properties, puts new children before existing ones, and is one undo", () => {
+    const id = "11111111-1111-1111-1111-111111111111";
+    loadSingle({
+      name: "P", title: "P", kind: "page", format: "md", pre_block: null,
+      blocks: [{
+        id: "b",
+        raw: `<details>\n<summary>标题</summary>\n<img src="a.png" alt="a" />\n</details>\nid:: ${id}`,
+        collapsed: false,
+        children: [{ id: "c", raw: "旧子块", collapsed: false, children: [] }],
+      }],
+    });
+    expect(convertDetailsToOutline("b")).toBe(true);
+    expect(doc.byId.b.raw.startsWith("标题")).toBe(true);
+    expect(doc.byId.b.raw).toContain(`id:: ${id}`);
+    expect(doc.byId.b.children).toHaveLength(2);
+    expect(doc.byId[doc.byId.b.children[0]!]!.raw).toBe("![a](a.png)");
+    expect(doc.byId[doc.byId.b.children[1]!]!.raw).toBe("旧子块");
+    expect(undo()).toBe(true);
+    expect(doc.byId.b.children).toEqual(["c"]);
+  });
+
+  it("leaves non-details and summary-less blocks alone", () => {
+    loadSingle({
+      name: "P", title: "P", kind: "page", format: "md", pre_block: null,
+      blocks: [
+        { id: "plain", raw: "普通块", collapsed: false, children: [] },
+        { id: "nosum", raw: "<details>\nbody\n</details>", collapsed: false, children: [] },
+      ],
+    });
+    expect(canConvertDetailsToOutline("plain")).toBe(false);
+    expect(convertDetailsToOutline("plain")).toBe(false);
+    expect(canConvertDetailsToOutline("nosum")).toBe(false);
+    expect(convertDetailsToOutline("nosum")).toBe(false);
+    expect(doc.byId.plain.raw).toBe("普通块");
+    expect(doc.byId.nosum.raw).toBe("<details>\nbody\n</details>");
   });
 });
 

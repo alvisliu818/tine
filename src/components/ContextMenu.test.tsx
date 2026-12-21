@@ -113,12 +113,42 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     try {
       openContextMenu(10, 10, "b");
       expect(menuLabels()).toEqual(expect.arrayContaining(["Split block content", "Convert to page"]));
+      expect(menuLabels()).not.toContain("Convert details to outline");
       closeContextMenu();
       openPageContextMenu(10, 10, "P", "page", true);
       const split = document.querySelector<HTMLButtonElement>('[data-page-action-id="split-block-content"]')!;
       expect(split?.textContent).toBe("Split block content");
       split.click();
       expect(doc.pages[0].roots.map((id) => doc.byId[id].raw)).toEqual(["a", "b"]);
+    } finally { dispose(); }
+  });
+
+  it("offers Convert details to outline on a writable details block and converts it", () => {
+    setDoc({
+      byId: {
+        d: node(
+          "d",
+          '<details>\n<summary>点击展开：工具按业务领域分组</summary>\n<img src="assets/day08_工具领域分组.jpg" alt="工具按业务领域分组" />\n</details>',
+          null,
+          [],
+        ),
+      },
+      pages: [{ name: "P", kind: "page", title: "P", preBlock: null, roots: ["d"], format: "md", readOnly: false, guide: false }],
+      feed: ["P"],
+      loaded: true,
+    });
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "d");
+      expect(menuLabels()).toContain("Convert details to outline");
+      const action = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Convert details to outline")!;
+      action.click();
+      expect(doc.byId.d.raw).toBe("点击展开：工具按业务领域分组");
+      expect(doc.byId.d.children).toHaveLength(1);
+      expect(doc.byId[doc.byId.d.children[0]!]!.raw).toBe(
+        "![工具按业务领域分组](assets/day08_工具领域分组.jpg)"
+      );
     } finally { dispose(); }
   });
 
