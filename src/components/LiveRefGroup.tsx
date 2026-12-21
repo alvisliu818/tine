@@ -5,7 +5,7 @@ import { bindLiveOutlineSelection, bindOutlineSelection, createOutlineOwner, Out
 import { createGraphResource } from "../graphResource";
 import { backend } from "../backend";
 import { graphOwner, latestOwner } from "../owned";
-import { admitRead, beginPageHeaderEdit, blockPageReadOnly, blockRef, collapseEpochOf, ensurePageLoaded, formatForBlock, liveDtoBlock, pageByName, pinPageNearViewport, setCollapsed, setCollapsedBlocks, sourceFormatForPage, node as docNode } from "../document";
+import { admitRead, beginPageHeaderEdit, blockPageReadOnly, blockProperty, blockRef, blockWritable, collapseEpochOf, ensurePageLoaded, formatForBlock, liveDtoBlock, pageByName, pinPageNearViewport, readPageProperty, setBlockViewProperty, setCollapsed, setCollapsedBlocks, setPageViewProperty, sourceFormatForPage, node as docNode } from "../document";
 import { loadSourcePage } from "../sourcePage";
 import { Block, BulletOpenContext, CollapseSurfaceContext, EmbedNavExitContext, OutlineScopeContext, SurfaceContext, type CollapseSurfaceApi } from "./Block";
 import { RefBlocks } from "./RefBlocks";
@@ -41,8 +41,11 @@ import { pageOpening, promotePagePreamble, pageInstanceGeneration, topSelected }
 import { rendersAsPageHeader } from "../editor/properties";
 import { t } from "../i18n";
 import { retainResultDraft } from "../queryResultDrafts";
-import { contextCycle, contextCycleStateAt, contextExpansionFor } from "../contextCycleSetting";
-import { ContextCycleButton } from "./ContextCycleButton";
+import {
+  CONTEXT_PROPERTY_KEY, EMPTY_CONTEXT_EXPANSION, contextCycleState, contextExpansionIsEmpty,
+  formatContextExpansion, parseContextExpansion, type ContextExpansion,
+} from "../contextCycleSetting";
+import { ContextCancelButton, ContextCycleButton } from "./ContextCycleButton";
 
 // The "near the viewport" lazy-mount observer is shared app-wide (block bodies
 // use it too) — see src/lazyObserve.ts.
@@ -137,7 +140,8 @@ interface RefOccurrence {
   initialCollapsed: Map<string, boolean>;
   localCollapsed: Signal<Record<string, LocalCollapseRow>>;
   contextRoots: Signal<Record<string, string>>;
-  contextClicks: Signal<Record<string, number>>;
+  /** Fallback for read-only link blocks that cannot store `tine.context`. */
+  contextLocal: Signal<Record<string, ContextExpansion>>;
   excerptFull: Signal<Record<string, boolean>>;
   pendingEdits: Signal<number>;
   geometry: Map<string, { width: number; height: number }>;
@@ -161,7 +165,7 @@ export function LiveRefGroup(props: LiveRefGroupProps): JSX.Element {
     surface: props.surfaceKey ?? (props.surface === "embed" && props.hostBlockId
       ? `embed:${ownerSurface}\u0000${props.hostBlockId}` : `${props.surface === "embed" ? "embed" : "ref"}:` + createUniqueId()),
     initialCollapsed: new Map(), localCollapsed: createSignal({}), contextRoots: createSignal({}),
-    contextClicks: createSignal({}), excerptFull: createSignal({}), pendingEdits: createSignal(0), geometry: new Map(),
+    contextLocal: createSignal({}), excerptFull: createSignal({}), pendingEdits: createSignal(0), geometry: new Map(),
   };
   ownSelectionSurface(occurrence.surface, undefined, ownerSurface);
   let alive = true;
@@ -526,7 +530,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
   // belongs to this mounted occurrence, never to the source page or session.
   const [contextRoots, setContextRoots] = props.occurrence.contextRoots;
   const contextRootIds = createMemo(() => new Set(Object.values(contextRoots())));
-  const [contextClicks, setContextClicks] = props.occurrence.contextClicks;
+  const [contextLocal, setContextLocal] = props.occurrence.contextLocal;
   const showRowContext = () => props.surface === "ref" || props.surface === "query"
     || (props.surface === "preview" && props.rowContext === true);
   createEffect(() => {
@@ -538,7 +542,8 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     }));
   });
   // Sibling context around each hit: same-parent blocks before/after it in the
-  // live source outline, accumulated by that row's own Show context button.
+  // live source outline, chosen by that row's own Show/Cancel context buttons
+  // and stored on the link block as `tine.context:: above=N below=M`.
   const siblingList = (id: string): readonly string[] | null => {
     const node = liveNode(id);
     if (!node) return null;
@@ -557,10 +562,48 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     if (!page || page.kind !== props.kind || (props.path && page.id !== props.path)) return null;
     return page.roots.filter((id) => !docNode(id)?.originatedFromPageHeader);
   };
+  const storedPageContext = createMemo(() => parseContextExpansion(readPageProperty(props.page, CONTEXT_PROPERTY_KEY)));
+  const readContextExpansion = (id: string): ContextExpansion => {
+    const local = contextLocal();
+    if (id in local) return local[id]!;
+    const stored = pageOpeningHit(id) ? storedPageContext() : parseContextExpansion(blockProperty(id, CONTEXT_PROPERTY_KEY));
+    return stored ?? EMPTY_CONTEXT_EXPANSION;
+  };
+  const sameContext = (a: ContextExpansion, b: ContextExpansion) => a.above === b.above && a.below === b.below;
+  const setLocalContext = (id: string, next: ContextExpansion) =>
+    setContextLocal((previous) => ({ ...previous, [id]: next }));
+  const clearLocalContext = (id: string) =>
+    setContextLocal((previous) => {
+      if (!(id in previous)) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  const commitContextExpansion = (id: string, next: ContextExpansion) => {
+    const value = contextExpansionIsEmpty(next) ? null : formatContextExpansion(next);
+    const expected = contextExpansionIsEmpty(next) ? EMPTY_CONTEXT_EXPANSION : next;
+    if (pageOpeningHit(id)) {
+      // View-state write: same timing as `tine.scroll` — no undo entry, no
+      // dirty mark; it lands at the next automatic save boundary.
+      setPageViewProperty(props.page, CONTEXT_PROPERTY_KEY, value);
+      const stored = parseContextExpansion(readPageProperty(props.page, CONTEXT_PROPERTY_KEY)) ?? EMPTY_CONTEXT_EXPANSION;
+      if (sameContext(stored, expected)) clearLocalContext(id);
+      else setLocalContext(id, next);
+      return;
+    }
+    if (!blockWritable(id)) {
+      setLocalContext(id, next);
+      return;
+    }
+    setBlockViewProperty(id, CONTEXT_PROPERTY_KEY, value);
+    const stored = parseContextExpansion(blockProperty(id, CONTEXT_PROPERTY_KEY)) ?? EMPTY_CONTEXT_EXPANSION;
+    if (sameContext(stored, expected)) clearLocalContext(id);
+    else setLocalContext(id, next);
+  };
   const expandedSiblingRun = (hits: readonly string[]): { ids: string[]; context: string[] } | null => {
     if (!ready()) return null;
-    const clicks = contextClicks();
-    if (!hits.some((id) => (clicks[id] ?? 0) > 0)) return null;
+    const expansions = new Map(hits.map((id) => [id, readContextExpansion(id)]));
+    if (!hits.some((id) => !contextExpansionIsEmpty(expansions.get(id)!))) return null;
     const opening = hits.filter(pageOpeningHit);
     const liveHits = hits.filter((id) => !pageOpeningHit(id));
     const siblings = liveHits.length ? siblingList(liveHits[0]) : pageOpeningSiblings();
@@ -569,18 +612,16 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     if (positions.some((index) => index < 0)) return null;
     const included = new Set<number>();
     for (const [i, id] of liveHits.entries()) {
-      const count = clicks[id] ?? 0;
+      const plan = expansions.get(id)!;
       const index = positions[i];
-      if (count > 0) {
-        const plan = contextExpansionFor(count, contextCycle());
+      if (!contextExpansionIsEmpty(plan)) {
         for (let at = Math.max(0, index - plan.above); at <= Math.min(siblings.length - 1, index + plan.below); at++) included.add(at);
       }
       included.add(index);
     }
     for (const id of opening) {
-      const count = clicks[id] ?? 0;
-      if (count <= 0) continue;
-      const plan = contextExpansionFor(count, contextCycle());
+      const plan = expansions.get(id)!;
+      if (contextExpansionIsEmpty(plan)) continue;
       for (let at = 0; at < Math.min(siblings.length, plan.below); at++) included.add(at);
     }
     const hitIds = new Set(hits);
@@ -601,7 +642,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     const starts = new Map<string, string>();
     const context = new Set<string>();
     const base = grouping();
-    const anyClicks = Object.values(contextClicks()).some((count) => count > 0);
+    const anyContext = base.ids.some((id) => !contextExpansionIsEmpty(readContextExpansion(id)));
     const runs: string[][] = [];
     if (props.showBreadcrumb) {
       let current: string[] = [];
@@ -616,7 +657,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
         current.push(id);
       }
       if (current.length) runs.push(current);
-    } else if (anyClicks) {
+    } else if (anyContext) {
       for (const id of base.ids) runs.push([id]);
     } else {
       runs.push([...base.ids]);
@@ -633,7 +674,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
         }
         continue;
       }
-      const expanded = anyClicks ? expandedSiblingRun(run) : null;
+      const expanded = anyContext ? expandedSiblingRun(run) : null;
       if (expanded) {
         for (const id of expanded.ids) {
           if (seen.has(id)) continue;
@@ -986,11 +1027,17 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
               </>
             );
             if (!showRowContext()) return body;
-            const buttonState = contextCycleStateAt(id, contextClicks, setContextClicks);
+            const buttonState = contextCycleState(
+              () => readContextExpansion(id),
+              (next) => commitContextExpansion(id, next),
+            );
             return (
               <div class="ref-context-row" classList={{ "ref-context-hit": rowHasContextButton(id) }} data-ref-context-row={id}>
                 <Show when={rowHasContextButton(id)}>
-                  <ContextCycleButton state={buttonState} />
+                  <div class="context-cycle-actions">
+                    <ContextCycleButton state={buttonState} />
+                    <ContextCancelButton state={buttonState} />
+                  </div>
                 </Show>
                 {body}
               </div>

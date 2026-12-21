@@ -510,6 +510,8 @@ export interface MessageArgs {
   "content-width-fields-wide-page-width": {};
   "content-width-fields-wide-page-width-in-pixels": {};
   "content-width-fields-wide-page-width-mode": {};
+  "context-cancel": {};
+  "context-cancel-title": {};
   "context-direction-above": {};
   "context-direction-below": {};
   "context-direction-both": {};

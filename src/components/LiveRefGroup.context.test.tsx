@@ -2,8 +2,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { initParser } from "../render/parse";
-import { isDirty, pageByName, resetStore } from "../document";
-import { bindTestHost } from "../document/host/wiring.test.support";
+import { blockProperty, flushViewStateWrites, isDirty, pageByName, readPageProperty, resetStore } from "../document";
+import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
+import { resetManualSaveForTests } from "../manualSave";
 import { backend } from "../backend";
 import { loadSingle } from "../document/workingSet";
 import { doc, setDoc } from "../document/model";
@@ -22,6 +23,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetManualSaveForTests(false);
   resetContextCycleForTests();
   resetStore();
   setRightSidebar([]);
@@ -313,8 +315,10 @@ describe("LiveRefGroup sibling context (Show context)", () => {
     [...root.querySelectorAll<HTMLElement>(".ls-block")].map((element) => element.getAttribute("data-block-id"));
   const rowButton = (root: HTMLElement, id: string) =>
     root.querySelector<HTMLButtonElement>(`[data-ref-context-row="${id}"] [data-context-cycle-button]`);
+  const cancelButton = (root: HTMLElement, id: string) =>
+    root.querySelector<HTMLButtonElement>(`[data-ref-context-row="${id}"] [data-context-cancel-button]`);
 
-  it("gives each link row its own Show context button that cycles below then above without writes", async () => {
+  it("gives each link row its own Show context button, stores the counts on the block, and cancels layer by layer", async () => {
     const hit = leaf("hit", "Hit [[Target]]");
     const page: PageDto = {
       name: "Context", title: "Context", kind: "page", pre_block: null,
@@ -333,17 +337,59 @@ describe("LiveRefGroup sibling context (Show context)", () => {
       expect(root.textContent).not.toContain("Above one");
       expect(root.textContent).not.toContain("Below one");
       const button = rowButton(root, "hit")!;
+      const cancel = cancelButton(root, "hit")!;
       expect(button).not.toBeNull();
+      expect(cancel.disabled).toBe(true);
       expect(button.title).toContain("10 below");
       button.click();
       await expect.poll(() => root.textContent).toContain("Below three");
       expect(root.textContent).not.toContain("Above one");
       expect(blockIds(root)).toEqual(["hit", "below-1", "below-2", "below-3"]);
+      expect(blockProperty("hit", "tine.context")).toBe("above=0 below=10");
+      expect(cancel.disabled).toBe(false);
       expect(button.title).toContain("5 above");
       button.click();
       await expect.poll(() => root.textContent).toContain("Above two");
       expect(blockIds(root)).toEqual(["above-1", "above-2", "hit", "below-1", "below-2", "below-3"]);
+      expect(blockProperty("hit", "tine.context")).toBe("above=5 below=10");
+      cancel.click();
+      await expect.poll(() => blockIds(root)).toEqual(["hit", "below-1", "below-2", "below-3"]);
+      expect(blockProperty("hit", "tine.context")).toBe("above=0 below=10");
+      cancel.click();
+      await expect.poll(() => blockIds(root)).toEqual(["hit"]);
+      expect(blockProperty("hit", "tine.context")).toBeNull();
+      expect(cancel.disabled).toBe(true);
+      expect(isDirty("Context")).toBe(false);
       expect(save).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("writes the context property as view state at the scroll property's timing", async () => {
+    resetManualSaveForTests(true);
+    const hit = leaf("hit", "Hit [[Target]]");
+    const page: PageDto = {
+      name: "Timing", title: "Timing", kind: "page", pre_block: null,
+      blocks: [leaf("before", "Before"), hit, leaf("after", "After")],
+    };
+    loadSingle(page);
+    await bindTestHost();
+    const submit = vi.spyOn(backend(), "pageSubmit");
+    const { root, dispose } = mount(() => (
+      <LiveRefGroup page="Timing" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager />
+    ));
+    try {
+      await expect.poll(() => root.textContent).toContain("Hit [[Target]]");
+      rowButton(root, "hit")!.click();
+      expect(blockProperty("hit", "tine.context")).toBe("above=0 below=10");
+      expect(isDirty("Timing")).toBe(false);
+      expect(submit).not.toHaveBeenCalled();
+      flushViewStateWrites();
+      await vi.waitFor(() => expect(
+        submittedPages(submit, "Timing").some((dto) => JSON.stringify(dto).includes("tine.context:: above=0 below=10")),
+      ).toBe(true));
+      expect(isDirty("Timing")).toBe(false);
     } finally {
       dispose();
     }
@@ -433,6 +479,10 @@ describe("LiveRefGroup sibling context (Show context)", () => {
       button!.click();
       await expect.poll(() => root.textContent).toContain("Root C");
       expect(blockIds(root)).toEqual([hit.id, "root-a", "root-b", "root-c"]);
+      expect(readPageProperty("Source", "tine.context")).toBe("above=0 below=10");
+      cancelButton(root, hit.id)!.click();
+      await expect.poll(() => blockIds(root)).toEqual([hit.id]);
+      expect(readPageProperty("Source", "tine.context")).toBeNull();
     } finally {
       dispose();
     }

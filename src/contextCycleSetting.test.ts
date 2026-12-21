@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
 import { backend } from "./backend";
 import {
-  CONTEXT_CYCLE_MAX_COUNT, CONTEXT_CYCLE_MAX_STEPS, DEFAULT_CONTEXT_CYCLE, contextCycle,
-  contextCycleStateAt, contextExpansionFor, initContextCycle, normalizeContextCycle,
-  parseContextCycle, resetContextCycleForTests, setContextCycle,
+  CONTEXT_CYCLE_MAX_COUNT, CONTEXT_CYCLE_MAX_STEPS, DEFAULT_CONTEXT_CYCLE, advanceContextExpansion,
+  contextCycle, contextCycleState, contextExpansionFor, contextExpansionIsEmpty, contextLayersFor,
+  contextNextStep, formatContextExpansion, initContextCycle, normalizeContextCycle,
+  parseContextCycle, parseContextExpansion, resetContextCycleForTests, retreatContextExpansion,
+  setContextCycle,
 } from "./contextCycleSetting";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -57,25 +58,54 @@ it("persists edits and loads the saved cycle through the device preference", asy
   expect(saved).toHaveBeenCalledWith("context_cycle", JSON.stringify([{ direction: "both", count: 4 }]));
 });
 
-it("tracks per-link clicks, next step, accumulation and reset independently", () => {
-  const [clicks, setClicks] = createSignal<Record<string, number>>({});
-  const first = contextCycleStateAt("first", clicks, setClicks);
-  const second = contextCycleStateAt("second", clicks, setClicks);
-  expect(first.clicks()).toBe(0);
-  expect(first.expansion()).toEqual({ above: 0, below: 0 });
-  expect(first.nextStep()).toEqual({ direction: "below", count: 10 });
-  first.advance();
-  expect(first.expansion()).toEqual({ above: 0, below: 10 });
-  expect(second.expansion()).toEqual({ above: 0, below: 0 });
-  expect(first.nextStep()).toEqual({ direction: "above", count: 5 });
-  first.advance();
-  expect(first.expansion()).toEqual({ above: 5, below: 10 });
-  first.advance();
-  expect(first.expansion()).toEqual({ above: 5, below: 20 });
-  second.advance();
-  expect(second.expansion()).toEqual({ above: 0, below: 10 });
-  first.reset();
-  expect(first.clicks()).toBe(0);
-  expect(first.expansion()).toEqual({ above: 0, below: 0 });
-  expect(second.expansion()).toEqual({ above: 0, below: 10 });
+it("formats and parses the stored above/below counts", () => {
+  expect(formatContextExpansion({ above: 5, below: 10 })).toBe("above=5 below=10");
+  expect(parseContextExpansion("above=5 below=10")).toEqual({ above: 5, below: 10 });
+  expect(parseContextExpansion("below=3")).toEqual({ above: 0, below: 3 });
+  expect(parseContextExpansion("above: 7")).toEqual({ above: 7, below: 0 });
+  expect(parseContextExpansion("garbage")).toBeNull();
+  expect(parseContextExpansion("")).toBeNull();
+  expect(parseContextExpansion(null)).toBeNull();
+  expect(contextExpansionIsEmpty({ above: 0, below: 0 })).toBe(true);
+  expect(contextExpansionIsEmpty({ above: 0, below: 10 })).toBe(false);
+});
+
+it("finds the cycle layer that produced stored counts", () => {
+  expect(contextLayersFor({ above: 0, below: 0 })).toBe(0);
+  expect(contextLayersFor({ above: 0, below: 10 })).toBe(1);
+  expect(contextLayersFor({ above: 5, below: 10 })).toBe(2);
+  expect(contextLayersFor({ above: 5, below: 20 })).toBe(3);
+  expect(contextLayersFor({ above: 3, below: 7 })).toBeNull();
+});
+
+it("advances and reverses the cycle one layer at a time", () => {
+  let expansion = { above: 0, below: 0 };
+  expect(contextNextStep(expansion)).toEqual({ direction: "below", count: 10 });
+  expansion = advanceContextExpansion(expansion);
+  expect(expansion).toEqual({ above: 0, below: 10 });
+  expect(contextNextStep(expansion)).toEqual({ direction: "above", count: 5 });
+  expansion = advanceContextExpansion(expansion);
+  expect(expansion).toEqual({ above: 5, below: 10 });
+  expect(retreatContextExpansion(expansion)).toEqual({ above: 0, below: 10 });
+  expect(retreatContextExpansion({ above: 0, below: 10 })).toEqual({ above: 0, below: 0 });
+  expect(retreatContextExpansion({ above: 0, below: 15 })).toEqual({ above: 0, below: 5 });
+});
+
+it("drives per-link state from the stored expansion", () => {
+  let expansion = { above: 0, below: 0 };
+  const state = contextCycleState(() => expansion, (next) => { expansion = next; });
+  expect(state.expansion()).toEqual({ above: 0, below: 0 });
+  expect(state.canCancel()).toBe(false);
+  expect(state.nextStep()).toEqual({ direction: "below", count: 10 });
+  state.advance();
+  expect(expansion).toEqual({ above: 0, below: 10 });
+  expect(state.canCancel()).toBe(true);
+  expect(state.nextStep()).toEqual({ direction: "above", count: 5 });
+  state.advance();
+  expect(expansion).toEqual({ above: 5, below: 10 });
+  state.cancel();
+  expect(expansion).toEqual({ above: 0, below: 10 });
+  state.cancel();
+  expect(expansion).toEqual({ above: 0, below: 0 });
+  expect(state.canCancel()).toBe(false);
 });

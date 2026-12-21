@@ -26,16 +26,19 @@
 .ref-context-row {
   position: relative;
 }
-.ref-context-row > .context-cycle-button {
+.ref-context-row > .context-cycle-actions {
   position: absolute;
   z-index: 1;
   top: 1px;
   inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 .ref-context-row.ref-context-hit > .ls-block > .block-main,
 .ref-context-row.ref-context-hit > .ref-breadcrumb,
 .ref-context-row.ref-context-hit > .reference-excerpt-row {
-  padding-inline-end: 78px;
+  padding-inline-end: 162px;
 }
 
 .context-cycle-editor {

@@ -90,6 +90,8 @@ references-collapse-group = 折叠来自 { $page } 的引用
 
 context-show = 显示上下文
 context-show-title = 显示上下文（下次：{ $next }）
+context-cancel = 取消显示上下文
+context-cancel-title = 取消显示上下文（逐层取消）
 context-step-above = 上文 { $count } 个节点
 context-step-below = 下文 { $count } 个节点
 context-step-both = 上下文各 { $count } 个节点

@@ -1,6 +1,8 @@
-// Device-local configuration for the "Show context" button in reference and
-// query panels. Each click advances through the cycle and cumulatively reveals
-// that step's sibling blocks above and/or below every matched block.
+// Configuration for the "Show context" buttons in reference and query panels.
+// Each Show click advances through the configured cycle and cumulatively
+// reveals sibling blocks above/below the match; the result is stored on the
+// link block as the `tine.context` block property (`above=5 below=10`). Cancel
+// reverses the cycle one layer at a time.
 
 import { createSignal } from "solid-js";
 import { backend } from "./backend";
@@ -85,36 +87,121 @@ export function initContextCycle(): Promise<void> {
   return loadPreference(cycle, setCycle, () => backend().getAppString(KEY, JSON.stringify(DEFAULT_CONTEXT_CYCLE)), parseContextCycle, renderEnglish(msg("settings-ui-context-cycle")));
 }
 
-/** Per-link click state: each click advances the cycle and accumulation. */
-export interface ContextCycleState {
-  clicks: () => number;
-  expansion: () => ContextExpansion;
-  nextStep: () => ContextCycleStep | undefined;
-  advance: () => void;
-  reset: () => void;
+/** The block property holding a link block's shown-context counts. `tine.*` is
+ *  Tine's view state, hidden from rendered property chips. */
+export const CONTEXT_PROPERTY_KEY = "tine.context";
+
+export const EMPTY_CONTEXT_EXPANSION: ContextExpansion = { above: 0, below: 0 };
+
+export function contextExpansionIsEmpty(expansion: ContextExpansion): boolean {
+  return expansion.above <= 0 && expansion.below <= 0;
 }
 
-/** One link's cycle state held inside a shared per-occurrence click map. */
-export function contextCycleStateAt(
-  key: string,
-  read: () => Readonly<Record<string, number>>,
-  write: (next: Record<string, number> | ((previous: Record<string, number>) => Record<string, number>)) => void,
-): ContextCycleState {
-  const clicks = () => read()[key] ?? 0;
+/** One property value: how many sibling blocks are shown above and below. */
+export function formatContextExpansion(expansion: ContextExpansion): string {
+  const above = Math.max(0, Math.round(expansion.above));
+  const below = Math.max(0, Math.round(expansion.below));
+  return `above=${above} below=${below}`;
+}
+
+/** Parse `above=N below=M`; null when the text carries no count. */
+export function parseContextExpansion(value: string | null | undefined): ContextExpansion | null {
+  const text = value?.trim();
+  if (!text) return null;
+  const above = /\babove\s*[=:]\s*(\d+)\b/i.exec(text);
+  const below = /\bbelow\s*[=:]\s*(\d+)\b/i.exec(text);
+  if (!above && !below) return null;
+  const read = (match: RegExpExecArray | null) =>
+    match ? Math.min(Number(match[1]), CONTEXT_CYCLE_MAX_COUNT * 100) : 0;
+  return { above: read(above), below: read(below) };
+}
+
+/** How many configured cycle steps produced `expansion`; null when the counts
+ *  do not match a cumulative state (hand-edited value or changed cycle). */
+export function contextLayersFor(
+  expansion: ContextExpansion,
+  steps: readonly ContextCycleStep[] = DEFAULT_CONTEXT_CYCLE,
+): number | null {
+  const above = Math.max(0, Math.round(expansion.above));
+  const below = Math.max(0, Math.round(expansion.below));
+  if (above === 0 && below === 0) return 0;
+  const active = steps.length ? steps : DEFAULT_CONTEXT_CYCLE;
+  let currentAbove = 0;
+  let currentBelow = 0;
+  const cap = Math.min(100_000, Math.max(above, below) + active.length + 1);
+  for (let clicks = 1; clicks <= cap; clicks++) {
+    const step = active[(clicks - 1) % active.length];
+    if (step.direction === "above" || step.direction === "both") currentAbove += step.count;
+    if (step.direction === "below" || step.direction === "both") currentBelow += step.count;
+    if (currentAbove === above && currentBelow === below) return clicks;
+    if (currentAbove > above || currentBelow > below) return null;
+  }
+  return null;
+}
+
+/** The step the next Show context click applies for this expansion. */
+export function contextNextStep(
+  expansion: ContextExpansion,
+  steps: readonly ContextCycleStep[] = DEFAULT_CONTEXT_CYCLE,
+): ContextCycleStep | undefined {
+  const active = steps.length ? steps : DEFAULT_CONTEXT_CYCLE;
+  const layers = contextLayersFor(expansion, active);
+  return active[(layers ?? 0) % active.length];
+}
+
+/** One Show context click from `expansion`: adds the next cycle step. */
+export function advanceContextExpansion(
+  expansion: ContextExpansion,
+  steps: readonly ContextCycleStep[] = DEFAULT_CONTEXT_CYCLE,
+): ContextExpansion {
+  const step = contextNextStep(expansion, steps);
+  if (!step) return { ...expansion };
   return {
-    clicks,
-    expansion: () => contextExpansionFor(clicks(), contextCycle()),
-    nextStep: () => {
-      const steps = contextCycle();
-      return steps.length ? steps[clicks() % steps.length] : undefined;
-    },
-    advance: () => write((previous) => ({ ...previous, [key]: (previous[key] ?? 0) + 1 })),
-    reset: () => write((previous) => {
-      if (!(key in previous)) return previous;
-      const next = { ...previous };
-      delete next[key];
-      return next;
-    }),
+    above: expansion.above + (step.direction === "above" || step.direction === "both" ? step.count : 0),
+    below: expansion.below + (step.direction === "below" || step.direction === "both" ? step.count : 0),
+  };
+}
+
+/** One Cancel click from `expansion`: removes the last layer the cycle added.
+ *  Foreign or hand-edited counts subtract the last configured step that fits. */
+export function retreatContextExpansion(
+  expansion: ContextExpansion,
+  steps: readonly ContextCycleStep[] = DEFAULT_CONTEXT_CYCLE,
+): ContextExpansion {
+  if (contextExpansionIsEmpty(expansion)) return { above: 0, below: 0 };
+  const active = steps.length ? steps : DEFAULT_CONTEXT_CYCLE;
+  const layers = contextLayersFor(expansion, active);
+  if (layers !== null) return layers === 0 ? { above: 0, below: 0 } : contextExpansionFor(layers - 1, active);
+  for (let i = active.length - 1; i >= 0; i--) {
+    const step = active[i]!;
+    const above = step.direction === "above" || step.direction === "both" ? step.count : 0;
+    const below = step.direction === "below" || step.direction === "both" ? step.count : 0;
+    if ((above > 0 || below > 0) && above <= expansion.above && below <= expansion.below) {
+      return { above: expansion.above - above, below: expansion.below - below };
+    }
+  }
+  return { above: 0, below: 0 };
+}
+
+/** Per-link Show/Cancel state over the link block's stored expansion. */
+export interface ContextCycleState {
+  expansion: () => ContextExpansion;
+  nextStep: () => ContextCycleStep | undefined;
+  canCancel: () => boolean;
+  advance: () => void;
+  cancel: () => void;
+}
+
+export function contextCycleState(
+  read: () => ContextExpansion,
+  write: (next: ContextExpansion) => void,
+): ContextCycleState {
+  return {
+    expansion: read,
+    nextStep: () => contextNextStep(read(), contextCycle()),
+    canCancel: () => !contextExpansionIsEmpty(read()),
+    advance: () => write(advanceContextExpansion(read(), contextCycle())),
+    cancel: () => write(retreatContextExpansion(read(), contextCycle())),
   };
 }
 
