@@ -74,6 +74,7 @@ import { insertYoutubeTimestamp } from "./youtubeTimestampEdit";
 import { Rendered, detectMacro } from "./Rendered";
 import { SeenRemoved, useSeenRow, useSeenThread } from "../seen/SeenHeader";
 import { CollapseAllBorder, NO_THREAD_LINES, rowDecorationClasses, rowDecorationStyle, threadLineSettings, type ThreadLineDecoration } from "./block/rowChrome";
+import { flatBulletColor } from "../flattenOutlineSetting";
 import { workflow, zoomInto, openContextMenu, openDatePicker, autoPairing, typographyMode, blockReferencesRequest, documentMode, docModeEnterForNewBlock } from "../ui";
 import { ResultWriteTargetContext, liveWriteTarget } from "./queryResultIdentity";
 import { toggleViewFold, viewFoldSurface } from "./block/readOnlyFold";
@@ -314,7 +315,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
       {...(() => {
         const comments = commentClasses(), thread = threadLineDecoration(!!comments["comment-in-thread"]);
         return {
-          style: rowDecorationStyle(thread, thread.enabled && thread.levels ? depth() : 0),
+          style: { ...rowDecorationStyle(thread, thread.enabled && thread.levels ? depth() : 0), "--flat-bullet-color": flatBulletColor(depth()) },
           classList: {
             collapsed: collapsed(),
             "block-embed-host": blockEmbedHost(),
@@ -381,7 +382,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
             </Show>
           </span>
           <BlockBullet id={props.id} owner={rowHost()?.id ?? props.id} closed={collapsed() && hasFoldableBody()}
-            order={orderMarker()} depth={depth()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
+            order={orderMarker()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
         </div>
         </Show>
 

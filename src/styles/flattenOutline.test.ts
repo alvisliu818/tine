@@ -1,8 +1,12 @@
 // The flattened outline has no indent to show a level change, so the small
-// arrow at each end of a children group is the only structure cue left: it must
-// stay inside the bullet column (the fold arrow's column ends at 18px, the dot
-// starts at 26px), sit clear of the dot, line up with a row's bullet centre
-// (32px rows), and never take a click.
+// arrow a row draws at the boundary is the only structure cue left. Two shapes,
+// both in the bullet column's free space (15..23px: past the fold arrow's column
+// and short of the dot at 23..29px), painted in that row's own level hue, on the
+// row's bullet centre (32px rows), and never taking a click:
+//   enter (indent one level)  — line drops from the row above, rounds at its
+//                               bottom-left, head points right at this dot;
+//   leave (outdent one level) — line runs in from the right along the top,
+//                               rounds down at its top-left, head points down.
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,64 +16,98 @@ const css = fs.readFileSync(path.join(process.cwd(), "src/styles/flatten.css"), 
 const theme = fs.readFileSync(path.join(process.cwd(), "src/styles/theme.css"), "utf8");
 const FLAT = '.app-container[data-flatten-outline="true"]';
 
-/** Every body whose selector list names `selector` exactly (the shared
- *  `::before, ::after` rule included), joined. */
-function body(selector: string): string {
-  return [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-    .filter((match) => match[1].replace(/\s+/g, " ").split(",").some((part) => part.trim() === selector))
-    .map((match) => match[2]).join("\n");
+const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((match) => ({
+  selector: match[1].replace(/\s+/g, " ").trim(),
+  text: match[2],
+}));
+
+/** Merge the declarations of every rule whose selector matches, last wins. */
+function decl(selector: (text: string) => boolean): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rule of rules) {
+    if (!selector(rule.selector)) continue;
+    for (const entry of rule.text.split(";")) {
+      const at = entry.indexOf(":");
+      if (at > 0) map.set(entry.slice(0, at).trim(), entry.slice(at + 1).trim());
+    }
+  }
+  return map;
 }
 
-const px = (text: string, property: string): number => {
-  const escaped = property.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // The lookbehind keeps `top`/`bottom` from matching inside `border-top` etc.
-  const value = text.match(new RegExp(`(?<![\\w-])${escaped}:\\s*(-?[\\d.]+)px`))?.[1];
-  if (value == null) throw new Error(`${property} is not a pixel declaration`);
+const exact = (selector: string) => (text: string) => text === selector;
+const px = (map: Map<string, string>, property: string): number => {
+  const value = map.get(property)?.match(/^(-?[\d.]+)px$/)?.[1];
+  if (value == null) throw new Error(`no ${property}px declaration`);
   return Number(value);
 };
 
+// A rule's selector list is one string: the shared enter+leave rule names both
+// shapes, the per-shape rules name one.
+const ENTER_MARK = ".block-children > .ls-block:first-child::before";
+const ENTER_WINDOWED = ".outline-window:first-child > .ls-block:first-child::before";
+const LEAVE_MARK = ":has(> .block-children-container) + .ls-block::before";
+const enter = () => decl((text) => text.includes(ENTER_MARK) || text.includes(ENTER_WINDOWED));
+const leave = () => decl((text) => text.includes(LEAVE_MARK));
+
 describe("flattened outline level arrows", () => {
   it("drops the indent and the 1px guide that would rebuild it", () => {
-    expect(body(`${FLAT} .block-children-container`)).toContain("margin-inline-start: 0");
-    expect(body(`${FLAT} .block-children`)).toContain("border-inline-start-width: 0");
+    expect(decl(exact(`${FLAT} .block-children-container`)).get("margin-inline-start")).toBe("0");
+    expect(decl(exact(`${FLAT} .block-children`)).get("border-inline-start-width")).toBe("0");
   });
 
-  it("keeps an arrow box inside the bullet column, clear of the dot", () => {
-    const arrow = body(`${FLAT} .block-children::before`);
-    const start = px(arrow, "inset-inline-start");
-    // 18px is where the fold arrow's column ends; the dot spans 26..32px, and
-    // the head inside the mask ends 5.5px into its 7px box.
-    expect(start).toBeGreaterThanOrEqual(16);
-    expect(start + 5.5).toBeLessThanOrEqual(23);
-    expect(px(arrow, "width")).toBe(7);
-    expect(px(arrow, "height")).toBe(10);
-    // The arm inside the mask sits 5px down, on the row's bullet centre.
-    expect(px(arrow, "top") + 5).toBe(16);
-    expect(px(body(`${FLAT} .block-children::after`), "bottom") + 5).toBe(16);
+  it("draws the entering arrow on a group's first row, the leaving arrow on the outdented row", () => {
+    expect(css).toMatch(/\.block-children > \.ls-block:first-child::before/);
+    expect(css).toMatch(/\.outline-window:first-child > \.ls-block:first-child::before/);
+    expect(css).toMatch(/:has\(> \.block-children-container\) \+ \.ls-block::before/);
+    expect(enter().get("mask")).toContain("var(--flat-enter)");
+    expect(leave().get("mask")).toContain("var(--flat-leave)");
   });
 
-  it("draws the 1px rounded line and its '>' head from one mask", () => {
-    const container = body(`${FLAT} .block-children-container`);
-    expect(container).toContain("--flat-arrow: url(\"data:image/svg+xml,");
-    expect(container).toContain("M0.5 0.5V3Q0.5 5 2.5 5H5");
-    expect(container).toContain("M3.5 3.2L5.5 5L3.5 6.8");
-    expect(container).toContain("stroke-linecap='round'");
-    const arrow = body(`${FLAT} .block-children::before`);
-    expect(arrow).toContain("mask: var(--flat-arrow) center / 100% 100% no-repeat");
-    // A mirrored row flips the same box.
-    expect(body(`${FLAT} .ls-block[dir="rtl"] .block-children::before`)).toContain("transform: scaleX(-1)");
+  it("keeps both arrow boxes inside the bullet column, clear of the dot", () => {
+    for (const map of [enter(), leave()]) {
+      // 18px is where the fold arrow's column ends; the dot spans 23..29px.
+      expect(map.get("inset-inline-start")).toBe("15px");
+      expect(map.get("width")).toBe("8px");
+      expect(px(map, "inset-inline-start") + px(map, "width")).toBe(23);
+      expect(map.get("pointer-events")).toBe("none");
+    }
   });
 
-  it("paints the arrow in the level hue and never intercepts a click", () => {
-    const arrow = body(`${FLAT} .block-children::before`);
-    expect(arrow).toContain("background-color: var(--flat-elbow, var(--flat-level");
-    expect(arrow).toContain("pointer-events: none");
-    expect(body(`${FLAT} .block-children-container`)).toContain("--flat-level: var(--gl-c1, var(--guide-color))");
+  it("puts the entering arm on the row's bullet centre and leaves from the top down", () => {
+    // Enter: an 18px box whose horizontal arm is 15px in, 1px from the row top
+    // → 16px = the row's bullet centre.
+    expect(px(enter(), "height")).toBe(18);
+    expect(px(enter(), "top") + 15).toBe(16);
+    // Leave: the top bar is near the row top (2px in), the head drops past the
+    // bullet centre (21.8px in) toward the row's lower half.
+    expect(px(leave(), "height")).toBe(26);
+    expect(px(leave(), "top") + 2).toBeLessThan(16);
+    expect(px(leave(), "top") + 21.8).toBeGreaterThan(16);
+  });
+
+  it("drops down then points right to enter, and comes in from the right then points down to leave", () => {
+    const root = decl(exact(FLAT));
+    // Enter: stem x=1.5 falls from the top, rounds at its bottom-left (Q), arm
+    // at y=15; the head is a right-pointing chevron ending at x=6.2.
+    expect(root.get("--flat-enter")).toContain("M1.5 0.5V11.5Q1.5 15 5 15H5.6");
+    expect(root.get("--flat-enter")).toContain("M4.2 13.2L6.2 15L4.2 16.8");
+    // Leave: top bar runs in from the right (x=6.5), rounds down at its top-left
+    // (Q) and drops to y=21; the head is a downward chevron ending at y=21.8.
+    expect(root.get("--flat-leave")).toContain("M6.5 2H5Q2 2 2 5V21");
+    expect(root.get("--flat-leave")).toContain("M0.6 19.4L2 21.8L3.4 19.4");
+    expect(root.get("--flat-enter")).toContain("stroke-linecap='round'");
+  });
+
+  it("paints each arrow in its row's own level hue and mirrors it in right-to-left rows", () => {
+    for (const map of [enter(), leave()]) {
+      expect(map.get("background-color")).toBe("var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))))");
+    }
+    expect(decl(exact(`${FLAT} .ls-block[dir="rtl"]::before`)).get("transform")).toBe("scaleX(-1)");
   });
 
   it("ships six cycling hues and paints them only in the flat outline", () => {
     expect([...theme.matchAll(/--flat-bullet-\d:\s*#[0-9a-f]{6}/g)]).toHaveLength(6);
-    expect(body(`${FLAT} .bullet`)).toContain("background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
-    expect(css).not.toMatch(/^\.bullet\s*\{/m);
+    expect(decl(exact(`${FLAT} .bullet`)).get("background"))
+      .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
   });
 });

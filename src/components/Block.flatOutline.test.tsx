@@ -39,7 +39,7 @@ it("colours each row's bullet by its level and cycles the palette", () => {
   document.body.append(host);
   const dispose = render(() => <Block id={root} />, host);
   try {
-    const hues = [...host.querySelectorAll<HTMLElement>(".bullet-container")]
+    const hues = [...host.querySelectorAll<HTMLElement>(".ls-block")]
       .map((el) => el.style.getPropertyValue("--flat-bullet-color"));
     expect(hues).toEqual(Array.from({ length: DEPTHS }, (_, depth) => `var(--flat-bullet-${(depth % FLAT_BULLET_LEVELS) + 1})`));
   } finally {

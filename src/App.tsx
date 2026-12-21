@@ -25,6 +25,7 @@ import { TopbarOverflowMenu } from "./components/TopbarOverflowMenu";
 import { toolbarActions, toolbarChoice, initToolbarChoice, type ToolbarActionId } from "./toolbarChoice";
 import { createToolbarLayout } from "./toolbarLayout";
 import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
+import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
 import { openWorkspaceMenu } from "./workspaceCreation";
 import { WindowOverlays } from "./components/WindowOverlays";
 import { closeAllWorkspaceWindows } from "./workspaceWindows";
@@ -1275,18 +1276,7 @@ export function App(): JSX.Element {
         <ToolbarActionIcon id="theme" light={theme() === "light"} />
       </button>
     ),
-    "flatten": () => (
-      <button
-        class="icon-btn topbar-optional-action"
-        data-toolbar-action="flatten" style={toolbar.style("flatten")}
-        classList={{ active: flattenOutline() }}
-        aria-pressed={flattenOutline()}
-        title={t("settings-ui-flatten-outline")}
-        onClick={topbarActions.flatten}
-      >
-        <ToolbarActionIcon id="flatten" />
-      </button>
-    ),
+    "flatten": () => <ToolbarFlattenButton style={toolbar.style("flatten")} />,
     "right-sidebar": () => (
       <button
         class="icon-btn topbar-sidebar-action"
@@ -1424,8 +1414,7 @@ export function App(): JSX.Element {
               onJournals={topbarActions.journals}
               onShare={isPublishedExport() ? undefined : topbarActions.share}
               canShare={() => !!sharePage()}
-              onToggleTheme={topbarActions.theme}
-              onToggleFlatten={topbarActions.flatten}
+              onToggleTheme={topbarActions.theme} onToggleFlatten={topbarActions.flatten}
               onToggleRightSidebar={topbarActions.rightSidebar}
               onBack={topbarActions.back}
               onForward={topbarActions.forward}
