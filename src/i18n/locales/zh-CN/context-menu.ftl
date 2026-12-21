@@ -114,6 +114,8 @@ context-menu-ui-open = 打开
 
 context-menu-ui-open-in-new-tab = 在新标签页打开
 
+context-menu-ui-open-in-floating-window = 在悬浮窗中打开
+
 context-menu-ui-open-in-new-window = 在新窗口打开
 
 context-menu-ui-remove-from-favorites = 取消收藏

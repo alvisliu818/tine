@@ -69,13 +69,13 @@ export const SURFACES = Object.freeze({
   "settings.about.open": settingsOpen("about", 8),
 
   // --- Context menus (top-level rows; submenu entries are counted apart) ----
-  "menu.block.plain": { env: "desktop", budget: 17, what: "text rows, block bullet menu, one writable block", source: "ContextMenu mounted on a plain block" },
+  "menu.block.plain": { env: "desktop", budget: 18, what: "text rows, block bullet menu, one writable block", source: "ContextMenu mounted on a plain block" }, // +1 Open in floating window, 2026-12-21
   "menu.block.colors": { env: "desktop", budget: 8, what: "background-colour swatches in the block menu", source: "ContextMenu ctx-color buttons" },
   "menu.block.headings": { env: "desktop", budget: 8, what: "heading buttons in the block menu", source: "ContextMenu ctx-h buttons" },
-  "menu.block.full": { env: "desktop", budget: 22, what: "text rows, block bullet menu with every conditional row present", source: "ContextMenu on a block with children, a template property, a trailing pipe table and selected rendered words" },
+  "menu.block.full": { env: "desktop", budget: 23, what: "text rows, block bullet menu with every conditional row present", source: "ContextMenu on a block with children, a template property, a trailing pipe table and selected rendered words" },
   "menu.block.full.nested": { env: "desktop", budget: 3, what: "submenu entries inside the full block menu (Show children as)", source: "ContextMenu .ctx-submenu-menu rows of the full block" },
-  "menu.block.multi": { env: "desktop", budget: 16, what: "text rows, block menu on a two-block selection", source: "ContextMenu with two plain blocks selected" },
-  "menu.block.readonly": { env: "desktop", budget: 6, what: "text rows, block menu on a block of a read-only page", source: "ContextMenu on a read-only page" },
+  "menu.block.multi": { env: "desktop", budget: 17, what: "text rows, block menu on a two-block selection", source: "ContextMenu with two plain blocks selected" },
+  "menu.block.readonly": { env: "desktop", budget: 7, what: "text rows, block menu on a block of a read-only page", source: "ContextMenu on a read-only page" },
   "menu.page.link": { env: "desktop", budget: 14, what: "rows, page menu from a link, sidebar row or title (no file actions)", source: "ContextMenu page kind, fileActions false, icon set so Remove page icon is present" },
   "menu.page.header.page": { env: "desktop", budget: 17, what: "rows, page header menu of an ordinary page (file actions, icon, rename, delete)", source: "ContextMenu page kind, fileActions true" },
   "menu.page.header.nested": { env: "desktop", budget: 3, what: "submenu entries inside the page header menu (Copy as)", source: "ContextMenu .ctx-submenu-menu rows" },

@@ -1191,6 +1191,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
       { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar"); } },
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
+      ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
       { label: msg("context-menu-ui-copy", { count: ids.length }), run: copy },
       {
         label: msg("context-menu-ui-copy-export-as"),
@@ -1204,6 +1205,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar"); } },
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
+    ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
     // Margin dialogue (vision §3.7): comment on the words selected in this block.
     ...(!multi && docNode(commentParent)?.children.some(child => threadRootOf(child) === child) ? [{ label: msg("comment-collapse-all"), run: () => collapseComments(commentParent) }] : []),
     ...(commentSelection && !multi

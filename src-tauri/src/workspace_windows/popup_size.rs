@@ -11,6 +11,7 @@ use super::{place, Area, Geometry, Placement};
 use super::{MAX_SIDE, MIN_SIZE};
 
 const KEY: &str = "workspace_popup_size";
+const FLOATING_SIZE: (f64, f64) = (480.0, 560.0);
 static LAST: OnceLock<Mutex<Remembered>> = OnceLock::new();
 
 struct Remembered {
@@ -80,9 +81,8 @@ pub(super) fn fresh_placement(size: Option<[f64; 2]>, area: Option<Area>) -> Pla
 /// O(1): first use reads device settings once; each call queries one monitor.
 /// Missing/unusable settings use the existing fallback; no monitor leaves the
 /// validated dimensions unclamped. Session-restored rectangles bypass this.
-pub(super) fn placement(window: &tauri::Window) -> Placement {
-    let size = remembered(window.app_handle()).lock().unwrap().size;
-    let area = window.current_monitor().ok().flatten().map(|monitor| {
+fn work_area(window: &tauri::Window) -> Option<Area> {
+    window.current_monitor().ok().flatten().map(|monitor| {
         let scale = monitor.scale_factor();
         let work = monitor.work_area();
         let position = work.position.to_logical::<f64>(scale);
@@ -93,8 +93,18 @@ pub(super) fn placement(window: &tauri::Window) -> Placement {
             width: size.width,
             height: size.height,
         }
-    });
-    fresh_placement(size, area)
+    })
+}
+
+pub(super) fn placement(window: &tauri::Window) -> Placement {
+    let size = remembered(window.app_handle()).lock().unwrap().size;
+    fresh_placement(size, work_area(window))
+}
+
+/// Fresh compact size for block/tab floating windows, clamped to the opener's
+/// monitor work area. These never touch the shared workspace popup size.
+pub(super) fn floating_placement(window: &tauri::Window) -> Placement {
+    fresh_placement(Some([FLOATING_SIZE.0, FLOATING_SIZE.1]), work_area(window))
 }
 
 fn resized_logical_size(
@@ -226,6 +236,21 @@ mod tests {
             crate::settings::read_settings_value_at(&path).unwrap()["unrelated"],
             42
         );
+    }
+
+    #[test]
+    fn floating_popups_use_their_own_compact_size_and_clamp_to_the_work_area() {
+        let placed = fresh_placement(Some([FLOATING_SIZE.0, FLOATING_SIZE.1]), None);
+        assert_eq!((placed.width, placed.height), FLOATING_SIZE);
+        assert_eq!(placed.position, None);
+        let tiny = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 240.0,
+        };
+        let placed = fresh_placement(Some([FLOATING_SIZE.0, FLOATING_SIZE.1]), Some(tiny));
+        assert_eq!((placed.width, placed.height), (300.0, 240.0));
     }
 
     #[test]

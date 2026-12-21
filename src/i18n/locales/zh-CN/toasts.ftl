@@ -345,6 +345,8 @@ workspace-windows-at-most-extra-windows-can-be-open-at = 最多可同时打开 {
 
 workspace-windows-couldn-t-open-a-new-window = 无法打开新窗口。
 
+floating-window-pin-failed = 无法切换悬浮窗的始终置顶状态。
+
 workspaces-workspace-changes-are-visible-but-directory-sync-failed = 工作区更改已显示，但目录同步失败，断电后可能无法保留。
 
 zoom-could-not-apply-interface-zoom = 无法应用界面缩放。

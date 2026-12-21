@@ -8,6 +8,13 @@ import { clearTransientLayersForTest, registerTransientLayer } from "../transien
 import { tabRoute, type PaneSnapshot } from "../router";
 import { TabBar, tabDragState } from "./TabBar";
 
+const floating = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("../workspaceWindows", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../workspaceWindows")>()),
+  workspaceWindowsSupported: () => true,
+  openRouteInFloatingWindow: floating.open,
+}));
+
 const pageSnapshot = (names: string[], activeIndex = 0): PaneSnapshot => ({
   tabs: names.map((name) => ({ history: [{ kind: "page", name, pageKind: "page" }], pos: 0, pinned: false })),
   activeIndex,
@@ -702,6 +709,28 @@ describe("TabBar overflow overview", () => {
     } finally {
       dispose();
       globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
+  it("offers Open in floating window from a tab's context menu and opens that tab's route", async () => {
+    resetPaneLayoutToSingle(pageSnapshot(["A", "B"]));
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar router={paneRouter("main")} />, root);
+    try {
+      const second = root.querySelectorAll<HTMLElement>(".tab")[1];
+      const contextmenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 });
+      second.dispatchEvent(contextmenu);
+      expect(contextmenu.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(document.querySelector(".tab-context-menu")).toBeTruthy());
+      const item = document.querySelector<HTMLButtonElement>('[data-tab-menu-action="floating"]')!;
+      expect(item.textContent).toBe("Open in floating window");
+      item.click();
+      expect(floating.open).toHaveBeenCalledWith({ kind: "page", name: "B", pageKind: "page" });
+      expect(document.querySelector(".tab-context-menu")).toBeNull();
+    } finally {
+      dispose();
+      vi.clearAllMocks();
     }
   });
 });

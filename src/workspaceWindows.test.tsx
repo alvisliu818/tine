@@ -39,8 +39,13 @@ import {
   disposeWorkspaceWindow,
   installWorkspaceWindowShell,
   installWorkspaceWindows,
+  isFloatingWorkspaceWindow,
+  openRouteInFloatingWindow,
   openRouteInNewWindow,
+  setWorkspaceWindowPinned,
+  toggleWorkspaceWindowPinned,
   workspaceWindowCount,
+  workspaceWindowPinned,
   resetWorkspaceWindowsForTest,
 } from "./workspaceWindows";
 import { closePane, layoutPaneIds, layoutRoot, layoutWindowIds, resetPaneLayoutToSingle } from "./panes";
@@ -285,5 +290,38 @@ describe("workspace window lifecycle (P4)", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mainWindow.open).not.toHaveBeenCalled();
     expect(windowIds()).not.toContain(id);
+  });
+
+  it("floating windows open compact, stay out of the session, and toggle always-on-top", async () => {
+    const sessions: import("./session").WorkspaceWindowSession[] = [];
+    cleanups.push(installWorkspaceWindows((session) => {
+      sessions.push(session);
+      return () => {};
+    }));
+    const id = openRouteInFloatingWindow(page("Alpha"))!;
+    expect(isFloatingWorkspaceWindow(id)).toBe(true);
+    await vi.waitFor(() => expect(windowById(id)).toBeTruthy());
+    expect(native.calls[0]).toEqual({ cmd: "workspace_window_prepare", args: { geometry: null, floating: true } });
+    expect(sessions.at(-1)!.list()).toEqual([]);
+    expect(workspaceWindowPinned(id)).toBe(false);
+    await setWorkspaceWindowPinned(id, true);
+    expect(workspaceWindowPinned(id)).toBe(true);
+    expect(native.calls).toContainEqual({
+      cmd: "workspace_window_set_always_on_top",
+      args: { label: "ws-main-1", pinned: true },
+    });
+    toggleWorkspaceWindowPinned(id);
+    await vi.waitFor(() => expect(workspaceWindowPinned(id)).toBe(false));
+    expect(native.calls).toContainEqual({
+      cmd: "workspace_window_set_always_on_top",
+      args: { label: "ws-main-1", pinned: false },
+    });
+    expect(disposeWorkspaceWindow(id, "user")).toBe(true);
+    expect(saves.flushAll).toHaveBeenCalled();
+  });
+
+  it("regular workspace windows are not floating", async () => {
+    const id = openRouteInNewWindow(page("Alpha"))!;
+    expect(isFloatingWorkspaceWindow(id)).toBe(false);
   });
 });

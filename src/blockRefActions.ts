@@ -31,6 +31,7 @@ import {
   node as docNode,
 } from "./document";
 import { openInNewTab, openPage, openPageAtBlock, zoomToBlock } from "./router";
+import { openRouteInFloatingWindow } from "./workspaceWindows";
 import { openBlockInSidebar, openPageInSidebar, openSwitcher } from "./ui";
 import { focusedPaneId, openRouteInOtherPane, paneRouter } from "./panes";
 import { refClickZoom } from "./copySettings";
@@ -46,13 +47,14 @@ import { soleBlockMacro } from "./render/parse";
 import { isAnnotationBlock } from "./editor/annotation";
 import { embedHostSource, embedRootFold, setEmbedRootFold } from "./components/macroFold";
 
-/** Open a block in the sidebar, a new tab, or the other pane. Synchronous: no save. */
-export function openDurableBlock(id: string, destination: "sidebar" | "tab" | "pane"): void {
+/** Open a block in the sidebar, a new tab, the other pane, or a floating window. Synchronous: no save. */
+export function openDurableBlock(id: string, destination: "sidebar" | "tab" | "pane" | "floating"): void {
   const ref = blockRef(id);
   if (destination === "sidebar") openBlockInSidebar(ref);
   else {
     const route = { kind: "page" as const, name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) };
     if (destination === "pane") openRouteInOtherPane(route);
+    else if (destination === "floating") openRouteInFloatingWindow(route);
     else openInNewTab(route);
   }
 }

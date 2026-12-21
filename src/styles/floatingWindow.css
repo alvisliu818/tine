@@ -1,0 +1,52 @@
+/* Compact floating window shell (native workspace popup for blocks/tabs) and
+   the shared popup entry points that open it. */
+.floating-window-topbar {
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 12px;
+}
+.floating-window-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  user-select: none;
+}
+.floating-window-pin {
+  flex: 0 0 auto;
+}
+.floating-window-pin[aria-pressed="true"] {
+  color: var(--link-color);
+  background: var(--bg-tertiary);
+}
+
+/* Tab right-click menu: shares the .ctx-menu/.ctx-item surface with the app
+   context menu, anchored at the pointer. */
+.tab-context-menu {
+  min-width: 200px;
+}
+
+/* Link preview's "open in floating window" button, beside Open source. */
+.peek-open-floating {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.peek-open-floating:hover,
+.peek-open-floating:focus-visible {
+  color: var(--link-color);
+  background: var(--bg-tertiary);
+}

@@ -73,6 +73,7 @@ context-menu-ui-delete-the-file-moves-to-the-graph-s-tine =
 context-menu-ui-deleted = Deleted “{ $name }”
 context-menu-ui-open = Open
 context-menu-ui-open-in-new-tab = Open in new tab
+context-menu-ui-open-in-floating-window = Open in floating window
 context-menu-ui-open-in-new-window = Open in new window
 context-menu-ui-remove-from-favorites = Remove from favorites
 context-menu-ui-add-to-favorites = Add to favorites

@@ -150,6 +150,8 @@ tab-bar-show-all-tabs = 显示所有标签页
 
 tab-bar-open-tabs = 已打开的标签页
 
+tab-bar-open-in-floating-window = 在悬浮窗中打开
+
 tab-bar-move-out-of-group = 移出分组
 
 tab-bar-expand-group = 展开
@@ -223,6 +225,9 @@ workspace-window-shell-search = 搜索
 workspace-window-shell-go-back = 后退
 
 workspace-window-shell-go-forward = 前进
+
+floating-window-pin = 固定显示（始终置顶）
+floating-window-unpin = 取消固定
 
 right-sidebar-open-as-page = 作为页面打开
 

@@ -65,6 +65,11 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-21: `menu.block.plain` 17→18, `menu.block.full` 22→23,
+  `menu.block.multi` 16→17 and `menu.block.readonly` 6→7 for the desktop-only
+  **Open in floating window** row added to every block context menu (it opens
+  the block and its children in the shared native floating window). Mobile builds
+  do not offer the row, so their budgets stay unchanged.
 - 2026-12-19, the Obsidian-outline and manual-save work in this repository
   (recorded when the desktop census first ran green here): `commands.registry`
   157→158 and `commands.palette` 97→98 for the remappable **Save**

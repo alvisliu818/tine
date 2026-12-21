@@ -20,6 +20,7 @@ references-search-unlinked = Search unlinked reference text
 preview-open-source = Open source
 links-opened-in-new-tab = Opened in a new tab
 preview-page-actions = Page actions
+preview-open-in-floating-window = Open in floating window
 favorites-block-action = Favourite block
 favorites-block-remove-action = Unfavourite block
 references-linked = Linked References

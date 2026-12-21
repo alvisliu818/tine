@@ -12,6 +12,7 @@ import { editingId, endEdit } from "../editorController";
 import type { BlockDto } from "../types";
 import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLayers";
 import { isHTMLElementNode, isNodeValue, requestFrame, useOwnerWindow, viewportOf } from "../windowRealm";
+import { openRouteInFloatingWindow, workspaceWindowsSupported } from "../workspaceWindows";
 
 export const PeekContext = createContext(false);
 
@@ -143,6 +144,17 @@ export function PeekPopup(props: {
   const openSource = (block?: string) => {
     if (!props.page) return;
     openInNewTab({ kind: "page", name: props.page, pageKind: props.pageKind ?? "page", ...(block ? { block } : {}) }, true);
+    props.onDismiss();
+  };
+  const openFloating = () => {
+    if (!props.page) return;
+    openRouteInFloatingWindow({
+      kind: "page",
+      name: props.page,
+      pageKind: props.pageKind ?? "page",
+      ...(props.blockId ? { block: props.blockId } : {}),
+      ...(props.path ? { path: props.path } : {}),
+    });
     props.onDismiss();
   };
 
@@ -289,6 +301,22 @@ export function PeekPopup(props: {
             <button type="button" class="peek-source-title" onClick={() => openSource()}>{props.title}</button>
             <Show when={props.page}>
               <button type="button" class="peek-open-source" aria-label={t("preview-open-source")} onClick={() => openSource(props.blockId)}>{t("preview-open-source")}</button>
+              <Show when={workspaceWindowsSupported()}>
+                <button
+                  type="button"
+                  class="peek-open-floating"
+                  data-peek-open-floating
+                  aria-label={t("preview-open-in-floating-window")}
+                  title={t("preview-open-in-floating-window")}
+                  onClick={openFloating}
+                >
+                  <svg viewBox="0 0 24 24" class="nav-icon" width="16" height="16" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" />
+                    <path d="M10 9h5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M15 9l-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                </button>
+              </Show>
               {props.actions}
               <button type="button" class="peek-page-actions" aria-label={t("preview-page-actions")} aria-haspopup="menu"
                 onClick={(event) => {

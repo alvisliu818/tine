@@ -574,6 +574,7 @@ export interface MessageArgs {
   "context-menu-ui-numbered-list": {};
   "context-menu-ui-open": {};
   "context-menu-ui-open-as-full-page": {};
+  "context-menu-ui-open-in-floating-window": {};
   "context-menu-ui-open-in-new-tab": {};
   "context-menu-ui-open-in-new-window": {};
   "context-menu-ui-open-in-sidebar": {};
@@ -992,6 +993,9 @@ export interface MessageArgs {
   "filedrop-dropped-files-could-not-be-inserted-at-this": {};
   "filedrop-has-cells-csv-tsv-drops-are-limited-to": { "cellLimit": string | number; "cells": string | number; "fileName": string | number };
   "filedrop-inserted": { "count": number };
+  "floating-window-pin": {};
+  "floating-window-pin-failed": {};
+  "floating-window-unpin": {};
   "folder-export-duplicate": {};
   "folder-export-empty": {};
   "folder-export-replace-review": {};
@@ -1861,6 +1865,7 @@ export interface MessageArgs {
   "plugins-was-uninstalled": { "name": string | number; "version": string | number };
   "plugins-why-human-review-was-required": {};
   "preference-writes-could-not-load": { "label": string | number };
+  "preview-open-in-floating-window": {};
   "preview-open-source": {};
   "preview-page-actions": {};
   "print-couldn-t-prepare-for-pdf": { "name": string | number };
@@ -3369,6 +3374,7 @@ export interface MessageArgs {
   "tab-bar-drag-to-reorder-alt-up-down-moves-the": {};
   "tab-bar-expand-group": {};
   "tab-bar-move-out-of-group": {};
+  "tab-bar-open-in-floating-window": {};
   "tab-bar-open-tabs": {};
   "tab-bar-pinned": {};
   "tab-bar-pinned-sticky-links-open-in-a-new-tab": {};

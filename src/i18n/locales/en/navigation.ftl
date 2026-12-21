@@ -152,6 +152,8 @@ tab-bar-show-all-tabs = Show all tabs
 
 tab-bar-open-tabs = Open tabs
 
+tab-bar-open-in-floating-window = Open in floating window
+
 tab-bar-move-out-of-group = Move out of group
 
 tab-bar-expand-group = Expand
@@ -225,6 +227,9 @@ workspace-window-shell-search = Search
 workspace-window-shell-go-back = Go back
 
 workspace-window-shell-go-forward = Go forward
+
+floating-window-pin = Pin on top (always on top)
+floating-window-unpin = Unpin
 
 right-sidebar-open-as-page = Open as page
 

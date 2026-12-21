@@ -42,6 +42,7 @@ import "./styles/flatten.css"; // after app.css: overrides its outline indent an
 import "./styles/touchGestures.css"; // after app.css: its .sel-toolbar-mobile overrides .sel-toolbar
 import "./styles/topbar.css";
 import "./styles/contextCycle.css";
+import "./styles/floatingWindow.css";
 import "./styles/readiness.css";
 import "./styles/themePresentation.css";
 import "./styles/pdf-workspace.css";

@@ -146,9 +146,9 @@ impl OpenTrace {
     }
 }
 
-/// The one armed open per opener label: (popup label, placement, diagnostics).
+/// The one armed open per opener label: (popup label, placement, diagnostics, floating).
 #[derive(Default)]
-pub(crate) struct Pending(Mutex<HashMap<String, (String, Placement, OpenTrace)>>);
+pub(crate) struct Pending(Mutex<HashMap<String, (String, Placement, OpenTrace, bool)>>);
 
 /// Close requests already handed to an opener: popup label -> first request.
 #[derive(Default)]
@@ -219,18 +219,23 @@ fn monitor_areas<R: tauri::Runtime>(window: &tauri::Window<R>) -> (Vec<Area>, Ve
 pub(crate) fn workspace_window_prepare(
     window: tauri::Window,
     geometry: Option<Geometry>,
+    floating: Option<bool>,
 ) -> Result<String, String> {
     #[cfg(mobile)]
     {
-        let _ = (window, geometry);
+        let _ = (window, geometry, floating);
         Err("workspace windows are desktop-only".into())
     }
     #[cfg(desktop)]
-    prepare_desktop(window, geometry)
+    prepare_desktop(window, geometry, floating.unwrap_or(false))
 }
 
 #[cfg(desktop)]
-fn prepare_desktop(window: tauri::Window, geometry: Option<Geometry>) -> Result<String, String> {
+fn prepare_desktop(
+    window: tauri::Window,
+    geometry: Option<Geometry>,
+    floating: bool,
+) -> Result<String, String> {
     let trace = OpenTrace {
         sequence: NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         started: Instant::now(),
@@ -247,24 +252,28 @@ fn prepare_desktop(window: tauri::Window, geometry: Option<Geometry>) -> Result<
         ));
     }
     let label = popup_label(&opener, trace.sequence);
-    let (placement, monitor_count, target_scale) = match geometry {
-        Some(saved) => {
-            let (areas, scales) = monitor_areas(&window);
-            let placement = place(Some(saved), &areas);
-            let target_scale = placement.position.and_then(|(x, y)| {
-                areas.iter().zip(scales).find_map(|(area, scale)| {
-                    (x >= area.x
-                        && x < area.x + area.width
-                        && y >= area.y
-                        && y < area.y + area.height)
-                        .then_some(scale)
-                })
-            });
-            (placement, Some(areas.len()), target_scale)
+    let (placement, monitor_count, target_scale) = if floating {
+        (popup_size::floating_placement(&window), None, None)
+    } else {
+        match geometry {
+            Some(saved) => {
+                let (areas, scales) = monitor_areas(&window);
+                let placement = place(Some(saved), &areas);
+                let target_scale = placement.position.and_then(|(x, y)| {
+                    areas.iter().zip(scales).find_map(|(area, scale)| {
+                        (x >= area.x
+                            && x < area.x + area.width
+                            && y >= area.y
+                            && y < area.y + area.height)
+                            .then_some(scale)
+                    })
+                });
+                (placement, Some(areas.len()), target_scale)
+            }
+            // The OS chooses the position and actual target monitor. Fresh sizing
+            // needs only the opener's current work area, not every monitor.
+            None => (popup_size::placement(&window), None, None),
         }
-        // The OS chooses the position and actual target monitor. Fresh sizing
-        // needs only the opener's current work area, not every monitor.
-        None => (popup_size::placement(&window), None, None),
     };
     trace.record(
         "native.prepared",
@@ -279,8 +288,33 @@ fn prepare_desktop(window: tauri::Window, geometry: Option<Geometry>) -> Result<
         .0
         .lock()
         .map_err(|_| "workspace window state unavailable".to_string())?
-        .insert(opener, (label.clone(), placement, trace));
+        .insert(opener, (label.clone(), placement, trace, floating));
     Ok(label)
+}
+
+/// Toggle a workspace/floating popup's always-on-top state from its opener.
+#[tauri::command]
+pub(crate) fn workspace_window_set_always_on_top(
+    window: tauri::Window,
+    label: String,
+    pinned: bool,
+) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (window, label, pinned);
+        Err("workspace windows are desktop-only".into())
+    }
+    #[cfg(desktop)]
+    {
+        if !is_popup_of(&label, window.label()) {
+            return Err("not a workspace window of this window".into());
+        }
+        let app = window.app_handle();
+        let Some(popup) = app.get_webview_window(&label) else {
+            return Err("workspace window is gone".into());
+        };
+        popup.set_always_on_top(pinned).map_err(|e| e.to_string())
+    }
 }
 
 /// Destroy one of the calling window's popups after its UI was disposed.
@@ -319,7 +353,7 @@ pub(crate) fn attach<'a, R: tauri::Runtime, M: Manager<R>>(
                 .ok()
                 .and_then(|mut map| map.remove(&opener))
         });
-        let Some((label, placement, trace)) = armed else {
+        let Some((label, placement, trace, floating)) = armed else {
             return tauri::webview::NewWindowResponse::Deny;
         };
         trace.stage("native.request-received");
@@ -356,7 +390,9 @@ pub(crate) fn attach<'a, R: tauri::Runtime, M: Manager<R>>(
         match builder.build() {
             Ok(window) => {
                 trace.stage("native.build-returned");
-                popup_size::track(&window, placement);
+                if !floating {
+                    popup_size::track(&window, placement);
+                }
                 let scale = window.scale_factor().ok();
                 let size = window.inner_size().ok().map(|s| (s.width, s.height));
                 trace.record(

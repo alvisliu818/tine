@@ -1065,6 +1065,7 @@ pub fn run() {
             open_graph_window,
             workspace_windows::workspace_window_prepare,
             workspace_windows::workspace_window_destroy,
+            workspace_windows::workspace_window_set_always_on_top,
             startup_graph_path,
             capture_target,
             capture_receipts::capture_receipt,

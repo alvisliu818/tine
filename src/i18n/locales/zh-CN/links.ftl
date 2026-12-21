@@ -24,6 +24,7 @@ preview-open-source = 打开来源
 links-opened-in-new-tab = 已在新标签页中打开
 
 preview-page-actions = 页面操作
+preview-open-in-floating-window = 在悬浮窗中打开
 
 favorites-block-action = 收藏块
 favorites-block-remove-action = 取消收藏块

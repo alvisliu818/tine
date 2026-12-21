@@ -14,7 +14,7 @@ import { msg } from "./i18n";
 // asks the save engine to flush it, forgets the window's pane tree, and
 // destroys the native window: `popup.close()` alone leaves the native window
 // registered on all three desktop platforms (spike OG-SPIKEMW C7).
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, createSignal, type Accessor, type Setter } from "solid-js";
 import { clearDelegatedEvents, delegateEvents, DelegatedEvents } from "solid-js/web";
 import { isTauri } from "./backend";
 import { isPublishedExport } from "./publishedBackend";
@@ -79,6 +79,8 @@ interface Entry {
   disposed: boolean;
   /** A title-bar close is waiting for in-flight input (closeWorkspaceWindowByLabel). */
   closing: boolean;
+  readonly floating: boolean;
+  readonly pinned: [Accessor<boolean>, Setter<boolean>];
   readonly teardown: (() => void)[];
 }
 
@@ -116,6 +118,8 @@ export interface OpenWorkspaceWindowSpec {
   geometry?: WindowGeometry | null;
   /** Restoring a saved session: no save is scheduled and no focus is taken. */
   restoring?: boolean;
+  /** Compact floating window (block/tab viewer): no session record; can be pinned on top. */
+  floating?: boolean;
 }
 
 /** Open a workspace window. The pane tree is installed synchronously (so a
@@ -135,9 +139,13 @@ export function openWorkspaceWindow(spec: OpenWorkspaceWindowSpec): string | nul
   } else {
     return null;
   }
-  const entry: Entry = { id, label: null, popup: null, disposed: false, closing: false, teardown: [] };
+  const floating = spec.floating === true;
+  const entry: Entry = {
+    id, label: null, popup: null, disposed: false, closing: false, floating,
+    pinned: createSignal(false), teardown: [],
+  };
   live.set(id, entry);
-  if (!spec.restoring) scheduleSessionSave();
+  if (!floating && !spec.restoring) scheduleSessionSave();
   void launch(entry, spec.geometry ?? null, !spec.restoring);
   return id;
 }
@@ -147,10 +155,44 @@ export function openRouteInNewWindow(route: Route): string | null {
   return openWorkspaceWindow({ snapshot: { tabs: [{ history: [route], pos: 0, pinned: false }], activeIndex: 0 } });
 }
 
+/** Open a one-tab floating window: compact chrome, pin-on-top, lives outside main. */
+export function openRouteInFloatingWindow(route: Route): string | null {
+  return openWorkspaceWindow({
+    snapshot: { tabs: [{ history: [route], pos: 0, pinned: false }], activeIndex: 0 },
+    floating: true,
+  });
+}
+
+export function isFloatingWorkspaceWindow(id: string): boolean {
+  return live.get(id)?.floating === true;
+}
+
+export function workspaceWindowPinned(id: string): boolean {
+  return live.get(id)?.pinned[0]() === true;
+}
+
+export async function setWorkspaceWindowPinned(id: string, pinned: boolean): Promise<void> {
+  const entry = live.get(id);
+  if (!entry || entry.disposed || !entry.label) return;
+  try {
+    await nativeInvoke("workspace_window_set_always_on_top", { label: entry.label, pinned });
+    if (!entry.disposed) entry.pinned[1](pinned);
+  } catch {
+    pushToast(msg("floating-window-pin-failed"), "error");
+  }
+}
+
+export function toggleWorkspaceWindowPinned(id: string): void {
+  const entry = live.get(id);
+  if (!entry) return;
+  void setWorkspaceWindowPinned(id, !entry.pinned[0]());
+}
+
 async function launch(entry: Entry, geometry: WindowGeometry | null, activate: boolean): Promise<void> {
   const started = performance.now();
   try {
-    const label = await nativeInvoke<string>("workspace_window_prepare", { geometry });
+    const label = await nativeInvoke<string>("workspace_window_prepare",
+      entry.floating ? { geometry, floating: true } : { geometry });
     if (entry.disposed) return;
     entry.label = label;
     recordOpenStage(label, "prepare-done", started);
@@ -286,7 +328,7 @@ function bootstrap(entry: Entry, popup: Realm): void {
   entry.teardown.push(shellRenderer(entry.id, mount));
   const onPageHide = () => disposeWorkspaceWindow(entry.id, "native");
   popup.addEventListener("pagehide", onPageHide);
-  const onResize = () => scheduleSessionSave();
+  const onResize = () => { if (!entry.floating) scheduleSessionSave(); };
   popup.addEventListener("resize", onResize);
   entry.teardown.push(() => {
     popup.removeEventListener("pagehide", onPageHide);
@@ -329,7 +371,7 @@ export function disposeWorkspaceWindow(id: string, reason: WorkspaceCloseReason)
   }
   dropWindowLayout(id);
   if (reason === "user" || reason === "native") {
-    scheduleSessionSave();
+    if (!entry.floating) scheduleSessionSave();
     void flushAll();
   }
   destroyNative(entry);
@@ -412,7 +454,7 @@ export function installWorkspaceWindows(
   const stops: (() => void)[] = [];
   stops.push(installWorkspaceWindowCloser((id) => disposeWorkspaceWindow(id, "user")));
   stops.push(installSession({
-    list: () => [...live.values()].map((entry) => ({ id: entry.id, geometry: geometryOf(entry) })),
+    list: () => [...live.values()].filter((entry) => !entry.floating).map((entry) => ({ id: entry.id, geometry: geometryOf(entry) })),
     closeAll: () => closeAllWorkspaceWindows("restore"),
     open: (windows: ParsedWindow[]) => {
       for (const w of windows) {

@@ -377,6 +377,8 @@ workspace-windows-at-most-extra-windows-can-be-open-at = At most { $windowLimit 
 
 workspace-windows-couldn-t-open-a-new-window = Couldn't open a new window.
 
+floating-window-pin-failed = Couldn't change the floating window's always-on-top state.
+
 workspaces-workspace-changes-are-visible-but-directory-sync-failed = Workspace changes are visible, but directory sync failed; they may not survive a power loss.
 
 zoom-could-not-apply-interface-zoom = Could not apply interface zoom.

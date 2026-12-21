@@ -16,57 +16,92 @@ import {
 import { routeTitle } from "../router";
 import { dimInactiveBlocks, documentMode, openSwitcher, wideMode } from "../ui";
 import { WindowContext, windowById } from "../windowRealm";
+import { isFloatingWorkspaceWindow, toggleWorkspaceWindowPinned, workspaceWindowPinned } from "../workspaceWindows";
 
 /**
  * A workspace window's whole UI (OG-MULTIWINDOW): its own pane tree with tabs,
  * back/forward on its focused pane, and the app overlays while the user is in
  * it. There is no left sidebar and no right sidebar in a workspace window.
+ *
+ * Floating windows (block/tab viewer) share this implementation: the same pane
+ * tree and overlays, with a compact title bar carrying the always-on-top pin
+ * instead of the tab strip. Every native floating surface goes through here.
  */
 export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
   const id = props.windowId;
+  const floating = () => isFloatingWorkspaceWindow(id);
   const router = () => focusedRouterOf(id);
+  const title = () => routeTitle(router().route());
   createEffect(() => {
-    const title = routeTitle(router().route());
     const win = windowById(id);
-    if (win) win.document.title = `${title} — Tine`;
+    if (win) win.document.title = `${title()} — Tine`;
   });
   return (
     <WindowContext.Provider value={id}>
       <div
         class="app-container workspace-window"
-        data-workspace-window={id}
         classList={{
+          "floating-window": floating(),
           "sidebar-collapsed": true,
           "wide-mode": wideMode(),
           "document-mode": documentMode(),
           "dim-mode": dimInactiveBlocks(),
         }}
+        data-workspace-window={id}
+        data-floating-window={floating() ? id : undefined}
       >
         <div class="main-container">
-          <header class="topbar workspace-window-topbar">
-            <div class="topbar-left">
-              <button class="icon-btn" title={t("workspace-window-shell-search-ctrl-k")} aria-label={t("workspace-window-shell-search")} data-search-trigger data-pane-focus-neutral onClick={() => openSwitcher()}>
+          <header
+            class="topbar"
+            classList={{ "workspace-window-topbar": !floating(), "floating-window-topbar": floating() }}
+            data-tauri-drag-region={floating() ? "" : undefined}
+          >
+            <Show
+              when={floating()}
+              fallback={
+                <>
+                  <div class="topbar-left">
+                    <button class="icon-btn" title={t("workspace-window-shell-search-ctrl-k")} aria-label={t("workspace-window-shell-search")} data-search-trigger data-pane-focus-neutral onClick={() => openSwitcher()}>
+                      <svg viewBox="0 0 24 24" class="nav-icon">
+                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7" />
+                        <line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="1.7" />
+                      </svg>
+                    </button>
+                    <button class="icon-btn topbar-navigation-action" title={t("workspace-window-shell-go-back")} data-pane-focus-neutral disabled={!router().canGoBack()} onClick={() => router().goBack()}>
+                      <svg viewBox="0 0 24 24" class="nav-icon">
+                        <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <button class="icon-btn topbar-navigation-action" title={t("workspace-window-shell-go-forward")} data-pane-focus-neutral disabled={!router().canGoForward()} onClick={() => router().goForward()}>
+                      <svg viewBox="0 0 24 24" class="nav-icon">
+                        <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                  </div>
+                  <Show when={!layoutHasMultiplePanes(layoutRoot(id))} fallback={<div class="topbar-spacer" />}>
+                    {/* Keyed on the sole pane's id: TabBar freezes its router at mount. */}
+                    <Show when={firstPaneId(layoutRoot(id))} keyed>
+                      {(soloId) => <FailureBoundary region="The tabs"><TabBar router={paneRouter(soloId)} /></FailureBoundary>}
+                    </Show>
+                  </Show>
+                </>
+              }
+            >
+              <div class="floating-window-title" data-tauri-drag-region>{title()}</div>
+              <button
+                type="button"
+                class="icon-btn floating-window-pin"
+                data-floating-pin
+                aria-pressed={workspaceWindowPinned(id)}
+                aria-label={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
+                title={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
+                onClick={() => toggleWorkspaceWindowPinned(id)}
+              >
                 <svg viewBox="0 0 24 24" class="nav-icon">
-                  <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7" />
-                  <line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="1.7" />
+                  <path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                  <path d="M12 14v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
                 </svg>
               </button>
-              <button class="icon-btn topbar-navigation-action" title={t("workspace-window-shell-go-back")} data-pane-focus-neutral disabled={!router().canGoBack()} onClick={() => router().goBack()}>
-                <svg viewBox="0 0 24 24" class="nav-icon">
-                  <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-              <button class="icon-btn topbar-navigation-action" title={t("workspace-window-shell-go-forward")} data-pane-focus-neutral disabled={!router().canGoForward()} onClick={() => router().goForward()}>
-                <svg viewBox="0 0 24 24" class="nav-icon">
-                  <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-            </div>
-            <Show when={!layoutHasMultiplePanes(layoutRoot(id))} fallback={<div class="topbar-spacer" />}>
-              {/* Keyed on the sole pane's id: TabBar freezes its router at mount. */}
-              <Show when={firstPaneId(layoutRoot(id))} keyed>
-                {(soloId) => <FailureBoundary region="The tabs"><TabBar router={paneRouter(soloId)} /></FailureBoundary>}
-              </Show>
             </Show>
           </header>
           <div class="content-row">

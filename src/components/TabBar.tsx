@@ -12,6 +12,7 @@ import { moveTabToPane, moveTabToSeamSplit, moveTabToSplitPane, layoutHasMultipl
 import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLayers";
 import { MAIN_WINDOW_ID, isHTMLElementNode, newResizeObserver, useOwnerWindow } from "../windowRealm";
 import { isRtlContext } from "../render/textDirection";
+import { openRouteInFloatingWindow, workspaceWindowsSupported } from "../workspaceWindows";
 
 /** One predicate for the strip's ✕ and the overview's close button: closing is
  *  effective when another tab remains, or when this lone non-feed tab can close
@@ -269,6 +270,36 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
   const [overviewPosition, setOverviewPosition] = createSignal({ left: 8, top: 48, width: 360 });
   const [overviewDragId, setOverviewDragId] = createSignal<string | null>(null);
   const [overviewDrop, setOverviewDrop] = createSignal<{ tabId: string; before: boolean } | null>(null);
+  const [tabMenu, setTabMenu] = createSignal<{ tabId: string; x: number; y: number } | null>(null);
+  const tabMenuId = `tab-menu-${createUniqueId()}`;
+  let tabMenuEl: HTMLDivElement | undefined;
+  const dismissTabMenu = () => setTabMenu(null);
+  const openTabMenu = (tabId: string, event: MouseEvent) => {
+    if (!workspaceWindowsSupported()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setTabMenu({ tabId, x: event.clientX, y: event.clientY });
+  };
+  createEffect(() => {
+    if (!tabMenu()) return;
+    const unregister = registerTransientLayer({
+      id: tabMenuId,
+      root: () => tabMenuEl ?? null,
+      dismiss: () => {
+        dismissTabMenu();
+        return true;
+      },
+    });
+    const onScroll = () => dismissTabMenu();
+    ownerWindow.addEventListener("resize", onScroll);
+    ownerWindow.addEventListener("scroll", onScroll, true);
+    onCleanup(() => {
+      unregister();
+      ownerWindow.removeEventListener("resize", onScroll);
+      ownerWindow.removeEventListener("scroll", onScroll, true);
+    });
+  });
+  dismissOnOutsidePointer({ open: () => !!tabMenu(), inside: () => [tabMenuEl], dismiss: dismissTabMenu });
   let cancelOverviewReorder: (() => void) | undefined;
   let cancelStripDrag: (() => void) | undefined;
   let stripDragTabId: string | null = null;
@@ -639,6 +670,7 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                 router.closeTab(t.id);
               }
             }}
+            onContextMenu={(e) => openTabMenu(t.id, e)}
             title={
               t.pinned ? translate("tab-bar-pinned-sticky-links-open-in-a-new-tab") : translate("tab-bar-double-click-to-pin-sticky")
             }
@@ -744,6 +776,7 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                     event.preventDefault();
                     void closeOverviewTab(tab.id, index());
                   }}
+                  onContextMenu={(event) => openTabMenu(tab.id, event)}
                 >
                   <button
                     class="tab-overview-drag-handle"
@@ -780,6 +813,53 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
           </div>
           </FloatingPortal>
         </Show>
+      </Show>
+      <Show when={tabMenu()}>
+        {(menu) => (
+          <FloatingPortal>
+            <div
+              class="ctx-overlay"
+              onClick={dismissTabMenu}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                dismissTabMenu();
+              }}
+            >
+              <div
+                ref={(el) => { tabMenuEl = el; }}
+                id={tabMenuId}
+                class="ctx-menu tab-context-menu"
+                role="menu"
+                aria-label={translate("tab-bar-open-tabs")}
+                style={{
+                  left: `${Math.max(6, Math.min(menu().x, ownerWindow.innerWidth - 226))}px`,
+                  top: `${Math.max(6, Math.min(menu().y, ownerWindow.innerHeight - 48))}px`,
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  dismissTabMenu();
+                }}
+              >
+                <button
+                  type="button"
+                  class="ctx-item ctx-page-item"
+                  role="menuitem"
+                  data-tab-menu-action="floating"
+                  onClick={() => {
+                    const tab = router.tabs().find((item) => item.id === menu().tabId);
+                    if (tab) openRouteInFloatingWindow(router.tabRoute(tab));
+                    dismissTabMenu();
+                  }}
+                >
+                  {translate("tab-bar-open-in-floating-window")}
+                </button>
+              </div>
+            </div>
+          </FloatingPortal>
+        )}
       </Show>
     </div>
   );
