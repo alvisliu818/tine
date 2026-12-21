@@ -16,6 +16,12 @@
   color: var(--text-primary);
   user-select: none;
 }
+.floating-window-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .floating-window-pin {
   flex: 0 0 auto;
 }

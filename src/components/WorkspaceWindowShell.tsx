@@ -16,7 +16,9 @@ import {
 import { routeTitle } from "../router";
 import { dimInactiveBlocks, documentMode, openSwitcher, wideMode } from "../ui";
 import { WindowContext, windowById } from "../windowRealm";
+import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline } from "../flattenOutlineSetting";
 import { isFloatingWorkspaceWindow, toggleWorkspaceWindowPinned, workspaceWindowPinned } from "../workspaceWindows";
+import { ToolbarFlattenButton } from "./ToolbarFlattenButton";
 
 /**
  * A workspace window's whole UI (OG-MULTIWINDOW): its own pane tree with tabs,
@@ -49,6 +51,10 @@ export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
         }}
         data-workspace-window={id}
         data-floating-window={floating() ? id : undefined}
+        data-flatten-outline={flattenOutline() ? "true" : "false"}
+        data-flatten-level-numbers={flatLevelNumbers() ? "true" : "false"}
+        data-flatten-arrows={flatOutlineArrows() ? "true" : "false"}
+        data-flatten-bullets={flatOutlineBullets() ? "true" : "false"}
       >
         <div class="main-container">
           <header
@@ -88,20 +94,23 @@ export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
               }
             >
               <div class="floating-window-title" data-tauri-drag-region>{title()}</div>
-              <button
-                type="button"
-                class="icon-btn floating-window-pin"
-                data-floating-pin
-                aria-pressed={workspaceWindowPinned(id)}
-                aria-label={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
-                title={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
-                onClick={() => toggleWorkspaceWindowPinned(id)}
-              >
-                <svg viewBox="0 0 24 24" class="nav-icon">
-                  <path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-                  <path d="M12 14v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                </svg>
-              </button>
+              <div class="floating-window-actions">
+                <ToolbarFlattenButton />
+                <button
+                  type="button"
+                  class="icon-btn floating-window-pin"
+                  data-floating-pin
+                  aria-pressed={workspaceWindowPinned(id)}
+                  aria-label={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
+                  title={workspaceWindowPinned(id) ? t("floating-window-unpin") : t("floating-window-pin")}
+                  onClick={() => toggleWorkspaceWindowPinned(id)}
+                >
+                  <svg viewBox="0 0 24 24" class="nav-icon">
+                    <path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                    <path d="M12 14v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                </button>
+              </div>
             </Show>
           </header>
           <div class="content-row">
