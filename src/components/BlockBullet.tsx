@@ -8,11 +8,14 @@ import { beginDrag, bulletDragMoved } from "./blockGestures";
 
 /** The outline's bullet and shared clock tooltip. Git dates load only on
  * mouse hover, using the source block's page even inside embeds/references.
- * Work: one page snapshot/IPC per hover, no history work on backend cache hits. */
-export function BlockBullet(props: { id: string; owner: string; closed: boolean; order: string | number | null; open: () => void }) {
+ * Work: one page snapshot/IPC per hover, no history work on backend cache hits.
+ * `depth` only labels the bullet for the flattened outline's level number
+ * (data-flat-level, 1 = top); the normal outline never reads it. */
+export function BlockBullet(props: { id: string; owner: string; closed: boolean; order: string | number | null; depth?: number; open: () => void }) {
   const history = createBulletHistory(() => props.id,
     () => t("editor-block-click-to-zoom-shift-click-sidebar-ctrl-cmd-click-or-middle-click-new-tab-alt-click-other-pane-drag-to-move"));
   return <span class="bullet-container" classList={{ "bullet-closed": props.closed, ordered: !!props.order }}
+    data-flat-level={props.depth == null ? undefined : props.depth + 1}
     title={history.nativeTitle()} onMouseEnter={history.enter} onMouseLeave={history.leave}
     onMouseDown={e => {
       internalLinkMouseDown(e);

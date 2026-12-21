@@ -98,7 +98,7 @@ import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
 import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
-import { flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
+import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
@@ -1306,7 +1306,7 @@ export function App(): JSX.Element {
       data-mobile-drawer-mode={mobileDrawerMode() ? "true" : "false"}
       data-active-drawer={activeDrawer() ?? ""}
       data-table-horizontal-scroll={tableHorizontalScroll() ? "true" : "false"}
-      data-flatten-outline={flattenOutline() ? "true" : "false"}
+      data-flatten-outline={flattenOutline() ? "true" : "false"} data-flatten-level-numbers={flatLevelNumbers() ? "true" : "false"} data-flatten-arrows={flatOutlineArrows() ? "true" : "false"} data-flatten-bullets={flatOutlineBullets() ? "true" : "false"}
       classList={{
         "sidebar-collapsed": !sidebarOpen(),
         "wide-mode": wideMode(),

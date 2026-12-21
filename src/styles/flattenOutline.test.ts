@@ -102,7 +102,35 @@ describe("flattened outline level arrows", () => {
     for (const map of [enter(), leave()]) {
       expect(map.get("background-color")).toBe("var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))))");
     }
-    expect(decl(exact(`${FLAT} .ls-block[dir="rtl"]::before`)).get("transform")).toBe("scaleX(-1)");
+    expect(decl(exact(`${FLAT}[data-flatten-arrows="true"] .ls-block[dir="rtl"]::before`)).get("transform")).toBe("scaleX(-1)");
+  });
+
+  it("gates arrows, numbers and dots behind their own independent switches", () => {
+    const ARROWS = `${FLAT}[data-flatten-arrows="true"]`;
+    const NUMBERS = `${FLAT}[data-flatten-level-numbers="true"]`;
+    // Arrows only exist with the arrows switch on (off by attribute = no rules).
+    expect(css).toContain(`${ARROWS} .block-children > .ls-block:first-child::before`);
+    expect(css).toContain(`${ARROWS} .block-children > .outline-list > .outline-window:first-child > .ls-block:first-child::before`);
+    expect(css).toContain(`${ARROWS} :is(.block-children, .page-blocks, .outline-window) > .ls-block:has(> .block-children-container) + .ls-block::before`);
+    // Numbers sit beside the dot (row 30px+) in the level hue and take no clicks.
+    const number = decl(exact(`${NUMBERS} .bullet-container::after`));
+    expect(number.get("content")).toBe("attr(data-flat-level)");
+    expect(number.get("position")).toBe("absolute");
+    expect(number.get("inset-inline-start")).toBe("12px");
+    expect(number.get("pointer-events")).toBe("none");
+    expect(number.get("color")).toBe("var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))))");
+    // An ordered list's own ordinal keeps the bullet slot: no second number.
+    expect(decl(exact(`${NUMBERS} .bullet-container.ordered::after`)).get("content")).toBe("none");
+    // Dots off hides the mark but keeps its slot and click target.
+    expect(decl(exact(`${FLAT}[data-flatten-bullets="false"] .bullet`)).get("opacity")).toBe("0");
+  });
+
+  it("centres the level number in the dot's place once the dots are off", () => {
+    const replaced = decl(exact(`${FLAT}[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .bullet-container::after`));
+    // The bullet slot is the 16px box the dot centred in (row 18..34px).
+    expect(replaced.get("inset-inline-start")).toBe("0");
+    expect(replaced.get("width")).toBe("16px");
+    expect(replaced.get("text-align")).toBe("center");
   });
 
   it("ships six cycling hues and paints them only in the flat outline", () => {

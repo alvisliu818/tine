@@ -1,9 +1,12 @@
 /* Flatten outline (Settings → Appearance; off by default). Every block starts at
-   the same left edge instead of indenting by level, so the bullet's colour is
-   what names the level — six hues, cycling (theme.css; custom.css may retune
-   them). The indent guides would all stack on that single edge, so they stay
-   off: the width goes too, or its 1px would re-indent every level. Reads the
-   app-container attribute App.tsx publishes, like tableWrap.css. */
+   the same left edge instead of indenting by level, so the structure cues are
+   what is left: each bullet's colour names the level — six hues, cycling
+   (theme.css; custom.css may retune them) — plus three independent cues the
+   user can switch on or off: level numbers, the level-change arrows, and the
+   bullet dots themselves. The indent guides would all stack on that single
+   edge, so they stay off: the width goes too, or its 1px would re-indent every
+   level. Reads the app-container attributes App.tsx publishes, like
+   tableWrap.css. */
 
 .app-container[data-flatten-outline="true"] {
   /* The two level-change arrows, kept as masks so each takes the hue of the row
@@ -21,14 +24,13 @@
 .app-container[data-flatten-outline="true"] .block-children {
   border-inline-start-width: 0;
 }
-/* With the indent gone, a level change is the one thing that still needs a
-   mark, so the row that makes the change draws one arrow in the bullet
-   column's free space (15..23px: past the fold arrow's 18px column, short of
-   the dot at 23..29px). Both are masked from the row's own level hue and never
-   take a click. */
-.app-container[data-flatten-outline="true"] .block-children > .ls-block:first-child::before,
-.app-container[data-flatten-outline="true"] .block-children > .outline-list > .outline-window:first-child > .ls-block:first-child::before,
-.app-container[data-flatten-outline="true"] :is(.block-children, .page-blocks, .outline-window) > .ls-block:has(> .block-children-container) + .ls-block::before {
+/* Arrows (Flatten outline arrows, on by default): the row that makes a level
+   change draws one arrow in the bullet column's free space (15..23px: past the
+   fold arrow's column, short of the dot at 23..29px). Both are masked from the
+   row's own level hue and never take a click. */
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] .block-children > .ls-block:first-child::before,
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] .block-children > .outline-list > .outline-window:first-child > .ls-block:first-child::before,
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] :is(.block-children, .page-blocks, .outline-window) > .ls-block:has(> .block-children-container) + .ls-block::before {
   content: "";
   position: absolute;
   inset-inline-start: 15px;
@@ -41,13 +43,13 @@
 }
 /* The enter arrow's horizontal arm sits 15px down inside its box: 1px puts it
    on the row's bullet centre (rows are 32px tall, the dot centred at 16px). */
-.app-container[data-flatten-outline="true"] .block-children > .ls-block:first-child::before,
-.app-container[data-flatten-outline="true"] .block-children > .outline-list > .outline-window:first-child > .ls-block:first-child::before {
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] .block-children > .ls-block:first-child::before,
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] .block-children > .outline-list > .outline-window:first-child > .ls-block:first-child::before {
   top: 1px;
 }
 /* The leave arrow: the row that follows a subtree. Its top bar starts just
    left of the dot column and the head drops to the row's lower half. */
-.app-container[data-flatten-outline="true"] :is(.block-children, .page-blocks, .outline-window) > .ls-block:has(> .block-children-container) + .ls-block::before {
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] :is(.block-children, .page-blocks, .outline-window) > .ls-block:has(> .block-children-container) + .ls-block::before {
   top: 1px;
   height: 26px;
   -webkit-mask: var(--flat-leave) center / 100% 100% no-repeat;
@@ -55,8 +57,44 @@
 }
 /* Right-to-left rows mirror the arrow in place (logical sides leave the mask
    shape unflipped). */
-.app-container[data-flatten-outline="true"] .ls-block[dir="rtl"]::before {
+.app-container[data-flatten-outline="true"][data-flatten-arrows="true"] .ls-block[dir="rtl"]::before {
   transform: scaleX(-1);
+}
+/* Level numbers (Flatten outline level numbers, on by default): the exact
+   level — 1 is a page's top-level block — printed beside the dot in the same
+   level hue, so levels past the six-hue cycle are still told apart. It sits in
+   the 11px between the dot (ends at 29px) and the text (starts at 40px) and
+   never takes a click. An ordered list's own ordinal already occupies the
+   bullet's slot, so those rows keep just the colour. */
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container::after {
+  content: attr(data-flat-level);
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
+  pointer-events: none;
+}
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container.ordered::after {
+  content: none;
+}
+/* With the dots off, the number takes the dot's place: centred in the 16px
+   bullet slot where the dot sat, instead of printing beside it. */
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"][data-flatten-bullets="false"] .bullet-container::after {
+  inset-inline-start: 0;
+  width: 16px;
+  text-align: center;
+}
+/* Bullet dots (Flatten outline bullets, on by default): off keeps the dot's
+   layout slot and click/hover target, just not the mark — the level number and
+   colour still name the level. Ordered lists show their own ordinal instead of
+   a dot. */
+.app-container[data-flatten-outline="true"][data-flatten-bullets="false"] .bullet {
+  opacity: 0;
 }
 /* The level colour rides on the row as --flat-bullet-color (Block.tsx); only
    this mode reads it. */

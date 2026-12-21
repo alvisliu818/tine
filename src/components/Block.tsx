@@ -382,7 +382,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
             </Show>
           </span>
           <BlockBullet id={props.id} owner={rowHost()?.id ?? props.id} closed={collapsed() && hasFoldableBody()}
-            order={orderMarker()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
+            order={orderMarker()} depth={depth()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
         </div>
         </Show>
 

@@ -3,7 +3,7 @@ import { backend } from "../backend";
 import { render } from "solid-js/web";
 import { Settings } from "./Settings";
 import { closeSettings, openSettings } from "../ui";
-import { flattenOutline, resetFlattenOutlineForTests } from "../flattenOutlineSetting";
+import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, resetFlattenOutlineForTests } from "../flattenOutlineSetting";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -32,5 +32,31 @@ it("offers the flatten outline switch and persists it", async () => {
   expect(flattenOutline()).toBe(true);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(saved).toHaveBeenCalledWith("flatten_outline", true);
+  dispose();
+});
+
+it("offers the three flatten cues as independent switches and persists each", async () => {
+  const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  openSettings("appearance");
+  await tick();
+
+  for (const [id, signal, key] of [
+    ["settings-ui-flatten-outline-numbers", flatLevelNumbers, "flatten_outline_numbers"],
+    ["settings-ui-flatten-outline-arrows", flatOutlineArrows, "flatten_outline_arrows"],
+    ["settings-ui-flatten-outline-bullets", flatOutlineBullets, "flatten_outline_bullets"],
+  ] as const) {
+    const field = root.querySelector(`.settings-field[data-setting-id="${id}"]`);
+    expect(field).not.toBeNull();
+    const toggle = field!.querySelector<HTMLButtonElement>(".settings-toggle")!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    toggle.click();
+    await tick();
+    expect(signal()).toBe(false);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(saved).toHaveBeenCalledWith(key, false);
+  }
   dispose();
 });

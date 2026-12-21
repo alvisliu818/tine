@@ -42,6 +42,9 @@ it("colours each row's bullet by its level and cycles the palette", () => {
     const hues = [...host.querySelectorAll<HTMLElement>(".ls-block")]
       .map((el) => el.style.getPropertyValue("--flat-bullet-color"));
     expect(hues).toEqual(Array.from({ length: DEPTHS }, (_, depth) => `var(--flat-bullet-${(depth % FLAT_BULLET_LEVELS) + 1})`));
+    // The level number a row prints (1 = top level) rides on the bullet too.
+    const levels = [...host.querySelectorAll<HTMLElement>(".bullet-container")].map((el) => el.dataset.flatLevel);
+    expect(levels).toEqual(Array.from({ length: DEPTHS }, (_, depth) => String(depth + 1)));
   } finally {
     dispose();
   }
