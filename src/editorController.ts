@@ -70,6 +70,13 @@ const [editingOwner, setEditingOwner] = createSignal<string | null>(null);
 const [editingSurface, setEditingSurface] = createSignal<string | null>(null);
 const [caretTarget, setCaretTarget] = createSignal<{ id: string; offset: CaretPos } | null>(null);
 let editIntentRevision = 0;
+let editSession = 0;
+
+/** Monotonic counter for started edit sessions; history ends a typing undo burst
+ *  at this boundary so a later edit never coalesces with an earlier session. */
+export function editSessionGeneration(): number {
+  return editSession;
+}
 
 /** Async navigation may complete only until the next edit intent, even when
  * that intent targets the very same block and occurrence. */
@@ -349,6 +356,7 @@ export function startEditing(
   checkEditorFocus(id, entry, "none");
   revealOutlineBlock(id);
   if (!preserveHistoryRestore) setPendingHistoryEditorRestore(null);
+  editSession++;
   notifyEditingStarted(id, owner);
   // Latch the block so that when editing ends its body renders eagerly (no
   // deferred raw-text placeholder frame on blur). A just-created block goes

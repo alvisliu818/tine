@@ -14,7 +14,7 @@ import { loadSingle, reloadDisposition, installPageContent } from "./document/wo
 import { trailingVisibleEmptyLeaf } from "./document/tree";
 import { pageToDto } from "./document/convert";
 import { doc, setDoc } from "./document/model";
-import { editingId, startEditing, takeCaretFor } from "./editorController";
+import { editingId, endEdit, startEditing, takeCaretFor } from "./editorController";
 import { exportOutline, DEFAULT_EXPORT_OPTIONS } from "./editor/exportText";
 import { splitProps, joinProps, BUILTIN_HIDE, HIDE_ALL } from "./editor/properties";
 import { setCopyStripCollapsed } from "./copySettings";
@@ -1661,6 +1661,37 @@ describe("undo / redo", () => {
     setRaw(id, "abcd");
     undo(); // should revert to before this block's typing session ("a")
     expect(doc.byId[id].raw).toBe("a");
+  });
+
+  it("a new edit session on the same block starts a new undo step instead of wiping its text", () => {
+    const dto = load([blk("")]);
+    const id = dto.blocks[0].id;
+    startEditing(id, 0);
+    setRaw(id, "第一段内容");
+    endEdit("blur");
+    startEditing(id, 0);
+    setRaw(id, "第一段内容，补充");
+    undo();
+    expect(doc.byId[id].raw).toBe("第一段内容");
+    undo();
+    expect(doc.byId[id].raw).toBe("");
+  });
+
+  it("a pause in typing starts a new undo step instead of wiping the line", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(100_000);
+      const dto = load([blk("")]);
+      const id = dto.blocks[0].id;
+      startEditing(id, 0);
+      setRaw(id, "第一段内容");
+      vi.setSystemTime(102_000);
+      setRaw(id, "第一段内容，补充");
+      undo();
+      expect(doc.byId[id].raw).toBe("第一段内容");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("indent then undo restores the flat structure", () => {

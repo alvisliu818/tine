@@ -4,7 +4,7 @@ import { capturePages, markDirty as addDirty, persistTransfer, transferInProgres
 import { pageInstanceGeneration, pageInstanceGenerations } from "./instance";
 import { type Route } from "../routeTypes";
 import { type HistorySidebarContext, captureHistorySidebarContext, restoreHistorySidebarContext } from "../ui";
-import { type HistoryEditorContext, captureHistoryEditorContext, captureRawHistoryViewport, editingId, endEdit, restoreHistoryEditorContext } from "../editorController";
+import { type HistoryEditorContext, captureHistoryEditorContext, captureRawHistoryViewport, editSessionGeneration, editingId, endEdit, restoreHistoryEditorContext } from "../editorController";
 import { unwrap, produce } from "solid-js/store";
 import { createSignal } from "solid-js";
 import { purgePageNodes } from "./convert";
@@ -53,6 +53,13 @@ const tagOf = (entry: UndoEntry | undefined): string | null => (entry && "tag" i
 const undoStack: UndoEntry[] = [];
 let redoStack: UndoEntry[] = [];
 let lastUndoTag: string | null = null;
+// A typing burst stays one undo step only inside the same edit session and
+// within this idle window. Without both boundaries every edit to one block for
+// the life of the app coalesced into the text from before its first edit —
+// often the empty text of a freshly created block — so Ctrl+Z wiped the line.
+const RAW_UNDO_BURST_MS = 500;
+let lastRawUndoAt = 0;
+let lastRawUndoSession = -1;
 let undoSuppressionDepth = 0;
 let replaying = false;
 /** True while undo or redo replays an entry and restores its context. An editor that this closes must not
@@ -328,7 +335,9 @@ export function pushMoveSelectionUndo(roots: readonly string[], pages: string[])
 export function pushRawUndo(id: string, prevRaw: string) {
   if (undoSuppressionDepth > 0) return;
   const tag = `type:${id}`;
-  if (tag === lastUndoTag) return; // mid-burst: keep the first (pre-burst) raw
+  const now = Date.now();
+  const session = editSessionGeneration();
+  if (tag === lastUndoTag && session === lastRawUndoSession && now - lastRawUndoAt <= RAW_UNDO_BURST_MS) return; // mid-burst: keep the first (pre-burst) raw
   const node = doc.byId[id];
   const rootIndex = node.originatedFromPageHeader
     ? (pageByName(node.page)?.roots.indexOf(id) ?? -1)
@@ -345,6 +354,8 @@ export function pushRawUndo(id: string, prevRaw: string) {
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
   lastUndoTag = tag;
+  lastRawUndoAt = now;
+  lastRawUndoSession = session;
   bumpHistory();
 }
 
