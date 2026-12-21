@@ -546,27 +546,48 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     const page = sourcePage();
     return page && page.kind === props.kind && (!props.path || page.id === props.path) ? page.roots : null;
   };
+  const pageOpeningHit = (id: string): boolean => {
+    const dto = dtoById(id);
+    return !!dto && (!!dto.page_property || !!dto.page_preamble);
+  };
+  // Page-opening rows (page properties / preamble) have no outline node; the
+  // page's root blocks are the context below them.
+  const pageOpeningSiblings = (): readonly string[] | null => {
+    const page = sourcePage();
+    if (!page || page.kind !== props.kind || (props.path && page.id !== props.path)) return null;
+    return page.roots.filter((id) => !docNode(id)?.originatedFromPageHeader);
+  };
   const expandedSiblingRun = (hits: readonly string[]): { ids: string[]; context: string[] } | null => {
     if (!ready()) return null;
     const clicks = contextClicks();
     if (!hits.some((id) => (clicks[id] ?? 0) > 0)) return null;
-    const siblings = siblingList(hits[0]);
+    const opening = hits.filter(pageOpeningHit);
+    const liveHits = hits.filter((id) => !pageOpeningHit(id));
+    const siblings = liveHits.length ? siblingList(liveHits[0]) : pageOpeningSiblings();
     if (!siblings?.length) return null;
-    const positions = hits.map((id) => siblings.indexOf(id));
+    const positions = liveHits.map((id) => siblings.indexOf(id));
     if (positions.some((index) => index < 0)) return null;
     const included = new Set<number>();
-    for (const [i, id] of hits.entries()) {
+    for (const [i, id] of liveHits.entries()) {
+      const count = clicks[id] ?? 0;
+      const index = positions[i];
+      if (count > 0) {
+        const plan = contextExpansionFor(count, contextCycle());
+        for (let at = Math.max(0, index - plan.above); at <= Math.min(siblings.length - 1, index + plan.below); at++) included.add(at);
+      }
+      included.add(index);
+    }
+    for (const id of opening) {
       const count = clicks[id] ?? 0;
       if (count <= 0) continue;
       const plan = contextExpansionFor(count, contextCycle());
-      if (plan.above <= 0 && plan.below <= 0) continue;
-      const index = positions[i];
-      for (let at = Math.max(0, index - plan.above); at <= Math.min(siblings.length - 1, index + plan.below); at++) included.add(at);
+      for (let at = 0; at < Math.min(siblings.length, plan.below); at++) included.add(at);
     }
     const hitIds = new Set(hits);
-    for (const at of positions) included.add(at);
     const ids: string[] = [];
     const context: string[] = [];
+    // Page-opening rows sit above the page's first block.
+    for (const id of opening) ids.push(id);
     for (const at of [...included].sort((a, b) => a - b)) {
       const id = siblings[at];
       if (!liveNode(id)) continue;
@@ -635,11 +656,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
   const groupedIds = () => displayed().ids;
   const contextSiblingIds = createMemo(() => displayed().context);
   const hitIds = createMemo(() => new Set(grouping().ids));
-  const rowHasContextButton = (id: string) => {
-    if (!showRowContext() || !hitIds().has(id)) return false;
-    const dto = dtoById(id);
-    return !dto?.page_property && !dto?.page_preamble;
-  };
+  const rowHasContextButton = (id: string) => showRowContext() && hitIds().has(id);
   /** True when `id` starts a parent group, i.e. its breadcrumb is not a repeat. */
   const startsParentGroup = (id: string): boolean => displayed().starts.has(id);
   interface Crumb { label: string; id?: string }

@@ -415,6 +415,29 @@ describe("LiveRefGroup sibling context (Show context)", () => {
     }
   });
 
+  it("gives a page-property reference its own Show context button that reveals the page's blocks", async () => {
+    const page: PageDto = {
+      name: "Source", title: "Source", kind: "page", pre_block: "tags:: Target\n",
+      blocks: [leaf("root-a", "Root A"), leaf("root-b", "Root B"), leaf("root-c", "Root C")],
+    };
+    loadSingle(page);
+    const hit: BlockDto = { id: "page-property:Page:source", raw: "tags:: Target", collapsed: false, children: [], page_property: true };
+    const { root, dispose } = mount(() => (
+      <LiveRefGroup page="Source" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager />
+    ));
+    try {
+      await expect.poll(() => root.textContent).toContain("Target");
+      const button = rowButton(root, hit.id);
+      expect(button).not.toBeNull();
+      expect(root.textContent).not.toContain("Root C");
+      button!.click();
+      await expect.poll(() => root.textContent).toContain("Root C");
+      expect(blockIds(root)).toEqual([hit.id, "root-a", "root-b", "root-c"]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("offers the show-context button inside a block-link popup, not a page-link popup", async () => {
     const hit = leaf("hit", "Hit [[Target]]");
     const page: PageDto = {
