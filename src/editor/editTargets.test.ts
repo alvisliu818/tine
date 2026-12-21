@@ -83,6 +83,24 @@ describe("forbidsEditEntry: mounted CodeMirror editors", () => {
   });
 });
 
+describe("forbidsEditEntry: <details> disclosures", () => {
+  it("lets a press on the body of a raw-HTML details block enter editing", () => {
+    const host = document.createElement("div");
+    host.innerHTML = '<span class="raw-html"><details><summary>S</summary><span class="body">body</span></details></span>';
+    document.body.append(host);
+    expect(forbidsEditEntry(press(host, host.querySelector(".body")!, 5, 5))).toBe(false);
+  });
+
+  it("keeps raw-HTML summary clicks and app-owned details controls to themselves", () => {
+    const host = document.createElement("div");
+    host.innerHTML = '<span class="raw-html"><details><summary>S</summary><span class="body">body</span></details></span>'
+      + '<details class="qc-actions"><summary>menu</summary><span class="menu-body">x</span></details>';
+    document.body.append(host);
+    expect(forbidsEditEntry(press(host, host.querySelector(".raw-html summary")!, 5, 5))).toBe(true);
+    expect(forbidsEditEntry(press(host, host.querySelector(".menu-body")!, 5, 5))).toBe(true);
+  });
+});
+
 describe("a press inside a query's results (GH #1000)", () => {
   // host > query header + results region > [live group > result row > its content] + the query's own texts
   function queryHost() {

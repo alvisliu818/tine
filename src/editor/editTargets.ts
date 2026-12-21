@@ -14,7 +14,8 @@ export const FORBID_EDIT_SELECTOR = [
   "video",
   "audio",
   "iframe",
-  "details",
+  // `<details>` is decided in forbidsEditEntry: app-owned disclosures keep
+  // their click, while the body of a raw-HTML `<details>` block can edit it.
   "summary",
   ".block-ref",
   // A live block nested inside a macro host (notably {{embed}}) owns its control
@@ -82,7 +83,13 @@ export function forbidsEditEntry(e: MouseEvent): boolean {
     if (node === host) break;
   }
   const hit = target?.closest?.(FORBID_EDIT_SELECTOR);
-  return !!hit && host.contains(hit);
+  if (hit && host.contains(hit)) return true;
+  // A raw-HTML `<details>` is a disclosure widget, but its body is block source
+  // and must stay click-editable. App-owned `<details>` (query actions, journal
+  // lists, notices) still own their press. `<summary>` stays forbidden above so
+  // single clicks keep toggling.
+  const disclosure = target?.closest?.("details");
+  return !!disclosure && host.contains(disclosure) && !disclosure.closest(".raw-html");
 }
 
 // GH #1000: a plain press inside a query's results. The results draw other

@@ -140,6 +140,16 @@ function RenderedContent(props: {
       props.outlineScope ?? null,
     );
   };
+  // A raw-HTML `<summary>` keeps single-click toggling; double-click edits the
+  // block even when the disclosure is collapsed or has no body.
+  const onDoubleClick = (e: MouseEvent) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || readOnly() || props.inertBody) return;
+    const target = e.target as Element | null;
+    if (!target?.closest?.(".raw-html summary")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    startEditing(props.id, clickOffset(e) ?? node().raw.length, props.owner ?? null);
+  };
 
   const displayProps = () => renderedProperties(node().raw, fmt());
   const bgColor = () => {
@@ -195,6 +205,7 @@ function RenderedContent(props: {
       classList={{ done: facets().done, "has-bg": !!bgColor(), [`heading h${headingLevel() ?? ""}`]: headingLevel() != null }}
       style={bgColor() ? { background: bgColor() } : undefined}
       onMouseDown={props.inertBody ? undefined : onMouseDown}
+      onDblClick={props.inertBody ? undefined : onDoubleClick}
     >
       {props.refCountBadge}
       {/* One gate for the whole leading chip group: every chip below needs a
