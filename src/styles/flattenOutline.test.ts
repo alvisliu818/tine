@@ -138,12 +138,4 @@ describe("flattened outline level arrows", () => {
     expect(decl(exact(`${FLAT} .bullet`)).get("background"))
       .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
   });
-
-  it("paints the pressed flatten toolbar glyph in the active accent, not muted grey", () => {
-    const app = fs.readFileSync(path.join(process.cwd(), "src/styles/app.css"), "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "");
-    // The glyph pins --text-muted on the svg itself, so the active button has to
-    // hand its own --link-color down to it.
-    expect(app).toMatch(/\.icon-btn\.active\s+\.nav-icon\s*\{[^}]*color:\s*inherit/);
-  });
 });

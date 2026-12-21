@@ -1397,12 +1397,6 @@ html[data-system-insets="native-viewport"] {
   background: var(--bg-tertiary);
 }
 
-/* .nav-icon pins --text-muted on the svg itself, so an active glyph must
-   inherit the button's active colour rather than staying grey. */
-.icon-btn.active .nav-icon {
-  color: inherit;
-}
-
 .icon-btn:disabled {
   opacity: 0.3;
   cursor: default;
