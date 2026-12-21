@@ -19,6 +19,7 @@ export function ContextCycleButton(props: { state: ContextCycleState; disabled?:
   };
   return <button type="button" class="context-cycle-button" data-context-cycle-button
     disabled={props.disabled} title={label()} aria-label={label()}
+    onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => {
       event.stopPropagation();
       props.state.advance();

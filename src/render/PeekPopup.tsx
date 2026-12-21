@@ -311,7 +311,7 @@ export function PeekPopup(props: {
             <RefBlocks blocks={props.blocks()} page={props.page} pageKind={props.pageKind} path={props.path} sourceFormat={props.format} readOnly pageBody onOpenBlock={openSource} />
           }>
             {(page) => <LiveRefGroup page={page()} kind={props.pageKind ?? "page"} path={props.path} format={props.format} blocks={props.blocks()}
-              surface="preview" surfaceKey={surfaceKey} eager onOpenBlock={openSource} />}
+              surface="preview" surfaceKey={surfaceKey} rowContext={!!props.blockId} eager onOpenBlock={openSource} />}
           </Show>
           </>}>{customContent()}</Show>
         </PeekContext.Provider>

@@ -13,16 +13,15 @@ import { LiveRefGroup } from "./LiveRefGroup";
 import { requestFrame } from "../windowRealm";
 import { bindOutlineSelection, createOutlineOwner } from "../outlineSelectionTarget";
 import { registerQueryResultList, type QueryResultList } from "../collapseCommandSurface";
-import type { ContextExpansion } from "../contextCycleSetting";
 
-interface QueryGroupProps { group: () => RefGroup | undefined; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; /** The query block these results belong to (GH #792). */ hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> }; resultList?: QueryResultList; siblingContext?: () => ContextExpansion }
+interface QueryGroupProps { group: () => RefGroup | undefined; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; /** The query block these results belong to (GH #792). */ hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> }; resultList?: QueryResultList }
 
 /** Present the complete keyed List without one graph-sized DOM commit. Existing
  * groups survive membership refreshes; at most 32 new shells mount per frame.
  * Pending groups reserve the same approximate height as their eventual shells.
  * A covering picker pauses new mounts while retaining the existing keyed rows.
  * Without browser layout all groups mount immediately, like observeNear. */
-export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; paused?: boolean; hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> }; siblingContext?: () => ContextExpansion }): JSX.Element {
+export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?: boolean; showBreadcrumb?: boolean; showPage?: boolean; paused?: boolean; hostBlockId?: string; bulkFold?: { n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> } }): JSX.Element {
   const [keys, setKeys] = createSignal<string[]>([]);
   let frame: (() => void) | undefined;
   let generation = 0;
@@ -78,7 +77,7 @@ export function QueryGroups(props: { groups: () => Map<string, RefGroup>; flat?:
     return rows * 1.9;
   });
   return <>
-    <For each={keys()}>{(key) => <QueryGroup group={() => props.groups().get(key)} flat={props.flat} showBreadcrumb={props.showBreadcrumb} showPage={props.showPage} hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={resultList} siblingContext={props.siblingContext} />}</For>
+    <For each={keys()}>{(key) => <QueryGroup group={() => props.groups().get(key)} flat={props.flat} showBreadcrumb={props.showBreadcrumb} showPage={props.showPage} hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={resultList} />}</For>
     <Show when={pendingHeight() > 0}>
       <div class="query-pending-groups" aria-hidden="true" style={{ "min-height": `${pendingHeight()}em` }} />
     </Show>
@@ -154,7 +153,7 @@ function MountedQueryGroup(props: QueryGroupProps & { selectionOwner: ReturnType
           >
             {page()}
           </div></Show>
-          <LiveRefGroup selectionOwner={props.selectionOwner} page={page()} kind={kind()} path={g().path} format={g().format} blocks={g().blocks} surface="query" showBreadcrumb={props.showBreadcrumb !== false} siblingContext={props.siblingContext} eager hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={props.resultList} />
+          <LiveRefGroup selectionOwner={props.selectionOwner} page={page()} kind={kind()} path={g().path} format={g().format} blocks={g().blocks} surface="query" showBreadcrumb={props.showBreadcrumb !== false} eager hostBlockId={props.hostBlockId} bulkFold={props.bulkFold} resultList={props.resultList} />
         </>
       )}
     </Show>

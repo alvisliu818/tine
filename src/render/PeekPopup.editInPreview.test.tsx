@@ -80,6 +80,13 @@ async function editInPopup(card: HTMLElement, id = "e1") {
 }
 
 describe("D-20261023-VQ: editable hover preview", () => {
+  it("puts a show-context button inside a block-link preview row", async () => {
+    const { card, dispose } = await openPeek(defaultBlocks, {}, true, true);
+    try {
+      expect(card.querySelector('[data-ref-context-row="e1"] [data-context-cycle-button]')).not.toBeNull();
+    } finally { dispose(); }
+  });
+
   it.each([false, true])("leaves blank-space Ctrl+A to the browser in a preview (block: %s)", async blockPreview => {
     const keys = installKeybindings();
     const { card, dispose } = await openPeek(defaultBlocks, {}, true, blockPreview);

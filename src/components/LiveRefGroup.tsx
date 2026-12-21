@@ -41,7 +41,8 @@ import { pageOpening, promotePagePreamble, pageInstanceGeneration, topSelected }
 import { rendersAsPageHeader } from "../editor/properties";
 import { t } from "../i18n";
 import { retainResultDraft } from "../queryResultDrafts";
-import type { ContextExpansion } from "../contextCycleSetting";
+import { contextCycle, contextCycleStateAt, contextExpansionFor } from "../contextCycleSetting";
+import { ContextCycleButton } from "./ContextCycleButton";
 
 // The "near the viewport" lazy-mount observer is shared app-wide (block bodies
 // use it too) — see src/lazyObserve.ts.
@@ -99,8 +100,8 @@ interface LiveRefGroupProps {
    *  these are the results of (query surface: GH #792, so one-level fold commands reach them). */
   hostBlockId?: string;
   showBreadcrumb?: boolean;
-  /** Sibling blocks before/after each hit to reveal around it (Show context). */
-  siblingContext?: () => ContextExpansion;
+  /** Block-link preview: give the previewed block its own Show context button. */
+  rowContext?: boolean;
   /** "preview": a hover preview (D-20261023-VQ). Folds are the source's own
    *  (GH #748), so no local collapse surface; no breadcrumbs. */
   surface: "ref" | "query" | "embed" | "preview";
@@ -136,6 +137,7 @@ interface RefOccurrence {
   initialCollapsed: Map<string, boolean>;
   localCollapsed: Signal<Record<string, LocalCollapseRow>>;
   contextRoots: Signal<Record<string, string>>;
+  contextClicks: Signal<Record<string, number>>;
   excerptFull: Signal<Record<string, boolean>>;
   pendingEdits: Signal<number>;
   geometry: Map<string, { width: number; height: number }>;
@@ -159,7 +161,7 @@ export function LiveRefGroup(props: LiveRefGroupProps): JSX.Element {
     surface: props.surfaceKey ?? (props.surface === "embed" && props.hostBlockId
       ? `embed:${ownerSurface}\u0000${props.hostBlockId}` : `${props.surface === "embed" ? "embed" : "ref"}:` + createUniqueId()),
     initialCollapsed: new Map(), localCollapsed: createSignal({}), contextRoots: createSignal({}),
-    excerptFull: createSignal({}), pendingEdits: createSignal(0), geometry: new Map(),
+    contextClicks: createSignal({}), excerptFull: createSignal({}), pendingEdits: createSignal(0), geometry: new Map(),
   };
   ownSelectionSurface(occurrence.surface, undefined, ownerSurface);
   let alive = true;
@@ -524,6 +526,9 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
   // belongs to this mounted occurrence, never to the source page or session.
   const [contextRoots, setContextRoots] = props.occurrence.contextRoots;
   const contextRootIds = createMemo(() => new Set(Object.values(contextRoots())));
+  const [contextClicks, setContextClicks] = props.occurrence.contextClicks;
+  const showRowContext = () => props.surface === "ref" || props.surface === "query"
+    || (props.surface === "preview" && props.rowContext === true);
   createEffect(() => {
     if (!ready()) return;
     const keys = new Set(grouping().ids.map(parentKey));
@@ -533,7 +538,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     }));
   });
   // Sibling context around each hit: same-parent blocks before/after it in the
-  // live source outline, accumulated by the panel's Show context button.
+  // live source outline, accumulated by that row's own Show context button.
   const siblingList = (id: string): readonly string[] | null => {
     const node = liveNode(id);
     if (!node) return null;
@@ -541,17 +546,25 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     const page = sourcePage();
     return page && page.kind === props.kind && (!props.path || page.id === props.path) ? page.roots : null;
   };
-  const expandedSiblingRun = (hits: readonly string[], above: number, below: number): { ids: string[]; context: string[] } | null => {
+  const expandedSiblingRun = (hits: readonly string[]): { ids: string[]; context: string[] } | null => {
     if (!ready()) return null;
+    const clicks = contextClicks();
+    if (!hits.some((id) => (clicks[id] ?? 0) > 0)) return null;
     const siblings = siblingList(hits[0]);
     if (!siblings?.length) return null;
     const positions = hits.map((id) => siblings.indexOf(id));
     if (positions.some((index) => index < 0)) return null;
     const included = new Set<number>();
-    for (const index of positions) {
-      for (let at = Math.max(0, index - above); at <= Math.min(siblings.length - 1, index + below); at++) included.add(at);
+    for (const [i, id] of hits.entries()) {
+      const count = clicks[id] ?? 0;
+      if (count <= 0) continue;
+      const plan = contextExpansionFor(count, contextCycle());
+      if (plan.above <= 0 && plan.below <= 0) continue;
+      const index = positions[i];
+      for (let at = Math.max(0, index - plan.above); at <= Math.min(siblings.length - 1, index + plan.below); at++) included.add(at);
     }
     const hitIds = new Set(hits);
+    for (const at of positions) included.add(at);
     const ids: string[] = [];
     const context: string[] = [];
     for (const at of [...included].sort((a, b) => a - b)) {
@@ -567,8 +580,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     const starts = new Map<string, string>();
     const context = new Set<string>();
     const base = grouping();
-    const plan = props.siblingContext?.() ?? { above: 0, below: 0 };
-    const expand = plan.above > 0 || plan.below > 0;
+    const anyClicks = Object.values(contextClicks()).some((count) => count > 0);
     const runs: string[][] = [];
     if (props.showBreadcrumb) {
       let current: string[] = [];
@@ -583,7 +595,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
         current.push(id);
       }
       if (current.length) runs.push(current);
-    } else if (expand) {
+    } else if (anyClicks) {
       for (const id of base.ids) runs.push([id]);
     } else {
       runs.push([...base.ids]);
@@ -600,7 +612,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
         }
         continue;
       }
-      const expanded = expand ? expandedSiblingRun(run, plan.above, plan.below) : null;
+      const expanded = anyClicks ? expandedSiblingRun(run) : null;
       if (expanded) {
         for (const id of expanded.ids) {
           if (seen.has(id)) continue;
@@ -622,6 +634,12 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
   });
   const groupedIds = () => displayed().ids;
   const contextSiblingIds = createMemo(() => displayed().context);
+  const hitIds = createMemo(() => new Set(grouping().ids));
+  const rowHasContextButton = (id: string) => {
+    if (!showRowContext() || !hitIds().has(id)) return false;
+    const dto = dtoById(id);
+    return !dto?.page_property && !dto?.page_preamble;
+  };
   /** True when `id` starts a parent group, i.e. its breadcrumb is not a repeat. */
   const startsParentGroup = (id: string): boolean => displayed().starts.has(id);
   interface Crumb { label: string; id?: string }
@@ -881,7 +899,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
                 && previous.every((item, i) => item.id === next[i].id && item.label === next[i].label)
                 ? previous : next;
             });
-            return (
+            const body = (
               <>
                 <Show when={props.showBreadcrumb && crumb().length > 0 && startsParentGroup(id)}>
                   <div class="ref-breadcrumb">
@@ -949,6 +967,16 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
                   <Block id={id} authorNeighbors={authorNeighbors} forceExpanded={contextRootIds().has(id)} hideRefCount={!!props.embedId && id === props.embedId} />
                 </Show>
               </>
+            );
+            if (!showRowContext()) return body;
+            const buttonState = contextCycleStateAt(id, contextClicks, setContextClicks);
+            return (
+              <div class="ref-context-row" classList={{ "ref-context-hit": rowHasContextButton(id) }} data-ref-context-row={id}>
+                <Show when={rowHasContextButton(id)}>
+                  <ContextCycleButton state={buttonState} />
+                </Show>
+                {body}
+              </div>
             );
           }} /></CommentSurface>
         </LinkDepthContext.Provider>

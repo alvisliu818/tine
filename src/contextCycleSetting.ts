@@ -2,7 +2,7 @@
 // query panels. Each click advances through the cycle and cumulatively reveals
 // that step's sibling blocks above and/or below every matched block.
 
-import { createMemo, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { backend } from "./backend";
 import { msg, renderEnglish } from "./i18n";
 import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
@@ -85,20 +85,38 @@ export function initContextCycle(): Promise<void> {
   return loadPreference(cycle, setCycle, () => backend().getAppString(KEY, JSON.stringify(DEFAULT_CONTEXT_CYCLE)), parseContextCycle, renderEnglish(msg("settings-ui-context-cycle")));
 }
 
-/** Per-panel click state: each click advances the cycle and accumulation. */
-export function createContextCycleState() {
-  const [clicks, setClicks] = createSignal(0);
-  const expansion = createMemo<ContextExpansion>(() => contextExpansionFor(clicks(), contextCycle()));
-  const nextStep = createMemo<ContextCycleStep | undefined>(() => {
-    const steps = contextCycle();
-    return steps.length ? steps[clicks() % steps.length] : undefined;
-  });
-  const advance = () => setClicks((count) => count + 1);
-  const reset = () => setClicks(0);
-  return { clicks, expansion, nextStep, advance, reset };
+/** Per-link click state: each click advances the cycle and accumulation. */
+export interface ContextCycleState {
+  clicks: () => number;
+  expansion: () => ContextExpansion;
+  nextStep: () => ContextCycleStep | undefined;
+  advance: () => void;
+  reset: () => void;
 }
 
-export type ContextCycleState = ReturnType<typeof createContextCycleState>;
+/** One link's cycle state held inside a shared per-occurrence click map. */
+export function contextCycleStateAt(
+  key: string,
+  read: () => Readonly<Record<string, number>>,
+  write: (next: Record<string, number> | ((previous: Record<string, number>) => Record<string, number>)) => void,
+): ContextCycleState {
+  const clicks = () => read()[key] ?? 0;
+  return {
+    clicks,
+    expansion: () => contextExpansionFor(clicks(), contextCycle()),
+    nextStep: () => {
+      const steps = contextCycle();
+      return steps.length ? steps[clicks() % steps.length] : undefined;
+    },
+    advance: () => write((previous) => ({ ...previous, [key]: (previous[key] ?? 0) + 1 })),
+    reset: () => write((previous) => {
+      if (!(key in previous)) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    }),
+  };
+}
 
 /** Test seam: set the cycle without persisting and seed the write tracker. */
 export function resetContextCycleForTests(steps: readonly ContextCycleStep[] = DEFAULT_CONTEXT_CYCLE): void {

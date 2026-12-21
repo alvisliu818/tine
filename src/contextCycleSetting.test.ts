@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createSignal } from "solid-js";
 import { backend } from "./backend";
 import {
   CONTEXT_CYCLE_MAX_COUNT, CONTEXT_CYCLE_MAX_STEPS, DEFAULT_CONTEXT_CYCLE, contextCycle,
-  contextExpansionFor, createContextCycleState, initContextCycle, normalizeContextCycle,
+  contextCycleStateAt, contextExpansionFor, initContextCycle, normalizeContextCycle,
   parseContextCycle, resetContextCycleForTests, setContextCycle,
 } from "./contextCycleSetting";
 
@@ -57,22 +57,25 @@ it("persists edits and loads the saved cycle through the device preference", asy
   expect(saved).toHaveBeenCalledWith("context_cycle", JSON.stringify([{ direction: "both", count: 4 }]));
 });
 
-it("tracks per-panel clicks, next step, accumulation and reset", () => {
-  createRoot((dispose) => {
-    const state = createContextCycleState();
-    expect(state.clicks()).toBe(0);
-    expect(state.expansion()).toEqual({ above: 0, below: 0 });
-    expect(state.nextStep()).toEqual({ direction: "below", count: 10 });
-    state.advance();
-    expect(state.expansion()).toEqual({ above: 0, below: 10 });
-    expect(state.nextStep()).toEqual({ direction: "above", count: 5 });
-    state.advance();
-    expect(state.expansion()).toEqual({ above: 5, below: 10 });
-    state.advance();
-    expect(state.expansion()).toEqual({ above: 5, below: 20 });
-    state.reset();
-    expect(state.clicks()).toBe(0);
-    expect(state.expansion()).toEqual({ above: 0, below: 0 });
-    dispose();
-  });
+it("tracks per-link clicks, next step, accumulation and reset independently", () => {
+  const [clicks, setClicks] = createSignal<Record<string, number>>({});
+  const first = contextCycleStateAt("first", clicks, setClicks);
+  const second = contextCycleStateAt("second", clicks, setClicks);
+  expect(first.clicks()).toBe(0);
+  expect(first.expansion()).toEqual({ above: 0, below: 0 });
+  expect(first.nextStep()).toEqual({ direction: "below", count: 10 });
+  first.advance();
+  expect(first.expansion()).toEqual({ above: 0, below: 10 });
+  expect(second.expansion()).toEqual({ above: 0, below: 0 });
+  expect(first.nextStep()).toEqual({ direction: "above", count: 5 });
+  first.advance();
+  expect(first.expansion()).toEqual({ above: 5, below: 10 });
+  first.advance();
+  expect(first.expansion()).toEqual({ above: 5, below: 20 });
+  second.advance();
+  expect(second.expansion()).toEqual({ above: 0, below: 10 });
+  first.reset();
+  expect(first.clicks()).toBe(0);
+  expect(first.expansion()).toEqual({ above: 0, below: 0 });
+  expect(second.expansion()).toEqual({ above: 0, below: 10 });
 });

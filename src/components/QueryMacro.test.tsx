@@ -1039,7 +1039,7 @@ describe("QueryMacro sheet integration", () => {
     }
   });
 
-  it("expands sibling context cumulatively from the query header button", async () => {
+  it("expands sibling context from the button inside each query result row", async () => {
     const before = Array.from({ length: 6 }, (_, i) => `before-${i + 1}`);
     const after = Array.from({ length: 12 }, (_, i) => `after-${i + 1}`);
     const byId: Record<string, StoreNode> = {
@@ -1058,10 +1058,11 @@ describe("QueryMacro sheet integration", () => {
     try {
       await settleQuery();
       const button = await vi.waitFor(() => {
-        const found = root.querySelector<HTMLButtonElement>("[data-context-cycle-button]");
+        const found = root.querySelector<HTMLButtonElement>('[data-ref-context-row="todo"] [data-context-cycle-button]');
         expect(found).not.toBeNull();
         return found!;
       });
+      expect(root.querySelector(".query-header [data-context-cycle-button]")).toBeNull();
       button.click();
       await vi.waitFor(() => expect(root.textContent).toContain("After 10"));
       expect(root.textContent).not.toContain("After 11");

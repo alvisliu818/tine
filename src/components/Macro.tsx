@@ -81,8 +81,6 @@ import {
 export { boundedFeature, withoutHostBlock, PAGES_AND_BLOCKS, RESULT_KINDS_PROPERTY };
 import { QueryLegacyTable } from "./QueryLegacyTable";
 import { QueryMacroActions } from "./QueryMacroActions";
-import { ContextCycleButton } from "./ContextCycleButton";
-import { createContextCycleState } from "../contextCycleSetting";
 import { QueryResultTask, openQueryResult } from "./QueryResultTask";
 import { resultTicket, resultsTicketCurrent } from "../queryResultsEpoch";
 import { createGraphResource } from "../graphResource";
@@ -823,7 +821,6 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   const [sheetOpen, setSheetOpen] = createSignal(false);
   const [editRequest, setEditRequest] = createSignal<{ n: number; tab: "filter" | "display" | "text"; close?: boolean } | null>(null);
   const [bulkFold, setBulkFold] = createSignal<{ n: number; collapsed: boolean; epochs: ReadonlyMap<string, number> }>();
-  const contextCycle = createContextCycleState();
   const advancedRegistry = createQueryRegistryAccess(() => isAdvanced() && editRequest()?.tab === "display");
   let queryEl: HTMLDivElement | undefined;
   // The query itself remounts before parsing/execution can produce group shells.
@@ -944,11 +941,11 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
   // use the same presentation options (GH #881).
   const listResults = () => (
     <Show when={globalSort() || listOptions().groupByPage === false} fallback={
-      <QueryGroups groups={groupedQueryByKey} showBreadcrumb={listOptions().breadcrumb} showPage={isAdvanced() || listOptions().breadcrumb !== false} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} siblingContext={contextCycle.expansion} />
+      <QueryGroups groups={groupedQueryByKey} showBreadcrumb={listOptions().breadcrumb} showPage={isAdvanced() || listOptions().breadcrumb !== false} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
     }>
       {/* OG ungrouped lists have no page heading. Tine keeps its existing
           sorted page crumbs when breadcrumbs are enabled (GH #881). */}
-      <QueryGroups groups={flatQueryByKey} flat showBreadcrumb={listOptions().breadcrumb} showPage={listOptions().groupByPage === false || listOptions().breadcrumb === false ? false : undefined} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} siblingContext={contextCycle.expansion} />
+      <QueryGroups groups={flatQueryByKey} flat showBreadcrumb={listOptions().breadcrumb} showPage={listOptions().groupByPage === false || listOptions().breadcrumb === false ? false : undefined} paused={switcherOpen()} hostBlockId={props.blockId} bulkFold={bulkFold()} />
     </Show>
   );
   // The legacy table's columns and initial sort come from the HOST block's own
@@ -1163,9 +1160,6 @@ function QueryMacroContent(props: Parameters<typeof QueryMacro>[0]): JSX.Element
                   export={() => openQueryExport(exportRequest())}
                   exportRequest={exportRequest}
                   share={() => openShareDialog({ query: exportRequest(), macro: `{{${macroName()} ${arg()}}}` })} />
-              </Show>
-              <Show when={blockFace() === "list" && !collapsed() && total() > 0}>
-                <ContextCycleButton state={contextCycle} />
               </Show>
             </div>
             <Show when={isAdvanced() && editRequest()?.tab === "display"}>

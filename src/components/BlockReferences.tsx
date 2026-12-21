@@ -1,6 +1,6 @@
 import { t } from "../i18n";
 import { bulkCollapseTarget } from "../collapseToggle";
-import { For, Show, createEffect, on, type JSX } from "solid-js";
+import { For, Show, createEffect, type JSX } from "solid-js";
 import { createKeyedGroupCollapse } from "../referenceGroupCollapse";
 import { backend } from "../backend";
 import { openPage, openPageInNewTab } from "../router";
@@ -17,8 +17,6 @@ import { createMembershipResource, groupsContainEdit } from "../resultMembership
 import { referenceRevision } from "../referenceKeys";
 import { FIND_REFERENCES_ATTR, FIND_REFERENCES_PAGE_ATTR } from "../inpageFind";
 import { bindOutlineSelection, createOutlineOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
-import { createContextCycleState } from "../contextCycleSetting";
-import { ContextCycleButton } from "./ContextCycleButton";
 
 // Block-level "linked references": the blocks that reference THIS block (via
 // `((uuid))` / `[..](((uuid)))` / `{{embed ((uuid))}}`), grouped by page. Toggled
@@ -48,8 +46,6 @@ export function BlockReferences(props: { id: string }): JSX.Element {
   const { groupCollapsed, setGroupCollapsed, setAll } = createKeyedGroupCollapse(groupKey);
   const setAllGroups = (value: boolean) =>
     setAll(groups() ?? [], value);
-  const contextCycle = createContextCycleState();
-  createEffect(on(() => props.id, () => contextCycle.reset(), { defer: true }));
 
   return (
     <>
@@ -63,7 +59,6 @@ export function BlockReferences(props: { id: string }): JSX.Element {
               <button type="button" onClick={() => setAllGroups(bulkCollapseTarget(groups() ?? [], groupCollapsed))}>{t(bulkCollapseTarget(groups() ?? [], groupCollapsed) ? "editor-references-collapse-all" : "editor-references-expand-all")}</button>
             </span>
           </Show>
-          <ContextCycleButton state={contextCycle} />
         </div>
         <For each={groups()}>
           {(g) => {
@@ -99,7 +94,7 @@ export function BlockReferences(props: { id: string }): JSX.Element {
               <div class="reference-blocks" ref={el => registerOutlineBlankZone(el, owner)}>
                 {/* OG shows each referrer's ancestor breadcrumb in the block-ref
                     panel (:breadcrumb-show? true) for "where does this live" context. */}
-                <LiveRefGroup selectionOwner={owner} heightKey={`block-refs:${props.id}`} page={g.page} kind={g.kind} path={g.path} format={g.format} blocks={g.blocks} surface="ref" showBreadcrumb siblingContext={contextCycle.expansion} />
+                <LiveRefGroup selectionOwner={owner} heightKey={`block-refs:${props.id}`} page={g.page} kind={g.kind} path={g.path} format={g.format} blocks={g.blocks} surface="ref" showBreadcrumb />
               </div>
               </Show>
             </div>;

@@ -14,6 +14,7 @@ import { route } from "../router";
 import { UnlinkedReferences } from "./UnlinkedReferences";
 import { adoptResults, captureResultsTicket } from "../queryResultsEpoch";
 import { expectOrderedIn } from "../testOrder.test.support";
+import { resetContextCycleForTests } from "../contextCycleSetting";
 
 beforeAll(async () => {
   await initParser();
@@ -21,6 +22,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetContextCycleForTests();
   resetStore();
   setRightSidebar([]);
   applySidebarSession({ right: false, items: [] });
@@ -309,8 +311,10 @@ describe("LiveRefGroup sibling context (Show context)", () => {
   const leaf = (id: string, raw: string): BlockDto => ({ id, raw, collapsed: false, children: [] });
   const blockIds = (root: HTMLElement) =>
     [...root.querySelectorAll<HTMLElement>(".ls-block")].map((element) => element.getAttribute("data-block-id"));
+  const rowButton = (root: HTMLElement, id: string) =>
+    root.querySelector<HTMLButtonElement>(`[data-ref-context-row="${id}"] [data-context-cycle-button]`);
 
-  it("expands only the requested same-parent siblings above and below each hit, keeping order and no writes", async () => {
+  it("gives each link row its own Show context button that cycles below then above without writes", async () => {
     const hit = leaf("hit", "Hit [[Target]]");
     const page: PageDto = {
       name: "Context", title: "Context", kind: "page", pre_block: null,
@@ -321,47 +325,68 @@ describe("LiveRefGroup sibling context (Show context)", () => {
     };
     loadSingle(page);
     const save = vi.spyOn(backend(), "pageSubmit");
-    const [expansion, setExpansion] = createSignal({ above: 0, below: 0 });
     const { root, dispose } = mount(() => (
-      <LiveRefGroup page="Context" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager siblingContext={expansion} />
+      <LiveRefGroup page="Context" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager />
     ));
     try {
       await expect.poll(() => root.textContent).toContain("Hit [[Target]]");
       expect(root.textContent).not.toContain("Above one");
       expect(root.textContent).not.toContain("Below one");
-
-      setExpansion({ above: 0, below: 2 });
-      await expect.poll(() => root.textContent).toContain("Below two");
-      expect(root.textContent).not.toContain("Below three");
-      expect(root.textContent).not.toContain("Above two");
-      expect(blockIds(root)).toEqual(["hit", "below-1", "below-2"]);
-
-      setExpansion({ above: 2, below: 2 });
+      const button = rowButton(root, "hit")!;
+      expect(button).not.toBeNull();
+      expect(button.title).toContain("10 below");
+      button.click();
+      await expect.poll(() => root.textContent).toContain("Below three");
+      expect(root.textContent).not.toContain("Above one");
+      expect(blockIds(root)).toEqual(["hit", "below-1", "below-2", "below-3"]);
+      expect(button.title).toContain("5 above");
+      button.click();
       await expect.poll(() => root.textContent).toContain("Above two");
-      expect(blockIds(root)).toEqual(["above-1", "above-2", "hit", "below-1", "below-2"]);
+      expect(blockIds(root)).toEqual(["above-1", "above-2", "hit", "below-1", "below-2", "below-3"]);
       expect(save).not.toHaveBeenCalled();
     } finally {
       dispose();
     }
   });
 
-  it("merges overlapping sibling context around multiple hits in one parent group", async () => {
+  it("keeps each link's cycle state independent and merges overlapping sibling context", async () => {
+    resetContextCycleForTests([{ direction: "both", count: 1 }]);
     const hit1 = leaf("hit-1", "First hit [[Target]]");
     const hit2 = leaf("hit-2", "Second hit [[Target]]");
     const page: PageDto = {
       name: "Merged", title: "Merged", kind: "page", pre_block: null,
-      blocks: [{ id: "parent", raw: "Parent", collapsed: false, children: [
-        leaf("a", "Before"), hit1, leaf("b", "Between"), hit2, leaf("c", "After"),
-      ] }],
+      blocks: [
+        { id: "parent", raw: "Parent", collapsed: false, children: [
+          leaf("a", "Before"), hit1, leaf("b", "Between"), hit2, leaf("c", "After"),
+        ] },
+        { id: "other-parent", raw: "Other parent", collapsed: false, children: [
+          leaf("other-hit", "Other hit [[Target]]"), leaf("other-between", "Other between"), leaf("other-after", "Other after"),
+        ] },
+      ],
     };
     loadSingle(page);
+    const otherHit = leaf("other-hit", "Other hit [[Target]]");
     const { root, dispose } = mount(() => (
-      <LiveRefGroup page="Merged" kind="page" blocks={[hit1, hit2]} surface="ref" showBreadcrumb eager
-        siblingContext={() => ({ above: 1, below: 1 })} />
+      <LiveRefGroup page="Merged" kind="page" blocks={[hit1, hit2, otherHit]} surface="ref" showBreadcrumb eager />
     ));
     try {
-      await expect.poll(() => root.textContent).toContain("Between");
-      expect(blockIds(root)).toEqual(["a", "hit-1", "b", "hit-2", "c"]);
+      await expect.poll(() => root.textContent).toContain("First hit");
+      expect(root.textContent).not.toContain("Between");
+      expect(root.textContent).not.toContain("Other between");
+
+      rowButton(root, "hit-1")!.click();
+      await expect.poll(() => blockIds(root)).toEqual(["a", "hit-1", "b", "hit-2", "other-hit"]);
+      expect(blockIds(root)).not.toContain("c");
+      expect(root.textContent).not.toContain("Other between");
+
+      rowButton(root, "hit-2")!.click();
+      await expect.poll(() => root.textContent).toContain("After");
+      expect(blockIds(root)).toEqual(["a", "hit-1", "b", "hit-2", "c", "other-hit"]);
+      expect(root.textContent).not.toContain("Other between");
+
+      rowButton(root, "other-hit")!.click();
+      await expect.poll(() => root.textContent).toContain("Other between");
+      expect(root.textContent).not.toContain("Other after");
     } finally {
       dispose();
     }
@@ -375,14 +400,47 @@ describe("LiveRefGroup sibling context (Show context)", () => {
     };
     loadSingle(page);
     const { root, dispose } = mount(() => (
-      <LiveRefGroup page="Roots" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager
-        siblingContext={() => ({ above: 1, below: 1 })} />
+      <LiveRefGroup page="Roots" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager />
     ));
     try {
+      await expect.poll(() => root.textContent).toContain("Root hit");
+      rowButton(root, "root-hit")!.click();
       await expect.poll(() => root.textContent).toContain("Root after");
+      expect(blockIds(root)).toEqual(["root-hit", "root-after"]);
+      rowButton(root, "root-hit")!.click();
+      await expect.poll(() => root.textContent).toContain("Root before");
       expect(blockIds(root)).toEqual(["root-before", "root-hit", "root-after"]);
     } finally {
       dispose();
+    }
+  });
+
+  it("offers the show-context button inside a block-link popup, not a page-link popup", async () => {
+    const hit = leaf("hit", "Hit [[Target]]");
+    const page: PageDto = {
+      name: "Popup", title: "Popup", kind: "page", pre_block: null,
+      blocks: [{ id: "parent", raw: "Parent", collapsed: false, children: [
+        leaf("prev", "Previous sibling"), hit, leaf("next", "Next sibling"),
+      ] }],
+    };
+    loadSingle(page);
+    const blockPreview = mount(() => (
+      <LiveRefGroup page="Popup" kind="page" blocks={[hit]} surface="preview" rowContext eager />
+    ));
+    const pagePreview = mount(() => (
+      <LiveRefGroup page="Popup" kind="page" blocks={[hit]} surface="preview" eager />
+    ));
+    try {
+      await expect.poll(() => blockPreview.root.textContent).toContain("Hit [[Target]]");
+      expect(pagePreview.root.querySelector("[data-context-cycle-button]")).toBeNull();
+      rowButton(blockPreview.root, "hit")!.click();
+      await expect.poll(() => blockPreview.root.textContent).toContain("Next sibling");
+      expect(blockPreview.root.textContent).not.toContain("Previous sibling");
+      rowButton(blockPreview.root, "hit")!.click();
+      await expect.poll(() => blockPreview.root.textContent).toContain("Previous sibling");
+    } finally {
+      blockPreview.dispose();
+      pagePreview.dispose();
     }
   });
 });

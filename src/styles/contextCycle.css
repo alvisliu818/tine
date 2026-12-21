@@ -21,12 +21,21 @@
   opacity: 0.4;
   cursor: default;
 }
-.block-references-header {
-  flex-wrap: wrap;
-  gap: 6px;
+/* Per-link context row: the button sits at the row's top end; the first line
+   reserves just enough room so text never runs under it. */
+.ref-context-row {
+  position: relative;
 }
-.block-references-header .context-cycle-button {
-  margin-inline-start: auto;
+.ref-context-row > .context-cycle-button {
+  position: absolute;
+  z-index: 1;
+  top: 1px;
+  inset-inline-end: 0;
+}
+.ref-context-row.ref-context-hit > .ls-block > .block-main,
+.ref-context-row.ref-context-hit > .ref-breadcrumb,
+.ref-context-row.ref-context-hit > .reference-excerpt-row {
+  padding-inline-end: 78px;
 }
 
 .context-cycle-editor {
