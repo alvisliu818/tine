@@ -62,11 +62,15 @@ describe("structuredHtmlOutline", () => {
       "<blockquote><p>Quoted</p></blockquote>",
       "<pre><code>const x = 1;</code></pre>",
     ].join(""), "Heading\nA link and note.\nQuoted\nconst x = 1;");
-    expect(outline?.map((node) => node.raw)).toEqual([
-      "## Heading",
-      "A [link](https://example.com/x) and _note_.",
-      "> Quoted",
-      "```\nconst x = 1;\n```",
+    expect(outline).toEqual([
+      {
+        raw: "## Heading",
+        children: [
+          { raw: "A [link](https://example.com/x) and _note_.", children: [] },
+          { raw: "> Quoted", children: [] },
+          { raw: "```\nconst x = 1;\n```", children: [] },
+        ],
+      },
     ]);
   });
 

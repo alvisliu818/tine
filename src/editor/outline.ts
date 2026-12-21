@@ -111,6 +111,7 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
   };
   const roots: OutlineNode[] = [];
   const stack: Frame[] = [];
+  const headings: { level: number; node: OutlineNode }[] = [];
   let sawBlank = false;
 
   // Attach `node` at indentation `col`: pop deeper/equal frames, then nest under
@@ -180,8 +181,36 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
       top.node.raw += "\n" + stripWs(line, top.contentStart);
       continue;
     }
-    // Otherwise its own block (heading / paragraph line / loose text). Like a
-    // flat plain-text paste, a block never absorbs the lines that follow it.
+    // Markdown headings become outline parents: a heading nests under the
+    // nearest open heading with a smaller level, and following content (until
+    // the next heading of the same or higher level) becomes its children.
+    // The heading marker text stays in the block so the renderer keeps heading
+    // styling; the outline depth comes from the heading level.
+    const heading = format === "md" ? /^(#{1,6})(?:[ \t]+|$)/.exec(line.trim()) : null;
+    if (heading) {
+      const level = heading[1].length;
+      while (headings.length && headings[headings.length - 1].level >= level) headings.pop();
+      const node: OutlineNode = { raw: line.trim(), children: [] };
+      if (headings.length) headings[headings.length - 1].node.children.push(node);
+      else roots.push(node);
+      headings.push({ level, node });
+      // Replace the indentation stack with the heading ancestors (negative
+      // columns), so any following block/bullet at column >= 0 nests inside the
+      // current heading instead of becoming a root sibling.
+      stack.length = 0;
+      for (let h = 0; h < headings.length; h++) {
+        stack.push({
+          col: h - headings.length,
+          contentStart: 0,
+          kind: "block",
+          node: headings[h].node,
+        });
+      }
+      sawBlank = false;
+      continue;
+    }
+    // Otherwise its own block (paragraph line / loose text). Like a flat
+    // plain-text paste, a block never absorbs the lines that follow it.
     const node: OutlineNode = { raw: line.trim(), children: [] };
     place(indent, node);
     stack.push({ col: indent, contentStart: indent, kind: "block", node });

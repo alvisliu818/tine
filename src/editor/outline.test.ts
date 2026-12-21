@@ -65,11 +65,13 @@ describe("parseOutline", () => {
     ]);
   });
 
-  it("does NOT drop headings/paragraphs that sit before or between bullets", () => {
-    // Markdown with headings + paragraphs + a `- ` list, intermixed. Regression
-    // for the paste bug where pre-bullet content was dropped and post-bullet
-    // content was swallowed into the last bullet as a continuation.
+  it("nests headings and following content into an outline parent-child tree", () => {
+    // Markdown with headings + paragraphs + a `- ` list, intermixed. Each
+    // heading owns the content until the next heading of the same or higher
+    // level; content before the first heading stays at the root.
     const text = [
+      "preface",
+      "",
       "# Summary",
       "",
       "The paper studies shortest-path network design.",
@@ -86,14 +88,62 @@ describe("parseOutline", () => {
       "The ILP is solved by branch-and-price.",
     ].join("\n");
     expect(parseOutline(text)).toEqual([
-      { raw: "# Summary", children: [] },
-      { raw: "The paper studies shortest-path network design.", children: [] },
-      { raw: "## Strengths", children: [] },
-      { raw: "the paper is well written", children: [] },
-      { raw: "it studies a relevant problem", children: [] },
-      { raw: "## Weaknesses", children: [] },
-      { raw: "I would be in favor of accepting.", children: [] },
-      { raw: "The ILP is solved by branch-and-price.", children: [] },
+      { raw: "preface", children: [] },
+      {
+        raw: "# Summary",
+        children: [
+          { raw: "The paper studies shortest-path network design.", children: [] },
+          {
+            raw: "## Strengths",
+            children: [
+              { raw: "the paper is well written", children: [] },
+              { raw: "it studies a relevant problem", children: [] },
+            ],
+          },
+          {
+            raw: "## Weaknesses",
+            children: [
+              { raw: "I would be in favor of accepting.", children: [] },
+              { raw: "The ILP is solved by branch-and-price.", children: [] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("skips heading levels without inventing empty parents, and replaces the heading stack on a higher heading", () => {
+    const text = "## A\n\npara a\n\n#### D\n\npara d\n\n### C\n\npara c\n\n# B\n\npara b";
+    expect(parseOutline(text)).toEqual([
+      {
+        raw: "## A",
+        children: [
+          { raw: "para a", children: [] },
+          {
+            raw: "#### D",
+            children: [{ raw: "para d", children: [] }],
+          },
+          {
+            raw: "### C",
+            children: [{ raw: "para c", children: [] }],
+          },
+        ],
+      },
+      {
+        raw: "# B",
+        children: [{ raw: "para b", children: [] }],
+      },
+    ]);
+  });
+
+  it("keeps headings inside fenced code literal instead of making them outline parents", () => {
+    const code = "```md\n# not a heading\n## still code\n```";
+    expect(parseOutline(`${code}\n\n# Real heading\n\nunder it`)).toEqual([
+      { raw: `${code}\n`, children: [] },
+      {
+        raw: "# Real heading",
+        children: [{ raw: "under it", children: [] }],
+      },
     ]);
   });
 

@@ -302,7 +302,7 @@ describe("multiline paste into editor-visible empty blocks", () => {
     }
   });
 
-  it("parses Markdown ATX headings as blocks", () => {
+  it("parses Markdown ATX headings as nested outline blocks", () => {
     const block: BlockDto = { id: "12121212-1212-4212-8212-121212121212", raw: "", collapsed: false, children: [] };
     loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
     startEditing(block.id, 0);
@@ -311,7 +311,9 @@ describe("multiline paste into editor-visible empty blocks", () => {
     ));
     try {
       paste(maybeEditorIn(root) as EditorDriver, "# heading\nbody");
-      expect(pageByName("Paste")!.roots.map((id) => doc.byId[id].raw)).toEqual(["# heading", "body"]);
+      const roots = pageByName("Paste")!.roots;
+      expect(roots.map((id) => doc.byId[id].raw)).toEqual(["# heading"]);
+      expect(doc.byId[roots[0]].children.map((id) => doc.byId[id].raw)).toEqual(["body"]);
     } finally {
       dispose();
     }

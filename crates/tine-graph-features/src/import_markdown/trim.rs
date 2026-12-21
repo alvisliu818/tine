@@ -4,8 +4,9 @@
 //! Either switch on makes the imported body an outline: the page header (the
 //! import record properties) stays at the top, the body is parsed into page
 //! blocks by the same reader a template's `<% imported content %>` uses, every
-//! block is trimmed, and the blocks are written back as bullets. Both off is
-//! not this module's business: the caller keeps the file's own bytes.
+//! block is trimmed, and the blocks are written back as bullets. With both off
+//! the caller only reaches this module for Markdown headings, which still turn
+//! into outline parent-child blocks without trimming the file's bytes.
 //!
 //! Nothing here recognizes a literal container on its own (I-12): the ranges
 //! come from `tine_core::block_regions`, so a fence, source block, example,
@@ -123,7 +124,7 @@ fn trim_line_spaces(raw: &str, lines: &mut [String]) {
 }
 
 /// The literal containers of `raw` as (first line start, end) byte ranges.
-fn literal_containers(raw: &str) -> Vec<(usize, usize)> {
+pub(super) fn literal_containers(raw: &str) -> Vec<(usize, usize)> {
     let regions = tine_core::block_regions::parse_document(raw, false);
     if regions.quarantined {
         return Vec::new();
@@ -230,12 +231,12 @@ mod tests {
     fn a_trimmed_page_keeps_its_header_and_becomes_an_outline() {
         let content = "imported-at:: 2026-12-20T10:00:00\nimported-from:: 'C:/vault/note.md'\n\n# Heading   \n\n  prose line  \n\n```sh\n  keep  \n```\n";
         let text = trim_imported_content(content, BOTH);
-        // The record properties stay the page header; the body is one outline
-        // bullet (the page reader's blocks), its lines trimmed, the fence's
-        // content untouched.
+        // The record properties stay the page header; the heading owns its
+        // section as child outline blocks (prose and the fenced code block),
+        // their edges trimmed while the fence's content stays untouched.
         assert_eq!(
             text,
-            "imported-at:: 2026-12-20T10:00:00\nimported-from:: 'C:/vault/note.md'\n\n- # Heading\n\n  prose line\n\n  ```sh\n    keep  \n  ```\n"
+            "imported-at:: 2026-12-20T10:00:00\nimported-from:: 'C:/vault/note.md'\n\n- # Heading\n\t- prose line\n\t- ```sh\n\t    keep  \n\t  ```\n"
         );
     }
 }

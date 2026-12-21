@@ -117,7 +117,8 @@ pub struct ImportMarkdownProgress {
 /// default). Blank edge lines and edge spaces of each line are dropped from
 /// every imported block; with either on, the imported body is written as an
 /// outline rather than as the file's own bytes. [`ImportTrimOptions::default`]
-/// keeps the old behaviour byte for byte.
+/// keeps the file's bytes except Markdown headings, which still become nested
+/// outline blocks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportTrimOptions {
@@ -663,9 +664,10 @@ fn import_candidate(
     );
     let source_path = absolute_source_path(path);
     let content = add_import_properties(&rewritten, imported_at, &source_path);
-    // Either trim switch on rewrites the body as a trimmed outline; both off
-    // keeps the file's own bytes.
-    let content = if trim.any() {
+    // Either trim switch on rewrites the body as a trimmed outline; with both
+    // off the file keeps its own bytes unless Markdown headings build an
+    // outline parent-child structure.
+    let content = if trim.any() || has_markdown_headings(split_import_header(&content).1) {
         trim_imported_content(&content, trim)
     } else {
         content
@@ -1133,7 +1135,21 @@ fn split_import_header(content: &str) -> (&str, &str) {
 
 /// The imported body as page blocks: headings, paragraphs and lists parsed by
 /// the page reader, each emitted later as one outline block at the placeholder.
+/// Markdown ATX headings build an outline parent-child tree: content until the
+/// next heading of the same or higher level becomes the heading block's child.
 fn import_body_blocks(body: &str) -> Vec<BlockDto> {
+    let items = markdown_outline_items(body);
+    if !items
+        .iter()
+        .any(|item| matches!(item, OutlineItem::Heading { .. }))
+    {
+        return import_body_blocks_raw(body);
+    }
+    let mut at = 0;
+    build_outline_items(&items, &mut at, 0)
+}
+
+fn import_body_blocks_raw(body: &str) -> Vec<BlockDto> {
     let text = body.trim_matches(['\r', '\n']);
     if text.trim().is_empty() {
         return Vec::new();
@@ -1154,6 +1170,236 @@ fn import_body_blocks(body: &str) -> Vec<BlockDto> {
         );
     }
     blocks
+}
+
+enum OutlineItem {
+    Heading { level: u8, raw: String },
+    Block(BlockDto),
+    Bullet { indent: usize, block: BlockDto },
+}
+
+fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) -> Vec<BlockDto> {
+    let mut out = Vec::new();
+    while *at < items.len() {
+        match &items[*at] {
+            OutlineItem::Heading { level, .. } if *level <= parent_level => break,
+            OutlineItem::Heading { level, raw } => {
+                let level = *level;
+                let raw = raw.clone();
+                *at += 1;
+                let children = build_outline_items(items, at, level);
+                out.push(BlockDto {
+                    raw,
+                    children,
+                    ..Default::default()
+                });
+            }
+            OutlineItem::Bullet { .. } => out.extend(take_outline_bullets(items, at, 0)),
+            OutlineItem::Block(block) => {
+                out.push(block.clone());
+                *at += 1;
+            }
+        }
+    }
+    out
+}
+
+fn take_outline_bullets(items: &[OutlineItem], at: &mut usize, min_indent: usize) -> Vec<BlockDto> {
+    let mut out = Vec::new();
+    while *at < items.len() {
+        let OutlineItem::Bullet { indent, block } = &items[*at] else {
+            break;
+        };
+        if *indent < min_indent {
+            break;
+        }
+        let base = *indent;
+        let mut node = block.clone();
+        *at += 1;
+        if let Some(OutlineItem::Bullet { indent: next, .. }) = items.get(*at) {
+            if *next > base {
+                node.children = take_outline_bullets(items, at, base + 1);
+            }
+        }
+        out.push(node);
+    }
+    out
+}
+
+fn has_markdown_headings(body: &str) -> bool {
+    let containers = trim::literal_containers(body);
+    let mut offset = 0usize;
+    for line in body.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let text = line.trim_end_matches(['\r', '\n']);
+        if containers
+            .iter()
+            .any(|(from, to)| *from <= start && start < *to)
+        {
+            continue;
+        }
+        if markdown_heading_level(text).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
+    let containers = trim::literal_containers(body);
+    let mut lines: Vec<(usize, &str)> = Vec::new();
+    let mut offset = 0usize;
+    for line in body.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        lines.push((start, line.trim_end_matches(['\r', '\n'])));
+    }
+    let mut items = Vec::new();
+    let mut paragraph = String::new();
+    let mut bullet_stack: Vec<(usize, usize, usize)> = Vec::new();
+    let mut li = 0usize;
+    while li < lines.len() {
+        let (start, text) = lines[li];
+        if let Some((_, range_end)) = containers
+            .iter()
+            .find(|(from, to)| *from <= start && start < *to)
+            .copied()
+        {
+            let mut next = li + 1;
+            while next < lines.len() && lines[next].0 < range_end {
+                next += 1;
+            }
+            let raw = lines[li..next]
+                .iter()
+                .map(|(_, text)| *text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            bullet_stack.clear();
+            items.push(OutlineItem::Block(BlockDto {
+                raw,
+                ..Default::default()
+            }));
+            li = next;
+            continue;
+        }
+        if text.trim().is_empty() {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            bullet_stack.clear();
+            li += 1;
+            continue;
+        }
+        let indent = leading_ws_len(text);
+        if let Some((col, content_start, content)) = markdown_list_bullet(text) {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            while bullet_stack.last().is_some_and(|&(c, _, _)| c >= col) {
+                bullet_stack.pop();
+            }
+            let index = items.len();
+            items.push(OutlineItem::Bullet {
+                indent: col,
+                block: BlockDto {
+                    raw: content.to_owned(),
+                    ..Default::default()
+                },
+            });
+            bullet_stack.push((col, content_start, index));
+            li += 1;
+            continue;
+        }
+        if let Some(&(_, content_start, index)) = bullet_stack.last() {
+            if indent >= content_start {
+                if let OutlineItem::Bullet { block, .. } = &mut items[index] {
+                    block.raw.push('\n');
+                    block.raw.push_str(strip_leading_ws(text, content_start));
+                }
+                li += 1;
+                continue;
+            }
+            bullet_stack.clear();
+        }
+        if let Some(level) = markdown_heading_level(text) {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            items.push(OutlineItem::Heading {
+                level,
+                raw: text.trim().to_owned(),
+            });
+            li += 1;
+            continue;
+        }
+        if !paragraph.is_empty() {
+            paragraph.push('\n');
+        }
+        paragraph.push_str(text);
+        li += 1;
+    }
+    flush_outline_paragraph(&mut paragraph, &mut items);
+    items
+}
+
+fn flush_outline_paragraph(paragraph: &mut String, items: &mut Vec<OutlineItem>) {
+    if paragraph.trim().is_empty() {
+        paragraph.clear();
+        return;
+    }
+    let raw = std::mem::take(paragraph);
+    items.push(OutlineItem::Block(BlockDto {
+        raw,
+        ..Default::default()
+    }));
+}
+
+fn leading_ws_len(text: &str) -> usize {
+    text.bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()
+}
+
+fn strip_leading_ws(text: &str, limit: usize) -> &str {
+    let mut at = 0usize;
+    for (offset, byte) in text.bytes().enumerate() {
+        if at >= limit || !matches!(byte, b' ' | b'\t') {
+            break;
+        }
+        at = offset + 1;
+    }
+    &text[at..]
+}
+
+fn markdown_list_bullet(line: &str) -> Option<(usize, usize, &str)> {
+    let col = leading_ws_len(line);
+    let rest = &line[col..];
+    let marker = rest.chars().next()?;
+    if !matches!(marker, '-' | '*' | '+') {
+        return None;
+    }
+    let after = &rest[marker.len_utf8()..];
+    if after.is_empty() {
+        return Some((col, col + marker.len_utf8(), ""));
+    }
+    if !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let ws = leading_ws_len(after);
+    Some((col, col + marker.len_utf8() + ws, &after[ws..]))
+}
+
+fn markdown_heading_level(line: &str) -> Option<u8> {
+    if leading_ws_len(line) > 3 {
+        return None;
+    }
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &trimmed[hashes..];
+    if rest.is_empty() || rest.starts_with([' ', '\t']) {
+        Some(hashes as u8)
+    } else {
+        None
+    }
 }
 
 /// One parsed page block as the template emitter's shape. The parsed block has
@@ -2076,13 +2322,64 @@ mod tests {
         .unwrap();
         assert_eq!(result.pages_imported, 1, "{result:?}");
         let page = page_text(&fixture, "Trimmed");
-        // The import record stays the page header; the body becomes one outline
-        // bullet whose lines lost their edge spaces, the fence keeping all of its.
+        // The heading owns the section as child outline blocks; the prose and
+        // fence lost their edge spaces, the fence content kept all of its.
         assert!(page.contains("\n- # Kept heading\n"), "{page}");
-        assert!(page.contains("\n  prose with edges\n"), "{page}");
+        assert!(page.contains("\t- prose with edges\n"), "{page}");
+        assert!(page.contains("\t- ```sh\n"), "{page}");
         assert!(page.contains("    code  \n"), "{page}");
         assert!(!page.contains("Kept heading   "), "{page}");
         assert!(!page.contains("prose with edges  "), "{page}");
+    }
+
+    #[test]
+    fn markdown_headings_import_as_a_nested_outline() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("outline.md");
+        fs::write(
+            &source,
+            "preface\n\n# Chapter\n\nIntro paragraph.\n\n## Section\n\n- point one\n- point two\n\n### Detail\n\nDeep text.\n\n## Next\n\nSibling text.\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Outline"),
+            None,
+            ImportTrimOptions {
+                blank_lines: true,
+                line_spaces: true,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Outline");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 2, "{page}");
+        assert_eq!(raw(&doc.roots[0]), "preface");
+        let chapter = &doc.roots[1];
+        assert_eq!(raw(chapter), "# Chapter");
+        let chapter_children: Vec<&str> = chapter.children.iter().map(|b| b.raw()).collect();
+        // `## Next` is a sibling of `## Section` under `# Chapter`, not a
+        // child of `### Detail`.
+        assert_eq!(
+            chapter_children,
+            ["Intro paragraph.", "## Section", "## Next"]
+        );
+        let section = &chapter.children[1];
+        let section_children: Vec<&str> = section.children.iter().map(|b| b.raw()).collect();
+        assert_eq!(section_children, ["point one", "point two", "### Detail"]);
+        let detail = &section.children[2];
+        assert_eq!(detail.children.len(), 1, "{page}");
+        assert_eq!(raw(&detail.children[0]), "Deep text.");
+        let next = &chapter.children[2];
+        assert_eq!(next.children.len(), 1, "{page}");
+        assert_eq!(raw(&next.children[0]), "Sibling text.");
     }
 
     #[test]
@@ -2282,7 +2579,7 @@ mod tests {
         let page = page_text(&fixture, "Renamed");
         assert!(
             page.ends_with(
-                "# Title\r\n\r\n- item\r\n  - nested\r\n\r\n- ## 概述\r\n  - 子项\r\n- 多行\r\n  第二行\r\n"
+                "- # Title\r\n  - item\r\n    - nested\r\n\r\n- ## 概述\r\n  - 子项\r\n- 多行\r\n  第二行\r\n"
             ),
             "{page}"
         );
