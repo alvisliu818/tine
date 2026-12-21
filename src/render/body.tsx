@@ -221,7 +221,7 @@ function renderBlock(b: AstBlock, blockId?: string, macroExpansion = false, form
     case "latex_env":
       return <MathView tex={`\\begin{${b.name}}${b.content}\\end{${b.name}}`} display={true} spanAttrs={coarseSpanAttrs(b.span)} />;
     case "raw_html":
-      return renderRawHtml(b.text, coarseSpanAttrs(b.span));
+      return renderRawHtml(b.text, coarseSpanAttrs(b.span), blockId);
     case "footnote_def":
       return (
         <div class="footnote-def" {...(coarseSpanAttrs(b.span) ?? {})}>
@@ -239,7 +239,7 @@ function renderBlock(b: AstBlock, blockId?: string, macroExpansion = false, form
       // src/main/frontend/components/block.cljs:3266-3271). Tine's bounded
       // transcriber is the safe-read equivalent.
       const html = hiccupToHtml(b.v);
-      if (html !== null) return renderSanitizedHtml(html, coarseSpanAttrs(b.span));
+      if (html !== null) return renderSanitizedHtml(html, coarseSpanAttrs(b.span), blockId);
       return <span class="ast-hiccup" {...(coarseSpanAttrs(b.span) ?? {})}>{b.v}</span>;
   }
 }

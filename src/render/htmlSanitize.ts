@@ -99,7 +99,14 @@ export function localImagePath(src: string): string | null {
 }
 
 export interface HtmlIframe { src: string; width?: string; height?: string }
-export interface HtmlPresentation { html: string; localImages: (string | null)[]; iframe: HtmlIframe | null }
+export interface HtmlPresentation {
+  html: string;
+  localImages: (string | null)[];
+  /** Relative graph-resource `src` values (`assets/…`, `../assets/…`) aligned
+   *  with surviving sanitized images; resolved to blobs by the renderer. */
+  graphImages: (string | null)[];
+  iframe: HtmlIframe | null;
+}
 
 /** Raw HTML presentation owner: parse once in an inert DOM, optionally select
  * the sandboxed HTTP(S) iframe, otherwise sanitize in place. Local image paths
@@ -122,9 +129,10 @@ export function rawHtmlPresentation(text: string, allowIframe = false): HtmlPres
       if (!attr || !/^\d+(?:\.\d+)?(?:px|%)?$/i.test(attr)) return undefined;
       return /^\d+(?:\.\d+)?$/.test(attr) ? `${attr}px` : attr;
     };
-    return { html: "", localImages: [], iframe: { src, width: dimension("width"), height: dimension("height") } };
+    return { html: "", localImages: [], graphImages: [], iframe: { src, width: dimension("width"), height: dimension("height") } };
   }
   const paths = new WeakMap<Element, string>();
+  const graphs = new WeakMap<Element, string>();
   for (const element of root.querySelectorAll("[src], [poster]")) {
     for (const attr of ["src", "poster"] as const) {
       const value = element.getAttribute(attr);
@@ -134,6 +142,11 @@ export function rawHtmlPresentation(text: string, allowIframe = false): HtmlPres
       if (decision === "local-candidate" && attr === "src" && element.localName === "img") {
         const path = localImagePath(value);
         if (path !== null) paths.set(element, path);
+        else {
+          const trimmed = value.trim();
+          // A relative graph resource; protocol-relative URLs stay browser-owned.
+          if (trimmed && !trimmed.startsWith("//")) graphs.set(element, trimmed);
+        }
       }
     }
   }
@@ -152,5 +165,11 @@ export function rawHtmlPresentation(text: string, allowIframe = false): HtmlPres
   });
   for (const anchor of root.querySelectorAll("a[href]")) deferAnchorHref(anchor);
   for (const [element, kept] of colors) if (root.contains(element)) element.setAttribute("style", kept);
-  return { html: root.innerHTML, localImages: [...root.querySelectorAll("img")].map((image) => paths.get(image) ?? null), iframe: null };
+  const images = [...root.querySelectorAll("img")];
+  return {
+    html: root.innerHTML,
+    localImages: images.map((image) => paths.get(image) ?? null),
+    graphImages: images.map((image) => graphs.get(image) ?? null),
+    iframe: null,
+  };
 }

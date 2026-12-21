@@ -240,7 +240,7 @@ function renderInline(s: Inline, blockId?: string, spanMode = true, macroExpansi
     case "fnref":
       return <sup class="footnote-ref" {...((spanMode ? coarseSpanAttrs(s.span) : undefined) ?? {})}>{s.name}</sup>;
     case "inline_html":
-      return renderRawHtml(s.text, spanMode ? coarseSpanAttrs(s.span) : undefined);
+      return renderRawHtml(s.text, spanMode ? coarseSpanAttrs(s.span) : undefined, blockId);
     case "email":
       return renderEmail(s.text, spanMode ? coarseSpanAttrs(s.span) : undefined);
     case "entity":
@@ -252,7 +252,7 @@ function renderInline(s: Inline, blockId?: string, spanMode = true, macroExpansi
       // src/main/frontend/components/block.cljs:1617-1621). Tine's bounded
       // transcriber is the safe-read equivalent.
       const html = hiccupToHtml(s.v);
-      if (html !== null) return renderSanitizedHtml(html, spanMode ? coarseSpanAttrs(s.span) : undefined);
+      if (html !== null) return renderSanitizedHtml(html, spanMode ? coarseSpanAttrs(s.span) : undefined, blockId);
       return spanMode && s.span ? <span {...(coarseSpanAttrs(s.span) ?? {})}>{s.v}</span> : <>{s.v}</>;
   }
 }

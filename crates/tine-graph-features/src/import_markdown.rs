@@ -11,7 +11,8 @@
 //! `assets/` directory and the references are rewritten to the stored asset
 //! path relative to the imported page. Supported reference forms:
 //! `![alt](path)`, Obsidian `![[file.png]]` / `![[file.png|alias]]`, and HTML
-//! `<img src="path">`. Fenced code blocks, inline code and escaped syntax are
+//! `<img src="path">` (the tag and its attributes are kept; only `src` is
+//! rewritten). Fenced code blocks, inline code and escaped syntax are
 //! left untouched; remote URLs and unresolved references stay as written.
 //!
 //! Pages are written through the page host's guarded operation (the same
@@ -1911,7 +1912,10 @@ mod tests {
         assert!(wiki.contains("imported-from: '"), "{wiki}");
         assert!(wiki.contains("Wiki.md](file:///"), "{wiki}");
         let html = page_text(&fixture, "html");
-        assert!(html.contains("![x](../assets/photo.jpg)\n"), "{html}");
+        assert!(
+            html.contains("<img src=\"../assets/photo.jpg\" alt=\"x\">\n"),
+            "{html}"
+        );
         let code = page_text(&fixture, "Code");
         assert!(
             code.contains("```\n![x](pics/photo.jpg)\n```\n`![](pics/photo.jpg)`\n"),
@@ -2428,7 +2432,7 @@ mod tests {
     }
 
     #[test]
-    fn an_html_image_becomes_a_markdown_image_with_its_alt() {
+    fn an_html_image_keeps_its_tag_and_attributes() {
         let fixture = fixture();
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".obsidian")).unwrap();
@@ -2453,17 +2457,69 @@ mod tests {
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.images_missing, 1, "{result:?}");
         let page = page_text(&fixture, "note");
-        // Tine renders a Markdown image from the graph's assets; a raw-HTML
-        // `<img>` with a page-relative src never loads, so the tag becomes
-        // `![alt](target)` and its style is dropped.
-        assert!(page.contains("![](../assets/pic.png)\n"), "{page}");
+        // A resolvable `<img>` stays an HTML tag with its attributes; only
+        // `src` points at the copied graph asset.
         assert!(
-            page.contains("![图 \\[一\\]](../assets/pic.png)\n"),
+            page.contains("<img src=\"../assets/pic.png\" style=\"zoom:50%;\" />\n"),
             "{page}"
         );
+        assert!(
+            page.contains(
+                "<img src=\"../assets/pic.png\" alt=\"图 [一]\" style=\"width: 50%\" />\n"
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("!["), "{page}");
         // Nothing was copied for a missing image, so its tag is left as written.
         assert!(
             page.contains("<img src=\"assets/gone.png\" alt=\"gone\" />\n"),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn a_details_html_block_stays_one_outline_block_with_its_markup() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let note_dir = dir.path().join("vault");
+        fs::create_dir_all(note_dir.join("assets")).unwrap();
+        fs::write(note_dir.join("assets/groups.jpg"), b"JPG").unwrap();
+        let note = note_dir.join("day09.md");
+        fs::write(
+            &note,
+            "<details>\n<summary>点击展开：工具按业务领域分组</summary>\n<img src=\"assets/groups.jpg\" alt=\"工具按业务领域分组\" />\n</details>\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            Some("day09"),
+            None,
+            ImportTrimOptions {
+                blank_lines: true,
+                line_spaces: true,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "day09");
+        // The whole `<details>` container is one outline block, keeping its
+        // original HTML except for the copied image's `src`.
+        assert!(
+            page.contains(
+                "- <details>\n  <summary>点击展开：工具按业务领域分组</summary>\n  <img src=\"../assets/groups.jpg\" alt=\"工具按业务领域分组\" />\n  </details>\n"
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("<img src=\"assets/groups.jpg\""), "{page}");
+        // One outline bullet holds the whole container; no line was split out.
+        assert_eq!(
+            page.lines().filter(|line| line.starts_with("- ")).count(),
+            1,
             "{page}"
         );
     }

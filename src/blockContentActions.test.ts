@@ -72,6 +72,35 @@ describe("splitBlockContent (pure)", () => {
       "| B |\n| --- |",
     ]);
   });
+
+  it("keeps an HTML details container as one block and preserves its markup", () => {
+    const raw = [
+      "  <details>",
+      "  <summary>点击展开：工具按业务领域分组</summary>",
+      '  <img src="../assets/day08_工具领域分组.jpg" alt="工具按业务领域分组" />',
+      "  </details>",
+      "",
+      "  after  ",
+    ].join("\n");
+    expect(splitBlockContent(raw)).toEqual([
+      "  <details>\n  <summary>点击展开：工具按业务领域分组</summary>\n  <img src=\"../assets/day08_工具领域分组.jpg\" alt=\"工具按业务领域分组\" />\n  </details>",
+      "after",
+    ]);
+  });
+
+  it("keeps nested and unclosed details containers whole", () => {
+    expect(
+      splitBlockContent("<details>\n<details open>\ninner\n</details>\nouter\n</details>\nnext")
+    ).toEqual([
+      "<details>\n<details open>\ninner\n</details>\nouter\n</details>",
+      "next",
+    ]);
+    expect(splitBlockContent("<details>\nline\nstill")).toEqual(["<details>\nline\nstill"]);
+    expect(splitBlockContent("<details>one line</details>\nnext")).toEqual([
+      "<details>one line</details>",
+      "next",
+    ]);
+  });
 });
 
 describe("splitBlocks", () => {

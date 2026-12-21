@@ -2,7 +2,9 @@ import { t } from "../i18n";
 import { Show, createEffect, createMemo, onCleanup, type JSX } from "solid-js";
 import { rawHtmlPresentation } from "./htmlSanitize";
 import { allowLocalFileImages } from "../localFileSettings";
-import { acquireLocalImageBlob } from "../assetCache";
+import { acquireAssetBlob, acquireCachedAssetBlob, acquireLocalImageBlob, assetVersion } from "../assetCache";
+import { pagePathForBlock } from "../pagePathForBlock";
+import { resolveResourcePath } from "../resourcePath";
 import { activateDeferredAnchor } from "../components/ExternalLink";
 import type { SpanDomAttrs } from "./spans";
 import { isQuickShareViewer } from "../publishedBackend";
@@ -36,21 +38,23 @@ function renderIframe(src: string, width?: string, height?: string, spanAttrs?: 
 // other raw HTML is sanitized to the shared allowlist (html_sanitize.ts, mirrored
 // by the Rust export) and rendered LIVE. Handlers/`style`/`<script>` are stripped,
 // so `innerHTML` is XSS-safe here. See ADR 0019.
-export function renderRawHtml(text: string, spanAttrs?: SpanDomAttrs): JSX.Element {
-  return <RawHtmlContent text={text} spanAttrs={spanAttrs} allowIframe />;
+export function renderRawHtml(text: string, spanAttrs?: SpanDomAttrs, blockId?: string): JSX.Element {
+  return <RawHtmlContent text={text} spanAttrs={spanAttrs} blockId={blockId} allowIframe />;
 }
 
 /** The sanitizer-only HTML insertion path. Unlike `renderRawHtml`, this helper
  * never performs iframe dispatch; macro-expanded Hiccup must enter here. */
-export function renderSanitizedHtml(text: string, spanAttrs?: SpanDomAttrs): JSX.Element {
-  return <RawHtmlContent text={text} spanAttrs={spanAttrs} />;
+export function renderSanitizedHtml(text: string, spanAttrs?: SpanDomAttrs, blockId?: string): JSX.Element {
+  return <RawHtmlContent text={text} spanAttrs={spanAttrs} blockId={blockId} />;
 }
 
-// Renders sanitized raw HTML, and — when the user has opted into local-file images
-// (Settings → "Load local-file images") — swaps a blob URL into any `<img>` whose
-// `src` was a local path (the sanitizer strips those, so we re-attach them by
-// document-order match to the scanned paths). Off by default; see ADR 0019.
-function RawHtmlContent(props: { text: string; spanAttrs?: SpanDomAttrs; allowIframe?: boolean }): JSX.Element {
+// Renders sanitized raw HTML and re-attaches graph-local images by
+// document-order match to the scanned sources:
+//  - relative `src` values (`assets/…`, `../assets/…`) resolve through the
+//    graph asset cache and become blob URLs;
+//  - absolute local paths only when the user has opted into local-file images
+//    (Settings → "Load local-file images"; off by default, ADR 0019).
+function RawHtmlContent(props: { text: string; spanAttrs?: SpanDomAttrs; allowIframe?: boolean; blockId?: string }): JSX.Element {
   const presentation = createMemo(() => rawHtmlPresentation(props.text, props.allowIframe));
   if (isQuickShareViewer()) return <Show when={presentation().iframe} fallback={<span class="raw-html" innerHTML={shareHtml(presentation().html, presentation().localImages)} onClick={activateDeferredAnchor} onKeyDown={activateDeferredAnchor} {...(props.spanAttrs ?? {})} />}>
     {(frame) => <ShareMedia url={frame().src} />}
@@ -58,14 +62,40 @@ function RawHtmlContent(props: { text: string; spanAttrs?: SpanDomAttrs; allowIf
   let host: HTMLSpanElement | undefined;
   createEffect(() => {
     const shown = presentation(); // one projection for HTML, iframe and local resources
-    if (!host || !allowLocalFileImages()) return;
+    const localOptIn = allowLocalFileImages();
+    const page = pagePathForBlock(props.blockId);
+    if (!host) return;
     const locals = shown.localImages;
-    if (!locals.some(Boolean)) return;
+    const graphs = shown.graphImages;
+    if (!graphs.some(Boolean) && !(localOptIn && locals.some(Boolean))) return;
     let active = true;
     const releases: (() => void)[] = [];
     host.querySelectorAll("img").forEach((img, idx) => {
-      const path = locals[idx];
-      if (path) void acquireLocalImageBlob(path).then((lease) => {
+      const path = localOptIn ? locals[idx] : null;
+      if (path) {
+        void acquireLocalImageBlob(path).then((lease) => {
+          if (!active) {
+            lease.release();
+            return;
+          }
+          releases.push(lease.release);
+          if (lease.url) img.src = lease.url;
+        });
+        return;
+      }
+      const raw = graphs[idx];
+      if (!raw) return;
+      const rel = resolveResourcePath(raw, page);
+      if (!rel) return;
+      // Subscribe to external-edit invalidation before acquiring.
+      assetVersion(rel);
+      const cached = acquireCachedAssetBlob(rel);
+      if (cached) {
+        releases.push(cached.release);
+        if (cached.url) img.src = cached.url;
+        return;
+      }
+      void acquireAssetBlob(rel).then((lease) => {
         if (!active) {
           lease.release();
           return;

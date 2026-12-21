@@ -45,13 +45,24 @@ function trimBlankEdges(lines: readonly string[]): string[] {
 const TABLE_DIRECTIVE = /^#\+(?:NAME|CAPTION|TBLNAME):/i;
 const TABLE_FORMULA = /^#\+TBLFM:/i;
 const isTableRow = (trimmed: string): boolean => trimmed.startsWith("|");
+const DETAILS_OPEN = /^<details(?:\s[^>]*)?>/i;
+const DETAILS_TAG = /<(\/?)details(?:\s[^>]*)?>/gi;
+
+/** Net `<details>` nesting change of one line (open tags minus close tags). */
+function detailsDepthChange(line: string): number {
+  let change = 0;
+  for (const match of line.matchAll(DETAILS_TAG)) change += match[1] ? -1 : 1;
+  return change;
+}
 
 /** Split raw block content into blocks: one block per non-empty line, with a
- *  multiline blockquote, a fenced code block, and a complete table (contiguous
- *  pipe rows plus Org table directives/formulas) each kept as one block.
- *  Leading/trailing whitespace is trimmed on ordinary, quote and table lines
- *  (code indentation is preserved), and blank lines before/after content or
- *  around code edges are dropped. */
+ *  multiline blockquote, a fenced code block, a complete table (contiguous
+ *  pipe rows plus Org table directives/formulas), and an HTML `<details>`
+ *  container (to its matching `</details>`, nested containers included) each
+ *  kept as one block. Leading/trailing whitespace is trimmed on ordinary,
+ *  quote and table lines (code indentation and the `<details>` markup are
+ *  preserved), and blank lines before/after content or around code edges are
+ *  dropped. */
 export function splitBlockContent(raw: string): string[] {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
   const chunks: string[] = [];
@@ -73,6 +84,19 @@ export function splitBlockContent(raw: string): string[] {
     const trimmed = lines[i]!.trim();
     if (!trimmed) {
       i++;
+      continue;
+    }
+    if (DETAILS_OPEN.test(trimmed)) {
+      const details: string[] = [];
+      let depth = 0;
+      while (i < lines.length) {
+        const line = lines[i]!;
+        details.push(line);
+        depth += detailsDepthChange(line);
+        i++;
+        if (depth <= 0) break;
+      }
+      chunks.push(details.join("\n"));
       continue;
     }
     const fence = fenceOf(trimmed);

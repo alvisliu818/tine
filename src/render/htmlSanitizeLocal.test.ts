@@ -50,3 +50,27 @@ it("D29: comments and quoted attribute delimiters cannot redirect local images",
   expect(rawHtmlLocalImages('<!-- <img src="/tmp/phantom.png"> --><img src="https://example.test/real.png">')).toEqual([null]);
   expect(rawHtmlLocalImages('<img title=">" src="/tmp/real.png">')).toEqual(["/tmp/real.png"]);
 });
+
+describe("rawHtmlGraphImages — relative graph resources align with <img> order", () => {
+  const graphImages = (text: string) => rawHtmlPresentation(text).graphImages;
+  it("records relative srcs and leaves web, local, protocol-relative and data srcs null", () => {
+    const text = [
+      '<img src="https://x/a.png"/>',
+      '<img src="../assets/b.png"/>',
+      '<img src="assets/c.png"/>',
+      '<img src="/home/m/d.png"/>',
+      '<img src="//host/e.png"/>',
+      '<img src="data:image/png;base64,Z"/>',
+    ].join("");
+    expect(graphImages(text)).toEqual([null, "../assets/b.png", "assets/c.png", null, null, null]);
+    expect(rawHtmlLocalImages(text)).toEqual([null, null, null, "/home/m/d.png", null, null]);
+  });
+  it("keeps a details container's summary and img while projecting the image", () => {
+    const text = '<details><summary>点击展开：工具按业务领域分组</summary><img src="../assets/工具.jpg" alt="工具按业务领域分组" /></details>';
+    const shown = rawHtmlPresentation(text);
+    expect(shown.graphImages).toEqual(["../assets/工具.jpg"]);
+    expect(shown.html).toContain("<details>");
+    expect(shown.html).toContain("<summary>点击展开：工具按业务领域分组</summary>");
+    expect(shown.html).toContain('<img src="../assets/工具.jpg" alt="工具按业务领域分组">');
+  });
+});
