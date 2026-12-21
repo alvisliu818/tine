@@ -20,7 +20,7 @@ import { resetTabsToJournals, openPage, restoreSession, flushSession, type PageF
 import { resetPaneLayoutToSingle, removePageTargetAcrossPanes, rewritePagesAcrossPanes } from "./panes";
 import { journalTitle, localDayKey, setJournalFormats, appNow } from "./journal";
 import { setFileNameFormat } from "./render/pageRefs";
-import { applyTemplateVars, prepareTemplateVars } from "./editor/templateVars";
+import { applyTemplateVars, prepareTemplateVars, omitImportContentPlaceholder } from "./editor/templateVars";
 import { resetPageIndex } from "./pageIndex";
 import { setChangeSummaryBaseline } from "./changeSummary";
 import { applyCustomCss, customCssVersion } from "./customCss";
@@ -740,7 +740,7 @@ export async function ensureJournalTemplateForDay(
       if (!canWrite()) return "deferred";
       const resolved = resolution?.value ?? null;
       if (resolved?.kind === "alias") return "deferred";
-      await createPage(owner.title, journalTemplatePage(owner.title, tmpl.blocks.map(resolve), existing), {
+      await createPage(owner.title, journalTemplatePage(owner.title, omitImportContentPlaceholder(tmpl.blocks.map(resolve)), existing), {
         baseRev: existing?.rev ?? null,
         bindingGeneration: binding.backendGeneration,
       });

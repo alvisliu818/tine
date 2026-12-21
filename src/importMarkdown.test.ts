@@ -67,6 +67,7 @@ it("hands the configured new-page template, variables expanded, to the native im
     name: "Pages", page: "Pages", kind: "page",
     blocks: [{ id: "t", raw: "", collapsed: false, children: [
       { id: "t", raw: "## 要点", collapsed: false, children: [{ id: "t", raw: "子项", collapsed: false, children: [] }] },
+      { id: "t", raw: "<% imported content %>", collapsed: false, children: [] },
       { id: "t", raw: "创建于 <% current page %>", collapsed: false, children: [] },
     ] }],
   }] as never);
@@ -76,10 +77,12 @@ it("hands the configured new-page template, variables expanded, to the native im
   } as never);
   await importMarkdownFolderFromPicker();
   // Fresh blocks with the whole depth kept; `<% current page %>` is a link to
-  // a stand-in page, which the backend names per imported page.
+  // a stand-in page, which the backend names per imported page. The import
+  // placeholder stays for the backend to expand.
   expect(run).toHaveBeenCalledWith("C:/vault", [{
     id: "", raw: "", collapsed: false, children: [
       { id: "", raw: "## 要点", collapsed: false, children: [{ id: "", raw: "子项", collapsed: false, children: [] }] },
+      { id: "", raw: "<% imported content %>", collapsed: false, children: [] },
       { id: "", raw: "创建于 [[\u0000tine-import-page\u0000]]", collapsed: false, children: [] },
     ],
   }], NO_TRIM);

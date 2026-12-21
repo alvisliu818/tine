@@ -71,7 +71,10 @@ it("routes slash-template insertion through applyTemplateVars with the current p
     name: "Daily",
     page: "Templates",
     kind: "page",
-    blocks: [{ id: "template", raw: "on <% current page %>", collapsed: false, children: [] }],
+    blocks: [
+      { id: "template", raw: "on <% current page %>", collapsed: false, children: [] },
+      { id: "template-placeholder", raw: "<% imported content %>", collapsed: false, children: [] },
+    ],
   }]);
   setGraphMeta(META);
   const page: PageDto = {
@@ -97,6 +100,7 @@ it("routes slash-template insertion through applyTemplateVars with the current p
       key: "Enter", code: "Enter", bubbles: true, cancelable: true,
     });
     await vi.waitFor(() => expect(Object.values(doc.byId).map((block) => block.raw)).toContain("on [[Shared]]"));
+    expect(Object.values(doc.byId).map((block) => block.raw)).not.toContain("<% imported content %>");
   } finally {
     dispose();
   }

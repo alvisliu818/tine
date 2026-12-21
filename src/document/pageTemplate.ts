@@ -4,7 +4,7 @@ import { dbg } from "../debug";
 import { graphMeta } from "../graphSession";
 import { bindingOwner, readOwned } from "../owned";
 import { reportUiFailure } from "../uiFailure";
-import { prepareTemplateVars, applyTemplateVars } from "../editor/templateVars";
+import { prepareTemplateVars, applyTemplateVars, omitImportContentPlaceholder } from "../editor/templateVars";
 import { emptyPage, seededPage } from "./convert";
 import { externalTemplateBlocks } from "./externalTemplate";
 
@@ -21,7 +21,7 @@ export interface PageTemplateSeed {
  *  read is reported (I-9) and the page opens without the template, as a page
  *  created by following a link does. One read of the template inventory per
  *  new page, which is the only time this runs. */
-export async function defaultPageTemplateBlocks(pageName: string): Promise<BlockDto[] | null> {
+export async function defaultPageTemplateBlocks(pageName: string, options: { keepImportPlaceholder?: boolean } = {}): Promise<BlockDto[] | null> {
   const templateName = graphMeta()?.default_page_template;
   if (!templateName) return null;
   let blocks: BlockDto[] | null = null;
@@ -30,7 +30,7 @@ export async function defaultPageTemplateBlocks(pageName: string): Promise<Block
     const template = read.kind === "current" ? read.value.find((candidate) => candidate.name === templateName) : undefined;
     if (template) {
       await prepareTemplateVars();
-      blocks = expandTemplateBlocks(template, pageName);
+      blocks = expandTemplateBlocks(template, pageName, options);
     }
   } catch (error) {
     // Not "no template": the user configured one and it could not be read.
@@ -41,15 +41,17 @@ export async function defaultPageTemplateBlocks(pageName: string): Promise<Block
 
 /** A template's blocks as insertable page blocks: fresh ids, template variables
  * expanded for `pageName`. Shared by every path that seeds a new page, so the
- * switch-as-create path and the link-as-create path insert the same content. */
-export function expandTemplateBlocks(template: TemplateDto, pageName: string): BlockDto[] {
+ * switch-as-create path and the link-as-create path insert the same content.
+ * The import-content placeholder is kept only for Markdown import. */
+export function expandTemplateBlocks(template: TemplateDto, pageName: string, options: { keepImportPlaceholder?: boolean } = {}): BlockDto[] {
   const resolve = (block: BlockDto): BlockDto => ({
     id: "",
     raw: applyTemplateVars(block.raw, pageName),
     collapsed: block.collapsed,
     children: block.children.map(resolve),
   });
-  return template.blocks.map(resolve);
+  const blocks = template.blocks.map(resolve);
+  return options.keepImportPlaceholder ? blocks : omitImportContentPlaceholder(blocks);
 }
 
 /** The host's shared new-note template, or null when that host has none. A host
@@ -81,10 +83,10 @@ export async function pageTemplateSeed(pageName: string): Promise<PageTemplateSe
     defaultPageTemplateBlocks(pageName),
     readExternalTemplate(pageName),
   ]);
-  const blocks = [
+  const blocks = omitImportContentPlaceholder([
     ...(external ? externalTemplateBlocks(external.body) : []),
     ...(builtin ?? []),
-  ];
+  ]);
   const preBlock = external?.preBlock?.replace(/\s+$/, "") || null;
   return preBlock || blocks.length ? { preBlock, blocks } : null;
 }

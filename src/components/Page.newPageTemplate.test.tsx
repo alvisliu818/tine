@@ -54,6 +54,29 @@ it("a page created by following a link starts with the default page template", a
   } finally { dispose(); }
 });
 
+it("a new page drops the Markdown-import placeholder block from its template", async () => {
+  setGraphMeta({ ...(graphMeta() ?? {}), root: "test-graph", default_page_template: "Pages" } as never);
+  vi.spyOn(backend(), "getPage").mockResolvedValue(null);
+  vi.spyOn(backend(), "listTemplates").mockResolvedValue(templateOf([
+    { raw: "## 概述" },
+    { raw: "<% imported content %>" },
+    { raw: "## 要点" },
+  ]) as never);
+
+  mainPaneRouter.replaceActiveRoute({ kind: "page", name: "No Placeholder", pageKind: "page" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <PageView />, host);
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll(".ls-block").length).toBeGreaterThanOrEqual(2));
+    const text = [...host.querySelectorAll(".ls-block")].map((block) => block.textContent?.trim());
+    expect(text[0]).toContain("概述");
+    expect(text[1]).toContain("要点");
+    expect(host.querySelectorAll(".ls-block")).toHaveLength(2);
+    expect(host.textContent).not.toContain("<% imported content %>");
+  } finally { dispose(); }
+});
+
 it("a page without a configured template opens as one empty block", async () => {
   setGraphMeta({ ...(graphMeta() ?? {}), root: "test-graph", default_page_template: null } as never);
   vi.spyOn(backend(), "getPage").mockResolvedValue(null);

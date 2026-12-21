@@ -51,6 +51,18 @@ function firstLine(raw: string): string {
   return (end === -1 ? raw : raw.slice(0, end)).trim();
 }
 
+/** The `<% imported content %>` marker Markdown import reads from a new-page
+ *  template. Only the import path keeps it; all other template expansions drop
+ *  that block instead of emitting visible marker text. */
+export const IMPORT_CONTENT_PLACEHOLDER = "<% imported content %>";
+
+/** Drop import-placeholder blocks (with their children) from a template outline. */
+export function omitImportContentPlaceholder(blocks: BlockDto[]): BlockDto[] {
+  return blocks
+    .filter((block) => block.raw.trim() !== IMPORT_CONTENT_PLACEHOLDER)
+    .map((block) => ({ ...block, children: omitImportContentPlaceholder(block.children) }));
+}
+
 /** Replace dynamic template vars in a block's raw text. Unknown or unresolvable
  *  `<% … %>` are left verbatim (never dropped). `currentPage` is the page the
  *  template is being inserted into — used for `<% current page %>`, except in a

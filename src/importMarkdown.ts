@@ -169,7 +169,7 @@ const IMPORT_PAGE_SENTINEL = "\u0000tine-import-page\u0000";
  *  the pages are then imported without it, as a page created by following a
  *  link is. */
 async function importTemplateBlocks(): Promise<BlockDto[] | undefined> {
-  const blocks = await defaultPageTemplateBlocks(IMPORT_PAGE_SENTINEL);
+  const blocks = await defaultPageTemplateBlocks(IMPORT_PAGE_SENTINEL, { keepImportPlaceholder: true });
   return blocks?.length ? blocks : undefined;
 }
 

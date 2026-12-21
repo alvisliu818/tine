@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyTemplateVars, prepareTemplateVars } from "./templateVars";
+import { applyTemplateVars, omitImportContentPlaceholder, prepareTemplateVars } from "./templateVars";
 import { journalTitle } from "../journal";
 
 describe("applyTemplateVars", () => {
@@ -56,6 +56,24 @@ describe("applyTemplateVars", () => {
     // Markdown import reads this marker from the template; it is not a variable.
     expect(applyTemplateVars("<% imported content %>")).toBe("<% imported content %>");
     expect(applyTemplateVars("see <% imported content %> here", "Page")).toBe("see <% imported content %> here");
+  });
+
+  it("drops import-placeholder blocks from non-import template outlines", () => {
+    const leaf = (raw: string, children: any[] = []) => ({ id: "", raw, collapsed: false, children });
+    const blocks = [
+      leaf("before"),
+      leaf(" <% imported content %> ", [leaf("child")]),
+      leaf("parent", [leaf("<% imported content %>"), leaf("kept child")]),
+      leaf("see <% imported content %> here"),
+    ];
+    expect(omitImportContentPlaceholder(blocks).map((b) => [
+      b.raw,
+      b.children.map((c: any) => c.raw),
+    ])).toEqual([
+      ["before", []],
+      ["parent", ["kept child"]],
+      ["see <% imported content %> here", []],
+    ]);
   });
 
   it("expands a date: token via the shared date resolver", () => {

@@ -179,7 +179,10 @@ async function loadHarness(
     localDayKey: (date = new Date()) => date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate(),
     setJournalFormats: journal ? (title: string | null | undefined) => journal.setJournalTitleFormat(title) : vi.fn(),
   }));
-  vi.doMock("./editor/templateVars", () => ({ applyTemplateVars, prepareTemplateVars }));
+  vi.doMock("./editor/templateVars", async () => {
+    const actual = await vi.importActual<typeof import("./editor/templateVars")>("./editor/templateVars");
+    return { applyTemplateVars, prepareTemplateVars, omitImportContentPlaceholder: actual.omitImportContentPlaceholder };
+  });
   vi.doMock("./warmCache", () => ({ waitForWarmCache }));
   vi.doMock("./pageIndex", () => ({ resetPageIndex, linkTarget: (name: string) => ({ name, kind: "page" }) }));
   vi.doMock("./lsShim", () => ({ CUSTOM_CSS_STYLE_ID: "test-css", ensureLsShimStyle: vi.fn() }));
@@ -788,6 +791,10 @@ describe("default journal template graph bind", () => {
   it("routes default-journal template blocks through the shared variable expander", async () => {
     const { loadGraphPath, ensureJournalTemplateForDay, api, applyTemplateVars, prepareTemplateVars, createPage } = await loadHarness(null);
 
+    api.listTemplates.mockResolvedValue([{ name: "Daily", page: "Templates", kind: "page" as const, blocks: [
+      { id: "template", raw: "Template body", collapsed: false, children: [] },
+      { id: "template-placeholder", raw: "<% imported content %>", collapsed: false, children: [] },
+    ] }]);
     await loadGraphPath(META.root);
     await ensureJournalTemplateForDay(new Date());
 
@@ -801,6 +808,7 @@ describe("default journal template graph bind", () => {
       expect.objectContaining({ blocks: [expect.objectContaining({ raw: "Template body" })] }),
       expect.objectContaining({ baseRev: null }),
     );
+    expect(createPage.mock.calls[0][1].blocks).toHaveLength(1);
   });
 
   it("uses an empty journal's revision as the conflict baseline", async () => {
