@@ -102,6 +102,36 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     }
   });
 
+  it("offers Split block content and Convert to page on a writable block and splits from the page menu", () => {
+    setDoc({
+      byId: { b: node("b", "a\nb", null, []) },
+      pages: [{ name: "P", kind: "page", title: "P", preBlock: null, roots: ["b"], format: "md", readOnly: false, guide: false }],
+      feed: ["P"],
+      loaded: true,
+    });
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "b");
+      expect(menuLabels()).toEqual(expect.arrayContaining(["Split block content", "Convert to page"]));
+      closeContextMenu();
+      openPageContextMenu(10, 10, "P", "page", true);
+      const split = document.querySelector<HTMLButtonElement>('[data-page-action-id="split-block-content"]')!;
+      expect(split?.textContent).toBe("Split block content");
+      split.click();
+      expect(doc.pages[0].roots.map((id) => doc.byId[id].raw)).toEqual(["a", "b"]);
+    } finally { dispose(); }
+  });
+
+  it("does not offer split or convert on a read-only block", () => {
+    load(true);
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "leaf");
+      expect(menuLabels()).not.toContain("Split block content");
+      expect(menuLabels()).not.toContain("Convert to page");
+    } finally { dispose(); }
+  });
+
   it.each(["page", "writable block", "read-only block"])("GH #705: %s menu confirms a background tab", (source) => {
     load(source === "read-only block");
     const router = focusedRouter();
@@ -613,6 +643,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       "open-default-app",
       "page-properties",
       "set-page-icon",
+      "split-block-content",
       "rename-page",
       "delete-page",
     ]);
@@ -792,6 +823,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       "copy-as", "copy-page-ref", "copy-page-embed", "copy-link", "copy-export", "share", "export-pdf",
       "show-in-folder", "open-default-app", "page-properties",
       "set-page-icon",
+      "split-block-content",
       "carry-unfinished", "delete-journal",
     ]);
     dispose();

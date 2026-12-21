@@ -526,10 +526,14 @@ export interface MessageArgs {
   "context-menu-ui-add-to-favorites": {};
   "context-menu-ui-auto": {};
   "context-menu-ui-automatic-heading": {};
+  "context-menu-ui-block-is-empty-cannot-convert-to-page": {};
   "context-menu-ui-carry-unfinished-tasks-today": {};
   "context-menu-ui-collapse-all": {};
+  "context-menu-ui-convert-block-to-page": {};
+  "context-menu-ui-convert-block-to-page-failed": { "error": string | number };
   "context-menu-ui-convert-to-grid": {};
   "context-menu-ui-convert-to-pipe-table": {};
+  "context-menu-ui-converted-block-to-page": { "name": string | number };
   "context-menu-ui-copied": { "count": number };
   "context-menu-ui-copied-block-embed": {};
   "context-menu-ui-copied-block-ref": {};
@@ -580,6 +584,7 @@ export interface MessageArgs {
   "context-menu-ui-open-in-sidebar": {};
   "context-menu-ui-open-with-default-app": {};
   "context-menu-ui-page-actions": {};
+  "context-menu-ui-page-already-exists": { "name": string | number };
   "context-menu-ui-page-properties": {};
   "context-menu-ui-properties": {};
   "context-menu-ui-remove-from-favorites": {};
@@ -590,6 +595,7 @@ export interface MessageArgs {
   "context-menu-ui-share": {};
   "context-menu-ui-show-children-as": {};
   "context-menu-ui-show-in-folder": {};
+  "context-menu-ui-split-block-content": {};
   "context-menu-ui-template-created": { "title": string | number };
   "context-menu-ui-template-name": {};
   "context-menu-ui-this-page-target-changed-reopen-the-page-actions-menu": {};

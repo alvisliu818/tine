@@ -206,3 +206,15 @@ context-menu-ui-delete = { $count ->
     [one] 删除块
    *[other] 删除块
     }
+
+context-menu-ui-split-block-content = 拆分块内内容
+
+context-menu-ui-convert-block-to-page = 转为页面
+
+context-menu-ui-page-already-exists = 页面“{ $name }”已存在，未转换。
+
+context-menu-ui-block-is-empty-cannot-convert-to-page = 块内容为空，无法转为页面。
+
+context-menu-ui-converted-block-to-page = 已将块转为页面“{ $name }”。
+
+context-menu-ui-convert-block-to-page-failed = 无法将块转为页面：{ $error }

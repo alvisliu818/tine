@@ -135,3 +135,9 @@ context-menu-ui-delete =
         [one] Delete block
        *[other] Delete blocks
     }
+context-menu-ui-split-block-content = Split block content
+context-menu-ui-convert-block-to-page = Convert to page
+context-menu-ui-page-already-exists = A page named “{ $name }” already exists. Nothing was converted.
+context-menu-ui-block-is-empty-cannot-convert-to-page = This block is empty and can't be converted to a page.
+context-menu-ui-converted-block-to-page = Converted the block to page “{ $name }”.
+context-menu-ui-convert-block-to-page-failed = Couldn't convert the block to a page: { $error }

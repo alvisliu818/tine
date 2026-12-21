@@ -36,6 +36,7 @@ import { threadRootOf } from "../document";
 import { favoriteBlock, isFavoriteBlock, unfavoriteBlock } from "../favorites";
 import { t, msg, render as renderUiText, type UiText, type Msg } from "../i18n";
 import { canFlatten, flatten, hierarchify } from "../sheet/restructure";
+import { convertBlockToPage, splitBlocks, splitPageBlockContents } from "../blockContentActions";
 import { canConvertPipeTableToGrid, convertGridToPipeTable, convertPipeTableToGrid } from "../sheet/conversions";
 import { appendSheetCellChild, deleteColumn, setBoardGroupBy } from "../sheet/mutations";
 import { cellBlockId, cellForBlockId, cellOwner, cellSel, focusCell, setCellSel } from "../sheet/selection";
@@ -946,6 +947,7 @@ function PageMenu(props: {
     // Find, whose bar holds the replace row (GH #208).
     ...(props.fileActions && touchPrimary() ? [{ id: "find-in-page", label: msg("context-menu-ui-find-in-page"), run: () => openInPageFind() }] : []),
     ...(!readOnly() ? [{ id: "page-properties", label: msg("context-menu-ui-page-properties"), run: () => openPageProps(props.name, props.x, props.y) }] : []),
+    ...(!readOnly() ? [{ id: "split-block-content", label: msg("context-menu-ui-split-block-content"), run: () => { splitPageBlockContents(props.name); } }] : []),
     // Carry a past day's unfinished tasks to today (journal days only, not today).
     ...(!readOnly() && props.pageKind === "journal" && props.name !== journalTitle(appNow())
       ? [{ id: "carry-unfinished", label: msg("context-menu-ui-carry-unfinished-tasks-today"), run: () => void carryDay(props.name) }]
@@ -1224,6 +1226,8 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
         if (inserted) startEditing(inserted, 0);
       },
     },
+    { label: msg("context-menu-ui-split-block-content"), run: () => { splitBlocks(ids); } },
+    ...(!multi ? [{ label: msg("context-menu-ui-convert-block-to-page"), run: () => { void convertBlockToPage(id); } }] : []),
     // OG lists these as top-level rows (content.cljs block-context-menu-content:
     // Copy block ref, Copy block embed, Copy block URL), not behind a submenu (GH #725).
     { label: multi ? msg("context-menu-ui-copy-block-refs") : msg("context-menu-ui-copy-block-ref"), run: () => void copyBlockLink(ids, "ref") },
