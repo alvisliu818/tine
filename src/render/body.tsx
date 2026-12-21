@@ -320,28 +320,51 @@ function quoteChildrenWithLists(b: Extract<AstBlock, { kind: "quote" | "custom" 
   });
 }
 
+function isQuoteWrapper(b: AstBlock | undefined): b is Extract<AstBlock, { kind: "quote" | "custom" }> {
+  return !!b && (b.kind === "quote" || (b.kind === "custom" && b.name.toLowerCase() === "quote"));
+}
+
 /** Quote-list blocks: lsdoc keeps `- item` lines inside `>` quotes as plain
  *  paragraph/bullet text (and splits lazy `> - item` lines out of the quote
  *  with their `>` prefix intact). Any bullet/paragraph whose lines — after
- *  stripping `> ` prefixes — are all list markers renders as a real list. */
+ *  stripping `> ` prefixes — are all list markers renders as a real list.
+ *  A list promoted right after a quote joins that same quote so the two parts
+ *  render inside one continuous blockquote rather than as two boxes. */
 function withQuoteListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
-  return blocks.flatMap((b, i): AstBlock[] => {
-    if (b.kind !== "bullet" && b.kind !== "paragraph") return [b];
+  const out: AstBlock[] = [];
+  for (const b of blocks) {
+    if (b.kind !== "bullet" && b.kind !== "paragraph") {
+      out.push(b);
+      continue;
+    }
     const rawLines = inlineLinesText(b.inline).split("\n");
     const stripped = rawLines.map(stripQuotePrefix);
     const nonblank = stripped.filter((line) => line.trim().length > 0);
-    if (nonblank.length === 0 || !nonblank.every((line) => QUOTE_LIST_LINE.test(line))) return [b];
+    if (nonblank.length === 0 || !nonblank.every((line) => QUOTE_LIST_LINE.test(line))) {
+      out.push(b);
+      continue;
+    }
     const quoted = rawLines.some((line) => /^\s*>/.test(line));
-    const prev = blocks[i - 1];
-    const afterQuote = !!prev && (prev.kind === "quote"
-      || (prev.kind === "custom" && prev.name.toLowerCase() === "quote"));
-    if (!quoted && !afterQuote) return [b];
+    const prev = out[out.length - 1];
+    const afterQuote = isQuoteWrapper(prev);
+    if (!quoted && !afterQuote) {
+      out.push(b);
+      continue;
+    }
     const items = quoteListItems(rawLines.join("\n"), format === "org");
-    if (!items?.length) return [b];
+    if (!items?.length) {
+      out.push(b);
+      continue;
+    }
+    if (afterQuote) {
+      out[out.length - 1] = { ...prev, children: [...prev.children, { kind: "list", items }] } as AstBlock;
+      continue;
+    }
     // The promoted list IS the quote's body: keep the blockquote wrapper so
     // `> - 想` renders quote-styled, not as a bare top-level list.
-    return [{ kind: "quote", children: [{ kind: "list", items }], ...(b.span ? { span: b.span } : {}) }];
-  });
+    out.push({ kind: "quote", children: [{ kind: "list", items }], ...(b.span ? { span: b.span } : {}) });
+  }
+  return out;
 }
 
 function renderQuote(b: Extract<AstBlock, { kind: "quote" }>, blockId?: string, macroExpansion = false, format: Format = "md", tableOptions?: TableV2Options): JSX.Element {
