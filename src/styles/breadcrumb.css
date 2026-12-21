@@ -78,6 +78,39 @@
   white-space: nowrap;
 }
 
+/* The block crumb and popup rows render their first line through InlineText,
+   so a block whose first line is an image shows it inside the trail. Keep that
+   image a small inline thumbnail (F13): the crumb is an unconstrained nowrap
+   flex item, so an image's natural width — or a persisted `{:width "N%"}` of
+   it — would grow the whole breadcrumb bar to the image's size and cover the
+   page while the caret is in the block. */
+.page-breadcrumb .inline-image-wrap,
+.page-breadcrumb-menu .inline-image-wrap {
+  width: auto !important;
+  height: 18px;
+  line-height: 0;
+  vertical-align: middle;
+  overflow: hidden;
+}
+.page-breadcrumb .inline-image,
+.page-breadcrumb-menu .inline-image {
+  width: auto !important;
+  max-width: 90px;
+  height: 18px !important;
+  object-fit: contain;
+  vertical-align: middle;
+}
+.page-breadcrumb :is(.img-resize-grip, .asset-action-bar, .media-resize-grip, .media-open-external),
+.page-breadcrumb-menu :is(.img-resize-grip, .asset-action-bar, .media-resize-grip, .media-open-external) {
+  display: none;
+}
+/* Media controls have no place in a one-line trail; hide them instead of
+   letting a video/audio/iframe expand the bar. */
+.page-breadcrumb :is(.media-embed-wrap, .embed-iframe-wrap),
+.page-breadcrumb-menu :is(.media-embed-wrap, .embed-iframe-wrap) {
+  display: none;
+}
+
 .page-breadcrumb-icon {
   display: inline-flex;
   flex: 0 0 auto;
