@@ -132,6 +132,25 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     } finally { dispose(); }
   });
 
+  it("toggles the flatten-children property from a block with children", () => {
+    load();
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "parent");
+      const flatten = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Flatten child outline");
+      expect(flatten).toBeDefined();
+      flatten!.click();
+      expect(blockProperty("parent", "tine.flatten")).toBe("true");
+      openContextMenu(10, 10, "parent");
+      const unflatten = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Unflatten child outline");
+      expect(unflatten).toBeDefined();
+      unflatten!.click();
+      expect(blockProperty("parent", "tine.flatten")).toBeNull();
+    } finally { dispose(); }
+  });
+
   it.each(["page", "writable block", "read-only block"])("GH #705: %s menu confirms a background tab", (source) => {
     load(source === "read-only block");
     const router = focusedRouter();

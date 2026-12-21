@@ -566,6 +566,7 @@ export interface MessageArgs {
   "context-menu-ui-export-to-pdf": {};
   "context-menu-ui-find-in-page": {};
   "context-menu-ui-flatten": {};
+  "context-menu-ui-flatten-children": {};
   "context-menu-ui-go-to-block": {};
   "context-menu-ui-group-by": {};
   "context-menu-ui-has-an-unresolved-save-conflict-this-is-the-file": { "name": string | number };
@@ -602,6 +603,7 @@ export interface MessageArgs {
   "context-menu-ui-template-name": {};
   "context-menu-ui-this-page-target-changed-reopen-the-page-actions-menu": {};
   "context-menu-ui-tip-in-the-template-expand-when-it-s-inserted": {};
+  "context-menu-ui-unflatten-children": {};
   "context-menu-ui-use-for-new-journals": {};
   "context-menu-ui-use-for-new-pages": {};
   "context-menu-ui-used-for-new-journals": {};

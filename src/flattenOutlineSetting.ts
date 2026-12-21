@@ -22,6 +22,24 @@ const BULLETS_KEY = "flatten_outline_bullets";
 /** Length of the bullet palette: the depth→colour cycle wraps here. */
 export const FLAT_BULLET_LEVELS = 6;
 
+/** Block property that flattens the child blocks under the block carrying it.
+ *  `tine.*` is view state, hidden from rendered property chips. */
+export const FLATTEN_CHILDREN_PROPERTY = "tine.flatten";
+
+/** Whether the property value requests flattened children. Presence enables;
+ *  an explicit false-like value (`false`, `0`, `no`, `off`, `nil`) turns it off. */
+export function isFlattenPropertyOn(value: string | null | undefined): boolean {
+  if (value == null) return false;
+  const normalized = value.trim().toLowerCase();
+  return !["false", "0", "no", "off", "nil"].includes(normalized);
+}
+
+/** Whether a block's own primary properties ask to flatten its children. */
+export function blockFlattensChildren(properties: readonly (readonly [string, string])[]): boolean {
+  const entry = properties.find(([key]) => key.trim().toLowerCase() === FLATTEN_CHILDREN_PROPERTY);
+  return !!entry && isFlattenPropertyOn(entry[1]);
+}
+
 const [flattened, setFlattened] = createSignal(false);
 const [levelNumbers, setLevelNumbers] = createSignal(true);
 const [arrows, setArrows] = createSignal(true);

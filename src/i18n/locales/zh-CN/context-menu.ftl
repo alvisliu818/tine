@@ -218,3 +218,7 @@ context-menu-ui-block-is-empty-cannot-convert-to-page = 块内容为空，无法
 context-menu-ui-converted-block-to-page = 已将块转为页面“{ $name }”。
 
 context-menu-ui-convert-block-to-page-failed = 无法将块转为页面：{ $error }
+
+context-menu-ui-flatten-children = 子块大纲拉平
+
+context-menu-ui-unflatten-children = 取消子块大纲拉平

@@ -101,3 +101,74 @@
 .app-container[data-flatten-outline="true"] .bullet {
   background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
 }
+
+/* Per-block flatten property (`tine.flatten:: true`): flatten only the child
+   blocks under the block that carries the property. Blocks whose children
+   flatten carry data-flatten-children (its direct child container aligns to the
+   block's own left edge); descendant rows carry data-flatten-row and get the
+   same level-colour cues, gated by the app-container switches above. */
+.ls-block[data-flatten-children="true"] {
+  --flat-enter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 18'%3E%3Cpath d='M1.5 0.5V11.5Q1.5 15 5 15H5.6' fill='none' stroke='black' stroke-width='1' stroke-linecap='round'/%3E%3Cpath d='M4.2 13.2L6.2 15L4.2 16.8' fill='none' stroke='black' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --flat-leave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 26'%3E%3Cpath d='M6.5 2H5Q2 2 2 5V21' fill='none' stroke='black' stroke-width='1' stroke-linecap='round'/%3E%3Cpath d='M0.6 19.4L2 21.8L3.4 19.4' fill='none' stroke='black' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.ls-block[data-flatten-children="true"] > .block-children-container {
+  margin-inline-start: 0;
+}
+.ls-block[data-flatten-children="true"] > .block-children-container > .block-children {
+  border-inline-start-width: 0;
+}
+.app-container[data-flatten-arrows="true"] .block-children > .ls-block[data-flatten-row="true"]:first-child::before,
+.app-container[data-flatten-arrows="true"] .block-children > .outline-list > .outline-window:first-child > .ls-block[data-flatten-row="true"]:first-child::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 15px;
+  top: 1px;
+  width: 8px;
+  height: 18px;
+  background-color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
+  -webkit-mask: var(--flat-enter) center / 100% 100% no-repeat;
+  mask: var(--flat-enter) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.app-container[data-flatten-arrows="true"] :is(.block-children, .outline-window) > .ls-block[data-flatten-row="true"]:has(> .block-children-container) + .ls-block[data-flatten-row="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 15px;
+  top: 1px;
+  width: 8px;
+  height: 26px;
+  background-color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
+  -webkit-mask: var(--flat-leave) center / 100% 100% no-repeat;
+  mask: var(--flat-leave) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.app-container[data-flatten-arrows="true"] .ls-block[data-flatten-row="true"][dir="rtl"]::before {
+  transform: scaleX(-1);
+}
+.app-container[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container::after {
+  content: attr(data-flat-level);
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
+  pointer-events: none;
+}
+.app-container[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered::after {
+  content: none;
+}
+.app-container[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container::after {
+  inset-inline-start: 0;
+  width: 16px;
+  text-align: center;
+}
+.app-container[data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet {
+  opacity: 0;
+}
+.ls-block[data-flatten-row="true"] > .block-main .bullet {
+  background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
+}

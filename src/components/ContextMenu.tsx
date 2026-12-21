@@ -27,7 +27,7 @@ import { carryDay } from "../carry";
 import { sharesPageName } from "../conflictQueue";
 import { journalTitle, appNow } from "../journal";
 import { BLOCK_COLOR_NAMES, BLOCK_COLOR_SWATCH } from "../blockColors";
-import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionClaim, selectionMarkdown, withUndoUnit, setBlockProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, node as docNode } from "../document";
+import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionClaim, selectionMarkdown, withUndoUnit, setBlockProperty, setBlockViewProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, node as docNode } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
 import { openDurableBlock, removeAuthor, removeAuthorTarget } from "../blockRefActions";
 import { editOccurrence, removeOccurrence, replaceOccurrenceWithEmbed, replaceOccurrenceWithTargetText, type OwnedOccurrence } from "../refOccurrence";
@@ -36,6 +36,7 @@ import { threadRootOf } from "../document";
 import { favoriteBlock, isFavoriteBlock, unfavoriteBlock } from "../favorites";
 import { t, msg, render as renderUiText, type UiText, type Msg } from "../i18n";
 import { canFlatten, flatten, hierarchify } from "../sheet/restructure";
+import { isFlattenPropertyOn } from "../flattenOutlineSetting";
 import { convertBlockToPage, splitBlocks, splitPageBlockContents } from "../blockContentActions";
 import { canConvertPipeTableToGrid, convertGridToPipeTable, convertPipeTableToGrid } from "../sheet/conversions";
 import { appendSheetCellChild, deleteColumn, setBoardGroupBy } from "../sheet/mutations";
@@ -373,6 +374,11 @@ function BlockMenu(props: { id: string; x: number; y: number; close: () => void 
   const commentSelection = renderedSelectionIn(props.id);
   const hasChildren = () => (docNode(props.id)?.children.length ?? 0) > 0;
   const readOnly = () => blockPageReadOnly(props.id);
+  const flattensChildren = () => isFlattenPropertyOn(blockProperty(props.id, "tine.flatten"));
+  const toggleFlattenChildren = () => {
+    setBlockViewProperty(props.id, "tine.flatten", flattensChildren() ? null : "true");
+    props.close();
+  };
   // A heading command applies to the active selection when there is one (GH #240).
   const headingTargets = () => {
     const selected = selectedIds();
@@ -422,6 +428,9 @@ function BlockMenu(props: { id: string; x: number; y: number; close: () => void 
       <Show when={hasChildren() && !readOnly()}>
         <div class="ctx-sep" />
         <ShowChildrenAsSubmenu id={props.id} close={props.close} />
+        <div class="ctx-item" onClick={toggleFlattenChildren}>
+          {flattensChildren() ? t("context-menu-ui-unflatten-children") : t("context-menu-ui-flatten-children")}
+        </div>
       </Show>
 
       <div class="ctx-sep" />

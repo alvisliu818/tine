@@ -49,3 +49,41 @@ it("colours each row's bullet by its level and cycles the palette", () => {
     dispose();
   }
 });
+
+it("flattens only the child rows under a block carrying tine.flatten:: true", () => {
+  const { byId, root } = chain();
+  byId.d1.raw = "level 1\ntine.flatten:: true";
+  setDoc({ byId, pages: [page([root])], feed: ["Flat"], loaded: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <Block id={root} />, host);
+  try {
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!;
+    expect(row("d0").getAttribute("data-flatten-row")).toBeNull();
+    expect(row("d0").getAttribute("data-flatten-children")).toBeNull();
+    // d1 carries the property: its own row stays normal, its children flatten.
+    expect(row("d1").getAttribute("data-flatten-row")).toBeNull();
+    expect(row("d1").getAttribute("data-flatten-children")).toBe("true");
+    for (const id of ["d2", "d3", "d4"]) {
+      expect(row(id).getAttribute("data-flatten-row")).toBe("true");
+      expect(row(id).getAttribute("data-flatten-children")).toBe("true");
+    }
+  } finally {
+    dispose();
+  }
+});
+
+it("does not flatten children when tine.flatten is explicitly false", () => {
+  const { byId, root } = chain();
+  byId.d1.raw = "level 1\ntine.flatten:: false";
+  setDoc({ byId, pages: [page([root])], feed: ["Flat"], loaded: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <Block id={root} />, host);
+  try {
+    expect(host.querySelector('[data-flatten-row="true"]')).toBeNull();
+    expect(host.querySelector('[data-flatten-children="true"]')).toBeNull();
+  } finally {
+    dispose();
+  }
+});

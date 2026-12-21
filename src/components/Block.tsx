@@ -74,7 +74,7 @@ import { insertYoutubeTimestamp } from "./youtubeTimestampEdit";
 import { Rendered, detectMacro } from "./Rendered";
 import { SeenRemoved, useSeenRow, useSeenThread } from "../seen/SeenHeader";
 import { CollapseAllBorder, NO_THREAD_LINES, rowDecorationClasses, rowDecorationStyle, threadLineSettings, type ThreadLineDecoration } from "./block/rowChrome";
-import { flatBulletColor } from "../flattenOutlineSetting";
+import { blockFlattensChildren, flatBulletColor } from "../flattenOutlineSetting";
 import { workflow, zoomInto, openContextMenu, openDatePicker, autoPairing, typographyMode, blockReferencesRequest, documentMode, docModeEnterForNewBlock } from "../ui";
 import { ResultWriteTargetContext, liveWriteTarget } from "./queryResultIdentity";
 import { toggleViewFold, viewFoldSurface } from "./block/readOnlyFold";
@@ -192,6 +192,9 @@ export const EmbedNavExitContext = createContext<{ hostBlockId: string; hostSurf
 /** A plain bullet click opens the block here instead of zooming the pane (a
  *  hover preview opens it in a new tab, D-20261023-VQ). */
 export const BulletOpenContext = createContext<((id: string) => void) | null>(null);
+/** True while inside a block whose `tine.flatten` property flattens its child
+ *  outline; carried as an accessor so a property edit updates live. */
+export const FlattenOutlineContext = createContext<() => boolean>(() => false);
 export interface CollapseSurfaceApi {
   collapsed: (id: string, stored: boolean) => boolean;
   toggle: (id: string, current: boolean) => void;
@@ -264,6 +267,13 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
   // One parent-chain walk per block, shared by the heading level and the
   // flattened outline's bullet colour (Block.perfDerivations.test.tsx).
   const depth = createMemo(() => depthOf(props.id));
+  // Per-block flatten property (`tine.flatten:: true`): the block's child rows
+  // flatten like the device-level flatten outline. The context accessor carries
+  // an ancestor's state down only through outline children, never into embeds.
+  const flattenParent = useContext(FlattenOutlineContext);
+  const flattenRow = () => flattenParent();
+  const flattenOwnChildren = createMemo(() => blockFlattensChildren(blockFacets().properties));
+  const flattenChildren = createMemo(() => flattenParent() || flattenOwnChildren());
   const headingLevel = createMemo(() => effectiveHeadingLevel(blockFacets(), depth()));
   // Editor-only: page load never runs splitProps over every block's text.
   const editorVisibleValue = () => {
@@ -329,6 +339,8 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
         };
       })()}
       data-block-id={props.id} data-author={storedAuthor() ?? undefined}
+      data-flatten-row={flattenRow() ? "true" : undefined}
+      data-flatten-children={flattenChildren() ? "true" : undefined}
       ref={(el) => { registerOutlineBlankZone(el); if (embedRow) bindRowHost(el, rowHost); bindRowPosition(el, () => rowHost() ?? { id: props.id, scope: outlineScope, surface: surfaceKey }); }}
       data-sticky-parent={stickyParent() ? "" : undefined}
       data-block-ref={parserReady() ? blockExternalId(props.id, propertySession.identity(node().raw, fmt())) ?? props.id : undefined}
@@ -456,8 +468,10 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
             <div class="block-children-container" ref={registerOutlineBlankZone}>
               <CollapseAllBorder id={props.id} readOnly={readOnly()} surface={viewCollapseSurface()} />
               <div class="block-children" ref={registerOutlineBlankZone}>
-                <For {...blockListProps(outlineChildren, (id, neighbours) => <Block id={id} authorNeighbors={neighbours} />,
-                  { head: props.id, index: commentIndex, after: () => { const sides = props.authorNeighbors?.(); return sides?.results ? undefined : sides?.next ?? sides?.after; } })} />
+                <FlattenOutlineContext.Provider value={flattenChildren}>
+                  <For {...blockListProps(outlineChildren, (id, neighbours) => <Block id={id} authorNeighbors={neighbours} />,
+                    { head: props.id, index: commentIndex, after: () => { const sides = props.authorNeighbors?.(); return sides?.results ? undefined : sides?.next ?? sides?.after; } })} />
+                </FlattenOutlineContext.Provider>
               </div>
             </div>
           </Match>

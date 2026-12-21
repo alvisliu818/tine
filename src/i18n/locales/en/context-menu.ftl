@@ -141,3 +141,5 @@ context-menu-ui-page-already-exists = A page named “{ $name }” already exist
 context-menu-ui-block-is-empty-cannot-convert-to-page = This block is empty and can't be converted to a page.
 context-menu-ui-converted-block-to-page = Converted the block to page “{ $name }”.
 context-menu-ui-convert-block-to-page-failed = Couldn't convert the block to a page: { $error }
+context-menu-ui-flatten-children = Flatten child outline
+context-menu-ui-unflatten-children = Unflatten child outline

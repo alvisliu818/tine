@@ -138,4 +138,14 @@ describe("flattened outline level arrows", () => {
     expect(decl(exact(`${FLAT} .bullet`)).get("background"))
       .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
   });
+
+  it("flattens the direct children of a block carrying the flatten property", () => {
+    const P = ".ls-block[data-flatten-children=\"true\"]";
+    expect(decl(exact(`${P} > .block-children-container`)).get("margin-inline-start")).toBe("0");
+    expect(decl(exact(`${P} > .block-children-container > .block-children`)).get("border-inline-start-width")).toBe("0");
+    expect(decl(exact(P)).get("--flat-enter")).toContain("M1.5 0.5V11.5Q1.5 15 5 15H5.6");
+    expect(css).toContain('.ls-block[data-flatten-row="true"] > .block-main .bullet');
+    expect(css).toContain('[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container::after');
+    expect(css).toContain('[data-flatten-arrows="true"] .block-children > .ls-block[data-flatten-row="true"]:first-child::before');
+  });
 });
