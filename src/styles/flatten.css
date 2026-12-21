@@ -7,9 +7,42 @@
 
 .app-container[data-flatten-outline="true"] .block-children-container {
   margin-inline-start: 0;
+  /* The children level's hue, as guideLevels.css hands it to this container, and
+     the arrow both ends of the level are masked from (7×10: a 1px rounded line
+     falling beside the row's dot, ending in a ">" head). */
+  --flat-level: var(--gl-c1, var(--guide-color));
+  --flat-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 10'%3E%3Cpath d='M0.5 0.5V3Q0.5 5 2.5 5H5' fill='none' stroke='black' stroke-width='1' stroke-linecap='round'/%3E%3Cpath d='M3.5 3.2L5.5 5L3.5 6.8' fill='none' stroke='black' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .app-container[data-flatten-outline="true"] .block-children {
+  position: relative;
   border-inline-start-width: 0;
+}
+/* With the indent gone, the two level changes are what still needs a mark: a
+   small arrow at the first row of a children group (entering the level) and its
+   mirror at the last row (leaving it). Both are one 7×10px mask — a 1px rounded
+   line falling away, ending in a ">" head — painted in the indent guide's own
+   level hue, so custom.css can retune it through --flat-elbow. They sit in the
+   bullet column's free space (18px is the fold-arrow column, the dot starts at
+   26px) and never touch text or the dot: the head stops 3px short of it. Nested
+   groups land at different heights instead of stacking into one line. */
+.app-container[data-flatten-outline="true"] .block-children::before,
+.app-container[data-flatten-outline="true"] .block-children::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 17px;
+  width: 7px;
+  height: 10px;
+  background-color: var(--flat-elbow, var(--flat-level, var(--guide-line, var(--guide-color))));
+  -webkit-mask: var(--flat-arrow) center / 100% 100% no-repeat;
+  mask: var(--flat-arrow) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+/* The arm inside the mask sits 5px down, on the row's bullet centre (32px rows). */
+.app-container[data-flatten-outline="true"] .block-children::before { top: 11px; }
+.app-container[data-flatten-outline="true"] .block-children::after { bottom: 11px; }
+.app-container[data-flatten-outline="true"] .ls-block[dir="rtl"] .block-children::before,
+.app-container[data-flatten-outline="true"] .ls-block[dir="rtl"] .block-children::after {
+  transform: scaleX(-1);
 }
 /* The level colour rides on .bullet-container as --flat-bullet-color
    (BlockBullet.tsx); only this mode reads it. */
