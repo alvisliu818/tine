@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { render } from "solid-js/web";
 import { initParser, parseBlock } from "./parse";
 import { renderBlocks } from "./body";
@@ -75,4 +75,51 @@ it("renders a quote-list bullet block as a list", () => {
   expect(items[0].textContent).toBe("想");
   dispose();
   host.remove();
+});
+
+describe("in-block markdown dash lists", () => {
+  function renderRaw(raw: string) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => renderBlocks(parseBlock(raw, false)), host);
+    return { host, dispose };
+  }
+
+  it("renders a dash list after a paragraph as ul.md-list", () => {
+    const { host, dispose } = renderRaw("说明：\n- 第一项\n- 第二项");
+    expect(host.querySelector(".md-list")).not.toBeNull();
+    const items = host.querySelectorAll("ul.md-list > li");
+    expect(items.length).toBe(2);
+    expect(items[0].textContent).toBe("第一项");
+    expect(items[1].textContent).toBe("第二项");
+    dispose();
+    host.remove();
+  });
+
+  it("renders a dash list at the start of a block and keeps nested levels", () => {
+    const { host, dispose } = renderRaw("- 一\n  - 子项\n    - 孙项\n- 二");
+    const root = host.querySelector("ul.md-list")!;
+    expect(root).not.toBeNull();
+    const top = root.querySelectorAll(":scope > li");
+    expect(top.length).toBe(2);
+    expect(top[0].textContent).toContain("一");
+    expect(top[0].textContent).toContain("子项");
+    expect(top[0].textContent).toContain("孙项");
+    expect(top[1].textContent).toBe("二");
+    dispose();
+    host.remove();
+  });
+
+  it("keeps inline markup and turns [ ]/[x] into task checkboxes", () => {
+    const { host, dispose } = renderRaw("说明：\n- **粗体** 与 `代码`\n- [ ] 待办\n- [x] 完成");
+    const items = host.querySelectorAll("ul.md-list > li");
+    expect(items.length).toBe(3);
+    expect(items[0].querySelector("strong")?.textContent).toBe("粗体");
+    expect(items[0].querySelector("code")?.textContent).toBe("代码");
+    expect(items[1].querySelector('[role="checkbox"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(items[2].querySelector('[role="checkbox"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(items[2].textContent?.trim()).toBe("完成");
+    dispose();
+    host.remove();
+  });
 });

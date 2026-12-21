@@ -154,7 +154,10 @@ export function renderBlocks(
 ): JSX.Element {
   const propertyEntries = renderedProperties(blocks, format);
   const displayBlocks = withQuoteListBlocks(
-    blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries),
+    withDashListBlocks(
+      blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries),
+      format,
+    ),
     format,
   );
   const content = (
@@ -322,6 +325,84 @@ function quoteChildrenWithLists(b: Extract<AstBlock, { kind: "quote" | "custom" 
 
 function isQuoteWrapper(b: AstBlock | undefined): b is Extract<AstBlock, { kind: "quote" | "custom" }> {
   return !!b && (b.kind === "quote" || (b.kind === "custom" && b.name.toLowerCase() === "quote"));
+}
+
+function stripPlainPrefix(inlines: AstInline[], chars: number): AstInline[] {
+  const first = inlines[0];
+  if (!first || first.k !== "plain" || first.text.length < chars) return inlines;
+  const text = first.text.slice(chars);
+  const { span_map: _spanMap, ...rest } = first;
+  const next: AstInline = {
+    ...rest,
+    text,
+    ...(first.span ? { span: [first.span[0] + chars, first.span[1]] as [number, number] } : {}),
+  };
+  return text ? [next, ...inlines.slice(1)] : inlines.slice(1);
+}
+
+function dashMarkerWidth(inline: AstInline[]): number {
+  const first = inline[0];
+  if (!first || first.k !== "plain") return 0;
+  const match = /^-[ \t]+/.exec(first.text);
+  return match ? match[0].length : 0;
+}
+
+function stripDashCheckbox(inline: AstInline[]): { inline: AstInline[]; checkbox?: boolean } {
+  const first = inline[0];
+  if (!first || first.k !== "plain") return { inline };
+  const match = /^\[([ xX])\](?:\s+|$)/.exec(first.text);
+  if (!match) return { inline };
+  return {
+    inline: stripPlainPrefix(inline, match[0].length),
+    checkbox: match[1]!.toLowerCase() === "x",
+  };
+}
+
+/** Markdown `- item` lines inside one outline block arrive as BulletBlocks
+ *  (lsdoc wraps the body as a bullet, so dash lines parse as nested bullets)
+ *  while `*`, `+` and ordered lists already arrive as ListBlocks. Rebuild runs
+ *  of those bullets as a real Markdown list, keeping inline markup/spans and
+ *  promoting `[ ]`/`[x]` prefixes to togglable task checkboxes. A block's
+ *  ordinary first line stays a paragraph; a block that starts with `- ` turns
+ *  that first line into the first list item (its literal marker is stripped). */
+function withDashListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
+  if (format !== "md") return blocks;
+  const out: AstBlock[] = [];
+  for (let i = 0; i < blocks.length; ) {
+    const b = blocks[i]!;
+    const firstDash = i === 0 && b.kind === "bullet" && dashMarkerWidth(b.inline) > 0;
+    if (b.kind !== "bullet" || (i === 0 && !firstDash)) {
+      out.push(b);
+      i++;
+      continue;
+    }
+    const roots: AstListItem[] = [];
+    const stack: { depth: number; item: AstListItem }[] = [];
+    let j = i;
+    while (j < blocks.length && blocks[j]!.kind === "bullet") {
+      const bullet = blocks[j] as Extract<AstBlock, { kind: "bullet" }>;
+      let inline = bullet.inline;
+      if (j === i && firstDash) inline = stripPlainPrefix(inline, dashMarkerWidth(inline));
+      const task = stripDashCheckbox(inline);
+      inline = task.inline;
+      const depth = Math.max(0, Math.floor((bullet.level - 1) / 2));
+      const item: AstListItem = {
+        ordered: false,
+        indent: depth * 2,
+        content: [{ kind: "paragraph", inline }],
+        items: [],
+        ...(task.checkbox !== undefined ? { checkbox: task.checkbox } : {}),
+      };
+      while (stack.length && depth <= stack[stack.length - 1]!.depth) stack.pop();
+      if (stack.length) stack[stack.length - 1]!.item.items.push(item);
+      else roots.push(item);
+      stack.push({ depth, item });
+      j++;
+    }
+    out.push({ kind: "list", items: roots });
+    i = j;
+  }
+  return out;
 }
 
 /** Quote-list blocks: lsdoc keeps `- item` lines inside `>` quotes as plain

@@ -68,6 +68,12 @@ describe("checkbox click maps by the item's source position", () => {
     expect(await click(raw, 0, "org")).toBe("* Task\n#+BEGIN_EXAMPLE\n+ [ ] code\n#+END_EXAMPLE\n+ [x] real");
   });
 
+  it("ticks dash task lines rendered as an in-block list", async () => {
+    const raw = "说明：\n- [ ] 待办\n- [x] 完成";
+    expect(await click(raw, 0)).toBe("说明：\n- [x] 待办\n- [x] 完成");
+    expect(await click(raw, 1)).toBe("说明：\n- [ ] 待办\n- [ ] 完成");
+  });
+
   it("a checkbox rendered from a macro expansion never edits the host block's raw", async () => {
     // The expansion's positions are not positions in the host's raw.
     const raw = "{{tpl}}\n+ [ ] host item";
