@@ -1273,7 +1273,6 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
     }
     let mut items = Vec::new();
     let mut paragraph = String::new();
-    let mut paragraph_indent: Option<usize> = None;
     let mut list_stack: Vec<ListFrame> = Vec::new();
     let mut li = 0usize;
     while li < lines.len() {
@@ -1301,7 +1300,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 .copied()
                 .filter(|frame| indent > frame.col)
             {
-                flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+                flush_outline_paragraph(&mut paragraph, &mut items);
                 items.push(OutlineItem::Indented {
                     indent,
                     block: BlockDto {
@@ -1312,7 +1311,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 li = next;
                 continue;
             }
-            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            flush_outline_paragraph(&mut paragraph, &mut items);
             list_stack.clear();
             items.push(OutlineItem::Block(BlockDto {
                 raw,
@@ -1322,7 +1321,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             continue;
         }
         if text.trim().is_empty() {
-            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            flush_outline_paragraph(&mut paragraph, &mut items);
             li += 1;
             continue;
         }
@@ -1330,7 +1329,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             list_stack.pop();
         }
         if let Some((col, content_start, content, ordered)) = markdown_list_marker(text) {
-            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            flush_outline_paragraph(&mut paragraph, &mut items);
             let raw = if ordered {
                 ordered_block_raw(content)
             } else {
@@ -1355,7 +1354,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         if let Some(frame) = list_stack.last().copied() {
             let stripped = strip_leading_ws(text, frame.content_start);
             if is_logseq_block_metadata(stripped) {
-                flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+                flush_outline_paragraph(&mut paragraph, &mut items);
                 if let OutlineItem::Indented { block, .. } = &mut items[frame.index] {
                     block.raw.push('\n');
                     block.raw.push_str(stripped.trim());
@@ -1363,21 +1362,42 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 li += 1;
                 continue;
             }
-            if paragraph_indent.is_some() && paragraph_indent != Some(indent) {
-                flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            if markdown_table_row(text)
+                && li + 1 < lines.len()
+                && markdown_table_delimiter(lines[li + 1].1)
+            {
+                let mut next = li + 1;
+                let mut rows = vec![stripped.trim().to_owned()];
+                while next < lines.len() && markdown_table_row(lines[next].1) {
+                    rows.push(
+                        strip_leading_ws(lines[next].1, frame.content_start)
+                            .trim()
+                            .to_owned(),
+                    );
+                    next += 1;
+                }
+                items.push(OutlineItem::Indented {
+                    indent,
+                    block: BlockDto {
+                        raw: rows.join("\n"),
+                        ..Default::default()
+                    },
+                });
+                li = next;
+                continue;
             }
-            if paragraph.is_empty() {
-                paragraph_indent = Some(indent);
-            }
-            if !paragraph.is_empty() {
-                paragraph.push('\n');
-            }
-            paragraph.push_str(stripped);
+            items.push(OutlineItem::Indented {
+                indent,
+                block: BlockDto {
+                    raw: stripped.trim_end().to_owned(),
+                    ..Default::default()
+                },
+            });
             li += 1;
             continue;
         }
         if let Some(level) = markdown_heading_level(text) {
-            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            flush_outline_paragraph(&mut paragraph, &mut items);
             items.push(OutlineItem::Heading {
                 level,
                 raw: text.trim().to_owned(),
@@ -1385,39 +1405,26 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             li += 1;
             continue;
         }
-        if paragraph_indent.is_some() {
-            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
-        }
         if !paragraph.is_empty() {
             paragraph.push('\n');
         }
         paragraph.push_str(text);
         li += 1;
     }
-    flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+    flush_outline_paragraph(&mut paragraph, &mut items);
     items
 }
 
-fn flush_outline_paragraph(
-    paragraph: &mut String,
-    paragraph_indent: &mut Option<usize>,
-    items: &mut Vec<OutlineItem>,
-) {
+fn flush_outline_paragraph(paragraph: &mut String, items: &mut Vec<OutlineItem>) {
     if paragraph.trim().is_empty() {
         paragraph.clear();
-        *paragraph_indent = None;
         return;
     }
     let raw = std::mem::take(paragraph);
-    let block = BlockDto {
+    items.push(OutlineItem::Block(BlockDto {
         raw,
         ..Default::default()
-    };
-    if let Some(indent) = paragraph_indent.take() {
-        items.push(OutlineItem::Indented { indent, block });
-    } else {
-        items.push(OutlineItem::Block(block));
-    }
+    }));
 }
 
 /// Property, drawer and planning lines that belong to a block's own raw text
@@ -1438,6 +1445,25 @@ fn is_logseq_block_metadata(line: &str) -> bool {
     ]
     .iter()
     .any(|marker| trimmed.starts_with(marker))
+}
+
+fn markdown_table_row(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() > 1 && trimmed.contains('|')
+}
+
+fn markdown_table_delimiter(line: &str) -> bool {
+    let trimmed = line.trim();
+    let cells: Vec<&str> = trimmed
+        .trim_start_matches('|')
+        .trim_end_matches('|')
+        .split('|')
+        .collect();
+    cells.len() >= 2
+        && cells.iter().all(|cell| {
+            let cell = cell.trim().trim_start_matches(':').trim_end_matches(':');
+            cell.len() >= 3 && cell.chars().all(|c| c == '-')
+        })
 }
 
 fn ordered_block_raw(content: &str) -> String {
@@ -2544,7 +2570,7 @@ mod tests {
         let first_children: Vec<&str> = first.children.iter().map(|b| b.raw()).collect();
         assert_eq!(
             first_children,
-            ["First detail.\nSecond detail.", "sub point"]
+            ["First detail.", "Second detail.", "sub point"]
         );
         let second = &doc.roots[2];
         assert_eq!(
@@ -2597,7 +2623,7 @@ mod tests {
         let first_children: Vec<&str> = first.children.iter().map(|b| b.raw()).collect();
         assert_eq!(
             first_children,
-            ["Detail line one.\nDetail line two.", "nested bullet"]
+            ["Detail line one.", "Detail line two.", "nested bullet"]
         );
         let second = &doc.roots[2];
         assert_eq!(raw(second), "**Step two**：");
@@ -2612,6 +2638,45 @@ mod tests {
         assert_eq!(raw(&plus.children[0]), "plus child");
         assert_eq!(raw(&plus.children[0].children[0]), "Plus child detail.");
         assert_eq!(raw(&doc.roots[5]), "after list");
+    }
+
+    #[test]
+    fn a_table_and_a_fenced_code_block_inside_a_list_item_stay_one_child_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("nested.md");
+        fs::write(
+            &source,
+            "- item\n  | A | B |\n  | --- | --- |\n  | 1 | 2 |\n  after table\n  ```sh\n  echo hi\n  ```\n  after code\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Nested"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Nested");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 1, "{page}");
+        assert_eq!(raw(&doc.roots[0]), "item");
+        let children: Vec<&str> = doc.roots[0].children.iter().map(|b| b.raw()).collect();
+        assert_eq!(
+            children,
+            [
+                "| A | B |\n| --- | --- |\n| 1 | 2 |",
+                "after table",
+                "```sh\necho hi\n```",
+                "after code"
+            ]
+        );
     }
 
     #[test]

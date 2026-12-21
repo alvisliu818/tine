@@ -126,13 +126,39 @@ describe("parseOutline", () => {
       {
         raw: "**领域码识别**：",
         children: [
-          { raw: "Agent 调用 LLM 时把领域编码放入系统提示词。\n第二行说明。", children: [] },
+          { raw: "Agent 调用 LLM 时把领域编码放入系统提示词。", children: [] },
+          { raw: "第二行说明。", children: [] },
           { raw: "补充说明", children: [] },
         ],
       },
       {
         raw: "**领域码交接**：",
         children: [{ raw: "LLM 推理出领域后通过工具交回 Agent。", children: [] }],
+      },
+    ]);
+  });
+
+  it("keeps a table and a fenced code block inside a list item as one child block each", () => {
+    const text = [
+      "- item",
+      "  | A | B |",
+      "  | --- | --- |",
+      "  | 1 | 2 |",
+      "  after table",
+      "  ```sh",
+      "  echo hi",
+      "  ```",
+      "  after code",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "item",
+        children: [
+          { raw: "| A | B |\n| --- | --- |\n| 1 | 2 |", children: [] },
+          { raw: "after table", children: [] },
+          { raw: "```sh\necho hi\n```", children: [] },
+          { raw: "after code", children: [] },
+        ],
       },
     ]);
   });
@@ -144,9 +170,16 @@ describe("parseOutline", () => {
     ]);
   });
 
-  it("pasted unordered lists turn indented content into child blocks", () => {
-    expect(pastedPlainBlocks("- parent\n  detail\n  - child", "md")).toEqual([
-      { raw: "parent", children: [{ raw: "detail", children: [] }, { raw: "child", children: [] }] },
+  it("pasted unordered lists turn each indented content line into a child block", () => {
+    expect(pastedPlainBlocks("- parent\n  detail one\n  detail two\n  - child", "md")).toEqual([
+      {
+        raw: "parent",
+        children: [
+          { raw: "detail one", children: [] },
+          { raw: "detail two", children: [] },
+          { raw: "child", children: [] },
+        ],
+      },
     ]);
   });
 
