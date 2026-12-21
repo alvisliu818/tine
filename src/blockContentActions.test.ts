@@ -37,6 +37,41 @@ describe("splitBlockContent (pure)", () => {
     expect(splitBlockContent("~~~\na\n\nb\n~~~\nz")).toEqual(["~~~\na\n\nb\n~~~", "z"]);
     expect(splitBlockContent("```\na\nb")).toEqual(["```\na\nb"]);
   });
+
+  it("keeps a complete Markdown table as one block", () => {
+    const raw = "  intro  \n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n\n  outro  ";
+    expect(splitBlockContent(raw)).toEqual([
+      "intro",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |",
+      "outro",
+    ]);
+  });
+
+  it("keeps an Org table with its directives and TBLFM formulas as one block", () => {
+    const raw = [
+      "before",
+      "#+NAME: prices",
+      "| Item | Qty |",
+      "|------+-----|",
+      "| Apple | 2 |",
+      "| Banana | 3 |",
+      "#+TBLFM: $2=$1",
+      "#+TBLFM: $1=3",
+      "after",
+    ].join("\n");
+    expect(splitBlockContent(raw)).toEqual([
+      "before",
+      "#+NAME: prices\n| Item | Qty |\n|------+-----|\n| Apple | 2 |\n| Banana | 3 |\n#+TBLFM: $2=$1\n#+TBLFM: $1=3",
+      "after",
+    ]);
+  });
+
+  it("keeps tables separated by a blank line as separate blocks", () => {
+    expect(splitBlockContent("| A |\n| --- |\n\n| B |\n| --- |")).toEqual([
+      "| A |\n| --- |",
+      "| B |\n| --- |",
+    ]);
+  });
 });
 
 describe("splitBlocks", () => {

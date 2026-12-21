@@ -40,15 +40,35 @@ function trimBlankEdges(lines: readonly string[]): string[] {
   return lines.slice(start, end);
 }
 
+// Org tables may be preceded by name/caption directives and carry formula
+// lines; all of them belong to the same table block.
+const TABLE_DIRECTIVE = /^#\+(?:NAME|CAPTION|TBLNAME):/i;
+const TABLE_FORMULA = /^#\+TBLFM:/i;
+const isTableRow = (trimmed: string): boolean => trimmed.startsWith("|");
+
 /** Split raw block content into blocks: one block per non-empty line, with a
- *  multiline blockquote kept as one block and a fenced code block kept as one
- *  block. Leading/trailing whitespace is trimmed on ordinary and quote lines
+ *  multiline blockquote, a fenced code block, and a complete table (contiguous
+ *  pipe rows plus Org table directives/formulas) each kept as one block.
+ *  Leading/trailing whitespace is trimmed on ordinary, quote and table lines
  *  (code indentation is preserved), and blank lines before/after content or
  *  around code edges are dropped. */
 export function splitBlockContent(raw: string): string[] {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
   const chunks: string[] = [];
   let i = 0;
+  const collectTable = (from: number): { chunk: string; next: number } | null => {
+    if (!isTableRow(lines[from]?.trim() ?? "")) return null;
+    const table: string[] = [];
+    let at = from;
+    while (at < lines.length) {
+      const t = lines[at]!.trim();
+      if (t && (isTableRow(t) || TABLE_FORMULA.test(t))) {
+        table.push(t);
+        at++;
+      } else break;
+    }
+    return { chunk: table.join("\n"), next: at };
+  };
   while (i < lines.length) {
     const trimmed = lines[i]!.trim();
     if (!trimmed) {
@@ -89,6 +109,18 @@ export function splitBlockContent(raw: string): string[] {
         i++;
       }
       chunks.push(quote.join("\n"));
+      continue;
+    }
+    const leading: string[] = [];
+    let tableFrom = i;
+    while (tableFrom < lines.length && TABLE_DIRECTIVE.test(lines[tableFrom]!.trim())) {
+      leading.push(lines[tableFrom]!.trim());
+      tableFrom++;
+    }
+    const table = collectTable(tableFrom);
+    if (table) {
+      chunks.push([...leading, table.chunk].join("\n"));
+      i = table.next;
       continue;
     }
     chunks.push(trimmed);
