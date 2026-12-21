@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { ToolbarSettings } from "./ToolbarSettings";
 import { backend } from "../backend";
-import { saveToolbarChoice, toolbarChoice } from "../toolbarChoice";
+import { saveToolbarChoice, toolbarActions, toolbarChoice } from "../toolbarChoice";
 
 let dispose = () => {};
 afterEach(async () => { dispose(); saveToolbarChoice(null); await Promise.resolve(); vi.restoreAllMocks(); document.body.innerHTML = ""; });
@@ -18,5 +18,5 @@ it("moves between lists and reorders with accessible touch/keyboard controls, th
   expect(toolbarChoice()?.bar.slice(-2)).toEqual(["settings", "workspaces"]);
   [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Reset toolbar")!.click();
   expect(toolbarChoice()).toBeNull();
-  expect(host.querySelectorAll('[data-toolbar-section="bar"] li')).toHaveLength(7);
+  expect(host.querySelectorAll('[data-toolbar-section="bar"] li')).toHaveLength(toolbarActions.length);
 });

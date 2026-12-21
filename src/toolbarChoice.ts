@@ -10,6 +10,7 @@ const labels = {
   journals: msg("topbar-overflow-menu-journals"),
   share: msg("topbar-overflow-menu-share"),
   theme: msg("topbar-overflow-menu-toggle-theme"),
+  flatten: msg("settings-ui-flatten-outline"),
   "right-sidebar": msg("topbar-overflow-menu-toggle-right-sidebar"),
   workspaces: msg("workspace-switcher-workspaces"),
   settings: msg("settings-ui-settings"),

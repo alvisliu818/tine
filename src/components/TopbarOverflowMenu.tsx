@@ -15,6 +15,7 @@ export interface TopbarOverflowMenuProps {
   onShare?: () => void;
   canShare?: () => boolean;
   onToggleTheme: () => void;
+  onToggleFlatten?: () => void;
   onToggleRightSidebar: (trigger?: HTMLElement | null) => void;
   onBack: () => void;
   onForward: () => void;
@@ -63,7 +64,7 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
     action();
   };
   const handlers = () => ({ calendar: props.onCalendar, journals: props.onJournals,
-    share: props.onShare, theme: props.onToggleTheme,
+    share: props.onShare, theme: props.onToggleTheme, flatten: props.onToggleFlatten,
     "right-sidebar": () => props.onToggleRightSidebar(trigger),
     workspaces: props.onWorkspaces, settings: props.onSettings });
   const rows = () => props.actions.filter(id => handlers()[id]);

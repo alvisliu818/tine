@@ -29,10 +29,10 @@ it("measures once per resize, visits each button once, and disconnects; navigati
   reads.mockClear();
   resized([{ contentRect: { get width() { return width(); } } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   expect(width).toHaveBeenCalledTimes(1);
-  expect(reads).toHaveBeenCalledTimes(7);
+  expect(reads).toHaveBeenCalledTimes(toolbarActions.length);
   expect([...host.querySelectorAll<HTMLButtonElement>('[data-toolbar-action]')].filter(button => button.style.display !== "none").map(button => button.dataset.toolbarAction)).toContain("settings");
   mainPaneRouter.openPage("Tine", "page", { inPlace: true });
-  expect(reads).toHaveBeenCalledTimes(7);
+  expect(reads).toHaveBeenCalledTimes(toolbarActions.length);
   dispose(); dispose = () => {};
   expect(disconnect).toHaveBeenCalledTimes(1);
 });

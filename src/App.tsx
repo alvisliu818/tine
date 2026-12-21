@@ -97,7 +97,7 @@ import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
 import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
-import { flattenOutline, initFlattenOutline } from "./flattenOutlineSetting";
+import { flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
@@ -700,6 +700,7 @@ export function App(): JSX.Element {
     journals: openJournalsFromClick,
     share: () => { const page = sharePage(); if (page) openShareDialog({ page }); },
     theme: () => toggleTheme(),
+    flatten: () => setFlattenOutline(!flattenOutline()),
     rightSidebar: (trigger?: HTMLElement | null) => toggleRightSidebar(trigger),
     back: () => goBack(),
     forward: () => goForward(),
@@ -1274,6 +1275,18 @@ export function App(): JSX.Element {
         <ToolbarActionIcon id="theme" light={theme() === "light"} />
       </button>
     ),
+    "flatten": () => (
+      <button
+        class="icon-btn topbar-optional-action"
+        data-toolbar-action="flatten" style={toolbar.style("flatten")}
+        classList={{ active: flattenOutline() }}
+        aria-pressed={flattenOutline()}
+        title={t("settings-ui-flatten-outline")}
+        onClick={topbarActions.flatten}
+      >
+        <ToolbarActionIcon id="flatten" />
+      </button>
+    ),
     "right-sidebar": () => (
       <button
         class="icon-btn topbar-sidebar-action"
@@ -1412,6 +1425,7 @@ export function App(): JSX.Element {
               onShare={isPublishedExport() ? undefined : topbarActions.share}
               canShare={() => !!sharePage()}
               onToggleTheme={topbarActions.theme}
+              onToggleFlatten={topbarActions.flatten}
               onToggleRightSidebar={topbarActions.rightSidebar}
               onBack={topbarActions.back}
               onForward={topbarActions.forward}

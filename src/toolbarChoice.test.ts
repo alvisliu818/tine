@@ -13,7 +13,7 @@ const options = { available, tabs: false, windowControls: false, workspace: fals
 describe("device toolbar choice (#926)", () => {
   it("ignores unknown ids, gives bar priority, preserves both orders, appends new actions", () => {
     expect(decodeToolbarChoice('{"bar":["settings","future","theme","settings"],"menu":["theme","journals","calendar"]}')).toEqual({
-      bar: ["settings", "theme"], menu: ["journals", "calendar", "share", "right-sidebar", "workspaces"],
+      bar: ["settings", "theme"], menu: ["journals", "calendar", "share", "flatten", "right-sidebar", "workspaces"],
     });
     expect(decodeToolbarChoice("")).toBeNull();
   });
@@ -23,7 +23,7 @@ describe("device toolbar choice (#926)", () => {
     const narrow = placeToolbarActions(choice, 390, options);
     expect(wide.bar).toEqual(["settings", "theme", "calendar"]);
     expect(narrow.bar).toEqual(["settings", "theme"]);
-    expect(narrow.menu).toEqual(["calendar", "journals", "share", "right-sidebar", "workspaces"]);
+    expect(narrow.menu).toEqual(["calendar", "journals", "share", "right-sidebar", "workspaces", "flatten"]);
     expect(narrow.bar.filter(id => narrow.menu.includes(id))).toEqual([]);
   });
   it("saves once, restores after a reload, and Reset deletes the device record", async () => {
@@ -47,7 +47,7 @@ describe("device toolbar choice (#926)", () => {
     await restarted.initToolbarChoice();
     expect(restarted.toolbarChoice()).toBeNull();
   });
-  it("resolves the seven-button placement in bounded time", () => {
+  it("resolves the eight-button placement in bounded time", () => {
     const start = performance.now();
     for (let i = 0; i < 1000; i++) placeToolbarActions(null, 362, options);
     expect(performance.now() - start).toBeLessThan(50);
