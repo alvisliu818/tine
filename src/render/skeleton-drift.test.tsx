@@ -144,12 +144,25 @@ const FIXTURES: Record<string, string> = {
   "inactive timestamp": "noted [2026-06-30 Tue]",
 };
 
+// Deliberate frontend correction: lsdoc's static renderer leaves a block's
+// first `*`/`+` list marker as literal text (the wrapper bullet) and starts
+// the list at item 2. The app renders item 1 as part of the list (same AST fix
+// the CM6 live preview uses). Lock the corrected frontend skeleton here; every
+// other fixture still requires byte-identical parity with lsdoc.
+const FRONTEND_CORRECTION: Record<string, string> = {
+  "unordered in-block list": "<ul.md-list><li.md-list-item>first item</li><li.md-list-item>second item</li><li.md-list-item>third item</li></ul>",
+  "nested list": "<ul.md-list><li.md-list-item>parent<ul.md-list><li.md-list-item>child a</li><li.md-list-item>child b</li></ul></li><li.md-list-item>sibling</li></ul>",
+  "checkbox list": "<ul.md-list><li.has-checkbox.md-list-item><span.block-checkbox></span> todo item</li><li.has-checkbox.md-list-item><span.block-checkbox.checked></span> done item</li></ul>",
+};
+
 describe("skeleton drift: lsdoc render_html vs frontend renderBlocks", () => {
   for (const [name, raw] of Object.entries(FIXTURES)) {
     it(name, () => {
       const lsdoc = lsdocSkeleton(raw);
       const front = frontendSkeleton(raw);
-      expect(front, `\n  lsdoc:    ${lsdoc}\n  frontend: ${front}\n`).toBe(lsdoc);
+      const corrected = FRONTEND_CORRECTION[name];
+      if (corrected) expect(front, `\n  lsdoc:    ${lsdoc}\n  frontend: ${front}\n`).toBe(corrected);
+      else expect(front, `\n  lsdoc:    ${lsdoc}\n  frontend: ${front}\n`).toBe(lsdoc);
     });
   }
 });

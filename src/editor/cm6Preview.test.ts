@@ -39,6 +39,31 @@ describe("experimental CM6 preview from lsdoc", () => {
     expect(concealedSpans(spans, [{ from: bold.from + 3, to: bold.from + 3 }])).toEqual([italic, code]);
     expect(concealedSpans(spans, [{ from: 0, to: 0 }, { from: italic.from + 1, to: code.to }])).toEqual([]);
   });
+  it.each([
+    ["* 一\n* 二", 2],
+    ["+ 一\n+ 二", 2],
+    ["- 一\n- 二", 2],
+    ["说明：\n- 一\n- 二", 2],
+    ["说明：\n* 一\n* 二", 2],
+    ["说明：\n1. 一\n2. 二", 2],
+    ["* 一\n  * 子项\n* [x] 完成", 2],
+  ])("draws in-block markdown lists as a live preview span: %s", (raw, itemCount) => {
+    const spans = previewSpans(raw, "md");
+    const list = spans.find((s) => s.kind === "list");
+    expect(list, JSON.stringify(spans)).toBeDefined();
+    expect(list!.block?.kind).toBe("list");
+    expect(list!.block?.kind === "list" ? list!.block.items.length : 0).toBe(itemCount);
+    const expectedSlice = list!.from === 0 ? raw : raw.slice(raw.indexOf("\n") + 1);
+    expect(raw.slice(list!.from, list!.to)).toBe(expectedSlice);
+    if (list!.from > 0) {
+      expect(concealedSpans(spans, [{ from: 0, to: 0 }])).toContain(list);
+      expect(concealedSpans(spans, [{ from: list!.from, to: list!.from }])).not.toContain(list);
+    } else {
+      // A block that is only a list has no caret position outside its span;
+      // the caret reveals source, matching every other block construct.
+      expect(concealedSpans(spans, [{ from: raw.length, to: raw.length }])).not.toContain(list);
+    }
+  });
 });
 
 // CM6-DEADLINE (Martin, 2026-10-30): a standalone SCHEDULED/DEADLINE line showed as bare source text or as a

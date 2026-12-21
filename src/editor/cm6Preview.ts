@@ -2,7 +2,7 @@ import { blockRegions, parseBlock, renderPlanningOf } from "../render/parse";
 import { utf8ToUtf16Cursor } from "../render/utf16Cursor";
 import type { Block, Inline } from "../render/ast";
 import { typographicSegments } from "../render/typography";
-import { calloutLead } from "../render/body";
+import { calloutLead, withBlockLists } from "../render/body";
 
 export interface PreviewSpan {
   from: number;
@@ -43,8 +43,8 @@ export function previewGlyphs(raw: string, format: "md" | "org"): PreviewSpan[] 
 }
 
 function preview(raw: string, format: "md" | "org"): { spans: PreviewSpan[]; glyphs: PreviewSpan[] } {
-  const blocks = parseBlock(raw, format === "org");
-  const cached = cache.get(blocks);
+  const parsed = parseBlock(raw, format === "org");
+  const cached = cache.get(parsed);
   if (cached) return cached;
   const result: PreviewSpan[] = [], glyphs: PreviewSpan[] = [];
   const out = { spans: result, glyphs };
@@ -63,7 +63,7 @@ function preview(raw: string, format: "md" | "org"): { spans: PreviewSpan[]; gly
   ] as const) {
     if (range && label) add({ from: cursor(range[0]), to: cursor(range[1]), kind, label });
   }
-  const chips = new Map(renderPlanningOf(blocks).map((p) => [p.span_start, p]));
+  const chips = new Map(renderPlanningOf(parsed).map((p) => [p.span_start, p]));
   // `typo`: a plain run here is drawn by the view's plain renderer (`renderPlain`), the only place the render pass
   // substitutes glyphs. Emphasis, sub- and superscript draw their children through it; a link, tag or other inline
   // node draws its own text, so its plain children stay raw (when such a node is concealed, its widget is the view's).
@@ -124,10 +124,10 @@ function preview(raw: string, format: "md" | "org"): { spans: PreviewSpan[]; gly
     }
     Object.values(value).forEach(v => visit(v, typo));
   };
-  visit(blocks);
+  visit(withBlockLists(parsed, format));
   result.sort((a, b) => a.from - b.from || b.to - a.to);
   glyphs.sort((a, b) => a.from - b.from);
-  cache.set(blocks, out);
+  cache.set(parsed, out);
   return out;
 }
 

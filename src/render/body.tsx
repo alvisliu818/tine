@@ -154,7 +154,7 @@ export function renderBlocks(
 ): JSX.Element {
   const propertyEntries = renderedProperties(blocks, format);
   const displayBlocks = withQuoteListBlocks(
-    withDashListBlocks(
+    withBlockLists(
       blocks.filter(block => block.kind !== "properties" || block.props === propertyEntries),
       format,
     ),
@@ -340,10 +340,10 @@ function stripPlainPrefix(inlines: AstInline[], chars: number): AstInline[] {
   return text ? [next, ...inlines.slice(1)] : inlines.slice(1);
 }
 
-function dashMarkerWidth(inline: AstInline[]): number {
+function blockListMarkerWidth(inline: AstInline[]): number {
   const first = inline[0];
   if (!first || first.k !== "plain") return 0;
-  const match = /^-[ \t]+/.exec(first.text);
+  const match = /^[-*+][ \t]+/.exec(first.text);
   return match ? match[0].length : 0;
 }
 
@@ -358,48 +358,91 @@ function stripDashCheckbox(inline: AstInline[]): { inline: AstInline[]; checkbox
   };
 }
 
+function isUnorderedList(b: AstBlock): b is Extract<AstBlock, { kind: "list" }> {
+  return b.kind === "list" && b.items.length > 0 && b.items.every((item) => !item.ordered);
+}
+
 /** Markdown `- item` lines inside one outline block arrive as BulletBlocks
  *  (lsdoc wraps the body as a bullet, so dash lines parse as nested bullets)
- *  while `*`, `+` and ordered lists already arrive as ListBlocks. Rebuild runs
- *  of those bullets as a real Markdown list, keeping inline markup/spans and
- *  promoting `[ ]`/`[x]` prefixes to togglable task checkboxes. A block's
- *  ordinary first line stays a paragraph; a block that starts with `- ` turns
- *  that first line into the first list item (its literal marker is stripped). */
-function withDashListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
+ *  while `*`, `+` and ordered lists arrive as ListBlocks. A block that starts
+ *  directly with `- `/`* `/`+ ` keeps that first marker as literal text in the
+ *  wrapper bullet, followed by the rest as a ListBlock or bullets. Rebuild runs
+ *  of these as real Markdown lists, keeping inline markup/spans, nesting and
+ *  togglable `[ ]`/`[x]` task checkboxes. A block's ordinary first line stays a
+ *  paragraph. */
+export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
   if (format !== "md") return blocks;
   const out: AstBlock[] = [];
   for (let i = 0; i < blocks.length; ) {
     const b = blocks[i]!;
-    const firstDash = i === 0 && b.kind === "bullet" && dashMarkerWidth(b.inline) > 0;
-    if (b.kind !== "bullet" || (i === 0 && !firstDash)) {
+    const firstMarker = i === 0 && b.kind === "bullet" ? blockListMarkerWidth(b.inline) : 0;
+    if (b.kind !== "bullet" || (i === 0 && firstMarker === 0)) {
       out.push(b);
       i++;
       continue;
     }
     const roots: AstListItem[] = [];
-    const stack: { depth: number; item: AstListItem }[] = [];
-    let j = i;
-    while (j < blocks.length && blocks[j]!.kind === "bullet") {
-      const bullet = blocks[j] as Extract<AstBlock, { kind: "bullet" }>;
-      let inline = bullet.inline;
-      if (j === i && firstDash) inline = stripPlainPrefix(inline, dashMarkerWidth(inline));
-      const task = stripDashCheckbox(inline);
-      inline = task.inline;
-      const depth = Math.max(0, Math.floor((bullet.level - 1) / 2));
-      const item: AstListItem = {
-        ordered: false,
-        indent: depth * 2,
-        content: [{ kind: "paragraph", inline }],
-        items: [],
-        ...(task.checkbox !== undefined ? { checkbox: task.checkbox } : {}),
-      };
-      while (stack.length && depth <= stack[stack.length - 1]!.depth) stack.pop();
+    const stack: { indent: number; item: AstListItem }[] = [];
+    let spanStart: number | undefined;
+    let spanEnd: number | undefined;
+    const cover = (block: AstBlock, startOverride?: number) => {
+      const span = block.span;
+      if (!span) return;
+      const start = startOverride ?? span[0];
+      spanStart = spanStart === undefined ? start : Math.min(spanStart, start);
+      spanEnd = spanEnd === undefined ? span[1] : Math.max(spanEnd, span[1]);
+    };
+    const add = (item: AstListItem) => {
+      while (stack.length && item.indent <= stack[stack.length - 1]!.indent) stack.pop();
       if (stack.length) stack[stack.length - 1]!.item.items.push(item);
       else roots.push(item);
-      stack.push({ depth, item });
-      j++;
+      stack.push({ indent: item.indent, item });
+    };
+    const addExisting = (list: Extract<AstBlock, { kind: "list" }>) => {
+      const visit = (item: AstListItem) => {
+        const { items: children, ...rest } = item;
+        const copy: AstListItem = { ...rest, items: [] };
+        add(copy);
+        for (const child of children) visit(child);
+      };
+      for (const item of list.items) visit(item);
+    };
+    let j = i;
+    while (j < blocks.length) {
+      const cur = blocks[j]!;
+      if (cur.kind === "bullet") {
+        const bullet = cur as Extract<AstBlock, { kind: "bullet" }>;
+        // The wrapper bullet's span starts at the synthetic `- ` prefix; the
+        // block body's first line starts two bytes later (preview subtracts 2).
+        cover(bullet, j === i && firstMarker > 0 ? Math.max(2, bullet.span?.[0] ?? 2) : undefined);
+        let inline = bullet.inline;
+        if (j === i && firstMarker > 0) inline = stripPlainPrefix(inline, firstMarker);
+        const task = stripDashCheckbox(inline);
+        inline = task.inline;
+        const depth = Math.max(0, Math.floor((bullet.level - 1) / 2));
+        add({
+          ordered: false,
+          indent: depth * 2,
+          content: [{ kind: "paragraph", inline }],
+          items: [],
+          ...(task.checkbox !== undefined ? { checkbox: task.checkbox } : {}),
+        });
+        j++;
+        continue;
+      }
+      if (isUnorderedList(cur)) {
+        cover(cur);
+        addExisting(cur);
+        j++;
+        continue;
+      }
+      break;
     }
-    out.push({ kind: "list", items: roots });
+    out.push({
+      kind: "list",
+      items: roots,
+      ...(spanStart !== undefined && spanEnd !== undefined ? { span: [spanStart, spanEnd] } : {}),
+    });
     i = j;
   }
   return out;

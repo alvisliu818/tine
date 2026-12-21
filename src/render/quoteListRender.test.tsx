@@ -122,4 +122,37 @@ describe("in-block markdown dash lists", () => {
     dispose();
     host.remove();
   });
+
+  it.each(["*", "+"])("renders a %s list at the start of a block as one ul.md-list", (marker) => {
+    const { host, dispose } = renderRaw(`${marker} 一\n${marker} 二`);
+    expect(host.querySelectorAll(".md-list").length).toBe(1);
+    const items = host.querySelectorAll("ul.md-list > li");
+    expect(items.length).toBe(2);
+    expect(items[0].textContent).toBe("一");
+    expect(items[1].textContent).toBe("二");
+    dispose();
+    host.remove();
+  });
+
+  it.each(["*", "+"])("keeps nesting and task checkboxes for a %s list at the start", (marker) => {
+    const { host, dispose } = renderRaw(`${marker} 一\n  ${marker} 子项\n${marker} [x] 完成`);
+    const root = host.querySelector("ul.md-list")!;
+    expect(root).not.toBeNull();
+    const top = root.querySelectorAll(":scope > li");
+    expect(top.length).toBe(2);
+    expect(top[0].querySelector(":scope > ul.md-list > li")?.textContent).toBe("子项");
+    expect(top[1].querySelector('[role="checkbox"]')?.getAttribute("aria-checked")).toBe("true");
+    dispose();
+    host.remove();
+  });
+
+  it("keeps an ordered list following a star-first item as its own list", () => {
+    const { host, dispose } = renderRaw("* 一\n1. 二");
+    expect(host.querySelectorAll("ul.md-list > li").length).toBe(1);
+    expect(host.querySelector("ul.md-list > li")?.textContent).toBe("一");
+    expect(host.querySelectorAll("ol.md-list > li").length).toBe(1);
+    expect(host.querySelector("ol.md-list > li")?.textContent).toBe("二");
+    dispose();
+    host.remove();
+  });
 });
