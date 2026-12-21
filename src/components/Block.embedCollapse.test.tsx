@@ -7,7 +7,8 @@ import { blockProperty, hasSelection, pageByName, resetStore, setCollapsed, undo
 import { ensurePageLoaded, loadSingle } from "../document/workingSet";
 import { doc } from "../document/model";
 import type { BlockDto, PageDto, RefGroup } from "../types";
-import { Block, SurfaceContext } from "./Block";
+import { Block, CollapseSurfaceContext, SurfaceContext } from "./Block";
+import { viewFoldSurface } from "./block/viewFold";
 import { endEdit } from "../editorController";
 import { editorIn, maybeEditorIn } from "../tests/editorDriver";
 import { installKeybindings, runGlobalCommand } from "../keybindings";
@@ -195,6 +196,35 @@ describe("embed collapse contract (GH #360)", () => {
       expect(doc.byId["page-host"].collapsed).toBe(true);
       expect(doc.byId.parent.collapsed).toBe(false);
     } finally { endEdit("page-navigation"); dispose(); }
+  });
+
+  it("a presentation view keeps an embed's folds local instead of writing the host or source", async () => {
+    loadEmbedFixture();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => (
+      <div>
+        <div class="main-copy"><Block id="host-1" /></div>
+        <CollapseSurfaceContext.Provider value={viewFoldSurface("pane:embed-test")}>
+          <div class="view-copy"><Block id="host-2" /></div>
+        </CollapseSurfaceContext.Provider>
+      </div>
+    ), root);
+    try {
+      await tick();
+      const mainEmbed = root.querySelector<HTMLElement>(".main-copy .embed-block")!;
+      const viewEmbed = root.querySelector<HTMLElement>(".view-copy .embed-block")!;
+      const before = JSON.stringify(doc);
+      expect(occurrenceChildrenVisible(viewEmbed)).toContain("child one");
+      occurrenceToggle(viewEmbed).click();
+      await tick();
+      expect(occurrenceChildrenVisible(viewEmbed)).not.toContain("child one");
+      expect(occurrenceChildrenVisible(mainEmbed)).toContain("child one");
+      expect(blockProperty("host-2", "collapsed")).toBeNull();
+      expect(JSON.stringify(doc)).toBe(before);
+    } finally {
+      dispose();
+    }
   });
 
   it("source-authoritative: a source collapse/expand updates ALL visible embeds immediately", async () => {

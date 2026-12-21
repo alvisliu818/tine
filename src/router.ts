@@ -115,6 +115,9 @@ export interface PaneRouter {
   tabs: Accessor<Tab[]>;
   activeId: Accessor<string>;
   setScrollerElement(el: HTMLElement | null): void;
+  /** Whether this pane may write the note's shared `tine.scroll` memory when
+   *  leaving a page route. Floating viewer windows keep in-memory scroll only. */
+  setNoteScrollMemory(enabled: boolean): void;
   activeTab(): Tab;
   tabRoute(t: Tab): Route;
   route(): Route;
@@ -403,6 +406,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   // Snapshots must not save that loading view's zero over the returning entry.
   let scrollOwner: ReturnType<typeof routeVisit> | null = routeVisit();
   let scrollerElement: HTMLElement | null = null;
+  let noteScrollMemory = true;
 
   let mobileHistoryDepth = 0;
   let mobileHistoryBackPending = false;
@@ -411,6 +415,10 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   function setScrollerElement(el: HTMLElement | null) {
     if (scrollerElement !== el) scrollOwner = null;
     scrollerElement = el;
+  }
+
+  function setNoteScrollMemory(enabled: boolean) {
+    noteScrollMemory = enabled;
   }
 
   function activeTab(): Tab {
@@ -466,8 +474,9 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     if (anchor) anchorByRoute.set(route, anchor);
     else anchorByRoute.delete(route);
     // Persist the same offset in the note itself: one property per zoom level,
-    // so it survives a relaunch and is shared by every window/tab.
-    if (route.kind === "page") writeScrollMemory(route.name, resolveRouteBlock(route), el.scrollTop);
+    // so it survives a relaunch and is shared by every window/tab. Floating
+    // viewer windows opt out so they never overwrite the main window's place.
+    if (route.kind === "page" && noteScrollMemory) writeScrollMemory(route.name, resolveRouteBlock(route), el.scrollTop);
     if (boundary) flushViewStateWrites();
   }
 
@@ -1211,6 +1220,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     tabs,
     activeId,
     setScrollerElement,
+    setNoteScrollMemory,
     activeTab,
     tabRoute,
     route,

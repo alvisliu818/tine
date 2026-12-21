@@ -31,6 +31,7 @@ import {
   type PaneDirection,
 } from "./paneSelect";
 import { graphScopedSignal } from "./binding";
+import { dropViewFolds } from "./components/block/viewFold";
 import { MAIN_WINDOW_ID, activeWindowId, setActiveWindowId, windowById, windowIdOf } from "./windowRealm";
 
 export type LayoutNode =
@@ -159,6 +160,7 @@ const routers = new Map<string, PaneRouter>([["main", mainPaneRouter]]);
 function dropRouter(id: string): void {
   routers.get(id)?.retireMobileHistory();
   routers.delete(id);
+  if (id !== "main") dropViewFolds(`pane:${id}`);
 }
 let paneCounter = 1;
 

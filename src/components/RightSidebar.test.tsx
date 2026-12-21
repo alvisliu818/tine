@@ -12,6 +12,7 @@ import type { PageDto, PageRead } from "../types";
 import { applySidebarSession, openBlockInSidebar, rightSidebar, setRightSidebar, type SidebarItem } from "../ui";
 import { RightSidebar } from "./RightSidebar";
 import { route } from "../router";
+import { readOnlyFold } from "./block/readOnlyFold";
 
 const page: PageDto = {
   name: "Sidebar test",
@@ -495,5 +496,104 @@ describe("right sidebar page with nothing to type into (GH #483)", () => {
 
   it("offers a caret for a page whose only block is its properties", async () => {
     await expectCaretAvailable(propertiesOnly);
+  });
+});
+
+describe("right sidebar block folds are view-local", () => {
+  const foldedPage: PageDto = {
+    name: "Sidebar folds",
+    kind: "page",
+    title: "Sidebar folds",
+    pre_block: null,
+    blocks: [{
+      id: "fold-parent",
+      raw: "Parent\ncollapsed:: true",
+      collapsed: true,
+      children: [{ id: "fold-child", raw: "Hidden child", collapsed: false, children: [] }],
+    }],
+  };
+
+  function mountFolds(dto: PageDto = foldedPage) {
+    loadSingle(dto);
+    applySidebarSession({ right: true, items: [{ kind: "page", name: dto.name, pageKind: "page" }] });
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+    vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+    vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <RightSidebar />, root);
+    return { root, dispose };
+  }
+
+  async function parentToggle(root: HTMLElement): Promise<HTMLElement> {
+    return vi.waitFor(() => {
+      const found = root.querySelector<HTMLElement>(
+        '.right-sidebar [data-block-id="fold-parent"] > .block-main .collapse-toggle'
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+  }
+
+  it("expanding in the sidebar leaves the document and the main outline folded", async () => {
+    const { root, dispose } = mountFolds();
+    try {
+      const toggle = await parentToggle(root);
+      expect(root.textContent).not.toContain("Hidden child");
+      const rawBefore = doc.byId["fold-parent"].raw;
+      toggle.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Hidden child"));
+      expect(doc.byId["fold-parent"].collapsed).toBe(true);
+      expect(doc.byId["fold-parent"].raw).toBe(rawBefore);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("read-only sidebar folds do not write the shared read-only fold map", async () => {
+    const { root, dispose } = mountFolds({ ...foldedPage, read_only: true });
+    try {
+      const toggle = await parentToggle(root);
+      expect(root.textContent).not.toContain("Hidden child");
+      const rawBefore = doc.byId["fold-parent"].raw;
+      toggle.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Hidden child"));
+      expect(readOnlyFold.collapsed("fold-parent", true)).toBe(true);
+      expect(doc.byId["fold-parent"].raw).toBe(rawBefore);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("scrolls without writing the shared tine.scroll memory", async () => {
+    const { root, dispose } = mountFolds();
+    try {
+      await parentToggle(root);
+      const body = root.querySelector<HTMLElement>(".right-sidebar-body")!;
+      body.scrollTop = 180;
+      body.dispatchEvent(new Event("scroll"));
+      await Promise.resolve();
+      expect(pageByName(foldedPage.name)?.preBlock ?? "").not.toContain("tine.scroll");
+      expect(doc.byId["fold-parent"].raw).not.toContain("tine.scroll");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps the sidebar's block folds across collapsing and expanding the sidebar item", async () => {
+    const { root, dispose } = mountFolds();
+    try {
+      const toggle = await parentToggle(root);
+      toggle.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Hidden child"));
+      const itemToggle = root.querySelector<HTMLButtonElement>("[data-right-sidebar-item-toggle]")!;
+      itemToggle.click();
+      await vi.waitFor(() => expect(root.querySelector(".rs-item-body")).toBeNull());
+      root.querySelector<HTMLButtonElement>("[data-right-sidebar-item-toggle]")!.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Hidden child"));
+      expect(doc.byId["fold-parent"].collapsed).toBe(true);
+    } finally {
+      dispose();
+    }
   });
 });

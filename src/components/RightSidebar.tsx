@@ -5,7 +5,7 @@ import { rootIsRtl } from "../render/textDirection";
 import { BlockList } from "./BlockList";
 import { CommentSurface } from "./CommentSurface";
 import { resizeSidebar, commitSidebarWidth, setLeftSidebarReserve } from "../sidebarSizing";
-import { For, Match, Show, Switch, createEffect, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js";
 import { rightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, closeOtherRightSidebarItems, collapseOtherRightSidebarItems, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem, type SidebarQuery } from "../ui";
 import { replaceSidebarItem } from "../sidebarReplace";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
@@ -26,7 +26,8 @@ import { pageIcon } from "../pageIconBatch";
 import { PageIcon } from "./PageIcon";
 import { backend } from "../backend";
 import { admitRead, emptyPage, ensurePageLoaded, pageByName, pageAliasNames, pageLoadRefusalMessage, resolveBlockRef, settleBlockRef, whenPageReplaceable, formatForBlock, blockRef, blockPositionRef, node as docNode } from "../document";
-import { Block, OutlineScopeContext, SurfaceContext } from "./Block";
+import { Block, CollapseSurfaceContext, OutlineScopeContext, SurfaceContext } from "./Block";
+import { dropViewFolds, viewFoldSurface } from "./block/viewFold";
 import { TaggedPages } from "./TaggedPages";
 import { AliasGroupHeader } from "./AliasGroup";
 import { LinkedReferences } from "./LinkedReferences";
@@ -88,6 +89,14 @@ function restoreDisclosureFocus(key: string) {
  * blocks) plus page-load latency. */
 export function RightSidebar(): JSX.Element {
   let body: HTMLDivElement | undefined;
+  // Each sidebar item's block folds are presentation-only; drop them once the
+  // item leaves the sidebar so a later reopen starts from the document again.
+  let sidebarKeys = new Set(rightSidebar().map(surfaceKey));
+  createEffect(on(() => rightSidebar().map(surfaceKey), (keys) => {
+    const current = new Set(keys);
+    for (const key of sidebarKeys) if (!current.has(key)) dropViewFolds(key);
+    sidebarKeys = current;
+  }, { defer: true }));
   createEffect(() => {
     const request = rightSidebarFocusRequest();
     if (!request) return;
@@ -298,18 +307,21 @@ function SidebarItemView(props: {
   row: Row;
 }): JSX.Element {
   const shared = () => ({ surfaceKey: props.surfaceKey, collapsed: props.collapsed, onToggle: props.onToggle, onClose: props.onClose, row: props.row });
+  const collapseSurface = createMemo(() => viewFoldSurface(props.surfaceKey));
   return (
-    <Switch>
-      <Match when={props.item.kind === "page"}>
-        <PageItem item={props.item as Extract<SidebarItem, { kind: "page" }>} {...shared()} />
-      </Match>
-      <Match when={props.item.kind === "query"}>
-        <QueryItem item={props.item as SidebarQuery} {...shared()} />
-      </Match>
-      <Match when={props.item.kind === "block"}>
-        <BlockItem item={props.item as Extract<SidebarItem, { kind: "block" }>} {...shared()} />
-      </Match>
-    </Switch>
+    <CollapseSurfaceContext.Provider value={collapseSurface()}>
+      <Switch>
+        <Match when={props.item.kind === "page"}>
+          <PageItem item={props.item as Extract<SidebarItem, { kind: "page" }>} {...shared()} />
+        </Match>
+        <Match when={props.item.kind === "query"}>
+          <QueryItem item={props.item as SidebarQuery} {...shared()} />
+        </Match>
+        <Match when={props.item.kind === "block"}>
+          <BlockItem item={props.item as Extract<SidebarItem, { kind: "block" }>} {...shared()} />
+        </Match>
+      </Switch>
+    </CollapseSurfaceContext.Provider>
   );
 }
 

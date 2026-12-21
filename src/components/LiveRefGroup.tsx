@@ -730,6 +730,13 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
   // embed root survives the host moving (Tab, D-20261030-EMB) and remounting it.
   const surface = props.occurrence.surface;
   const hostSurface = useContext(SurfaceContext);
+  // A presentation-only outer view (sidebar item or secondary/floating pane)
+  // keeps embeds local too: no host `collapsed::` write, and nested rows follow
+  // that view's folds instead of the document's. Ref/query groups keep their
+  // own local disclosure below, only marked view-local so read-only sources
+  // stay independent of the shared read-only fold map.
+  const inheritedCollapseSurface = useContext(CollapseSurfaceContext);
+  const viewOnly = inheritedCollapseSurface?.viewLocal ? inheritedCollapseSurface : null;
   const resultRootIds = createMemo(() => new Set(groupedIds()));
   const initialCollapsed = props.occurrence.initialCollapsed;
   // Only ref/query results own local disclosure here. Writable inner embed folds
@@ -800,9 +807,11 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     return value;
   };
   const collapseSurface: CollapseSurfaceApi = {
+    viewLocal: viewOnly !== null,
     collapsed: (id, stored) => {
       if (isEmbed()) {
         const host = embedRoot(id);
+        if (viewOnly) return viewOnly.collapsed(host ?? id, host ? embedRootFold(host, stored) : stored);
         return host ? embedRootFold(host, stored) : stored;
       }
       const local = localCollapsed();
@@ -813,15 +822,27 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
     },
     toggle: (id, current) => {
       const host = embedRoot(id);
-      if (host) { setEmbedRootFold(host, !current); return; }
-      if (isEmbed()) { setCollapsed(id, !current); return; }
+      if (host) {
+        if (viewOnly) viewOnly.toggle(host, current);
+        else setEmbedRootFold(host, !current);
+        return;
+      }
+      if (isEmbed()) {
+        if (viewOnly) viewOnly.toggle(id, current);
+        else setCollapsed(id, !current);
+        return;
+      }
       setLocalCollapsed((state) => ({ ...state, [id]: { v: !current } }));
     },
-    setMany: (ids, collapsed) => isEmbed() ? setCollapsedBlocks(ids, collapsed) : setLocalCollapsed((state) => {
-      const next = { ...state };
-      for (const id of ids) next[id] = { v: collapsed };
-      return next;
-    }),
+    setMany: (ids, collapsed) => {
+      if (viewOnly) { viewOnly.setMany(ids, collapsed); return; }
+      if (isEmbed()) { setCollapsedBlocks(ids, collapsed); return; }
+      setLocalCollapsed((state) => {
+        const next = { ...state };
+        for (const id of ids) next[id] = { v: collapsed };
+        return next;
+      });
+    },
   };
   const liveRow = (id: string) => ready() && (!props.excerpt || contextRootIds().has(id) || contextSiblingIds().has(id)) && liveNode(id);
   const liveRoots = () => ready() ? groupedIds().filter(liveRow) : [];

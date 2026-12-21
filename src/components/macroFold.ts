@@ -8,10 +8,13 @@ import { isBlockEmbedMacro } from "./blockParts";
 import { detectMacro } from "./Rendered";
 
 /** This row's fold in the current surface, with its stored fold as the fallback.
- *  Macro bodies fold with their host row. */
+ *  Macro bodies fold with their host row. A presentation-only view surface also
+ *  owns read-only sources, so a sidebar item or secondary pane is independent
+ *  there too; other surfaces keep the shared read-only folds. */
 export function hostFolded(surface: CollapseSurfaceApi | null, id: string): boolean {
   const stored = storedFold(id);
-  return (blockPageReadOnly(id) ? readOnlyFold : surface)?.collapsed(id, stored) ?? stored;
+  const chosen = surface?.viewLocal ? surface : blockPageReadOnly(id) ? readOnlyFold : surface;
+  return chosen?.collapsed(id, stored) ?? stored;
 }
 
 /** A whole-block embed root's fold: its host's `collapsed::` override, else the
@@ -70,7 +73,8 @@ export function createQueryFold(remembered: boolean | null, sourceDefault: () =>
   const toggle = () => {
     const id = hostId();
     if (shared() && id) {
-      if (blockPageReadOnly(id)) readOnlyFold.toggle(id, collapsed());
+      if (surface?.viewLocal) surface.toggle(id, collapsed());
+      else if (blockPageReadOnly(id)) readOnlyFold.toggle(id, collapsed());
       else if (surface) surface.toggle(id, collapsed());
       else setCollapsed(id, !collapsed());
       return;

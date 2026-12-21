@@ -20,9 +20,10 @@ export const readOnlyFold: CollapseSurfaceApi = {
 };
 
 // Read-only sources always use presentation folds, including inside embeds
-// whose inherited surface may otherwise write a host collapse property.
+// whose inherited surface may otherwise write a host collapse property. A
+// presentation-only view surface already is one, and owns the fold on its own.
 export const viewFoldSurface = (id: string, inherited: CollapseSurfaceApi | null) =>
-  blockPageReadOnly(id) ? readOnlyFold : inherited;
+  inherited?.viewLocal ? inherited : blockPageReadOnly(id) ? readOnlyFold : inherited;
 
 /** `viewFoldSurface` for one pass over an outline (window sizing, height
  * estimates): read-only belongs to the page, so a pass asks it once per page,

@@ -199,6 +199,9 @@ export interface CollapseSurfaceApi {
   collapsed: (id: string, stored: boolean) => boolean;
   toggle: (id: string, current: boolean) => void;
   setMany: (ids: readonly string[], collapsed: boolean) => void;
+  /** A presentation-only view surface (sidebar item, secondary/floating pane):
+   *  it also owns folds for read-only sources and avoids writing host embeds. */
+  viewLocal?: boolean;
 }
 // Deliberate Tine divergence from OG Logseq: a block embed's root follows the
 // source until its macro host records an explicit occurrence-owned collapse

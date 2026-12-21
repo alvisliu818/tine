@@ -28,7 +28,7 @@ import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
 import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
 import { openWorkspaceMenu } from "./workspaceCreation";
 import { WindowOverlays } from "./components/WindowOverlays";
-import { closeAllWorkspaceWindows } from "./workspaceWindows";
+import { closeAllWorkspaceWindows, isFloatingWorkspaceWindow } from "./workspaceWindows";
 import { CalendarJump } from "./components/CalendarJump";
 import { ConflictBar } from "./components/ConflictBar";
 import { installReloadOnFocus, refreshingFromDisk, subscribeWatcherFreshness, trackGraphChangeApplication } from "./reloadOnFocus";
@@ -134,7 +134,8 @@ import {
   type LayoutNode,
 } from "./panes";
 import { paneSel, samePaneTarget } from "./paneSelect";
-import { SurfaceContext } from "./components/Block";
+import { CollapseSurfaceContext, SurfaceContext } from "./components/Block";
+import { viewFoldSurface } from "./components/block/viewFold";
 import { endEdit } from "./editorController";
 import { createAndroidRootCloseCoordinator, exitAndroidActivity, installAndroidBackHandler } from "./androidBack";
 import { appBackAvailable, dispatchAppBack } from "./appBack";
@@ -491,7 +492,15 @@ function PaneLeaf(props: { paneId: string }): JSX.Element {
   // must not depend on the pane's current route. Page.tsx's endEditForSurface
   // key uses the same mapping.
   const surface = () => (props.paneId === "main" ? "main" : `pane:${props.paneId}`);
+  // Only the main pane keeps the document-backed folds (`collapsed::`). Split
+  // panes and floating/workspace-window panes get their own presentation folds,
+  // so one pane's arrow never folds or writes another view's rows.
+  const viewFold = surface() === "main" ? null : viewFoldSurface(surface());
+  // Floating windows show shared remembered positions but never overwrite the
+  // note's `tine.scroll`; their panes keep in-memory per-route scroll instead.
+  createEffect(() => router.setNoteScrollMemory(!isFloatingWorkspaceWindow(windowId)));
   return (
+    <CollapseSurfaceContext.Provider value={viewFold}>
     <PaneContext.Provider value={{ paneId: props.paneId, router }}>
       <SurfaceContext.Provider value={surface()}>
         <Show
@@ -539,6 +548,7 @@ function PaneLeaf(props: { paneId: string }): JSX.Element {
         </Show>
       </SurfaceContext.Provider>
     </PaneContext.Provider>
+    </CollapseSurfaceContext.Provider>
   );
 }
 
