@@ -23,6 +23,18 @@
   --marker-done: #5fa37a;
   --marker-waiting: #c08bd0;
 
+  /* Outline bullet hues, read only by the flattened outline (Settings →
+     Appearance → Flatten outline): the level is the colour, cycling through
+     these six. Soft, desaturated tones — the dot is 6px and only a level hint,
+     so it stays quieter than the text on both themes' backgrounds; custom.css
+     may retune any of them. */
+  --flat-bullet-1: #8fb9e2;
+  --flat-bullet-2: #e6a97e;
+  --flat-bullet-3: #83c49c;
+  --flat-bullet-4: #c9a6d8;
+  --flat-bullet-5: #d8bf77;
+  --flat-bullet-6: #7ac2c2;
+
   /* A restrained semantic cue for block embeds. It follows both built-in and
      custom theme tokens, and custom.css may override this token directly. */
   --block-embed-accent: color-mix(in srgb, var(--accent) 35%, var(--bullet-color));

@@ -1,0 +1,18 @@
+/* Flatten outline (Settings → Appearance; off by default). Every block starts at
+   the same left edge instead of indenting by level, so the bullet's colour is
+   what names the level — six hues, cycling (theme.css; custom.css may retune
+   them). The indent guides would all stack on that single edge, so they stay
+   off: the width goes too, or its 1px would re-indent every level. Reads the
+   app-container attribute App.tsx publishes, like tableWrap.css. */
+
+.app-container[data-flatten-outline="true"] .block-children-container {
+  margin-inline-start: 0;
+}
+.app-container[data-flatten-outline="true"] .block-children {
+  border-inline-start-width: 0;
+}
+/* The level colour rides on .bullet-container as --flat-bullet-color
+   (BlockBullet.tsx); only this mode reads it. */
+.app-container[data-flatten-outline="true"] .bullet {
+  background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
+}

@@ -38,6 +38,7 @@ import "./styles/app.css";
 import "./styles/codeHighlight.css"; // after app.css: the .hljs base it extends
 import "./styles/settingsRows.css"; // right after app.css: its Settings row primitives, split out
 import "./styles/guideLevels.css"; // after app.css: reads its .block-children rule
+import "./styles/flatten.css"; // after app.css: overrides its outline indent and .bullet
 import "./styles/touchGestures.css"; // after app.css: its .sel-toolbar-mobile overrides .sel-toolbar
 import "./styles/topbar.css";
 import "./styles/readiness.css";

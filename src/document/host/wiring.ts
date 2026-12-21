@@ -659,6 +659,9 @@ export function clearViewStateWrites(): void {
   viewStateWrites.clear();
   userEdited.clear();
 }
+// resetStore calls this; registering it too keeps the pair graph-scoped by the
+// binding contract (I-21: a module collection ends with its graph).
+clearOnBindingInvalidated(clearViewStateWrites);
 
 /** Only explicit edits to the page's own title read the file's effective name
  * once that title is removed; ordinary saves stay page-bounded. */

@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import { t } from "../i18n";
 import { blockPageReadOnly } from "../document";
+import { flatBulletColor } from "../flattenOutlineSetting";
 import { openDurableBlock } from "../blockRefActions";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { createBulletHistory } from "../seen/bulletHistory";
@@ -8,11 +9,14 @@ import { beginDrag, bulletDragMoved } from "./blockGestures";
 
 /** The outline's bullet and shared clock tooltip. Git dates load only on
  * mouse hover, using the source block's page even inside embeds/references.
- * Work: one page snapshot/IPC per hover, no history work on backend cache hits. */
-export function BlockBullet(props: { id: string; owner: string; closed: boolean; order: string | number | null; open: () => void }) {
+ * Work: one page snapshot/IPC per hover, no history work on backend cache hits.
+ * `depth` (the row's outline depth) only feeds the flattened outline's level
+ * colour; the flat style reads the variable, so the normal outline is untouched. */
+export function BlockBullet(props: { id: string; owner: string; closed: boolean; order: string | number | null; depth?: number; open: () => void }) {
   const history = createBulletHistory(() => props.id,
     () => t("editor-block-click-to-zoom-shift-click-sidebar-ctrl-cmd-click-or-middle-click-new-tab-alt-click-other-pane-drag-to-move"));
   return <span class="bullet-container" classList={{ "bullet-closed": props.closed, ordered: !!props.order }}
+    style={{ "--flat-bullet-color": flatBulletColor(props.depth ?? 0) }}
     title={history.nativeTitle()} onMouseEnter={history.enter} onMouseLeave={history.leave}
     onMouseDown={e => {
       internalLinkMouseDown(e);

@@ -455,12 +455,8 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
    *  reads the position into the session file, and must not write the note. */
   function rememberScroll(force = false, boundary = true) {
     const el = mainScroller();
-    if (!el) {
-      if (boundary) flushViewStateWrites();
-      return;
-    }
     const visit = routeVisit();
-    if (!force && (visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner) {
+    if (!el || (!force && (visit.route.kind === "page" || visit.route.kind === "journals") && visit !== scrollOwner)) {
       if (boundary) flushViewStateWrites();
       return;
     }

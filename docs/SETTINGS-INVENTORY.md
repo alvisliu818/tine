@@ -30,6 +30,8 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |
 | `settings-mobile-navigation-label` | `settings-mobile-navigation-label` | Navigation buttons at the bottom | Basic |
 | `settings-ui-wide-mode` | `settings-ui-wide-mode` | Wide mode | Basic |
+| `settings-ui-table-horizontal-scroll` | `settings-ui-table-horizontal-scroll` | Table horizontal scroll | Basic |
+| `settings-ui-flatten-outline` | `settings-ui-flatten-outline` | Flatten outline | Basic |
 | `settings-ui-document-mode` | `settings-ui-document-mode` | Document mode | Basic |
 | `settings-ui-document-mode-enter-creates-a-new-block` | `settings-ui-document-mode-enter-creates-a-new-block` | Document-mode Enter creates a new block | Basic |
 | `settings-ui-comment-margin` | `settings-ui-comment-margin` | Show/Hide comments | Basic |
@@ -108,6 +110,8 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-manual-save` | `settings-manual-save` | Save only with Ctrl+S | Basic |
 | `settings-exit-edit-autosave` | `settings-exit-edit-autosave` | Auto-save when leaving edit mode | Basic |
 | `settings-exit-app-autosave` | `settings-exit-app-autosave` | Auto-save when closing the app | Basic |
+| `settings-trim-block-blank-lines` | `settings-trim-block-blank-lines` | Remove blank lines at the start and end of a block | Basic |
+| `settings-trim-block-line-spaces` | `settings-trim-block-line-spaces` | Remove spaces at the start and end of each block line | Basic |
 | `settings-auto-embed-video-links` | `settings-auto-embed-video-links` | Auto-embed pasted video links | Basic |
 | `settings-ui-spell-checker` | `settings-ui-spell-checker` | Spell checker | Basic |
 | `settings-ui-logical-outdenting` | `settings-ui-logical-outdenting` | Logical outdenting | Basic |

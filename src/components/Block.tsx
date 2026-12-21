@@ -260,7 +260,10 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
     return threadLineSettings(pluginManager.hasDeclarativeDecoration("thread-lines"),
       key => pluginManager.declarativeDecorationSetting("thread-lines", key));
   };
-  const headingLevel = createMemo(() => effectiveHeadingLevel(blockFacets(), depthOf(props.id)));
+  // One parent-chain walk per block, shared by the heading level and the
+  // flattened outline's bullet colour (Block.perfDerivations.test.tsx).
+  const depth = createMemo(() => depthOf(props.id));
+  const headingLevel = createMemo(() => effectiveHeadingLevel(blockFacets(), depth()));
   // Editor-only: page load never runs splitProps over every block's text.
   const editorVisibleValue = () => {
     const n = node();
@@ -311,7 +314,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
       {...(() => {
         const comments = commentClasses(), thread = threadLineDecoration(!!comments["comment-in-thread"]);
         return {
-          style: rowDecorationStyle(thread, thread.enabled && thread.levels ? depthOf(props.id) : 0),
+          style: rowDecorationStyle(thread, thread.enabled && thread.levels ? depth() : 0),
           classList: {
             collapsed: collapsed(),
             "block-embed-host": blockEmbedHost(),
@@ -378,7 +381,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
             </Show>
           </span>
           <BlockBullet id={props.id} owner={rowHost()?.id ?? props.id} closed={collapsed() && hasFoldableBody()}
-            order={orderMarker()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
+            order={orderMarker()} depth={depth()} open={() => bulletOpen ? bulletOpen(props.id) : zoomInto(props.id)} />
         </div>
         </Show>
 

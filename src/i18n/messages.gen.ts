@@ -2781,6 +2781,7 @@ export interface MessageArgs {
   "settings-could-not-load-editor-command": { "id": string | number };
   "settings-could-not-load-exit-app-autosave": {};
   "settings-could-not-load-exit-edit-autosave": {};
+  "settings-could-not-load-flatten-outline": {};
   "settings-could-not-load-local-image-access-preference": {};
   "settings-could-not-load-manual-save": {};
   "settings-could-not-load-page-properties-format": {};
@@ -2903,6 +2904,7 @@ export interface MessageArgs {
   "settings-search-enter-shift-enter-internal-newline-config": {};
   "settings-search-external-edits-disk-reload-keep-mine-conflict": {};
   "settings-search-fill-pane-custom-pixels-cap": {};
+  "settings-search-flatten-outline": {};
   "settings-search-folder-export-publish": {};
   "settings-search-hide-bullets-prose": {};
   "settings-search-hide-taskbar-dock-minimize-system-tray": {};
@@ -3029,6 +3031,8 @@ export interface MessageArgs {
   "settings-ui-files-backup-status": { "files": string | number; "status": string | number };
   "settings-ui-files-in-assets-that-no-block-links-to-deleting": {};
   "settings-ui-first-day-of-week": {};
+  "settings-ui-flatten-outline": {};
+  "settings-ui-flatten-outline-hint": {};
   "settings-ui-format-for-new-pages-and-journals-markdown-or-org": {};
   "settings-ui-found": { "command": string | number };
   "settings-ui-friday": {};
@@ -3428,6 +3432,7 @@ export interface MessageArgs {
   "toast-save-exit-edit-autosave-failed": {};
   "toast-save-favorites-failed": {};
   "toast-save-file-watcher-failed": {};
+  "toast-save-flatten-outline-failed": {};
   "toast-save-gallery-theme-failed": {};
   "toast-save-help-button-failed": {};
   "toast-save-hover-delay-failed": {};

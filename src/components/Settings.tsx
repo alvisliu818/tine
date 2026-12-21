@@ -86,6 +86,7 @@ import { settingEntries } from "./settingsRegistry";
 import { mediaEditorSetting, type SettingDescriptor } from "./settingsDescriptor";
 import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
 import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
+import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { ThemeChoice } from "./ThemeChoice";
 import { ThemeSettings } from "./ThemeSettings";
 import { ToolbarSettings } from "./ToolbarSettings";
@@ -590,6 +591,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-ui-table-horizontal-scroll"]}>
         <Toggle on={tableHorizontalScroll()} onClick={() => setTableHorizontalScroll(!tableHorizontalScroll())} />
+      </Field>
+      <Field setting={settings["settings-ui-flatten-outline"]}>
+        <Toggle on={flattenOutline()} onClick={() => setFlattenOutline(!flattenOutline())} />
       </Field>
       <Field setting={settings["settings-ui-document-mode"]}>
         <Toggle on={documentMode()} onClick={toggleDocumentMode} />

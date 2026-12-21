@@ -25,6 +25,8 @@ settings-search-zoom-scale-ctrl-scroll = 缩放 比例 Ctrl 滚动
 settings-search-reading-width = 阅读 宽度
 settings-search-table-horizontal-scroll = 表格 横向 滚动 换行 宽表
 
+settings-search-flatten-outline = 拉平 平铺 不缩进 缩进 层级 圆点 颜色 大纲
+
 settings-search-reading-column-pixels-cap-reset = 阅读 栏 像素 上限 重置
 
 settings-search-fill-pane-custom-pixels-cap = 填满 窗格 自定义 像素 上限
