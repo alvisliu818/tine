@@ -88,6 +88,16 @@ function withOrderedProperty(content: string, format: Format): string {
   return content.trim().length === 0 ? property : `${content.replace(/[ \t]+$/, "")}\n${property}`;
 }
 
+const BLOCK_PROPERTY_LINE = /^[\p{L}\p{M}\p{N}_./-]+::(?:\s|$)/u;
+const BLOCK_METADATA_LINE = /^(?::(?:LOGBOOK|PROPERTIES|END):|(?:CLOCK|SCHEDULED|DEADLINE|CLOSED):)/;
+
+/** A block's own property/metadata line stays in its list item's raw text
+ *  instead of becoming an indented child block. */
+function isBlockMetadataLine(line: string): boolean {
+  const trimmed = line.trimStart();
+  return BLOCK_PROPERTY_LINE.test(trimmed) || BLOCK_METADATA_LINE.test(trimmed);
+}
+
 function tableDelimiter(line: string): boolean {
   const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
   return cells.length >= 2 && cells.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
@@ -106,13 +116,20 @@ function stripWs(line: string, n: number): string {
 interface Frame {
   col: number; // indentation of this node's marker / first char
   contentStart: number; // column a continuation line must reach to join this node
-  kind: "bullet" | "block" | "ordered";
+  kind: "bullet" | "block" | "ordered" | "content";
   node: OutlineNode;
+}
+
+export interface ParseOutlineOptions {
+  /** Paste turns an unordered item's indented prose into child blocks; the
+   *  default keeps it as continuation lines so capture/share round-trips stay
+   *  one multi-line block. */
+  splitItemContent?: boolean;
 }
 
 /** Returns no nodes for text over `OUTLINE_MAX_SOURCE_CHARS` (callers treat an
  *  empty outline as nothing to insert). */
-export function parseOutline(text: string, format: Format = "md"): OutlineNode[] {
+export function parseOutline(text: string, format: Format = "md", options: ParseOutlineOptions = {}): OutlineNode[] {
   if (text.length > OUTLINE_MAX_SOURCE_CHARS) return [];
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
@@ -150,7 +167,7 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
       const raw = lines.slice(lineIndex, next).join("\n");
       const indent = leadingWs(line);
       const top = stack.at(-1);
-      if (top?.kind === "bullet" && !sawBlank && indent >= top.contentStart) {
+      if (top?.kind === "bullet" && !sawBlank && indent >= top.contentStart && !options.splitItemContent) {
         top.node.raw += "\n" + raw;
       } else {
         const node: OutlineNode = { raw, children: [] };
@@ -189,10 +206,45 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
     }
     if (line.trim().length === 0) {
       sawBlank = true;
+      while (stack.at(-1)?.kind === "content") stack.pop();
       continue;
     }
     const indent = leadingWs(line);
+    // A block's property/metadata line (id::, collapsed::, planning/clock,
+    // drawer markers) stays in its list item's raw text, not a child block.
+    let listTop: Frame | null = null;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].kind === "bullet" || stack[i].kind === "ordered") {
+        listTop = stack[i];
+        break;
+      }
+    }
+    if (listTop && indent >= listTop.contentStart && isBlockMetadataLine(line)) {
+      while (stack.at(-1)?.kind === "content") stack.pop();
+      listTop.node.raw += "\n" + stripWs(line, listTop.contentStart).trim();
+      sawBlank = false;
+      continue;
+    }
     const top = stack.length ? stack[stack.length - 1] : null;
+    // Consecutive lines of one indented child paragraph stay in that child block.
+    if (top && top.kind === "content" && !sawBlank && indent === top.col) {
+      top.node.raw += "\n" + line.trim();
+      continue;
+    }
+    if (top && top.kind === "ordered" && indent > top.col) {
+      const node: OutlineNode = { raw: line.trim(), children: [] };
+      place(indent, node);
+      stack.push({ col: indent, contentStart: indent, kind: "content", node });
+      sawBlank = false;
+      continue;
+    }
+    if (top && top.kind === "bullet" && options.splitItemContent && indent > top.col) {
+      const node: OutlineNode = { raw: line.trim(), children: [] };
+      place(indent, node);
+      stack.push({ col: indent, contentStart: indent, kind: "content", node });
+      sawBlank = false;
+      continue;
+    }
     // Continuation of the current bullet: indented into its body, no blank gap.
     if (top && top.kind === "bullet" && !sawBlank && indent >= top.contentStart) {
       top.node.raw += "\n" + stripWs(line, top.contentStart);
@@ -264,7 +316,7 @@ export function pastedPlainBlocks(text: string, format: Format): OutlineNode[] |
   const literalAt = (at: number) => spans.some(([a, b]) => a <= at && at < b);
   const marker = format === "org" ? BLOCKS_ORG : BLOCKS_MD;
   for (const hit of text.matchAll(marker)) {
-    if (!literalAt(hit.index + hit[0].length - hit[0].trimStart().length)) return parseOutline(text, format);
+    if (!literalAt(hit.index + hit[0].length - hit[0].trimStart().length)) return parseOutline(text, format, { splitItemContent: true });
   }
   const paragraphs: OutlineNode[] = [];
   let from = 0;

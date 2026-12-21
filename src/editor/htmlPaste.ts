@@ -113,6 +113,6 @@ export function structuredHtmlPaste(html: string, plain: string, format: Format 
   // semantics; retain the browser/native plain path in that case.
   if (structural.length <= 1 && markdown === plain.trim()) return null;
   if (!structural.length) return { outline: [{ raw: markdown, children: [] }], inlineText: markdown };
-  const outline = parseOutline(markdown);
+  const outline = parseOutline(markdown, "md", { splitItemContent: true });
   return outline.length ? { outline, inlineText: null } : null;
 }

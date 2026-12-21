@@ -113,6 +113,43 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("makes unordered item content child blocks when pasting", () => {
+    const text = [
+      "- **领域码识别**：",
+      "  Agent 调用 LLM 时把领域编码放入系统提示词。",
+      "  第二行说明。",
+      "  - 补充说明",
+      "- **领域码交接**：",
+      "  LLM 推理出领域后通过工具交回 Agent。",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "**领域码识别**：",
+        children: [
+          { raw: "Agent 调用 LLM 时把领域编码放入系统提示词。\n第二行说明。", children: [] },
+          { raw: "补充说明", children: [] },
+        ],
+      },
+      {
+        raw: "**领域码交接**：",
+        children: [{ raw: "LLM 推理出领域后通过工具交回 Agent。", children: [] }],
+      },
+    ]);
+  });
+
+  it("keeps block metadata in the list item raw when splitting indented content", () => {
+    expect(parseOutline("- item\n  detail\n  id:: keep-me\n- next", "md", { splitItemContent: true })).toEqual([
+      { raw: "item\nid:: keep-me", children: [{ raw: "detail", children: [] }] },
+      { raw: "next", children: [] },
+    ]);
+  });
+
+  it("pasted unordered lists turn indented content into child blocks", () => {
+    expect(pastedPlainBlocks("- parent\n  detail\n  - child", "md")).toEqual([
+      { raw: "parent", children: [{ raw: "detail", children: [] }, { raw: "child", children: [] }] },
+    ]);
+  });
+
   it("nests headings and following content into an outline parent-child tree", () => {
     // Markdown with headings + paragraphs + a `- ` list, intermixed. Each
     // heading owns the content until the next heading of the same or higher
