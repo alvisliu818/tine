@@ -117,8 +117,8 @@ pub struct ImportMarkdownProgress {
 /// default). Blank edge lines and edge spaces of each line are dropped from
 /// every imported block; with either on, the imported body is written as an
 /// outline rather than as the file's own bytes. [`ImportTrimOptions::default`]
-/// keeps the file's bytes except Markdown headings, which still become nested
-/// outline blocks.
+/// keeps the file's bytes except Markdown headings and ordered lists, which
+/// still become nested outline blocks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportTrimOptions {
@@ -665,9 +665,9 @@ fn import_candidate(
     let source_path = absolute_source_path(path);
     let content = add_import_properties(&rewritten, imported_at, &source_path);
     // Either trim switch on rewrites the body as a trimmed outline; with both
-    // off the file keeps its own bytes unless Markdown headings build an
-    // outline parent-child structure.
-    let content = if trim.any() || has_markdown_headings(split_import_header(&content).1) {
+    // off the file keeps its own bytes unless Markdown headings or ordered
+    // lists build an outline parent-child structure.
+    let content = if trim.any() || has_markdown_outline_markers(split_import_header(&content).1) {
         trim_imported_content(&content, trim)
     } else {
         content
@@ -1137,12 +1137,17 @@ fn split_import_header(content: &str) -> (&str, &str) {
 /// the page reader, each emitted later as one outline block at the placeholder.
 /// Markdown ATX headings build an outline parent-child tree: content until the
 /// next heading of the same or higher level becomes the heading block's child.
+/// Ordered Markdown lists become numbered outline blocks (`logseq.order-list-type:: number`)
+/// whose indented content between items becomes child blocks.
 fn import_body_blocks(body: &str) -> Vec<BlockDto> {
     let items = markdown_outline_items(body);
-    if !items
-        .iter()
-        .any(|item| matches!(item, OutlineItem::Heading { .. }))
-    {
+    let structured = items.iter().any(|item| {
+        matches!(
+            item,
+            OutlineItem::Heading { .. } | OutlineItem::Indented { ordered: true, .. }
+        )
+    });
+    if !structured {
         return import_body_blocks_raw(body);
     }
     let mut at = 0;
@@ -1173,9 +1178,16 @@ fn import_body_blocks_raw(body: &str) -> Vec<BlockDto> {
 }
 
 enum OutlineItem {
-    Heading { level: u8, raw: String },
+    Heading {
+        level: u8,
+        raw: String,
+    },
     Block(BlockDto),
-    Bullet { indent: usize, block: BlockDto },
+    Indented {
+        indent: usize,
+        ordered: bool,
+        block: BlockDto,
+    },
 }
 
 fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) -> Vec<BlockDto> {
@@ -1194,7 +1206,7 @@ fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) 
                     ..Default::default()
                 });
             }
-            OutlineItem::Bullet { .. } => out.extend(take_outline_bullets(items, at, 0)),
+            OutlineItem::Indented { .. } => out.extend(take_indented_items(items, at, 0)),
             OutlineItem::Block(block) => {
                 out.push(block.clone());
                 *at += 1;
@@ -1204,10 +1216,10 @@ fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) 
     out
 }
 
-fn take_outline_bullets(items: &[OutlineItem], at: &mut usize, min_indent: usize) -> Vec<BlockDto> {
+fn take_indented_items(items: &[OutlineItem], at: &mut usize, min_indent: usize) -> Vec<BlockDto> {
     let mut out = Vec::new();
     while *at < items.len() {
-        let OutlineItem::Bullet { indent, block } = &items[*at] else {
+        let OutlineItem::Indented { indent, block, .. } = &items[*at] else {
             break;
         };
         if *indent < min_indent {
@@ -1216,9 +1228,9 @@ fn take_outline_bullets(items: &[OutlineItem], at: &mut usize, min_indent: usize
         let base = *indent;
         let mut node = block.clone();
         *at += 1;
-        if let Some(OutlineItem::Bullet { indent: next, .. }) = items.get(*at) {
+        if let Some(OutlineItem::Indented { indent: next, .. }) = items.get(*at) {
             if *next > base {
-                node.children = take_outline_bullets(items, at, base + 1);
+                node.children = take_indented_items(items, at, base + 1);
             }
         }
         out.push(node);
@@ -1226,7 +1238,7 @@ fn take_outline_bullets(items: &[OutlineItem], at: &mut usize, min_indent: usize
     out
 }
 
-fn has_markdown_headings(body: &str) -> bool {
+fn has_markdown_outline_markers(body: &str) -> bool {
     let containers = trim::literal_containers(body);
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
@@ -1242,8 +1254,19 @@ fn has_markdown_headings(body: &str) -> bool {
         if markdown_heading_level(text).is_some() {
             return true;
         }
+        if markdown_list_marker(text).is_some_and(|marker| marker.3) {
+            return true;
+        }
     }
     false
+}
+
+#[derive(Clone, Copy)]
+struct ListFrame {
+    col: usize,
+    content_start: usize,
+    ordered: bool,
+    index: usize,
 }
 
 fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
@@ -1257,10 +1280,13 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
     }
     let mut items = Vec::new();
     let mut paragraph = String::new();
-    let mut bullet_stack: Vec<(usize, usize, usize)> = Vec::new();
+    let mut paragraph_indent: Option<usize> = None;
+    let mut list_stack: Vec<ListFrame> = Vec::new();
+    let mut saw_blank = false;
     let mut li = 0usize;
     while li < lines.len() {
         let (start, text) = lines[li];
+        let indent = leading_ws_len(text);
         if let Some((_, range_end)) = containers
             .iter()
             .find(|(from, to)| *from <= start && start < *to)
@@ -1275,79 +1301,165 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 .map(|(_, text)| *text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            flush_outline_paragraph(&mut paragraph, &mut items);
-            bullet_stack.clear();
+            while list_stack.last().is_some_and(|frame| frame.col >= indent) {
+                list_stack.pop();
+            }
+            if let Some(frame) = list_stack
+                .last()
+                .copied()
+                .filter(|frame| frame.ordered && indent > frame.col)
+            {
+                flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+                items.push(OutlineItem::Indented {
+                    indent,
+                    ordered: false,
+                    block: BlockDto {
+                        raw: dedent_lines(&raw, frame.content_start),
+                        ..Default::default()
+                    },
+                });
+                saw_blank = false;
+                li = next;
+                continue;
+            }
+            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            list_stack.clear();
             items.push(OutlineItem::Block(BlockDto {
                 raw,
                 ..Default::default()
             }));
+            saw_blank = false;
             li = next;
             continue;
         }
         if text.trim().is_empty() {
-            flush_outline_paragraph(&mut paragraph, &mut items);
-            bullet_stack.clear();
+            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            saw_blank = true;
             li += 1;
             continue;
         }
-        let indent = leading_ws_len(text);
-        if let Some((col, content_start, content)) = markdown_list_bullet(text) {
-            flush_outline_paragraph(&mut paragraph, &mut items);
-            while bullet_stack.last().is_some_and(|&(c, _, _)| c >= col) {
-                bullet_stack.pop();
-            }
+        while list_stack.last().is_some_and(|frame| frame.col >= indent) {
+            list_stack.pop();
+        }
+        if let Some((col, content_start, content, ordered)) = markdown_list_marker(text) {
+            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
+            let raw = if ordered {
+                ordered_block_raw(content)
+            } else {
+                content.to_owned()
+            };
             let index = items.len();
-            items.push(OutlineItem::Bullet {
+            items.push(OutlineItem::Indented {
                 indent: col,
+                ordered,
                 block: BlockDto {
-                    raw: content.to_owned(),
+                    raw,
                     ..Default::default()
                 },
             });
-            bullet_stack.push((col, content_start, index));
+            list_stack.push(ListFrame {
+                col,
+                content_start,
+                ordered,
+                index,
+            });
+            saw_blank = false;
             li += 1;
             continue;
         }
-        if let Some(&(_, content_start, index)) = bullet_stack.last() {
-            if indent >= content_start {
-                if let OutlineItem::Bullet { block, .. } = &mut items[index] {
-                    block.raw.push('\n');
-                    block.raw.push_str(strip_leading_ws(text, content_start));
+        if let Some(frame) = list_stack.last().copied() {
+            if frame.ordered {
+                if paragraph_indent.is_some() && paragraph_indent != Some(indent) {
+                    flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
                 }
+                if paragraph.is_empty() {
+                    paragraph_indent = Some(indent);
+                }
+                if !paragraph.is_empty() {
+                    paragraph.push('\n');
+                }
+                paragraph.push_str(strip_leading_ws(text, frame.content_start));
+                saw_blank = false;
                 li += 1;
                 continue;
             }
-            bullet_stack.clear();
+            if !saw_blank && indent >= frame.content_start {
+                if let OutlineItem::Indented { block, .. } = &mut items[frame.index] {
+                    block.raw.push('\n');
+                    block
+                        .raw
+                        .push_str(strip_leading_ws(text, frame.content_start));
+                }
+                saw_blank = false;
+                li += 1;
+                continue;
+            }
+            list_stack.clear();
         }
         if let Some(level) = markdown_heading_level(text) {
-            flush_outline_paragraph(&mut paragraph, &mut items);
+            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
             items.push(OutlineItem::Heading {
                 level,
                 raw: text.trim().to_owned(),
             });
+            saw_blank = false;
             li += 1;
             continue;
+        }
+        if paragraph_indent.is_some() {
+            flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
         }
         if !paragraph.is_empty() {
             paragraph.push('\n');
         }
         paragraph.push_str(text);
+        saw_blank = false;
         li += 1;
     }
-    flush_outline_paragraph(&mut paragraph, &mut items);
+    flush_outline_paragraph(&mut paragraph, &mut paragraph_indent, &mut items);
     items
 }
 
-fn flush_outline_paragraph(paragraph: &mut String, items: &mut Vec<OutlineItem>) {
+fn flush_outline_paragraph(
+    paragraph: &mut String,
+    paragraph_indent: &mut Option<usize>,
+    items: &mut Vec<OutlineItem>,
+) {
     if paragraph.trim().is_empty() {
         paragraph.clear();
+        *paragraph_indent = None;
         return;
     }
     let raw = std::mem::take(paragraph);
-    items.push(OutlineItem::Block(BlockDto {
+    let block = BlockDto {
         raw,
         ..Default::default()
-    }));
+    };
+    if let Some(indent) = paragraph_indent.take() {
+        items.push(OutlineItem::Indented {
+            indent,
+            ordered: false,
+            block,
+        });
+    } else {
+        items.push(OutlineItem::Block(block));
+    }
+}
+
+fn ordered_block_raw(content: &str) -> String {
+    let visible = content.trim_end();
+    if visible.trim().is_empty() {
+        "logseq.order-list-type:: number".to_owned()
+    } else {
+        format!("{visible}\nlogseq.order-list-type:: number")
+    }
+}
+
+fn dedent_lines(raw: &str, limit: usize) -> String {
+    raw.split('\n')
+        .map(|line| strip_leading_ws(line, limit))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn leading_ws_len(text: &str) -> usize {
@@ -1367,22 +1479,43 @@ fn strip_leading_ws(text: &str, limit: usize) -> &str {
     &text[at..]
 }
 
-fn markdown_list_bullet(line: &str) -> Option<(usize, usize, &str)> {
+fn markdown_list_marker(line: &str) -> Option<(usize, usize, &str, bool)> {
     let col = leading_ws_len(line);
     let rest = &line[col..];
-    let marker = rest.chars().next()?;
-    if !matches!(marker, '-' | '*' | '+') {
+    if let Some(marker) = rest.chars().next().filter(|c| matches!(c, '-' | '*' | '+')) {
+        let after = &rest[marker.len_utf8()..];
+        if after.is_empty() {
+            return Some((col, col + marker.len_utf8(), "", false));
+        }
+        if !after.starts_with([' ', '\t']) {
+            return None;
+        }
+        let ws = leading_ws_len(after);
+        return Some((col, col + marker.len_utf8() + ws, &after[ws..], false));
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
         return None;
     }
-    let after = &rest[marker.len_utf8()..];
+    let after_digits = &rest[digits..];
+    let delimiter = after_digits.chars().next()?;
+    if !matches!(delimiter, '.' | ')') {
+        return None;
+    }
+    let after = &after_digits[delimiter.len_utf8()..];
     if after.is_empty() {
-        return Some((col, col + marker.len_utf8(), ""));
+        return Some((col, col + digits + delimiter.len_utf8(), "", true));
     }
     if !after.starts_with([' ', '\t']) {
         return None;
     }
     let ws = leading_ws_len(after);
-    Some((col, col + marker.len_utf8() + ws, &after[ws..]))
+    Some((
+        col,
+        col + digits + delimiter.len_utf8() + ws,
+        &after[ws..],
+        true,
+    ))
 }
 
 fn markdown_heading_level(line: &str) -> Option<u8> {
@@ -2380,6 +2513,62 @@ mod tests {
         let next = &chapter.children[2];
         assert_eq!(next.children.len(), 1, "{page}");
         assert_eq!(raw(&next.children[0]), "Sibling text.");
+    }
+
+    #[test]
+    fn ordered_markdown_lists_import_as_numbered_outline_blocks_with_children() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("ordered.md");
+        fs::write(
+            &source,
+            "intro\n\n1. **First step**：\n   First detail.\n   Second detail.\n   - sub point\n2. **Second step**：\n   - nested bullet\n\n1. Parent step\n   1. Sub step\n      Sub detail.\n2. Sibling step\n\nafter list\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Ordered"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Ordered");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 6, "{page}");
+        assert_eq!(raw(&doc.roots[0]), "intro");
+        let first = &doc.roots[1];
+        assert_eq!(
+            raw(first),
+            "**First step**：\nlogseq.order-list-type:: number"
+        );
+        let first_children: Vec<&str> = first.children.iter().map(|b| b.raw()).collect();
+        assert_eq!(
+            first_children,
+            ["First detail.\nSecond detail.", "sub point"]
+        );
+        let second = &doc.roots[2];
+        assert_eq!(
+            raw(second),
+            "**Second step**：\nlogseq.order-list-type:: number"
+        );
+        assert_eq!(raw(&second.children[0]), "nested bullet");
+        let parent = &doc.roots[3];
+        assert_eq!(raw(parent), "Parent step\nlogseq.order-list-type:: number");
+        assert_eq!(parent.children.len(), 1, "{page}");
+        let sub = &parent.children[0];
+        assert_eq!(raw(sub), "Sub step\nlogseq.order-list-type:: number");
+        assert_eq!(raw(&sub.children[0]), "Sub detail.");
+        assert_eq!(
+            raw(&doc.roots[4]),
+            "Sibling step\nlogseq.order-list-type:: number"
+        );
+        assert_eq!(raw(&doc.roots[5]), "after list");
     }
 
     #[test]

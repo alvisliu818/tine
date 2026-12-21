@@ -42,8 +42,56 @@ describe("parseOutline", () => {
     const text = "+ plus\n  * star child\n1. first\n2) second";
     expect(parseOutline(text)).toEqual([
       { raw: "plus", children: [{ raw: "star child", children: [] }] },
-      { raw: "first", children: [] },
-      { raw: "second", children: [] },
+      { raw: "first\nlogseq.order-list-type:: number", children: [] },
+      { raw: "second\nlogseq.order-list-type:: number", children: [] },
+    ]);
+  });
+
+  it("makes ordered list items numbered outline parents and their middle content child blocks", () => {
+    const text = [
+      "1. **领域码识别**：",
+      "   Agent 调用 LLM 时把领域编码放入系统提示词。",
+      "   - 补充说明",
+      "2. **领域码交接**：",
+      "   LLM 推理出领域后通过工具交回 Agent。",
+    ].join("\n");
+    expect(parseOutline(text)).toEqual([
+      {
+        raw: "**领域码识别**：\nlogseq.order-list-type:: number",
+        children: [
+          { raw: "Agent 调用 LLM 时把领域编码放入系统提示词。", children: [] },
+          { raw: "补充说明", children: [] },
+        ],
+      },
+      {
+        raw: "**领域码交接**：\nlogseq.order-list-type:: number",
+        children: [{ raw: "LLM 推理出领域后通过工具交回 Agent。", children: [] }],
+      },
+    ]);
+  });
+
+  it("nests ordered sublists with the same numbered property", () => {
+    const text = "1. Parent\n   1. Child\n      Child detail\n2. Sibling";
+    expect(parseOutline(text)).toEqual([
+      {
+        raw: "Parent\nlogseq.order-list-type:: number",
+        children: [
+          {
+            raw: "Child\nlogseq.order-list-type:: number",
+            children: [{ raw: "Child detail", children: [] }],
+          },
+        ],
+      },
+      { raw: "Sibling\nlogseq.order-list-type:: number", children: [] },
+    ]);
+  });
+
+  it("uses an Org property drawer when pasting ordered lists into an Org block", () => {
+    expect(parseOutline("1. first\n   detail", "org")).toEqual([
+      {
+        raw: "first\n:PROPERTIES:\n:logseq.order-list-type: number\n:END:",
+        children: [{ raw: "detail", children: [] }],
+      },
     ]);
   });
 
@@ -165,14 +213,16 @@ describe("parseOutline", () => {
 
 it("keeps list segmentation outside inline parser literals", () => {
   expect(parseOutline("- `inline`\n2) second")).toEqual([
-    { raw: "`inline`", children: [] }, { raw: "second", children: [] },
+    { raw: "`inline`", children: [] },
+    { raw: "second\nlogseq.order-list-type:: number", children: [] },
   ]);
 });
 
 it("uses parser byte ranges after Unicode text and normalizes CRLF once", () => {
   const literal = "  ```text\n  - 値\n\n  ```";
   expect(parseOutline(`- ž😀\r\n${literal.replaceAll("\n", "\r\n")}\r\n2) second`)).toEqual([
-    { raw: `ž😀\n${literal}`, children: [] }, { raw: "second", children: [] },
+    { raw: `ž😀\n${literal}`, children: [] },
+    { raw: "second\nlogseq.order-list-type:: number", children: [] },
   ]);
 });
 

@@ -319,7 +319,7 @@ describe("multiline paste into editor-visible empty blocks", () => {
     }
   });
 
-  it("does not treat numbered Markdown lines as block-looking text", () => {
+  it("turns numbered Markdown lines into ordered outline blocks", () => {
     const block: BlockDto = { id: "13131313-1313-4313-8313-131313131313", raw: "", collapsed: false, children: [] };
     loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
     startEditing(block.id, 0);
@@ -327,10 +327,13 @@ describe("multiline paste into editor-visible empty blocks", () => {
       <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
     ));
     try {
-      const numbered = "1. first\n2. second";
-      paste(maybeEditorIn(root) as EditorDriver, numbered);
-      expect(pageByName("Paste")!.roots).toEqual([block.id]);
-      expect(doc.byId[block.id].raw).toBe(numbered);
+      paste(maybeEditorIn(root) as EditorDriver, "1. first\n2. second");
+      const roots = pageByName("Paste")!.roots;
+      expect(roots.map((id) => doc.byId[id].raw)).toEqual([
+        "first\nlogseq.order-list-type:: number",
+        "second\nlogseq.order-list-type:: number",
+      ]);
+      expect(doc.byId[roots[0]].children).toEqual([]);
     } finally {
       dispose();
     }

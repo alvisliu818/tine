@@ -56,7 +56,7 @@ function leadingWs(line: string): number {
   return i;
 }
 
-function bullet(line: string, format: Format): { col: number; contentStart: number; content: string } | null {
+function bullet(line: string, format: Format): { col: number; contentStart: number; content: string; ordered: boolean } | null {
   const col = leadingWs(line);
   const rest = line.slice(col);
   // An Org headline's level is its stars, not its indentation (OG parses the
@@ -64,11 +64,28 @@ function bullet(line: string, format: Format): { col: number; contentStart: numb
   const stars = format === "org" ? /^\*{2,}(?:\s+|$)/.exec(rest) : null;
   if (stars) {
     const level = stars[0].trimEnd().length;
-    return { col: col + level - 1, contentStart: col + stars[0].length, content: rest.slice(stars[0].length) };
+    return { col: col + level - 1, contentStart: col + stars[0].length, content: rest.slice(stars[0].length), ordered: false };
   }
   const marker = /^(?:[-+*]|\d+[.)])(?:\s+|$)/.exec(rest);
-  if (marker) return { col, contentStart: col + marker[0].length, content: rest.slice(marker[0].length) };
+  if (marker) {
+    return {
+      col,
+      contentStart: col + marker[0].length,
+      content: rest.slice(marker[0].length),
+      ordered: /^\d/.test(marker[0]),
+    };
+  }
   return null;
+}
+
+/** Markdown/Org ordered list items become Tine ordered outline blocks: the
+ *  item text is followed by the block-scoped order property (md `key:: value`,
+ *  Org a property drawer). The property stays hidden in the editor/rendering. */
+function withOrderedProperty(content: string, format: Format): string {
+  const property = format === "org"
+    ? ":PROPERTIES:\n:logseq.order-list-type: number\n:END:"
+    : "logseq.order-list-type:: number";
+  return content.trim().length === 0 ? property : `${content.replace(/[ \t]+$/, "")}\n${property}`;
 }
 
 function tableDelimiter(line: string): boolean {
@@ -89,7 +106,7 @@ function stripWs(line: string, n: number): string {
 interface Frame {
   col: number; // indentation of this node's marker / first char
   contentStart: number; // column a continuation line must reach to join this node
-  kind: "bullet" | "block";
+  kind: "bullet" | "block" | "ordered";
   node: OutlineNode;
 }
 
@@ -164,9 +181,9 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
     }
     const b = bullet(line, format);
     if (b) {
-      const node: OutlineNode = { raw: b.content, children: [] };
+      const node: OutlineNode = { raw: b.ordered ? withOrderedProperty(b.content, format) : b.content, children: [] };
       place(b.col, node);
-      stack.push({ col: b.col, contentStart: b.contentStart, kind: "bullet", node });
+      stack.push({ col: b.col, contentStart: b.contentStart, kind: b.ordered ? "ordered" : "bullet", node });
       sawBlank = false;
       continue;
     }
@@ -226,8 +243,8 @@ export function parseOutline(text: string, format: Format = "md"): OutlineNode[]
 // paragraphs split on blank lines and trimmed, paste.cljs:34-47,173-174. NAMED OG DIVERGENCE: OG applies
 // both to the raw text; here a line or break inside literal source (lsdoc's answer) is not counted.
 
-const BLOCKS_MD = /^\s*(?:[-+*]|#+)\s+/gm;
-const BLOCKS_ORG = /^\s*\*+\s+/gm;
+const BLOCKS_MD = /^\s*(?:[-+*]|#+|\d+[.)])\s+/gm;
+const BLOCKS_ORG = /^\s*(?:\*+|\d+[.)])\s+/gm;
 const PARAGRAPH_BREAK = /(?:\r?\n){2,}/g;
 
 /** UTF-16 ranges of literal source in `text`, each ending at its last non-blank character. */
