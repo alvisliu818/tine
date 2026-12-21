@@ -86,16 +86,23 @@
   text-align: center;
 }
 /* Ordered rows have no dot: their level number becomes the first flex item
-   (it is still `::after`, ordered before the ordinal), so the number takes the
-   dot's slot without overlapping the ordinal. The ordinal itself carries the
-   level hue, which keeps the colour cue when the number switch is off. */
+   before the ordinal, positioned in the same column as an unordered row's
+   number (12px beside the dot; centred in the 16px dot slot when dots are off).
+   The ordinal itself carries the level hue, keeping the colour cue when the
+   number switch is off. */
 .app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container.ordered::after {
   content: attr(data-flat-level);
   position: static;
   width: auto;
   transform: none;
   order: -1;
+  margin-inline-start: 12px;
   margin-inline-end: 2px;
+}
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"][data-flatten-bullets="false"] .bullet-container.ordered::after {
+  margin-inline-start: 0;
+  width: 16px;
+  text-align: center;
 }
 .app-container[data-flatten-outline="true"] .bullet-container.ordered .bullet-order {
   color: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
@@ -180,7 +187,13 @@
   width: auto;
   transform: none;
   order: -1;
+  margin-inline-start: 12px;
   margin-inline-end: 2px;
+}
+.app-container[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered::after {
+  margin-inline-start: 0;
+  width: 16px;
+  text-align: center;
 }
 .app-container[data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet {
   opacity: 0;

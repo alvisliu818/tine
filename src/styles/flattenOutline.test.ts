@@ -119,14 +119,16 @@ describe("flattened outline level arrows", () => {
     expect(number.get("inset-inline-start")).toBe("12px");
     expect(number.get("pointer-events")).toBe("none");
     expect(number.get("color")).toBe("var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))))");
-    // Ordered rows have no dot: the level number takes the dot's slot as a
-    // static flex item before the ordinal, and the ordinal takes the level hue.
+    // Ordered rows have no dot: the level number is a static flex item before
+    // the ordinal, aligned with the unordered row's number column, and the
+    // ordinal takes the level hue.
     const orderedNumber = decl(exact(`${NUMBERS} .bullet-container.ordered::after`));
     expect(orderedNumber.get("content")).toBe("attr(data-flat-level)");
     expect(orderedNumber.get("position")).toBe("static");
     expect(orderedNumber.get("width")).toBe("auto");
     expect(orderedNumber.get("order")).toBe("-1");
     expect(orderedNumber.get("transform")).toBe("none");
+    expect(orderedNumber.get("margin-inline-start")).toBe("12px");
     expect(decl(exact(`${FLAT} .bullet-container.ordered .bullet-order`)).get("color"))
       .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
     // Dots off hides the mark but keeps its slot and click target.
@@ -139,6 +141,11 @@ describe("flattened outline level arrows", () => {
     expect(replaced.get("inset-inline-start")).toBe("0");
     expect(replaced.get("width")).toBe("16px");
     expect(replaced.get("text-align")).toBe("center");
+    // An ordered row with dots off matches that same centred column.
+    const ordered = decl(exact(`${FLAT}[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .bullet-container.ordered::after`));
+    expect(ordered.get("margin-inline-start")).toBe("0");
+    expect(ordered.get("width")).toBe("16px");
+    expect(ordered.get("text-align")).toBe("center");
   });
 
   it("ships six cycling hues and paints them only in the flat outline", () => {
@@ -158,6 +165,11 @@ describe("flattened outline level arrows", () => {
     expect(decl(exact(rowOrdered)).get("content")).toBe("attr(data-flat-level)");
     expect(decl(exact(rowOrdered)).get("position")).toBe("static");
     expect(decl(exact(rowOrdered)).get("order")).toBe("-1");
+    expect(decl(exact(rowOrdered)).get("margin-inline-start")).toBe("12px");
+    const rowOrderedOff = '.app-container[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered::after';
+    expect(decl(exact(rowOrderedOff)).get("margin-inline-start")).toBe("0");
+    expect(decl(exact(rowOrderedOff)).get("width")).toBe("16px");
+    expect(decl(exact(rowOrderedOff)).get("text-align")).toBe("center");
     expect(decl(exact('.ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered .bullet-order')).get("color"))
       .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
     expect(css).toContain('[data-flatten-arrows="true"] .block-children > .ls-block[data-flatten-row="true"]:first-child::before');
