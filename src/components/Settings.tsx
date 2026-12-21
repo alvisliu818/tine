@@ -85,6 +85,7 @@ import { rankedSettingMatches, settingHighlight, advancedMatch, matchedDescripti
 import { settingEntries } from "./settingsRegistry";
 import { mediaEditorSetting, type SettingDescriptor } from "./settingsDescriptor";
 import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
+import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
 import { ThemeChoice } from "./ThemeChoice";
 import { ThemeSettings } from "./ThemeSettings";
 import { ToolbarSettings } from "./ToolbarSettings";
@@ -586,6 +587,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
 
       <Field setting={settings["settings-ui-wide-mode"]}>
         <Toggle on={wideMode()} onClick={toggleWideMode} />
+      </Field>
+      <Field setting={settings["settings-ui-table-horizontal-scroll"]}>
+        <Toggle on={tableHorizontalScroll()} onClick={() => setTableHorizontalScroll(!tableHorizontalScroll())} />
       </Field>
       <Field setting={settings["settings-ui-document-mode"]}>
         <Toggle on={documentMode()} onClick={toggleDocumentMode} />

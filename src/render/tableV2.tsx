@@ -2,6 +2,7 @@ import { For, Show, type JSX } from "solid-js";
 import type { Block, Inline } from "./ast";
 import { propertyKeyNorm } from "./block";
 import type { SpanDomAttrs } from "./spans";
+import { tableHorizontalScroll } from "../tableLayoutSetting";
 
 type TableBlock = Extract<Block, { kind: "table" }>;
 
@@ -96,33 +97,42 @@ export function TableV2(props: {
   ].filter(Boolean).join(" ");
 
   return (
-    <div
-      class="v2-table-container"
-      data-testid="v2-table-container"
-      role="grid"
-      style={{ "display": "grid", "grid-template-columns": `repeat(${columnCount}, minmax(0, 1fr))` }}
-      {...(props.spanAttrs ?? {})}
-    >
-      <Show when={props.table.header}>
-        <For each={props.table.header!}>
-          {(cell, index) => (
-            <div class={cellClass(true)} role="columnheader" style={cellStyle(index(), true)}>
-              {props.renderCell(cell)}
-            </div>
-          )}
-        </For>
-      </Show>
-      <For each={props.table.rows}>
-        {(row) => (
-          <For each={row}>
+    <div class="v2-table-wrap" data-horizontal-scroll={tableHorizontalScroll() ? "true" : "false"}>
+      <div
+        class="v2-table-container"
+        data-testid="v2-table-container"
+        role="grid"
+        style={{
+          "display": "grid",
+          // Horizontal scroll (Settings) sizes every column to its content and
+          // lets the wrapper scroll; the default shares the pane between columns.
+          "grid-template-columns": tableHorizontalScroll()
+            ? `repeat(${columnCount}, max-content)`
+            : `repeat(${columnCount}, minmax(0, 1fr))`,
+        }}
+        {...(props.spanAttrs ?? {})}
+      >
+        <Show when={props.table.header}>
+          <For each={props.table.header!}>
             {(cell, index) => (
-              <div class={cellClass(false)} role="gridcell" style={cellStyle(index(), false)}>
+              <div class={cellClass(true)} role="columnheader" style={cellStyle(index(), true)}>
                 {props.renderCell(cell)}
               </div>
             )}
           </For>
-        )}
-      </For>
+        </Show>
+        <For each={props.table.rows}>
+          {(row) => (
+            <For each={row}>
+              {(cell, index) => (
+                <div class={cellClass(false)} role="gridcell" style={cellStyle(index(), false)}>
+                  {props.renderCell(cell)}
+                </div>
+              )}
+            </For>
+          )}
+        </For>
+      </div>
     </div>
   );
 }

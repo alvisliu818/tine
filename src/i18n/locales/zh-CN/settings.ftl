@@ -411,6 +411,8 @@ settings-ui-smaller-ctrl = 缩小（Ctrl −）
 settings-ui-larger-ctrl = 放大（Ctrl +）
 
 settings-ui-wide-mode = 宽屏模式
+settings-ui-table-horizontal-scroll = 表格横向滚动
+settings-ui-table-horizontal-scroll-hint = 开启后表格单元格保持整行显示，宽表格横向滚动，而不是换行适配面板宽度。默认关闭（与 Logseq 一致）。保存在本设备。
 settings-comments-display = 评论
 settings-comments-display-hint = “在页边显示”根据窗格宽度调整。“在弹窗中显示”让评论不占用版面：将指针悬停在高亮文字上即可打开讨论，宽屏模式下也一样；手机使用底部面板。保存在本设备上。
 settings-comments-in-margin = 在页边显示
@@ -810,6 +812,8 @@ settings-manual-save = 仅按 Ctrl+S 保存
 settings-manual-save-hint = 修改只保留在内存里，直到按 Ctrl+S（macOS 为 Cmd+S）才写入文件。有未保存修改的页面标题和标签会显示脏标记圆点。桌面端默认开启；手机和平板默认关闭（每次编辑自动保存）。此项保存在本设备。
 toast-save-manual-save-failed = 无法保存手动保存偏好。
 settings-could-not-load-manual-save = 无法读取手动保存偏好。
+toast-save-table-horizontal-scroll-failed = 无法保存表格横向滚动偏好。
+settings-could-not-load-table-horizontal-scroll = 无法读取表格横向滚动偏好。
 settings-exit-edit-autosave = 退出编辑时自动保存
 settings-exit-edit-autosave-hint = 退出编辑（点击别处、切换块或页面、关闭属性编辑）时立即保存当前页面。关闭时，手动保存模式下会保留脏标记直到按 Ctrl+S。此项保存在本设备。
 toast-save-exit-edit-autosave-failed = 无法保存退出编辑自动保存偏好。

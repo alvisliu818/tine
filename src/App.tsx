@@ -96,6 +96,7 @@ import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
 import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
+import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
@@ -931,7 +932,7 @@ export function App(): JSX.Element {
     if (root) probeGraphGit();
   }));
   onMount(() => void initSettingsLayout());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());
@@ -1300,6 +1301,7 @@ export function App(): JSX.Element {
       class="app-container"
       data-mobile-drawer-mode={mobileDrawerMode() ? "true" : "false"}
       data-active-drawer={activeDrawer() ?? ""}
+      data-table-horizontal-scroll={tableHorizontalScroll() ? "true" : "false"}
       classList={{
         "sidebar-collapsed": !sidebarOpen(),
         "wide-mode": wideMode(),

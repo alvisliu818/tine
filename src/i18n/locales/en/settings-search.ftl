@@ -14,6 +14,7 @@ settings-search-inspector-inspect-element-styles-devtools = inspector inspect el
 settings-search-interface-highlight-color = interface highlight color
 settings-search-zoom-scale-ctrl-scroll = zoom scale Ctrl scroll
 settings-search-reading-width = reading width
+settings-search-table-horizontal-scroll = table horizontal scroll wide wrap
 settings-search-reading-column-pixels-cap-reset = reading column pixels cap reset
 settings-search-fill-pane-custom-pixels-cap = fill pane custom pixels cap
 settings-search-hide-bullets-prose = hide bullets prose

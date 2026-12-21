@@ -59,6 +59,36 @@
   vertical-align: top;
 }
 
+/* Settings → Appearance → Table horizontal scroll (off by default, as in
+   Logseq): a wide table keeps every cell on one line and scrolls sideways
+   inside its wrap instead of wrapping text to fit the pane (GH #802 default).
+   `max-width: none` lifts the fit-to-pane cap and `width: max-content` makes
+   the table as wide as its cells need; the wrap above already scrolls. */
+.app-container[data-table-horizontal-scroll="true"] .md-table-wrap > .md-table {
+  width: max-content;
+  max-width: none;
+  min-width: 0;
+}
+.app-container[data-table-horizontal-scroll="true"] .md-table-wrap .md-table th,
+.app-container[data-table-horizontal-scroll="true"] .md-table-wrap .md-table td,
+.app-container[data-table-horizontal-scroll="true"] .query-block .md-table th,
+.app-container[data-table-horizontal-scroll="true"] .query-block .md-table td,
+.app-container[data-table-horizontal-scroll="true"] .query-results-region .md-table th,
+.app-container[data-table-horizontal-scroll="true"] .query-results-region .md-table td {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.app-container[data-table-horizontal-scroll="true"] .query-block .md-table-wrap > .md-table,
+.app-container[data-table-horizontal-scroll="true"] .query-results-region .md-table-wrap > .md-table {
+  width: max-content;
+}
+
+/* The v2 grid keeps its own viewport: columns take their content width and the
+   wrapper scrolls, instead of the equal-fraction columns squeezing each cell. */
+.v2-table-wrap { min-width: 0; }
+.v2-table-wrap[data-horizontal-scroll="true"] { overflow-x: auto; }
+
 /* A visible horizontal scrollbar strip when a table overflows (the WebKitGTK
    overlay bar is invisible until hovered, so a cut-off table looked simply
    clipped). Same recipe and reasons as codeBlock.css (GH #787); touch keeps

@@ -23,6 +23,7 @@ settings-search-interface-highlight-color = 界面 高亮 颜色
 settings-search-zoom-scale-ctrl-scroll = 缩放 比例 Ctrl 滚动
 
 settings-search-reading-width = 阅读 宽度
+settings-search-table-horizontal-scroll = 表格 横向 滚动 换行 宽表
 
 settings-search-reading-column-pixels-cap-reset = 阅读 栏 像素 上限 重置
 

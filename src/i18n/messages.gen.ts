@@ -2791,6 +2791,7 @@ export interface MessageArgs {
   "settings-could-not-load-spellcheck-preference": {};
   "settings-could-not-load-style-settings": {};
   "settings-could-not-load-tab-reuse-preference": {};
+  "settings-could-not-load-table-horizontal-scroll": {};
   "settings-could-not-load-trim-preference": {};
   "settings-could-not-read-the-system-tray-state": {};
   "settings-could-not-remember-settings-size": { "error": string | number };
@@ -2937,6 +2938,7 @@ export interface MessageArgs {
   "settings-search-scheduled-deadline-days": {};
   "settings-search-search-tab-results-open-in-new-tab-this-tab": {};
   "settings-search-shift-tab-following-siblings-roam-config": {};
+  "settings-search-table-horizontal-scroll": {};
   "settings-search-theme-mode": {};
   "settings-search-todo-doing-now-later": {};
   "settings-search-tray-notification-area-menu-bar-icon": {};
@@ -3127,6 +3129,8 @@ export interface MessageArgs {
   "settings-ui-switch-to-an-already-open-tab-when-navigating": {};
   "settings-ui-system-default-opener": {};
   "settings-ui-system-title-bar-window-controls": {};
+  "settings-ui-table-horizontal-scroll": {};
+  "settings-ui-table-horizontal-scroll-hint": {};
   "settings-ui-task-workflow": {};
   "settings-ui-template-inserted-into-a-new-day-s-journal-saved": {};
   "settings-ui-these-days-have-more-than-one-file-e-g": {};
@@ -3448,6 +3452,7 @@ export interface MessageArgs {
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};
   "toast-save-style-failed": {};
+  "toast-save-table-horizontal-scroll-failed": {};
   "toast-save-time-tracking-failed": {};
   "toast-save-tray-minimize-failed": {};
   "toast-save-tray-show-failed": {};
