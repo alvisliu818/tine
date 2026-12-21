@@ -60,6 +60,15 @@ references-collapse-all = Collapse all
 references-expand-all = Expand all
 references-expand-group = Expand references from { $page }
 references-collapse-group = Collapse references from { $page }
+context-show = Show context
+context-show-title = Show context (next: { $next })
+context-step-above = { $count } above
+context-step-below = { $count } below
+context-step-both = { $count } above and below
+context-direction-above = Above
+context-direction-below = Below
+context-direction-both = Both sides
+context-nodes = nodes
 media-youtube-timestamp-seek = Seek the matching or last played YouTube video
 ## GH #417: actions on one block reference or embed occurrence in its block
 ref-occurrence-actions = Embed actions

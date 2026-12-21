@@ -41,6 +41,7 @@ import "./styles/guideLevels.css"; // after app.css: reads its .block-children r
 import "./styles/flatten.css"; // after app.css: overrides its outline indent and .bullet
 import "./styles/touchGestures.css"; // after app.css: its .sel-toolbar-mobile overrides .sel-toolbar
 import "./styles/topbar.css";
+import "./styles/contextCycle.css";
 import "./styles/readiness.css";
 import "./styles/themePresentation.css";
 import "./styles/pdf-workspace.css";

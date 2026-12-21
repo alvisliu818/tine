@@ -33,6 +33,8 @@ settings-search-flatten-outline-arrows = 拉平 大纲 箭头 连接 层级 缩�
 
 settings-search-flatten-outline-bullets = 拉平 大纲 圆点 点 隐藏 显示
 
+settings-search-context-cycle = 上下文 反链 查询 同级 上文 下文 循环
+
 settings-search-reading-column-pixels-cap-reset = 阅读 栏 像素 上限 重置
 
 settings-search-fill-pane-custom-pixels-cap = 填满 窗格 自定义 像素 上限

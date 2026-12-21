@@ -87,6 +87,16 @@ references-expand-group = 展开来自 { $page } 的引用
 
 references-collapse-group = 折叠来自 { $page } 的引用
 
+context-show = 显示上下文
+context-show-title = 显示上下文（下次：{ $next }）
+context-step-above = 上文 { $count } 个节点
+context-step-below = 下文 { $count } 个节点
+context-step-both = 上下文各 { $count } 个节点
+context-direction-above = 上文
+context-direction-below = 下文
+context-direction-both = 上下文（上下都显示）
+context-nodes = 个节点
+
 media-youtube-timestamp-seek = 跳转到匹配或上次播放的 YouTube 视频时间点
 
 ref-occurrence-actions = 嵌入操作

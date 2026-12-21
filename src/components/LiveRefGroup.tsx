@@ -41,6 +41,7 @@ import { pageOpening, promotePagePreamble, pageInstanceGeneration, topSelected }
 import { rendersAsPageHeader } from "../editor/properties";
 import { t } from "../i18n";
 import { retainResultDraft } from "../queryResultDrafts";
+import type { ContextExpansion } from "../contextCycleSetting";
 
 // The "near the viewport" lazy-mount observer is shared app-wide (block bodies
 // use it too) — see src/lazyObserve.ts.
@@ -98,6 +99,8 @@ interface LiveRefGroupProps {
    *  these are the results of (query surface: GH #792, so one-level fold commands reach them). */
   hostBlockId?: string;
   showBreadcrumb?: boolean;
+  /** Sibling blocks before/after each hit to reveal around it (Show context). */
+  siblingContext?: () => ContextExpansion;
   /** "preview": a hover preview (D-20261023-VQ). Folds are the source's own
    *  (GH #748), so no local collapse surface; no breadcrumbs. */
   surface: "ref" | "query" | "embed" | "preview";
@@ -529,25 +532,96 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
       return entries.length === Object.keys(roots).length ? roots : Object.fromEntries(entries);
     }));
   });
+  // Sibling context around each hit: same-parent blocks before/after it in the
+  // live source outline, accumulated by the panel's Show context button.
+  const siblingList = (id: string): readonly string[] | null => {
+    const node = liveNode(id);
+    if (!node) return null;
+    if (node.parent) return docNode(node.parent)?.children ?? null;
+    const page = sourcePage();
+    return page && page.kind === props.kind && (!props.path || page.id === props.path) ? page.roots : null;
+  };
+  const expandedSiblingRun = (hits: readonly string[], above: number, below: number): { ids: string[]; context: string[] } | null => {
+    if (!ready()) return null;
+    const siblings = siblingList(hits[0]);
+    if (!siblings?.length) return null;
+    const positions = hits.map((id) => siblings.indexOf(id));
+    if (positions.some((index) => index < 0)) return null;
+    const included = new Set<number>();
+    for (const index of positions) {
+      for (let at = Math.max(0, index - above); at <= Math.min(siblings.length - 1, index + below); at++) included.add(at);
+    }
+    const hitIds = new Set(hits);
+    const ids: string[] = [];
+    const context: string[] = [];
+    for (const at of [...included].sort((a, b) => a - b)) {
+      const id = siblings[at];
+      if (!liveNode(id)) continue;
+      ids.push(id);
+      if (!hitIds.has(id)) context.push(id);
+    }
+    return ids.length ? { ids, context } : null;
+  };
   const displayed = createMemo(() => {
     const ids: string[] = [];
     const starts = new Map<string, string>();
-    for (const id of grouping().ids) {
-      const key = parentKey(id);
+    const context = new Set<string>();
+    const base = grouping();
+    const plan = props.siblingContext?.() ?? { above: 0, below: 0 };
+    const expand = plan.above > 0 || plan.below > 0;
+    const runs: string[][] = [];
+    if (props.showBreadcrumb) {
+      let current: string[] = [];
+      let key: string | null = null;
+      for (const id of base.ids) {
+        const idKey = parentKey(id);
+        if (idKey !== key && current.length) {
+          runs.push(current);
+          current = [];
+        }
+        key = idKey;
+        current.push(id);
+      }
+      if (current.length) runs.push(current);
+    } else if (expand) {
+      for (const id of base.ids) runs.push([id]);
+    } else {
+      runs.push([...base.ids]);
+    }
+    const seen = new Set<string>();
+    for (const run of runs) {
+      const key = parentKey(run[0]);
       const root = contextRoots()[key];
       if (root && docNode(root)) {
-        if (grouping().starts.has(id)) {
+        if (!seen.has(root)) {
           ids.push(root);
+          seen.add(root);
           starts.set(root, key);
         }
-      } else {
+        continue;
+      }
+      const expanded = expand ? expandedSiblingRun(run, plan.above, plan.below) : null;
+      if (expanded) {
+        for (const id of expanded.ids) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          ids.push(id);
+        }
+        for (const id of expanded.context) context.add(id);
+        if (expanded.ids[0] !== undefined) starts.set(expanded.ids[0], key);
+        continue;
+      }
+      for (const id of run) {
+        if (base.starts.has(id)) starts.set(id, key);
+        if (seen.has(id)) continue;
+        seen.add(id);
         ids.push(id);
-        if (grouping().starts.has(id)) starts.set(id, key);
       }
     }
-    return { ids, starts };
+    return { ids, starts, context };
   });
   const groupedIds = () => displayed().ids;
+  const contextSiblingIds = createMemo(() => displayed().context);
   /** True when `id` starts a parent group, i.e. its breadcrumb is not a repeat. */
   const startsParentGroup = (id: string): boolean => displayed().starts.has(id);
   interface Crumb { label: string; id?: string }
@@ -673,7 +747,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
       return next;
     }),
   };
-  const liveRow = (id: string) => ready() && (!props.excerpt || contextRootIds().has(id)) && liveNode(id);
+  const liveRow = (id: string) => ready() && (!props.excerpt || contextRootIds().has(id) || contextSiblingIds().has(id)) && liveNode(id);
   const liveRoots = () => ready() ? groupedIds().filter(liveRow) : [];
   const scope: OutlineScope = {
     get roots() { return liveRoots(); },

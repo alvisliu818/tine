@@ -1,0 +1,52 @@
+/* Show context button shared by the links/references and query panels, plus
+   its click-cycle editor in Settings → Appearance. */
+.context-cycle-button {
+  border: 0;
+  border-radius: 4px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.context-cycle-button:hover,
+.context-cycle-button:focus-visible {
+  color: var(--link-color);
+  background: var(--bg-tertiary);
+}
+.context-cycle-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.block-references-header {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.block-references-header .context-cycle-button {
+  margin-inline-start: auto;
+}
+
+.context-cycle-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.context-cycle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.context-cycle-index,
+.context-cycle-unit {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.context-cycle-row .settings-select { max-width: 130px; }
+.context-cycle-count { width: 64px; }
+.context-cycle-remove { padding: 3px 8px; }

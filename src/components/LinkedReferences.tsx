@@ -33,6 +33,8 @@ import { referenceKey, referenceRevision, registerUnlinkedReader } from "../refe
 import { createCollapsedRevision } from "../collapsedRevision";
 import { StaleReferenceCount } from "./StaleReferenceCount";
 import { trackViewportAnchor } from "../scrollContainer";
+import { createContextCycleState } from "../contextCycleSetting";
+import { ContextCycleButton } from "./ContextCycleButton";
 
 // One identity fold for chips, filters and group merging: the old private `norm`
 // (trim + toLowerCase) split NFC/NFD and boundary-slash spellings of one page
@@ -204,6 +206,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
   };
   const { groupCollapsed, setGroupCollapsed, setAll, reload: reloadGroupCollapse } = createReferenceGroupCollapse(section, () => props.name);
   const [filterOpen, setFilterOpen] = createSignal(false);
+  const contextCycle = createContextCycleState();
   const [exportChooserOpen, setExportChooserOpen] = createSignal(false);
   const [searchDraft, setSearchDraft] = createSignal("");
   const [searchQuery, setSearchQuery] = createSignal("");
@@ -259,6 +262,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
     setSearchDraft("");
     setSearchQuery("");
     setLiteralSearch(false);
+    contextCycle.reset();
   });
 
   const targets = createMemo<BacklinkFilterTarget[]>(() =>
@@ -464,6 +468,9 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
               <button type="button" onClick={(event) => { event.stopPropagation(); setAllGroups(bulkCollapseTarget(shown(), groupCollapsed)); }}>{t(bulkCollapseTarget(shown(), groupCollapsed) ? "references-collapse-all" : "references-expand-all")}</button>
             </span>
           </Show>
+          <Show when={!collapsed()}>
+            <ContextCycleButton state={contextCycle} disabled={!count()} />
+          </Show>
           <button type="button" class="reference-export-toggle"
             aria-label={t(props.unlinked ? "references-copy-unlinked" : "references-copy-linked")} title={t(props.unlinked ? "references-copy-unlinked-title" : "references-copy-linked-title")}
             disabled={!count()}
@@ -627,6 +634,7 @@ export function ReferenceSection(input: { name: string; unlinked?: boolean; jour
                       format={group().format}
                       surface="ref"
                       showBreadcrumb
+                      siblingContext={contextCycle.expansion}
                       excerpt={props.unlinked}
                     />
                   </div>

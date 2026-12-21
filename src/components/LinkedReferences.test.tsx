@@ -9,8 +9,9 @@ import { setGraphMeta } from "../graphSession";
 import * as searchPolicy from "../editor/searchFold";
 
 vi.mock("./LiveRefGroup", () => ({
-  LiveRefGroup: (props: { blocks: BlockDto[]; format?: Format; showBreadcrumb?: boolean }) => (
-    <div class="test-ref-group" data-format={props.format} data-show-breadcrumb={props.showBreadcrumb ? "true" : "false"}>
+  LiveRefGroup: (props: { blocks: BlockDto[]; format?: Format; showBreadcrumb?: boolean; siblingContext?: () => { above: number; below: number } }) => (
+    <div class="test-ref-group" data-format={props.format} data-show-breadcrumb={props.showBreadcrumb ? "true" : "false"}
+      data-context={props.siblingContext ? `${props.siblingContext().above}/${props.siblingContext().below}` : ""}>
       {props.blocks.map((block) => block.id).join(",")}
     </div>
   ),
@@ -61,6 +62,25 @@ describe("Linked References filters", () => {
       expect(controls[0].textContent).toBe("Collapse all");
       controls[0].click();
       expect(root.querySelectorAll(".test-ref-group")).toHaveLength(0);
+    } finally { dispose(); }
+  });
+  it("shows the context button and advances the configured cycle", async () => {
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([{
+      page: "Source", kind: "page", blocks: [block("a", "[[Target]]")],
+    }]);
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <LinkedReferences name="Target" />, root);
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".test-ref-group")).not.toBeNull());
+      const button = root.querySelector<HTMLButtonElement>("[data-context-cycle-button]")!;
+      expect(button).not.toBeNull();
+      expect(button.title).toContain("10 below");
+      button.click();
+      await vi.waitFor(() => expect(root.querySelector(".test-ref-group")?.getAttribute("data-context")).toBe("0/10"));
+      expect(button.title).toContain("5 above");
+      button.click();
+      await vi.waitFor(() => expect(root.querySelector(".test-ref-group")?.getAttribute("data-context")).toBe("5/10"));
     } finally { dispose(); }
   });
   it("offers batch export for visible linked references", async () => {

@@ -510,6 +510,9 @@ export interface MessageArgs {
   "content-width-fields-wide-page-width": {};
   "content-width-fields-wide-page-width-in-pixels": {};
   "content-width-fields-wide-page-width-mode": {};
+  "context-direction-above": {};
+  "context-direction-below": {};
+  "context-direction-both": {};
   "context-menu-child-view": { "active": string | number; "view": string | number };
   "context-menu-delete-file-label": { "path": string | number };
   "context-menu-delete-page-label": { "kind": string | number };
@@ -596,6 +599,12 @@ export interface MessageArgs {
   "context-menu-ui-used-for-new-pages": {};
   "context-menu-ui-zoom-into-block": {};
   "context-menu-ui-zoom-into-cell": {};
+  "context-nodes": {};
+  "context-show": {};
+  "context-show-title": { "next": string | number };
+  "context-step-above": { "count": string | number };
+  "context-step-below": { "count": string | number };
+  "context-step-both": { "count": string | number };
   "crossing-notice-changed-block": { "text": string | number };
   "crossing-notice-don-t-show-this-again": {};
   "crossing-notice-keep-it": {};
@@ -2896,6 +2905,7 @@ export interface MessageArgs {
   "settings-search-code-blocks-line-wrapping-long-lines": {};
   "settings-search-comment-author-name-margin-reply": {};
   "settings-search-comment-threads-hide-show": {};
+  "settings-search-context-cycle": {};
   "settings-search-default-journal-template": {};
   "settings-search-default-nord-solarized-gruvbox-soft-medium-light": {};
   "settings-search-developer-tools": {};
@@ -3006,6 +3016,14 @@ export interface MessageArgs {
   "settings-ui-comment-margin": {};
   "settings-ui-config-edn-could-not-be-read-this-graph-is": {};
   "settings-ui-conflicts": {};
+  "settings-ui-context-cycle": {};
+  "settings-ui-context-cycle-add": {};
+  "settings-ui-context-cycle-click": { "index": string | number };
+  "settings-ui-context-cycle-count": { "index": string | number };
+  "settings-ui-context-cycle-direction": { "index": string | number };
+  "settings-ui-context-cycle-hint": {};
+  "settings-ui-context-cycle-remove": { "index": string | number };
+  "settings-ui-context-cycle-steps": {};
   "settings-ui-controls-enter-for-non-exact-name-and-name-completion": {};
   "settings-ui-could-not-load-advanced-section-preference": {};
   "settings-ui-could-not-save-advanced-section-preference": {};
@@ -3439,6 +3457,7 @@ export interface MessageArgs {
   "toast-save-codemirror-failed": {};
   "toast-save-comment-author-failed": {};
   "toast-save-comment-prompt-failed": {};
+  "toast-save-context-cycle-failed": {};
   "toast-save-copy-collapsed-failed": {};
   "toast-save-document-enter-failed": {};
   "toast-save-exit-app-autosave-failed": {};

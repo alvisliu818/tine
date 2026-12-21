@@ -25,6 +25,7 @@ import { renderedBlocks, resetNearObserverForTests } from "../lazyObserve";
 import { openSwitcher, closeSwitcher } from "../ui";
 import { openCalmQuery } from "../tests/calmQueryActions";
 import { beginResultsChange, installResultsPendingGate } from "../queryResultsEpoch";
+import { resetContextCycleForTests } from "../contextCycleSetting";
 
 // These component fixtures do not bind a page host. Their source edits update
 // the working set; native coverage exercises actual publication and the epoch
@@ -47,6 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetSharedQueryResultsForTests();
+  resetContextCycleForTests();
   resetStore();
   localStorage.clear();
   document.body.innerHTML = "";
@@ -1032,6 +1034,44 @@ describe("QueryMacro sheet integration", () => {
       await settleQuery();
       await vi.waitFor(() => expect(root.querySelector(".ref-breadcrumb")?.textContent ?? "").toContain("Projects"));
       expect(root.querySelectorAll(".ref-breadcrumb")).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("expands sibling context cumulatively from the query header button", async () => {
+    const before = Array.from({ length: 6 }, (_, i) => `before-${i + 1}`);
+    const after = Array.from({ length: 12 }, (_, i) => `after-${i + 1}`);
+    const byId: Record<string, StoreNode> = {
+      query: node("query", "{{query (task TODO)}}", null),
+      group: node("group", "Group", null, [...before, "todo", ...after]),
+      todo: node("todo", "TODO From query", "group"),
+    };
+    before.forEach((id, i) => { byId[id] = node(id, `Before ${i + 1}`, "group"); });
+    after.forEach((id, i) => { byId[id] = node(id, `After ${i + 1}`, "group"); });
+    setDoc({ byId, pages: [page(["query", "group"])], feed: ["Sheet"], loaded: true });
+    mockRun([{
+      page: "Sheet", kind: "page",
+      blocks: [{ id: "todo", raw: doc.byId.todo.raw, collapsed: false, children: [] }],
+    }]);
+    const { root, dispose } = mount(() => <Block id="query" />);
+    try {
+      await settleQuery();
+      const button = await vi.waitFor(() => {
+        const found = root.querySelector<HTMLButtonElement>("[data-context-cycle-button]");
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      button.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("After 10"));
+      expect(root.textContent).not.toContain("After 11");
+      expect(root.textContent).not.toContain("Before 2");
+
+      button.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Before 2"));
+      expect(root.textContent).toContain("After 10");
+      expect(root.textContent).not.toContain("Before 1");
+      expect(root.textContent).not.toContain("After 11");
     } finally {
       dispose();
     }

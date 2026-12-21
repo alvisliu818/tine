@@ -35,6 +35,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-flatten-outline-numbers` | `settings-ui-flatten-outline-numbers` | Flatten outline level numbers | Basic |
 | `settings-ui-flatten-outline-arrows` | `settings-ui-flatten-outline-arrows` | Flatten outline arrows | Basic |
 | `settings-ui-flatten-outline-bullets` | `settings-ui-flatten-outline-bullets` | Flatten outline bullets | Basic |
+| `settings-ui-context-cycle` | `settings-ui-context-cycle` | Show-context cycle | Basic |
 | `settings-ui-document-mode` | `settings-ui-document-mode` | Document mode | Basic |
 | `settings-ui-document-mode-enter-creates-a-new-block` | `settings-ui-document-mode-enter-creates-a-new-block` | Document-mode Enter creates a new block | Basic |
 | `settings-ui-comment-margin` | `settings-ui-comment-margin` | Show/Hide comments | Basic |

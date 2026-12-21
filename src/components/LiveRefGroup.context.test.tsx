@@ -304,3 +304,85 @@ describe("LiveRefGroup reference context", () => {
     }
   });
 });
+
+describe("LiveRefGroup sibling context (Show context)", () => {
+  const leaf = (id: string, raw: string): BlockDto => ({ id, raw, collapsed: false, children: [] });
+  const blockIds = (root: HTMLElement) =>
+    [...root.querySelectorAll<HTMLElement>(".ls-block")].map((element) => element.getAttribute("data-block-id"));
+
+  it("expands only the requested same-parent siblings above and below each hit, keeping order and no writes", async () => {
+    const hit = leaf("hit", "Hit [[Target]]");
+    const page: PageDto = {
+      name: "Context", title: "Context", kind: "page", pre_block: null,
+      blocks: [{ id: "parent", raw: "Parent", collapsed: false, children: [
+        leaf("above-1", "Above one"), leaf("above-2", "Above two"), hit,
+        leaf("below-1", "Below one"), leaf("below-2", "Below two"), leaf("below-3", "Below three"),
+      ] }],
+    };
+    loadSingle(page);
+    const save = vi.spyOn(backend(), "pageSubmit");
+    const [expansion, setExpansion] = createSignal({ above: 0, below: 0 });
+    const { root, dispose } = mount(() => (
+      <LiveRefGroup page="Context" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager siblingContext={expansion} />
+    ));
+    try {
+      await expect.poll(() => root.textContent).toContain("Hit [[Target]]");
+      expect(root.textContent).not.toContain("Above one");
+      expect(root.textContent).not.toContain("Below one");
+
+      setExpansion({ above: 0, below: 2 });
+      await expect.poll(() => root.textContent).toContain("Below two");
+      expect(root.textContent).not.toContain("Below three");
+      expect(root.textContent).not.toContain("Above two");
+      expect(blockIds(root)).toEqual(["hit", "below-1", "below-2"]);
+
+      setExpansion({ above: 2, below: 2 });
+      await expect.poll(() => root.textContent).toContain("Above two");
+      expect(blockIds(root)).toEqual(["above-1", "above-2", "hit", "below-1", "below-2"]);
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("merges overlapping sibling context around multiple hits in one parent group", async () => {
+    const hit1 = leaf("hit-1", "First hit [[Target]]");
+    const hit2 = leaf("hit-2", "Second hit [[Target]]");
+    const page: PageDto = {
+      name: "Merged", title: "Merged", kind: "page", pre_block: null,
+      blocks: [{ id: "parent", raw: "Parent", collapsed: false, children: [
+        leaf("a", "Before"), hit1, leaf("b", "Between"), hit2, leaf("c", "After"),
+      ] }],
+    };
+    loadSingle(page);
+    const { root, dispose } = mount(() => (
+      <LiveRefGroup page="Merged" kind="page" blocks={[hit1, hit2]} surface="ref" showBreadcrumb eager
+        siblingContext={() => ({ above: 1, below: 1 })} />
+    ));
+    try {
+      await expect.poll(() => root.textContent).toContain("Between");
+      expect(blockIds(root)).toEqual(["a", "hit-1", "b", "hit-2", "c"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("uses the page's top-level blocks as siblings for a root hit", async () => {
+    const hit = leaf("root-hit", "Root hit [[Target]]");
+    const page: PageDto = {
+      name: "Roots", title: "Roots", kind: "page", pre_block: null,
+      blocks: [leaf("root-before", "Root before"), hit, leaf("root-after", "Root after")],
+    };
+    loadSingle(page);
+    const { root, dispose } = mount(() => (
+      <LiveRefGroup page="Roots" kind="page" blocks={[hit]} surface="ref" showBreadcrumb eager
+        siblingContext={() => ({ above: 1, below: 1 })} />
+    ));
+    try {
+      await expect.poll(() => root.textContent).toContain("Root after");
+      expect(blockIds(root)).toEqual(["root-before", "root-hit", "root-after"]);
+    } finally {
+      dispose();
+    }
+  });
+});
