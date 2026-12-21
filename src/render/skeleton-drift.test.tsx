@@ -145,12 +145,13 @@ const FIXTURES: Record<string, string> = {
 };
 
 // Deliberate frontend correction: lsdoc's static renderer leaves a block's
-// first `*`/`+` list marker as literal text (the wrapper bullet) and starts
-// the list at item 2. The app renders item 1 as part of the list (same AST fix
-// the CM6 live preview uses). Lock the corrected frontend skeleton here; every
-// other fixture still requires byte-identical parity with lsdoc.
+// first list marker (`*`/`+`/ordered) as literal text (the wrapper bullet) and
+// starts the list at item 2. The app renders item 1 as part of the list (same
+// AST fix the CM6 live preview uses). Lock the corrected frontend skeleton
+// here; every other fixture still requires byte-identical parity with lsdoc.
 const FRONTEND_CORRECTION: Record<string, string> = {
   "unordered in-block list": "<ul.md-list><li.md-list-item>first item</li><li.md-list-item>second item</li><li.md-list-item>third item</li></ul>",
+  "ordered in-block list": "<ol.md-list><li.md-list-item>alpha</li><li.md-list-item>beta</li><li.md-list-item>gamma</li></ol>",
   "nested list": "<ul.md-list><li.md-list-item>parent<ul.md-list><li.md-list-item>child a</li><li.md-list-item>child b</li></ul></li><li.md-list-item>sibling</li></ul>",
   "checkbox list": "<ul.md-list><li.has-checkbox.md-list-item><span.block-checkbox></span> todo item</li><li.has-checkbox.md-list-item><span.block-checkbox.checked></span> done item</li></ul>",
 };

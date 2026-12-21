@@ -47,6 +47,7 @@ describe("experimental CM6 preview from lsdoc", () => {
     ["说明：\n* 一\n* 二", 2],
     ["说明：\n1. 一\n2. 二", 2],
     ["* 一\n  * 子项\n* [x] 完成", 2],
+    ["1. 一\n2. 二", 2],
   ])("draws in-block markdown lists as a live preview span: %s", (raw, itemCount) => {
     const spans = previewSpans(raw, "md");
     const list = spans.find((s) => s.kind === "list");

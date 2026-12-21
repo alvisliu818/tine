@@ -156,3 +156,46 @@ describe("in-block markdown dash lists", () => {
     host.remove();
   });
 });
+
+describe("in-block markdown ordered lists", () => {
+  function renderRaw(raw: string) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => renderBlocks(parseBlock(raw, false)), host);
+    return { host, dispose };
+  }
+
+  it("renders an ordered list at the start of a block as one ol, keeping item 1 and its continuation aligned", () => {
+    const raw = "1. **领域码识别**：\n   Agent 调用 LLM 时把领域编码放入系统提示词。\n2. **领域码交接**：\n   LLM 推理出领域后通过工具把领域码交回 Agent。";
+    const { host, dispose } = renderRaw(raw);
+    expect(host.querySelectorAll(".md-list").length).toBe(1);
+    expect(host.querySelector("ol.md-list")).not.toBeNull();
+    const items = host.querySelectorAll("ol.md-list > li");
+    expect(items.length).toBe(2);
+    expect(items[0].getAttribute("value")).toBe("1");
+    expect(items[1].getAttribute("value")).toBe("2");
+    expect(items[0].textContent).toContain("领域码识别");
+    expect(items[0].textContent).toContain("Agent 调用");
+    expect(items[0].textContent!.startsWith("1. ")).toBe(false);
+    expect(items[1].textContent).toContain("领域码交接");
+    expect(items[1].textContent).toContain("LLM 推理出");
+    // Continuation paragraphs are dedented to the item's content column, and
+    // no trailing break leaves a stray blank line inside the item.
+    expect(items[0].textContent).not.toContain("   Agent");
+    expect(items[0].lastElementChild?.tagName).not.toBe("BR");
+    dispose();
+    host.remove();
+  });
+
+  it("starts from the explicit first number when an ordered list starts with 3.", () => {
+    const { host, dispose } = renderRaw("3. third\n4. fourth");
+    const items = host.querySelectorAll("ol.md-list > li");
+    expect(items.length).toBe(2);
+    expect(items[0].getAttribute("value")).toBe("3");
+    expect(items[1].getAttribute("value")).toBe("4");
+    expect(items[0].textContent).toBe("third");
+    expect(items[1].textContent).toBe("fourth");
+    dispose();
+    host.remove();
+  });
+});

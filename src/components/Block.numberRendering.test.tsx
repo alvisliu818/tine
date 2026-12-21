@@ -53,9 +53,16 @@ describe.each<EditorKind>(["textarea", "cm6"])("routed number rendering (%s)", k
       expect(pageByName("Numbers")!.roots).toEqual(["numbers"]);
       endEdit("page-navigation");
       const items = [...view.root.querySelectorAll<HTMLElement>("li.md-list-item")];
-      expect(view.root.textContent).toContain("1. First line");
-      expect(items.map(item => item.textContent?.trim())).toEqual(["Second line"]);
-      expect(visibleNumbers(view.root)).toEqual([2]);
+      if (format === "md") {
+        // The first numbered line is part of the ordered list too, not literal
+        // text before a list that starts at 2.
+        expect(items.map(item => item.textContent?.trim())).toEqual(["First line", "Second line"]);
+        expect(visibleNumbers(view.root)).toEqual([1, 2]);
+      } else {
+        expect(view.root.textContent).toContain("1. First line");
+        expect(items.map(item => item.textContent?.trim())).toEqual(["Second line"]);
+        expect(visibleNumbers(view.root)).toEqual([2]);
+      }
     } finally { view.dispose(); }
   });
 

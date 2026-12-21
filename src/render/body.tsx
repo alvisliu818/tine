@@ -340,11 +340,32 @@ function stripPlainPrefix(inlines: AstInline[], chars: number): AstInline[] {
   return text ? [next, ...inlines.slice(1)] : inlines.slice(1);
 }
 
-function blockListMarkerWidth(inline: AstInline[]): number {
+interface BlockListMarker {
+  ordered: boolean;
+  width: number;
+  number?: number;
+}
+
+function blockListMarker(inline: AstInline[]): BlockListMarker | null {
+  const first = inline[0];
+  if (!first || first.k !== "plain") return null;
+  const unordered = /^[-*+][ \t]+/.exec(first.text);
+  if (unordered) return { ordered: false, width: unordered[0].length };
+  const ordered = /^(\d+)[.)][ \t]+/.exec(first.text);
+  if (ordered) return { ordered: true, width: ordered[0].length, number: Number(ordered[1]) };
+  return null;
+}
+
+function leadingPlainWhitespace(inline: AstInline[]): number {
   const first = inline[0];
   if (!first || first.k !== "plain") return 0;
-  const match = /^[-*+][ \t]+/.exec(first.text);
-  return match ? match[0].length : 0;
+  return /^[ \t]*/.exec(first.text)![0].length;
+}
+
+function withoutTrailingBreak(inline: AstInline[]): AstInline[] {
+  let end = inline.length;
+  while (end > 0 && (inline[end - 1]!.k === "break" || inline[end - 1]!.k === "hardbreak")) end--;
+  return end === inline.length ? inline : inline.slice(0, end);
 }
 
 function stripDashCheckbox(inline: AstInline[]): { inline: AstInline[]; checkbox?: boolean } {
@@ -362,21 +383,26 @@ function isUnorderedList(b: AstBlock): b is Extract<AstBlock, { kind: "list" }> 
   return b.kind === "list" && b.items.length > 0 && b.items.every((item) => !item.ordered);
 }
 
+function isOrderedList(b: AstBlock): b is Extract<AstBlock, { kind: "list" }> {
+  return b.kind === "list" && b.items.length > 0 && b.items.every((item) => item.ordered);
+}
+
 /** Markdown `- item` lines inside one outline block arrive as BulletBlocks
  *  (lsdoc wraps the body as a bullet, so dash lines parse as nested bullets)
  *  while `*`, `+` and ordered lists arrive as ListBlocks. A block that starts
- *  directly with `- `/`* `/`+ ` keeps that first marker as literal text in the
- *  wrapper bullet, followed by the rest as a ListBlock or bullets. Rebuild runs
- *  of these as real Markdown lists, keeping inline markup/spans, nesting and
- *  togglable `[ ]`/`[x]` task checkboxes. A block's ordinary first line stays a
- *  paragraph. */
+ *  directly with a Markdown list marker keeps that first marker as literal text
+ *  in the wrapper bullet, followed by the rest as a ListBlock or bullets. An
+ *  ordered first line can also be followed by indented continuation paragraphs
+ *  before its `2.` list block arrives. Rebuild runs of these as real Markdown
+ *  lists, keeping inline markup/spans, nesting and togglable `[ ]`/`[x]` task
+ *  checkboxes. A block's ordinary first line stays a paragraph. */
 export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
   if (format !== "md") return blocks;
   const out: AstBlock[] = [];
   for (let i = 0; i < blocks.length; ) {
     const b = blocks[i]!;
-    const firstMarker = i === 0 && b.kind === "bullet" ? blockListMarkerWidth(b.inline) : 0;
-    if (b.kind !== "bullet" || (i === 0 && firstMarker === 0)) {
+    const marker = i === 0 && b.kind === "bullet" ? blockListMarker(b.inline) : null;
+    if (b.kind !== "bullet" || (i === 0 && !marker)) {
       out.push(b);
       i++;
       continue;
@@ -408,6 +434,52 @@ export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
       for (const item of list.items) visit(item);
     };
     let j = i;
+    if (marker?.ordered) {
+      // The wrapper bullet's span starts at the synthetic `- ` prefix; the
+      // block body's first line starts two bytes later (preview subtracts 2).
+      cover(b, Math.max(2, b.span?.[0] ?? 2));
+      const task = stripDashCheckbox(stripPlainPrefix(b.inline, marker.width));
+      const firstItem: AstListItem = {
+        ordered: true,
+        number: marker.number,
+        indent: 0,
+        content: [{ kind: "paragraph", inline: task.inline }],
+        items: [],
+        ...(task.checkbox !== undefined ? { checkbox: task.checkbox } : {}),
+      };
+      add(firstItem);
+      j = i + 1;
+      // Indented paragraphs before the `2.` ListBlock belong to item 1. lsdoc
+      // bundles the same paragraphs inside each later item; dedent them the
+      // same way so their first and wrapped lines align under the list content.
+      while (j < blocks.length) {
+        const cont = blocks[j]!;
+        if (cont.kind !== "paragraph") break;
+        const ws = leadingPlainWhitespace(cont.inline);
+        if (ws === 0) break;
+        cover(cont);
+        firstItem.content.push({
+          kind: "paragraph",
+          inline: withoutTrailingBreak(stripPlainPrefix(cont.inline, Math.min(ws, marker.width))),
+        });
+        j++;
+      }
+      while (j < blocks.length) {
+        const cur = blocks[j]!;
+        if (!isOrderedList(cur)) break;
+        cover(cur);
+        addExisting(cur);
+        j++;
+      }
+      out.push({
+        kind: "list",
+        items: roots,
+        ...(spanStart !== undefined && spanEnd !== undefined ? { span: [spanStart, spanEnd] } : {}),
+      });
+      i = j;
+      continue;
+    }
+    const firstMarker = marker?.width ?? 0;
     while (j < blocks.length) {
       const cur = blocks[j]!;
       if (cur.kind === "bullet") {
