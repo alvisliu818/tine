@@ -64,8 +64,7 @@
    level — 1 is a page's top-level block — printed beside the dot in the same
    level hue, so levels past the six-hue cycle are still told apart. It sits in
    the 11px between the dot (ends at 29px) and the text (starts at 40px) and
-   never takes a click. An ordered list's own ordinal already occupies the
-   bullet's slot, so those rows keep just the colour. */
+   never takes a click. */
 .app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container::after {
   content: attr(data-flat-level);
   position: absolute;
@@ -79,15 +78,27 @@
   color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
   pointer-events: none;
 }
-.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container.ordered::after {
-  content: none;
-}
 /* With the dots off, the number takes the dot's place: centred in the 16px
    bullet slot where the dot sat, instead of printing beside it. */
 .app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"][data-flatten-bullets="false"] .bullet-container::after {
   inset-inline-start: 0;
   width: 16px;
   text-align: center;
+}
+/* Ordered rows have no dot: their level number becomes the first flex item
+   (it is still `::after`, ordered before the ordinal), so the number takes the
+   dot's slot without overlapping the ordinal. The ordinal itself carries the
+   level hue, which keeps the colour cue when the number switch is off. */
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .bullet-container.ordered::after {
+  content: attr(data-flat-level);
+  position: static;
+  width: auto;
+  transform: none;
+  order: -1;
+  margin-inline-end: 2px;
+}
+.app-container[data-flatten-outline="true"] .bullet-container.ordered .bullet-order {
+  color: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
 }
 /* Bullet dots (Flatten outline bullets, on by default): off keeps the dot's
    layout slot and click/hover target, just not the mark — the level number and
@@ -158,17 +169,25 @@
   color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
   pointer-events: none;
 }
-.app-container[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered::after {
-  content: none;
-}
 .app-container[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container::after {
   inset-inline-start: 0;
   width: 16px;
   text-align: center;
+}
+.app-container[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered::after {
+  content: attr(data-flat-level);
+  position: static;
+  width: auto;
+  transform: none;
+  order: -1;
+  margin-inline-end: 2px;
 }
 .app-container[data-flatten-bullets="false"] .ls-block[data-flatten-row="true"] > .block-main .bullet {
   opacity: 0;
 }
 .ls-block[data-flatten-row="true"] > .block-main .bullet {
   background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
+}
+.ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered .bullet-order {
+  color: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
 }

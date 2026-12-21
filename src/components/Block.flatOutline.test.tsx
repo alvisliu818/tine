@@ -73,6 +73,27 @@ it("flattens only the child rows under a block carrying tine.flatten:: true", ()
   }
 });
 
+it("keeps an ordered row's level hook and OG ordinal together in the flat outline", () => {
+  const { byId, root } = chain();
+  byId.d1.raw = "item 1\nlogseq.order-list-type:: number";
+  byId.d2.raw = "item 2\nlogseq.order-list-type:: number";
+  setDoc({ byId, pages: [page([root])], feed: ["Flat"], loaded: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <Block id={root} />, host);
+  try {
+    const bullet = (id: string) => host.querySelector<HTMLElement>(`[data-block-id="${id}"] .bullet-container`)!;
+    expect(bullet("d1").classList.contains("ordered")).toBe(true);
+    expect(bullet("d1").dataset.flatLevel).toBe("2");
+    expect(bullet("d1").querySelector(".bullet-order")?.textContent).toBe("1.");
+    expect(bullet("d2").classList.contains("ordered")).toBe(true);
+    expect(bullet("d2").dataset.flatLevel).toBe("3");
+    expect(bullet("d2").querySelector(".bullet-order")?.textContent).toBe("a.");
+  } finally {
+    dispose();
+  }
+});
+
 it("does not flatten children when tine.flatten is explicitly false", () => {
   const { byId, root } = chain();
   byId.d1.raw = "level 1\ntine.flatten:: false";
