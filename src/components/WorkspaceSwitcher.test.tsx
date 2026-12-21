@@ -52,15 +52,38 @@ describe("WorkspaceSwitcher", () => {
     const root = host.querySelector<HTMLElement>("[data-workspace-switcher]")!;
     vi.useFakeTimers();
     try {
-      root.dispatchEvent(new MouseEvent("mouseenter"));
+      root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      vi.advanceTimersByTime(300);
       root.dispatchEvent(new MouseEvent("mouseleave"));
       vi.advanceTimersByTime(80);
       expect(root.querySelector(".workspace-quick-menu")).not.toBeNull();
       root.dispatchEvent(new MouseEvent("mouseenter"));
+      root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
       vi.advanceTimersByTime(400);
       expect(root.querySelector(".workspace-quick-menu")).not.toBeNull();
       root.dispatchEvent(new MouseEvent("mouseleave"));
       vi.advanceTimersByTime(400);
+      expect(root.querySelector(".workspace-quick-menu")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not open the hover menu when a layout shift leaves the pointer on the switcher", () => {
+    const host = document.createElement("div"); document.body.append(host);
+    dispose = render(() => <WorkspaceSwitcher />, host);
+    const root = host.querySelector<HTMLElement>("[data-workspace-switcher]")!;
+    vi.useFakeTimers();
+    try {
+      // Opening the sidebar places the switcher under a stationary pointer:
+      // the browser fires mouseenter, without any pointer movement.
+      root.dispatchEvent(new MouseEvent("mouseenter"));
+      vi.advanceTimersByTime(1000);
+      expect(root.querySelector(".workspace-quick-menu")).toBeNull();
+      // Passing over the switcher and leaving before the dwell completes keeps
+      // the menu closed too.
+      root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      vi.advanceTimersByTime(100);
+      root.dispatchEvent(new MouseEvent("mouseleave"));
+      vi.advanceTimersByTime(1000);
       expect(root.querySelector(".workspace-quick-menu")).toBeNull();
     } finally { vi.useRealTimers(); }
   });
@@ -126,8 +149,8 @@ describe("WorkspaceSwitcher", () => {
     const root = host.querySelector<HTMLElement>("[data-workspace-switcher]")!;
     const trigger = root.querySelector<HTMLButtonElement>(".workspace-switcher-btn")!;
 
-    root.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    expect(root.querySelector(".workspace-quick-menu")?.textContent).toContain("Alpha");
+    root.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelector(".workspace-quick-menu")?.textContent).toContain("Alpha"));
     expect(root.querySelector(".workspace-quick-menu")?.textContent).toContain("Beta");
 
     trigger.click();

@@ -29,6 +29,25 @@ export function WorkspaceSwitcher(props: { compact?: boolean; toolbarStyle?: JSX
   let editInput: HTMLInputElement | undefined;
   const [hoverOpen, setHoverOpen] = createSignal(false);
   const hover = hoverIntent(() => setHoverOpen(false));
+  // Opening the left sidebar puts the workspace switcher under a stationary
+  // pointer (it replaces the sidebar toggle in the top-left); only a real
+  // pointer move dwelling on the switcher may open the hover quick menu.
+  const HOVER_OPEN_DELAY_MS = 260;
+  let hoverOpenTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelHoverOpen = () => {
+    if (hoverOpenTimer !== undefined) {
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = undefined;
+    }
+  };
+  const armHoverOpen = () => {
+    if (menuOpen() || hoverOpen() || hoverOpenTimer !== undefined || !workspaces().length) return;
+    hoverOpenTimer = setTimeout(() => {
+      hoverOpenTimer = undefined;
+      if (!menuOpen() && workspaces().length) setHoverOpen(true);
+    }, HOVER_OPEN_DELAY_MS);
+  };
+  onCleanup(cancelHoverOpen);
   const [menuOpen, setMenuOpen] = createSignal(false);
   // The edit's identity and its typed text are separate signals on purpose. The
   // form renders under a keyed <Show>; keying it on a state object rebuilt on
@@ -45,6 +64,7 @@ export function WorkspaceSwitcher(props: { compact?: boolean; toolbarStyle?: JSX
     // declines, letting the command reveal the sidebar instead.
     if (event.defaultPrevented || (props.compact && (mobileDrawerMode() || sidebarOpen() || props.toolbarStyle?.display === "none"))) return;
     event.preventDefault();
+    cancelHoverOpen();
     setHoverOpen(false);
     setMenuOpen(true);
     if (event.detail.create) openEdit({ kind: "new", value: "" });
@@ -114,8 +134,9 @@ export function WorkspaceSwitcher(props: { compact?: boolean; toolbarStyle?: JSX
       style={props.toolbarStyle}
       data-workspace-switcher-compact={props.compact ? "true" : undefined}
       ref={root}
-      onMouseEnter={() => { hover.enter(); if (!menuOpen() && workspaces().length) setHoverOpen(true); }}
-      onMouseLeave={hover.leave}
+      onMouseEnter={() => { hover.enter(); }}
+      onMouseMove={() => { hover.enter(); armHoverOpen(); }}
+      onMouseLeave={() => { cancelHoverOpen(); hover.leave(); }}
     >
       {/* GH #1024: in the toolbar it is one of the toolbar's icon buttons, with the toolbar's own glyph and no caret. */}
       <button
@@ -126,6 +147,7 @@ export function WorkspaceSwitcher(props: { compact?: boolean; toolbarStyle?: JSX
         aria-expanded={menuOpen() || hoverOpen()}
         disabled={!workspaces().length}
         onClick={() => {
+          cancelHoverOpen();
           setHoverOpen(false);
           setMenuOpen((open) => !open);
           setEdit(null);
