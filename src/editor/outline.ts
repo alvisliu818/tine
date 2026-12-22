@@ -200,11 +200,12 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     // A GFM table is one Markdown content unit. Keeping its contiguous rows in a
     // single block prevents the generic line parser from turning every row into
     // unrelated sibling blocks (GH #58).
-    if (tableRow(line) && lineIndex + 1 < lines.length && tableDelimiter(lines[lineIndex + 1])) {
+    const b = bullet(line, format);
+    if (!b && tableRow(line) && lineIndex + 1 < lines.length && tableDelimiter(lines[lineIndex + 1])) {
       const indent = leadingWs(line);
       const table = [line.trim()];
       let next = lineIndex + 1;
-      while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next])) {
+      while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
         table.push(lines[next].trim());
         next += 1;
       }
@@ -215,9 +216,21 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
       sawBlank = false;
       continue;
     }
-    const b = bullet(line, format);
     if (b) {
-      const node: OutlineNode = { raw: b.ordered ? withOrderedProperty(b.content, format) : b.content, children: [] };
+      // A table may start on the list item's own line (`- | a | b |`); keep its
+      // header, delimiter and rows in that one block instead of splitting lines.
+      let content = b.content;
+      let next = lineIndex + 1;
+      if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableDelimiter(lines[next])) {
+        const table = [content.trim()];
+        while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
+          table.push(lines[next].trim());
+          next += 1;
+        }
+        content = table.join("\n");
+        lineIndex = next - 1;
+      }
+      const node: OutlineNode = { raw: b.ordered ? withOrderedProperty(content, format) : content, children: [] };
       place(b.col, node);
       stack.push({ col: b.col, contentStart: b.contentStart, kind: b.ordered ? "ordered" : "bullet", node });
       sawBlank = false;

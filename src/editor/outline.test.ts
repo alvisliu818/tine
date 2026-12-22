@@ -138,6 +138,21 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps a table that starts on a list item line in one block", () => {
+    const text = [
+      "- | 层次 | 负责什么 | 例如 |",
+      "  |---|---|---|",
+      "  | `AgentOutput` | 字段齐不齐 | `reply_type` |",
+      "  | `Validator` | 有没有依据 | 工具结果 |",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "| 层次 | 负责什么 | 例如 |\n|---|---|---|\n| `AgentOutput` | 字段齐不齐 | `reply_type` |\n| `Validator` | 有没有依据 | 工具结果 |",
+        children: [],
+      },
+    ]);
+  });
+
   it("keeps a table and a fenced code block inside a list item as one child block each", () => {
     const text = [
       "- item",

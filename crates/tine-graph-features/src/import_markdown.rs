@@ -1330,7 +1330,28 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         }
         if let Some((col, content_start, content, ordered)) = markdown_list_marker(text) {
             flush_outline_paragraph(&mut paragraph, &mut items);
-            let raw = if ordered {
+            // A table may start on the list item's own line (`- | a | b |`);
+            // keep its header, delimiter and rows in that one block.
+            let mut next = li + 1;
+            let raw = if markdown_table_row(content)
+                && next < lines.len()
+                && markdown_table_delimiter(lines[next].1)
+            {
+                let mut rows = vec![content.trim().to_owned()];
+                while next < lines.len()
+                    && markdown_table_row(lines[next].1)
+                    && markdown_list_marker(lines[next].1).is_none()
+                {
+                    rows.push(lines[next].1.trim().to_owned());
+                    next += 1;
+                }
+                let table = rows.join("\n");
+                if ordered {
+                    ordered_block_raw(&table)
+                } else {
+                    table
+                }
+            } else if ordered {
                 ordered_block_raw(content)
             } else {
                 content.to_owned()
@@ -1348,7 +1369,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 content_start,
                 index,
             });
-            li += 1;
+            li = next;
             continue;
         }
         if let Some(frame) = list_stack.last().copied() {
@@ -1368,7 +1389,10 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             {
                 let mut next = li + 1;
                 let mut rows = vec![stripped.trim().to_owned()];
-                while next < lines.len() && markdown_table_row(lines[next].1) {
+                while next < lines.len()
+                    && markdown_table_row(lines[next].1)
+                    && markdown_list_marker(lines[next].1).is_none()
+                {
                     rows.push(
                         strip_leading_ws(lines[next].1, frame.content_start)
                             .trim()
@@ -2677,6 +2701,39 @@ mod tests {
                 "after code"
             ]
         );
+    }
+
+    #[test]
+    fn a_table_starting_on_a_list_item_line_stays_one_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("table-on-item.md");
+        fs::write(
+            &source,
+            "- | 层次 | 负责什么 | 例如 |\n  |---|---|---|\n  | `AgentOutput` | 字段齐不齐 | `reply_type` |\n  | `Validator` | 有没有依据 | 工具结果 |\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("TableOnItem"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "TableOnItem");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 1, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "| 层次 | 负责什么 | 例如 |\n|---|---|---|\n| `AgentOutput` | 字段齐不齐 | `reply_type` |\n| `Validator` | 有没有依据 | 工具结果 |"
+        );
+        assert!(doc.roots[0].children.is_empty(), "{page}");
     }
 
     #[test]
