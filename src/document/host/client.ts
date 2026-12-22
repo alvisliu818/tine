@@ -116,6 +116,9 @@ interface Page {
   version: number | null;
   editSeq: number;
   sentSeq: number;
+  /** Local view-state changes (folds, scroll position) not yet sent as an edit.
+   *  They wait for a save boundary, but must still beat a stale Open answer. */
+  viewStateDirty: boolean;
   phase: Phase;
   /** Mail that arrived while a request was still `sending` (F1), replayed at admission. */
   stash: PageMail[];
@@ -305,10 +308,19 @@ export class HostClient {
     };
   }
 
+  /** A view-state change (fold, reading position) has local text waiting for
+   *  the next save boundary. It is not a user edit, but an Open answer still
+   *  carries older disk text and must not replace it. */
+  noteViewState(name: string): void {
+    this.state(name).viewStateDirty = true;
+  }
+
   /** The dirty funnel (`markDirty`/`addDirty`): every programmatic mutation. An
-   * edit on a page no surface acquired opens it here (the fallback). */
+   *  edit on a page no surface acquired opens it here (the fallback). */
   noteEdit(name: string, kinds: EditKind | EditKinds): void {
     const page = this.state(name);
+    // The edit carries the pending view state into the ordinary send path.
+    page.viewStateDirty = false;
     page.editSeq += 1;
     this.editClock += 1;
     for (const kind of typeof kinds === "string" ? [kinds] : kinds) if (!page.kinds.includes(kind)) page.kinds.push(kind);
@@ -809,7 +821,7 @@ export class HostClient {
     // After the took revision is pending, so a disk that already holds it proves it.
     this.observe(page, mail.page);
     const content = this.contentOf(mail.page);
-    const newer = page.editSeq > page.sentSeq;
+    const newer = page.editSeq > page.sentSeq || page.viewStateDirty;
     if (newer || this.holds(page)) {
       // Local input (or a component draft) newer than this request keeps its
       // text. It moves to the answer's version only when the host took the
@@ -839,7 +851,7 @@ export class HostClient {
     this.observe(page, mail.page);
     const content = this.contentOf(mail.page);
     if (!content) { this.onChange(); this.maybeClose(page); return; }
-    if (page.phase.kind === "idle" && page.editSeq === page.sentSeq && !this.holds(page) && !this.doc.holdsPush(page.name))
+    if (page.phase.kind === "idle" && page.editSeq === page.sentSeq && !page.viewStateDirty && !this.holds(page) && !this.doc.holdsPush(page.name))
       this.install(page, content, mail.page.version);
     else page.held = { content, version: mail.page.version };
     this.onChange();
@@ -863,7 +875,7 @@ export class HostClient {
   private state(name: string): Page {
     let page = this.pages.get(name);
     if (!page) {
-      page = { name, key: null, on: false, version: null, editSeq: 0, sentSeq: 0, phase: { kind: "idle" }, stash: [],
+      page = { name, key: null, on: false, version: null, editSeq: 0, sentSeq: 0, viewStateDirty: false, phase: { kind: "idle" }, stash: [],
         baseline: null, observed: null, notice: null, held: null, needed: null, pending: new PendingBases(), reviewBase: null, waited: null, waiting: null, retry: null, refusal: null, refs: new Set(),
         kinds: [], timer: null, burst: null, waiters: [], answered: [], watches: [] };
       this.pages.set(name, page);
@@ -882,7 +894,7 @@ export class HostClient {
   private reevaluate(page: Page, acceptPush = false): void {
     if (!page.held || page.phase.kind !== "idle") return;
     if (page.editSeq > page.sentSeq) { page.held = null; return; }
-    if (this.holds(page) || (!acceptPush && this.doc.holdsPush(page.name))) return;
+    if (this.holds(page) || page.viewStateDirty || (!acceptPush && this.doc.holdsPush(page.name))) return;
     const { content, version } = page.held;
     this.install(page, content, version);
   }

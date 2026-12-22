@@ -10,6 +10,29 @@ afterEach(() => { vi.useRealTimers(); });
 const KEY = "pages/P.md";
 
 describe("§4.2 send and answer (model wSend/wRecv)", () => {
+  it("keeps local view-state changes when an Open answer arrives", async () => {
+    const ctx = await setup();
+    const { host, doc, client } = ctx;
+    doc.load(page("P", "查询", "r1"));
+    doc.type("P", "查询\ncollapsed:: true");
+    client.noteViewState("P");
+    const release = client.acquire("P");
+    await tick();
+    const open = host.last("open");
+    client.receive(mail(host.session, KEY,
+      mailPage(1, { kind: "page", dto: page("P", "查询", "r1") }, { disk: { kind: "file", rev: "r1" } }),
+      applied(open.id, 1)));
+    await tick();
+    expect(textOf(doc.dto("P"))).toContain("collapsed:: true");
+    expect(client.isDirty("P")).toBe(false);
+    // The queued fold still rides the ordinary boundary save.
+    client.noteEdit("P", "save-block");
+    client.sendNow("P");
+    await tick();
+    expect(textOf(host.last("submit").dto)).toContain("collapsed:: true");
+    release();
+  });
+
   it("sends input on the version its text is typed on and adopts the version the host took", async () => {
     const ctx = await setup();
     const { host, doc, client } = ctx;

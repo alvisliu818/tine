@@ -220,6 +220,7 @@ export async function bindHost(options: { refreshLoaded?: boolean } = {}): Promi
   }
   if (client !== next) return;
   bound = true;
+  for (const name of viewStateWrites) next.noteViewState(name);
   for (const [name, kinds] of early) if (pageByName(name) && kinds.length) next.noteEdit(name, [kinds[0], ...kinds.slice(1)]);
   early.clear();
   if (options.refreshLoaded) await refreshLoadedHostPages(next);
@@ -624,6 +625,7 @@ const userEdited = new Set<string>();
 export function noteViewStateWrite(name: string): void {
   if (deletedPages.has(name)) return;
   viewStateWrites.add(name);
+  host()?.noteViewState(name);
 }
 
 /** The automatic save boundary (`flushAll`, or a navigation leaving the page):
