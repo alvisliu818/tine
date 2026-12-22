@@ -341,6 +341,10 @@ describe("LiveRefGroup sibling context (Show context)", () => {
       expect(button).not.toBeNull();
       expect(cancel.disabled).toBe(true);
       expect(button.title).toContain("10 below");
+      expect(button.getAttribute("aria-label")).toContain("10 below");
+      expect(button.textContent).toBe("");
+      expect(cancel.textContent).toBe("");
+      expect(cancel.getAttribute("aria-label")).toContain("Hide context");
       button.click();
       await expect.poll(() => root.textContent).toContain("Below three");
       expect(root.textContent).not.toContain("Above one");

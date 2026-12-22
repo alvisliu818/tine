@@ -1,44 +1,54 @@
-/* Show context button shared by the links/references and query panels, plus
-   its click-cycle editor in Settings → Appearance. */
+/* Context dots (show/cancel context) shared by the links/references and query
+   panels, plus its click-cycle editor in Settings → Appearance. */
 .context-cycle-button {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  padding: 0;
   border: 0;
-  border-radius: 4px;
-  padding: 2px 5px;
+  border-radius: 50%;
   background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 400;
-  white-space: nowrap;
   cursor: pointer;
 }
-.context-cycle-button:hover,
+.context-cycle-button::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.context-cycle-button:hover::before,
+.context-cycle-button:focus-visible::before {
+  background: var(--link-color);
+  transform: scale(1.35);
+}
 .context-cycle-button:focus-visible {
-  color: var(--link-color);
-  background: var(--bg-tertiary);
+  outline: 2px solid var(--link-color);
+  outline-offset: -2px;
 }
 .context-cycle-button:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: default;
 }
-/* Per-link context row: the button sits at the row's top end; the first line
-   reserves just enough room so text never runs under it. */
+.context-cycle-button:disabled:hover::before {
+  background: var(--text-muted);
+  transform: none;
+}
+/* Per-link context row: the dots float under their link block without taking
+   space in the document flow. */
 .ref-context-row {
   position: relative;
 }
 .ref-context-row > .context-cycle-actions {
   position: absolute;
   z-index: 1;
-  top: 1px;
+  top: 100%;
   inset-inline-end: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
-}
-.ref-context-row.ref-context-hit > .ls-block > .block-main,
-.ref-context-row.ref-context-hit > .ref-breadcrumb,
-.ref-context-row.ref-context-hit > .reference-excerpt-row {
-  padding-inline-end: 162px;
+  gap: 0;
+  line-height: 0;
 }
 
 .context-cycle-editor {

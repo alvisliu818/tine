@@ -1053,7 +1053,7 @@ function MountedRefGroup(props: LiveRefGroupProps & { occurrence: RefOccurrence;
               (next) => commitContextExpansion(id, next),
             );
             return (
-              <div class="ref-context-row" classList={{ "ref-context-hit": rowHasContextButton(id) }} data-ref-context-row={id}>
+              <div class="ref-context-row" data-ref-context-row={id}>
                 <Show when={rowHasContextButton(id)}>
                   <div class="context-cycle-actions">
                     <ContextCycleButton state={buttonState} />

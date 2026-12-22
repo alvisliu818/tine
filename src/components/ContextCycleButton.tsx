@@ -24,9 +24,7 @@ export function ContextCycleButton(props: { state: ContextCycleState; disabled?:
     onClick={(event) => {
       event.stopPropagation();
       props.state.advance();
-    }}>
-    {t("context-show")}
-  </button>;
+    }} />;
 }
 
 /** Sits beside Show context: reverses one cycle layer per click until the
@@ -39,7 +37,5 @@ export function ContextCancelButton(props: { state: ContextCycleState; disabled?
     onClick={(event) => {
       event.stopPropagation();
       props.state.cancel();
-    }}>
-    {t("context-cancel")}
-  </button>;
+    }} />;
 }
