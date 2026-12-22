@@ -138,6 +138,31 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps fenced code blocks that start on list item lines in one block", () => {
+    const text = [
+      "- ```python",
+      "  stmt = select(AgentToolCall)",
+      "  tool_calls = list((await self._session.scalars(stmt)).all())",
+      "  ```",
+      "- ### 2.4 校验结果",
+      "- 不论哪种回复类型，校验器都通过 `build_result()` 返回同样的五个字段。",
+      "- ```python",
+      "  {",
+      '      "reply_type": reply_type,',
+      "  }",
+      "  ```",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "```python\nstmt = select(AgentToolCall)\ntool_calls = list((await self._session.scalars(stmt)).all())\n```",
+        children: [],
+      },
+      { raw: "### 2.4 校验结果", children: [] },
+      { raw: "不论哪种回复类型，校验器都通过 `build_result()` 返回同样的五个字段。", children: [] },
+      { raw: '```python\n{\n    "reply_type": reply_type,\n}\n```', children: [] },
+    ]);
+  });
+
   it("keeps a table that starts on a list item line in one block", () => {
     const text = [
       "- | 层次 | 负责什么 | 例如 |",

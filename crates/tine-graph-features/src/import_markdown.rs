@@ -1263,7 +1263,7 @@ struct ListFrame {
 }
 
 fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
-    let containers = trim::literal_containers(body);
+    let mut containers = trim::literal_containers(body);
     let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
@@ -1278,47 +1278,56 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
     while li < lines.len() {
         let (start, text) = lines[li];
         let indent = leading_ws_len(text);
-        if let Some((_, range_end)) = containers
+        if let Some((from, range_end)) = containers
             .iter()
             .find(|(from, to)| *from <= start && start < *to)
             .copied()
         {
-            let mut next = li + 1;
-            while next < lines.len() && lines[next].0 < range_end {
-                next += 1;
-            }
-            let raw = lines[li..next]
-                .iter()
-                .map(|(_, text)| *text)
-                .collect::<Vec<_>>()
-                .join("\n");
-            while list_stack.last().is_some_and(|frame| frame.col >= indent) {
-                list_stack.pop();
-            }
-            if let Some(frame) = list_stack
-                .last()
-                .copied()
-                .filter(|frame| indent > frame.col)
-            {
+            // A list item line whose own content opens a fence is handled by
+            // the list-item branch below (stripping the marker) instead of
+            // being swallowed as a raw literal container.
+            let fenced_item = from == start
+                && markdown_list_marker(text)
+                    .and_then(|(_, _, content, _)| markdown_fence_opener(content))
+                    .is_some();
+            if !fenced_item {
+                let mut next = li + 1;
+                while next < lines.len() && lines[next].0 < range_end {
+                    next += 1;
+                }
+                let raw = lines[li..next]
+                    .iter()
+                    .map(|(_, text)| *text)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                while list_stack.last().is_some_and(|frame| frame.col >= indent) {
+                    list_stack.pop();
+                }
+                if let Some(frame) = list_stack
+                    .last()
+                    .copied()
+                    .filter(|frame| indent > frame.col)
+                {
+                    flush_outline_paragraph(&mut paragraph, &mut items);
+                    items.push(OutlineItem::Indented {
+                        indent,
+                        block: BlockDto {
+                            raw: dedent_lines(&raw, frame.content_start),
+                            ..Default::default()
+                        },
+                    });
+                    li = next;
+                    continue;
+                }
                 flush_outline_paragraph(&mut paragraph, &mut items);
-                items.push(OutlineItem::Indented {
-                    indent,
-                    block: BlockDto {
-                        raw: dedent_lines(&raw, frame.content_start),
-                        ..Default::default()
-                    },
-                });
+                list_stack.clear();
+                items.push(OutlineItem::Block(BlockDto {
+                    raw,
+                    ..Default::default()
+                }));
                 li = next;
                 continue;
             }
-            flush_outline_paragraph(&mut paragraph, &mut items);
-            list_stack.clear();
-            items.push(OutlineItem::Block(BlockDto {
-                raw,
-                ..Default::default()
-            }));
-            li = next;
-            continue;
         }
         if text.trim().is_empty() {
             flush_outline_paragraph(&mut paragraph, &mut items);
@@ -1330,10 +1339,26 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         }
         if let Some((col, content_start, content, ordered)) = markdown_list_marker(text) {
             flush_outline_paragraph(&mut paragraph, &mut items);
-            // A table may start on the list item's own line (`- | a | b |`);
-            // keep its header, delimiter and rows in that one block.
+            // A fenced code block or table may start on the list item's own
+            // line (`- ```python`, `- | a | b |`); keep it in that one block.
             let mut next = li + 1;
-            let raw = if markdown_table_row(content)
+            let raw = if let Some((fence_char, fence_len)) = markdown_fence_opener(content) {
+                let mut code_lines = vec![content.trim_end().to_owned()];
+                while next < lines.len() {
+                    let line = lines[next].1;
+                    code_lines.push(strip_leading_ws(line, content_start).to_owned());
+                    next += 1;
+                    if markdown_fence_closer(line, fence_char, fence_len) {
+                        break;
+                    }
+                }
+                let code = code_lines.join("\n");
+                if ordered {
+                    ordered_block_raw(&code)
+                } else {
+                    code
+                }
+            } else if markdown_table_row(content)
                 && next < lines.len()
                 && markdown_table_delimiter(lines[next].1)
             {
@@ -1369,6 +1394,10 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 content_start,
                 index,
             });
+            if next > li + 1 {
+                let consumed_until = lines.get(next).map_or(usize::MAX, |(offset, _)| *offset);
+                containers.retain(|(from, _)| *from < start || *from >= consumed_until);
+            }
             li = next;
             continue;
         }
@@ -1469,6 +1498,27 @@ fn is_logseq_block_metadata(line: &str) -> bool {
     ]
     .iter()
     .any(|marker| trimmed.starts_with(marker))
+}
+
+fn markdown_fence_opener(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start();
+    let ch = trimmed.chars().next()?;
+    if !matches!(ch, '`' | '~') {
+        return None;
+    }
+    let len = trimmed.chars().take_while(|c| *c == ch).count();
+    if len < 3 {
+        return None;
+    }
+    if ch == '`' && trimmed[len..].contains('`') {
+        return None;
+    }
+    Some((ch, len))
+}
+
+fn markdown_fence_closer(line: &str, ch: char, len: usize) -> bool {
+    let trimmed = line.trim();
+    trimmed.chars().count() >= len && trimmed.chars().all(|c| c == ch)
 }
 
 fn markdown_table_row(line: &str) -> bool {
@@ -2734,6 +2784,50 @@ mod tests {
             "| 层次 | 负责什么 | 例如 |\n|---|---|---|\n| `AgentOutput` | 字段齐不齐 | `reply_type` |\n| `Validator` | 有没有依据 | 工具结果 |"
         );
         assert!(doc.roots[0].children.is_empty(), "{page}");
+    }
+
+    #[test]
+    fn code_fences_starting_on_list_item_lines_stay_one_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("fenced-on-item.md");
+        fs::write(
+            &source,
+            "- ```python\n  stmt = select(AgentToolCall)\n  tool_calls = list((await self._session.scalars(stmt)).all())\n  ```\n- ### 2.4 校验结果\n- 不论哪种回复类型，校验器都通过 `build_result()` 返回同样的五个字段。\n- ```python\n  {\n      \"reply_type\": reply_type,\n  }\n  ```\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("FencedOnItem"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "FencedOnItem");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 4, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "```python\nstmt = select(AgentToolCall)\ntool_calls = list((await self._session.scalars(stmt)).all())\n```"
+        );
+        assert_eq!(raw(&doc.roots[1]), "### 2.4 校验结果");
+        assert_eq!(
+            raw(&doc.roots[2]),
+            "不论哪种回复类型，校验器都通过 `build_result()` 返回同样的五个字段。"
+        );
+        assert_eq!(
+            raw(&doc.roots[3]),
+            "```python\n{\n    \"reply_type\": reply_type,\n}\n```"
+        );
+        for root in &doc.roots {
+            assert!(root.children.is_empty(), "{page}");
+        }
     }
 
     #[test]

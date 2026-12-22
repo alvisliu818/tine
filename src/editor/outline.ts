@@ -98,6 +98,21 @@ function isBlockMetadataLine(line: string): boolean {
   return BLOCK_PROPERTY_LINE.test(trimmed) || BLOCK_METADATA_LINE.test(trimmed);
 }
 
+function fenceOpener(line: string): { char: string; length: number } | null {
+  const trimmed = line.trimStart();
+  const char = trimmed[0];
+  if (char !== "`" && char !== "~") return null;
+  const length = /^\s*([`~]+)/.exec(trimmed)?.[1].length ?? 0;
+  if (length < 3) return null;
+  if (char === "`" && trimmed.slice(length).includes("`")) return null;
+  return { char, length };
+}
+
+function fenceCloser(line: string, fence: { char: string; length: number }): boolean {
+  const trimmed = line.trim();
+  return trimmed.length >= fence.length && [...trimmed].every((char) => char === fence.char);
+}
+
 function tableDelimiter(line: string): boolean {
   const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
   return cells.length >= 2 && cells.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
@@ -142,6 +157,9 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     while (literalIndex < literals.length && literals[literalIndex][1] <= at) literalIndex++;
     const range = literals[literalIndex];
     return range && range[0] <= at && at < range[1] ? range : null;
+  };
+  const skipLiteralsBefore = (at: number) => {
+    while (literalIndex < literals.length && literals[literalIndex][0] < at) literalIndex++;
   };
   const roots: OutlineNode[] = [];
   const stack: Frame[] = [];
@@ -217,11 +235,25 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
       continue;
     }
     if (b) {
-      // A table may start on the list item's own line (`- | a | b |`); keep its
-      // header, delimiter and rows in that one block instead of splitting lines.
+      // A fenced code block may start on the list item's own line
+      // (`- ```python`); keep the fence and its contents in that one block.
       let content = b.content;
       let next = lineIndex + 1;
-      if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableDelimiter(lines[next])) {
+      const fence = fenceOpener(content);
+      if (fence) {
+        const code = [content.trimEnd()];
+        while (next < lines.length) {
+          code.push(stripWs(lines[next], b.contentStart));
+          const closes = fenceCloser(lines[next], fence);
+          next += 1;
+          if (closes) break;
+        }
+        content = code.join("\n");
+        lineIndex = next - 1;
+        skipLiteralsBefore(starts[next]);
+      } else if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableDelimiter(lines[next])) {
+        // A table may start on the list item's own line (`- | a | b |`); keep
+        // its header, delimiter and rows in that one block instead of splitting.
         const table = [content.trim()];
         while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
           table.push(lines[next].trim());
@@ -229,6 +261,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
         }
         content = table.join("\n");
         lineIndex = next - 1;
+        skipLiteralsBefore(starts[next]);
       }
       const node: OutlineNode = { raw: b.ordered ? withOrderedProperty(content, format) : content, children: [] };
       place(b.col, node);
