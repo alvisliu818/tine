@@ -401,8 +401,10 @@ export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
   const out: AstBlock[] = [];
   for (let i = 0; i < blocks.length; ) {
     const b = blocks[i]!;
-    const marker = i === 0 && b.kind === "bullet" ? blockListMarker(b.inline) : null;
-    if (b.kind !== "bullet" || (i === 0 && !marker)) {
+    // A Markdown heading `## 5. Title` arrives as a bullet with `size`; its
+    // text may begin with what looks like a list marker, but it is a heading.
+    const marker = i === 0 && b.kind === "bullet" && b.size == null ? blockListMarker(b.inline) : null;
+    if (b.kind !== "bullet" || b.size != null || (i === 0 && !marker)) {
       out.push(b);
       i++;
       continue;
@@ -482,7 +484,7 @@ export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
     const firstMarker = marker?.width ?? 0;
     while (j < blocks.length) {
       const cur = blocks[j]!;
-      if (cur.kind === "bullet") {
+      if (cur.kind === "bullet" && cur.size == null) {
         const bullet = cur as Extract<AstBlock, { kind: "bullet" }>;
         // The wrapper bullet's span starts at the synthetic `- ` prefix; the
         // block body's first line starts two bytes later (preview subtracts 2).
@@ -529,7 +531,7 @@ export function withBlockLists(blocks: AstBlock[], format: Format): AstBlock[] {
 function withQuoteListBlocks(blocks: AstBlock[], format: Format): AstBlock[] {
   const out: AstBlock[] = [];
   for (const b of blocks) {
-    if (b.kind !== "bullet" && b.kind !== "paragraph") {
+    if ((b.kind !== "bullet" && b.kind !== "paragraph") || (b.kind === "bullet" && b.size != null)) {
       out.push(b);
       continue;
     }

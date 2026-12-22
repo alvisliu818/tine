@@ -198,4 +198,17 @@ describe("in-block markdown ordered lists", () => {
     dispose();
     host.remove();
   });
+
+  it("keeps a numbered markdown heading as a heading instead of an ordered list", () => {
+    const raw = "## 5. 纠错重试";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => renderBlocks(parseBlock(raw, false), undefined, 2), host);
+    expect(host.querySelector("ol.md-list")).toBeNull();
+    const heading = host.querySelector(".heading-text.h2");
+    expect(heading).not.toBeNull();
+    expect(heading!.textContent).toBe("5. 纠错重试");
+    dispose();
+    host.remove();
+  });
 });
