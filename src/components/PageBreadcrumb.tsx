@@ -6,7 +6,7 @@ import {
 } from "../document";
 import { activeSurface, editingId, editingSurface } from "../editorController";
 import { openPageTargetInNewTab, pageTargetFromBlockRef, type PageTarget } from "../router";
-import { openPageInSidebar } from "../ui";
+import { openBlockInSidebar, openPageInSidebar } from "../ui";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { PageIcon } from "./PageIcon";
 import { pageIcon } from "../pageIconBatch";
@@ -66,6 +66,9 @@ export function PageBreadcrumb(props: {
   /** Page-level properties from the opening pre-block; the page crumb lists
    *  pages whose `tags::` shares a value with this page. */
   pageProperties?: readonly { key: string; value: string }[];
+  /** A zoomed block page shows the path to its zoom root; crumb and menu
+   *  navigation stays in zoom mode instead of scrolling the full page. */
+  zoomRoot?: string;
 }): JSX.Element {
   const pane = useContext(PaneContext);
   const router = pane?.router ?? focusedRouter();
@@ -105,8 +108,10 @@ export function PageBreadcrumb(props: {
   });
 
   /** The block the trail ends at: the crumb the person clicked, otherwise
-   *  whatever the caret or selection points at. */
+   *  whatever the caret or selection points at. A zoomed page pins the trail
+   *  to its root block. */
   const anchorId = createMemo(() => {
+    if (props.zoomRoot && docNode(props.zoomRoot)?.page === props.pageName) return props.zoomRoot;
     const drilled = focal();
     if (drilled && docNode(drilled)?.page === props.pageName) return drilled;
     return currentId();
@@ -356,6 +361,10 @@ export function PageBreadcrumb(props: {
   const jump = (id: string) => {
     closeAll();
     setFocal(null);
+    if (props.zoomRoot) {
+      if (id !== props.zoomRoot) router.focusBlock(id);
+      return;
+    }
     const scope = props.within?.() ?? null;
     if (!scope) {
       const ref = blockRef(id);
@@ -400,7 +409,27 @@ export function PageBreadcrumb(props: {
 
   const openPage = (event: MouseEvent) => openPageTargetAt(props.pageTarget, event);
 
-  const activeId = () => menu()?.active ?? currentId();
+  const openBlockTarget = (id: string, dest: "sidebar" | "background" | "pane") => {
+    const ref = blockRef(id);
+    const route = { kind: "page" as const, name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) };
+    if (dest === "sidebar") openBlockInSidebar(ref);
+    else if (dest === "pane") openRouteInOtherPane(route);
+    else router.openInNewTab(route);
+  };
+
+  /** In a zoomed page a crumb is a link to another zoom target; modifier
+   *  gestures keep the same sidebar/background/pane behaviour as page links. */
+  const activateZoomCrumb = (id: string, event: MouseEvent) => {
+    closeAll();
+    const dest = internalLinkDest(event);
+    if (dest === "default") {
+      if (id !== props.zoomRoot) router.focusBlock(id);
+      return;
+    }
+    openBlockTarget(id, dest);
+  };
+
+  const activeId = () => menu()?.active ?? currentId() ?? props.zoomRoot ?? null;
   const branchFor = (id: string) => expanded()[`block:${id}`];
 
   /** One vertical tree, rooted in the only visible panel. Each expanded branch
@@ -544,9 +573,15 @@ export function PageBreadcrumb(props: {
                   data-ref={id}
                   title={label(id)}
                   aria-current={last() ? "location" : undefined}
-                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseDown={props.zoomRoot ? internalLinkMouseDown : (event) => event.preventDefault()}
                   onPointerEnter={(event) => hoverOpen(event.currentTarget as HTMLElement, blockItems(siblings(id)), id)}
-                  onClick={() => focusCrumb(id)}>
+                  onClick={(event) => {
+                    if (props.zoomRoot) activateZoomCrumb(id, event);
+                    else focusCrumb(id);
+                  }}
+                  onAuxClick={props.zoomRoot
+                    ? (event) => internalLinkAuxClick(event, () => openBlockTarget(id, "background"))
+                    : undefined}>
                   <span class="page-breadcrumb-block-label"><InlineText text={label(id)} format={formatForBlock(id)} /></span>
                 </a>
               </>

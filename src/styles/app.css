@@ -4124,12 +4124,6 @@ html[data-system-insets="native-viewport"] {
 
 /* zoom breadcrumb */
 .zoom-breadcrumb {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-muted);
   margin: 4px 0 12px;
 }
 

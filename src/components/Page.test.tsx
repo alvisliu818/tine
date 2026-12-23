@@ -1134,6 +1134,38 @@ describe("zoomed block view", () => {
     }
   });
 
+  it("shows the page breadcrumb ending at a top-level zoomed block", async () => {
+    const rootId = "11111111-1111-4111-8111-111111111111";
+    const dto = {
+      id: "zoom-breadcrumb-page",
+      name: "Zoom breadcrumb",
+      kind: "page" as const,
+      title: "Zoom breadcrumb",
+      pre_block: null,
+      blocks: [{ id: rootId, raw: "Decision model", collapsed: false, children: [] }],
+    };
+    setDoc({
+      byId: { [rootId]: node(rootId, "Decision model", dto.name, null, []) },
+      pages: [{ ...page(dto.name, "page", [rootId]), id: dto.id }],
+      feed: [dto.name],
+      loaded: true,
+    });
+    vi.spyOn(backend(), "getPage").mockResolvedValue(unpinned(dto));
+    vi.spyOn(backend(), "getPageByPath").mockResolvedValue(dto);
+    focusBlock(rootId);
+
+    const { root, dispose } = mount(() => <PageView />);
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".zoom-breadcrumb .page-breadcrumb")).not.toBeNull());
+      expect(root.querySelector(".zoom-breadcrumb .page-breadcrumb-page-label")?.textContent).toBe("Zoom breadcrumb");
+      const crumbs = [...root.querySelectorAll<HTMLElement>(".zoom-breadcrumb .page-breadcrumb-block")];
+      expect(crumbs.map((crumb) => crumb.textContent?.trim())).toEqual(["Decision model"]);
+      expect(crumbs[0].classList.contains("current")).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
   it("zooming into a commented block keeps its thread and replies reachable through its chip", async () => {
     const dto = {
       name: "Comment zoom", kind: "page" as const, title: "Comment zoom", pre_block: null,

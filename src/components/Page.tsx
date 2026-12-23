@@ -6,11 +6,11 @@ import { BlockList } from "./BlockList";
 import { t, msg, type MessageId } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
-import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, formatForBlock, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isPageWriting, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
-import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, openInNewTab, type PageTarget, type PaneRouter } from "../router";
+import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isPageWriting, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
+import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, type PageTarget, type PaneRouter } from "../router";
 import { PaneContext, focusedRouter, openRouteInOtherPane, rewritePageTargetAcrossPanes } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
-import { isFavorite, toggleFavorite, openPageInSidebar, openBlockInSidebar, openPageContextMenu, carryDays, showCarryButtons, contextMenu, renamePageInNavigation, followPagesInNavigation, adoptResolvedPageName } from "../ui";
+import { isFavorite, toggleFavorite, openPageInSidebar, openPageContextMenu, carryDays, showCarryButtons, contextMenu, renamePageInNavigation, followPagesInNavigation, adoptResolvedPageName } from "../ui";
 import { openShareDialog } from "../shareState";
 import { ShareIcon } from "./ShareIcon";
 import { QuickShareAll } from "./QuickShareAll";
@@ -23,7 +23,7 @@ import { decodeYamlKeyAlias } from "../yamlKeyAlias";
 import { captureBinding, clearOnBindingInvalidated, graphScopedSignal } from "../binding";
 import { createTagTableAvailabilityResource, createTagTableResource } from "../tagTable";
 import { graphOwner, latestOwner, readOwned, type Owner } from "../owned";
-import { blockRef, isConflicted, ownSelectionSurface, pageReadOnly, pageLoadRefusalMessage, reportPageLoadRefusal, whenPageReplaceable, type PageLoadRefusal } from "../document";
+import { isConflicted, ownSelectionSurface, pageReadOnly, pageLoadRefusalMessage, reportPageLoadRefusal, whenPageReplaceable, type PageLoadRefusal } from "../document";
 import { carryDay, carryPrevDay, carryDaysBack } from "../carry";
 import { backend } from "../backend";
 import { recordFeedReason } from "../journalFeedDiagnostic";
@@ -47,9 +47,9 @@ import { TodayTaskSummary } from "./TodayTaskSummary";
 import { selectedThemePresentation } from "../themeGallery";
 import { NamespaceCrumb, NamespaceHierarchy } from "./Namespace";
 import { PageBreadcrumb } from "./PageBreadcrumb";
-import { visibleBody, isRenderHiddenPageProp } from "../render/block";
+import { isRenderHiddenPageProp } from "../render/block";
 import { isScrollMemoryProperty } from "../scrollMemoryKey";
-import { InlineText, PageRef } from "../render/inline";
+import { PageRef } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { journalTitle, currentDayKey, localDateFromDayKey, localDayKey, appNow, parseJournalTitle, displayJournalTitle } from "../journal";
 import { editingId, endEditForSurface, startEditing } from "../editorController";
@@ -941,28 +941,27 @@ function JournalLinkedReferences(props: { name: string }): JSX.Element {
   </div>;
 }
 
-// A single zoomed-in block (its subtree) with an ancestor breadcrumb.
+// A single zoomed-in block (its subtree) with the same page breadcrumb as a
+// normal page, pinned to the zoom root.
 function ZoomedView(props: { id: string }): JSX.Element {
   const pane = paneContextFromContext();
-  const router = pane.router;
-  const ancestors = (): string[] => {
-    const out: string[] = [];
-    let p = docNode(props.id)?.parent ?? null;
-    while (p !== null) {
-      out.unshift(p);
-      p = docNode(p).parent;
-    }
-    return out;
-  };
   const pageName = () => docNode(props.id)?.page ?? "";
   // GH #845: zooming into a comment (a link, a search result) shows a hidden margin.
   createEffect(() => revealCommentMarginFor(props.id));
   const pageKind = () => loadedPage(pageName())?.kind ?? "page";
+  const page = () => pageByName(pageName());
+  const pageLabel = () => {
+    const loaded = page();
+    const meta = graphMeta();
+    if (loaded?.kind === "journal" && meta?.journal_page_title_format) {
+      return displayJournalTitle(loaded.name, meta.journal_page_title_format) ?? loaded.title;
+    }
+    return loaded?.title ?? pageName();
+  };
   const pageTarget = () => {
-    const owner = pageByName(pageName());
+    const owner = page();
     return owner ? pageTargetFromFeedPage(owner) : { name: pageName(), pageKind: pageKind() };
   };
-  const crumb = (id: string) => visibleBody(docNode(id).raw, formatForBlock(id))[0] || "…";
   const editSurface = () => pane.paneId === "main" ? "main" : `pane:${pane.paneId}`;
   const scope = { get roots() { return [props.id]; }, get forceExpandedRoot() { return props.id; } };
   const owner = createOutlineOwner({ surface: editSurface(), scope });
@@ -979,49 +978,15 @@ function ZoomedView(props: { id: string }): JSX.Element {
   return (
     <div class="page zoomed-page" ref={el => bindOutlineSelection(el, owner, true)}>
       <div class="zoom-breadcrumb">
-        <a
-          class="crumb crumb-page"
-          onMouseDown={internalLinkMouseDown}
-          onClick={(e) => {
-            const dest = internalLinkDest(e);
-            if (dest === "sidebar") openPageInSidebar(pageTarget());
-            else if (dest === "background") openPageTargetInNewTab(pageTarget());
-            else if (dest === "pane") openRouteInOtherPane({ kind: "page", ...pageTarget() });
-            else router.openPageTarget(pageTarget());
-          }}
-          onAuxClick={(e) => internalLinkAuxClick(e, () => openPageTargetInNewTab(pageTarget()))}
-        >
-          {pageName()}
-        </a>
-        <For each={ancestors()}>
-          {(aid) => (
-            <>
-              <span class="crumb-sep">›</span>
-              <a
-                class="crumb"
-                onMouseDown={internalLinkMouseDown}
-                onClick={(e) => {
-                  const dest = internalLinkDest(e);
-                  if (dest === "default") {
-                    router.focusBlock(aid);
-                    return;
-                  }
-                  const ref = blockRef(aid);
-                  const route = { kind: "page" as const, name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) };
-                  if (dest === "sidebar") openBlockInSidebar(ref);
-                  else if (dest === "pane") openRouteInOtherPane(route);
-                  else openInNewTab(route);
-                }}
-                onAuxClick={(e) => internalLinkAuxClick(e, () => {
-                  const ref = blockRef(aid);
-                  openInNewTab({ kind: "page", name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) });
-                })}
-              >
-                <InlineText text={crumb(aid)} format={formatForBlock(aid)} />
-              </a>
-            </>
-          )}
-        </For>
+        <PageBreadcrumb
+          pageName={pageName()}
+          pageLabel={pageLabel()}
+          pageTarget={pageTarget()}
+          roots={page()?.roots ?? []}
+          surface={editSurface()}
+          pageProperties={page() ? pageHeaderProperties(page()!).map(([key, value]) => ({ key, value })) : []}
+          zoomRoot={props.id}
+        />
       </div>
       <div class="zoomed-block" ref={el => registerOutlineBlankZone(el, owner)}>
         {/* A zoom root is a viewing boundary: reveal its immediate subtree even
