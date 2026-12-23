@@ -1,6 +1,6 @@
 import { msg } from "../i18n";
 import { FeedPage, Node, doc, pageByName, setDoc, hasLoadedIdentityCollision } from "./model";
-import { capturePages, markDirty as addDirty, persistTransfer, transferInProgress } from "./host/wiring";
+import { capturePages, markDirty as addDirty, persistTransfer, reconcileCleanPage, transferInProgress } from "./host/wiring";
 import { pageInstanceGeneration, pageInstanceGenerations } from "./instance";
 import { type Route } from "../routeTypes";
 import { type HistorySidebarContext, captureHistorySidebarContext, restoreHistorySidebarContext } from "../ui";
@@ -502,6 +502,10 @@ function transferOrder(entry: UndoEntry, inverse: UndoEntry): (readonly [string,
   return transfers;
 }
 
+function reconcileEntryPages(entry: UndoEntry): void {
+  for (const name of entry.kind === "raw" ? [entry.page] : entry.dirty) reconcileCleanPage(name);
+}
+
 /** Undo the selected global or page-scoped entry, restore its UI context and
  *  schedule affected pages for save. O(blocks of those pages). Returns false if
  *  empty, a graph rewrite is frozen, or the entry was recorded against a page
@@ -526,6 +530,7 @@ export function undo(): boolean {
     endEdit("undo");
     restoreEntryContext(entry.context);
     restoreViewport?.();
+    reconcileEntryPages(entry);
   } finally { replaying = false; }
   return true;
 }
@@ -560,6 +565,7 @@ export function redo() {
     endEdit("redo");
     restoreEntryContext(entry.context);
     restoreViewport?.();
+    reconcileEntryPages(entry);
   } finally { replaying = false; }
 }
 

@@ -1,10 +1,10 @@
 import { type PageDto, type BlockDto, type PageKind } from "../types";
 import { activatePageInstance, pageInstanceGenerations, retirePageInstance } from "./instance";
-import { baseRevFor, clearViewStateWrites, deletePageOnDisk, forgetSaveState, hostBlocksReload, hostHolds, isConflicted, pageFrozen, rekeyPage, releaseHolds, setBaseRev, unsettledPages, untombstone } from "./host/wiring";
+import { baseRevFor, clearViewStateWrites, deletePageOnDisk, forgetSaveState, hostBlocksReload, hostHolds, isConflicted, noteCleanPageContent, pageFrozen, rekeyPage, releaseHolds, setBaseRev, unsettledPages, untombstone } from "./host/wiring";
 import { clearCollapseEpochs, doc, hydrateWorkingSet, setDoc, setPageKind, writeWholePages, FeedPage, pageByName, pageReadOnly } from "./model";
 import { batch } from "solid-js";
 import { produce } from "solid-js/store";
-import { purgePageNodes, toFeedPage, reconcileLoadedPage, emptyPage, foldMarkedPageHeader, formatOfFile } from "./convert";
+import { purgePageNodes, toFeedPage, reconcileLoadedPage, emptyPage, foldMarkedPageHeader, formatOfFile, pageToDto } from "./convert";
 import { invalidateMatrixDimensionsForRows, clearMatrixDimensionCache } from "../sheet/matrix";
 import { invalidateUndoForPage, clearUndoHistory } from "./history";
 import { captureBinding, bindingCurrent, invalidateBinding } from "../binding";
@@ -96,6 +96,7 @@ function upsertPage(dto: PageDto & { id?: string }) {
   if (existing && pageContentMatches(dto, existing)) {
     adoptFileKind(dto);
     setBaseRev(dto.name, dto.rev ?? null);
+    noteCleanPageContent(dto.name, pageToDto(dto.name) ?? dto);
     return;
   }
   // Replacing an already-loaded copy means the page's content changed under us
@@ -131,6 +132,7 @@ function upsertPage(dto: PageDto & { id?: string }) {
     if (replacing) write(); else hydrateWorkingSet(write);
     if (editorChanges) reopenEditor(dto.name, carried);
   });
+  noteCleanPageContent(dto.name, pageToDto(dto.name) ?? dto);
   activatePageInstance(dto.name);
   invalidateMatrixDimensionsForRows([...matrixRows, ...matrixRowsForPage(dto.name)]);
   if (replacing) invalidateUndoForPage(dto.name);

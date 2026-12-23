@@ -84,6 +84,60 @@ describe("undo refuses an entry whose page instance is gone (GH #305)", () => {
     expect(toasts()).toEqual([]);
   });
 
+  it("undo back to a lone empty placeholder is clean", () => {
+    ensurePageLoaded(page("P", [""]));
+    const id = pageByName("P")!.roots[0];
+    setRaw(id, "typed");
+    expect(isDirty("P")).toBe(true);
+    undo();
+    expect(raws("P")).toEqual([""]);
+    expect(isDirty("P")).toBe(false);
+  });
+
+  it("undo back to the loaded text clears the dirty mark and redo restores it", () => {
+    ensurePageLoaded(page("P", ["original"]));
+    const id = pageByName("P")!.roots[0];
+    setRaw(id, "edited");
+    expect(isDirty("P")).toBe(true);
+    undo();
+    expect(raws("P")).toEqual(["original"]);
+    expect(isDirty("P")).toBe(false);
+    redo();
+    expect(raws("P")).toEqual(["edited"]);
+    expect(isDirty("P")).toBe(true);
+    undo();
+    expect(raws("P")).toEqual(["original"]);
+    expect(isDirty("P")).toBe(false);
+  });
+
+  it("a structural undo back to the loaded outline is clean; redo is dirty", () => {
+    ensurePageLoaded(page("P", ["keep", "drop"]));
+    deleteBlock(pageByName("P")!.roots[1]);
+    expect(isDirty("P")).toBe(true);
+    undo();
+    expect(raws("P")).toEqual(["keep", "drop"]);
+    expect(isDirty("P")).toBe(false);
+    redo();
+    expect(raws("P")).toEqual(["keep"]);
+    expect(isDirty("P")).toBe(true);
+  });
+
+  it("after a save, undo back to the saved text is clean while an older text is dirty", async () => {
+    ensurePageLoaded(page("P", ["one", "two"]));
+    const [first, second] = pageByName("P")!.roots;
+    setRaw(first, "one saved");
+    expect(await flushAll()).toBe(true);
+    expect(isDirty("P")).toBe(false);
+    setRaw(second, "two edited");
+    expect(isDirty("P")).toBe(true);
+    undo();
+    expect(raws("P")).toEqual(["one saved", "two"]);
+    expect(isDirty("P")).toBe(false);
+    undo();
+    expect(raws("P")).toEqual(["one", "two"]);
+    expect(isDirty("P")).toBe(true);
+  });
+
   it("an older entry for another page stays usable after one page's history is discarded", async () => {
     loadFeed([page("Journal", ["j"])]);
     setRaw(pageByName("Journal")!.roots[0], "journal typed");

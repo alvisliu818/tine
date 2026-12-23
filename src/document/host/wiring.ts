@@ -36,7 +36,7 @@ import { ownerPath } from "../../pageIndex";
 import { draftPinned, ensurePageLoaded, forgetPage, installPageContent, rekeyPageIdentityByPath, reportPageLoadRefusal } from "../workingSet";
 import { admitRead, invalidatePageRead } from "../readAdmission";
 import { applyOwnerPageRename } from "../graphRewrite";
-import { HostClient, reviewedDiskToken, type BaselineRev, type BlockWatch, type DocumentPort, type HostCutSource } from "./client";
+import { HostClient, reviewedDiskToken, samePageContent, type BaselineRev, type BlockWatch, type DocumentPort, type HostCutSource } from "./client";
 import { runSequence } from "./planner";
 import { planSteps } from "./transferPlan";
 import type { DiskToken, HostPort, MailNotice, PageMail, PageOperation, PageRefusal } from "./protocol";
@@ -54,6 +54,9 @@ const early = new Map<string, EditKind[]>();
 /** The file revision each loaded page's text was installed from (Concord's
  * ledger base, and the document port's baseline facts). */
 const baseRev = new Map<string, string | null>();
+/** The text each loaded page's dirty mark measures against: last loader/host
+ * content installed, or the last text the host accepted. */
+const cleanContent = new Map<string, PageDto>();
 /** Pages being deleted or deleted here: no input until refusal or reload. */
 const deletedPages = new Set<string>();
 /** Transfer endpoints (§8): frozen, with the host's text held apart from the display. */
@@ -117,7 +120,16 @@ function hostPort(): HostPort {
       if (!refusal) admittedText(key, dto);
       return refusal;
     },
-    move: (session, id, source, receiver, kinds) => b.pageMove(session, id, source, receiver, kinds).catch(failed),
+    move: async (session, id, source, receiver, kinds) => {
+      const refusal = await b.pageMove(session, id, source, receiver, kinds).catch(failed);
+      if (!refusal) {
+        for (const [key, dto] of [source, receiver]) {
+          const name = client?.nameOfKey(key) ?? dto.name;
+          if (pageByName(name)) noteCleanPageContent(name, dto);
+        }
+      }
+      return refusal;
+    },
     discard: (session, id, key) => b.pageDiscard(session, id, key).catch(failed),
     close: (session, id, key) => b.pageClose(session, id, key).catch(failed),
     saveNow: (session, keys) => b.pageSaveNow(session, keys).catch(ignoreSaveHintFailure),
@@ -186,6 +198,7 @@ function admittedText(key: string, dto: PageDto): void {
   const name = client?.nameOfKey(key) ?? dto.name;
   const page = pageByName(name);
   if (!page) return;
+  noteCleanPageContent(name, dto);
   if (!page.id) {
     setPageId(name, key);
     inventoryPending = true;
@@ -252,6 +265,7 @@ clearOnBindingInvalidated(() => {
   bound = false;
   early.clear();
   baseRev.clear();
+  cleanContent.clear();
   deletedPages.clear();
   transferPages.clear();
   speculation.clear();
@@ -704,6 +718,7 @@ export function rekeyPage(oldName: string, newName: string, rev: string | null):
   rekeyPageInstance(oldName, newName);
   baseRev.delete(oldName);
   baseRev.set(newName, rev);
+  cleanContent.delete(oldName);
   const pending = early.get(oldName);
   early.delete(oldName);
   if (pending) early.set(newName, pending);
@@ -726,9 +741,32 @@ export function untombstone(name: string): void {
 /** The page's loaded text leaves the working set (eviction, forget). */
 export function forgetSaveState(name: string): void {
   baseRev.delete(name);
+  cleanContent.delete(name);
   early.delete(name);
   titleIntents.delete(name);
   landedAliasDrafts.delete(name);
+}
+
+/** Record the content a page's dirty mark measures against (load, install, save). */
+export function noteCleanPageContent(name: string, dto: PageDto): void {
+  cleanContent.set(name, dto);
+}
+
+/** After undo/redo, drop the unsent edit when the page is back at its clean
+ * content instead of keeping a dirty mark or scheduling a redundant save. */
+export function reconcileCleanPage(name: string): void {
+  const clean = cleanContent.get(name);
+  if (!clean) return;
+  const c = host();
+  if (c) {
+    if (c.settleReverted(name, clean)) userEdited.delete(name);
+    return;
+  }
+  if (early.has(name) && samePageContent(pageToDto(name), clean)) {
+    early.delete(name);
+    userEdited.delete(name);
+    hostChanged();
+  }
 }
 
 /** A multi-page transfer is running: undo and redo wait (they would replay
