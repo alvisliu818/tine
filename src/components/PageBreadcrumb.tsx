@@ -371,15 +371,10 @@ export function PageBreadcrumb(props: {
         if (tries++ < 20) setTimeout(reveal, 50);
         return;
       }
-      // `.ls-block` spans the block's whole child subtree: centering it on a
-      // heading with many children lands deep inside the children, not on the
-      // clicked row. Target the row itself, and align a row taller than the
-      // viewport to its start so its first line stays visible.
+      // `.ls-block` spans the block's whole child subtree; target the row
+      // itself and scroll it to the top of the scroller (below the sticky bar).
       const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
-      const scroller = scope.closest<HTMLElement>(".main-content, .right-sidebar");
-      const viewport = scroller?.clientHeight || row.ownerDocument.defaultView?.innerHeight || 0;
-      const tall = viewport > 0 && row.getBoundingClientRect().height > viewport * 0.8;
-      row.scrollIntoView({ block: tall ? "start" : "center", behavior: "smooth" });
+      row.scrollIntoView({ block: "start", behavior: "smooth" });
       element.classList.add("block-flash");
       setTimeout(() => element.classList.remove("block-flash"), 1200);
     };

@@ -221,12 +221,9 @@ export function SidebarBreadcrumb(): JSX.Element {
         return;
       }
       // `.ls-block` contains the whole descendant subtree; scroll the block's
-      // own row so a heading with many children lands on the heading itself.
+      // own row to the top of the scroller (below the sticky bar).
       const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
-      const scroller = element.closest<HTMLElement>(".main-content, .right-sidebar") ?? scope;
-      const viewport = scroller.clientHeight || row.ownerDocument.defaultView?.innerHeight || 0;
-      const tall = viewport > 0 && row.getBoundingClientRect().height > viewport * 0.8;
-      row.scrollIntoView({ block: tall ? "start" : "center", behavior: "smooth" });
+      row.scrollIntoView({ block: "start", behavior: "smooth" });
       element.classList.add("block-flash");
       setTimeout(() => element.classList.remove("block-flash"), 1200);
     };

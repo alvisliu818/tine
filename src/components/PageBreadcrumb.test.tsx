@@ -154,7 +154,7 @@ it("scrolls to a sibling within the current outline instead of navigating", asyn
       return found!;
     });
     menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Sibling']")!.click();
-    expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
     expect(target.classList.contains("block-flash")).toBe(true);
     expect(openPageAtBlock).not.toHaveBeenCalled();
   } finally { dispose(); }
@@ -179,7 +179,7 @@ it("scrolls a tall block's own row rather than its whole child subtree", () => {
     const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
       .find((crumb) => crumb.textContent?.trim() === "Root")!;
     rootCrumb.click();
-    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
     expect(target.scrollIntoView).not.toHaveBeenCalled();
     expect(target.classList.contains("block-flash")).toBe(true);
   } finally { dispose(); }

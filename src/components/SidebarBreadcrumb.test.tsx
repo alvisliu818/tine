@@ -175,7 +175,7 @@ it("scrolls a clicked heading's own row rather than its whole child subtree", ()
     const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
       .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
     rootRow.click();
-    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
     expect(block.scrollIntoView).not.toHaveBeenCalled();
     expect(block.classList.contains("block-flash")).toBe(true);
   } finally {
