@@ -138,6 +138,23 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps a details HTML container starting on a list item line in one block", () => {
+    const text = [
+      "- <details>",
+      "  <summary>点击展开：领域技能包结构</summary>",
+      '  <img src="../assets/day08_领域技能结构.jpg" alt="领域技能包结构" />',
+      "  </details>",
+      "- after",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: '<details>\n<summary>点击展开：领域技能包结构</summary>\n<img src="../assets/day08_领域技能结构.jpg" alt="领域技能包结构" />\n</details>',
+        children: [],
+      },
+      { raw: "after", children: [] },
+    ]);
+  });
+
   it("keeps fenced code blocks that start on list item lines in one block", () => {
     const text = [
       "- ```python",

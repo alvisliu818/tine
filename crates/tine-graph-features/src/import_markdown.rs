@@ -1278,19 +1278,19 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
     while li < lines.len() {
         let (start, text) = lines[li];
         let indent = leading_ws_len(text);
+        let mut item_container_end: Option<usize> = None;
         if let Some((from, range_end)) = containers
             .iter()
             .find(|(from, to)| *from <= start && start < *to)
             .copied()
         {
-            // A list item line whose own content opens a fence is handled by
-            // the list-item branch below (stripping the marker) instead of
-            // being swallowed as a raw literal container.
-            let fenced_item = from == start
-                && markdown_list_marker(text)
-                    .and_then(|(_, _, content, _)| markdown_fence_opener(content))
-                    .is_some();
-            if !fenced_item {
+            // A list item line whose own content opens a literal container
+            // (fence, HTML block such as `<details>`) is handled by the
+            // list-item branch below, stripping the marker.
+            let literal_item = from == start && markdown_list_marker(text).is_some();
+            if literal_item {
+                item_container_end = Some(range_end);
+            } else {
                 let mut next = li + 1;
                 while next < lines.len() && lines[next].0 < range_end {
                     next += 1;
@@ -1375,6 +1375,18 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     ordered_block_raw(&table)
                 } else {
                     table
+                }
+            } else if let Some(range_end) = item_container_end {
+                let mut container_lines = vec![content.trim_end().to_owned()];
+                while next < lines.len() && lines[next].0 < range_end {
+                    container_lines.push(strip_leading_ws(lines[next].1, content_start).to_owned());
+                    next += 1;
+                }
+                let container = container_lines.join("\n");
+                if ordered {
+                    ordered_block_raw(&container)
+                } else {
+                    container
                 }
             } else if ordered {
                 ordered_block_raw(content)
@@ -3267,6 +3279,43 @@ mod tests {
             1,
             "{page}"
         );
+    }
+
+    #[test]
+    fn a_details_container_on_a_list_item_line_stays_one_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let note_dir = dir.path().join("vault");
+        fs::create_dir_all(note_dir.join("assets")).unwrap();
+        fs::write(note_dir.join("assets/skill.jpg"), b"JPG").unwrap();
+        let note = note_dir.join("day09.md");
+        fs::write(
+            &note,
+            "- <details>\n  <summary>点击展开：领域技能包结构</summary>\n  <img src=\"assets/skill.jpg\" alt=\"领域技能包结构\" />\n  </details>\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            Some("Day09"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Day09");
+        let doc = tine_core::doc::parse(&page);
+        assert_eq!(doc.roots.len(), 1, "{page}");
+        assert_eq!(
+            doc.roots[0].raw(),
+            "<details>\n<summary>点击展开：领域技能包结构</summary>\n<img src=\"../assets/skill.jpg\" alt=\"领域技能包结构\" />\n</details>"
+        );
+        assert!(doc.roots[0].children.is_empty(), "{page}");
+        assert!(!page.contains("- - <details>"), "{page}");
     }
 
     #[test]

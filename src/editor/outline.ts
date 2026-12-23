@@ -113,6 +113,12 @@ function fenceCloser(line: string, fence: { char: string; length: number }): boo
   return trimmed.length >= fence.length && [...trimmed].every((char) => char === fence.char);
 }
 
+function detailsDelta(line: string): number {
+  const opens = (line.match(/<details\b/gi) ?? []).length;
+  const closes = (line.match(/<\/details\s*>/gi) ?? []).length;
+  return opens - closes;
+}
+
 function tableDelimiter(line: string): boolean {
   const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
   return cells.length >= 2 && cells.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
@@ -251,6 +257,21 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
         content = code.join("\n");
         lineIndex = next - 1;
         skipLiteralsBefore(starts[next]);
+      } else if (/^<details(?:\s|>|$)/i.test(content.trimStart())) {
+        // A `<details>` HTML container starting on the list item line stays
+        // in the same block with its summary/image/body lines.
+        const details = [content.trimEnd()];
+        let depth = detailsDelta(content);
+        while (depth > 0 && next < lines.length) {
+          details.push(stripWs(lines[next], b.contentStart).trimEnd());
+          depth += detailsDelta(lines[next]);
+          next += 1;
+        }
+        content = details.join("\n");
+        if (next > lineIndex + 1) {
+          lineIndex = next - 1;
+          skipLiteralsBefore(starts[next]);
+        }
       } else if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableDelimiter(lines[next])) {
         // A table may start on the list item's own line (`- | a | b |`); keep
         // its header, delimiter and rows in that one block instead of splitting.
