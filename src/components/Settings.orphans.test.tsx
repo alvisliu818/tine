@@ -91,3 +91,57 @@ it("hides a scan once its graph is gone, and refuses a Trash click that outlived
     await vi.waitFor(() => expect(root.textContent).not.toContain("shared.png"));
   } finally { dispose(); api.graphBindingGeneration = previous; }
 });
+
+it("moves every scanned orphan to trash with Trash all", async () => {
+  flush.mockResolvedValue(true);
+  setToasts([]);
+  vi.spyOn(backend(), "listOrphanAssets").mockResolvedValue([
+    { name: "top.png", size: 10, modified: null },
+    { name: "ppt/nested.png", size: 20, modified: null },
+  ]);
+  const trash = vi.spyOn(backend(), "trashAsset").mockResolvedValue("trashed");
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue({ count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  try {
+    openSettings("files");
+    const scan = () => [...root.querySelectorAll("button")].find((node) => node.textContent?.includes("Scan for orphans"));
+    await vi.waitFor(() => expect(scan()).toBeDefined());
+    scan()!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("ppt/nested.png"));
+    const all = [...root.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === "Trash all")!;
+    expect(all).toBeDefined();
+    all.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(2));
+    expect(trash.mock.calls.map(([name]) => name)).toEqual(["top.png", "ppt/nested.png"]);
+    await vi.waitFor(() => expect(root.textContent).not.toContain("ppt/nested.png"));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Moved 2 orphaned files"))).toBe(true));
+  } finally { dispose(); }
+});
+
+it("keeps a file another page started using during Trash all and reports the totals", async () => {
+  flush.mockResolvedValue(true);
+  setToasts([]);
+  vi.spyOn(backend(), "listOrphanAssets").mockResolvedValue([
+    { name: "kept.png", size: 10, modified: null },
+    { name: "unused.png", size: 20, modified: null },
+  ]);
+  const trash = vi.spyOn(backend(), "trashAsset").mockResolvedValueOnce("referenced").mockResolvedValueOnce("trashed");
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue({ count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  try {
+    openSettings("files");
+    const scan = () => [...root.querySelectorAll("button")].find((node) => node.textContent?.includes("Scan for orphans"));
+    await vi.waitFor(() => expect(scan()).toBeDefined());
+    scan()!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("unused.png"));
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === "Trash all")!.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "info" && toast.message.includes("Kept 1 file"))).toBe(true));
+    expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Moved 1 orphaned file"))).toBe(true);
+    expect(toasts().some((toast) => toast.kind === "error")).toBe(false);
+  } finally { dispose(); }
+});

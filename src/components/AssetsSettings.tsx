@@ -18,6 +18,7 @@ export function AssetsTab(): JSX.Element {
   let alive = true; onCleanup(() => { alive = false; setOrphanScan(null); });
   const requests = {}; const list = () => orphanScan() ?? [];
   const [busy, setBusy] = createSignal(false);
+  const [trashingAll, setTrashingAll] = createSignal(false);
   const scanned = () => orphanScan() !== null;
   const [trashInfo, setTrashInfo] = createSignal<TrashStats>({ count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 });
 
@@ -71,6 +72,7 @@ export function AssetsTab(): JSX.Element {
     }
   };
   const trash = async (a: AssetInfo) => {
+    if (busy() || trashingAll()) return;
     if (orphanScan() === null) return refuseStaleWrite("Moving that asset to the trash");
     const binding = captureBinding();
     const owner = bindingOwner();
@@ -89,6 +91,42 @@ export function AssetsTab(): JSX.Element {
       await refreshTrash();
     } catch (e) {
       pushToast(msg("settings-ui-couldn-t-trash", { value1: String(e) }), "error");
+    }
+  };
+  const trashAll = async () => {
+    const items = list();
+    if (!items.length || busy() || trashingAll()) return;
+    if (orphanScan() === null) return refuseStaleWrite("Moving those assets to the trash");
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    setTrashingAll(true);
+    let moved = 0;
+    let kept = 0;
+    let failed = 0;
+    const removed = new Set<string>();
+    try {
+      for (const a of items) {
+        try {
+          const result = await writeOwned(owner, backend().trashAsset(a.name, binding.backendGeneration));
+          if (result.kind === "stale") return;
+          removed.add(a.name);
+          if (result.value === "referenced") kept++;
+          else moved++;
+        } catch {
+          failed++;
+        }
+      }
+      if (!alive) return;
+      if (orphanScan() !== null) setOrphanScan(list().filter((x) => !removed.has(x.name)));
+      if (moved > 0) {
+        await refreshTrash();
+        if (!alive) return;
+      }
+      if (moved > 0) pushToast(msg("settings-ui-moved-all-to-trash", { count: moved }), "success");
+      if (kept > 0) pushToast(msg("settings-ui-trash-all-kept", { count: kept }), "info");
+      if (failed > 0) pushToast(msg("settings-ui-trash-all-failed", { count: failed }), "error");
+    } finally {
+      if (alive) setTrashingAll(false);
     }
   };
   const emptyTrash = async () => {
@@ -115,13 +153,22 @@ export function AssetsTab(): JSX.Element {
     <>
       <div class="settings-section" {...settingAttributes(settings["settings-orphaned-media"])}>
         {settingLabel(settings["settings-orphaned-media"])}
-        <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={busy()} onClick={() => void refresh()}>
+        <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={busy() || trashingAll()} onClick={() => void refresh()}>
           {busy() ? t("settings-scanning") : scanned() ? t("settings-rescan") : t("settings-scan-for-orphans")}
         </button>
+        <Show when={list().length > 0}>
+          <button
+            class="settings-btn"
+            style={{ "margin-left": "8px" }}
+            disabled={busy() || trashingAll()}
+            onClick={() => void trashAll()}
+          >{trashingAll() ? t("settings-trashing-assets") : t("settings-ui-trash-all")}</button>
+        </Show>
         <Show when={trashInfo().count > 0}>
           <button
             class="settings-btn settings-btn-danger"
             style={{ "margin-left": "8px" }}
+            disabled={trashingAll()}
             onClick={() => void emptyTrash()}
             title={t("settings-ui-permanently-delete-asset-files-in-logseq-tine-trash")}
           >{t("settings-ui-empty-asset-trash", { count: trashInfo().count })}</button>
@@ -146,7 +193,7 @@ export function AssetsTab(): JSX.Element {
                   </button>
                   <span class="settings-asset-date">{fmtDate(a.modified)}</span>
                   <span class="settings-backup-files mono">{fmtSize(a.size)}</span>
-                  <button class="settings-btn" onClick={() => void trash(a)}>{t("settings-ui-trash")}</button>
+                  <button class="settings-btn" disabled={busy() || trashingAll()} onClick={() => void trash(a)}>{t("settings-ui-trash")}</button>
                 </div>
               )}
             </For>

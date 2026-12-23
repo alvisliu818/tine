@@ -3006,6 +3006,7 @@ export interface MessageArgs {
   "settings-trash-protected-other": { "beforeOther": number; "other": number };
   "settings-trash-protected-pages": { "pages": number };
   "settings-trash-protected-summary": { "beforeConflicts": number; "beforeJournals": number; "beforeOther": number; "conflicts": number; "journals": number; "other": number; "pages": number };
+  "settings-trashing-assets": {};
   "settings-trim-block-blank-lines": {};
   "settings-trim-block-blank-lines-hint": {};
   "settings-trim-block-line-spaces": {};
@@ -3118,6 +3119,7 @@ export interface MessageArgs {
   "settings-ui-move-an-outdented-block-after-its-parent-while-leaving": {};
   "settings-ui-move-the-journal-file-to-the-trash-it-s": { "name": string | number };
   "settings-ui-move-whole-blocks-that-contain-an-open-task-on": {};
+  "settings-ui-moved-all-to-trash": { "count": number };
   "settings-ui-moved-to-trash": { "name": string | number };
   "settings-ui-n-for-the-carry-last-n-days-button-on": {};
   "settings-ui-native-macos": {};
@@ -3196,6 +3198,9 @@ export interface MessageArgs {
   "settings-ui-today-s-scheduled-deadline-list-shows-items-whose-scheduled": {};
   "settings-ui-todo-doing": {};
   "settings-ui-trash": {};
+  "settings-ui-trash-all": {};
+  "settings-ui-trash-all-failed": { "count": number };
+  "settings-ui-trash-all-kept": { "count": number };
   "settings-ui-tuesday": {};
   "settings-ui-typing-quot-inserts-the-matching-closer-with-the-caret": {};
   "settings-ui-typographic-replacements": {};

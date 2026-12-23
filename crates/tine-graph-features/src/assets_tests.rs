@@ -261,6 +261,54 @@ fn an_in_use_attachment_is_never_offered_for_trash() {
     store.close();
 }
 
+/// Nested media folders are part of the unused-media inventory, while PDF
+/// area-image folders (named for a top-level `.edn` sidecar key) stay
+/// protected with their sidecar. Trash accepts a nested assets-relative path.
+#[test]
+fn nested_orphans_are_listed_and_trashed_while_pdf_area_stores_stay_protected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets/ppt", "assets/docs", "assets/paper"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(
+        root.join("pages/a.md"),
+        "- ![slide](../assets/ppt/used.png)\n- [doc](../assets/docs/used.pdf)\n",
+    )
+    .unwrap();
+    for name in [
+        "ppt/used.png",
+        "ppt/unused.png",
+        "docs/used.pdf",
+        "paper/2_area_42.png",
+        "top.png",
+    ] {
+        std::fs::write(root.join("assets").join(name), name.as_bytes()).unwrap();
+    }
+    std::fs::write(root.join("assets/paper.edn"), "{:highlights []}").unwrap();
+    std::fs::write(root.join("assets/ppt/notes.edn"), "{}").unwrap();
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+
+    let orphans: Vec<String> = orphan_assets(&store)
+        .unwrap()
+        .into_iter()
+        .map(|asset| asset.name)
+        .collect();
+    assert_eq!(orphans, ["ppt/unused.png", "top.png"]);
+    assert_eq!(
+        trash_asset(&store, "ppt/used.png").unwrap(),
+        TrashOutcome::Referenced
+    );
+    assert!(root.join("assets/ppt/used.png").exists());
+    assert_eq!(
+        trash_asset(&store, "ppt/unused.png").unwrap(),
+        TrashOutcome::Trashed
+    );
+    assert!(!root.join("assets/ppt/unused.png").exists());
+    assert!(trash_asset(&store, "../pages/a.md").is_err());
+    store.close();
+}
+
 /// Through the store, the second review's traces: a whitespace-only name the
 /// fold empties, `hls__` pointers through the parser (mixed-case Markdown
 /// key, Org directive, Org drawer, an extensionless PDF outside `assets/`),

@@ -4,8 +4,10 @@
 //! Bad names, escaped paths, absent files, and I/O failures are errors. Reads
 //! cost O(path components + file bytes); open validation/handoff costs O(path
 //! components). Orphan discovery costs O(entries + referenced blocks); writes
-//! use transactions. Imports and explicit trash still take top-level names.
+//! use transactions. Imports still take top-level names; explicit trash accepts
+//! nested assets-relative names.
 
+use std::collections::HashSet;
 use std::io;
 use std::time::UNIX_EPOCH;
 use tine_core::model::{AssetInfo, TrashStats};
@@ -239,9 +241,12 @@ pub fn import_asset_file(store: &Store, name: &str, source: Content) -> io::Resu
     create_unique(store, name, source)
 }
 
-/// List top-level unreferenced media. A failed inventory or graph read is an
-/// error, including unreadable entries: a partial scan cannot establish absence
-/// (disk/permission failure). Includes set-aside duplicate-day page files.
+/// List unreferenced media in `assets/`, including nested media folders. A
+/// failed inventory or graph read is an error, including unreadable entries: a
+/// partial scan cannot establish absence (disk/permission failure). Hidden
+/// entries and `.edn` sidecars are not media. PDF area-image stores live under a
+/// folder named for their PDF's sidecar key; files under such a folder stay
+/// protected with the sidecar. Includes set-aside duplicate-day page files.
 /// Cost O(asset entries + P + B + set-aside file bytes); no writes.
 pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
     let listing = store.scan_area(Area::Assets, None).map_err(store_error)?;
@@ -251,15 +256,28 @@ pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
             format!("assets/{name}: {}", error.message),
         ));
     }
+    let pdf_area_folders: HashSet<String> = listing
+        .files
+        .iter()
+        .filter_map(|entry| {
+            (!entry.rel.contains('/'))
+                .then(|| entry.rel.strip_suffix(".edn"))
+                .flatten()
+                .map(tine_core::asset_refs::live_key)
+                .filter(|key| !key.is_empty())
+        })
+        .collect();
     let referenced = store.referenced_assets()?;
     Ok(listing
         .files
         .into_iter()
         .filter_map(|entry| {
             let name = entry.rel;
-            if name.contains('/')
-                || name.starts_with('.')
+            if name.starts_with('.')
                 || name.ends_with(".edn")
+                || name.split_once('/').is_some_and(|(folder, _)| {
+                    pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
+                })
                 || tine_core::asset_refs::is_live(&name, |name| referenced.contains(name))
             {
                 return None;
@@ -277,16 +295,22 @@ pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
         .collect())
 }
 
-/// Move one top-level asset into recoverable trash. Reads its current revision
-/// and retries a concurrent external write at most four times. The transaction
-/// rechecks the latest published asset references under its writer lock: an
-/// asset the graph still references stays put and reports
-/// [`TrashOutcome::Referenced`]. Set-aside duplicate-day files also count.
-/// Unreadable graph entries refuse trash; an external arrival not yet published
-/// can still race. Cost O(P + B + set-aside bytes + file bytes)
-/// per attempt; a missing asset reports the v0.6.5 `no such asset` error.
+/// Move one asset into recoverable trash, accepting a top-level or nested
+/// `assets/`-relative name. Reads its current revision and retries a concurrent
+/// external write at most four times. The transaction rechecks the latest
+/// published asset references under its writer lock: an asset the graph still
+/// references stays put and reports [`TrashOutcome::Referenced`]. Set-aside
+/// duplicate-day files also count. Unreadable graph entries refuse trash; an
+/// external arrival not yet published can still race. Cost O(P + B + set-aside
+/// bytes + file bytes) per attempt; a missing asset reports the v0.6.5 `no such
+/// asset` error.
 pub fn trash_asset(store: &Store, name: &str) -> io::Result<TrashOutcome> {
-    validate_name(name)?;
+    if !validate_read_name(name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bad asset name",
+        ));
+    }
     let id = store.file_id(Area::Assets, name).map_err(store_error)?;
     let moved = crate::retry_on_conflict("asset changed repeatedly during trash", || {
         let rev = match store.read(&id, None) {

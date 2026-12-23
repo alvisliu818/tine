@@ -242,6 +242,7 @@ settings-detecting = Detecting…
 settings-autodetect = Autodetect
 settings-orphaned-media = Orphaned media
 settings-scanning = Scanning…
+settings-trashing-assets = Moving to trash…
 settings-rescan = Rescan
 settings-scan-for-orphans = Scan for orphans
 settings-ui-appearance = Appearance
@@ -461,6 +462,21 @@ settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before = Some pages c
 settings-ui-couldn-t-open = Couldn’t open { $name }: { $value1 }
 settings-ui-is-used-by-a-page-now-so-it-was = { $name } is used by a page now, so it was kept. Scan again to refresh the list.
 settings-ui-moved-to-trash = Moved { $name } to trash
+settings-ui-moved-all-to-trash =
+    { $count ->
+        [one] Moved 1 orphaned file to trash
+       *[other] Moved { $count } orphaned files to trash
+    }
+settings-ui-trash-all-kept =
+    { $count ->
+        [one] Kept 1 file — a page uses it now
+       *[other] Kept { $count } files — pages use them now
+    }
+settings-ui-trash-all-failed =
+    { $count ->
+        [one] Couldn’t move 1 file to trash
+       *[other] Couldn’t move { $count } files to trash
+    }
 settings-ui-couldn-t-trash = Couldn’t trash: { $value1 }
 settings-asset-trash-confirmation =
     { $count ->
@@ -527,6 +543,7 @@ settings-orphaned-assets-summary =
     }
 settings-ui-open-in-the-default-app = Open in the default app
 settings-ui-trash = Trash
+settings-ui-trash-all = Trash all
 
 # Helper-return and component-prop interface text (GH #107).
 settings-prose-always-ask-before-applying-an-external-change = Always ask before applying an external change

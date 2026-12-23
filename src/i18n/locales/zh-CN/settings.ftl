@@ -323,6 +323,8 @@ settings-orphaned-media = 未引用的媒体
 
 settings-scanning = 正在扫描…
 
+settings-trashing-assets = 正在移入回收站…
+
 settings-rescan = 重新扫描
 
 settings-scan-for-orphans = 扫描未引用文件
@@ -718,6 +720,12 @@ settings-ui-is-used-by-a-page-now-so-it-was = { $name } 现已被页面使用，
 
 settings-ui-moved-to-trash = 已将 { $name } 移入回收站
 
+settings-ui-moved-all-to-trash = 已将 { $count } 个未引用文件移入回收站
+
+settings-ui-trash-all-kept = 已保留 { $count } 个现被页面引用的文件
+
+settings-ui-trash-all-failed = 有 { $count } 个文件无法移入回收站
+
 settings-ui-couldn-t-trash = 无法移入回收站：{ $value1 }
 
 settings-asset-trash-confirmation = { $count ->
@@ -790,6 +798,8 @@ settings-orphaned-assets-summary = { $count ->
 settings-ui-open-in-the-default-app = 用默认应用打开
 
 settings-ui-trash = 移入回收站
+
+settings-ui-trash-all = 全部移入回收站
 
 # Helper-return and component-prop interface text (GH #107).
 settings-prose-always-ask-before-applying-an-external-change = 应用外部更改前始终询问
