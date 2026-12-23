@@ -372,6 +372,7 @@ function literalSpans(text: string, format: Format): [number, number][] {
  *  non-literal line starts a bullet/heading, else the blank-line-separated paragraphs when a break
  *  lies outside literal source, else null. At most `OUTLINE_MAX_SOURCE_CHARS` is considered. */
 export function pastedPlainBlocks(text: string, format: Format): OutlineNode[] | null {
+  text = text.replace(/\r\n?/g, "\n");
   const spans = literalSpans(text, format);
   const literalAt = (at: number) => spans.some(([a, b]) => a <= at && at < b);
   const marker = format === "org" ? BLOCKS_ORG : BLOCKS_MD;

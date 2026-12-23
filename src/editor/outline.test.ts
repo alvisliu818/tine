@@ -227,6 +227,13 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("pasted plain paragraphs normalize CRLF line breaks to LF", () => {
+    expect(pastedPlainBlocks("first\r\nsecond\r\n\r\nthird", "md")).toEqual([
+      { raw: "first\nsecond", children: [] },
+      { raw: "third", children: [] },
+    ]);
+  });
+
   it("pasted unordered lists turn each indented content line into a child block", () => {
     expect(pastedPlainBlocks("- parent\n  detail one\n  detail two\n  - child", "md")).toEqual([
       {

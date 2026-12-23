@@ -228,6 +228,63 @@ describe("multiline paste into editor-visible empty blocks", () => {
     }
   });
 
+  it("pastes blank-line-separated Chinese paragraphs with wrapped lines", () => {
+    const block: BlockDto = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      const text = "职责通道\n\n4个字段3个阶段给\n\n业务高频的\n不是业务高频的\n\n她的责任\n\n4个点\n\n最痛的时候跑";
+      paste(maybeEditorIn(root) as EditorDriver, text);
+      expect(pageByName("Paste")!.roots.map((id) => doc.byId[id].raw)).toEqual([
+        "职责通道",
+        "4个字段3个阶段给",
+        "业务高频的\n不是业务高频的",
+        "她的责任",
+        "4个点",
+        "最痛的时候跑",
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("opens a wrapped block whose raw text uses CRLF without recursing", () => {
+    const block: BlockDto = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", raw: "业务高频的\r\n不是业务高频的", collapsed: false, children: [] };
+    loadSingle({ name: "CRLF", kind: "page", title: "CRLF", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => <For each={pageByName("CRLF")?.roots ?? []}>{(id) => <Block id={id} />}</For>);
+    try {
+      const textarea = maybeEditorIn(root) as EditorDriver;
+      expect(textarea.value()).toBe("业务高频的\n不是业务高频的");
+    } finally { dispose(); }
+  });
+
+  it("pastes CRLF blank-line-separated Chinese paragraphs without crashing", () => {
+    const block: BlockDto = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "CRLF Paste", kind: "page", title: "CRLF Paste", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("CRLF Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      const text = "职责通道\r\n\r\n4个字段3个阶段给\r\n\r\n业务高频的\r\n不是业务高频的\r\n\r\n她的责任\r\n\r\n4个点\r\n\r\n最痛的时候跑";
+      paste(maybeEditorIn(root) as EditorDriver, text);
+      expect(pageByName("CRLF Paste")!.roots.map((id) => doc.byId[id].raw)).toEqual([
+        "职责通道",
+        "4个字段3个阶段给",
+        "业务高频的\n不是业务高频的",
+        "她的责任",
+        "4个点",
+        "最痛的时候跑",
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("keeps blank-line-separated LaTeX literal inside a display-math block", async () => {
     const block: BlockDto = {
       id: "abababab-abab-4bab-8bab-abababababab",

@@ -60,6 +60,11 @@ import { parserReady } from "../render/parse";
 import { blockDirAttr } from "../render/textDirection";
 import "./cm6-editor.css";
 
+/** CodeMirror documents store line breaks as `\n`. Raw block text may arrive
+ * with CRLF/CR transport (Windows clipboard, file), so every text and offset
+ * the view handles is mapped into this LF coordinate space. */
+const asLf = (text: string) => text.replace(/\r\n?/g, "\n");
+
 export function Cm6BlockEditor(props: { id: string; surface: string; scope: OutlineScope | null; propertySession?: ReturnType<typeof propertyEditorSession> }): JSX.Element {
   const owner = getOwner();
   let host!: HTMLDivElement;
@@ -79,7 +84,15 @@ export function Cm6BlockEditor(props: { id: string; surface: string; scope: Outl
     : commentEditorHide(shownNode, propertySession.facets(shownNode.raw, format).properties, format, node);
   // A directly mounted editor can outlive its node during graph replacement.
   // Its projections remain readable until disposal; current() gates all writes.
-  const source = () => node(props.id)?.raw ?? shownNode.raw;
+  const source = () => asLf(node(props.id)?.raw ?? shownNode.raw);
+  /** Numeric edit targets (rendered clicks, raw lengths) count UTF-16 units in
+   * the block's raw visible text; the view counts them after normalization. */
+  const viewOffset = (rawOffset: number) => {
+    const raw = node(props.id)?.raw ?? shownNode.raw;
+    if (raw === source()) return rawOffset;
+    const visibleRaw = propertySession.split(raw, hiddenProperties, format).visible;
+    return asLf(visibleRaw.slice(0, Math.max(0, Math.min(visibleRaw.length, rawOffset)))).length;
+  };
   const parts = () => propertySession.split(source(), hiddenProperties, format);
   const visible = () => parts().visible;
   const [isCalc, setCalc] = createSignal(calcSource(visible()) !== null);
@@ -103,8 +116,8 @@ export function Cm6BlockEditor(props: { id: string; surface: string; scope: Outl
   const spellcheck = new Compartment();
   const refreshPreview = StateEffect.define<null>();
   let updating = false;
-  let rawBeforeCommit = shownNode.raw;
-  const markerBaseline = editorMarkerBaseline(shownNode.raw, format);
+  let rawBeforeCommit = asLf(shownNode.raw);
+  const markerBaseline = editorMarkerBaseline(asLf(shownNode.raw), format);
   const commitRecovery = editorCommitRecovery(() => view?.contentDOM, () => node(props.id) === shownNode,
     () => view?.state.doc.toString() ?? "");
   let pendingScrollAnchor: ReturnType<typeof captureEditorScrollAnchor> | undefined;
@@ -117,7 +130,7 @@ export function Cm6BlockEditor(props: { id: string; surface: string; scope: Outl
     const unchanged = (): PendingEdit => ({ raw: node(props.id)?.raw ?? shownNode.raw, write() {} });
     if (!current()) return unchanged();
     if (text === shown()) { commitRecovery.applied(); return unchanged(); }
-    const raw = node(props.id).raw;
+    const raw = source();
     rawBeforeCommit = raw;
     const next = commitRecovery.join(() => (isCalc() ? null : codeView.join(text))
       ?? propertySession.join(isCalc() ? serializeCalcExitCommit(text, visible()) : text, parts().hidden, raw, hiddenProperties, format), text);
@@ -514,7 +527,8 @@ export function Cm6BlockEditor(props: { id: string; surface: string; scope: Outl
       // After its block took a calculator's text (a template in the empty block) the view enters calc
       // mode, as a fresh mount would.
       if (!isCalc() && calcSource(visible()) !== null) setCalc(true);
-      const want = again ? again.offset : takeCaretFor(props.id);
+      const target = again ? again.offset : takeCaretFor(props.id);
+      const want = typeof target === "number" ? viewOffset(target) : target;
       const historySelection = again ? null : takeHistoryEditorSelectionFor(props.id, props.surface);
       // Numeric and history targets use visible-source coordinates; structural
       // remounts carry their body start separately from editor coordinates.
