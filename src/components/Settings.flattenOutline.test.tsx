@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { Settings } from "./Settings";
 import { closeSettings, openSettings } from "../ui";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, resetFlattenOutlineForTests } from "../flattenOutlineSetting";
+import { collapseToggleHoverLeft, resetCollapseToggleSettingForTests } from "../collapseToggleSetting";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -12,6 +13,7 @@ afterEach(() => {
   closeSettings();
   document.body.innerHTML = "";
   resetFlattenOutlineForTests(false);
+  resetCollapseToggleSettingForTests(false);
 });
 
 it("offers the flatten outline switch and persists it", async () => {
@@ -32,6 +34,27 @@ it("offers the flatten outline switch and persists it", async () => {
   expect(flattenOutline()).toBe(true);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(saved).toHaveBeenCalledWith("flatten_outline", true);
+  dispose();
+});
+
+it("offers the left-of-bullet fold icon hover switch and persists it", async () => {
+  const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  openSettings("appearance");
+  await tick();
+
+  const field = root.querySelector('.settings-field[data-setting-id="settings-ui-collapse-toggle-hover-left"]');
+  expect(field).not.toBeNull();
+  const toggle = field!.querySelector<HTMLButtonElement>(".settings-toggle")!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+  toggle.click();
+  await tick();
+  expect(collapseToggleHoverLeft()).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(saved).toHaveBeenCalledWith("collapse_toggle_hover_left", true);
   dispose();
 });
 

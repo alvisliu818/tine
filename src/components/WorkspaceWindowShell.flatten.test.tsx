@@ -18,9 +18,11 @@ vi.mock("./TabBar", () => ({ TabBar: () => null }));
 
 import { WorkspaceWindowShell } from "./WorkspaceWindowShell";
 import { flattenOutline, resetFlattenOutlineForTests } from "../flattenOutlineSetting";
+import { resetCollapseToggleSettingForTests, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 
 afterEach(() => {
   resetFlattenOutlineForTests(false);
+  resetCollapseToggleSettingForTests(false);
   document.body.innerHTML = "";
 });
 
@@ -39,6 +41,9 @@ describe("floating window outline flatten", () => {
       expect(shell.getAttribute("data-flatten-level-numbers")).toBe("true");
       expect(shell.getAttribute("data-flatten-arrows")).toBe("true");
       expect(shell.getAttribute("data-flatten-bullets")).toBe("true");
+      expect(shell.getAttribute("data-collapse-toggle-hover-left")).toBe("false");
+      setCollapseToggleHoverLeft(true);
+      expect(shell.getAttribute("data-collapse-toggle-hover-left")).toBe("true");
       const toggle = root.querySelector<HTMLButtonElement>('[data-toolbar-action="flatten"]')!;
       expect(toggle).toBeTruthy();
       toggle.click();

@@ -424,6 +424,8 @@ settings-ui-flatten-outline-arrows = 拉平大纲箭头
 settings-ui-flatten-outline-arrows-hint = 在拉平的大纲中显示标记层级变化的小箭头（进入下一级、退出上一级）。默认开启。保存在本设备。
 settings-ui-flatten-outline-bullets = 拉平大纲圆点
 settings-ui-flatten-outline-bullets-hint = 在拉平的大纲中显示每个块的圆点。关闭后只保留层级颜色、序号和箭头。默认开启。保存在本设备。
+settings-ui-collapse-toggle-hover-left = 仅悬浮在圆点左侧时显示折叠图标
+settings-ui-collapse-toggle-hover-left-hint = 开启后，只有鼠标移到圆点左侧的展开/折叠区域时才显示三角图标，悬浮正文时不显示。默认关闭。保存在本设备。
 settings-ui-context-cycle = 上下文显示循环
 settings-ui-context-cycle-hint = 反链、查询结果和块链接弹窗中的每个链接都有自己的“显示上下文”按钮，按这些步骤循环，每次点击累计展开该链接对应块前后的同级节点。保存在本设备。
 settings-ui-context-cycle-steps = 上下文显示循环步骤
@@ -841,6 +843,8 @@ toast-save-manual-save-failed = 无法保存手动保存偏好。
 settings-could-not-load-manual-save = 无法读取手动保存偏好。
 toast-save-table-horizontal-scroll-failed = 无法保存表格横向滚动偏好。
 settings-could-not-load-table-horizontal-scroll = 无法读取表格横向滚动偏好。
+toast-save-collapse-toggle-hover-left-failed = 无法保存仅悬浮显示折叠图标偏好。
+settings-could-not-load-collapse-toggle-hover-left = 无法读取仅悬浮显示折叠图标偏好。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 
 toast-save-context-cycle-failed = 无法保存上下文显示循环设置。

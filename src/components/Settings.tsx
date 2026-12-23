@@ -87,6 +87,7 @@ import { mediaEditorSetting, type SettingDescriptor } from "./settingsDescriptor
 import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
 import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
+import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 import { FlattenOutlineSettings } from "./FlattenOutlineSettings";
 import { ContextCycleSettings } from "./ContextCycleSettings";
 import { ThemeChoice } from "./ThemeChoice";
@@ -598,6 +599,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
         <Toggle on={flattenOutline()} onClick={() => setFlattenOutline(!flattenOutline())} />
       </Field>
       <FlattenOutlineSettings />
+      <Field setting={settings["settings-ui-collapse-toggle-hover-left"]}>
+        <Toggle on={collapseToggleHoverLeft()} onClick={() => setCollapseToggleHoverLeft(!collapseToggleHoverLeft())} />
+      </Field>
       <ContextCycleSettings />
       <Field setting={settings["settings-ui-document-mode"]}>
         <Toggle on={documentMode()} onClick={toggleDocumentMode} />

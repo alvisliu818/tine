@@ -4099,6 +4099,24 @@ html[data-system-insets="native-viewport"] {
   opacity: 1;
 }
 
+/* Optional fold-arrow hover scope: reveal it only while the pointer is over
+   its own column to the left of the bullet, not anywhere on the block row. */
+@media (hover: hover) {
+  .app-container[data-collapse-toggle-hover-left="true"] .ls-block:hover > .block-main > .block-controls > .collapse-toggle.has-children,
+  .app-container[data-collapse-toggle-hover-left="true"] .ls-block:hover > .block-main > .block-controls > .collapse-toggle.disabled.has-children,
+  .app-container[data-collapse-toggle-hover-left="true"] .right-sidebar .rs-item:hover .collapse-toggle.has-children {
+    opacity: 0;
+  }
+
+  .app-container[data-collapse-toggle-hover-left="true"] .ls-block > .block-main > .block-controls > .collapse-toggle.has-children:hover {
+    opacity: 1;
+  }
+
+  .app-container[data-collapse-toggle-hover-left="true"] .ls-block > .block-main > .block-controls > .collapse-toggle.disabled.has-children:hover {
+    opacity: 0.3;
+  }
+}
+
 .collapse-toggle .triangle {
   width: 14px;
   height: 14px;

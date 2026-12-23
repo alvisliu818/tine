@@ -100,6 +100,7 @@ import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave } 
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initContextCycle } from "./contextCycleSetting";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
+import { collapseToggleHoverLeft, initCollapseToggleSetting } from "./collapseToggleSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
@@ -970,7 +971,7 @@ export function App(): JSX.Element {
     if (root) probeGraphGit();
   }));
   onMount(() => void initSettingsLayout());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());
@@ -1342,6 +1343,7 @@ export function App(): JSX.Element {
       data-active-drawer={activeDrawer() ?? ""}
       data-table-horizontal-scroll={tableHorizontalScroll() ? "true" : "false"}
       data-flatten-outline={flattenOutline() ? "true" : "false"} data-flatten-level-numbers={flatLevelNumbers() ? "true" : "false"} data-flatten-arrows={flatOutlineArrows() ? "true" : "false"} data-flatten-bullets={flatOutlineBullets() ? "true" : "false"}
+      data-collapse-toggle-hover-left={collapseToggleHoverLeft() ? "true" : "false"}
       classList={{
         "sidebar-collapsed": !sidebarOpen(),
         "wide-mode": wideMode(),

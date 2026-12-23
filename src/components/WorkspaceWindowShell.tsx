@@ -17,6 +17,7 @@ import { routeTitle } from "../router";
 import { dimInactiveBlocks, documentMode, openSwitcher, wideMode } from "../ui";
 import { WindowContext, windowById } from "../windowRealm";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline } from "../flattenOutlineSetting";
+import { collapseToggleHoverLeft } from "../collapseToggleSetting";
 import { isFloatingWorkspaceWindow, toggleWorkspaceWindowPinned, workspaceWindowPinned } from "../workspaceWindows";
 import { ToolbarFlattenButton } from "./ToolbarFlattenButton";
 
@@ -55,6 +56,7 @@ export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
         data-flatten-level-numbers={flatLevelNumbers() ? "true" : "false"}
         data-flatten-arrows={flatOutlineArrows() ? "true" : "false"}
         data-flatten-bullets={flatOutlineBullets() ? "true" : "false"}
+        data-collapse-toggle-hover-left={collapseToggleHoverLeft() ? "true" : "false"}
       >
         <div class="main-container">
           <header
