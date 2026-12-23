@@ -297,6 +297,20 @@ describe("code-card click-to-caret mapping (GH #489)", () => {
     }
   });
 
+  it("keeps the copy button and language label outside the horizontal scroller", () => {
+    const { root, dispose } = mountedBody(raw);
+    try {
+      const pre = root.querySelector("pre.code-block")!;
+      expect(pre.querySelector(".code-copy")).toBeNull();
+      expect(pre.querySelector(".code-language")).toBeNull();
+      const wrap = pre.closest(".code-block-wrap")!;
+      expect(wrap.querySelector(":scope > .code-copy")).not.toBeNull();
+      expect(wrap.querySelector(":scope > .code-language")).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
   it("declines a range that is not inside a code card", () => {
     const { root, dispose } = mountedBody("plain **text** here");
     try {

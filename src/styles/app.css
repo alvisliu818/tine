@@ -6105,6 +6105,15 @@ body.file-drop-active::after {
 }
 
 /* code blocks */
+/* The pre is the horizontal scroller; its controls stay pinned to the card's
+ * visible top-right corner instead of scrolling away with the code. */
+.code-block-wrap {
+  position: relative;
+  margin: 4px 0;
+  direction: ltr;
+}
+.code-block-wrap > .code-block { margin: 0; }
+.code-block-wrap > :is(.code-language, .code-copy) { z-index: 1; }
 .code-block {
   background: var(--code-bg);
   border: 1px solid var(--border-color);
@@ -8385,17 +8394,17 @@ img.emoji {
      No-hover devices keep all labels, including at narrow mobile widths. */
   .embed-action-label { display: none; }
   /* GH #879: reading and editing code cards use the embed visibility rule. */
-  :is(.embed-block, .code-block, .code-editor-region):hover > :is(.embed-actions, .code-copy) { opacity: 1; pointer-events: auto; }
+  :is(.embed-block, .code-block, .code-block-wrap, .code-editor-region):hover > :is(.embed-actions, .code-copy) { opacity: 1; pointer-events: auto; }
   .embed-block:has(.embed-block:hover) > .embed-actions { opacity: 0; pointer-events: none; }
 }
 @media (hover: none) {
-  :is(.embed-block, .code-block, .code-editor-region):focus-within > :is(.embed-actions, .code-copy) { opacity: 1; pointer-events: auto; }
+  :is(.embed-block, .code-block, .code-block-wrap, .code-editor-region):focus-within > :is(.embed-actions, .code-copy) { opacity: 1; pointer-events: auto; }
   .embed-block:has(.embed-block:focus-within) > .embed-actions { opacity: 0; pointer-events: none; }
   .embed-actions button { padding: 6px 12px; }
 }
 /* Keyboard: the buttons stay in the Tab order while transparent, and the
    toolbar shows while one of them has focus, whatever the pointer does. */
-:is(.embed-block, .code-block, .code-editor-region) > :is(.embed-actions, .code-copy):focus-within { opacity: 1; pointer-events: auto; }
+:is(.embed-block, .code-block, .code-block-wrap, .code-editor-region) > :is(.embed-actions, .code-copy):focus-within { opacity: 1; pointer-events: auto; }
 
 /* Style knob "Embedded blocks" = accent line and dot only (src/styleKnobs.ts,
    class on <html>): the shade goes, the accent bullet and guide stay. It sits
