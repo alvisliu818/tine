@@ -96,7 +96,7 @@ import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
-import { initManualSaveSetting, manualSave, exitAppAutoSave } from "./manualSave";
+import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave } from "./manualSave";
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initContextCycle } from "./contextCycleSetting";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
@@ -148,6 +148,8 @@ import { currentPdfOwnership, drainPdfWork } from "./pdfOwnership";
 import { hlsPageName } from "./pdf";
 import type { InvalidRoute } from "./routeTypes";
 import { installBackgroundFlush } from "./backgroundFlush";
+import { installMinimizeAutosave } from "./minimizeAutosave";
+import { externalActivityHeld } from "./externalActivity";
 import { installSessionActivity } from "./sessionActivity";
 import { gitLifecycleEdge } from "./gitLifecycle";
 import { initSettingsLayout } from "./settingsLayout";
@@ -679,6 +681,28 @@ export function App(): JSX.Element {
       endEdit: () => endEdit("graph-switch"),
       flushAll: flushEverything,
       closeInFlight: safeClose.inFlight,
+    }));
+  });
+  onMount(() => {
+    if (embeddedHost || !isTauri() || isMobilePlatform) return;
+    onCleanup(installMinimizeAutosave({
+      enabled: () => minimizeAutoSave(),
+      subscribe: async (hooks) => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const w = getCurrentWindow();
+        const offResize = await w.onResized(() => hooks.minimized());
+        const offFocus = await w.onFocusChanged(({ payload: focused }) => { if (!focused) hooks.focusLost(); });
+        return () => { offResize(); offFocus(); };
+      },
+      isMinimized: async () => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        return getCurrentWindow().isMinimized();
+      },
+      save: async () => {
+        if (!externalActivityHeld()) endEdit("blur");
+        await flushCssEditor();
+        await flushAll();
+      },
     }));
   });
   // GH #426: on mobile an OS reap of a hidden app is not an unclean exit.

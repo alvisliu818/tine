@@ -2812,6 +2812,7 @@ export interface MessageArgs {
   "settings-could-not-load-flatten-outline-numbers": {};
   "settings-could-not-load-local-image-access-preference": {};
   "settings-could-not-load-manual-save": {};
+  "settings-could-not-load-minimize-autosave": {};
   "settings-could-not-load-page-properties-format": {};
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
@@ -2860,6 +2861,8 @@ export interface MessageArgs {
   "settings-links-to-the-web-or-a-file": {};
   "settings-manual-save": {};
   "settings-manual-save-hint": {};
+  "settings-minimize-autosave": {};
+  "settings-minimize-autosave-hint": {};
   "settings-mobile-navigation-hint": {};
   "settings-mobile-navigation-label": {};
   "settings-most-recent-first-journal-pages-by": {};
@@ -3493,6 +3496,7 @@ export interface MessageArgs {
   "toast-save-local-images-failed": {};
   "toast-save-manual-save-failed": {};
   "toast-save-media-editor-failed": {};
+  "toast-save-minimize-autosave-failed": {};
   "toast-save-navigation-buttons-failed": {};
   "toast-save-note-layout-failed": {};
   "toast-save-outdenting-failed": {};

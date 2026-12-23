@@ -50,7 +50,7 @@ export const SURFACES = Object.freeze({
   "settings.appearance.advanced": settingsAdvanced("appearance", 26), // D-20261111-QP2 / GH #926: Show the help button; D-20261115-ALF / GH #892: Author marks; +7 breadcrumb controls, 2026-12-19
   "settings.themes.open": settingsOpen("themes", 8),
   // GH #861 (roadmap AG, 2026-11-03): the approved default-on video-paste setting.
-  "settings.editor.open": settingsOpen("editor", 13), // +3 save switches (manual save, when leaving edit mode, when closing), 2026-12-19
+  "settings.editor.open": settingsOpen("editor", 16), // +3 save switches (manual save, when leaving edit mode, when closing), 2026-12-19; +1 minimize auto-save switch, 2026-12-23 (16 measured)
   // Original per-identity ceilings; the CM6-default lane reports the new
 // all-channel classic opt-out without raising either budget.
   // D-20261031-PEEK / GH #824 explicitly adds one numeric hover-delay setting;

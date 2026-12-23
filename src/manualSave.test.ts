@@ -99,4 +99,5 @@ it("asks for the device choice with the platform default (manual save on desktop
   const read = vi.spyOn(backend(), "getAppBool");
   await initManualSaveSetting();
   expect(read).toHaveBeenCalledWith("manual_save", true);
+  expect(read).toHaveBeenCalledWith("minimize_autosave", true);
 });

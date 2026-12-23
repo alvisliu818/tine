@@ -20,10 +20,14 @@ const EXIT_KEY = "exit_edit_autosave";
  * every dirty page. When OFF, closing with unsaved pages asks whether to save
  * them first. */
 const APP_EXIT_KEY = "exit_app_autosave";
+/** Device-local choice: when ON (the default), minimizing the window saves
+ * every dirty page immediately, even in manual-save mode. */
+const MINIMIZE_KEY = "minimize_autosave";
 
 const [manual, setManual] = createSignal(MANUAL_SAVE_DEFAULT);
 const [exitAuto, setExitAuto] = createSignal(false);
 const [appExitAuto, setAppExitAuto] = createSignal(true);
+const [minimizeAuto, setMinimizeAuto] = createSignal(true);
 
 /** Reactive: true when pages save only on an explicit Ctrl/Cmd+S. */
 export const manualSave = manual;
@@ -33,6 +37,9 @@ export const exitEditAutoSave = exitAuto;
 
 /** Reactive: true when closing the app auto-saves dirty pages. */
 export const exitAppAutoSave = appExitAuto;
+
+/** Reactive: true when minimizing the window auto-saves dirty pages. */
+export const minimizeAutoSave = minimizeAuto;
 
 /** Apply the device choice now and queue its persistence. A failed write rolls
  * back and toasts; return does not confirm persistence. */
@@ -64,6 +71,11 @@ export function resetExitEditAutoSaveForTests(on = false, store: (key: string, v
 /** Apply the app-exit auto-save choice now and queue its persistence. */
 export function setExitAppAutoSave(on: boolean): void {
   writePreference(appExitAuto, setAppExitAuto, on, (value) => backend().setAppBool(APP_EXIT_KEY, value), msg("toast-save-exit-app-autosave-failed"));
+}
+
+/** Apply the window-minimize auto-save choice now and queue its persistence. */
+export function setMinimizeAutoSave(on: boolean): void {
+  writePreference(minimizeAuto, setMinimizeAuto, on, (value) => backend().setAppBool(MINIMIZE_KEY, value), msg("toast-save-minimize-autosave-failed"));
 }
 
 /** Load the device preferences at startup. Manual save defaults on for desktop
@@ -101,4 +113,21 @@ export async function initManualSaveSetting(): Promise<void> {
   } catch {
     pushToast(msg("settings-could-not-load-exit-app-autosave"), "error");
   }
+  const minimizeRevision = preferenceRevision(minimizeAuto);
+  try {
+    const value = await backend().getAppBool(MINIMIZE_KEY, true);
+    if (preferenceReadCurrent(minimizeAuto, minimizeRevision)) {
+      setMinimizeAuto(value);
+      seedPreference(minimizeAuto);
+    }
+  } catch {
+    pushToast(msg("settings-could-not-load-minimize-autosave"), "error");
+  }
+}
+
+/** Test seam: set the choice without persisting. */
+export function resetMinimizeAutoSaveForTests(on = true, store: (key: string, value: boolean) => void = () => {}): void {
+  setMinimizeAuto(on);
+  seedPreference(minimizeAuto);
+  store(MINIMIZE_KEY, on);
 }

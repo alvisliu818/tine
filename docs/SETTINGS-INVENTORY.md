@@ -114,6 +114,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-manual-save` | `settings-manual-save` | Save only with Ctrl+S | Basic |
 | `settings-exit-edit-autosave` | `settings-exit-edit-autosave` | Auto-save when leaving edit mode | Basic |
 | `settings-exit-app-autosave` | `settings-exit-app-autosave` | Auto-save when closing the app | Basic |
+| `settings-minimize-autosave` | `settings-minimize-autosave` | Auto-save when the window is minimized | Basic |
 | `settings-trim-block-blank-lines` | `settings-trim-block-blank-lines` | Remove blank lines at the start and end of a block | Basic |
 | `settings-trim-block-line-spaces` | `settings-trim-block-line-spaces` | Remove spaces at the start and end of each block line | Basic |
 | `settings-auto-embed-video-links` | `settings-auto-embed-video-links` | Auto-embed pasted video links | Basic |

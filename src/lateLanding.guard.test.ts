@@ -83,7 +83,7 @@ const EXEMPT_CALLS: Record<string, string[]> = {
   "src/launcherRanking.ts#initLauncherRankingSetting": ["getAppBool"],
   "src/localFileSettings.ts#initLocalFileSettings": ["getAppBool"],
   "src/mediaEditorSettings.ts#initMediaEditorSettings": ["getAppString", "getAppString"],
-  "src/manualSave.ts#initManualSaveSetting": ["getAppBool", "getAppBool", "getAppBool"],
+  "src/manualSave.ts#initManualSaveSetting": ["getAppBool", "getAppBool", "getAppBool", "getAppBool"],
   "src/navSettings.ts#initNavSettings": ["getAppBool"],
   "src/pagePropertyFormat.ts#initPagePropertyFormat": ["getAppString"],
   "src/plugins/manager.ts#loadSettings": ["getAppString"],
