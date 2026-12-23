@@ -47,6 +47,7 @@ describe("mobile navigation placement (GH #716)", { timeout: 60_000 }, () => {
       try {
         const top = host.querySelector("header.topbar")!;
         for (const selector of SELECTORS) expect(top.querySelector(selector), selector).not.toBeNull();
+        expect(top.querySelector("[data-reading-mode-toggle]"), "mobile reading mode entry").not.toBeNull();
         expect(host.querySelector(".mobile-navigation-toolbar")).toBeNull();
         // The same place while editing: the editing dock does not move them.
         document.documentElement.setAttribute("data-mobile-editing-dock", "");
@@ -74,6 +75,7 @@ describe("mobile navigation placement (GH #716)", { timeout: 60_000 }, () => {
     const { host, dispose } = await mount("desktop", true);
     try {
       expect(host.querySelector("header.topbar [data-search-trigger]")).not.toBeNull();
+      expect(host.querySelector("[data-reading-mode-toggle]")).toBeNull();
       expect(host.querySelector(".mobile-navigation-toolbar")).toBeNull();
     } finally { dispose(); }
   });

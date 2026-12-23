@@ -25,6 +25,7 @@ import { resetMobileNavigationAtBottomForTests } from "./navSettings";
 import { firstLoadDone, setFirstLoadDone } from "./graphSession";
 import { loadBrowserMock } from "./browserMock";
 import { resetManualSaveForTests } from "./manualSave";
+import { resetMobileReadingModeForTests } from "./mobileReadingMode";
 
 beforeAll(async () => { await initParser(); await bindTestHost(); });
 
@@ -34,6 +35,7 @@ beforeAll(async () => { await initParser(); await bindTestHost(); });
 beforeEach(async () => {
   const mock = await loadBrowserMock();
   resetManualSaveForTests(false, mock.seedMockAppBool);
+  resetMobileReadingModeForTests(false, mock.seedMockAppBool);
 });
 
 let disposeApp: (() => void) | undefined;
@@ -42,6 +44,7 @@ afterEach(() => {
   disposeApp = undefined;
   endEdit("blur");
   resetStore();
+  resetMobileReadingModeForTests();
   resetMobileNavigationAtBottomForTests(false);
   vi.restoreAllMocks();
   document.body.innerHTML = "";

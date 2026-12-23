@@ -180,6 +180,10 @@ topbar-overflow-menu-share = Share this page
 
 topbar-overflow-menu-toggle-theme = Toggle theme
 
+mobile-reading-mode-on-hint = Reading mode is on — tap to allow editing
+
+mobile-reading-mode-off-hint = Reading mode is off — editing allowed; tap to turn it back on
+
 topbar-overflow-menu-toggle-right-sidebar = Toggle right sidebar
 
 topbar-overflow-menu-back = Back

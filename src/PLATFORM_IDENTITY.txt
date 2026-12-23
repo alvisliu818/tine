@@ -9,7 +9,7 @@
 # entry, or a reason outside the list ("ui-layout" is not one).
 src/App.tsx appPlatform x3  # why: host-event; asks the host for its kind to pick the edge-swipe back model and Android back/system-bar wiring
 src/App.tsx isMac x1  # why: window-chrome; macOS overlay title bar class on the frame
-src/App.tsx isMobilePlatform x1  # why: host-event; session-activity wiring (resume/suspend lifecycle events exist on mobile hosts only)
+src/App.tsx isMobilePlatform x2  # why: host-event; session-activity wiring and the desktop-only minimize auto-save guard differ on mobile hosts
 src/App.tsx osDrawsWindowControls x3  # why: window-chrome; draw our own window controls only where the OS does not; GH #815 limits the new sidebar drag region to custom chrome
 src/App.tsx platform-literal x2  # why: host-event; native host kind selects the edge-swipe back model
 src/App.tsx touchGesturePlatform x1  # why: host-event; edge-swipe back model (iOS history swipe vs Android back event)
@@ -63,6 +63,7 @@ src/keybindings.ts browserPlatform x1  # why: os-convention; the macOS Cmd key c
 src/keybindings.ts isMobilePlatform x7  # why: native-api; hide and guard both desktop-only CSS default-app handoffs; GH #805 enables the app Quit shortcut only on desktop hosts
 src/keybindings.ts navigator.platform x1  # why: os-convention; mod key is Cmd on macOS
 src/manualSave.ts isMobilePlatform x1  # why: os-convention; a phone or tablet has no Ctrl/Cmd+S, so a device without a saved choice starts in autosave mode
+src/mobileReadingMode.ts isMobilePlatform x1  # why: os-convention; a phone or tablet starts in read-only reading mode by default; desktop keeps direct editing and has no toggle
 src/plugins/manager.ts platformKind x1  # why: native-api; plugin manifests declare the platforms they support (ADR 0052)
 src/plugins/startup.ts platform-literal x1  # why: native-api; plugin host initialisation differs on iOS (ADR 0052)
 src/plugins/startup.ts platformKind x1  # why: native-api; plugin host initialisation differs on iOS (ADR 0052)

@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { touchPrimary } from "../inputCapability";
+import { mobileReadingModeActive } from "../mobileReadingMode";
 import { blurFocusedEditor } from "../editorCommandBridge";
 import { editingId, endEdit } from "../editorController";
 import type { SelectionAction } from "../editor/selectionActions";
@@ -67,7 +68,7 @@ export function RenderedSelectionToolbar(): JSX.Element {
   };
 
   createEffect(() => {
-    if (!touchPrimary()) {
+    if (!touchPrimary() || mobileReadingModeActive()) {
       setTarget(null);
       return;
     }
@@ -129,7 +130,7 @@ export function RenderedSelectionToolbar(): JSX.Element {
   };
 
   return (
-    <Show when={touchPrimary() && target()}>
+    <Show when={touchPrimary() && !mobileReadingModeActive() && target()}>
       <div
         ref={trackSelectionToolbarHeight}
         class="sel-toolbar sel-toolbar-mobile rendered-selection-toolbar"

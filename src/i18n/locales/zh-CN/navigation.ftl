@@ -178,6 +178,10 @@ topbar-overflow-menu-share = 分享此页面
 
 topbar-overflow-menu-toggle-theme = 切换主题
 
+mobile-reading-mode-on-hint = 阅读模式已开启，点击关闭
+
+mobile-reading-mode-off-hint = 阅读模式已关闭，点击开启
+
 topbar-overflow-menu-toggle-right-sidebar = 切换右侧边栏
 
 topbar-overflow-menu-back = 后退

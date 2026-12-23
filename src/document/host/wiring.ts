@@ -30,6 +30,7 @@ import { aliasDraftBlocks, appendAliasDraft, emptyPage, pageToDto, replaceLanded
 import { isBlockMoving } from "../edits/moves";
 import { adoptFoldedPageHeader, pageWritable, reportInvalidPageHeaderOnExit } from "../edits/properties";
 import { graphRewriteFrozen } from "../graphRewriteState";
+import { graphConfigUnreadable } from "../../graphConfig";
 import { pageInstanceGeneration, rekeyPageInstance } from "../instance";
 import { doc, pageByName, pageReadOnly, setPageId } from "../model";
 import { ownerPath } from "../../pageIndex";
@@ -246,7 +247,7 @@ export async function bindHost(options: { refreshLoaded?: boolean } = {}): Promi
  * Input was flushed and frozen before the native saved-stop/relaunch. Cost is
  * one Open/Close per loaded graph page, only on this explicit recovery action. */
 async function refreshLoadedHostPages(c: HostClient): Promise<void> {
-  const names = doc.pages.filter(page => !page.guide && !pageReadOnly(page)).map(page => page.name);
+  const names = doc.pages.filter(page => !page.guide && !graphConfigUnreadable() && !page.readOnly).map(page => page.name);
   const releases = names.map(name => c.acquire(name));
   try { await c.drain(names); }
   finally { for (const release of releases) release(); }

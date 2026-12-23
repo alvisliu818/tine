@@ -1,6 +1,7 @@
 import { revealOutlineBlock } from "./outlineViewport";
 import { captureEditorScrollAnchor } from "./editor/scrollAnchor";
 import { batch, createComputed, createRoot, createSignal, untrack } from "solid-js";
+import { mobileReadingModeActive } from "./mobileReadingMode";
 import { ChangeKeyRegistry } from "./changeKeyRegistry";
 import { renderedBlocks } from "./lazyObserve";
 import { notifyClearOutlineSelection, notifyEditingStarted } from "./modeHooks";
@@ -348,6 +349,7 @@ export function startEditing(
   preserveHistoryRestore = false,
   entry: EditorFocusMissed["entry"] = "other",
 ) {
+  if (mobileReadingModeActive()) return;
   // Even a refused newer request supersedes pending async navigation.
   editIntentRevision++;
   // Resolve a refused commit first, then commit a property input's draft.

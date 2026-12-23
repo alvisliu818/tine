@@ -26,6 +26,8 @@ import { toolbarActions, toolbarChoice, initToolbarChoice, type ToolbarActionId 
 import { createToolbarLayout } from "./toolbarLayout";
 import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
 import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
+import { ToolbarReadingModeButton } from "./components/ToolbarReadingModeButton";
+import { initMobileReadingMode, mobileReadingModeAvailable } from "./mobileReadingMode";
 import { openWorkspaceMenu } from "./workspaceCreation";
 import { WindowOverlays } from "./components/WindowOverlays";
 import { closeAllWorkspaceWindows, isFloatingWorkspaceWindow } from "./workspaceWindows";
@@ -971,7 +973,7 @@ export function App(): JSX.Element {
     if (root) probeGraphGit();
   }));
   onMount(() => void initSettingsLayout());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());
@@ -1459,6 +1461,9 @@ export function App(): JSX.Element {
               canGoForward={canGoForward}
               onSettings={isPublishedExport() ? undefined : () => openSettings()}
             /></FailureBoundary>
+            <Show when={mobileReadingModeAvailable() && !isPublishedExport()}>
+              <ToolbarReadingModeButton />
+            </Show>
             {/* The default keeps Settings at the trailing edge beside a divider. */}
             <Show when={!isPublishedExport() && !toolbarChoice()}><span class="topbar-sep" />{toolbarButtons.settings()}</Show>
             {/* Frameless-window controls live at the very right, where the native

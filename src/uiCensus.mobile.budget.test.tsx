@@ -13,9 +13,11 @@ vi.mock("./inputCapability", async (importOriginal) => ({
   touchCapable: () => true,
 }));
 import { checkSurfaceBudgets } from "../scripts/lib/ui-census-budget.mjs";
+import { backend } from "./backend";
 import { App } from "./App";
 import { initParser } from "./render/parse";
 import { resetMobileNavigationAtBottomForTests } from "./navSettings";
+import { resetMobileReadingModeForTests } from "./mobileReadingMode";
 import { isMobilePlatform } from "./nativeChrome";
 import { registerFocusedEditorCommandBridge } from "./editorCommandBridge";
 import { describeControl, controlsIn, measureContextMenus, mount, required, settled } from "./uiCensus.test.support";
@@ -26,6 +28,10 @@ const labels: Record<string, string[]> = {};
 describe("UI census budgets (mobile)", () => {
   beforeAll(async () => {
     await initParser();
+    resetMobileReadingModeForTests(false);
+    const getAppBool = backend().getAppBool.bind(backend());
+    vi.spyOn(backend(), "getAppBool").mockImplementation((key, fallback) =>
+      key === "mobile_reading_mode" ? Promise.resolve(false) : getAppBool(key, fallback));
     expect(isMobilePlatform, "the mobile census must run as a mobile build").toBe(true);
     for (const bottom of [false, true]) {
       resetMobileNavigationAtBottomForTests(bottom);
@@ -59,6 +65,7 @@ describe("UI census budgets (mobile)", () => {
     measureContextMenus(counts, labels, "mobile.menu", false);
   }, 60_000);
   afterAll(() => {
+    vi.restoreAllMocks();
     if (process.env.UI_CENSUS_PRINT) console.info(`UI_CENSUS ${JSON.stringify({ counts, labels }, null, 1)}`);
   });
 

@@ -1399,7 +1399,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
           <button onClick={() => void copyGuideIntoGraph(props.page.name)}>{t("page-ui-copy-the-guide-into-your-graph")}</button>
         </div>
       </Show>
-      <Show when={pageReadOnly(props.page) && !props.page.guide}>
+      <Show when={(graphConfigUnreadable() || !!props.page.readOnly) && !props.page.guide}>
         <div class="page-readonly-banner" title={graphConfigUnreadable() ? t("ui-failure-config-read") : t("page-ui-tine-can-t-reproduce-this-org-file-byte-for")}><Rich message={msg(graphConfigUnreadable() ? "ui-failure-config-read" : "page-ui-read-only-this-org-file-uses-a-structure-tine")} /></div>
       </Show>
       <ExternalChangeBar name={props.page.name} />

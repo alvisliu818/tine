@@ -1534,6 +1534,8 @@ export interface MessageArgs {
   "mobile-keyboard-toolbar-todo": {};
   "mobile-keyboard-toolbar-undo": {};
   "mobile-keyboard-toolbar-voice-memo": {};
+  "mobile-reading-mode-off-hint": {};
+  "mobile-reading-mode-on-hint": {};
   "mock-conflicts-this-device": {};
   "move-notice-moved-in": { "page": string | number };
   "move-notice-show": {};
@@ -2818,6 +2820,7 @@ export interface MessageArgs {
   "settings-could-not-load-local-image-access-preference": {};
   "settings-could-not-load-manual-save": {};
   "settings-could-not-load-minimize-autosave": {};
+  "settings-could-not-load-mobile-reading-mode": {};
   "settings-could-not-load-page-properties-format": {};
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
@@ -3514,6 +3517,7 @@ export interface MessageArgs {
   "toast-save-manual-save-failed": {};
   "toast-save-media-editor-failed": {};
   "toast-save-minimize-autosave-failed": {};
+  "toast-save-mobile-reading-mode-failed": {};
   "toast-save-navigation-buttons-failed": {};
   "toast-save-note-layout-failed": {};
   "toast-save-outdenting-failed": {};

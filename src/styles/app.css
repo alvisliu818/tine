@@ -1397,6 +1397,13 @@ html[data-system-insets="native-viewport"] {
   background: var(--bg-tertiary);
 }
 
+/* Mobile reading mode: on matches the other toolbar icons; off (editing
+   allowed) turns the glyph red. */
+.topbar-reading-mode.reading-mode-off,
+.topbar-reading-mode.reading-mode-off .nav-icon {
+  color: var(--tine-danger-color, var(--palette-danger));
+}
+
 .icon-btn:disabled {
   opacity: 0.3;
   cursor: default;
