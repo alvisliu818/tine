@@ -22,6 +22,9 @@ it("offers each parent through the root without a depth cap (GH #643)", () => {
     expect(root.querySelectorAll(".sticky-ancestor")).toHaveLength(11);
     expect(root.querySelector('[data-sticky-block="parent-10"] button')?.textContent).toContain("parent 10");
     expect(root.querySelector('[data-sticky-block="leaf"]')).toBeNull();
+    expect(root.querySelector('[data-sticky-block="parent-0"] .sticky-ancestor-bullet')?.getAttribute("data-flat-level")).toBe("1");
+    expect(root.querySelector('[data-sticky-block="parent-1"] .sticky-ancestor-bullet')?.getAttribute("data-flat-level")).toBe("2");
+    expect(root.querySelector('[data-sticky-block="parent-10"] .sticky-ancestor-bullet')?.getAttribute("data-flat-level")).toBe("11");
   } finally { dispose(); }
 });
 

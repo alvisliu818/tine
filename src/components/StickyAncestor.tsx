@@ -17,7 +17,7 @@ export function stickyZ(depth: number): number {
   return 9 + Math.max(0, 10 - depth);
 }
 
-export function StickyAncestor(props: { id: string; raw: string }): JSX.Element {
+export function StickyAncestor(props: { id: string; raw: string; flatLevel?: number }): JSX.Element {
   let host!: HTMLDivElement;
   const [above, setAbove] = createSignal(false);
   const [depth, setDepth] = createSignal(0);
@@ -67,7 +67,7 @@ export function StickyAncestor(props: { id: string; raw: string }): JSX.Element 
           bullet sits over the real one, and the first line rendered as the zoom
           breadcrumb renders it (marks, links and block refs, not raw syntax). */}
       <span class="sticky-ancestor-toggle" aria-hidden="true" />
-      <span class="sticky-ancestor-bullet" aria-hidden="true"><span class="sticky-ancestor-dot" /></span>
+      <span class="sticky-ancestor-bullet" data-flat-level={props.flatLevel} aria-hidden="true"><span class="sticky-ancestor-dot" /></span>
       <span class="sticky-ancestor-label"><ErrorBoundary fallback={error => <span title={String(error)}>{props.raw.split("\n", 1)[0] || "…"}</span>}><InlineText text={visibleBody(props.raw, formatForBlock(props.id))[0] || "…"} format={formatForBlock(props.id)} /></ErrorBoundary></span>
     </button>
   </div>;

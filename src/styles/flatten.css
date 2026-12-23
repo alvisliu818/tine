@@ -204,3 +204,35 @@
 .ls-block[data-flatten-row="true"] > .block-main .bullet-container.ordered .bullet-order {
   color: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
 }
+
+/* Pinned ancestor rows carry the same flat-outline cues as their own row:
+   level hue, level number (beside the dot, or centred in the dot slot when
+   bullets are off), and no dot when bullets are off. */
+.app-container[data-flatten-outline="true"] .sticky-ancestor-dot,
+.app-container .ls-block[data-flatten-row="true"][data-sticky-parent] > .sticky-ancestor .sticky-ancestor-dot {
+  background: var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)));
+}
+.app-container[data-flatten-outline="true"][data-flatten-bullets="false"] .sticky-ancestor-dot,
+.app-container[data-flatten-bullets="false"] .ls-block[data-flatten-row="true"][data-sticky-parent] > .sticky-ancestor .sticky-ancestor-dot {
+  opacity: 0;
+}
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"] .sticky-ancestor .sticky-ancestor-bullet::after,
+.app-container[data-flatten-level-numbers="true"] .ls-block[data-flatten-row="true"][data-sticky-parent] > .sticky-ancestor .sticky-ancestor-bullet::after {
+  content: attr(data-flat-level);
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))));
+  pointer-events: none;
+}
+.app-container[data-flatten-outline="true"][data-flatten-level-numbers="true"][data-flatten-bullets="false"] .sticky-ancestor-bullet::after,
+.app-container[data-flatten-level-numbers="true"][data-flatten-bullets="false"] .ls-block[data-flatten-row="true"][data-sticky-parent] > .sticky-ancestor .sticky-ancestor-bullet::after {
+  inset-inline-start: 0;
+  width: 16px;
+  text-align: center;
+}

@@ -154,6 +154,26 @@ describe("flattened outline level arrows", () => {
       .toBe("var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))");
   });
 
+  it("gives pinned ancestor rows the same level hue, number and dot visibility", () => {
+    const hue = "var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color)))";
+    expect(decl((selector) => selector.includes(".sticky-ancestor-dot") && !selector.includes("data-flatten-bullets")).get("background")).toBe(hue);
+    expect(decl((selector) => selector.includes(".sticky-ancestor-dot") && selector.includes("data-flatten-bullets")).get("opacity")).toBe("0");
+    const number = decl((selector) =>
+      selector.includes(".sticky-ancestor-bullet::after")
+      && selector.includes('data-flatten-level-numbers="true"')
+      && !selector.includes("data-flatten-bullets"));
+    expect(number.get("content")).toBe("attr(data-flat-level)");
+    expect(number.get("position")).toBe("absolute");
+    expect(number.get("inset-inline-start")).toBe("12px");
+    expect(number.get("color")).toBe("var(--flat-elbow, var(--flat-bullet-color, var(--tine-bullet-color, var(--bullet-color))))");
+    const numberWithoutDots = decl((selector) =>
+      selector.includes(".sticky-ancestor-bullet::after")
+      && selector.includes('data-flatten-bullets="false"'));
+    expect(numberWithoutDots.get("inset-inline-start")).toBe("0");
+    expect(numberWithoutDots.get("width")).toBe("16px");
+    expect(numberWithoutDots.get("text-align")).toBe("center");
+  });
+
   it("flattens the direct children of a block carrying the flatten property", () => {
     const P = ".ls-block[data-flatten-children=\"true\"]";
     expect(decl(exact(`${P} > .block-children-container`)).get("margin-inline-start")).toBe("0");
