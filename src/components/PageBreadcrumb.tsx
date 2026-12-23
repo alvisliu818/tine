@@ -13,8 +13,8 @@ import { pageIcon } from "../pageIconBatch";
 import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { facetsOf } from "../render/facets";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbSticky } from "../breadcrumbSettings";
-import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky } from "../breadcrumbSettings";
+import { abbreviateBreadcrumbLabel, breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
 import { revealOutlineBlock } from "../outlineViewport";
 import { requestFrame, useOwnerWindow } from "../windowRealm";
@@ -84,6 +84,7 @@ export function PageBreadcrumb(props: {
   const [focal, setFocal] = createSignal<string | null>(null);
   let menuEl: HTMLElement | undefined;
   let menuAnchor: HTMLElement | undefined;
+  let barEl: HTMLDivElement | undefined;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   let expandToken = 0;
@@ -122,6 +123,7 @@ export function PageBreadcrumb(props: {
   const path = createMemo(() => breadcrumbPath(props.pageName, anchorId()));
 
   const label = breadcrumbLabel;
+  const pageCrumb = createMemo(() => abbreviateBreadcrumbLabel(props.pageLabel, breadcrumbLabelWords()));
 
   /** The one parser-owned heading fact. An ATX prefix or `heading:: N` lands in
    *  `heading_level`; `heading:: true` is `headingAuto` and takes its level from
@@ -500,6 +502,25 @@ export function PageBreadcrumb(props: {
   }
 
   createEffect(on(currentId, () => { setFocal(null); closeAll(); }));
+  // Follow the trail's right end when the path, visible labels or preference
+  // change, keeping the current level on screen without fighting manual scroll.
+  createEffect(on(
+    () => [
+      props.pageName, props.pageLabel,
+      ...path().map(id => `${id}\u0001${label(id)}`),
+      breadcrumbLabelWords(), breadcrumbScrollToEnd(),
+    ].join("\u0000"),
+    () => {
+      if (!breadcrumbScrollToEnd()) return;
+      requestFrame(owner, () => {
+        const bar = barEl;
+        if (!bar || !breadcrumbScrollToEnd() || bar.scrollWidth <= bar.clientWidth) return;
+        const left = bar.scrollWidth - bar.clientWidth;
+        if (typeof bar.scrollTo === "function") bar.scrollTo({ left, behavior: "smooth" });
+        else bar.scrollLeft = left;
+      });
+    },
+  ));
   // The panel size is a preference, so an open panel must re-anchor when the
   // person changes it instead of keeping the old edge clamp.
   createEffect(() => {
@@ -536,7 +557,7 @@ export function PageBreadcrumb(props: {
 
   return (
     <>
-      <div class="page-breadcrumb" classList={{ "page-breadcrumb-sticky": breadcrumbSticky() }} aria-label={t("page-breadcrumb-block-path")}
+      <div class="page-breadcrumb" ref={(element) => { barEl = element; }} classList={{ "page-breadcrumb-sticky": breadcrumbSticky() }} aria-label={t("page-breadcrumb-block-path")}
         onWheel={(event) => {
           const bar = event.currentTarget;
           if (bar.scrollWidth <= bar.clientWidth) return;
@@ -558,7 +579,7 @@ export function PageBreadcrumb(props: {
           <Show when={pageIcon(props.pageName)}>
             {(value) => <PageIcon value={value()} name={props.pageName} />}
           </Show>
-          <span class="page-breadcrumb-page-label"><EmojiText text={props.pageLabel} /></span>
+          <span class="page-breadcrumb-page-label"><EmojiText text={pageCrumb().text} /></span>
           <Show when={isDirty(props.pageName) || isPageWriting(props.pageName)}>
             <span class="unsaved-dot page-unsaved-dot" role="status" title={t("save-unsaved-changes")} aria-label={t("save-unsaved-changes")} />
           </Show>
@@ -566,6 +587,7 @@ export function PageBreadcrumb(props: {
         <For each={path()}>
           {(id, index) => {
             const last = () => index() === path().length - 1;
+            const abbreviated = createMemo(() => abbreviateBreadcrumbLabel(label(id), breadcrumbLabelWords()));
             return (
               <>
                 <span class="crumb-sep" aria-hidden="true">›</span>
@@ -582,7 +604,11 @@ export function PageBreadcrumb(props: {
                   onAuxClick={props.zoomRoot
                     ? (event) => internalLinkAuxClick(event, () => openBlockTarget(id, "background"))
                     : undefined}>
-                  <span class="page-breadcrumb-block-label"><InlineText text={label(id)} format={formatForBlock(id)} /></span>
+                  <span class="page-breadcrumb-block-label">
+                    <Show when={abbreviated().abbreviated} fallback={<InlineText text={label(id)} format={formatForBlock(id)} />}>
+                      <EmojiText text={abbreviated().text} />
+                    </Show>
+                  </span>
                 </a>
               </>
             );

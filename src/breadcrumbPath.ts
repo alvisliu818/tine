@@ -30,3 +30,35 @@ export function breadcrumbLabel(id: string): string {
   const property = /^([\w-]+)::/.exec(first)?.[1];
   return property ?? (first || "…");
 }
+
+/** One CJK character or one run of other letters/numbers counts as a word. */
+const LABEL_WORD = /\p{Script=Han}|[\p{L}\p{N}_]+/gu;
+
+/** Drop inline markup before counting/cutting an abbreviated label. Full labels
+ *  keep their InlineText formatting; only the abbreviated prefix renders plain. */
+function plainBreadcrumbText(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\{\{([^}]*)\}\}/g, "$1")
+    .replace(/<[^>]*>/g, "")
+    .replace(/(\*\*|__|~~|==|`|\*)/g, "")
+    .trim();
+}
+
+/** Abbreviate a crumb label after `wordLimit` words with an ellipsis. Returns
+ *  the full raw label (and preserves formatting) until the limit is exceeded;
+ *  limit <= 0 disables abbreviation. */
+export function abbreviateBreadcrumbLabel(raw: string, wordLimit: number): { text: string; abbreviated: boolean } {
+  if (!Number.isFinite(wordLimit) || wordLimit <= 0) return { text: raw, abbreviated: false };
+  const plain = plainBreadcrumbText(raw);
+  let words = 0;
+  for (const match of plain.matchAll(LABEL_WORD)) {
+    words++;
+    if (words <= wordLimit) continue;
+    const prefix = plain.slice(0, match.index ?? plain.length).trimEnd();
+    return { text: `${prefix}…`, abbreviated: true };
+  }
+  return { text: raw, abbreviated: false };
+}

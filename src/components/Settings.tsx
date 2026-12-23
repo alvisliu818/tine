@@ -33,7 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbLabelWords, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbScrollToEnd, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -688,6 +688,19 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       <Field setting={settings["settings-breadcrumb-headings-only"]}>
         <Toggle on={breadcrumbHeadingsOnly()} onClick={() => setBreadcrumbHeadingsOnly(!breadcrumbHeadingsOnly())} />
       </Field>
+      <Field setting={settings["settings-breadcrumb-label-words"]}>
+        <input
+          type="number" min="0" max="200" step="1"
+          aria-label={t("settings-breadcrumb-label-words")}
+          value={breadcrumbLabelWords()}
+          onChange={event => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setBreadcrumbLabelWords(Number(input.value));
+            input.value = String(breadcrumbLabelWords());
+          }}
+        />
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-words")}</span>
+      </Field>
       <Field setting={settings["settings-breadcrumb-panel-width"]}>
         <input
           type="number" min="360" max="1400" step="10"
@@ -716,6 +729,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-breadcrumb-sticky"]}>
         <Toggle on={breadcrumbSticky()} onClick={() => setBreadcrumbSticky(!breadcrumbSticky())} />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-scroll-to-end"]}>
+        <Toggle on={breadcrumbScrollToEnd()} onClick={() => setBreadcrumbScrollToEnd(!breadcrumbScrollToEnd())} />
       </Field>
       <Field setting={settings["settings-sidebar-breadcrumb-headings-only"]}>
         <Toggle

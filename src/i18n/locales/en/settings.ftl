@@ -590,6 +590,10 @@ settings-breadcrumb-panel-height = Breadcrumb panel height
 settings-breadcrumb-panel-height-hint = Maximum height in pixels; the panel still shrinks to its content and to shorter windows.
 settings-breadcrumb-sticky = Pin the breadcrumb to the top while scrolling
 settings-breadcrumb-sticky-hint = Keep the breadcrumb bar at the top of the content area while the page scrolls; every level stays clickable.
+settings-breadcrumb-label-words = Breadcrumb label limit
+settings-breadcrumb-label-words-hint = Abbreviate breadcrumb labels after this many words. Each Chinese character counts as one word; 0 shows full labels.
+settings-breadcrumb-scroll-to-end = Auto-scroll the breadcrumb to the right end
+settings-breadcrumb-scroll-to-end-hint = When the trail updates, scroll the breadcrumb bar to its right end so the current block stays visible.
 settings-sidebar-breadcrumb-headings-only = Show only headings in the sidebar breadcrumb
 settings-sidebar-breadcrumb-headings-only-hint = List every heading on the page as a nested outline. Off returns the sidebar to the current block path.
 
@@ -635,6 +639,8 @@ toast-save-breadcrumb-headings-only-failed = Could not save { settings-breadcrum
 toast-save-breadcrumb-panel-width-failed = Could not save { settings-breadcrumb-panel-width }.
 toast-save-breadcrumb-panel-height-failed = Could not save { settings-breadcrumb-panel-height }.
 toast-save-breadcrumb-sticky-failed = Could not save { settings-breadcrumb-sticky }.
+toast-save-breadcrumb-label-words-failed = Could not save { settings-breadcrumb-label-words }.
+toast-save-breadcrumb-scroll-to-end-failed = Could not save { settings-breadcrumb-scroll-to-end }.
 toast-save-sidebar-breadcrumb-headings-only-failed = Could not save { settings-sidebar-breadcrumb-headings-only }.
 toast-save-auto-embed-failed = Could not save { settings-auto-embed-video-links }.
 toast-save-tray-show-failed = Could not save { settings-prose-show-tine-in-the-system-tray }.
@@ -675,3 +681,4 @@ toast-save-trim-preference-failed = Could not save the block-trim preference.
 settings-could-not-load-trim-preference = Could not load the block-trim preference.
 
 settings-pixels = px
+settings-words = words

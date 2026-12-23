@@ -13,6 +13,8 @@ const KEY_HEADINGS_ONLY = "breadcrumb_headings_only";
 const KEY_PANEL_WIDTH = "breadcrumb_panel_width";
 const KEY_PANEL_HEIGHT = "breadcrumb_panel_height";
 const KEY_STICKY = "breadcrumb_sticky";
+const KEY_LABEL_WORDS = "breadcrumb_label_words";
+const KEY_SCROLL_TO_END = "breadcrumb_scroll_to_end";
 const KEY_SIDEBAR_HEADINGS_ONLY = "sidebar_breadcrumb_headings_only";
 
 /** Pixel bounds for the panel size preferences. The renderer still caps the
@@ -23,6 +25,9 @@ const PANEL_HEIGHT_MIN = 240;
 const PANEL_HEIGHT_MAX = 1400;
 const PANEL_WIDTH_DEFAULT = 560;
 const PANEL_HEIGHT_DEFAULT = 480;
+const LABEL_WORDS_MIN = 0;
+const LABEL_WORDS_MAX = 200;
+const LABEL_WORDS_DEFAULT = 12;
 
 const [autoExpandSig, setAutoExpandSig] = createSignal(true);
 const [scrollExpandedToLeftSig, setScrollExpandedToLeftSig] = createSignal(true);
@@ -30,6 +35,8 @@ const [headingsOnlySig, setHeadingsOnlySig] = createSignal(false);
 const [panelWidthSig, setPanelWidthSig] = createSignal(PANEL_WIDTH_DEFAULT);
 const [panelHeightSig, setPanelHeightSig] = createSignal(PANEL_HEIGHT_DEFAULT);
 const [stickySig, setStickySig] = createSignal(true);
+const [labelWordsSig, setLabelWordsSig] = createSignal(LABEL_WORDS_DEFAULT);
+const [scrollToEndSig, setScrollToEndSig] = createSignal(true);
 const [sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig] = createSignal(true);
 
 /** Hovering a menu row opens its next level after a beat. Off leaves the ▸
@@ -54,12 +61,19 @@ export const breadcrumbPanelHeight = panelHeightSig;
 /** Keep the bar pinned to the top of the page scroller while reading below it. */
 export const breadcrumbSticky = stickySig;
 
+/** Abbreviate each crumb after this many words (0 = full labels). */
+export const breadcrumbLabelWords = labelWordsSig;
+
+/** Follow the trail's right end when the current block or path changes. */
+export const breadcrumbScrollToEnd = scrollToEndSig;
+
 /** The sidebar lists every heading on the page as an outline, independent of
  *  the popup's own headings-only filter. Off returns it to the current path. */
 export const sidebarBreadcrumbHeadingsOnly = sidebarHeadingsOnlySig;
 
 const clampWidth = (value: number) => Math.min(PANEL_WIDTH_MAX, Math.max(PANEL_WIDTH_MIN, Math.round(value)));
 const clampHeight = (value: number) => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(value)));
+const clampLabelWords = (value: number) => Math.min(LABEL_WORDS_MAX, Math.max(LABEL_WORDS_MIN, Math.round(value)));
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbAutoExpand(on: boolean): void {
@@ -79,6 +93,17 @@ export function setBreadcrumbHeadingsOnly(on: boolean): void {
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbSticky(on: boolean): void {
   writePreference(stickySig, setStickySig, on, next => backend().setAppBool(KEY_STICKY, next), msg("toast-save-breadcrumb-sticky-failed"));
+}
+
+/** Apply a clamped word limit now and queue persistence; failed writes roll back. */
+export function setBreadcrumbLabelWords(value: number): void {
+  if (!Number.isFinite(value)) return;
+  writePreference(labelWordsSig, setLabelWordsSig, clampLabelWords(value), next => backend().setAppString(KEY_LABEL_WORDS, String(next)), msg("toast-save-breadcrumb-label-words-failed"));
+}
+
+/** Apply now and queue a device-local write; failure rolls back and toasts. */
+export function setBreadcrumbScrollToEnd(on: boolean): void {
+  writePreference(scrollToEndSig, setScrollToEndSig, on, next => backend().setAppBool(KEY_SCROLL_TO_END, next), msg("toast-save-breadcrumb-scroll-to-end-failed"));
 }
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
@@ -104,6 +129,11 @@ export async function initBreadcrumbSettings(): Promise<void> {
   loadPreference(scrollExpandedToLeftSig, setScrollExpandedToLeftSig, () => backend().getAppBool(KEY_SCROLL_EXPANDED_TO_LEFT, true), v => v, renderEnglish(msg("settings-breadcrumb-scroll-expanded-to-left")));
   loadPreference(headingsOnlySig, setHeadingsOnlySig, () => backend().getAppBool(KEY_HEADINGS_ONLY, false), v => v, renderEnglish(msg("settings-breadcrumb-headings-only")));
   loadPreference(stickySig, setStickySig, () => backend().getAppBool(KEY_STICKY, true), v => v, renderEnglish(msg("settings-breadcrumb-sticky")));
+  loadPreference(labelWordsSig, setLabelWordsSig, () => backend().getAppString(KEY_LABEL_WORDS, String(LABEL_WORDS_DEFAULT)), v => {
+    const parsed = v.trim() === "" ? NaN : Number(v);
+    return Number.isFinite(parsed) ? clampLabelWords(parsed) : LABEL_WORDS_DEFAULT;
+  }, renderEnglish(msg("settings-breadcrumb-label-words")));
+  loadPreference(scrollToEndSig, setScrollToEndSig, () => backend().getAppBool(KEY_SCROLL_TO_END, true), v => v, renderEnglish(msg("settings-breadcrumb-scroll-to-end")));
   loadPreference(sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig, () => backend().getAppBool(KEY_SIDEBAR_HEADINGS_ONLY, true), v => v, renderEnglish(msg("settings-sidebar-breadcrumb-headings-only")));
   loadPreference(panelWidthSig, setPanelWidthSig, () => backend().getAppString(KEY_PANEL_WIDTH, String(PANEL_WIDTH_DEFAULT)), v => {
     const parsed = v.trim() === "" ? NaN : Number(v);
@@ -124,6 +154,8 @@ export function resetBreadcrumbSettingsForTests(
   sticky = true,
   sidebarHeadingsOnly = true,
   scrollExpandedToLeft = true,
+  labelWords = LABEL_WORDS_DEFAULT,
+  scrollToEnd = true,
 ): void {
   setAutoExpandSig(autoExpand);
   seedPreference(autoExpandSig);
@@ -137,6 +169,10 @@ export function resetBreadcrumbSettingsForTests(
   seedPreference(panelHeightSig);
   setStickySig(sticky);
   seedPreference(stickySig);
+  setLabelWordsSig(clampLabelWords(labelWords));
+  seedPreference(labelWordsSig);
+  setScrollToEndSig(scrollToEnd);
+  seedPreference(scrollToEndSig);
   setSidebarHeadingsOnlySig(sidebarHeadingsOnly);
   seedPreference(sidebarHeadingsOnlySig);
 }

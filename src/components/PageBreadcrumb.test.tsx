@@ -5,6 +5,7 @@ import { loadSingle } from "../document/workingSet";
 import { backend } from "../backend";
 import { blk, installBlockEditorLifecycle, mount, page } from "../tests/blockEditorTestkit";
 import { resetBreadcrumbSettingsForTests } from "../breadcrumbSettings";
+import { abbreviateBreadcrumbLabel } from "../breadcrumbPath";
 import type { PaneRouter } from "../router";
 import { PageBreadcrumb } from "./PageBreadcrumb";
 
@@ -447,6 +448,45 @@ it("expands and collapses a branch without changing the breadcrumb trail", async
       .find((row) => row.querySelector(".page-breadcrumb-menu-item")?.getAttribute("title") === "Root")!
       .querySelector<HTMLButtonElement>(".page-breadcrumb-menu-next")!;
     expect(collapsed.getAttribute("aria-expanded")).toBe("false");
+  } finally { dispose(); }
+});
+
+it("abbreviates breadcrumb labels after the configured word count", () => {
+  resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, true, 3, true);
+  const id = "long-crumb";
+  loadSingle(page("Bread", [blk(id, "alpha beta gamma delta")]));
+  selectBlock(id);
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const crumb = root.querySelector<HTMLElement>(".page-breadcrumb-block")!;
+    expect(crumb.querySelector(".page-breadcrumb-block-label")?.textContent).toBe("alpha beta gamma…");
+    expect(crumb.getAttribute("title")).toBe("alpha beta gamma delta");
+  } finally { dispose(); }
+});
+
+it("counts CJK characters as words and leaves full labels intact under the limit", () => {
+  expect(abbreviateBreadcrumbLabel("决策模型与推理", 3)).toEqual({ text: "决策模…", abbreviated: true });
+  expect(abbreviateBreadcrumbLabel("alpha beta", 3)).toEqual({ text: "alpha beta", abbreviated: false });
+  expect(abbreviateBreadcrumbLabel("alpha beta gamma", 0)).toEqual({ text: "alpha beta gamma", abbreviated: false });
+  expect(abbreviateBreadcrumbLabel("**bold** text here", 2)).toEqual({ text: "bold text…", abbreviated: true });
+});
+
+it("scrolls the breadcrumb bar to its right end when the trail updates unless disabled", async () => {
+  fixture("leaf");
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    const bar = root.querySelector<HTMLElement>(".page-breadcrumb")!;
+    const scrollTo = vi.fn();
+    Object.defineProperty(bar, "scrollWidth", { configurable: true, value: 600 });
+    Object.defineProperty(bar, "clientWidth", { configurable: true, value: 200 });
+    Object.defineProperty(bar, "scrollTo", { configurable: true, value: scrollTo });
+    selectBlock("child");
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ left: 400, behavior: "smooth" }));
+    scrollTo.mockClear();
+    resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, true, 12, false);
+    selectBlock("leaf");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(scrollTo).not.toHaveBeenCalled();
   } finally { dispose(); }
 });
 

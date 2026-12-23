@@ -2780,12 +2780,16 @@ export interface MessageArgs {
   "settings-breadcrumb-auto-expand-hint": {};
   "settings-breadcrumb-headings-only": {};
   "settings-breadcrumb-headings-only-hint": {};
+  "settings-breadcrumb-label-words": {};
+  "settings-breadcrumb-label-words-hint": {};
   "settings-breadcrumb-panel-height": {};
   "settings-breadcrumb-panel-height-hint": {};
   "settings-breadcrumb-panel-width": {};
   "settings-breadcrumb-panel-width-hint": {};
   "settings-breadcrumb-scroll-expanded-to-left": {};
   "settings-breadcrumb-scroll-expanded-to-left-hint": {};
+  "settings-breadcrumb-scroll-to-end": {};
+  "settings-breadcrumb-scroll-to-end-hint": {};
   "settings-breadcrumb-sticky": {};
   "settings-breadcrumb-sticky-hint": {};
   "settings-close": {};
@@ -3214,6 +3218,7 @@ export interface MessageArgs {
   "settings-ui-wrap-code-lines": {};
   "settings-ui-wrap-long-code-lines-in-every-code-block-while": {};
   "settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or": {};
+  "settings-words": {};
   "share-dialog-already-exported": { "folder": string | number };
   "share-dialog-cancel": {};
   "share-dialog-close": {};
@@ -3474,9 +3479,11 @@ export interface MessageArgs {
   "toast-save-brackets-failed": {};
   "toast-save-breadcrumb-auto-expand-failed": {};
   "toast-save-breadcrumb-headings-only-failed": {};
+  "toast-save-breadcrumb-label-words-failed": {};
   "toast-save-breadcrumb-panel-height-failed": {};
   "toast-save-breadcrumb-panel-width-failed": {};
   "toast-save-breadcrumb-scroll-expanded-to-left-failed": {};
+  "toast-save-breadcrumb-scroll-to-end-failed": {};
   "toast-save-breadcrumb-sticky-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};

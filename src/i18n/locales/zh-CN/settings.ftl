@@ -882,6 +882,10 @@ settings-breadcrumb-panel-height = 面包屑面板高度
 settings-breadcrumb-panel-height-hint = 最大高度，单位像素；内容较少时按内容收缩，窗口更矮时自动收窄。
 settings-breadcrumb-sticky = 滚动时固定面包屑
 settings-breadcrumb-sticky-hint = 页面内容向下滚动时，面包屑条固定在内容区顶部，各层级仍可点击跳转。
+settings-breadcrumb-label-words = 面包屑缩略词数
+settings-breadcrumb-label-words-hint = 面包屑标签超过设定词数后显示省略号；中文每字计 1，英文每词计 1；设为 0 不缩略。
+settings-breadcrumb-scroll-to-end = 面包屑自动滚动到最右端
+settings-breadcrumb-scroll-to-end-hint = 面包屑路径更新时自动横向滚动到最右端，让当前层级保持可见。
 settings-sidebar-breadcrumb-headings-only = 侧栏面包屑只显示标题
 settings-sidebar-breadcrumb-headings-only-hint = 开启后侧栏列出整页所有标题，形成标题大纲；关闭后只显示当前块路径。
 
@@ -927,6 +931,8 @@ toast-save-breadcrumb-headings-only-failed = 无法保存{ settings-breadcrumb-h
 toast-save-breadcrumb-panel-width-failed = 无法保存{ settings-breadcrumb-panel-width }。
 toast-save-breadcrumb-panel-height-failed = 无法保存{ settings-breadcrumb-panel-height }。
 toast-save-breadcrumb-sticky-failed = 无法保存{ settings-breadcrumb-sticky }。
+toast-save-breadcrumb-label-words-failed = 无法保存{ settings-breadcrumb-label-words }。
+toast-save-breadcrumb-scroll-to-end-failed = 无法保存{ settings-breadcrumb-scroll-to-end }。
 toast-save-sidebar-breadcrumb-headings-only-failed = 无法保存{ settings-sidebar-breadcrumb-headings-only }。
 toast-save-auto-embed-failed = 无法保存{ settings-auto-embed-video-links }。
 toast-save-tray-show-failed = 无法保存{ settings-prose-show-tine-in-the-system-tray }。
@@ -934,3 +940,4 @@ toast-save-tray-minimize-failed = 无法保存{ settings-prose-minimize-to-tray 
 toast-save-tray-start-failed = 无法保存{ settings-prose-start-minimized-to-tray }。
 
 settings-pixels = px
+settings-words = 词
