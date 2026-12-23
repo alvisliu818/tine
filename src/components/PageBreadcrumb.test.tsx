@@ -160,6 +160,31 @@ it("scrolls to a sibling within the current outline instead of navigating", asyn
   } finally { dispose(); }
 });
 
+it("scrolls a tall block's own row rather than its whole child subtree", () => {
+  fixture();
+  const scope = document.createElement("div");
+  const target = document.createElement("div");
+  target.className = "ls-block";
+  target.dataset.blockId = "root";
+  target.scrollIntoView = vi.fn();
+  const row = document.createElement("div");
+  row.className = "block-main";
+  row.scrollIntoView = vi.fn();
+  const children = document.createElement("div");
+  children.className = "block-children";
+  target.append(row, children);
+  scope.append(target);
+  const { root, dispose } = renderBreadcrumb(vi.fn(), () => scope);
+  try {
+    const rootCrumb = [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")]
+      .find((crumb) => crumb.textContent?.trim() === "Root")!;
+    rootCrumb.click();
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(target.scrollIntoView).not.toHaveBeenCalled();
+    expect(target.classList.contains("block-flash")).toBe(true);
+  } finally { dispose(); }
+});
+
 it("expands a row's children inside the same vertical tree", async () => {
   fixture();
   const { root, dispose } = renderBreadcrumb();

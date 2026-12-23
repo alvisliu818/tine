@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { clearSelection, selectBlock, singleSelectedId } from "../document";
 import { loadSingle } from "../document/workingSet";
@@ -145,6 +145,44 @@ it("falls back to the selected path when sidebar headings are off", () => {
     expect(rows.at(-1)?.classList.contains("current")).toBe(true);
     expect(rows[0].classList.contains("current")).toBe(false);
   } finally { dispose(); }
+});
+
+it("scrolls a clicked heading's own row rather than its whole child subtree", () => {
+  const root = {
+    ...blk("root", "Root"),
+    heading_level: 1,
+    children: [{ ...blk("child", "Child"), heading_level: 2 }],
+  };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  selectBlock("child");
+  const scope = document.body.appendChild(document.createElement("div"));
+  scope.className = "main-content";
+  const block = document.createElement("div");
+  block.className = "ls-block";
+  block.dataset.blockId = "root";
+  block.scrollIntoView = vi.fn();
+  const row = document.createElement("div");
+  row.className = "block-main";
+  row.scrollIntoView = vi.fn();
+  const children = document.createElement("div");
+  children.className = "block-children";
+  block.append(row, children);
+  scope.append(block);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
+    rootRow.click();
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    expect(block.scrollIntoView).not.toHaveBeenCalled();
+    expect(block.classList.contains("block-flash")).toBe(true);
+  } finally {
+    dispose();
+    host.remove();
+    scope.remove();
+  }
 });
 
 it("selects a clicked heading and keeps it current after an edit ends", () => {

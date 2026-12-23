@@ -220,7 +220,13 @@ export function SidebarBreadcrumb(): JSX.Element {
         if (tries++ < 20) setTimeout(reveal, 50);
         return;
       }
-      element.scrollIntoView({ block: "center", behavior: "smooth" });
+      // `.ls-block` contains the whole descendant subtree; scroll the block's
+      // own row so a heading with many children lands on the heading itself.
+      const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
+      const scroller = element.closest<HTMLElement>(".main-content, .right-sidebar") ?? scope;
+      const viewport = scroller.clientHeight || row.ownerDocument.defaultView?.innerHeight || 0;
+      const tall = viewport > 0 && row.getBoundingClientRect().height > viewport * 0.8;
+      row.scrollIntoView({ block: tall ? "start" : "center", behavior: "smooth" });
       element.classList.add("block-flash");
       setTimeout(() => element.classList.remove("block-flash"), 1200);
     };
