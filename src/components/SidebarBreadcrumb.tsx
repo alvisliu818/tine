@@ -16,9 +16,10 @@ import { effectiveHeadingLevel, facetsOf } from "../render/facets";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
 import { nearestScrollableY } from "./blockParts";
 import { revealOutlineBlock } from "../outlineViewport";
+import { cssInterfaceZoom } from "../zoom";
 import { focusedPaneId } from "../panes";
 import { t } from "../i18n";
-import { useOwnerWindow } from "../windowRealm";
+import { useOwnerWindow, windowOf } from "../windowRealm";
 import "../styles/sidebarBreadcrumb.css";
 
 type CrumbNode = {
@@ -39,6 +40,34 @@ const [expanded, setExpanded] = createSignal(true);
 const FLASH_MS = 1200;
 const SCROLL_QUIET_MS = 160;
 const SCROLL_CAP_MS = 4000;
+const STICKY_ROW = 30;
+const PIN_CLEARANCE = 2;
+
+/** Scroll `row` just below the sticky ancestor pins. The browser's
+ * scrollIntoView aligns a sticky-parent row with its own pin slot, so the
+ * row's pin (and its sticky descendants' pins) can cover it immediately; a
+ * small clearance keeps the actual row visible below the ancestor bars. */
+function scrollBelowPins(row: HTMLElement, scroller: HTMLElement | null): void {
+  if (!scroller || typeof scroller.scrollTo !== "function") {
+    row.scrollIntoView({ block: "start", behavior: "smooth" });
+    return;
+  }
+  const zoom = cssInterfaceZoom() || 1;
+  const style = windowOf(scroller).getComputedStyle(scroller);
+  const reserved = Math.max(
+    parseFloat(style.scrollPaddingTop) || 0,
+    (parseFloat(style.getPropertyValue("--seen-header-height")) || 0)
+      + (parseFloat(style.getPropertyValue("--breadcrumb-sticky-height")) || 0),
+  );
+  let pins = 0;
+  for (let el = row.closest(".ls-block")?.parentElement ?? null; el && el !== scroller; el = el.parentElement) {
+    if (el.hasAttribute("data-sticky-parent")) pins++;
+  }
+  const view = scroller.getBoundingClientRect();
+  const top = view.top + (scroller.clientTop + reserved + pins * STICKY_ROW) * zoom + PIN_CLEARANCE * zoom;
+  const delta = row.getBoundingClientRect().top - top;
+  scroller.scrollTo({ top: scroller.scrollTop + delta / zoom, behavior: "smooth" });
+}
 
 /** Begin the flash only once the smooth scroll settles: scrollend is
  * definitive; older WebKit falls back to a quiet period after the last scroll.
@@ -278,10 +307,10 @@ export function SidebarBreadcrumb(): JSX.Element {
         return;
       }
       // `.ls-block` contains the whole descendant subtree; scroll the block's
-      // own row to the top of the scroller (below the sticky bar).
+      // own row below its sticky ancestors rather than its whole subtree.
       const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
       const scroller = nearestScrollableY(row);
-      row.scrollIntoView({ block: "start", behavior: "smooth" });
+      scrollBelowPins(row, scroller);
       stopFlash?.();
       stopFlash = flashAfterScroll(element, scroller);
     };

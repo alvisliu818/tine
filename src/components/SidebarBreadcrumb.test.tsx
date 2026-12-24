@@ -229,6 +229,52 @@ it("starts the heading flash only after the smooth scroll settles", () => {
   }
 });
 
+it("scrolls the target row below the sticky ancestor pins", () => {
+  const root = { ...blk("root", "Root"), heading_level: 1 };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  const scope = document.body.appendChild(document.createElement("div"));
+  scope.className = "main-content";
+  scope.style.overflowY = "auto";
+  scope.style.setProperty("--breadcrumb-sticky-height", "30px");
+  Object.defineProperties(scope, {
+    scrollHeight: { value: 4000, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+    scrollTop: { value: 100, writable: true, configurable: true },
+  });
+  scope.getBoundingClientRect = () => ({ top: 0, left: 0, width: 800, height: 500 } as DOMRect);
+  scope.scrollTo = vi.fn();
+  const outer = document.createElement("div");
+  outer.className = "ls-block";
+  outer.setAttribute("data-sticky-parent", "");
+  const inner = document.createElement("div");
+  inner.className = "ls-block";
+  inner.setAttribute("data-sticky-parent", "");
+  const block = document.createElement("div");
+  block.className = "ls-block";
+  block.dataset.blockId = "root";
+  const row = document.createElement("div");
+  row.className = "block-main";
+  row.getBoundingClientRect = () => ({ top: 500, left: 0, width: 800, height: 30 } as DOMRect);
+  block.append(row);
+  inner.append(block);
+  outer.append(inner);
+  scope.append(outer);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
+    rootRow.click();
+    // 30px breadcrumb + 2 sticky ancestors * 30px + 2px clearance; row moves from 500 to 92.
+    expect(scope.scrollTo).toHaveBeenCalledWith({ top: 508, behavior: "smooth" });
+  } finally {
+    dispose();
+    host.remove();
+    scope.remove();
+  }
+});
+
 it("clicking a heading clears selection but keeps that heading current in the outline", () => {
   const root = {
     ...blk("root", "Root"),
