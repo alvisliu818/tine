@@ -66,7 +66,10 @@ function bullet(line: string, format: Format): { col: number; contentStart: numb
     const level = stars[0].trimEnd().length;
     return { col: col + level - 1, contentStart: col + stars[0].length, content: rest.slice(stars[0].length), ordered: false };
   }
-  const marker = /^(?:[-+*]|\d+[.)])(?:\s+|$)/.exec(rest);
+  // Also accept Chinese-style compact numbered markers (`1.内容`, no space)
+  // when the character after the delimiter is not a digit (so `1.5倍` stays prose).
+  const marker = /^(?:[-+*]|\d+[.)])(?:\s+|$)/.exec(rest)
+    ?? (format === "md" ? /^\d+[.)](?=[^\d\s])/.exec(rest) : null);
   if (marker) {
     return {
       col,
@@ -392,7 +395,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     stack.push({ col: indent, contentStart: indent, kind: "block", node });
     sawBlank = false;
   }
-  return absorbBetweenOrdered(roots);
+  return absorbBetweenOrdered(nestCompactNumbered(roots, format));
 }
 
 /** A numbered outline node (the Markdown `logseq.order-list-type:: number`
@@ -404,6 +407,27 @@ function isOrderedNode(node: OutlineNode): boolean {
 
 function isHeadingNode(node: OutlineNode): boolean {
   return /^#{1,6}(?:[ \t]|$)/.test(node.raw.trimStart());
+}
+
+/** Bullet-wrapped compact numbered items (`- 1.内容`) written directly after a
+ *  numbered item are a nested ordered list: nest them under that item as
+ *  numbered child blocks. Other bullets keep their literal text. */
+function nestCompactNumbered(nodes: OutlineNode[], format: Format): OutlineNode[] {
+  for (const node of nodes) node.children = nestCompactNumbered(node.children, format);
+  if (format !== "md") return nodes;
+  const out: OutlineNode[] = [];
+  for (const node of nodes) {
+    const match = /^\d+[.)](?=[^\d\s])/.exec(node.raw);
+    if (match && out.length > 0 && isOrderedNode(out[out.length - 1])) {
+      out[out.length - 1].children.push({
+        raw: `${node.raw.slice(match[0].length)}\nlogseq.order-list-type:: number`,
+        children: node.children,
+      });
+      continue;
+    }
+    out.push(node);
+  }
+  return out;
 }
 
 /** Numbering counts consecutive numbered siblings. A top-level block written
@@ -446,7 +470,7 @@ function absorbBetweenOrdered(nodes: OutlineNode[]): OutlineNode[] {
 // paragraphs split on blank lines and trimmed, paste.cljs:34-47,173-174. NAMED OG DIVERGENCE: OG applies
 // both to the raw text; here a line or break inside literal source (lsdoc's answer) is not counted.
 
-const BLOCKS_MD = /^\s*(?:[-+*]|#+|\d+[.)])\s+/gm;
+const BLOCKS_MD = /^\s*(?:[-+*]\s+|#+\s+|\d+[.)]\s+|\d+[.)](?=[^\d\s]))/gm;
 const BLOCKS_ORG = /^\s*(?:\*+|\d+[.)])\s+/gm;
 const PARAGRAPH_BREAK = /(?:\r?\n){2,}/g;
 

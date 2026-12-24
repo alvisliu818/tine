@@ -1153,8 +1153,58 @@ fn import_body_blocks(body: &str) -> Vec<BlockDto> {
     }
     let mut at = 0;
     let mut blocks = build_outline_items(&items, &mut at, 0);
+    nest_compact_numbered(&mut blocks);
     absorb_between_ordered(&mut blocks);
     blocks
+}
+
+/// A bullet whose text starts with a compact numbered marker (`- 1.内容`)
+/// becomes an ordered block with the marker stripped when nested.
+fn compact_ordered_content(raw: &str) -> Option<String> {
+    let first_end = raw.find('\n').unwrap_or(raw.len());
+    let first = &raw[..first_end];
+    let digits = first.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let rest = &first[digits..];
+    let delimiter = rest.chars().next()?;
+    if !matches!(delimiter, '.' | ')') {
+        return None;
+    }
+    let after = &rest[delimiter.len_utf8()..];
+    let next = after.chars().next()?;
+    if next.is_ascii_digit() || next.is_whitespace() {
+        return None;
+    }
+    let mut content = after.to_owned();
+    if first_end < raw.len() {
+        content.push_str(&raw[first_end..]);
+    }
+    Some(ordered_block_raw(&content))
+}
+
+/// Bullet-wrapped compact numbered items (`- 1.内容`) directly following a
+/// numbered item are its nested ordered list.
+fn nest_compact_numbered(blocks: &mut Vec<BlockDto>) {
+    for block in blocks.iter_mut() {
+        nest_compact_numbered(&mut block.children);
+    }
+    let mut out: Vec<BlockDto> = Vec::with_capacity(blocks.len());
+    for mut block in std::mem::take(blocks) {
+        if let Some(raw) = compact_ordered_content(&block.raw) {
+            if let Some(parent) = out
+                .last_mut()
+                .filter(|parent| is_numbered_import_block(parent))
+            {
+                block.raw = raw;
+                parent.children.push(block);
+                continue;
+            }
+        }
+        out.push(block);
+    }
+    *blocks = out;
 }
 
 fn is_numbered_import_block(block: &BlockDto) -> bool {
@@ -1762,16 +1812,25 @@ fn markdown_list_marker(line: &str) -> Option<(usize, usize, &str, bool)> {
     if after.is_empty() {
         return Some((col, col + digits + delimiter.len_utf8(), "", true));
     }
-    if !after.starts_with([' ', '\t']) {
-        return None;
+    if after.starts_with([' ', '\t']) {
+        let ws = leading_ws_len(after);
+        return Some((
+            col,
+            col + digits + delimiter.len_utf8() + ws,
+            &after[ws..],
+            true,
+        ));
     }
-    let ws = leading_ws_len(after);
-    Some((
-        col,
-        col + digits + delimiter.len_utf8() + ws,
-        &after[ws..],
-        true,
-    ))
+    // Chinese-style compact numbered markers (`1.内容`): the delimiter is
+    // followed by text, not a digit (so `1.5倍` stays prose).
+    if !after
+        .chars()
+        .next()
+        .is_some_and(|next| next.is_ascii_digit())
+    {
+        return Some((col, col + digits + delimiter.len_utf8(), after, true));
+    }
+    None
 }
 
 fn markdown_heading_level(line: &str) -> Option<u8> {
@@ -3064,6 +3123,54 @@ mod tests {
             raw(&doc.roots[2]),
             "| 接口 | 角色 |\n|---|---|\n| GET /handoffs | 客服 |"
         );
+    }
+
+    #[test]
+    fn compact_numbered_items_under_compact_numbered_items_nest_as_children() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compact-nested.md");
+        let text = "1.数据模型的设计（五张表的字段一定都要记住，轮次表顺便就把防抖设计）\n\n2.转态协同\n\n3.架构设计\n\n- 1.同步(用户发消息接口)+异步（AI Worker）\n- 2.实时推送链路三级架构演变。\n- 3.事务的拆分。\n- 4.并发冲突以及如何解决（加锁）\n\n提升自己的能力。难、价值。\n";
+        fs::write(&path, text).unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &path,
+            Some("CompactNested"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "CompactNested");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 4, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "数据模型的设计（五张表的字段一定都要记住，轮次表顺便就把防抖设计）\nlogseq.order-list-type:: number"
+        );
+        assert_eq!(
+            raw(&doc.roots[1]),
+            "转态协同\nlogseq.order-list-type:: number"
+        );
+        assert_eq!(
+            raw(&doc.roots[2]),
+            "架构设计\nlogseq.order-list-type:: number"
+        );
+        let children: Vec<String> = doc.roots[2].children.iter().map(&raw).collect();
+        assert_eq!(
+            children,
+            [
+                "同步(用户发消息接口)+异步（AI Worker）\nlogseq.order-list-type:: number",
+                "实时推送链路三级架构演变。\nlogseq.order-list-type:: number",
+                "事务的拆分。\nlogseq.order-list-type:: number",
+                "并发冲突以及如何解决（加锁）\nlogseq.order-list-type:: number"
+            ]
+        );
+        assert_eq!(raw(&doc.roots[3]), "提升自己的能力。难、价值。");
     }
 
     #[test]

@@ -328,6 +328,37 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("nests bullet-wrapped compact numbered items under the preceding numbered item", () => {
+    const text = [
+      "1.数据模型的设计（五张表的字段一定都要记住，轮次表顺便就把防抖设计）",
+      "",
+      "2.转态协同",
+      "",
+      "3.架构设计",
+      "",
+      "- 1.同步(用户发消息接口)+异步（AI Worker）",
+      "- 2.实时推送链路三级架构演变。",
+      "- 3.事务的拆分。",
+      "- 4.并发冲突以及如何解决（加锁）",
+      "",
+      "提升自己的能力。难、价值。",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      { raw: "数据模型的设计（五张表的字段一定都要记住，轮次表顺便就把防抖设计）\nlogseq.order-list-type:: number", children: [] },
+      { raw: "转态协同\nlogseq.order-list-type:: number", children: [] },
+      {
+        raw: "架构设计\nlogseq.order-list-type:: number",
+        children: [
+          { raw: "同步(用户发消息接口)+异步（AI Worker）\nlogseq.order-list-type:: number", children: [] },
+          { raw: "实时推送链路三级架构演变。\nlogseq.order-list-type:: number", children: [] },
+          { raw: "事务的拆分。\nlogseq.order-list-type:: number", children: [] },
+          { raw: "并发冲突以及如何解决（加锁）\nlogseq.order-list-type:: number", children: [] },
+        ],
+      },
+      { raw: "提升自己的能力。难、价值。", children: [] },
+    ]);
+  });
+
   it("keeps block metadata in the list item raw when splitting indented content", () => {
     expect(parseOutline("- item\n  detail\n  id:: keep-me\n- next", "md", { splitItemContent: true })).toEqual([
       { raw: "item\nid:: keep-me", children: [{ raw: "detail", children: [] }] },
