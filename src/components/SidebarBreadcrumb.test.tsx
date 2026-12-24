@@ -178,6 +178,7 @@ it("scrolls a clicked heading's own row rather than its whole child subtree", ()
     expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
     expect(block.scrollIntoView).not.toHaveBeenCalled();
     expect(block.classList.contains("block-flash")).toBe(true);
+    expect(singleSelectedId()).toBeNull();
   } finally {
     dispose();
     host.remove();
@@ -185,7 +186,7 @@ it("scrolls a clicked heading's own row rather than its whole child subtree", ()
   }
 });
 
-it("selects a clicked heading and keeps it current after an edit ends", () => {
+it("clicking a heading clears selection but keeps that heading current in the outline", () => {
   const root = {
     ...blk("root", "Root"),
     heading_level: 1,
@@ -200,10 +201,7 @@ it("selects a clicked heading and keeps it current after an edit ends", () => {
     const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
       .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
     rootRow.click();
-    expect(singleSelectedId()).toBe("root");
-    // A real click blurs an editor and can drop the selection a tick later; the
-    // outline must still mark the level the person clicked.
-    clearSelection();
+    expect(singleSelectedId()).toBeNull();
     expect([...host.querySelectorAll(".sidebar-breadcrumb-row.current")]
       .map((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim())).toEqual(["Root"]);
   } finally { dispose(); }

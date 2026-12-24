@@ -6,9 +6,10 @@ import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 
 import { route } from "../router";
 import { editingId } from "../editorController";
 import {
-  depthOf, expandAncestors, formatForBlock, node as docNode,
-  pageRoots, selectBlock, selectedIds, singleSelectedId,
+  clearSelection, depthOf, expandAncestors, formatForBlock, node as docNode,
+  pageRoots, selectedIds, singleSelectedId,
 } from "../document";
+import { blurFocusedEditor } from "../editorCommandBridge";
 import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { effectiveHeadingLevel, facetsOf } from "../render/facets";
@@ -203,10 +204,11 @@ export function SidebarBreadcrumb(): JSX.Element {
 
   const jump = (node: CrumbNode) => {
     setPinnedId(node.blockId);
-    // Selecting the clicked level keeps the trail on that path: the sidebar
-    // click blurs an active editor, and without a selection the trail would
-    // collapse to the page after the edit ends.
-    selectBlock(node.blockId);
+    // Navigating from the outline only reveals and flashes the heading; it
+    // must not enter block selection or leave an unrelated block selected.
+    // Blur an active editor first so it commits before the click finishes.
+    blurFocusedEditor();
+    clearSelection();
     expandAncestors(node.blockId);
     const scope = owner.document.querySelector<HTMLElement>(
       `[data-pane-id="${focusedPaneId()}"] .main-content`,
