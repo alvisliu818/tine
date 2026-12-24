@@ -101,6 +101,25 @@ it("opens one level of siblings from a crumb, with a drill icon only on rows tha
   } finally { dispose(); }
 });
 
+it("scrolls to the page top when the page crumb is clicked", () => {
+  fixture();
+  const scroller = document.createElement("div");
+  const scope = document.createElement("div");
+  scroller.append(scope);
+  scroller.style.overflowY = "auto";
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1200 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
+  const scrollTo = vi.fn();
+  Object.defineProperty(scroller, "scrollTo", { configurable: true, value: scrollTo });
+  document.body.append(scroller);
+  const { root, dispose, openPageTarget } = renderBreadcrumb(vi.fn(), () => scope);
+  try {
+    root.querySelector<HTMLElement>(".page-breadcrumb-page")!.click();
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(openPageTarget).not.toHaveBeenCalled();
+  } finally { dispose(); scroller.remove(); }
+});
+
 it("lists pages sharing this page's tags when the page crumb is hovered", async () => {
   const root = { ...blk("root", "Root"), children: [blk("child", "Child")] };
   loadSingle(page("Bread", [root]));

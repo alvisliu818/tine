@@ -16,6 +16,7 @@ import { facetsOf } from "../render/facets";
 import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky } from "../breadcrumbSettings";
 import { abbreviateBreadcrumbLabel, breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
+import { nearestScrollableY } from "./blockParts";
 import { revealOutlineBlock } from "../outlineViewport";
 import { requestFrame, useOwnerWindow } from "../windowRealm";
 import { backend } from "../backend";
@@ -409,7 +410,25 @@ export function PageBreadcrumb(props: {
     else router.openPageTarget(target);
   };
 
-  const openPage = (event: MouseEvent) => openPageTargetAt(props.pageTarget, event);
+  /** Plain click on the current page's crumb returns to the top of the page
+   *  instead of re-navigating to the same route. */
+  const scrollToPageTop = () => {
+    const scope = props.within?.();
+    const scroller = scope instanceof HTMLElement ? nearestScrollableY(scope) : null;
+    if (!scroller) return false;
+    if (typeof scroller.scrollTo === "function") scroller.scrollTo({ top: 0, behavior: "smooth" });
+    else scroller.scrollTop = 0;
+    return true;
+  };
+
+  const openPage = (event: MouseEvent) => {
+    if (!props.zoomRoot && internalLinkDest(event) === "default" && scrollToPageTop()) {
+      closeAll();
+      setFocal(null);
+      return;
+    }
+    openPageTargetAt(props.pageTarget, event);
+  };
 
   const openBlockTarget = (id: string, dest: "sidebar" | "background" | "pane") => {
     const ref = blockRef(id);
