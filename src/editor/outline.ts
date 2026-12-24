@@ -309,13 +309,31 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     // (including blank quote lines `>`) instead of splitting each line into a
     // separate block.
     if (format === "md" && /^\s*>/.test(line)) {
+      const indent = leadingWs(line);
+      const top = stack.length ? stack[stack.length - 1] : null;
+      // A Logseq outline block holding a quote is written `- > first` with the
+      // following quote lines indented to the bullet's content column. They are
+      // continuation lines of that same block, not child blocks.
+      if (top && top.kind !== "block" && !sawBlank && indent >= top.contentStart
+          && /^\s*>/.test(top.node.raw)) {
+        const quote = [stripWs(line, top.contentStart).trimEnd()];
+        let next = lineIndex + 1;
+        while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next]))
+            && /^\s*>/.test(lines[next]) && leadingWs(lines[next]) >= top.contentStart) {
+          quote.push(stripWs(lines[next], top.contentStart).trimEnd());
+          next += 1;
+        }
+        top.node.raw += "\n" + quote.join("\n");
+        lineIndex = next - 1;
+        sawBlank = false;
+        continue;
+      }
       const quote = [line.trim()];
       let next = lineIndex + 1;
       while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && /^\s*>/.test(lines[next])) {
         quote.push(lines[next].trim());
         next += 1;
       }
-      const indent = leadingWs(line);
       const node: OutlineNode = { raw: quote.join("\n"), children: [] };
       place(indent, node);
       stack.push({ col: indent, contentStart: indent, kind: "block", node });

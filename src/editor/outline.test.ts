@@ -146,6 +146,26 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps a Logseq outline quote block whole instead of splitting its continuation lines", () => {
+    const quote = [
+      "> **S：**用户问“ORDER_001 的快递到哪了”。",
+      ">",
+      "> **T：**我需要保证回复里的业务事实都来自工具结果。",
+      ">",
+      "> **A：**我让模型返回结构化结果。",
+      ">",
+      "> **R：**重试时模型改成如实描述物流状态。",
+    ].join("\n");
+    expect(parseOutline(`- ${quote.replaceAll("\n", "\n  ")}`, "md", { splitItemContent: true })).toEqual([
+      { raw: quote, children: [] },
+    ]);
+    // HTML copied from an outline app renders every block as `<li>`.
+    expect(parseOutline(`-   ${quote.replaceAll("\n", "\n    ")}`, "md", { splitItemContent: true })).toEqual([
+      { raw: quote, children: [] },
+    ]);
+    expect(parseOutline(quote, "md", { splitItemContent: true })).toEqual([{ raw: quote, children: [] }]);
+  });
+
   it("makes unordered item content child blocks when pasting", () => {
     const text = [
       "- **领域码识别**：",

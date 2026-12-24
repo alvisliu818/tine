@@ -1378,6 +1378,29 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 } else {
                     table
                 }
+            } else if content.trim_start().starts_with('>') {
+                // A Logseq outline block holding a quote is written `- > first`
+                // with the following quote lines indented to the bullet's content
+                // column. They belong to that one block, not to child blocks.
+                let mut quote_lines = vec![content.trim_end().to_owned()];
+                while next < lines.len() {
+                    let line = lines[next].1;
+                    if leading_ws_len(line) < content_start {
+                        break;
+                    }
+                    let rest = strip_leading_ws(line, content_start);
+                    if !rest.trim_start().starts_with('>') {
+                        break;
+                    }
+                    quote_lines.push(rest.trim_end().to_owned());
+                    next += 1;
+                }
+                let quote = quote_lines.join("\n");
+                if ordered {
+                    ordered_block_raw(&quote)
+                } else {
+                    quote
+                }
             } else if let Some(range_end) = item_container_end {
                 let mut container_lines = vec![content.trim_end().to_owned()];
                 while next < lines.len() && lines[next].0 < range_end {
@@ -2681,6 +2704,39 @@ mod tests {
             raw(&doc.roots[3]),
             "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。"
         );
+    }
+
+    #[test]
+    fn outline_quote_block_import_stays_one_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("LogseqQuote.md");
+        fs::write(
+            &source,
+            "- > **S：**用户问“ORDER_001 的快递到哪了”。\n  >\n  > **T：**我需要保证回复里的业务事实都来自工具结果。\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("LogseqQuote"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "LogseqQuote");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 1, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。"
+        );
+        assert!(doc.roots[0].children.is_empty(), "{page}");
     }
 
     #[test]

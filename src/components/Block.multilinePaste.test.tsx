@@ -722,4 +722,31 @@ describe("plain-text paste classification leaves literal source whole (C5 B Bloc
     const src = "#+BEGIN_SRC text\n* not a headline\n#+END_SRC";
     expect(pasteInto(src, "org")).toEqual([src]);
   });
+  it("keeps a pasted Markdown blockquote in one block", () => {
+    const quote = [
+      "> **S：**用户问“ORDER_001 的快递到哪了”。",
+      ">",
+      "> **T：**我需要保证回复里的业务事实都来自工具结果。",
+    ].join("\n");
+    expect(pasteInto(quote)).toEqual([quote]);
+  });
+  it("keeps a pasted Logseq outline quote block in one block", () => {
+    const raw = "- > **S：**用户问“ORDER_001 的快递到哪了”。\n  >\n  > **T：**我需要保证回复里的业务事实都来自工具结果。";
+    expect(pasteInto(raw)).toEqual(["> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。"]);
+  });
+  it("keeps an HTML outline quote block in one block", () => {
+    const block: BlockDto = { id: "aaaa4444-3333-4333-8333-333333333333", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "PasteHtml", kind: "page", title: "PasteHtml", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("PasteHtml")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      const html = "<ul><li><blockquote><p><strong>S：</strong>用户问“ORDER_001 的快递到哪了”。</p><p><strong>T：</strong>我需要保证回复里的业务事实都来自工具结果。</p></blockquote></li></ul>";
+      paste(maybeEditorIn(root) as EditorDriver, "S：用户问。\nT：我需要。", html);
+      expect(pageByName("PasteHtml")!.roots.map((id) => doc.byId[id].raw)).toEqual([
+        "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。",
+      ]);
+    } finally { dispose(); }
+  });
 });

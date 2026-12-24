@@ -137,6 +137,30 @@ describe("structuredHtmlOutline", () => {
   });
 });
 
+it("HTML paste keeps a multi-paragraph blockquote in one block", () => {
+  const html = [
+    "<blockquote>",
+    "<p><strong>S：</strong>用户问“ORDER_001 的快递到哪了”。</p>",
+    "<p><strong>T：</strong>我需要保证回复里的业务事实都来自工具结果。</p>",
+    "<p><strong>A：</strong>我让模型返回结构化结果。</p>",
+    "<p><strong>R：</strong>重试时模型改成如实描述物流状态。</p>",
+    "</blockquote>",
+  ].join("");
+  const outline = structuredHtmlOutline(html, "S：用户问。\nT：我需要。\nA：我让。\nR：重试。");
+  expect(outline).toEqual([{
+    raw: "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。\n>\n> **A：**我让模型返回结构化结果。\n>\n> **R：**重试时模型改成如实描述物流状态。",
+    children: [],
+  }]);
+});
+
+it("HTML paste keeps a blockquote inside an outline list item in one block", () => {
+  const html = "<ul><li><blockquote><p><strong>S：</strong>用户问“ORDER_001 的快递到哪了”。</p><p><strong>T：</strong>我需要保证回复里的业务事实都来自工具结果。</p></blockquote></li></ul>";
+  expect(structuredHtmlOutline(html, "S：用户问。\nT：我需要。")).toEqual([{
+    raw: "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。",
+    children: [],
+  }]);
+});
+
 it("HTML paste keeps blank code lines", () => {
   expect(structuredHtmlOutline("<pre><code>a\n\n\nb</code></pre>", "a\n\n\nb")).toEqual([{ raw: "```\na\n\n\nb\n```", children: [] }]);
 });
