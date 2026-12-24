@@ -392,7 +392,51 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     stack.push({ col: indent, contentStart: indent, kind: "block", node });
     sawBlank = false;
   }
-  return roots;
+  return absorbBetweenOrdered(roots);
+}
+
+/** A numbered outline node (the Markdown `logseq.order-list-type:: number`
+ *  property or its Org drawer). */
+function isOrderedNode(node: OutlineNode): boolean {
+  return /(?:^|\n)logseq\.order-list-type::\s*number(?:\n|$)/.test(node.raw)
+    || /(?:^|\n):logseq\.order-list-type:\s*number(?:\n|$)/.test(node.raw);
+}
+
+function isHeadingNode(node: OutlineNode): boolean {
+  return /^#{1,6}(?:[ \t]|$)/.test(node.raw.trimStart());
+}
+
+/** Numbering counts consecutive numbered siblings. A top-level block written
+ *  between two Markdown ordered items (a fenced code block, table, paragraph)
+ *  would break that run and restart the next item at 1; fold those in-between
+ *  blocks under the preceding item as its children so the items stay adjacent. */
+function absorbBetweenOrdered(nodes: OutlineNode[]): OutlineNode[] {
+  for (const node of nodes) node.children = absorbBetweenOrdered(node.children);
+  const out: OutlineNode[] = [];
+  let gap: OutlineNode[] = [];
+  let afterOrdered = false;
+  for (const node of nodes) {
+    if (isOrderedNode(node)) {
+      if (afterOrdered && gap.length > 0 && gap.every((item) => !isHeadingNode(item))) {
+        out[out.length - 1].children.push(...gap);
+      } else {
+        out.push(...gap);
+      }
+      gap = [];
+      out.push(node);
+      afterOrdered = true;
+    } else if (!afterOrdered) {
+      out.push(node);
+    } else if (isHeadingNode(node)) {
+      out.push(...gap, node);
+      gap = [];
+      afterOrdered = false;
+    } else {
+      gap.push(node);
+    }
+  }
+  out.push(...gap);
+  return out;
 }
 
 // --- Plain-text paste classification. ONE module answers "what outline does pasted text hold", so the

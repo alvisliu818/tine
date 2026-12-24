@@ -297,6 +297,37 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps ordered numbering when a top-level block sits between two numbered items", () => {
+    const text = [
+      "1. 在 `app/dependencies.py` 中补充两个角色依赖：",
+      "",
+      "```python",
+      "StaffDep = Annotated[CurrentUser, Depends(require_staff)]",
+      "AdminDep = Annotated[CurrentUser, Depends(require_admin)]",
+      "```",
+      "",
+      "2. 在 `app/routers/admin.py` 中注册 6 个接口：",
+      "",
+      "| 接口 | 角色 |",
+      "|---|---|",
+      "| GET /handoffs | 客服 |",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "在 `app/dependencies.py` 中补充两个角色依赖：\nlogseq.order-list-type:: number",
+        children: [{
+          raw: "```python\nStaffDep = Annotated[CurrentUser, Depends(require_staff)]\nAdminDep = Annotated[CurrentUser, Depends(require_admin)]\n```\n",
+          children: [],
+        }],
+      },
+      {
+        raw: "在 `app/routers/admin.py` 中注册 6 个接口：\nlogseq.order-list-type:: number",
+        children: [],
+      },
+      { raw: "| 接口 | 角色 |\n|---|---|\n| GET /handoffs | 客服 |", children: [] },
+    ]);
+  });
+
   it("keeps block metadata in the list item raw when splitting indented content", () => {
     expect(parseOutline("- item\n  detail\n  id:: keep-me\n- next", "md", { splitItemContent: true })).toEqual([
       { raw: "item\nid:: keep-me", children: [{ raw: "detail", children: [] }] },

@@ -1152,7 +1152,65 @@ fn import_body_blocks(body: &str) -> Vec<BlockDto> {
         return import_body_blocks_raw(body);
     }
     let mut at = 0;
-    build_outline_items(&items, &mut at, 0)
+    let mut blocks = build_outline_items(&items, &mut at, 0);
+    absorb_between_ordered(&mut blocks);
+    blocks
+}
+
+fn is_numbered_import_block(block: &BlockDto) -> bool {
+    block.raw.lines().any(|line| {
+        matches!(
+            line.trim(),
+            "logseq.order-list-type:: number" | ":logseq.order-list-type: number"
+        )
+    })
+}
+
+fn is_heading_import_block(block: &BlockDto) -> bool {
+    let trimmed = block.raw.trim_start();
+    let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    (1..=6).contains(&hashes) && trimmed[hashes..].starts_with([' ', '\t'])
+}
+
+/// A numbered block's index counts consecutive numbered siblings. A top-level
+/// block between two Markdown ordered items (fenced code, table, paragraph)
+/// would break that run and restart the next item at 1; fold it under the
+/// preceding item as a child so the items stay adjacent.
+fn absorb_between_ordered(blocks: &mut Vec<BlockDto>) {
+    for block in blocks.iter_mut() {
+        absorb_between_ordered(&mut block.children);
+    }
+    let mut out: Vec<BlockDto> = Vec::with_capacity(blocks.len());
+    let mut gap: Vec<BlockDto> = Vec::new();
+    let mut after_ordered = false;
+    for block in std::mem::take(blocks) {
+        if is_numbered_import_block(&block) {
+            if after_ordered
+                && !gap.is_empty()
+                && gap.iter().all(|item| !is_heading_import_block(item))
+            {
+                if let Some(parent) = out.last_mut() {
+                    parent.children.append(&mut gap);
+                }
+            } else {
+                out.append(&mut gap);
+            }
+            gap.clear();
+            out.push(block);
+            after_ordered = true;
+        } else if !after_ordered {
+            out.push(block);
+        } else if is_heading_import_block(&block) {
+            out.append(&mut gap);
+            out.push(block);
+            gap = Vec::new();
+            after_ordered = false;
+        } else {
+            gap.push(block);
+        }
+    }
+    out.append(&mut gap);
+    *blocks = out;
 }
 
 fn import_body_blocks_raw(body: &str) -> Vec<BlockDto> {
@@ -2963,6 +3021,48 @@ mod tests {
         assert_eq!(
             raw(&doc.roots[1]),
             "下一步\nlogseq.order-list-type:: number"
+        );
+    }
+
+    #[test]
+    fn a_top_level_block_between_numbered_items_stays_under_the_previous_item() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ordered-gap.md");
+        let text = "1. 在 `app/dependencies.py` 中补充两个角色依赖：\n\n```python\nStaffDep = Annotated[CurrentUser, Depends(require_staff)]\nAdminDep = Annotated[CurrentUser, Depends(require_admin)]\n```\n\n2. 在 `app/routers/admin.py` 中注册 6 个接口：\n\n| 接口 | 角色 |\n|---|---|\n| GET /handoffs | 客服 |\n";
+        fs::write(&path, text).unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &path,
+            Some("OrderedGap"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "OrderedGap");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 3, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "在 `app/dependencies.py` 中补充两个角色依赖：\nlogseq.order-list-type:: number"
+        );
+        let children: Vec<String> = doc.roots[0].children.iter().map(&raw).collect();
+        assert_eq!(
+            children,
+            ["```python\nStaffDep = Annotated[CurrentUser, Depends(require_staff)]\nAdminDep = Annotated[CurrentUser, Depends(require_admin)]\n```\n"]
+        );
+        assert_eq!(
+            raw(&doc.roots[1]),
+            "在 `app/routers/admin.py` 中注册 6 个接口：\nlogseq.order-list-type:: number"
+        );
+        assert_eq!(
+            raw(&doc.roots[2]),
+            "| 接口 | 角色 |\n|---|---|\n| GET /handoffs | 客服 |"
         );
     }
 
