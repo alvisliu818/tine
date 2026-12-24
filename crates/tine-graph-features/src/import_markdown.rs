@@ -1232,7 +1232,24 @@ fn take_indented_items(items: &[OutlineItem], at: &mut usize, min_indent: usize)
     out
 }
 
+/// Drop leading blank lines (header separator) before markdown parsing.
+fn without_leading_blank_lines(body: &str) -> &str {
+    let mut rest = body;
+    while let Some((line, tail)) = rest.split_once('\n') {
+        if !line.trim().is_empty() {
+            break;
+        }
+        rest = tail;
+    }
+    if rest.trim().is_empty() {
+        ""
+    } else {
+        rest
+    }
+}
+
 fn has_markdown_outline_markers(body: &str) -> bool {
+    let body = without_leading_blank_lines(body);
     let containers = trim::literal_containers(body);
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
@@ -1263,6 +1280,10 @@ struct ListFrame {
 }
 
 fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
+    // The page header separator leaves a leading blank line; lsdoc's document
+    // regions misread a list starting after it, so parse from the first content
+    // line just as a body without a header would be read.
+    let body = without_leading_blank_lines(body);
     let mut containers = trim::literal_containers(body);
     let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut offset = 0usize;
@@ -1470,6 +1491,30 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     indent,
                     block: BlockDto {
                         raw: rows.join("\n"),
+                        ..Default::default()
+                    },
+                });
+                li = next;
+                continue;
+            }
+            if let Some((fence_char, fence_len)) = markdown_fence_opener(stripped) {
+                // A fenced code block indented under a list item is one child
+                // block, not one child per code line.
+                let mut code_lines = vec![stripped.trim_end().to_owned()];
+                let mut next = li + 1;
+                while next < lines.len() {
+                    let line = lines[next].1;
+                    code_lines.push(strip_leading_ws(line, frame.content_start).to_owned());
+                    let closes = markdown_fence_closer(line, fence_char, fence_len);
+                    next += 1;
+                    if closes {
+                        break;
+                    }
+                }
+                items.push(OutlineItem::Indented {
+                    indent,
+                    block: BlockDto {
+                        raw: code_lines.join("\n"),
                         ..Default::default()
                     },
                 });
@@ -2880,6 +2925,44 @@ mod tests {
                 "```sh\necho hi\n```",
                 "after code"
             ]
+        );
+    }
+
+    #[test]
+    fn a_fenced_code_block_under_an_ordered_item_stays_one_child_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ordered-code.md");
+        let text = "2. 写入待推送实时事件：末尾执行唯一一次 commit：\n   ```python\n   self._realtime_service.add_events(\n       message,\n       conversation,\n   )\n   ```\n3. 下一步\n";
+        fs::write(&path, text).unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &path,
+            Some("OrderedCode"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "OrderedCode");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 2, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "写入待推送实时事件：末尾执行唯一一次 commit：\nlogseq.order-list-type:: number"
+        );
+        let children: Vec<String> = doc.roots[0].children.iter().map(&raw).collect();
+        assert_eq!(
+            children,
+            ["```python\nself._realtime_service.add_events(\n    message,\n    conversation,\n)\n```"]
+        );
+        assert_eq!(
+            raw(&doc.roots[1]),
+            "下一步\nlogseq.order-list-type:: number"
         );
     }
 

@@ -273,6 +273,30 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps a fenced code block under an ordered list item as one child block", () => {
+    const text = [
+      "",
+      "2. 写入待推送实时事件：末尾执行唯一一次 commit：",
+      "   ```python",
+      "   self._realtime_service.add_events(",
+      "       message,",
+      "       conversation,",
+      "   )",
+      "   ```",
+      "3. 下一步",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "写入待推送实时事件：末尾执行唯一一次 commit：\nlogseq.order-list-type:: number",
+        children: [{
+          raw: "```python\nself._realtime_service.add_events(\n    message,\n    conversation,\n)\n```",
+          children: [],
+        }],
+      },
+      { raw: "下一步\nlogseq.order-list-type:: number", children: [] },
+    ]);
+  });
+
   it("keeps block metadata in the list item raw when splitting indented content", () => {
     expect(parseOutline("- item\n  detail\n  id:: keep-me\n- next", "md", { splitItemContent: true })).toEqual([
       { raw: "item\nid:: keep-me", children: [{ raw: "detail", children: [] }] },
