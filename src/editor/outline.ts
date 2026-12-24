@@ -168,7 +168,19 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
   if (text.length > OUTLINE_MAX_SOURCE_CHARS) return [];
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
-  const literals = blockRegions(normalized, format).literals;
+  const toUtf16 = utf8ToUtf16Cursor(normalized);
+  // Fenced code is parsed explicitly below (the parser's document ranges can
+  // get out of phase around fences indented under list items); keep only the
+  // other literal containers it reports.
+  const literals = blockRegions(normalized, format).literals.filter(([a, b]) => {
+    const text = normalized.slice(toUtf16(a), toUtf16(b)).trimStart();
+    const allowed = (value: string) =>
+      !value.startsWith("```") && !value.startsWith("~~~")
+      && (value.startsWith("<") || value.startsWith("$$") || value.startsWith("\\") || value.startsWith("#+"));
+    if (allowed(text)) return true;
+    const marker = /^(?:[-+*]|\d+[.)])\s+/.exec(text);
+    return marker ? allowed(text.slice(marker[0].length)) : false;
+  });
   const starts = [0];
   const utf8 = new TextEncoder();
   for (const line of lines) starts.push(starts.at(-1)! + utf8.encode(line).length + 1);
@@ -202,6 +214,51 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
+    // Fenced code blocks are parsed here instead of trusting the parser's
+    // document-level literal ranges: those can get out of phase after fences
+    // indented under list items, leaving stale ranges that swallow later text.
+    const fence = fenceOpener(line);
+    if (fence) {
+      const rawLines = [line];
+      let next = lineIndex + 1;
+      while (next < lines.length) {
+        rawLines.push(lines[next]);
+        const closes = fenceCloser(lines[next], fence);
+        next += 1;
+        if (closes) break;
+      }
+      // Match the parser's literal range, which folds trailing blank lines in.
+      while (next < lines.length && lines[next].trim().length === 0) {
+        rawLines.push(lines[next]);
+        next += 1;
+      }
+      const raw = rawLines.join("\n");
+      const indent = leadingWs(line);
+      const top = stack.at(-1);
+      const listParent = nearestListFrame();
+      if (top?.kind === "bullet" && !sawBlank && indent >= top.contentStart && !options.splitItemContent) {
+        top.node.raw += "\n" + raw;
+      } else if (
+        listParent &&
+        (listParent.kind === "ordered" || options.splitItemContent) &&
+        indent > listParent.col
+      ) {
+        const node: OutlineNode = {
+          raw: rawLines.map((l) => stripWs(l, listParent.contentStart)).join("\n"),
+          children: [],
+        };
+        place(indent, node);
+        stack.push({ col: indent, contentStart: indent, kind: "block", node });
+      } else {
+        const node: OutlineNode = { raw, children: [] };
+        place(indent, node);
+        stack.push({ col: indent, contentStart: indent, kind: "block", node });
+      }
+      lineIndex = next - 1;
+      skipLiteralsBefore(starts[next]);
+      sawBlank = false;
+      continue;
+    }
     // Test the first content byte, so an inline literal after a list marker
     // does not hide that marker. Extents, including blank lines, are parser-owned.
     const literal = literalAt(starts[lineIndex] + leadingWs(line));

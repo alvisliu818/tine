@@ -359,6 +359,73 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("keeps headings and top-level fences after indented ordered-list fences", () => {
+    const text = [
+      "## 2. 装配",
+      "",
+      "1. 第一项：",
+      "   ```python",
+      "   a = 1",
+      "   ```",
+      "2. 第二项：",
+      "   ```python",
+      "   b = 2",
+      "   ```",
+      "",
+      "### 2.4 轨迹模型",
+      "",
+      "正文。",
+      "",
+      "```python",
+      "c = 3",
+      "```",
+      "",
+      "## 3. 构造消息",
+      "",
+      "### 3.1 消息组装",
+      "",
+      "说明。",
+      "",
+      "### 3.2 后台参数",
+      "",
+      "```python",
+      "d = 4",
+      "```",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      {
+        raw: "## 2. 装配",
+        children: [
+          {
+            raw: "第一项：\nlogseq.order-list-type:: number",
+            children: [{ raw: "```python\na = 1\n```", children: [] }],
+          },
+          {
+            raw: "第二项：\nlogseq.order-list-type:: number",
+            children: [{ raw: "```python\nb = 2\n```\n", children: [] }],
+          },
+          {
+            raw: "### 2.4 轨迹模型",
+            children: [
+              { raw: "正文。", children: [] },
+              { raw: "```python\nc = 3\n```\n", children: [] },
+            ],
+          },
+        ],
+      },
+      {
+        raw: "## 3. 构造消息",
+        children: [
+          { raw: "### 3.1 消息组装", children: [{ raw: "说明。", children: [] }] },
+          {
+            raw: "### 3.2 后台参数",
+            children: [{ raw: "```python\nd = 4\n```", children: [] }],
+          },
+        ],
+      },
+    ]);
+  });
+
   it("keeps block metadata in the list item raw when splitting indented content", () => {
     expect(parseOutline("- item\n  detail\n  id:: keep-me\n- next", "md", { splitItemContent: true })).toEqual([
       { raw: "item\nid:: keep-me", children: [{ raw: "detail", children: [] }] },

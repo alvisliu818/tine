@@ -1356,9 +1356,37 @@ fn without_leading_blank_lines(body: &str) -> &str {
     }
 }
 
+/// Parser literal containers that this importer trusts: Markdown fenced code is
+/// parsed explicitly (lsdoc's document ranges can be out of phase around fences
+/// indented under list items), so only the remaining container kinds are kept.
+fn document_containers(body: &str) -> Vec<(usize, usize)> {
+    fn allowed(text: &str) -> bool {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            return false;
+        }
+        trimmed.starts_with('<')
+            || trimmed.starts_with("$$")
+            || trimmed.starts_with('\\')
+            || trimmed.starts_with("#+")
+    }
+    trim::literal_containers(body)
+        .into_iter()
+        .filter(|(from, to)| {
+            let text = body.get(*from..*to).unwrap_or("");
+            if allowed(text) {
+                return true;
+            }
+            // A list item may open the container on its own line (`- <details>`).
+            markdown_list_marker(text.trim_start())
+                .is_some_and(|(_, _, content, _)| allowed(content))
+        })
+        .collect()
+}
+
 fn has_markdown_outline_markers(body: &str) -> bool {
     let body = without_leading_blank_lines(body);
-    let containers = trim::literal_containers(body);
+    let containers = document_containers(body);
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
         let start = offset;
@@ -1387,12 +1415,25 @@ struct ListFrame {
     index: usize,
 }
 
+/// Drop parser literal ranges whose start falls inside `[start, next-line)` after
+/// this loop consumed those lines itself (lsdoc can leave out-of-phase fence
+/// ranges around indented list fences; a stale range must not swallow later text).
+fn drop_consumed_containers(
+    containers: &mut Vec<(usize, usize)>,
+    start: usize,
+    next: usize,
+    lines: &[(usize, &str)],
+) {
+    let consumed_until = lines.get(next).map_or(usize::MAX, |(offset, _)| *offset);
+    containers.retain(|(from, _)| *from < start || *from >= consumed_until);
+}
+
 fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
     // The page header separator leaves a leading blank line; lsdoc's document
     // regions misread a list starting after it, so parse from the first content
     // line just as a body without a header would be read.
     let body = without_leading_blank_lines(body);
-    let mut containers = trim::literal_containers(body);
+    let mut containers = document_containers(body);
     let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
@@ -1619,6 +1660,11 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                         break;
                     }
                 }
+                while next < lines.len() && lines[next].1.trim().is_empty() {
+                    code_lines.push(String::new());
+                    next += 1;
+                }
+                drop_consumed_containers(&mut containers, start, next, &lines);
                 items.push(OutlineItem::Indented {
                     indent,
                     block: BlockDto {
@@ -1637,6 +1683,31 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 },
             });
             li += 1;
+            continue;
+        }
+        if let Some((fence_char, fence_len)) = markdown_fence_opener(text) {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            let mut code_lines = vec![text.trim_end().to_owned()];
+            let mut next = li + 1;
+            while next < lines.len() {
+                let line = lines[next].1;
+                code_lines.push(line.to_owned());
+                let closes = markdown_fence_closer(line, fence_char, fence_len);
+                next += 1;
+                if closes {
+                    break;
+                }
+            }
+            while next < lines.len() && lines[next].1.trim().is_empty() {
+                code_lines.push(lines[next].1.to_owned());
+                next += 1;
+            }
+            drop_consumed_containers(&mut containers, start, next, &lines);
+            items.push(OutlineItem::Block(BlockDto {
+                raw: code_lines.join("\n"),
+                ..Default::default()
+            }));
+            li = next;
             continue;
         }
         if let Some(level) = markdown_heading_level(text) {
@@ -3122,6 +3193,73 @@ mod tests {
         assert_eq!(
             raw(&doc.roots[2]),
             "| 接口 | 角色 |\n|---|---|\n| GET /handoffs | 客服 |"
+        );
+    }
+
+    #[test]
+    fn fences_after_indented_list_fences_do_not_swallow_later_sections() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("day08-mixed-fences.md");
+        let text = "## 2. 装配\n\n1. 第一项：\n   ```python\n   a = 1\n   ```\n2. 第二项：\n   ```python\n   b = 2\n   ```\n\n### 2.4 轨迹模型\n\n正文。\n\n```python\nc = 3\n```\n\n## 3. 构造消息\n\n### 3.1 消息组装\n\n说明。\n\n### 3.2 后台参数\n\n```python\nd = 4\n```\n";
+        fs::write(&path, text).unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &path,
+            Some("MixedFences"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "MixedFences");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 2, "{page}");
+        assert_eq!(raw(&doc.roots[0]), "## 2. 装配");
+        let top: Vec<String> = doc.roots[0].children.iter().map(&raw).collect();
+        assert_eq!(
+            top,
+            [
+                "第一项：\nlogseq.order-list-type:: number",
+                "第二项：\nlogseq.order-list-type:: number",
+                "### 2.4 轨迹模型"
+            ]
+        );
+        assert_eq!(
+            doc.roots[0].children[0]
+                .children
+                .iter()
+                .map(&raw)
+                .collect::<Vec<_>>(),
+            ["```python\na = 1\n```"]
+        );
+        assert_eq!(
+            doc.roots[0].children[1]
+                .children
+                .iter()
+                .map(&raw)
+                .collect::<Vec<_>>(),
+            ["```python\nb = 2\n```\n"]
+        );
+        let detail = &doc.roots[0].children[2];
+        let detail_children: Vec<String> = detail.children.iter().map(&raw).collect();
+        assert_eq!(detail_children, ["正文。", "```python\nc = 3\n```\n"]);
+        assert_eq!(raw(&doc.roots[1]), "## 3. 构造消息");
+        let chapter_children: Vec<String> = doc.roots[1].children.iter().map(&raw).collect();
+        assert_eq!(chapter_children, ["### 3.1 消息组装", "### 3.2 后台参数"]);
+        let section = &doc.roots[1].children[0];
+        assert_eq!(
+            section.children.iter().map(&raw).collect::<Vec<_>>(),
+            ["说明。"]
+        );
+        let backend = &doc.roots[1].children[1];
+        assert_eq!(
+            backend.children.iter().map(&raw).collect::<Vec<_>>(),
+            ["```python\nd = 4\n```"]
         );
     }
 
