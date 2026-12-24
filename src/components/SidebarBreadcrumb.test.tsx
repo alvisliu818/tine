@@ -186,6 +186,49 @@ it("scrolls a clicked heading's own row rather than its whole child subtree", ()
   }
 });
 
+it("starts the heading flash only after the smooth scroll settles", () => {
+  const root = {
+    ...blk("root", "Root"),
+    heading_level: 1,
+    children: [{ ...blk("child", "Child"), heading_level: 2 }],
+  };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  const scope = document.body.appendChild(document.createElement("div"));
+  scope.className = "main-content";
+  scope.style.overflowY = "auto";
+  Object.defineProperties(scope, {
+    scrollHeight: { value: 2000, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+  });
+  const block = document.createElement("div");
+  block.className = "ls-block";
+  block.dataset.blockId = "root";
+  const row = document.createElement("div");
+  row.className = "block-main";
+  row.scrollIntoView = vi.fn();
+  block.append(row);
+  scope.append(block);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
+      .find((row) => row.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root")!;
+    rootRow.click();
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+    expect(block.classList.contains("block-flash")).toBe(false);
+    scope.dispatchEvent(new Event("scroll"));
+    expect(block.classList.contains("block-flash")).toBe(false);
+    scope.dispatchEvent(new Event("scrollend"));
+    expect(block.classList.contains("block-flash")).toBe(true);
+    expect(singleSelectedId()).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
+    scope.remove();
+  }
+});
+
 it("clicking a heading clears selection but keeps that heading current in the outline", () => {
   const root = {
     ...blk("root", "Root"),

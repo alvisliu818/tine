@@ -2,7 +2,7 @@
 // every heading on the page, indented by heading level and collapsible; with
 // the setting off it falls back to the active page followed by the focused
 // block's ancestors. Clicking a row scrolls that block into view and flashes it.
-import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { route } from "../router";
 import { editingId } from "../editorController";
 import {
@@ -14,6 +14,7 @@ import { breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { effectiveHeadingLevel, facetsOf } from "../render/facets";
 import { ReferenceDisclosure } from "./ReferenceDisclosure";
+import { nearestScrollableY } from "./blockParts";
 import { revealOutlineBlock } from "../outlineViewport";
 import { focusedPaneId } from "../panes";
 import { t } from "../i18n";
@@ -35,6 +36,58 @@ type CrumbNode = {
 type PageOutline = { key: string; label: string; children: CrumbNode[] };
 
 const [expanded, setExpanded] = createSignal(true);
+const FLASH_MS = 1200;
+const SCROLL_QUIET_MS = 160;
+const SCROLL_CAP_MS = 4000;
+
+/** Begin the flash only once the smooth scroll settles: scrollend is
+ * definitive; older WebKit falls back to a quiet period after the last scroll.
+ * A target that needs no scroll (or has no scroller) flashes next. The
+ * returned cleanup cancels a pending reveal or removes an active flash. */
+function flashAfterScroll(element: HTMLElement, scroller: HTMLElement | null): () => void {
+  let settled = false;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  let remove: ReturnType<typeof setTimeout> | undefined;
+  const off = () => {
+    if (scroller) {
+      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("scrollend", onScrollEnd);
+    }
+    clearTimeout(quiet);
+    clearTimeout(cap);
+    quiet = cap = undefined;
+  };
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    off();
+    // Restart the CSS animation when the same row is clicked twice.
+    void element.offsetWidth;
+    element.classList.add("block-flash");
+    remove = setTimeout(() => element.classList.remove("block-flash"), FLASH_MS);
+  };
+  const onScroll = () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(finish, SCROLL_QUIET_MS);
+  };
+  const onScrollEnd = () => finish();
+  if (scroller) {
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("scrollend", onScrollEnd);
+    // If scrollIntoView had nothing to scroll, there will be no scroll event.
+    quiet = setTimeout(finish, SCROLL_QUIET_MS);
+    cap = setTimeout(finish, SCROLL_CAP_MS);
+  } else {
+    finish();
+  }
+  return () => {
+    settled = true;
+    off();
+    clearTimeout(remove);
+    element.classList.remove("block-flash");
+  };
+}
 
 export function SidebarBreadcrumb(): JSX.Element {
   const owner = useOwnerWindow();
@@ -50,6 +103,8 @@ export function SidebarBreadcrumb(): JSX.Element {
    *  this keeps the outline on the level the person just chose. */
   const [pinnedId, setPinnedId] = createSignal<string | null>(null);
   createEffect(on(pageName, () => { setPinnedId(null); setCollapsedIds(new Set<string>()); }));
+  let stopFlash: (() => void) | undefined;
+  onCleanup(() => stopFlash?.());
 
   /** The caret/edit target in this page, matching the horizontal bar's rule:
    *  an active edit wins, then the single selection, then any selected block. */
@@ -225,9 +280,10 @@ export function SidebarBreadcrumb(): JSX.Element {
       // `.ls-block` contains the whole descendant subtree; scroll the block's
       // own row to the top of the scroller (below the sticky bar).
       const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
+      const scroller = nearestScrollableY(row);
       row.scrollIntoView({ block: "start", behavior: "smooth" });
-      element.classList.add("block-flash");
-      setTimeout(() => element.classList.remove("block-flash"), 1200);
+      stopFlash?.();
+      stopFlash = flashAfterScroll(element, scroller);
     };
     reveal();
   };
