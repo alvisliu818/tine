@@ -1339,6 +1339,8 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         }
         if let Some((col, content_start, content, ordered)) = markdown_list_marker(text) {
             flush_outline_paragraph(&mut paragraph, &mut items);
+            let task_content = markdown_task_content(content);
+            let content = task_content.as_deref().unwrap_or(content);
             // A fenced code block or table may start on the list item's own
             // line (`- ```python`, `- | a | b |`); keep it in that one block.
             let mut next = li + 1;
@@ -1550,6 +1552,28 @@ fn markdown_table_delimiter(line: &str) -> bool {
             let cell = cell.trim().trim_start_matches(':').trim_end_matches(':');
             cell.len() >= 3 && cell.chars().all(|c| c == '-')
         })
+}
+
+/// GFM task list items (`- [ ]` / `- [x]`) become Logseq task blocks: the
+/// outline bullet renders the leading TODO/DONE marker as a checkbox, while a
+/// bare `[ ]` at the start of raw text stays literal.
+fn markdown_task_content(content: &str) -> Option<String> {
+    let rest = content.strip_prefix('[')?;
+    let state = rest.chars().next()?;
+    if !matches!(state, ' ' | 'x' | 'X') || !rest[state.len_utf8()..].starts_with(']') {
+        return None;
+    }
+    let after = &rest[state.len_utf8() + 1..];
+    if !after.is_empty() && !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let body = after.trim_start_matches([' ', '\t']);
+    let marker = if state == ' ' { "TODO" } else { "DONE" };
+    Some(if body.is_empty() {
+        marker.to_owned()
+    } else {
+        format!("{marker} {body}")
+    })
 }
 
 fn ordered_block_raw(content: &str) -> String {
@@ -2619,6 +2643,44 @@ mod tests {
         let next = &chapter.children[2];
         assert_eq!(next.children.len(), 1, "{page}");
         assert_eq!(raw(&next.children[0]), "Sibling text.");
+    }
+
+    #[test]
+    fn gfm_task_list_items_import_as_task_blocks_and_quotes_stay_one_block() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tasks.md");
+        fs::write(
+            &source,
+            "- [ ] **服务边界：**AI 服务为什么只读不写；写操作由谁执行。\n- [x] done item\n- [X] also done\n\n> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Tasks"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Tasks");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 4, "{page}");
+        assert_eq!(
+            raw(&doc.roots[0]),
+            "TODO **服务边界：**AI 服务为什么只读不写；写操作由谁执行。"
+        );
+        assert_eq!(raw(&doc.roots[1]), "DONE done item");
+        assert_eq!(raw(&doc.roots[2]), "DONE also done");
+        assert_eq!(
+            raw(&doc.roots[3]),
+            "> **S：**用户问“ORDER_001 的快递到哪了”。\n>\n> **T：**我需要保证回复里的业务事实都来自工具结果。"
+        );
     }
 
     #[test]

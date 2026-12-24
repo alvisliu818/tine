@@ -78,6 +78,17 @@ function bullet(line: string, format: Format): { col: number; contentStart: numb
   return null;
 }
 
+/** GFM task list items (`- [ ]` / `- [x]`) become Logseq task blocks: the
+ *  outline bullet renders a leading TODO/DONE marker as a checkbox, while a
+ *  bare `[ ]` at the start of block raw stays literal text. */
+function withTaskMarker(content: string): string {
+  const match = /^\[([ xX])\](?:[ \t]+|$)/.exec(content);
+  if (!match) return content;
+  const marker = match[1] === " " ? "TODO" : "DONE";
+  const rest = content.slice(match[0].length);
+  return rest.length ? `${marker} ${rest}` : marker;
+}
+
 /** Markdown/Org ordered list items become Tine ordered outline blocks: the
  *  item text is followed by the block-scoped order property (md `key:: value`,
  *  Org a property drawer). The property stays hidden in the editor/rendering. */
@@ -243,7 +254,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     if (b) {
       // A fenced code block may start on the list item's own line
       // (`- ```python`); keep the fence and its contents in that one block.
-      let content = b.content;
+      let content = format === "md" ? withTaskMarker(b.content) : b.content;
       let next = lineIndex + 1;
       const fence = fenceOpener(content);
       if (fence) {
@@ -292,6 +303,24 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     }
     if (line.trim().length === 0) {
       sawBlank = true;
+      continue;
+    }
+    // A Markdown blockquote is one content unit: keep its `>` lines together
+    // (including blank quote lines `>`) instead of splitting each line into a
+    // separate block.
+    if (format === "md" && /^\s*>/.test(line)) {
+      const quote = [line.trim()];
+      let next = lineIndex + 1;
+      while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && /^\s*>/.test(lines[next])) {
+        quote.push(lines[next].trim());
+        next += 1;
+      }
+      const indent = leadingWs(line);
+      const node: OutlineNode = { raw: quote.join("\n"), children: [] };
+      place(indent, node);
+      stack.push({ col: indent, contentStart: indent, kind: "block", node });
+      lineIndex = next - 1;
+      sawBlank = false;
       continue;
     }
     const indent = leadingWs(line);

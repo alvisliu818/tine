@@ -113,6 +113,39 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("turns GFM task list items into task blocks when parsing/pasting", () => {
+    const text = [
+      "- [ ] **服务边界：**AI 服务为什么只读不写；写操作由谁执行。",
+      "- [x] done item",
+      "- [X] also done",
+      "1. [ ] ordered task",
+    ].join("\n");
+    expect(parseOutline(text, "md", { splitItemContent: true })).toEqual([
+      { raw: "TODO **服务边界：**AI 服务为什么只读不写；写操作由谁执行。", children: [] },
+      { raw: "DONE done item", children: [] },
+      { raw: "DONE also done", children: [] },
+      { raw: "TODO ordered task\nlogseq.order-list-type:: number", children: [] },
+    ]);
+    expect(pastedPlainBlocks("- [ ] 待办", "md")).toEqual([{ raw: "TODO 待办", children: [] }]);
+  });
+
+  it("keeps a multi-paragraph Markdown blockquote in one block", () => {
+    const quote = [
+      "> **S：**用户问“ORDER_001 的快递到哪了”。",
+      ">",
+      "> **T：**我需要保证回复里的业务事实都来自工具结果。",
+    ].join("\n");
+    const text = [
+      "- [ ] **服务边界：**AI 服务为什么只读不写；写操作由谁执行。",
+      "",
+      quote,
+    ].join("\n");
+    expect(pastedPlainBlocks(text, "md")).toEqual([
+      { raw: "TODO **服务边界：**AI 服务为什么只读不写；写操作由谁执行。", children: [] },
+      { raw: quote, children: [] },
+    ]);
+  });
+
   it("makes unordered item content child blocks when pasting", () => {
     const text = [
       "- **领域码识别**：",
