@@ -2808,6 +2808,7 @@ export interface MessageArgs {
   "settings-could-not-load-asset-filename-format": {};
   "settings-could-not-load-automatic-update-preference": {};
   "settings-could-not-load-block-reference-preference": {};
+  "settings-could-not-load-collapse-guide-line-always-fold": {};
   "settings-could-not-load-collapse-toggle-hover-left": {};
   "settings-could-not-load-collapsed-copy-preference": {};
   "settings-could-not-load-editor-command": { "id": string | number };
@@ -2930,6 +2931,7 @@ export interface MessageArgs {
   "settings-search-clipboard-properties": {};
   "settings-search-closers-selections-backspace": {};
   "settings-search-code-blocks-line-wrapping-long-lines": {};
+  "settings-search-collapse-guide-line-always-fold": {};
   "settings-search-collapse-toggle-hover-left": {};
   "settings-search-comment-author-name-margin-reply": {};
   "settings-search-comment-threads-hide-show": {};
@@ -3042,6 +3044,8 @@ export interface MessageArgs {
   "settings-ui-carry-over-header": {};
   "settings-ui-carry-over-keeps-context": {};
   "settings-ui-click-a-block-reference-to-zoom-in": {};
+  "settings-ui-collapse-guide-line-always-fold": {};
+  "settings-ui-collapse-guide-line-always-fold-hint": {};
   "settings-ui-collapse-toggle-hover-left": {};
   "settings-ui-collapse-toggle-hover-left-hint": {};
   "settings-ui-comment-margin": {};
@@ -3494,6 +3498,7 @@ export interface MessageArgs {
   "toast-save-breadcrumb-sticky-failed": {};
   "toast-save-capture-enter-failed": {};
   "toast-save-codemirror-failed": {};
+  "toast-save-collapse-guide-line-always-fold-failed": {};
   "toast-save-collapse-toggle-hover-left-failed": {};
   "toast-save-comment-author-failed": {};
   "toast-save-comment-prompt-failed": {};

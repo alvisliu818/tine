@@ -88,6 +88,7 @@ import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
 import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
+import { collapseGuideLineAlwaysFold, setCollapseGuideLineAlwaysFold } from "../collapseGuideSetting";
 import { FlattenOutlineSettings } from "./FlattenOutlineSettings";
 import { ContextCycleSettings } from "./ContextCycleSettings";
 import { ThemeChoice } from "./ThemeChoice";
@@ -601,6 +602,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       <FlattenOutlineSettings />
       <Field setting={settings["settings-ui-collapse-toggle-hover-left"]}>
         <Toggle on={collapseToggleHoverLeft()} onClick={() => setCollapseToggleHoverLeft(!collapseToggleHoverLeft())} />
+      </Field>
+      <Field setting={settings["settings-ui-collapse-guide-line-always-fold"]}>
+        <Toggle on={collapseGuideLineAlwaysFold()} onClick={() => setCollapseGuideLineAlwaysFold(!collapseGuideLineAlwaysFold())} />
       </Field>
       <ContextCycleSettings />
       <Field setting={settings["settings-ui-document-mode"]}>

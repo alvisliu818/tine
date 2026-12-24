@@ -13,11 +13,13 @@ import { setGraphMeta } from "../graphSession";
 import type { BlockDto, PageDto } from "../types";
 import { LiveRefGroup } from "./LiveRefGroup";
 import { foldsByDefaultInResults, refDefaultOpenBlocksLevel } from "../refOpenLevel";
+import { resetCollapseGuideLineSettingForTests } from "../collapseGuideSetting";
 
 beforeAll(async () => { await initParser(); });
 afterEach(() => {
   resetStore();
   setGraphMeta(null);
+  resetCollapseGuideLineSettingForTests(true);
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
@@ -97,6 +99,7 @@ describe("the default open level of references (GH #793)", () => {
   });
 
   it("opening and closing a row by hand still works, on the view's copy only", async () => {
+    resetCollapseGuideLineSettingForTests(false);
     meta(2);
     const { root, shown, writes, dispose } = await mount("ref");
     try {

@@ -9,6 +9,7 @@ import { editingId, endEdit } from "../editorController";
 import { bumpGraphEpoch } from "../graphSession";
 import { installKeybindings } from "../keybindings";
 import { initParser } from "../render/parse";
+import { resetCollapseGuideLineSettingForTests } from "../collapseGuideSetting";
 import { editorIn } from "../tests/editorDriver";
 import type { BlockDto, PageRead } from "../types";
 import { Block, SurfaceContext } from "./Block";
@@ -17,7 +18,7 @@ let disposeKeys: () => void;
 beforeAll(async () => { await initParser(); disposeKeys = installKeybindings(); });
 afterAll(() => disposeKeys());
 afterEach(() => {
-  endEdit("page-navigation"); resetStore(); bumpGraphEpoch(); vi.restoreAllMocks(); document.body.replaceChildren();
+  endEdit("page-navigation"); resetStore(); bumpGraphEpoch(); resetCollapseGuideLineSettingForTests(true); vi.restoreAllMocks(); document.body.replaceChildren();
 });
 const leaf = (id: string, raw: string, children: BlockDto[] = []): BlockDto => ({ id, raw, children, collapsed: false });
 const page = (name: string, blocks: BlockDto[], format: "md" | "org"): PageRead => ({

@@ -103,6 +103,7 @@ import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutS
 import { initContextCycle } from "./contextCycleSetting";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
 import { collapseToggleHoverLeft, initCollapseToggleSetting } from "./collapseToggleSetting";
+import { initCollapseGuideLineSetting } from "./collapseGuideSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
@@ -973,7 +974,7 @@ export function App(): JSX.Element {
     if (root) probeGraphGit();
   }));
   onMount(() => void initSettingsLayout());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initMobileReadingMode(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());

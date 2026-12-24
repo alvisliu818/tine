@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { render } from "solid-js/web";
 import { initParser } from "../render/parse";
 import { resetStore, undo } from "../document";
+import { resetCollapseGuideLineSettingForTests } from "../collapseGuideSetting";
 import { type FeedPage, type Node as StoreNode } from "../document/model";
 import { doc, setDoc } from "../document/model";
 import { Block } from "./Block";
@@ -12,6 +13,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   resetStore();
+  resetCollapseGuideLineSettingForTests(true);
   document.body.innerHTML = "";
 });
 
@@ -72,7 +74,7 @@ describe("collapsed heading blocks", () => {
 });
 
 describe("outline guide descendant collapse", () => {
-  it("collapses or expands every collapsible descendant without folding the guide parent", () => {
+  it("collapses every collapsible descendant by default without folding the guide parent", () => {
     const page: FeedPage = {
       name: "Jul 9th, 2026",
       kind: "journal",
@@ -113,15 +115,26 @@ describe("outline guide descendant collapse", () => {
       expect(doc.byId.leaf.collapsed).toBe(false);
       expect(doc.byId.child.raw).toContain("collapsed:: true");
 
+      // Default preference keeps collapsing even when descendants are folded.
+      guide?.click();
+      expect(doc.byId.child.collapsed).toBe(true);
+      expect(doc.byId.grandchild.collapsed).toBe(true);
+
       undo();
       expect(doc.byId.child.collapsed).toBe(false);
       expect(doc.byId.grandchild.collapsed).toBe(false);
       expect(doc.byId.child.raw).not.toContain("collapsed:: true");
 
+      // Turning the preference off restores the expand-if-folded toggle.
+      resetCollapseGuideLineSettingForTests(false);
       guide?.click();
+      expect(doc.byId.child.collapsed).toBe(true);
+      expect(doc.byId.grandchild.collapsed).toBe(true);
+      expect(guide?.getAttribute("aria-label")).toBe("Expand all descendants");
       guide?.click();
       expect(doc.byId.child.collapsed).toBe(false);
       expect(doc.byId.grandchild.collapsed).toBe(false);
+      expect(guide?.getAttribute("aria-label")).toBe("Collapse all descendants");
     } finally {
       dispose();
     }

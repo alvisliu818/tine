@@ -2,6 +2,7 @@ import { t } from "../../i18n";
 import { createMemo, type JSX } from "solid-js";
 import { collapsibleDescendantIds, node as docNode, setCollapsedDescendants } from "../../document";
 import { bulkCollapseTarget } from "../../collapseToggle";
+import { collapseGuideLineAlwaysFold } from "../../collapseGuideSetting";
 import type { CollapseSurfaceApi } from "../Block";
 import { acceptsPluginColor, type PluginSettingValue } from "../../plugins/settings";
 
@@ -68,12 +69,14 @@ export function CollapseAllBorder(props: { id: string; readOnly: boolean; surfac
         : false;
     })
   );
+  const guideExpands = () => !collapseGuideLineAlwaysFold() && hasCollapsedDescendant();
   const toggleCollapsedDescendants = () => {
     const ids = collapsibleDescendants();
     if (!ids.length || (props.readOnly && !collapseSurface)) return;
-    // OG semantics: any folded descendant means “expand all”; only a completely
-    // open subtree means “collapse all”. The guide parent itself stays open.
-    const next = !hasCollapsedDescendant();
+    // Default: clicking the guide always folds every collapsible descendant.
+    // With the preference off, any folded descendant means “expand all”; only
+    // a completely open subtree means “collapse all”. The guide parent stays open.
+    const next = collapseGuideLineAlwaysFold() ? true : !hasCollapsedDescendant();
     if (collapseSurface) collapseSurface.setMany(ids, next);
     else setCollapsedDescendants(props.id, next);
   };
@@ -81,10 +84,10 @@ export function CollapseAllBorder(props: { id: string; readOnly: boolean; surfac
     <button
       type="button"
       class="block-children-left-border"
-      aria-label={hasCollapsedDescendant() ? t("row-chrome-expand-all-descendants") : t("row-chrome-collapse-all-descendants")}
+      aria-label={guideExpands() ? t("row-chrome-expand-all-descendants") : t("row-chrome-collapse-all-descendants")}
       aria-expanded={!hasCollapsedDescendant()}
       disabled={collapsibleDescendants().length === 0 || (props.readOnly && !collapseSurface)}
-      title={hasCollapsedDescendant() ? t("row-chrome-expand-all-descendants") : t("row-chrome-collapse-all-descendants")}
+      title={guideExpands() ? t("row-chrome-expand-all-descendants") : t("row-chrome-collapse-all-descendants")}
       onClick={(event) => {
         event.stopPropagation();
         toggleCollapsedDescendants();

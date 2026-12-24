@@ -426,6 +426,8 @@ settings-ui-flatten-outline-bullets = 拉平大纲圆点
 settings-ui-flatten-outline-bullets-hint = 在拉平的大纲中显示每个块的圆点。关闭后只保留层级颜色、序号和箭头。默认开启。保存在本设备。
 settings-ui-collapse-toggle-hover-left = 仅悬浮在圆点左侧时显示折叠图标
 settings-ui-collapse-toggle-hover-left-hint = 开启后，只有鼠标移到圆点左侧的展开/折叠区域时才显示三角图标，悬浮正文时不显示。默认关闭。保存在本设备。
+settings-ui-collapse-guide-line-always-fold = 点击缩进线折叠所有后代块
+settings-ui-collapse-guide-line-always-fold-hint = 开启后，点击块左侧的竖向缩进线总是折叠该块的所有后代块；关闭后恢复为“有折叠则展开，否则折叠”。默认开启。保存在本设备。
 settings-ui-context-cycle = 上下文显示循环
 settings-ui-context-cycle-hint = 反链、查询结果和块链接弹窗中的每个链接都有自己的“显示上下文”按钮，按这些步骤循环，每次点击累计展开该链接对应块前后的同级节点。保存在本设备。
 settings-ui-context-cycle-steps = 上下文显示循环步骤
@@ -847,6 +849,8 @@ toast-save-mobile-reading-mode-failed = 无法保存阅读模式偏好。
 settings-could-not-load-mobile-reading-mode = 无法读取阅读模式偏好。
 toast-save-collapse-toggle-hover-left-failed = 无法保存仅悬浮显示折叠图标偏好。
 settings-could-not-load-collapse-toggle-hover-left = 无法读取仅悬浮显示折叠图标偏好。
+toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线折叠偏好。
+settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 
 toast-save-context-cycle-failed = 无法保存上下文显示循环设置。

@@ -5,6 +5,7 @@ import { backend } from "../backend";
 import { editingId, endEdit } from "../editorController";
 import { initParser } from "../render/parse";
 import { resetStore, undo } from "../document";
+import { resetCollapseGuideLineSettingForTests } from "../collapseGuideSetting";
 import { loadSingle } from "../document/workingSet";
 import { doc } from "../document/model";
 import type { BlockDto, PageDto, RefGroup } from "../types";
@@ -19,6 +20,7 @@ beforeAll(async () => {
 afterEach(() => {
   endEdit("page-navigation");
   resetStore();
+  resetCollapseGuideLineSettingForTests(true);
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
@@ -198,6 +200,7 @@ describe("block embed hierarchy", () => {
   // D-20261030-EMB: folds below a block embed's root are the source's own
   // (beta.1 kept them local to the embed surface).
   it("saves recursive guide collapse inside a block embed on the source", async () => {
+    resetCollapseGuideLineSettingForTests(false);
     const targetId = "embed-guide-collapse";
     const { root, dispose } = renderFixture(targetId);
     const childId = `${targetId}-child`;
@@ -230,6 +233,7 @@ describe("block embed hierarchy", () => {
   });
 
   it("keeps recursive guide collapse local to a reference surface", async () => {
+    resetCollapseGuideLineSettingForTests(false);
     const targetId = "reference-guide-collapse";
     const { page, group } = fixture(targetId);
     loadSingle(page);
