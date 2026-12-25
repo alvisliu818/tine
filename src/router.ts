@@ -29,7 +29,7 @@ import { readScrollMemory, writeScrollMemory } from "./scrollMemory";
 import { flushViewStateWrites } from "./document";
 import {
   moveTabOutOfGroup as treeMoveOutOfGroup, moveTabSubtree, removeTabPromoting,
-  rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree,
+  rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree, subtreeEnd,
 } from "./tabTree";
 export type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
 export { sameRoute } from "./routeTypes";
@@ -173,11 +173,18 @@ export interface PaneRouter {
   setActiveTab(id: string): void;
   closeActiveTab(): void;
   closeTab(id: string): Promise<void>;
+  /** Close every unpinned tab except `id` (pinned tabs stay sticky). */
+  closeOtherTabs(id: string): Promise<void>;
+  closeTabsToLeft(id: string): Promise<void>;
+  closeTabsToRight(id: string): Promise<void>;
   reopenClosedTab(): void;
   activateAdjacentTab(dir: 1 | -1): void;
   activateNextTab(): void;
   activatePrevTab(): void;
   togglePin(id: string): void;
+  /** Duplicate a tab (history, current entry, pin and group) right after its
+   *  subtree, focusing the copy. */
+  duplicateTab(id: string): void;
   reorderTab(dragId: string, targetId: string): void;
   moveTabToIndex(tabId: string, index: number): void;
   /** Sidebar tree drag (GH #704): move the tab and its subtree right before
@@ -272,8 +279,15 @@ export function makePdfRoute(filename: string, label: string, state: {
     ...(state.scale !== undefined ? { scale: state.scale } : {}) };
 }
 
+function mintQueryRouteId(): string {
+  queryRouteCounter += 1;
+  return `query-${Date.now().toString(36)}-${queryRouteCounter.toString(36)}`;
+}
+
 function duplicateRoute(route: Route): Route {
-  return route.kind === "pdf" ? { ...route, viewId: mintPdfViewId() } : { ...route };
+  if (route.kind === "pdf") return { ...route, viewId: mintPdfViewId() };
+  if (route.kind === "query") return { ...route, id: mintQueryRouteId() };
+  return { ...route };
 }
 
 export function makeQueryRoute(
@@ -281,10 +295,9 @@ export function makeQueryRoute(
   presentation: QueryPresentation = "search",
   sourceKind: QueryRoute["sourceKind"] = "search"
 ): QueryRoute {
-  queryRouteCounter += 1;
   return {
     kind: "query",
-    id: `query-${Date.now().toString(36)}-${queryRouteCounter.toString(36)}`,
+    id: mintQueryRouteId(),
     sourceKind,
     source,
     presentation,
@@ -1012,6 +1025,67 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     persist();
   }
 
+  /** Close every unpinned tab in `ids`, leaving pinned tabs (sticky) and at
+   *  least one tab open. When the active tab closes, focus `focusId` if it
+   *  survived, else the nearest surviving tab before it. */
+  async function closeMany(ids: readonly string[], focusId?: string): Promise<void> {
+    const wanted = new Set(ids);
+    const current = tabs();
+    const closeable = new Set(
+      current.filter((t) => wanted.has(t.id) && !t.pinned).map((t) => t.id),
+    );
+    if (closeable.size === 0 || current.every((t) => closeable.has(t.id))) return;
+    const activeBefore = activeId();
+    const activeIndex = current.findIndex((t) => t.id === activeBefore);
+    if (closeable.has(activeBefore)) rememberScroll();
+    intentRevision++;
+    let next = current;
+    const closed: { history: Route[]; pos: number }[] = [];
+    for (const tab of current) {
+      if (!closeable.has(tab.id)) continue;
+      for (const entry of tab.history) if (entry.kind === "pdf") retirePdfNavigationIntent(entry.viewId);
+      closed.push({ history: tab.history, pos: tab.pos });
+      next = removeTabPromoting(next, tab.id);
+    }
+    for (const item of closed) {
+      closedTabs.push(item);
+      if (closedTabs.length > CLOSED_CAP) closedTabs.shift();
+    }
+    setTabs(next);
+    if (closeable.has(activeBefore)) {
+      let chosen = focusId ? next.find((t) => t.id === focusId) : undefined;
+      for (let i = Math.min(activeIndex, current.length - 1); !chosen && i >= 0; i--) {
+        chosen = next.find((t) => t.id === current[i]!.id);
+      }
+      chosen ??= next[0];
+      if (chosen) {
+        setActiveId(chosen.id);
+        activateCurrentRoute();
+      }
+    }
+    persist();
+  }
+
+  function closeOtherTabs(id: string): Promise<void> {
+    const list = tabs();
+    if (!list.some((t) => t.id === id)) return Promise.resolve();
+    return closeMany(list.filter((t) => t.id !== id).map((t) => t.id), id);
+  }
+
+  function closeTabsToLeft(id: string): Promise<void> {
+    const list = tabs();
+    const index = list.findIndex((t) => t.id === id);
+    if (index <= 0) return Promise.resolve();
+    return closeMany(list.slice(0, index).map((t) => t.id), id);
+  }
+
+  function closeTabsToRight(id: string): Promise<void> {
+    const list = tabs();
+    const index = list.findIndex((t) => t.id === id);
+    if (index < 0 || index >= list.length - 1) return Promise.resolve();
+    return closeMany(list.slice(index + 1).map((t) => t.id), id);
+  }
+
   /** Reopen the most-recently-closed tab (Ctrl+Shift+T), restoring its full
    *  back/forward history and the entry it was on, and focusing it. No-op if no
    *  tab has been closed this session (the stack is in-memory only). */
@@ -1056,6 +1130,36 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     const pinned = rest.filter((x) => x.pinned);
     const unpinned = rest.filter((x) => !x.pinned);
     setTabs(settleTabTree([...pinned, updated, ...unpinned]));
+    persist();
+  }
+
+  /** Duplicate a tab with full back/forward history, pin state and group,
+   *  placing the copy right after its subtree so tree order stays valid. */
+  function duplicateTab(id: string) {
+    const list = tabs();
+    const index = list.findIndex((t) => t.id === id);
+    if (index < 0) return;
+    const source = list[index]!;
+    if (activeId() === id) rememberScroll();
+    const scroll = scrollByRoute.get(tabRoute(source));
+    const history = source.history.map(duplicateRoute);
+    const copy: Tab = {
+      id: newId(),
+      history,
+      pos: Math.min(Math.max(0, source.pos), history.length - 1),
+      pinned: source.pinned,
+      parent: source.parent,
+      collapsed: false,
+    };
+    const end = subtreeEnd(list, index);
+    const next = settleTabTree([...list.slice(0, end), copy, ...list.slice(end)]);
+    const added = next.find((t) => t.id === copy.id);
+    if (!added) return;
+    if (typeof scroll === "number" && scroll > 0) scrollByRoute.set(tabRoute(added), scroll);
+    intentRevision++;
+    setTabs(next);
+    setActiveId(added.id);
+    activateCurrentRoute();
     persist();
   }
 
@@ -1259,11 +1363,15 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     setActiveTab,
     closeActiveTab,
     closeTab,
+    closeOtherTabs,
+    closeTabsToLeft,
+    closeTabsToRight,
     reopenClosedTab,
     activateAdjacentTab,
     activateNextTab,
     activatePrevTab,
     togglePin,
+    duplicateTab,
     reorderTab,
     moveTabToIndex,
     moveTabInTree,
@@ -1481,6 +1589,22 @@ export function closeActiveTab() {
 
 export function closeTab(id: string) {
   return focusedRouterInstance().closeTab(id);
+}
+
+export function closeOtherTabs(id: string) {
+  return focusedRouterInstance().closeOtherTabs(id);
+}
+
+export function closeTabsToLeft(id: string) {
+  return focusedRouterInstance().closeTabsToLeft(id);
+}
+
+export function closeTabsToRight(id: string) {
+  return focusedRouterInstance().closeTabsToRight(id);
+}
+
+export function duplicateTab(id: string) {
+  focusedRouterInstance().duplicateTab(id);
 }
 
 export function reopenClosedTab() {

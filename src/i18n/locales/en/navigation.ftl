@@ -154,6 +154,20 @@ tab-bar-open-tabs = Open tabs
 
 tab-bar-open-in-floating-window = Open in floating window
 
+tab-bar-new-tab = New tab
+
+tab-bar-duplicate-tab = Duplicate tab
+
+tab-bar-pin-tab = Pin tab
+
+tab-bar-unpin-tab = Unpin tab
+
+tab-bar-close-other-tabs = Close other tabs
+
+tab-bar-close-tabs-to-the-left = Close tabs to the left
+
+tab-bar-close-tabs-to-the-right = Close tabs to the right
+
 tab-bar-move-out-of-group = Move out of group
 
 tab-bar-expand-group = Expand

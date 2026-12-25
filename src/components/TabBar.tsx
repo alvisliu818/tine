@@ -24,6 +24,52 @@ export function closeOffered(router: PaneRouter, t: Tab): boolean {
     && (layoutHasMultiplePanes(layoutRoot(windowId)) || windowId !== MAIN_WINDOW_ID));
 }
 
+type TabMenuEntry =
+  | { kind: "action"; id: string; label: string; run: () => void; disabled?: boolean }
+  | { kind: "separator" };
+
+/** Actions for a tab's right-click menu. Bulk closes keep pinned (sticky) tabs
+ *  open, matching the single-tab close's explicit confirm rule. */
+function buildTabMenuEntries(router: PaneRouter, tabId: string): TabMenuEntry[] {
+  const list = router.tabs();
+  const index = list.findIndex((t) => t.id === tabId);
+  const tab = list[index];
+  if (!tab) return [];
+  const unpinnedOthers = list.some((t) => t.id !== tabId && !t.pinned);
+  const unpinnedLeft = list.slice(0, index).some((t) => !t.pinned);
+  const unpinnedRight = list.slice(index + 1).some((t) => !t.pinned);
+  const entries: TabMenuEntry[] = [
+    { kind: "action", id: "new", label: translate("tab-bar-new-tab"), run: () => router.openInNewTab({ kind: "journals" }, true) },
+    { kind: "action", id: "duplicate", label: translate("tab-bar-duplicate-tab"), run: () => router.duplicateTab(tab.id) },
+    { kind: "action", id: "pin", label: tab.pinned ? translate("tab-bar-unpin-tab") : translate("tab-bar-pin-tab"), run: () => router.togglePin(tab.id) },
+  ];
+  if (tab.parent !== null) {
+    entries.push({ kind: "action", id: "ungroup", label: translate("tab-bar-move-out-of-group"), run: () => router.moveTabOutOfGroup(tab.id) });
+  }
+  if (workspaceWindowsSupported()) {
+    entries.push(
+      { kind: "separator" },
+      {
+        kind: "action",
+        id: "floating",
+        label: translate("tab-bar-open-in-floating-window"),
+        run: () => {
+          const current = router.tabs().find((t) => t.id === tab.id);
+          if (current) openRouteInFloatingWindow(router.tabRoute(current));
+        },
+      },
+    );
+  }
+  entries.push(
+    { kind: "separator" },
+    { kind: "action", id: "close", label: translate("tab-bar-close-tab"), disabled: !closeOffered(router, tab), run: () => void router.closeTab(tab.id) },
+    { kind: "action", id: "close-others", label: translate("tab-bar-close-other-tabs"), disabled: !unpinnedOthers, run: () => void router.closeOtherTabs(tab.id) },
+    { kind: "action", id: "close-left", label: translate("tab-bar-close-tabs-to-the-left"), disabled: !unpinnedLeft, run: () => void router.closeTabsToLeft(tab.id) },
+    { kind: "action", id: "close-right", label: translate("tab-bar-close-tabs-to-the-right"), disabled: !unpinnedRight, run: () => void router.closeTabsToRight(tab.id) },
+  );
+  return entries;
+}
+
 const MAX_TITLE = 32;
 const DRAG_THRESHOLD_PX = 4;
 
@@ -275,10 +321,23 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
   let tabMenuEl: HTMLDivElement | undefined;
   const dismissTabMenu = () => setTabMenu(null);
   const openTabMenu = (tabId: string, event: MouseEvent) => {
-    if (!workspaceWindowsSupported()) return;
     event.preventDefault();
     event.stopPropagation();
     setTabMenu({ tabId, x: event.clientX, y: event.clientY });
+  };
+  const tabMenuEntriesNow = () => {
+    const menu = tabMenu();
+    return menu ? buildTabMenuEntries(router, menu.tabId) : [];
+  };
+  const tabMenuStyle = () => {
+    const menu = tabMenu()!;
+    const entries = tabMenuEntriesNow();
+    const actions = entries.filter((entry) => entry.kind === "action").length;
+    const height = 8 + actions * 31 + (entries.length - actions) * 9;
+    return {
+      left: `${Math.max(6, Math.min(menu.x, ownerWindow.innerWidth - 226))}px`,
+      top: `${Math.max(6, Math.min(menu.y, ownerWindow.innerHeight - height - 6))}px`,
+    };
   };
   createEffect(() => {
     if (!tabMenu()) return;
@@ -831,10 +890,7 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                 class="ctx-menu tab-context-menu"
                 role="menu"
                 aria-label={translate("tab-bar-open-tabs")}
-                style={{
-                  left: `${Math.max(6, Math.min(menu().x, ownerWindow.innerWidth - 226))}px`,
-                  top: `${Math.max(6, Math.min(menu().y, ownerWindow.innerHeight - 48))}px`,
-                }}
+                style={tabMenuStyle()}
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
                   if (e.key !== "Escape") return;
@@ -843,19 +899,31 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                   dismissTabMenu();
                 }}
               >
-                <button
-                  type="button"
-                  class="ctx-item ctx-page-item"
-                  role="menuitem"
-                  data-tab-menu-action="floating"
-                  onClick={() => {
-                    const tab = router.tabs().find((item) => item.id === menu().tabId);
-                    if (tab) openRouteInFloatingWindow(router.tabRoute(tab));
-                    dismissTabMenu();
-                  }}
-                >
-                  {translate("tab-bar-open-in-floating-window")}
-                </button>
+                <For each={tabMenuEntriesNow()}>
+                  {(entry) =>
+                    entry.kind === "separator" ? (
+                      <div class="ctx-sep" role="separator" />
+                    ) : (
+                      <button
+                        type="button"
+                        class="ctx-item ctx-page-item"
+                        classList={{ "ctx-disabled": !!entry.disabled }}
+                        role="menuitem"
+                        disabled={entry.disabled}
+                        aria-disabled={entry.disabled || undefined}
+                        data-tab-menu-action={entry.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (entry.disabled) return;
+                          dismissTabMenu();
+                          entry.run();
+                        }}
+                      >
+                        {entry.label}
+                      </button>
+                    )
+                  }
+                </For>
               </div>
             </div>
           </FloatingPortal>

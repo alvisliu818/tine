@@ -734,3 +734,115 @@ describe("TabBar overflow overview", () => {
     }
   });
 });
+
+describe("TabBar tab context menu actions", () => {
+  async function openMenuOn(root: HTMLElement, index: number): Promise<void> {
+    const tabEl = root.querySelectorAll<HTMLElement>(".tab")[index]!;
+    tabEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 }));
+    await vi.waitFor(() => expect(document.querySelector(".tab-context-menu")).toBeTruthy());
+  }
+  const action = (id: string) => document.querySelector<HTMLButtonElement>(`[data-tab-menu-action="${id}"]`)!;
+  const mount = (names: string[]) => {
+    resetPaneLayoutToSingle(pageSnapshot(names));
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar router={paneRouter("main")} />, root);
+    return { root, dispose };
+  };
+
+  it("lists the tab actions and duplicates the clicked tab in a new focused tab", async () => {
+    const { root, dispose } = mount(["A", "B"]);
+    try {
+      await openMenuOn(root, 1);
+      expect(
+        [...document.querySelectorAll<HTMLButtonElement>(".tab-context-menu [data-tab-menu-action]")]
+          .map((item) => item.dataset.tabMenuAction),
+      ).toEqual(["new", "duplicate", "pin", "floating", "close", "close-others", "close-left", "close-right"]);
+      expect(action("duplicate").textContent).toBe("Duplicate tab");
+      action("duplicate").click();
+      const router = paneRouter("main");
+      expect(document.querySelector(".tab-context-menu")).toBeNull();
+      expect(namesForPane("main")).toEqual(["A", "B", "B"]);
+      expect(router.activeId()).toBe(router.tabs()[2].id);
+      expect(tabRoute(router.activeTab())).toMatchObject({ kind: "page", name: "B" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("disables close and bulk-close actions on a lone journals tab", async () => {
+    resetPaneLayoutToSingle(journalsSnapshot());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar router={paneRouter("main")} />, root);
+    try {
+      await openMenuOn(root, 0);
+      for (const id of ["close", "close-others", "close-left", "close-right"]) {
+        expect(action(id).disabled, id).toBe(true);
+        expect(action(id).getAttribute("aria-disabled")).toBe("true");
+      }
+      expect(action("pin").disabled).toBe(false);
+      expect(action("duplicate").disabled).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("pins and unpins a tab, then closes the tabs to its right", async () => {
+    const { root, dispose } = mount(["A", "B", "C"]);
+    try {
+      const router = paneRouter("main");
+      await openMenuOn(root, 1); // B
+      expect(action("pin").textContent).toBe("Pin tab");
+      action("pin").click();
+      expect(router.tabs()[0].pinned).toBe(true);
+      await openMenuOn(root, 0); // pinned B is now first
+      expect(action("pin").textContent).toBe("Unpin tab");
+      action("pin").click();
+      // Unpinned B stays first: [B, A, C].
+      await openMenuOn(root, 0);
+      expect(action("close-right").disabled).toBe(false);
+      action("close-right").click();
+      expect(namesForPane("main")).toEqual(["B"]);
+      expect(router.activeId()).toBe(router.tabs()[0].id);
+      await openMenuOn(root, 0);
+      expect(action("close-others").disabled).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("closes the clicked tab and opens a new journals tab", async () => {
+    const { root, dispose } = mount(["A", "B"]);
+    try {
+      const router = paneRouter("main");
+      await openMenuOn(root, 1); // B
+      action("close").click();
+      expect(namesForPane("main")).toEqual(["A"]);
+      expect(router.tabs()).toHaveLength(1);
+      await openMenuOn(root, 0);
+      expect(action("close").disabled).toBe(true);
+      action("new").click();
+      expect(namesForPane("main")).toEqual(["A", "Journals"]);
+      expect(router.activeId()).toBe(router.tabs()[1].id);
+      expect(tabRoute(router.activeTab())).toEqual({ kind: "journals" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("closes the other tabs from a background tab and focuses the kept tab", async () => {
+    const { root, dispose } = mount(["A", "B", "C"]);
+    try {
+      const router = paneRouter("main");
+      expect(router.activeId()).toBe(router.tabs()[0].id); // A active
+      await openMenuOn(root, 1); // right-click background B
+      action("close-others").click();
+      expect(namesForPane("main")).toEqual(["B"]);
+      expect(router.activeId()).toBe(router.tabs()[0].id);
+      expect(tabRoute(router.activeTab())).toMatchObject({ name: "B" });
+    } finally {
+      dispose();
+    }
+  });
+});

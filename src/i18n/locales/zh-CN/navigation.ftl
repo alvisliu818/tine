@@ -152,6 +152,20 @@ tab-bar-open-tabs = 已打开的标签页
 
 tab-bar-open-in-floating-window = 在悬浮窗中打开
 
+tab-bar-new-tab = 新建标签页
+
+tab-bar-duplicate-tab = 复制标签页
+
+tab-bar-pin-tab = 固定标签页
+
+tab-bar-unpin-tab = 取消固定标签页
+
+tab-bar-close-other-tabs = 关闭其他标签页
+
+tab-bar-close-tabs-to-the-left = 关闭左侧标签页
+
+tab-bar-close-tabs-to-the-right = 关闭右侧标签页
+
 tab-bar-move-out-of-group = 移出分组
 
 tab-bar-expand-group = 展开

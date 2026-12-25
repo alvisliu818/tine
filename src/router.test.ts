@@ -21,6 +21,11 @@ import {
   openQueryInNewTab,
   updateActiveQuery,
   replaceActiveRoute,
+  duplicateTab,
+  closeOtherTabs,
+  closeTabsToLeft,
+  closeTabsToRight,
+  mainPaneRouter,
 } from "./router";
 import { setNavReuseTabs } from "./navSettings";
 import { doc, setDoc } from "./document/model";
@@ -73,6 +78,94 @@ it("keeps a tab opened while pinned close confirmation is pending", async () => 
   expect(tabs().some((tab) => tab.id === newId)).toBe(true);
   expect(tabs().some((tab) => tab.id === closingId)).toBe(false);
   vi.restoreAllMocks();
+});
+
+describe("tab context-menu operations", () => {
+  const page = (name: string) => ({ kind: "page" as const, name, pageKind: "page" as const });
+  const names = () => tabs().map((tab) => {
+    const r = tabRoute(tab);
+    return r.kind === "page" ? r.name : r.kind;
+  });
+
+  it("duplicates a tab with its history, position and pin, focusing the copy", () => {
+    openInNewTab(page("A"), true);
+    openPage("B");
+    const sourceId = activeId();
+    const source = activeTab();
+    expect(source.history).toHaveLength(2);
+    openInNewTab(page("C"), true);
+    setActiveTab(sourceId);
+    duplicateTab(sourceId);
+    const copyId = activeId();
+    expect(copyId).not.toBe(sourceId);
+    expect(names()).toEqual(["journals", "B", "B", "C"]);
+    const copy = activeTab();
+    expect(copy.id).toBe(copyId);
+    expect(copy.pos).toBe(source.pos);
+    expect(copy.pinned).toBe(source.pinned);
+    expect(copy.history).toHaveLength(2);
+    expect(copy.history).not.toBe(source.history);
+    expect(copy.history[0]).not.toBe(source.history[0]);
+    expect(sameRoute(tabRoute(copy), tabRoute(source))).toBe(true);
+  });
+
+  it("mints a fresh query identity when duplicating a query tab", () => {
+    const first = openQueryInNewTab("alpha", "table", true);
+    duplicateTab(activeId());
+    const second = route();
+    expect(second.kind).toBe("query");
+    if (second.kind === "query" && first.kind === "query") {
+      expect(second.id).not.toBe(first.id);
+      expect(second.source).toBe("alpha");
+      expect(second.sourceKind).toBe("search");
+      expect(second.presentation).toBe("table");
+    }
+  });
+
+  it("duplicates a nested tab as a sibling after its subtree", () => {
+    openInNewTab(page("A"), true);
+    openInNewTab(page("B"), true);
+    const bId = activeId();
+    openInNewTab(page("C"), true);
+    const cId = activeId();
+    mainPaneRouter.moveTabInTree(cId, null, 1);
+    expect(names()).toEqual(["journals", "A", "B", "C"]);
+    expect(tabs().find((t) => t.id === cId)?.parent).toBe(bId);
+    mainPaneRouter.duplicateTab(bId);
+    expect(names()).toEqual(["journals", "A", "B", "C", "B"]);
+    const copy = tabs().find((t) => t.id === activeId())!;
+    expect(copy.parent).toBeNull();
+    expect(tabs().find((t) => t.id === cId)?.parent).toBe(bId);
+  });
+
+  it("closes other unpinned tabs, keeps pinned tabs, and focuses the kept tab", async () => {
+    openInNewTab(page("A"), true);
+    const aId = activeId();
+    openInNewTab(page("P"), true);
+    const pId = activeId();
+    togglePin(pId);
+    openInNewTab(page("B"), true);
+    openInNewTab(page("C"), true);
+    await closeOtherTabs(aId);
+    expect(names()).toEqual(["P", "A"]);
+    expect(activeId()).toBe(aId);
+    expect(tabRoute(tabs().find((t) => t.id === pId)!)).toMatchObject({ kind: "page", name: "P" });
+  });
+
+  it("closes unpinned tabs to the left or right and skips pinned tabs", async () => {
+    openInNewTab(page("A"), true);
+    const aId = activeId();
+    openInNewTab(page("B"), true);
+    openInNewTab(page("C"), true);
+    togglePin(aId);
+    expect(names()).toEqual(["A", "journals", "B", "C"]);
+    const bId = tabs().find((t) => tabRoute(t).kind === "page" && (tabRoute(t) as { name: string }).name === "B")!.id;
+    await closeTabsToRight(bId);
+    expect(names()).toEqual(["A", "journals", "B"]);
+    await closeTabsToLeft(bId);
+    expect(names()).toEqual(["A", "B"]);
+    expect(activeId()).toBe(bId);
+  });
 });
 
 describe("independent empty query workspaces (GH #172)", () => {
