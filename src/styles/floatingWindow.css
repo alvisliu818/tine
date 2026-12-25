@@ -1,9 +1,11 @@
 /* Compact floating window shell (native workspace popup for blocks/tabs) and
    the shared popup entry points that open it. */
 .floating-window-topbar {
+  height: 32px;
+  flex: 0 0 32px;
   justify-content: space-between;
   gap: 6px;
-  padding-inline: 12px;
+  padding-inline: 10px;
 }
 .floating-window-title {
   flex: 1 1 auto;
@@ -11,8 +13,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--text-primary);
   user-select: none;
 }
@@ -20,7 +23,16 @@
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
+}
+.floating-window-topbar .icon-btn {
+  padding: 4px;
+  border-radius: 5px;
+}
+.floating-window-topbar .nav-icon {
+  width: 16px;
+  height: 16px;
+  flex-basis: 16px;
 }
 .floating-window-pin {
   flex: 0 0 auto;
