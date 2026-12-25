@@ -114,18 +114,23 @@ describe("outline guide descendant collapse", () => {
       expect(doc.byId.grandchild.collapsed).toBe(true);
       expect(doc.byId.leaf.collapsed).toBe(false);
       expect(doc.byId.child.raw).toContain("collapsed:: true");
+      expect(guide?.getAttribute("aria-label")).toBe("Expand all descendants");
 
-      // Default preference keeps collapsing even when descendants are folded.
+      // With every descendant folded, the next click expands them all.
       guide?.click();
-      expect(doc.byId.child.collapsed).toBe(true);
-      expect(doc.byId.grandchild.collapsed).toBe(true);
-
-      undo();
       expect(doc.byId.child.collapsed).toBe(false);
       expect(doc.byId.grandchild.collapsed).toBe(false);
       expect(doc.byId.child.raw).not.toContain("collapsed:: true");
+      expect(guide?.getAttribute("aria-label")).toBe("Collapse all descendants");
 
-      // Turning the preference off restores the expand-if-folded toggle.
+      undo();
+      expect(doc.byId.child.collapsed).toBe(true);
+      expect(doc.byId.grandchild.collapsed).toBe(true);
+      undo();
+      expect(doc.byId.child.collapsed).toBe(false);
+      expect(doc.byId.grandchild.collapsed).toBe(false);
+
+      // Turning the preference off restores the expand-if-any-folded toggle.
       resetCollapseGuideLineSettingForTests(false);
       guide?.click();
       expect(doc.byId.child.collapsed).toBe(true);
@@ -135,6 +140,49 @@ describe("outline guide descendant collapse", () => {
       expect(doc.byId.child.collapsed).toBe(false);
       expect(doc.byId.grandchild.collapsed).toBe(false);
       expect(guide?.getAttribute("aria-label")).toBe("Collapse all descendants");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("collapses all descendants from a partially folded state under the default preference", () => {
+    const page: FeedPage = {
+      name: "Jul 9th, 2026",
+      kind: "journal",
+      title: "Jul 9th, 2026",
+      preBlock: null,
+      roots: ["root"],
+      format: "md",
+      readOnly: false,
+      guide: false,
+    };
+    setDoc({
+      byId: {
+        root: node("root", "Root", null, ["child"]),
+        child: node("child", "Child", "root", ["grandchild"]),
+        grandchild: node("grandchild", "Grandchild", "child", ["great"], true),
+        great: node("great", "Great", "grandchild"),
+      },
+      pages: [page],
+      feed: [page.name],
+      loaded: true,
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => <Block id="root" />, host);
+    try {
+      const guide = host.querySelector<HTMLButtonElement>(
+        `[data-block-id="root"] > .block-children-container > button.block-children-left-border`
+      )!;
+      expect(guide.getAttribute("aria-label")).toBe("Collapse all descendants");
+      guide.click();
+      expect(doc.byId.child.collapsed).toBe(true);
+      expect(doc.byId.grandchild.collapsed).toBe(true);
+      expect(guide.getAttribute("aria-label")).toBe("Expand all descendants");
+      guide.click();
+      expect(doc.byId.child.collapsed).toBe(false);
+      expect(doc.byId.grandchild.collapsed).toBe(false);
     } finally {
       dispose();
     }

@@ -1,7 +1,6 @@
 import { t } from "../../i18n";
 import { createMemo, type JSX } from "solid-js";
 import { collapsibleDescendantIds, node as docNode, setCollapsedDescendants } from "../../document";
-import { bulkCollapseTarget } from "../../collapseToggle";
 import { collapseGuideLineAlwaysFold } from "../../collapseGuideSetting";
 import type { CollapseSurfaceApi } from "../Block";
 import { acceptsPluginColor, type PluginSettingValue } from "../../plugins/settings";
@@ -61,22 +60,29 @@ export function rowDecorationClasses(threadLines: ThreadLineDecoration): Record<
 export function CollapseAllBorder(props: { id: string; readOnly: boolean; surface: CollapseSurfaceApi | null }): JSX.Element {
   const collapseSurface = props.surface;
   const collapsibleDescendants = createMemo(() => collapsibleDescendantIds(props.id));
-  const hasCollapsedDescendant = createMemo(() =>
-    !bulkCollapseTarget(collapsibleDescendants(), (id) => {
-      const descendant = docNode(id);
-      return descendant
-        ? collapseSurface?.collapsed(id, descendant.collapsed) ?? descendant.collapsed
-        : false;
-    })
-  );
-  const guideExpands = () => !collapseGuideLineAlwaysFold() && hasCollapsedDescendant();
+  const descendantCollapsed = (id: string) => {
+    const descendant = docNode(id);
+    return descendant
+      ? collapseSurface?.collapsed(id, descendant.collapsed) ?? descendant.collapsed
+      : false;
+  };
+  const hasCollapsedDescendant = createMemo(() => collapsibleDescendants().some(descendantCollapsed));
+  const allDescendantsCollapsed = createMemo(() => {
+    const ids = collapsibleDescendants();
+    return ids.length > 0 && ids.every(descendantCollapsed);
+  });
+  const guideExpands = () =>
+    collapseGuideLineAlwaysFold() ? allDescendantsCollapsed() : hasCollapsedDescendant();
   const toggleCollapsedDescendants = () => {
     const ids = collapsibleDescendants();
     if (!ids.length || (props.readOnly && !collapseSurface)) return;
-    // Default: clicking the guide always folds every collapsible descendant.
-    // With the preference off, any folded descendant means “expand all”; only
-    // a completely open subtree means “collapse all”. The guide parent stays open.
-    const next = collapseGuideLineAlwaysFold() ? true : !hasCollapsedDescendant();
+    // Default: fold every collapsible descendant; once they are all folded, the
+    // next click expands them all. With the preference off, any folded
+    // descendant means “expand all”; only a completely open subtree folds.
+    // The guide parent stays open.
+    const next = collapseGuideLineAlwaysFold()
+      ? !allDescendantsCollapsed()
+      : !hasCollapsedDescendant();
     if (collapseSurface) collapseSurface.setMany(ids, next);
     else setCollapsedDescendants(props.id, next);
   };

@@ -38,7 +38,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-flatten-outline-arrows` | `settings-ui-flatten-outline-arrows` | Flatten outline arrows | Basic |
 | `settings-ui-flatten-outline-bullets` | `settings-ui-flatten-outline-bullets` | Flatten outline bullets | Basic |
 | `settings-ui-collapse-toggle-hover-left` | `settings-ui-collapse-toggle-hover-left` | Show the fold icon only left of the bullet | Basic |
-| `settings-ui-collapse-guide-line-always-fold` | `settings-ui-collapse-guide-line-always-fold` | Clicking a guide line collapses all descendants | Basic |
+| `settings-ui-collapse-guide-line-always-fold` | `settings-ui-collapse-guide-line-always-fold` | Clicking a guide line folds all descendants first | Basic |
 | `settings-ui-context-cycle` | `settings-ui-context-cycle` | Show-context cycle | Basic |
 | `settings-ui-document-mode` | `settings-ui-document-mode` | Document mode | Basic |
 | `settings-ui-document-mode-enter-creates-a-new-block` | `settings-ui-document-mode-enter-creates-a-new-block` | Document-mode Enter creates a new block | Basic |
