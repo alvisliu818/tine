@@ -935,6 +935,46 @@ describe("InlineText", () => {
   });
 });
 
+describe("links with a code label inside emphasis", () => {
+  // lsdoc keeps the code node but leaves `[`/`](url)` as plain text when such a
+  // link sits inside bold/italic/strike; the renderer rebuilds the link.
+  const linkMd =
+    "**0.1　进程入口 [`atguigu/main.py`](pycharm://open?file=E:/HOME/Code/ai/ecommerce/customer-service/atguigu/main.py&line=1)**";
+
+  it("renders the link inside bold instead of literal brackets", () => {
+    const out = html(() => InlineText({ text: linkMd }) as JSX.Element);
+    expect(out).toContain('class="external-link"');
+    expect(out).toContain("<strong>");
+    expect(out).toContain(">atguigu/main.py</code>");
+    expect(out).not.toContain("](");
+    expect(out).not.toContain("[`");
+  });
+
+  it("renders the repaired link through the block body with spans", () => {
+    const out = blk(parseBlock(linkMd, false));
+    expect(out).toContain('class="external-link"');
+    expect(out).toContain(">atguigu/main.py</code>");
+    expect(out).not.toContain("](");
+  });
+
+  it("repairs several code-labelled links in one emphasis and keeps surrounding text", () => {
+    const out = blk(parseBlock("**a [`a.py`](https://example.com/a) b [`b.py`](https://example.com/b) c**", false));
+    expect(out.match(/class="external-link"/g)?.length).toBe(2);
+    expect(out).toContain(">a.py</code>");
+    expect(out).toContain(">b.py</code>");
+    expect(out).not.toContain("](");
+    expect(out).toContain(" b ");
+    expect(out).toContain(" c");
+  });
+
+  it("leaves an outside-emphasis code-labelled link unchanged", () => {
+    const out = blk(parseBlock("[`a.py`](pycharm://open?file=E:/x.py&line=1)", false));
+    expect(out.match(/class="external-link"/g)?.length).toBe(1);
+    expect(out).toContain(">a.py</code>");
+    expect(out).not.toContain("](");
+  });
+});
+
 // A page reference shows the target page's `icon::` as a prefix (OG parity). The
 // icon is fetched async + batched, so these await the resource resolving.
 describe("inline page-icon prefix", () => {

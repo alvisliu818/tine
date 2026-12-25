@@ -30,7 +30,7 @@ import { anchorDecision, hasWebUrlPrefix, isSchemeLess, type AnchorDecision } fr
 import { copyImageFromSrc } from "../copyImage";
 import { parseBlock, parserReady } from "./parse";
 import { mime_from_path } from "./wasm/lsdoc_wasm";
-import type { Inline, MacroInline, TimestampInline, EmailValue, Block as AstBlock, Format, Span } from "./ast";
+import type { Inline, MacroInline, TimestampInline, EmailValue, Block as AstBlock, Format, Span, Url } from "./ast";
 import type { PageKind } from "../types";
 import { timestampText } from "./renderedText";
 import { EmojiText } from "./emoji";
@@ -40,7 +40,7 @@ import { linkTarget, ownerPath, resolvedTarget, type LinkDestination } from "../
 import { pageIdentityKey } from "../pageIdentity";
 import { pageIcon } from "../pageIconBatch";
 import { PageIcon } from "../components/PageIcon";
-import { coarseSpanAttrs, literalSpanAttrs, rebulletedSourceByteToRawByte, utf8ByteToUtf16Offset, type SpanDomAttrs } from "./spans";
+import { coarseSpanAttrs, literalSpanAttrs, rebulletedSourceByteToRawByte, utf8ByteToUtf16Offset, utf8ByteLength, type SpanDomAttrs } from "./spans";
 import { QuoteHighlightContext } from "./quoteHighlight";
 import { renderPlain, renderQuotedPlain } from "./plainText";
 import { literalBlockOfLine } from "../editor/literalLines";
@@ -67,7 +67,7 @@ import { SourceTaskCheckbox } from "../components/SourceTaskCheckbox";
 import { blockRef, setRaw, flushPage, formatForPage, formatForBlock, isBlockRefUuid, node as docNode, pageHeaderProperties } from "../document";
 import { PaneContext, focusedPaneId, openRouteInOtherPane } from "../panes";
 import { isQueryMacroName, queryMacroExtentAtSpan, type MacroExtent } from "../editor/queryMacro";
-import { builtin_macro } from "./wasm/lsdoc_wasm.js";
+import { builtin_macro, parse_inline_json } from "./wasm/lsdoc_wasm.js";
 import { QueryMacro, EmbedMacro, VideoMacro, TweetMacro, YoutubeTimestamp, ClozeMacro, ZoteroMacro } from "../components/Macro";
 import { NamespaceMacro } from "../components/Namespace";
 import { guideTargetForLink, isGuidePageName } from "../guide";
@@ -163,6 +163,168 @@ function isOgOrgPageRefImageTarget(target: string): boolean {
     && !OG_ORG_PAGE_REF_IMAGE_EXCLUSIONS.has(extOf(target));
 }
 
+type PlainInlineNode = Extract<Inline, { k: "plain" }>;
+
+/** The `Url` for a Markdown link destination, parsed by lsdoc itself so every
+ *  scheme/file/page route stays identical to a link lsdoc parses directly. */
+const linkUrlCache = new Map<string, Url | null>();
+function linkUrlForDestination(destination: string): Url | null {
+  const hit = linkUrlCache.get(destination);
+  if (hit !== undefined) return hit;
+  if (!parserReady()) return null;
+  let url: Url | null = null;
+  try {
+    const parsed = JSON.parse(parse_inline_json(`[x](${destination})`, false)) as Inline[] | null;
+    const first = parsed?.[0];
+    if (first?.k === "link") url = first.url;
+  } catch {
+    url = null;
+  }
+  if (linkUrlCache.size >= 256) linkUrlCache.clear();
+  linkUrlCache.set(destination, url);
+  return url;
+}
+
+/** Read the `](...)` destination starting right after `](`; `end` is the index
+ *  of the closing `)` in `text`, `raw` the destination source as authored. */
+function readLinkDestination(text: string, from: number): { raw: string; end: number } | null {
+  if (text[from] === "<") {
+    for (let i = from + 1; i < text.length; i++) {
+      if (text[i] === "\\") { i++; continue; }
+      if (text[i] === ">") {
+        if (text[i + 1] !== ")") return null;
+        const raw = text.slice(from, i + 1);
+        return raw.length > 2 ? { raw, end: i + 1 } : null;
+      }
+      if (text[i] === "<") return null;
+    }
+    return null;
+  }
+  let depth = 1;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\\") { i++; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        const raw = text.slice(from, i);
+        return raw.trim().length > 0 ? { raw, end: i } : null;
+      }
+    }
+  }
+  return null;
+}
+
+/** Slice a plain inline, shifting its source span (dropping it when the text
+ *  was already transformed via a span map). */
+function slicePlainInline(node: PlainInlineNode, from: number, to: number): PlainInlineNode | null {
+  if (from >= to) return null;
+  const text = node.text.slice(from, to);
+  if (!text) return null;
+  const { span_map: _spanMap, span, ...rest } = node;
+  if (span && !node.span_map) {
+    const start = span[0] + utf8ByteLength(node.text.slice(0, from));
+    return { ...rest, text, span: [start, start + utf8ByteLength(text)] };
+  }
+  return { ...rest, text };
+}
+
+/** lsdoc drops a Markdown link whose label contains an inline code span when
+ *  it sits inside emphasis (`**see [`a.py`](url)**`): the code node survives but
+ *  the brackets and destination stay plain text. Rebuild the link from those
+ *  pieces so it renders (and opens) like the same link outside emphasis. */
+function codeLabelLinkAt(
+  head: PlainInlineNode,
+  rest: readonly Inline[],
+): { parts: Inline[]; after?: PlainInlineNode; consumed: number } | null {
+  const open = head.text.lastIndexOf("[");
+  if (open < 0) return null;
+  const labelStart = slicePlainInline(head, open + 1, head.text.length);
+  const middle: Inline[] = [];
+  let hasCode = false;
+  for (let j = 0; j < rest.length; j++) {
+    const node = rest[j]!;
+    if (node.k === "break" || node.k === "hardbreak") return null;
+    if (node.k !== "plain") {
+      middle.push(node);
+      if (node.k === "code" || node.k === "verbatim") hasCode = true;
+      continue;
+    }
+    for (let search = 0; ; ) {
+      const at = node.text.indexOf("](", search);
+      if (at < 0) break;
+      const destination = readLinkDestination(node.text, at + 2);
+      if (!destination) {
+        search = at + 2;
+        continue;
+      }
+      if (!hasCode) return null;
+      const url = linkUrlForDestination(destination.raw);
+      if (!url) return null;
+      const label: Inline[] = [];
+      if (labelStart) label.push(labelStart);
+      label.push(...middle);
+      const labelEnd = slicePlainInline(node, 0, at);
+      if (labelEnd) label.push(labelEnd);
+      const span = head.span && node.span && !head.span_map && !node.span_map
+        ? [
+            head.span[0] + utf8ByteLength(head.text.slice(0, open)),
+            node.span[0] + utf8ByteLength(node.text.slice(0, destination.end + 1)),
+          ] as Span
+        : undefined;
+      const link: Inline = {
+        k: "link",
+        url,
+        full: `[${astText(label)}](${destination.raw})`,
+        label,
+        ...(span ? { span } : {}),
+      };
+      const parts: Inline[] = [];
+      const before = slicePlainInline(head, 0, open);
+      if (before) parts.push(before);
+      parts.push(link);
+      const after = slicePlainInline(node, destination.end + 1, node.text.length) ?? undefined;
+      return { parts, after, consumed: j + 1 };
+    }
+    middle.push(node);
+  }
+  return null;
+}
+
+const repairedInlineCache = new WeakMap<readonly Inline[], Inline[]>();
+function repairCodeLabelLinks(inlines: readonly Inline[]): Inline[] {
+  const cached = repairedInlineCache.get(inlines);
+  if (cached) return cached;
+  if (!parserReady()) return inlines as Inline[];
+  const hasOpen = inlines.some((s) => s.k === "plain" && s.text.includes("["));
+  const hasClose = inlines.some((s) => s.k === "plain" && s.text.includes("]("));
+  const hasCode = inlines.some((s) => s.k === "code" || s.k === "verbatim");
+  if (!hasOpen || !hasClose || !hasCode) return inlines as Inline[];
+  const out: Inline[] = [];
+  const pending = inlines.slice();
+  let changed = false;
+  while (pending.length) {
+    const head = pending.shift()!;
+    if (head.k !== "plain" || !head.text.includes("[")) {
+      out.push(head);
+      continue;
+    }
+    const hit = codeLabelLinkAt(head, pending);
+    if (!hit) {
+      out.push(head);
+      continue;
+    }
+    changed = true;
+    out.push(...hit.parts);
+    pending.splice(0, hit.consumed);
+    if (hit.after) pending.unshift(hit.after);
+  }
+  const repaired = changed ? out : (inlines as Inline[]);
+  repairedInlineCache.set(inlines, repaired);
+  return repaired;
+}
+
 /** Render a parsed inline run (lsdoc `Inline[]`) to interactive DOM. */
 export function renderInlines(
   inlines: Inline[],
@@ -172,13 +334,14 @@ export function renderInlines(
   format?: Format,
   sourceRaw?: string,
 ): JSX.Element {
-  if (inlines.some((s) => s.k === "macro" && isQueryMacroName(s.name))) {
+  const nodes = repairCodeLabelLinks(inlines);
+  if (nodes.some((s) => s.k === "macro" && isQueryMacroName(s.name))) {
     const raw = sourceRaw ?? (blockId ? docNode(blockId)?.raw : undefined);
-    if (raw !== undefined) return <For each={queryMacroRenderRun(inlines, raw, format)}>{({ inline, extent }) => extent
+    if (raw !== undefined) return <For each={queryMacroRenderRun(nodes, raw, format)}>{({ inline, extent }) => extent
       ? renderMacroBody(`${extent.name} ${extent.argument}`, blockId, undefined, extent)
       : renderInline(inline, blockId, spanMode, macroExpansion, format)}</For>;
   }
-  return <For each={inlines}>{(s) => renderInline(s, blockId, spanMode, macroExpansion, format)}</For>;
+  return <For each={nodes}>{(s) => renderInline(s, blockId, spanMode, macroExpansion, format)}</For>;
 }
 
 function renderInline(s: Inline, blockId?: string, spanMode = true, macroExpansion = false, format?: Format): JSX.Element {
