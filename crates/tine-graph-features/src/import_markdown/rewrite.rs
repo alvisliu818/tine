@@ -534,13 +534,11 @@ fn starts_img_tag(markdown: &str, i: usize) -> bool {
         Some(rest) => rest,
         None => return false,
     };
-    if !rest.starts_with('<') || rest.len() < 4 {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 4 || !bytes[..4].eq_ignore_ascii_case(b"<img") {
         return false;
     }
-    if !rest[1..4].eq_ignore_ascii_case("img") {
-        return false;
-    }
-    matches!(rest.as_bytes().get(4), Some(b) if b.is_ascii_whitespace() || *b == b'/' || *b == b'>')
+    matches!(bytes.get(4), Some(b) if b.is_ascii_whitespace() || *b == b'/' || *b == b'>')
 }
 
 struct ParsedImgTag {

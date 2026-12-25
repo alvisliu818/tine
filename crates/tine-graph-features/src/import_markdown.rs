@@ -3781,6 +3781,29 @@ mod tests {
     }
 
     #[test]
+    fn angle_bracket_text_with_multibyte_chars_does_not_panic_the_img_scanner() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("day.md");
+        fs::write(
+            &note,
+            "| 状态 | 动作 |\n| --- | --- |\n| 返回「重领 <3（2s 后重领）」 | 异常分支且 `attempts < 3` → `status=COLLECTING`；因为 `attempts` 在领取时 +1，第 3 次失败后不会再回 COLLECTING |\n",
+        )
+        .unwrap();
+        let result = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &note,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "day");
+        assert!(page.contains("<3（2s 后重领）"), "{page}");
+    }
+
+    #[test]
     fn a_details_html_block_stays_one_outline_block_with_its_markup() {
         let fixture = fixture();
         let dir = tempfile::tempdir().unwrap();
