@@ -61,6 +61,46 @@ it("renders ordered list blocks inside a quote", () => {
   host.remove();
 });
 
+it("renders a multi-paragraph quote with a bullet list across blank quote lines as one blockquote", () => {
+  const raw = [
+    "> 1 分钟版从「收消息」开始念，但代码要先把两个服务立起来：本节点是六段之前的**准备态**。",
+    ">",
+    "> - **customer-service（0A–0C）**：`main.py` 启动 uvicorn（:8000）。",
+    "> - **ai-service（0D–0E）**：`main.py` 起 uvicorn（:8002）。",
+    "> - **Agent 零件（0F）**：`create_agent` 总装。",
+    ">",
+    "> 读完本节点要记住：**8000 / 8002 端口**。",
+  ].join("\n");
+  const blocks = parseBlock(raw, false);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => renderBlocks(blocks), host);
+  expect(host.querySelectorAll("blockquote.md-quote").length).toBe(1);
+  const quoteEl = host.querySelector("blockquote.md-quote")!;
+  expect(quoteEl.textContent).toContain("1 分钟版从「收消息」开始念");
+  const items = quoteEl.querySelectorAll("ul.md-list > li");
+  expect(items.length).toBe(3);
+  expect(items[0]!.textContent).toContain("customer-service（0A–0C）");
+  expect(items[0]!.querySelector("strong")?.textContent).toBe("customer-service（0A–0C）");
+  expect(items[0]!.querySelector("code")?.textContent).toBe("main.py");
+  expect(items[1]!.textContent).toContain("ai-service（0D–0E）");
+  expect(items[2]!.textContent).toContain("Agent 零件（0F）");
+  expect(quoteEl.textContent).toContain("读完本节点要记住");
+  expect(quoteEl.textContent).not.toContain("> -");
+  dispose();
+  host.remove();
+});
+
+it("keeps two separate blockquotes as two blockquotes", () => {
+  const blocks = parseBlock("> 一\n\n> 二", false);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => renderBlocks(blocks), host);
+  expect(host.querySelectorAll("blockquote.md-quote").length).toBe(2);
+  dispose();
+  host.remove();
+});
+
 it("renders a quote-list bullet block as a list", () => {
   // A top-level `> - 想` block: lsdoc yields a bullet whose inline keeps the
   // full `> - 想` text; the renderer promotes it to a real list.
