@@ -569,3 +569,64 @@ it("opens the next level from the current block", async () => {
   } finally { dispose(); }
 });
 
+it("follows scrolling: the trail tracks the outline block at the reading line and clears at page top", async () => {
+  fixture();
+  clearSelection();
+  const rect = (top: number, height: number): DOMRect => ({
+    x: 0, y: top, left: 0, top, width: 500, height, right: 500, bottom: top + height, toJSON: () => ({}),
+  } as DOMRect);
+  const scroller = document.createElement("div");
+  scroller.style.overflowY = "auto";
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1400 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
+  Object.defineProperty(scroller, "getBoundingClientRect", { configurable: true, value: () => rect(0, 300) });
+  const scope = document.createElement("div");
+  scroller.append(scope);
+  document.body.append(scroller);
+  const tops = new Map<string, number>();
+  for (const id of ["root", "child", "leaf", "sibling", "other"]) {
+    const block = document.createElement("div");
+    block.className = "ls-block";
+    block.dataset.blockId = id;
+    const row = document.createElement("div");
+    row.className = "block-main";
+    Object.defineProperty(row, "getBoundingClientRect", {
+      configurable: true,
+      value: () => rect(tops.get(id) ?? 9999, 30),
+    });
+    block.append(row);
+    scope.append(block);
+  }
+  const place = (next: Record<string, number>) => {
+    for (const [id, top] of Object.entries(next)) tops.set(id, top);
+    scroller.dispatchEvent(new Event("scroll"));
+  };
+  const { root, dispose } = renderBreadcrumb(vi.fn(), () => scope);
+  const crumbs = () =>
+    [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")].map((crumb) => crumb.textContent?.trim());
+  try {
+    expect(crumbs()).toEqual([]);
+    // At the page top every row sits below the reading line: page crumb only.
+    place({ root: 180, child: 260, leaf: 330, sibling: 430, other: 520 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(crumbs()).toEqual([]);
+    // The root row has scrolled past the line.
+    place({ root: -20, child: 40, leaf: 110, sibling: 210, other: 300 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root"]));
+    // Nested rows take over as they cross the line; the trail includes them.
+    place({ root: -140, child: -30, leaf: 50, sibling: 160, other: 250 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Child"]));
+    place({ root: -250, child: -140, leaf: -20, sibling: 80, other: 180 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Child", "Leaf"]));
+    // Moving to a later sibling updates the trail to that branch.
+    place({ root: -340, child: -230, leaf: -120, sibling: -10, other: 90 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Sibling"]));
+    // Scrolling back to the top returns to the page-only trail.
+    place({ root: 180, child: 260, leaf: 330, sibling: 430, other: 520 });
+    await vi.waitFor(() => expect(crumbs()).toEqual([]));
+  } finally {
+    dispose();
+    scroller.remove();
+  }
+});
+

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { PaneContext, focusedRouter, openRouteInOtherPane } from "../panes";
 import {
@@ -18,7 +18,7 @@ import { abbreviateBreadcrumbLabel, breadcrumbLabel, breadcrumbPath } from "../b
 import { FloatingPortal } from "./FloatingPortal";
 import { nearestScrollableY } from "./blockParts";
 import { revealOutlineBlock } from "../outlineViewport";
-import { requestFrame, useOwnerWindow } from "../windowRealm";
+import { newResizeObserver, requestFrame, useOwnerWindow } from "../windowRealm";
 import { backend } from "../backend";
 import { graphOwner, readOwned } from "../owned";
 import { pageIdentityKey } from "../pageIdentity";
@@ -83,6 +83,10 @@ export function PageBreadcrumb(props: {
   /** The block a crumb click made the trail's end. It lasts until the caret
    *  moves elsewhere or a menu row's text is clicked. */
   const [focal, setFocal] = createSignal<string | null>(null);
+  /** The outline block at the reading line while scrolling. Only used when no
+   *  block is edited/selected or pinned by a crumb click, matching how sticky
+   *  ancestor pins follow the scroll position. */
+  const [scrollAnchor, setScrollAnchor] = createSignal<string | null>(null);
   let menuEl: HTMLElement | undefined;
   let menuAnchor: HTMLElement | undefined;
   let barEl: HTMLDivElement | undefined;
@@ -110,13 +114,17 @@ export function PageBreadcrumb(props: {
   });
 
   /** The block the trail ends at: the crumb the person clicked, otherwise
-   *  whatever the caret or selection points at. A zoomed page pins the trail
-   *  to its root block. */
+   *  whatever the caret or selection points at, otherwise the block at the
+   *  reading line as the page scrolls. A zoomed page pins the trail to its
+   *  root block. */
   const anchorId = createMemo(() => {
     if (props.zoomRoot && docNode(props.zoomRoot)?.page === props.pageName) return props.zoomRoot;
     const drilled = focal();
     if (drilled && docNode(drilled)?.page === props.pageName) return drilled;
-    return currentId();
+    const active = currentId();
+    if (active) return active;
+    const scrolled = scrollAnchor();
+    return scrolled && docNode(scrolled)?.page === props.pageName ? scrolled : null;
   });
 
   /** Root first, current block last. A block from another page (a stale
@@ -546,6 +554,83 @@ export function PageBreadcrumb(props: {
     breadcrumbPanelWidth();
     breadcrumbPanelHeight();
     if (menu()) requestFrame(owner, positionMenu);
+  });
+  // Scroll-driven trail: while reading (no caret, selection or crumb-pinned
+  // block), follow the outline row at the top of the reading viewport, the same
+  // way sticky ancestor pins follow the scroll position. A scroll gesture after
+  // a crumb click releases that pin so the trail keeps following the page.
+  createEffect(() => {
+    props.pageName;
+    breadcrumbSticky();
+    if (props.zoomRoot) { setScrollAnchor(null); return; }
+    const scope = props.within?.();
+    if (!(scope instanceof HTMLElement)) { setScrollAnchor(null); return; }
+    let scroller = nearestScrollableY(scope);
+    if (!scroller) {
+      // Before content outgrows the viewport, bind to the page's scroll shell
+      // anyway so it starts tracking as soon as the page becomes scrollable.
+      for (let el = scope.parentElement; el; el = el.parentElement) {
+        const overflow = owner.getComputedStyle(el).overflowY;
+        if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") {
+          scroller = el;
+          break;
+        }
+      }
+    }
+    if (!scroller) { setScrollAnchor(null); return; }
+    let frame: (() => void) | null = null;
+    const measure = () => {
+      frame = null;
+      const view = scroller.getBoundingClientRect();
+      if (view.height <= 0) { setScrollAnchor(null); return; }
+      const style = owner.getComputedStyle(scroller);
+      const reserved = (parseFloat(style.getPropertyValue("--seen-header-height")) || 0)
+        + (parseFloat(style.getPropertyValue("--breadcrumb-sticky-height")) || 0);
+      const line = view.top + scroller.clientTop + reserved + 1;
+      let anchor: string | null = null;
+      for (const block of scope.querySelectorAll<HTMLElement>(".ls-block[data-block-id]")) {
+        // A page embed's foreign outline is not this page's reading position.
+        if (block.closest(".embed-block")) continue;
+        const id = block.dataset.blockId;
+        if (!id || docNode(id)?.page !== props.pageName) continue;
+        const row = block.querySelector<HTMLElement>(":scope > .block-main");
+        if (!row) continue;
+        if (row.getBoundingClientRect().top > line) break;
+        anchor = id;
+      }
+      setScrollAnchor((current) => (current === anchor ? current : anchor));
+    };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestFrame(owner, measure);
+    };
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    owner.addEventListener("resize", schedule);
+    scroller.addEventListener("seen-notice-resize", schedule);
+    const observer = newResizeObserver(scope, schedule);
+    observer?.observe(scope);
+    const releasePin = () => { if (focal()) setFocal(null); };
+    const onKeyScroll = (event: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) releasePin();
+    };
+    const onScrollbar = (event: PointerEvent) => { if (event.target === scroller) releasePin(); };
+    owner.addEventListener("wheel", releasePin, { passive: true, capture: true });
+    owner.addEventListener("touchmove", releasePin, { passive: true, capture: true });
+    owner.document.addEventListener("keydown", onKeyScroll, true);
+    scroller.addEventListener("pointerdown", onScrollbar, { passive: true });
+    untrack(measure);
+    onCleanup(() => {
+      if (frame !== null) frame();
+      scroller.removeEventListener("scroll", schedule);
+      owner.removeEventListener("resize", schedule);
+      scroller.removeEventListener("seen-notice-resize", schedule);
+      observer?.disconnect();
+      owner.removeEventListener("wheel", releasePin, true);
+      owner.removeEventListener("touchmove", releasePin, true);
+      owner.document.removeEventListener("keydown", onKeyScroll, true);
+      scroller.removeEventListener("pointerdown", onScrollbar);
+      setScrollAnchor(null);
+    });
   });
   onMount(() => {
     const onPointerDown = (event: PointerEvent) => {
