@@ -34,12 +34,14 @@
    context menu, anchored at the pointer. */
 .tab-context-menu {
   min-width: 200px;
-  max-height: calc(100vh - 12px);
-  overflow-y: auto;
 }
 
 .tab-context-menu .ctx-item {
   white-space: nowrap;
+}
+
+.tab-context-menu .ctx-submenu-menu {
+  min-width: 120px;
 }
 
 /* Link preview's "open in floating window" button, beside Open source. */

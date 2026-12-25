@@ -156,6 +156,18 @@ tab-bar-new-tab = 新建标签页
 
 tab-bar-duplicate-tab = 复制标签页
 
+tab-bar-split-tab = 拆分标签页
+
+tab-bar-split-up = 向上拆分
+
+tab-bar-split-down = 向下拆分
+
+tab-bar-split-left = 向左拆分
+
+tab-bar-split-right = 向右拆分
+
+tab-bar-move-tab-to-pane = 移动标签页到分区
+
 tab-bar-pin-tab = 固定标签页
 
 tab-bar-unpin-tab = 取消固定标签页

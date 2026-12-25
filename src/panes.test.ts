@@ -12,12 +12,14 @@ import {
   focusedPaneId,
   moveActiveTabToPane,
   moveTabToSplitPane,
+  orderedPaneIds,
   paneRouter,
   resetPaneLayoutToSingle,
   setFocusedPaneId,
   splitLayoutNode,
   splitPane,
   splitRootAtEdge,
+  splitTabToSide,
   togglePaneMaximize,
   visibleLayoutNode,
   type LayoutNode,
@@ -80,6 +82,61 @@ it("GH #499 splitting C right preserves the A/B row above it", () => {
     kind: "split", dir: "row", ratio: 0.5, children: [leaf(c), leaf(d)],
   }] });
   expect(layoutPaneIds()).toEqual(["main", b, c, d]);
+});
+
+it("orders panes in reading order: rows top to bottom, each row left to right", () => {
+  const rightTop = splitPane("main", "row")!;       // root row: [main, rightTop]
+  const rightBottom = splitPane(rightTop, "col")!;  // right column: rightTop / rightBottom
+  const leftBottom = splitPane("main", "col")!;     // left column: main / leftBottom
+  expect(layoutRoot()).toMatchObject({ kind: "split", dir: "row" });
+  // Visual grid: main | rightTop
+  //              leftBottom | rightBottom
+  expect(orderedPaneIds()).toEqual(["main", rightTop, leftBottom, rightBottom]);
+});
+
+it.each([
+  ["top", "col", "before"],
+  ["bottom", "col", "after"],
+  ["left", "row", "before"],
+  ["right", "row", "after"],
+] as const)("splitTabToSide(%s) duplicates a single tab into a %s split on the %s side", (side, dir, position) => {
+  resetPaneLayoutToSingle(pageSnapshot("Only"));
+  const main = paneRouter("main");
+  const tabId = main.activeId();
+  const original = main.tabs()[0]!;
+  const splitId = splitTabToSide("main", tabId, side)!;
+  expect(splitId).toBeTruthy();
+  const root = layoutRoot();
+  expect(root).toMatchObject({ kind: "split", dir });
+  if (root.kind === "split") {
+    expect(root.children[position === "before" ? 0 : 1]).toEqual({ kind: "pane", paneId: splitId });
+    expect(root.children[position === "before" ? 1 : 0]).toEqual({ kind: "pane", paneId: "main" });
+  }
+  expect(main.tabs()).toHaveLength(1);
+  const splitRouter = paneRouter(splitId);
+  expect(splitRouter.tabs()).toHaveLength(1);
+  expect(splitRouter.tabRoute(splitRouter.tabs()[0]!)).toEqual({ kind: "page", name: "Only", pageKind: "page" });
+  expect(splitRouter.tabs()[0]).not.toBe(original);
+  expect(focusedPaneId()).toBe(splitId);
+});
+
+it("splitTabToSide moves the clicked tab out of a multi-tab pane", () => {
+  resetPaneLayoutToSingle(pageSnapshot("A"));
+  const main = paneRouter("main");
+  main.openInNewTab({ kind: "page", name: "B", pageKind: "page" }, true);
+  const bTab = main.tabs()[1]!;
+  const splitId = splitTabToSide("main", bTab.id, "bottom")!;
+  expect(splitId).toBeTruthy();
+  expect(layoutRoot()).toMatchObject({ kind: "split", dir: "col" });
+  expect(layoutPaneIds(layoutRoot())).toEqual(["main", splitId]);
+  expect(main.tabs().map((tab) => main.tabRoute(tab))).toEqual([
+    { kind: "page", name: "A", pageKind: "page" },
+  ]);
+  const splitRouter = paneRouter(splitId);
+  expect(splitRouter.tabs().map((tab) => splitRouter.tabRoute(tab))).toEqual([
+    { kind: "page", name: "B", pageKind: "page" },
+  ]);
+  expect(focusedPaneId()).toBe(splitId);
 });
 
 describe("PDF workspace routes", () => {

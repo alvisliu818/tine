@@ -3413,6 +3413,7 @@ export interface MessageArgs {
   "tab-bar-duplicate-tab": {};
   "tab-bar-expand-group": {};
   "tab-bar-move-out-of-group": {};
+  "tab-bar-move-tab-to-pane": {};
   "tab-bar-new-tab": {};
   "tab-bar-open-in-floating-window": {};
   "tab-bar-open-tabs": {};
@@ -3421,6 +3422,11 @@ export interface MessageArgs {
   "tab-bar-pinned-sticky-links-open-in-a-new-tab": {};
   "tab-bar-reorder": { "title": string | number };
   "tab-bar-show-all-tabs": {};
+  "tab-bar-split-down": {};
+  "tab-bar-split-left": {};
+  "tab-bar-split-right": {};
+  "tab-bar-split-tab": {};
+  "tab-bar-split-up": {};
   "tab-bar-unpin-tab": {};
   "tagged-pages-heading": { "name": string | number };
   "tagged-pages-some-tagged-pages-are-omitted-because-the-query": {};

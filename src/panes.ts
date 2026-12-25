@@ -353,6 +353,31 @@ function snapshotFromAdoptedTab(tab: AdoptedTab): PaneSnapshot {
   };
 }
 
+/** The window's panes in reading order: rows top to bottom, each row left to
+ *  right. Used for the numbered "move tab to pane" destinations. */
+export function orderedPaneIds(windowId = currentLayoutWindowId()): string[] {
+  const panes: { paneId: string; top: number; left: number }[] = [];
+  const walk = (node: LayoutNode, left: number, top: number, width: number, height: number) => {
+    if (node.kind === "pane") {
+      panes.push({ paneId: node.paneId, top, left });
+      return;
+    }
+    if (node.dir === "row") {
+      const first = width * node.ratio;
+      walk(node.children[0], left, top, first, height);
+      walk(node.children[1], left + first, top, width - first, height);
+    } else {
+      const first = height * node.ratio;
+      walk(node.children[0], left, top, width, first);
+      walk(node.children[1], left, top + first, width, height - first);
+    }
+  };
+  walk(layoutRoot(windowId), 0, 0, 1, 1);
+  return panes
+    .sort((a, b) => (Math.abs(a.top - b.top) > 1e-6 ? a.top - b.top : a.left - b.left))
+    .map((pane) => pane.paneId);
+}
+
 export function splitPane(
   paneId = focusedPaneId(),
   dir: "row" | "col" = "row",
@@ -563,6 +588,27 @@ export function moveTabToSplitPane(
   if (!newPaneId) return null;
   finishMovedTab(sourcePaneId, newPaneId, moved);
   return newPaneId;
+}
+
+/** Split a tab out to a side of its pane. A pane with several tabs donates this
+ *  tab to the new pane; a single-tab pane keeps its tab and seeds the new pane
+ *  with a duplicated copy instead of leaving an empty pane. */
+export function splitTabToSide(
+  sourcePaneId: string,
+  tabId: string,
+  side: "left" | "right" | "top" | "bottom"
+): string | null {
+  const ids = layoutPaneIds(layoutRoot(windowOfPane(sourcePaneId)));
+  if (isSinglePaneShell() || !ids.includes(sourcePaneId)) return null;
+  const source = paneRouter(sourcePaneId);
+  if (!source.tabs().some((t) => t.id === tabId)) return null;
+  if (source.tabs().length > 1) return moveTabToSplitPane(sourcePaneId, tabId, sourcePaneId, side);
+  const snapshot = source.snapshotTab(tabId);
+  if (!snapshot) return null;
+  return splitPane(sourcePaneId, side === "left" || side === "right" ? "row" : "col", {
+    position: side === "left" || side === "top" ? "before" : "after",
+    snapshot,
+  });
 }
 
 export function moveTabToSeamSplit(sourcePaneId: string, tabId: string, path: number[]): string | null {

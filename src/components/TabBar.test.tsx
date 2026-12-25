@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { PaneTree } from "../App";
 import { installKeybindings } from "../keybindings";
-import { layoutPaneIds, layoutRoot, paneRouter, resetPaneLayoutToSingle, restorePaneLayout } from "../panes";
+import { focusedPaneId, layoutPaneIds, layoutRoot, paneRouter, resetPaneLayoutToSingle, restorePaneLayout } from "../panes";
 import { resetStore } from "../document";
 import { clearTransientLayersForTest, registerTransientLayer } from "../transientLayers";
 import { tabRoute, type PaneSnapshot } from "../router";
@@ -755,7 +755,7 @@ describe("TabBar tab context menu actions", () => {
     try {
       await openMenuOn(root, 1);
       expect(
-        [...document.querySelectorAll<HTMLButtonElement>(".tab-context-menu [data-tab-menu-action]")]
+        [...document.querySelectorAll<HTMLButtonElement>(".tab-context-menu > button[data-tab-menu-action]")]
           .map((item) => item.dataset.tabMenuAction),
       ).toEqual(["new", "duplicate", "pin", "floating", "close", "close-others", "close-left", "close-right"]);
       expect(action("duplicate").textContent).toBe("Duplicate tab");
@@ -841,6 +841,77 @@ describe("TabBar tab context menu actions", () => {
       expect(namesForPane("main")).toEqual(["B"]);
       expect(router.activeId()).toBe(router.tabs()[0].id);
       expect(tabRoute(router.activeTab())).toMatchObject({ name: "B" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("offers top, bottom, left and right split in a Split tab submenu and duplicates a single tab", async () => {
+    const { root, dispose } = mount(["A"]);
+    try {
+      await openMenuOn(root, 0);
+      const split = document.querySelector<HTMLElement>('[data-tab-menu-submenu="split"]')!;
+      expect(split.textContent).toContain("Split tab");
+      const items = [...split.querySelectorAll<HTMLButtonElement>("[data-tab-menu-action]")];
+      expect(items.map((item) => item.textContent)).toEqual(["Split above", "Split below", "Split left", "Split right"]);
+      action("split-right").click();
+      const panes = layoutPaneIds(layoutRoot());
+      expect(panes).toHaveLength(2);
+      expect(layoutRoot()).toMatchObject({ kind: "split", dir: "row" });
+      expect(namesForPane("main")).toEqual(["A"]);
+      expect(namesForPane(panes[1]!)).toEqual(["A"]);
+      expect(focusedPaneId()).toBe(panes[1]);
+      expect(document.querySelector(".tab-context-menu")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("moves the clicked tab into a new pane when the pane has multiple tabs", async () => {
+    const { root, dispose } = mount(["A", "B"]);
+    try {
+      await openMenuOn(root, 1); // B
+      action("split-down").click();
+      const panes = layoutPaneIds(layoutRoot());
+      expect(panes).toHaveLength(2);
+      expect(layoutRoot()).toMatchObject({ kind: "split", dir: "col" });
+      expect(namesForPane("main")).toEqual(["A"]);
+      expect(namesForPane(panes[1]!)).toEqual(["B"]);
+      expect(focusedPaneId()).toBe(panes[1]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("lists panes by position from 1 in the Move tab to pane submenu and moves the tab there", async () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "pane", paneId: "main" },
+          { kind: "pane", paneId: "pane-2" },
+        ],
+      },
+      new Map([["main", pageSnapshot(["A", "B"])], ["pane-2", pageSnapshot(["X"])]]),
+      "main",
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar router={paneRouter("main")} />, root);
+    try {
+      await openMenuOn(root, 1); // B
+      const move = document.querySelector<HTMLElement>('[data-tab-menu-submenu="move-pane"]')!;
+      expect(move.textContent).toContain("Move tab to pane");
+      const items = [...move.querySelectorAll<HTMLButtonElement>("[data-tab-menu-action]")];
+      expect(items.map((item) => item.textContent)).toEqual(["1", "2"]);
+      expect(items[0]!.disabled).toBe(true); // this tab's own pane
+      expect(items[1]!.disabled).toBe(false);
+      items[1]!.click();
+      expect(namesForPane("main")).toEqual(["A"]);
+      expect(namesForPane("pane-2")).toEqual(["X", "B"]);
+      expect(focusedPaneId()).toBe("pane-2");
     } finally {
       dispose();
     }

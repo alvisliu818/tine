@@ -158,6 +158,18 @@ tab-bar-new-tab = New tab
 
 tab-bar-duplicate-tab = Duplicate tab
 
+tab-bar-split-tab = Split tab
+
+tab-bar-split-up = Split above
+
+tab-bar-split-down = Split below
+
+tab-bar-split-left = Split left
+
+tab-bar-split-right = Split right
+
+tab-bar-move-tab-to-pane = Move tab to pane
+
 tab-bar-pin-tab = Pin tab
 
 tab-bar-unpin-tab = Unpin tab

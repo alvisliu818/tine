@@ -199,6 +199,9 @@ export interface PaneRouter {
   snapshot(): PaneSnapshot;
   restoreSnapshot(snapshot: PaneSnapshot): boolean;
   duplicateActiveSnapshot(): PaneSnapshot;
+  /** A one-tab snapshot of any tab (routes cloned for a new pane), keeping its
+   *  scroll; null for an unknown tab. */
+  snapshotTab(id: string): PaneSnapshot | null;
   scheduleSessionSave(): void;
   flushSession(): Promise<void>;
   restoreSession(): Promise<void>;
@@ -1303,6 +1306,17 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     };
   }
 
+  function snapshotTab(id: string): PaneSnapshot | null {
+    const tab = tabs().find((t) => t.id === id);
+    if (!tab) return null;
+    if (activeId() === id) rememberScroll();
+    return {
+      tabs: [{ history: tab.history.map(duplicateRoute), pos: tab.pos, pinned: tab.pinned }],
+      activeIndex: 0,
+      scrolls: [scrollByRoute.get(tabRoute(tab)) ?? null],
+    };
+  }
+
   function persist() {
     sessionPersistence.schedule();
   }
@@ -1383,6 +1397,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     snapshot,
     restoreSnapshot,
     duplicateActiveSnapshot,
+    snapshotTab,
     scheduleSessionSave,
     flushSession,
     restoreSession,

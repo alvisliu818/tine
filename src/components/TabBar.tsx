@@ -8,7 +8,8 @@ import { splitProps, BUILTIN_HIDE, type PropFormat } from "../editor/properties"
 import { EmojiText } from "../render/emoji";
 import { parseBlock, parserReady } from "../render/parse";
 import { inlineText } from "../render/facets";
-import { moveTabToPane, moveTabToSeamSplit, moveTabToSplitPane, layoutHasMultiplePanes, layoutRoot, windowOfPane } from "../panes";
+import { moveTabToPane, moveTabToSeamSplit, moveTabToSplitPane, layoutHasMultiplePanes, layoutRoot, orderedPaneIds, splitTabToSide, windowOfPane } from "../panes";
+import { isSinglePaneShell } from "../viewportClass";
 import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLayers";
 import { MAIN_WINDOW_ID, isHTMLElementNode, newResizeObserver, useOwnerWindow } from "../windowRealm";
 import { isRtlContext } from "../render/textDirection";
@@ -24,8 +25,10 @@ export function closeOffered(router: PaneRouter, t: Tab): boolean {
     && (layoutHasMultiplePanes(layoutRoot(windowId)) || windowId !== MAIN_WINDOW_ID));
 }
 
+type TabMenuAction = { kind: "action"; id: string; label: string; run: () => void; disabled?: boolean };
 type TabMenuEntry =
-  | { kind: "action"; id: string; label: string; run: () => void; disabled?: boolean }
+  | TabMenuAction
+  | { kind: "submenu"; id: string; label: string; items: TabMenuAction[] }
   | { kind: "separator" };
 
 /** Actions for a tab's right-click menu. Bulk closes keep pinned (sticky) tabs
@@ -38,6 +41,7 @@ function buildTabMenuEntries(router: PaneRouter, tabId: string): TabMenuEntry[] 
   const unpinnedOthers = list.some((t) => t.id !== tabId && !t.pinned);
   const unpinnedLeft = list.slice(0, index).some((t) => !t.pinned);
   const unpinnedRight = list.slice(index + 1).some((t) => !t.pinned);
+  const panes = orderedPaneIds(windowOfPane(router.paneId));
   const entries: TabMenuEntry[] = [
     { kind: "action", id: "new", label: translate("tab-bar-new-tab"), run: () => router.openInNewTab({ kind: "journals" }, true) },
     { kind: "action", id: "duplicate", label: translate("tab-bar-duplicate-tab"), run: () => router.duplicateTab(tab.id) },
@@ -46,19 +50,42 @@ function buildTabMenuEntries(router: PaneRouter, tabId: string): TabMenuEntry[] 
   if (tab.parent !== null) {
     entries.push({ kind: "action", id: "ungroup", label: translate("tab-bar-move-out-of-group"), run: () => router.moveTabOutOfGroup(tab.id) });
   }
+  entries.push({ kind: "separator" });
+  if (!isSinglePaneShell()) {
+    entries.push({
+      kind: "submenu",
+      id: "split",
+      label: translate("tab-bar-split-tab"),
+      items: [
+        { kind: "action", id: "split-up", label: translate("tab-bar-split-up"), run: () => { splitTabToSide(router.paneId, tab.id, "top"); } },
+        { kind: "action", id: "split-down", label: translate("tab-bar-split-down"), run: () => { splitTabToSide(router.paneId, tab.id, "bottom"); } },
+        { kind: "action", id: "split-left", label: translate("tab-bar-split-left"), run: () => { splitTabToSide(router.paneId, tab.id, "left"); } },
+        { kind: "action", id: "split-right", label: translate("tab-bar-split-right"), run: () => { splitTabToSide(router.paneId, tab.id, "right"); } },
+      ],
+    });
+  }
+  entries.push({
+    kind: "submenu",
+    id: "move-pane",
+    label: translate("tab-bar-move-tab-to-pane"),
+    items: panes.map((paneId, paneIndex) => ({
+      kind: "action",
+      id: `move-pane-${paneIndex + 1}`,
+      label: String(paneIndex + 1),
+      disabled: paneId === router.paneId,
+      run: () => { moveTabToPane(router.paneId, tab.id, paneId); },
+    })),
+  });
   if (workspaceWindowsSupported()) {
-    entries.push(
-      { kind: "separator" },
-      {
-        kind: "action",
-        id: "floating",
-        label: translate("tab-bar-open-in-floating-window"),
-        run: () => {
-          const current = router.tabs().find((t) => t.id === tab.id);
-          if (current) openRouteInFloatingWindow(router.tabRoute(current));
-        },
+    entries.push({
+      kind: "action",
+      id: "floating",
+      label: translate("tab-bar-open-in-floating-window"),
+      run: () => {
+        const current = router.tabs().find((t) => t.id === tab.id);
+        if (current) openRouteInFloatingWindow(router.tabRoute(current));
       },
-    );
+    });
   }
   entries.push(
     { kind: "separator" },
@@ -329,15 +356,21 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
     const menu = tabMenu();
     return menu ? buildTabMenuEntries(router, menu.tabId) : [];
   };
+  const tabMenuLeft = (x: number) => Math.max(6, Math.min(x, ownerWindow.innerWidth - 226));
   const tabMenuStyle = () => {
     const menu = tabMenu()!;
     const entries = tabMenuEntriesNow();
-    const actions = entries.filter((entry) => entry.kind === "action").length;
-    const height = 8 + actions * 31 + (entries.length - actions) * 9;
+    const rows = entries.filter((entry) => entry.kind !== "separator").length;
+    const height = 8 + rows * 31 + (entries.length - rows) * 9;
     return {
-      left: `${Math.max(6, Math.min(menu.x, ownerWindow.innerWidth - 226))}px`,
+      left: `${tabMenuLeft(menu.x)}px`,
       top: `${Math.max(6, Math.min(menu.y, ownerWindow.innerHeight - height - 6))}px`,
     };
+  };
+  const tabMenuSubmenuSide = () => {
+    const menu = tabMenu();
+    if (!menu) return undefined;
+    return tabMenuLeft(menu.x) + 220 + 170 > ownerWindow.innerWidth ? "left" : undefined;
   };
   createEffect(() => {
     if (!tabMenu()) return;
@@ -890,6 +923,7 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                 class="ctx-menu tab-context-menu"
                 role="menu"
                 aria-label={translate("tab-bar-open-tabs")}
+                data-submenu-side={tabMenuSubmenuSide()}
                 style={tabMenuStyle()}
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
@@ -903,6 +937,39 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                   {(entry) =>
                     entry.kind === "separator" ? (
                       <div class="ctx-sep" role="separator" />
+                    ) : entry.kind === "submenu" ? (
+                      <div
+                        class="ctx-item ctx-submenu"
+                        role="menuitem"
+                        tabIndex={-1}
+                        aria-haspopup="menu"
+                        data-tab-menu-submenu={entry.id}
+                      >
+                        <span>{entry.label} ▸</span>
+                        <div class="ctx-submenu-menu" role="menu">
+                          <For each={entry.items}>
+                            {(item) => (
+                              <button
+                                type="button"
+                                class="ctx-item ctx-page-item"
+                                classList={{ "ctx-disabled": !!item.disabled }}
+                                role="menuitem"
+                                disabled={item.disabled}
+                                aria-disabled={item.disabled || undefined}
+                                data-tab-menu-action={item.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (item.disabled) return;
+                                  dismissTabMenu();
+                                  item.run();
+                                }}
+                              >
+                                {item.label}
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </div>
                     ) : (
                       <button
                         type="button"
