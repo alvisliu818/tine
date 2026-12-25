@@ -152,6 +152,10 @@ context-menu-rename-success = { $outcome ->
 
 context-menu-ui-rename-failed = 重命名失败：{ $value1 }
 
+context-menu-ui-new-child-page = 新建子文档
+context-menu-ui-new-child-page-input = 子文档名称
+context-menu-ui-create-child-failed = 创建子文档失败：{ $value1 }
+context-menu-ui-create-child-graph-changed = 创建子文档前图已切换。
 context-menu-ui-rename-page = 重命名页面…
 
 context-menu-ui-copied = { $count ->

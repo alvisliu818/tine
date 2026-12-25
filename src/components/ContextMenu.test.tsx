@@ -16,7 +16,7 @@ import { clearClipboardPayload, peekClipboardPayload } from "../clipboard";
 import { setToasts, toasts } from "../toasts";
 import { focusedRouter } from "../panes";
 import { Toasts } from "./Toasts";
-import { bindTestHost } from "../document/host/wiring.test.support";
+import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { conflictedInHost, openAsLoaded } from "./hostConflict.test.support";
 import { reloadPage } from "../document/workingSet";
 import { noteSeenAnswer, resetSeenForTests } from "../seen/seenState";
@@ -693,6 +693,7 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       "page-properties",
       "set-page-icon",
       "split-block-content",
+      "new-child-page",
       "rename-page",
       "delete-page",
     ]);
@@ -728,6 +729,82 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     press("ArrowDown");
     expect(activeId()).toBe("copy-link");
     dispose();
+  });
+
+  it("expands New child page into an input prefilled with the parent slash namespace and Escape cancels", async () => {
+    load();
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const trigger = document.querySelector<HTMLButtonElement>('[data-page-action-id="new-child-page"]')!;
+      expect(trigger.textContent).toBe("New child page");
+      trigger.click();
+      await Promise.resolve();
+      const input = document.querySelector<HTMLInputElement>(".ctx-new-child-name")!;
+      expect(input.value).toBe("P/");
+      expect(document.activeElement).toBe(input);
+      expect(input.selectionStart).toBe(2);
+      expect(input.selectionEnd).toBe(2);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      expect(document.querySelector('[data-page-action-id="new-child-page"]')).not.toBeNull();
+      expect(document.activeElement).toBe(document.querySelector('[data-page-action-id="new-child-page"]'));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("creates a slash-namespace child page from the page menu and opens it", async () => {
+    load();
+    await bindTestHost();
+    const resolve = vi.spyOn(backend(), "resolvePage").mockResolvedValue({ kind: "absent", id: "pages/P/Child.md" });
+    const save = vi.spyOn(backend(), "pageSubmit");
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      document.querySelector<HTMLButtonElement>('[data-page-action-id="new-child-page"]')!.click();
+      await Promise.resolve();
+      const input = document.querySelector<HTMLInputElement>(".ctx-new-child-name")!;
+      input.value = "P/Child";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      expect(resolve).toHaveBeenCalledWith("P/Child", "page");
+      const [, , key, , , , kinds] = save.mock.calls[0];
+      expect(kinds).toEqual(["create-page"]);
+      expect(key).toMatch(/^pages\/P.+Child\.md$/);
+      expect(submittedPages(save)[0].name).toBe("P/Child");
+      await vi.waitFor(() => expect(focusedRouter().route()).toMatchObject({ kind: "page", name: "P/Child" }));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("opens an existing child page instead of creating it again", async () => {
+    load();
+    const resolve = vi.spyOn(backend(), "resolvePage").mockResolvedValue({ kind: "existing", id: "pages/P/Existing.md", others: [] });
+    vi.spyOn(backend(), "getPageByPath").mockResolvedValue({
+      name: "P/Existing", kind: "page", title: "P/Existing", pre_block: null, blocks: [{ id: "", raw: "", collapsed: false, children: [] }], id: "pages/P/Existing.md",
+    });
+    const save = vi.spyOn(backend(), "pageSubmit");
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      document.querySelector<HTMLButtonElement>('[data-page-action-id="new-child-page"]')!.click();
+      await Promise.resolve();
+      const input = document.querySelector<HTMLInputElement>(".ctx-new-child-name")!;
+      input.value = "P/Existing";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(focusedRouter().route()).toMatchObject({ kind: "page", name: "P/Existing", path: "pages/P/Existing.md" }));
+      expect(resolve).toHaveBeenCalledWith("P/Existing", "page");
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
   });
 
   it("offers name-only rename for an unloaded alias link without inventing file actions", async () => {

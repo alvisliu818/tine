@@ -555,6 +555,8 @@ export interface MessageArgs {
   "context-menu-ui-couldn-t-copy-clipboard-write-failed": {};
   "context-menu-ui-couldn-t-cut-clipboard-write-failed": { "count": number };
   "context-menu-ui-couldn-t-save-its-on-disk-file-was-not": { "name": string | number };
+  "context-menu-ui-create-child-failed": { "value1": string | number };
+  "context-menu-ui-create-child-graph-changed": {};
   "context-menu-ui-create-template": {};
   "context-menu-ui-cut": { "count": number };
   "context-menu-ui-delete": { "count": number };
@@ -576,6 +578,8 @@ export interface MessageArgs {
   "context-menu-ui-hierarchify-into-columns": {};
   "context-menu-ui-insert-block-above": {};
   "context-menu-ui-make-a-template": {};
+  "context-menu-ui-new-child-page": {};
+  "context-menu-ui-new-child-page-input": {};
   "context-menu-ui-no-background": {};
   "context-menu-ui-no-grouping": { "choice1": string | number };
   "context-menu-ui-no-structural-actions": {};

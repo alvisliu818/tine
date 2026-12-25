@@ -15,7 +15,9 @@ import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
 import { pushToast } from "../toasts";
 import { bindingOwner, graphOwner, ownedWhen, readOwned, writeOwned } from "../owned";
-import { isConflicted, pageInstanceGeneration, pageReadOnly } from "../document";
+import { createPage as saveCreatedPage, CreatePageRefusal, isConflicted, pageInstanceGeneration, pageReadOnly, pageTemplateSeed, seededPage, switcherPage } from "../document";
+import { captureBinding } from "../binding";
+import { ownerPath } from "../pageIndex";
 import { graphMeta, setJournalTemplate, setPageTemplate } from "../graphSession";
 import { isGuidePageName } from "../guide";
 import { openPage, openPageTarget, openPageTargetInNewTab, openPageAtBlock, pageTargetMatchesLoaded, type PageTarget } from "../router";
@@ -833,6 +835,8 @@ function PageMenu(props: {
   // Keep loaded read-only pages and stale pinned file targets guarded.
   const canRenameName = () => !readOnly()
     || (!path && !pageByName(props.name) && !isGuidePageName(props.name));
+  const canCreateChild = () => props.pageKind === "page" && canRenameName()
+    && !pageByName(props.name)?.guide && !isGuidePageName(props.name);
   const runFileAction = async (reveal: boolean) => {
     const owner = graphOwner();
     const name = props.name;
@@ -986,8 +990,12 @@ function PageMenu(props: {
           </>
         )}
       </For>
-      {/* Rename is page-only. It expands into an inline input (like MakeTemplate)
-          because window.prompt is a silent no-op in WebKitGTK. */}
+      {/* New child page and rename are page-only. Both expand into an inline
+          input (like MakeTemplate) because window.prompt is a silent no-op in
+          WebKitGTK. */}
+      <Show when={canCreateChild()}>
+        <NewChildPage name={props.name} close={props.close} />
+      </Show>
       <Show when={canRenameName() && pageMenuAvailability(props.pageKind).rename}>
         <RenamePage name={props.name} pageKind={props.pageKind} path={path} close={props.close} />
       </Show>
@@ -1054,6 +1062,126 @@ function PageIconMenu(props: { name: string; close: (restoreFocus?: boolean) => 
 
 export function deletePageMenuLabel(pageKind: PageKind): string {
   return t("context-menu-delete-page-label", { kind: pageKind });
+}
+
+// Inline new child page: prefilled with `Parent/` so the new page is created in
+// Logseq's slash-namespace form. An existing child (or alias target) opens as-is.
+function NewChildPage(props: {
+  name: string;
+  close: (restoreFocus?: boolean) => void;
+}): JSX.Element {
+  const [editing, setEditing] = createSignal(false);
+  const [value, setValue] = createSignal("");
+  let newChildItem: HTMLButtonElement | undefined;
+  let newChildInput: HTMLInputElement | undefined;
+  const cancel = () => {
+    setEditing(false);
+    queueMicrotask(() => newChildItem?.focus());
+  };
+
+  createEffect(() => {
+    if (!editing()) return;
+    const unregister = registerTransientLayer({
+      id: "context-menu-page-new-child",
+      parentId: "context-menu",
+      root: () => newChildInput ?? null,
+      trigger: () => newChildItem ?? null,
+      dismiss: () => { cancel(); return true; },
+    });
+    onCleanup(unregister);
+  });
+
+  const submit = async () => {
+    // Snapshot everything needed before close() disposes this component.
+    const parent = props.name;
+    const raw = value().trim();
+    const prefix = `${parent}/`;
+    const childPath = (raw.startsWith(prefix) ? raw.slice(prefix.length) : raw === parent ? "" : raw)
+      .replace(/^\/+|\/+$/g, "")
+      .trim();
+    if (!childPath) {
+      newChildInput?.focus();
+      return;
+    }
+    const childName = `${parent}/${childPath}`;
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    props.close(false);
+    try {
+      const resolution = await readOwned(owner, backend().resolvePage(childName, "page"));
+      if (resolution.kind === "stale") {
+        pushToast(msg("context-menu-ui-create-child-graph-changed"), "warn");
+        return;
+      }
+      const resolved = resolution.value;
+      if (resolved.kind !== "absent") {
+        const targetPath = ownerPath(resolved);
+        if (!targetPath) throw new Error("resolved page has no file");
+        const targetRead = await readOwned(owner, backend().getPageByPath(targetPath));
+        if (targetRead.kind === "stale") {
+          pushToast(msg("context-menu-ui-create-child-graph-changed"), "warn");
+          return;
+        }
+        const target = targetRead.value;
+        if (!target) throw new Error("resolved page disappeared");
+        openPageTarget({ name: target.name, pageKind: target.kind, path: target.id });
+        return;
+      }
+      const page = seededPage(switcherPage(childName), await pageTemplateSeed(childName));
+      const saved = await writeOwned(owner, saveCreatedPage(childName, page, { bindingGeneration: binding.backendGeneration }));
+      if (saved.kind === "stale") {
+        pushToast(msg("context-menu-ui-create-child-graph-changed"), "warn");
+        return;
+      }
+      openPage(childName, "page");
+    } catch (error) {
+      if (error instanceof CreatePageRefusal && error.reason === "graph-changed") {
+        pushToast(msg("context-menu-ui-create-child-graph-changed"), "warn");
+        return;
+      }
+      pushToast(msg("context-menu-ui-create-child-failed", { value1: String(error) }), "error");
+    }
+  };
+
+  return (
+    <Show
+      when={editing()}
+      fallback={
+        <button
+          ref={newChildItem}
+          type="button"
+          class="ctx-item ctx-page-item"
+          role="menuitem"
+          tabIndex={-1}
+          data-page-action-id="new-child-page"
+          onClick={(e) => { e.stopPropagation(); setValue(`${props.name}/`); setEditing(true); }}
+        >{t("context-menu-ui-new-child-page")}</button>
+      }
+    >
+      <div class="ctx-rename-form" onClick={(e) => e.stopPropagation()}>
+        <input
+          class="ctx-rename-name ctx-new-child-name"
+          aria-label={t("context-menu-ui-new-child-page-input")}
+          ref={(el) => {
+            newChildInput = el;
+            queueMicrotask(() => {
+              el.focus();
+              const end = el.value.length;
+              el.setSelectionRange(end, end);
+            });
+            el.addEventListener("tine-dismiss-inline", cancel, { once: true });
+          }}
+          value={value()}
+          onInput={(e) => setValue(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") { e.preventDefault(); void submit(); }
+            else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
+          }}
+        />
+      </div>
+    </Show>
+  );
 }
 
 // Inline page rename: a context-menu item that expands into a name field (mirrors

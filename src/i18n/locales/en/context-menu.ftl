@@ -95,6 +95,10 @@ context-menu-rename-success =
        *[renamed] Renamed to “{ $next }”
     }
 context-menu-ui-rename-failed = Rename failed: { $value1 }
+context-menu-ui-new-child-page = New child page
+context-menu-ui-new-child-page-input = Child page name
+context-menu-ui-create-child-failed = Couldn't create child page: { $value1 }
+context-menu-ui-create-child-graph-changed = The graph changed before the child page was created.
 context-menu-ui-rename-page = Rename page…
 context-menu-ui-copied =
     { $count ->
