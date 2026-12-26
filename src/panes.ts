@@ -671,6 +671,84 @@ export function moveTabToSeamSplit(sourcePaneId: string, tabId: string, path: nu
   return newPaneId;
 }
 
+/** Flatten a pure row of panes into left-to-right leaves with their width shares. */
+function rowPaneLeaves(node: LayoutNode, share = 1): { pane: LayoutNode; share: number }[] | null {
+  if (node.kind === "pane") return [{ pane: node, share }];
+  if (node.dir !== "row") return null;
+  const left = rowPaneLeaves(node.children[0], share * node.ratio);
+  const right = rowPaneLeaves(node.children[1], share * (1 - node.ratio));
+  return left && right ? [...left, ...right] : null;
+}
+
+function replaceAtPath(node: LayoutNode, path: number[], replacement: LayoutNode): LayoutNode {
+  if (path.length === 0) return replacement;
+  if (node.kind === "pane") return node;
+  const [head, ...rest] = path;
+  return head === 0
+    ? { ...node, children: [replaceAtPath(node.children[0], rest, replacement), node.children[1]] }
+    : { ...node, children: [node.children[0], replaceAtPath(node.children[1], rest, replacement)] };
+}
+
+function buildRow(items: LayoutNode[], shares: number[]): LayoutNode {
+  if (items.length === 1) return items[0];
+  const total = shares.reduce((sum, share) => sum + share, 0);
+  return {
+    kind: "split",
+    dir: "row",
+    ratio: shares[0] / total,
+    children: [items[0], buildRow(items.slice(1), shares.slice(1))],
+  };
+}
+
+/** Path from a left-leaning row tree built by `buildRow` down to its index-th leaf. */
+function rowLeafPath(count: number, index: number): number[] {
+  if (count <= 1) return [];
+  return index === 0 ? [0] : [1, ...rowLeafPath(count - 1, index - 1)];
+}
+
+/**
+ * A `col(row(…), row(…))` whose top and bottom rows have identical column
+ * boundaries draws the same 2-by-N grid as `row(col(…), col(…))`, but the
+ * binary tree only has one shared horizontal seam: dragging it moves both
+ * rows together. When the seam is grabbed inside one column, transpose this
+ * subtree to columns so that column's top/bottom divider can move on its own.
+ * Returns the split path of the grabbed column in the transposed tree, or
+ * null when the rows do not line up (nothing is changed then). O(panes).
+ */
+export function detachAlignedColumn(
+  path: number[],
+  xFraction: number,
+  windowId = currentLayoutWindowId()
+): number[] | null {
+  const root = layoutRoot(windowId);
+  const node = nodeAtPath(root, path);
+  if (!node || node.kind === "pane" || node.dir !== "col") return null;
+  const top = rowPaneLeaves(node.children[0]);
+  const bottom = rowPaneLeaves(node.children[1]);
+  if (!top || !bottom || top.length < 2 || top.length !== bottom.length) return null;
+  for (let i = 0; i < top.length; i++) {
+    if (Math.abs(top[i].share - bottom[i].share) > 1e-6) return null;
+  }
+  const columns: LayoutNode[] = top.map((leaf, i) => ({
+    kind: "split",
+    dir: "col",
+    ratio: node.ratio,
+    children: [leaf.pane, bottom[i].pane],
+  }));
+  const separated = buildRow(columns, top.map((leaf) => leaf.share));
+  commitLayout(replaceAtPath(root, path, separated), windowId, "automatic");
+  focusedRouter().scheduleSessionSave();
+  let targetByShare = 0;
+  let boundary = 0;
+  const x = Math.min(0.999999, Math.max(0, xFraction));
+  for (let i = 0; i < top.length; i++) {
+    boundary += top[i].share;
+    targetByShare = i;
+    if (x < boundary) break;
+  }
+  return [...path, ...rowLeafPath(top.length, targetByShare)];
+}
+
 export function setSplitRatio(path: number[], ratio: number, windowId = currentLayoutWindowId()) {
   const clamp = Math.min(0.85, Math.max(0.15, ratio));
   const update = (node: LayoutNode, depth: number): LayoutNode => {

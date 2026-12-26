@@ -136,6 +136,7 @@ import {
   openPdfNotes,
   layoutPaneIds,
   allPaneIds,
+  detachAlignedColumn,
   setSplitRatio,
   topbarPaneIds,
   topbarPaneStrips,
@@ -321,12 +322,18 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
         e.preventDefault();
         const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
         const win = windowOf(e); // the drag continues in the seam's own window
+        const dir = props.dir;
+        // In an aligned grid (two rows with the same columns), grab the seam
+        // inside one column to detach just that column's top/bottom split.
+        const dragPath = dir === "col"
+          ? detachAlignedColumn(props.path, (e.clientX - box.left) / Math.max(1, box.width), windowId) ?? props.path
+          : props.path;
         const onMove = (ev: PointerEvent) => {
           const raw =
-            props.dir === "row"
+            dir === "row"
               ? (ev.clientX - box.left) / Math.max(1, box.width)
               : (ev.clientY - box.top) / Math.max(1, box.height);
-          setSplitRatio(props.path, raw, windowId);
+          setSplitRatio(dragPath, raw, windowId);
         };
         const onUp = () => {
           win.removeEventListener("pointermove", onMove);

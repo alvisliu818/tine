@@ -103,6 +103,41 @@ describe("PaneTree", () => {
     dispose();
   });
 
+  it("lets the shared seam of an aligned two-row grid resize only the grabbed column", () => {
+    const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "col",
+        ratio: 0.4,
+        children: [
+          { kind: "split", dir: "row", ratio: 0.35, children: [leaf("main"), leaf("pane-2")] },
+          { kind: "split", dir: "row", ratio: 0.35, children: [leaf("pane-3"), leaf("pane-4")] },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("Top left")], ["pane-2", pageSnapshot("Top right")],
+        ["pane-3", pageSnapshot("Bottom left")], ["pane-4", pageSnapshot("Bottom right")],
+      ]),
+      "main"
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
+    const resizer = root.querySelector<HTMLElement>(".pane-resizer-col")!;
+    resizer.parentElement!.getBoundingClientRect = () => ({
+      left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}),
+    });
+    resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 750, clientY: 320 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 750, clientY: 480 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 750, clientY: 480 }));
+    const tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(tree.dir).toBe("row");
+    expect(tree.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.4 });
+    expect(tree.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.6 });
+    dispose();
+  });
+
   it("renders pane-select ring and seam highlight targets", () => {
     restorePaneLayout(
       {

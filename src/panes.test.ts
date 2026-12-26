@@ -3,6 +3,7 @@ import {
   adjustPaneSize,
   closeLayoutPane,
   closePane,
+  detachAlignedColumn,
   focusPane,
   openRouteInOtherPane,
   openPdf,
@@ -682,6 +683,60 @@ describe("top bar pane tabs", () => {
     // Maximized: the one visible pane takes the whole bar.
     togglePaneMaximize("main");
     expect(topbarPaneStrips()).toEqual([{ paneId: "main", share: 1 }]);
+  });
+});
+
+describe("independent top/bottom splits in aligned pane grids", () => {
+  const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+  const grid = (rowRatio = 0.35, bottomRowRatio = rowRatio): LayoutNode => ({
+    kind: "split",
+    dir: "col",
+    ratio: 0.4,
+    children: [
+      { kind: "split", dir: "row", ratio: rowRatio, children: [leaf("main"), leaf("pane-2")] },
+      { kind: "split", dir: "row", ratio: bottomRowRatio, children: [leaf("pane-3"), leaf("pane-4")] },
+    ],
+  });
+  const snapshots = () => new Map([
+    ["main", pageSnapshot("Top left")],
+    ["pane-2", pageSnapshot("Top right")],
+    ["pane-3", pageSnapshot("Bottom left")],
+    ["pane-4", pageSnapshot("Bottom right")],
+  ]);
+
+  it("splits an aligned two-row grid into columns and resizes only the grabbed column", () => {
+    expect(restorePaneLayout(grid(), snapshots(), "main")).toBe(true);
+    const leftPath = detachAlignedColumn([], 0.2);
+    expect(leftPath).toEqual([0]);
+    expect(layoutRoot()).toEqual({
+      kind: "split",
+      dir: "row",
+      ratio: 0.35,
+      children: [
+        { kind: "split", dir: "col", ratio: 0.4, children: [leaf("main"), leaf("pane-3")] },
+        { kind: "split", dir: "col", ratio: 0.4, children: [leaf("pane-2"), leaf("pane-4")] },
+      ],
+    });
+    setSplitRatio(leftPath!, 0.7);
+    const root = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(root.children[0]).toMatchObject({ dir: "col", ratio: 0.7 });
+    expect(root.children[1]).toMatchObject({ dir: "col", ratio: 0.4 });
+  });
+
+  it("picks the right column when the seam is grabbed on its side", () => {
+    expect(restorePaneLayout(grid(), snapshots(), "main")).toBe(true);
+    expect(detachAlignedColumn([], 0.8)).toEqual([1]);
+    setSplitRatio([1], 0.6);
+    const root = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(root.children[0]).toMatchObject({ dir: "col", ratio: 0.4 });
+    expect(root.children[1]).toMatchObject({ dir: "col", ratio: 0.6 });
+  });
+
+  it("leaves non-aligned rows on their shared horizontal split", () => {
+    const original = grid(0.35, 0.5);
+    expect(restorePaneLayout(original, snapshots(), "main")).toBe(true);
+    expect(detachAlignedColumn([], 0.2)).toBeNull();
+    expect(layoutRoot()).toEqual(original);
   });
 });
 
