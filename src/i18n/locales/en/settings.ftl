@@ -291,7 +291,15 @@ settings-tab-min-width = Minimum tab width
 settings-tab-min-width-hint = Tab width adapts to the title; short titles stay at least this wide. Default 80 px. Saved on this device.
 
 settings-ui-right-sidebar-enabled = Reference sidebar
-settings-ui-right-sidebar-enabled-hint = Keep the right sidebar for reference pages and blocks. Turn it off to replace the sidebar with tabs: Shift-click or "Open in sidebar" adds the page, block or query to the current tab, so one tab can show several pages and blocks at once. On by default. Saved on this device.
+settings-ui-right-sidebar-enabled-hint = Show the right reference sidebar. Shift-click or "Open in sidebar" opens the page, block or query there. Turn it off to hide the sidebar and automatically turn on "Open in split pane" to replace the sidebar-open behavior; "Open in sidebar" wording is no longer shown. On by default. Saved on this device.
+settings-ui-split-open-enabled = Open in split pane
+settings-ui-split-open-enabled-hint = Equivalent to closing the sidebar and replaces the "Open in sidebar" behavior: Shift-click or "Open in split" appends the page or block to the first tab of the configured split region, and creates a normal split tab toward that region in a single-pane layout. Any tab can also be marked in its context menu as the default split-open tab. Off by default. Saved on this device.
+settings-ui-split-open-region = Default split-open region
+settings-ui-split-open-region-hint = Choose which region "Open in split" targets. The pane nearest that corner of the current pane layout is resolved dynamically and the target appends to its first tab, so it follows layout changes. Changing the region clears a separately marked default split-open tab.
+settings-ui-split-open-region-top-right = Top right
+settings-ui-split-open-region-top-left = Top left
+settings-ui-split-open-region-bottom-left = Bottom left
+settings-ui-split-open-region-bottom-right = Bottom right
 
 settings-ui-interface-size = Interface size
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = Zoom the whole interface — Ctrl + / Ctrl − / Ctrl 0, or Ctrl + scroll. Saved on this device. (Over/within the PDF pane, those zoom the PDF instead.)
@@ -692,6 +700,8 @@ toast-save-collapse-guide-line-always-fold-failed = Could not save the guide-lin
 settings-could-not-load-collapse-guide-line-always-fold = Could not load the guide-line collapse preference.
 toast-save-flatten-outline-failed = Could not save the flatten outline preference.
 toast-save-right-sidebar-enabled-failed = Could not save the reference sidebar preference.
+toast-save-split-open-region-failed = Could not save the default split-open region.
+toast-save-split-open-default-tab-failed = Could not save the default split-open tab.
 toast-save-context-cycle-failed = Could not save the show-context cycle setting.
 settings-could-not-load-flatten-outline = Could not load the flatten outline preference.
 toast-save-flatten-outline-numbers-failed = Could not save the flatten outline level numbers preference.

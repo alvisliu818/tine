@@ -14,6 +14,7 @@ import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLay
 import { MAIN_WINDOW_ID, isHTMLElementNode, newResizeObserver, useOwnerWindow } from "../windowRealm";
 import { isRtlContext } from "../render/textDirection";
 import { openRouteInFloatingWindow, workspaceWindowsSupported } from "../workspaceWindows";
+import { setSplitOpenDefaultTab } from "../splitOpenSetting";
 
 /** One predicate for the strip's ✕ and the overview's close button: closing is
  *  effective when another tab remains, or when this lone tab can close its whole
@@ -48,6 +49,7 @@ function buildTabMenuEntries(router: PaneRouter, tabId: string): TabMenuEntry[] 
     { kind: "action", id: "new", label: translate("tab-bar-new-tab"), run: () => router.openInNewTab({ kind: "journals" }, true) },
     { kind: "action", id: "duplicate", label: translate("tab-bar-duplicate-tab"), run: () => router.duplicateTab(tab.id) },
     { kind: "action", id: "pin", label: tab.pinned ? translate("tab-bar-unpin-tab") : translate("tab-bar-pin-tab"), run: () => router.togglePin(tab.id) },
+    { kind: "action", id: "default-split-tab", label: translate("tab-bar-set-default-split-open-tab"), run: () => setSplitOpenDefaultTab({ paneId: router.paneId, index, tabId: tab.id }) },
   ];
   if (tab.parent !== null) {
     entries.push({ kind: "action", id: "ungroup", label: translate("tab-bar-move-out-of-group"), run: () => router.moveTabOutOfGroup(tab.id) });

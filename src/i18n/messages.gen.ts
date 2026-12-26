@@ -278,6 +278,8 @@ export interface MessageArgs {
   "command-sidebar-open-current-page": {};
   "command-sidebar-open-today": {};
   "command-sidebar-shrink-width": {};
+  "command-split-open-current-page": {};
+  "command-split-open-today": {};
   "command-tab-activate-last": {};
   "command-tab-activate-n": { "index": string | number };
   "command-tab-close": {};
@@ -591,6 +593,7 @@ export interface MessageArgs {
   "context-menu-ui-open-in-new-tab": {};
   "context-menu-ui-open-in-new-window": {};
   "context-menu-ui-open-in-sidebar": {};
+  "context-menu-ui-open-in-split": {};
   "context-menu-ui-open-with-default-app": {};
   "context-menu-ui-page-actions": {};
   "context-menu-ui-page-already-exists": { "name": string | number };
@@ -3217,6 +3220,14 @@ export interface MessageArgs {
   "settings-ui-space-after-inserting-a-reference": {};
   "settings-ui-spell-checker": {};
   "settings-ui-spellcheck-languages": {};
+  "settings-ui-split-open-enabled": {};
+  "settings-ui-split-open-enabled-hint": {};
+  "settings-ui-split-open-region": {};
+  "settings-ui-split-open-region-bottom-left": {};
+  "settings-ui-split-open-region-bottom-right": {};
+  "settings-ui-split-open-region-hint": {};
+  "settings-ui-split-open-region-top-left": {};
+  "settings-ui-split-open-region-top-right": {};
   "settings-ui-starting-column-of-the-calendar-and-the-scheduled-deadline": {};
   "settings-ui-strip-collapsed-when-copying": {};
   "settings-ui-sunday": {};
@@ -3444,6 +3455,7 @@ export interface MessageArgs {
   "tab-bar-pinned": {};
   "tab-bar-pinned-sticky-links-open-in-a-new-tab": {};
   "tab-bar-reorder": { "title": string | number };
+  "tab-bar-set-default-split-open-tab": {};
   "tab-bar-show-all-tabs": {};
   "tab-bar-split-down": {};
   "tab-bar-split-left": {};
@@ -3581,6 +3593,8 @@ export interface MessageArgs {
   "toast-save-smooth-scroll-failed": {};
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};
+  "toast-save-split-open-default-tab-failed": {};
+  "toast-save-split-open-region-failed": {};
   "toast-save-style-failed": {};
   "toast-save-tab-min-width-failed": {};
   "toast-save-table-horizontal-scroll-failed": {};

@@ -172,6 +172,8 @@ tab-bar-pin-tab = 固定标签页
 
 tab-bar-unpin-tab = 取消固定标签页
 
+tab-bar-set-default-split-open-tab = 设为默认分栏打开标签页
+
 tab-bar-close-other-tabs = 关闭其他标签页
 
 tab-bar-close-tabs-to-the-left = 关闭左侧标签页

@@ -180,4 +180,6 @@ command-comment-review = Review open comments on this page
 command-comment-review-graph = Review open comments in the graph
 command-sidebar-open-today = Open today's journal in right sidebar
 command-sidebar-open-current-page = Open current page in right sidebar
+command-split-open-today = Open today's journal in split pane
+command-split-open-current-page = Open current page in split pane
 command-document-save = Save changes (Ctrl+S)

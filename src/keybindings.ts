@@ -9,6 +9,7 @@ import { changeCodeWrapping, codeWrapping } from "./codeDisplay";
 import { openWorkspaceCreation } from "./workspaceCreation";
 import { showWorkspaces } from "./navSettings";
 import { adjustSidebarWidth } from "./sidebarSizing";
+import { sidebarOpenMode } from "./sidebarOpenMode";
 import { openTodayInSidebar } from "./journalsNavigation";
 import { saveActiveDocument } from "./saveDocument";
 import { openCssEditor, openCssInDefaultApp } from "./cssEditor";
@@ -953,8 +954,8 @@ export function paletteCommands(
   const builtIn = COMMANDS.filter((c) => c.scope === "global" && c.run && !c.paletteHidden && !c.hidden?.() && c.id !== "go/search" && (!c.available || c.available()))
     .map((c) => ({
       id: c.id,
-      label: render(c.label),
-      english: renderEnglish(c.label),
+      label: render(commandDisplayLabel(c)),
+      english: renderEnglish(commandDisplayLabel(c)),
       binding: bindingAlternatives(overridesApplied[c.id] ?? c.binding).join(", "),
       run: c.run!,
     }));
@@ -985,7 +986,17 @@ export function runGlobalCommand(id: string): boolean {
  *  config.edn and the user's local overrides. Call from a reactive consumer:
  *  `label` is in the active UI language, `english` is for search. */
 export function commandDefaults(): { id: string; label: string; english: string; binding: string; alias?: string; scope: ShortcutScope }[] {
-  return [...COMMANDS, ...pluginCommandDefs()].filter(c => !c.hidden?.()).map((c) => ({ id: c.id, label: render(c.label), english: renderEnglish(c.label), binding: c.binding, alias: c.alias, scope: shortcutScope(c) }));
+  return [...COMMANDS, ...pluginCommandDefs()].filter(c => !c.hidden?.()).map((c) => ({ id: c.id, label: render(commandDisplayLabel(c)), english: renderEnglish(commandDisplayLabel(c)), binding: c.binding, alias: c.alias, scope: shortcutScope(c) }));
+}
+
+/** Split-open mode replaces the sidebar destination, so the two unbound
+ *  sidebar commands show the split wording while it is on. */
+function commandDisplayLabel(c: CommandDef): UiText {
+  if (sidebarOpenMode() === "split") {
+    if (c.id === "sidebar/open-today") return msg("command-split-open-today");
+    if (c.id === "sidebar/open-current-page") return msg("command-split-open-current-page");
+  }
+  return c.label;
 }
 
 /** Turn a keyboard event into a binding string like "mod+shift+down". Returns

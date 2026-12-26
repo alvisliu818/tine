@@ -72,6 +72,8 @@ context-menu-ui-flatten = 展平
 
 context-menu-ui-open-in-sidebar = 在侧边栏打开
 
+context-menu-ui-open-in-split = 分栏打开
+
 context-menu-ui-go-to-block = 前往块
 
 context-menu-ui-copy-link = 复制链接

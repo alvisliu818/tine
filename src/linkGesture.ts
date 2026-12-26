@@ -4,7 +4,7 @@
 // not drifted per surface:
 //
 //   plain click                     → the surface's ordinary navigation;
-//   Shift+click                     → right sidebar (Tine's convention);
+//   Shift+click                     → sidebar or split-pane destination (sidebarOpenMode.ts);
 //   Ctrl(Win/Linux)/Cmd(macOS)+click → background tab;
 //   middle-click (per-surface aux)  → background tab;
 //   Alt+click                       → the other pane (GH #438).
@@ -18,10 +18,10 @@
 // this contract (Martin's approved product decision).
 //
 // Modifier precedence mirrors the switcher's guard chain (GH #288): a PURE
-// Shift keeps the sidebar and a PURE Ctrl/Cmd keeps the background tab; Alt
-// claims every chord it participates in (Shift+Alt and Ctrl+Alt included), and
-// combined modifiers without Alt (shift+ctrl) keep plain-click meaning, so no
-// novel chord shadows the established ones.
+// Shift keeps the sidebar/split-open destination and a PURE Ctrl/Cmd keeps the
+// background tab; Alt claims every chord it participates in (Shift+Alt and
+// Ctrl+Alt included), and combined modifiers without Alt (shift+ctrl) keep
+// plain-click meaning, so no novel chord shadows the established ones.
 //
 // GH #207 made the two halves around the click decision equally shared:
 // `internalLinkMouseDown` (the default-suppression a gesture needs BEFORE the

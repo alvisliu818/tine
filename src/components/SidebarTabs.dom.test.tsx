@@ -217,19 +217,23 @@ describe("SidebarTabs tree (GH #704 v2)", () => {
     } finally { dispose(); }
   });
 
-  it("a nested row's context menu offers Move out of group; a root row's does not", async () => {
+  it("every row's context menu offers Set as default split-open tab; a nested row also offers Move out of group", async () => {
     const { host, dispose } = mountWithStrip(["Alpha", "Beta", "Gamma"]);
     try {
       await drag(host, "Beta", 20, ROW_H + ROW_H / 2 + 2);
       const root = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
       rows(host)[2]!.querySelector(".nav-tab-main")!.dispatchEvent(root);
-      expect(root.defaultPrevented).toBe(false);
-      expect(contextMenu()).toBeFalsy();
+      expect(root.defaultPrevented).toBe(true);
+      const rootMenu = contextMenu();
+      expect(rootMenu?.kind).toBe("action-menu");
+      expect(rootMenu?.kind === "action-menu" ? rootMenu.items.map((item) => item.label) : []).toEqual([
+        "Set as default split-open tab",
+      ]);
       rows(host)[1]!.querySelector(".nav-tab-main")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 40 }));
       const menu = contextMenu();
       expect(menu?.kind).toBe("action-menu");
       const items = menu?.kind === "action-menu" ? menu.items : [];
-      expect(items.map((item) => item.label)).toEqual(["Move out of group"]);
+      expect(items.map((item) => item.label)).toEqual(["Move out of group", "Set as default split-open tab"]);
       items[0]!.run!();
       expect(depths(host)).toEqual([0, 0, 0]);
       expect(titles(host)).toEqual(["Alpha", "Beta", "Gamma"]);
@@ -281,12 +285,18 @@ describe("SidebarTabs tree (GH #704 v2)", () => {
       expect(contextMenu()).toBe(opened);
       expect(depths(host)).toEqual([0, 1, 0]);
       setContextMenu(null);
-      // A root row has no menu: its hold only picks it up, as before.
+      // A root row now has its own menu too (Set as default split-open tab); its hold opens it.
       main(2).dispatchEvent(pointer("pointerdown", 50, 75, "touch"));
       vi.advanceTimersByTime(600);
-      expect(contextMenu()).toBeFalsy();
+      const rootMenu = contextMenu();
+      expect(rootMenu?.kind).toBe("action-menu");
+      expect(rootMenu?.kind === "action-menu" ? rootMenu.items.map((item) => item.label) : []).toEqual([
+        "Set as default split-open tab",
+      ]);
       document.dispatchEvent(pointer("pointerup", 50, 75, "touch"));
       vi.advanceTimersByTime(10);
+      expect(contextMenu()).toBe(rootMenu);
+      setContextMenu(null);
       // Hold the nested row, then drag it to the top: the menu closes and the drag lands.
       main(1).dispatchEvent(pointer("pointerdown", 50, 45, "touch"));
       vi.advanceTimersByTime(600);
@@ -299,8 +309,6 @@ describe("SidebarTabs tree (GH #704 v2)", () => {
       expect(contextMenu()).toBeFalsy();
       expect(titles(host)).toEqual(["Beta", "Alpha", "Gamma"]);
       vi.useRealTimers();
-      main(2).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 75 }));
-      expect(contextMenu()).toBeFalsy(); // Gamma is a root: no menu, mouse or touch
     } finally { dispose(); vi.useRealTimers(); }
   });
 

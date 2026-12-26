@@ -15,6 +15,7 @@ import { MAIN_WINDOW_ID } from "../windowRealm";
 import type { Tab } from "../router";
 import { tabDepths } from "../tabTree";
 import { openActionContextMenu } from "../ui";
+import { setSplitOpenDefaultTab } from "../splitOpenSetting";
 import { closeOffered, tabFullTitle, tabTitle } from "./TabBar";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
 import "../styles/sidebarTabs.css";
@@ -137,11 +138,17 @@ export function SidebarTabs(props: { onActiveNavigationComplete?: () => void }):
                     }}
                     onPointerDown={(event) => startDrag(i(), event)}
                     onContextMenu={(event) => {
-                      // "Move out of group": the non-drag path (keyboard, accessibility).
-                      if (tab.parent === null) return;
                       event.preventDefault();
+                      const owner = router();
+                      const index = owner.tabs().findIndex((item) => item.id === tab.id);
                       openActionContextMenu(event.clientX, event.clientY, [
-                        { label: t("tab-bar-move-out-of-group"), run: () => router().moveTabOutOfGroup(tab.id) },
+                        ...(tab.parent === null ? [] : [
+                          { label: t("tab-bar-move-out-of-group"), run: () => owner.moveTabOutOfGroup(tab.id) },
+                        ]),
+                        {
+                          label: t("tab-bar-set-default-split-open-tab"),
+                          run: () => setSplitOpenDefaultTab({ paneId: owner.paneId, index, tabId: tab.id }),
+                        },
                       ]);
                     }}
                     onAuxClick={(event) => {

@@ -14,7 +14,9 @@ import { clearTransientLayersForTest, dismissTopTransient } from "../transientLa
 import { backend } from "../backend";
 import { clearClipboardPayload, peekClipboardPayload } from "../clipboard";
 import { setToasts, toasts } from "../toasts";
-import { focusedRouter } from "../panes";
+import { focusedRouter, paneRouter, resetPaneLayoutToSingle, splitPane } from "../panes";
+import { resetRightSidebarSettingForTests } from "../rightSidebarSetting";
+import { resetSplitOpenSettingForTests } from "../splitOpenSetting";
 import { Toasts } from "./Toasts";
 import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { conflictedInHost, openAsLoaded } from "./hostConflict.test.support";
@@ -1187,4 +1189,64 @@ describe("page file actions on a conflicted page (GH #490)", () => {
       dispose();
     });
   }
+});
+
+describe("BlockMenu split-open region and tab submenus", () => {
+  beforeAll(async () => {
+    await initParser();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearClipboardPayload();
+    resetStore();
+    closeContextMenu();
+    clearTransientLayersForTest();
+    resetRightSidebarSettingForTests(true);
+    resetSplitOpenSettingForTests();
+    resetPaneLayoutToSingle();
+    document.body.innerHTML = "";
+    setToasts([]);
+  });
+
+  it("shows region and tab submenus from the live layout and appends to the chosen tab", () => {
+    setDoc({
+      byId: {
+        parent: { id: "parent", raw: "Parent", collapsed: false, parent: null, page: "P", children: ["leaf"] },
+        leaf: { id: "leaf", raw: "Leaf", collapsed: false, parent: "parent", page: "P", children: [] },
+      },
+      pages: [{ name: "P", kind: "page", title: "P", preBlock: null, roots: ["parent"], format: "md", readOnly: false, guide: false }],
+      feed: ["P"],
+      loaded: true,
+    });
+    resetRightSidebarSettingForTests(false);
+    resetSplitOpenSettingForTests("top-right");
+    const rightPane = splitPane("main", "row", { focusNew: false, automatic: true })!;
+    paneRouter(rightPane).restoreSnapshot({
+      tabs: [
+        { history: [{ kind: "page", name: "P", pageKind: "page" }], pos: 0, pinned: false },
+        { history: [{ kind: "page", name: "Q", pageKind: "page" }], pos: 0, pinned: false },
+      ],
+      activeIndex: 0,
+    });
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <ContextMenu />, root);
+    try {
+      openContextMenu(10, 10, "leaf");
+      const splitEntry = [...document.querySelectorAll<HTMLElement>(".ctx-item.ctx-submenu")]
+        .find((el) => el.querySelector(":scope > span")?.textContent?.trim() === "Open in split pane");
+      expect(splitEntry).toBeTruthy();
+      const regions = [...splitEntry!.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-submenu")]
+        .map((el) => el.querySelector(":scope > span")?.textContent?.trim());
+      expect(regions).toEqual(["Top right", "Top left", "Bottom left", "Bottom right"]);
+      const topRight = splitEntry!.querySelector<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-submenu")!;
+      const tabs = [...topRight.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-item")];
+      expect(tabs.map((el) => el.textContent?.trim())).toEqual(["1. P", "2. Q"]);
+      tabs[1].click();
+      expect(paneRouter(rightPane).tabs()[0].extras).toBeUndefined();
+      expect(paneRouter(rightPane).tabs()[1].extras?.[0]).toMatchObject({ kind: "block", uuid: "leaf", page: "P" });
+    } finally {
+      dispose();
+    }
+  });
 });

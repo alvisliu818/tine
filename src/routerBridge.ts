@@ -1,5 +1,6 @@
 import type { PageTarget, Route } from "./routeTypes";
 import type { SidebarItem } from "./ui";
+import type { SplitOpenTarget } from "./splitOpenSetting";
 
 export type SidebarSplitOutcome = "created" | "appended" | "unavailable";
 
@@ -14,15 +15,17 @@ type RouterBridge = {
 
 let bridge: RouterBridge | null = null;
 export function installRouterBridge(next: RouterBridge): void { bridge = next; }
-let sidebarSplitOpener: ((route: Route, item: SidebarItem, sourcePaneId?: string) => SidebarSplitOutcome) | null = null;
+let sidebarSplitOpener: ((route: Route, item: SidebarItem, target?: SplitOpenTarget, sourcePaneId?: string) => SidebarSplitOutcome) | null = null;
 export function installSidebarSplitOpener(
-  opener: (route: Route, item: SidebarItem, sourcePaneId?: string) => SidebarSplitOutcome,
+  opener: (route: Route, item: SidebarItem, target?: SplitOpenTarget, sourcePaneId?: string) => SidebarSplitOutcome,
 ): void {
   sidebarSplitOpener = opener;
 }
-/** Open an "in sidebar" target in the dedicated split tab, or append it there. */
-export function openSidebarItemInSplit(route: Route, item: SidebarItem): SidebarSplitOutcome {
-  return sidebarSplitOpener?.(route, item) ?? "unavailable";
+/** Open an "in sidebar" target in split-open mode: by default in the first tab
+ *  of the configured corner pane (or the marked default tab), or in an explicit
+ *  region/tab chosen from the block menu. */
+export function openSidebarItemInSplit(route: Route, item: SidebarItem, target?: SplitOpenTarget): SidebarSplitOutcome {
+  return sidebarSplitOpener?.(route, item, target) ?? "unavailable";
 }
 export function route(): Route { return bridge?.route() ?? { kind: "journals" }; }
 export function focusBlock(id: string | null): void { bridge?.focusBlock(id); }

@@ -410,7 +410,23 @@ settings-tab-min-width-hint = 标签页宽度根据标题内容自动调整；�
 
 settings-ui-right-sidebar-enabled = 侧边栏
 
-settings-ui-right-sidebar-enabled-hint = 开启时右侧显示参考侧边栏；关闭后用标签页代替侧边栏：Shift 点击或“在侧边栏打开”会把页面、块或查询加入当前标签页同屏显示，一个标签页内可以容纳多个页面和块。默认开启。保存在本设备。
+settings-ui-right-sidebar-enabled-hint = 开启时右侧显示参考侧边栏，Shift 点击或“在侧边栏打开”会把页面、块或查询打开到右侧侧边栏；关闭后隐藏右侧侧边栏，并自动开启“分栏打开”来替换原来的侧边栏打开行为，不再显示“在侧边栏打开”。默认开启。保存在本设备。
+
+settings-ui-split-open-enabled = 分栏打开
+
+settings-ui-split-open-enabled-hint = 开启后（等同于关闭侧栏）替换“在侧边栏打开”的行为：Shift 点击或“分栏打开”会把页面或块追加到所选分栏区域的第一个标签页；单窗格时会先按分区方向分栏并打开为普通标签页。也可在标签页右键菜单设为默认分栏打开标签页。默认关闭。保存在本设备。
+
+settings-ui-split-open-region = 默认分栏打开分区
+
+settings-ui-split-open-region-hint = 选择“分栏打开”的目标分区，按当前分栏布局动态计算最靠近该角落的窗格，并向其中第一个标签页追加；布局变化后，目标窗格也会随之变化。更改分区会取消单独设置的默认分栏打开标签页。
+
+settings-ui-split-open-region-top-right = 最右上角
+
+settings-ui-split-open-region-top-left = 最左上角
+
+settings-ui-split-open-region-bottom-left = 最左下角
+
+settings-ui-split-open-region-bottom-right = 最右下角
 
 settings-ui-interface-size = 界面大小
 
@@ -874,6 +890,8 @@ toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线�
 settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
+toast-save-split-open-region-failed = 无法保存默认分栏打开分区偏好。
+toast-save-split-open-default-tab-failed = 无法保存默认分栏打开标签页偏好。
 
 toast-save-context-cycle-failed = 无法保存上下文显示循环设置。
 settings-could-not-load-flatten-outline = 无法读取大纲拉平偏好。

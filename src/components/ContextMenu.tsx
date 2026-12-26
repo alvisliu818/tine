@@ -10,6 +10,8 @@ import { openRouteInNewWindow, workspaceWindowsSupported } from "../workspaceWin
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, Switch, Match, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { contextMenu, closeContextMenu, zoomInto, openBlockInSidebar, openPageInSidebar, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
+import { openInSidebarMenuLabel, sidebarOpenMode } from "../sidebarOpenMode";
+import type { SplitOpenRegion } from "../splitOpenSetting";
 import { openShareDialog } from "../shareState";
 import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
@@ -21,7 +23,7 @@ import { ownerPath } from "../pageIndex";
 import { graphMeta, setJournalTemplate, setPageTemplate } from "../graphSession";
 import { isGuidePageName } from "../guide";
 import { openPage, openPageTarget, openPageTargetInNewTab, openPageAtBlock, pageTargetMatchesLoaded, type PageTarget } from "../router";
-import { focusedRouter, removePageTargetAcrossPanes } from "../panes";
+import { focusedRouter, removePageTargetAcrossPanes, splitOpenPaneOptions } from "../panes";
 import "../graph"; // installs the document rename's navigation refresh handler
 import { backend } from "../backend";
 import { setPageProperty } from "../document";
@@ -36,7 +38,7 @@ import { editOccurrence, removeOccurrence, replaceOccurrenceWithEmbed, replaceOc
 import { collapseComments, commentOnRenderedSelection, renderedSelectionIn } from "../commentActions";
 import { threadRootOf } from "../document";
 import { favoriteBlock, isFavoriteBlock, unfavoriteBlock } from "../favorites";
-import { t, msg, render as renderUiText, type UiText, type Msg } from "../i18n";
+import { t, msg, rawText, render as renderUiText, type UiText, type Msg } from "../i18n";
 import { canFlatten, flatten, hierarchify } from "../sheet/restructure";
 import { isFlattenPropertyOn } from "../flattenOutlineSetting";
 import { canConvertDetailsToOutline, convertBlockToPage, convertDetailsToOutline, splitBlocks, splitPageBlockContents } from "../blockContentActions";
@@ -283,6 +285,63 @@ function handlePageMenuKeyDown(
   items[next].focus();
 }
 
+function splitRegionLabel(region: SplitOpenRegion): Msg {
+  if (region === "top-right") return msg("settings-ui-split-open-region-top-right");
+  if (region === "top-left") return msg("settings-ui-split-open-region-top-left");
+  if (region === "bottom-left") return msg("settings-ui-split-open-region-bottom-left");
+  return msg("settings-ui-split-open-region-bottom-right");
+}
+
+/** The bulletin-dot menu's "Open in split" entry. In split mode it expands to
+ *  region -> tab submenus built from the live layout; in sidebar mode it is the
+ *  ordinary one-click sidebar action. */
+function blockSplitOpenAction(id: string, row?: Element): MenuAction {
+  const label = openInSidebarMenuLabel();
+  if (sidebarOpenMode() !== "split") {
+    return { label, run: () => { openDurableBlock(id, "sidebar", row); } };
+  }
+  return {
+    label,
+    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option) => ({
+      label: splitRegionLabel(option.region),
+      children: option.tabs.map((tab) => ({
+        label: rawText(tab.title),
+        run: () => { openDurableBlock(id, "sidebar", row, { region: option.region, tabId: tab.id }); },
+      })),
+    })),
+  };
+}
+
+/** Block-menu items with arbitrary-depth hover submenus (the split-open entry
+ *  needs region -> tab). */
+function BlockMenuItems(props: { items: readonly MenuAction[]; close: () => void }): JSX.Element {
+  return (
+    <For each={props.items}>
+      {(it) => (
+        <Show
+          when={it.children?.length}
+          fallback={
+            <div
+              class="ctx-item"
+              classList={{ danger: !!it.danger }}
+              onClick={() => { it.run?.(); props.close(); }}
+            >
+              {renderUiText(it.label)}
+            </div>
+          }
+        >
+          <div class="ctx-item ctx-submenu">
+            <span>{renderUiText(it.label)}</span>
+            <div class="ctx-submenu-menu">
+              <BlockMenuItems items={it.children ?? []} close={props.close} />
+            </div>
+          </div>
+        </Show>
+      )}
+    </For>
+  );
+}
+
 function ActionMenu(props: { items: readonly ContextMenuAction[]; close: () => void }): JSX.Element {
   const run = (item: ContextMenuAction) => {
     if (item.disabled) return;
@@ -308,17 +367,7 @@ function ActionMenu(props: { items: readonly ContextMenuAction[]; close: () => v
           <div class="ctx-item ctx-submenu" classList={{ "ctx-disabled": !!item.disabled }}>
             <span>{item.label}</span>
             <div class="ctx-submenu-menu">
-              <For each={item.children ?? []}>
-                {(child) => (
-                  <div
-                    class="ctx-item"
-                    classList={{ "ctx-disabled": !!child.disabled, danger: !!child.danger }}
-                    onClick={() => run(child)}
-                  >
-                    {child.label}
-                  </div>
-                )}
-              </For>
+              <ActionMenu items={item.children ?? []} close={props.close} />
             </div>
           </div>
         </Show>
@@ -351,7 +400,7 @@ function ShowChildrenAsSubmenu(props: { id: string; close: () => void }): JSX.El
 
 interface MenuAction {
   id?: string;
-  label: Msg;
+  label: UiText;
   run?: () => void;
   danger?: boolean;
   children?: MenuAction[];
@@ -413,17 +462,7 @@ function BlockMenu(props: { id: string; row?: Element; x: number; y: number; clo
 
       <Show when={!readOnly() || headingsWritable()}><div class="ctx-sep" /></Show>
 
-      <For each={blockActions(props.id, props.x, props.y, commentSelection, props.row)}>
-        {(it) => (
-          <div
-            class="ctx-item"
-            classList={{ danger: !!it.danger }}
-            onClick={() => { it.run?.(); props.close(); }}
-          >
-            {renderUiText(it.label)}
-          </div>
-        )}
-      </For>
+      <BlockMenuItems items={blockActions(props.id, props.x, props.y, commentSelection, props.row)} close={props.close} />
 
       {/* Turn a plain outline into a grid/table in place. Only meaningful when the
           block actually has children to lay out. */}
@@ -691,11 +730,12 @@ function BlockRefMenu(props: {
   close: () => void;
 }): JSX.Element {
   const o = props.occurrence;
+  const openInSidebarLabel = openInSidebarMenuLabel();
   const items = [
-    {
-      label: msg("context-menu-ui-open-in-sidebar"),
+    ...(openInSidebarLabel ? [{
+      label: openInSidebarLabel,
       run: () => openBlockInSidebar({ uuid: props.uuid, page: props.page, pageKind: props.pageKind, path: props.path }),
-    },
+    }] : []),
     { label: msg("context-menu-ui-go-to-block"), run: () => openPageAtBlock({ name: props.page, pageKind: props.pageKind, block: props.uuid, path: props.path }) },
     { label: msg("context-menu-ui-copy-link"), run: () => void copyTineLink({ blockUuid: props.uuid }) },
     {
@@ -918,9 +958,10 @@ function PageMenu(props: {
       })
       .catch(error => { if (owner()) pushToast(msg("delete-failed", { reason: String(error) }), "error"); });
   };
+  const openInSidebarLabel = openInSidebarMenuLabel();
   const items: MenuAction[] = [
     { id: "open", label: msg("context-menu-ui-open"), run: () => openPageTarget(target()) },
-    { id: "open-sidebar", label: msg("context-menu-ui-open-in-sidebar"), run: () => openPageInSidebar(target()) },
+    ...(openInSidebarLabel ? [{ id: "open-sidebar", label: openInSidebarLabel, run: () => openPageInSidebar(target()) }] : []),
     { id: "open-new-tab", label: msg("context-menu-ui-open-in-new-tab"), run: () => { openPageTargetInNewTab(target()); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ id: "open-new-window", label: msg("context-menu-ui-open-in-new-window"), run: () => void openRouteInNewWindow({ ...target(), kind: "page" }) }] : []),
     { id: "favorite-toggle", label: fav() ? msg("context-menu-ui-remove-from-favorites") : msg("context-menu-ui-add-to-favorites"), run: () => toggleFavorite(props.name, props.pageKind) },
@@ -1327,7 +1368,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
   if (!writable) {
     return [
       ...authorActions,
-      { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar", row); } },
+      blockSplitOpenAction(id, row),
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
       ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
@@ -1341,7 +1382,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     ];
   }
   return [
-    { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar", row); } },
+    blockSplitOpenAction(id, row),
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),

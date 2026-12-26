@@ -152,6 +152,8 @@ export interface PaneRouter {
   activeTab(): Tab;
   /** Append/replace/remove extra pages, blocks and queries in the active tab. */
   setActiveTabExtras(updater: (items: SidebarItem[]) => SidebarItem[]): void;
+  /** Append/replace/remove extras in one specific tab without activating it. */
+  setTabExtras(tabId: string, updater: (items: SidebarItem[]) => SidebarItem[]): void;
   /** Follow page renames in this pane's tab extras (all tabs, open and closed). */
   followTabExtras(follow: PageFollower): void;
   tabRoute(t: Tab): Route;
@@ -476,11 +478,10 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     return tabs().find((t) => t.id === activeId()) ?? tabs()[0];
   }
 
-  function setActiveTabExtras(updater: (items: SidebarItem[]) => SidebarItem[]): void {
-    const id = activeId();
+  function setTabExtras(tabId: string, updater: (items: SidebarItem[]) => SidebarItem[]): void {
     let changed = false;
     const next = tabs().map((tab) => {
-      if (tab.id !== id) return tab;
+      if (tab.id !== tabId) return tab;
       const before = tab.extras ?? [];
       const after = updater(before).filter(validSidebarItem);
       if (after.length === before.length && after.every((item, index) => item === before[index])) return tab;
@@ -494,6 +495,10 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     if (!changed) return;
     setTabs(next);
     persist();
+  }
+
+  function setActiveTabExtras(updater: (items: SidebarItem[]) => SidebarItem[]): void {
+    setTabExtras(activeId(), updater);
   }
 
   function route(): Route {
@@ -1427,6 +1432,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     setNoteScrollMemory,
     activeTab,
     setActiveTabExtras,
+    setTabExtras,
     followTabExtras,
     tabRoute,
     route,

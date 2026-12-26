@@ -8,8 +8,9 @@ import { loadSingle } from "./document/workingSet";
 import type { PageDto } from "./types";
 import { applySidebarSession, openBlockInSidebar, openPageInSidebar, rightSidebar } from "./ui";
 import { resetRightSidebarSettingForTests, setRightSidebarEnabled } from "./rightSidebarSetting";
+import { resetSplitOpenSettingForTests, setSplitOpenDefaultTab } from "./splitOpenSetting";
 import { mainPaneRouter } from "./router";
-import { layoutPaneIds, paneRouter, resetPaneLayoutToSingle } from "./panes";
+import { layoutPaneIds, paneRouter, resetPaneLayoutToSingle, splitPane } from "./panes";
 import { TabExtras } from "./components/TabExtras";
 import { openCommentReviewInSidebar } from "./commentReviewQuery";
 
@@ -42,6 +43,7 @@ beforeAll(async () => {
 afterEach(() => {
   endEdit("page-navigation");
   resetRightSidebarSettingForTests(true);
+  resetSplitOpenSettingForTests();
   applySidebarSession({ right: false, items: [] });
   resetPaneLayoutToSingle();
   mainPaneRouter.resetTabsToJournals();
@@ -57,7 +59,7 @@ function mockRefs() {
   vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
 }
 
-describe("ordinary tab extras (sidebar disabled)", () => {
+describe("split-open mode (sidebar disabled)", () => {
   it("opens the first target as a normal split tab and appends later targets after it", async () => {
     loadSingle(pageA);
     loadSingle(pageB);
@@ -70,7 +72,7 @@ describe("ordinary tab extras (sidebar disabled)", () => {
     const ids = layoutPaneIds();
     expect(ids).toHaveLength(2);
     const sidebarPane = ids.find((id) => id !== "main")!;
-    expect(sidebarPane.startsWith("sidebar-")).toBe(true);
+    expect(sidebarPane.startsWith("pane-")).toBe(true);
     const sidebarRouter = paneRouter(sidebarPane);
     expect(sidebarRouter.route()).toMatchObject({ kind: "page", name: pageB.name, pageKind: "page" });
     expect(sidebarRouter.activeTab().extras).toBeUndefined();
@@ -153,6 +155,59 @@ describe("ordinary tab extras (sidebar disabled)", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("appends to the first tab of the dynamically computed corner pane even when another tab is active", () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    loadSingle(pageC);
+    mockRefs();
+    resetRightSidebarSettingForTests(false);
+    resetSplitOpenSettingForTests("top-right");
+    mainPaneRouter.openPage(pageA.name, "page");
+    openPageInSidebar(pageB.name);
+    const right = layoutPaneIds().find((id) => id !== "main")!;
+    const rightRouter = paneRouter(right);
+    rightRouter.openInNewTab({ kind: "page", name: pageC.name, pageKind: "page" }, true);
+    expect(rightRouter.activeTab().history[rightRouter.activeTab().pos]).toMatchObject({ name: pageC.name });
+
+    openPageInSidebar(pageA.name);
+    expect(rightRouter.tabs()[0].extras?.map((item) => item.kind === "page" ? item.name : item.kind)).toEqual([pageA.name]);
+    expect(rightRouter.tabs()[1].extras).toBeUndefined();
+
+    // Adding a lower pane makes bottom-right resolve to that new pane; top-right stays unchanged.
+    const bottom = splitPane(right, "col", { focusNew: false, automatic: true })!;
+    resetSplitOpenSettingForTests("bottom-right");
+    openPageInSidebar(pageB.name);
+    expect(paneRouter(bottom).tabs()[0].extras?.map((item) => item.kind === "page" ? item.name : item.kind)).toEqual([pageB.name]);
+    expect(rightRouter.tabs()[0].extras).toHaveLength(1);
+  });
+
+  it("follows the tab marked as default split-open tab and honours an explicit region/tab target", () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    loadSingle(pageC);
+    mockRefs();
+    resetRightSidebarSettingForTests(false);
+    mainPaneRouter.openPage(pageA.name, "page");
+    openPageInSidebar(pageB.name);
+    const right = layoutPaneIds().find((id) => id !== "main")!;
+    const rightRouter = paneRouter(right);
+    rightRouter.openInNewTab({ kind: "page", name: pageC.name, pageKind: "page" }, true);
+    const targetTab = rightRouter.tabs()[1];
+
+    setSplitOpenDefaultTab({ paneId: right, index: 1, tabId: targetTab.id });
+    openPageInSidebar(pageA.name);
+    expect(rightRouter.tabs()[0].extras).toBeUndefined();
+    expect(rightRouter.tabs()[1].extras?.map((item) => item.kind === "page" ? item.name : item.kind)).toEqual([pageA.name]);
+
+    openBlockInSidebar(
+      { uuid: "ref-root", page: pageB.name, pageKind: "page" },
+      undefined,
+      { region: "top-right", tabId: rightRouter.tabs()[0].id },
+    );
+    expect(rightRouter.tabs()[0].extras?.map((item) => item.kind)).toEqual(["block"]);
+    expect(rightRouter.tabs()[1].extras).toHaveLength(1);
   });
 
   it("reuses the sidebar split tab and restores its appended extras through a snapshot", async () => {

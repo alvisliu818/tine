@@ -8,6 +8,7 @@ import {
   historyRouteContextAdapter,
   mainPaneRouter,
   makePdfRoute,
+  routeTitle,
   tabRoute,
   type AdoptedTab,
   type PaneSnapshot,
@@ -21,6 +22,7 @@ import { publishPdfNavigationIntent } from "./pdfNavigation";
 import { installSidebarSplitOpener, type SidebarSplitOutcome } from "./routerBridge";
 import { authorizeExternalPdf, type ExternalPdfRead } from "./externalPdfSource";
 import { registerPaneFocusSetter, appendTabExtra, type SidebarItem } from "./ui";
+import { SPLIT_OPEN_REGIONS, splitOpenDefaultTab, splitOpenRegion, type SplitOpenRegion, type SplitOpenTarget } from "./splitOpenSetting";
 import { setCellSel } from "./sheet/selection";
 import { clearSelection, pageByName, registerPaneRouteProvider, installHistoryRouteContextAdapter, node as docNode, feedNames } from "./document";
 import { journalTitle, appNow } from "./journal";
@@ -164,22 +166,12 @@ function dropRouter(id: string): void {
   if (id !== "main") dropViewFolds(`pane:${id}`);
 }
 let paneCounter = 1;
-const SIDEBAR_PANE_PREFIX = "sidebar-";
-let sidebarPaneCounter = 1;
 
 function freshPaneId(): string {
   let id = "";
   do {
     id = `pane-${paneCounter++}`;
   } while (routers.has(id));
-  return id;
-}
-
-function freshSidebarPaneId(): string {
-  let id = "";
-  do {
-    id = `${SIDEBAR_PANE_PREFIX}${sidebarPaneCounter++}`;
-  } while (routers.has(id) || allPaneIds().includes(id));
   return id;
 }
 
@@ -968,37 +960,122 @@ function showRouteInSeededTab(router: PaneRouter, route: Route) {
   else router.openPage(route.name, route.pageKind);
 }
 
-/** "Open in sidebar" with the panel disabled: reuse the dedicated right split
- * tab (pane ids are prefixed so this survives session restore), or create it
- * with a normal tab showing the first target. Later targets append after the
- * existing extras in that tab. Returns "unavailable" on single-pane shells so
- * the caller can keep the old same-tab append fallback. */
+/** The pane that sits nearest the requested corner of `node`'s on-screen layout:
+ *  each row split follows left/right and each column split follows top/bottom.
+ *  O(panes) for the recursive shape, O(1) memory. */
+export function paneAtLayoutCorner(node: LayoutNode, region: SplitOpenRegion): string | null {
+  let current: LayoutNode = node;
+  while (current.kind === "split") {
+    if (current.dir === "row") {
+      current = region === "top-left" || region === "bottom-left" ? current.children[0] : current.children[1];
+    } else {
+      current = region === "top-left" || region === "top-right" ? current.children[0] : current.children[1];
+    }
+  }
+  return current.paneId;
+}
+
+/** Resolve the tab explicitly marked as the default split-open tab. An
+ *  in-session marker follows its tab even if the tab moved panes; a restored
+ *  marker (no tabId) resolves by the saved pane/index. */
+function resolveDefaultSplitTab(): { paneId: string; tabId: string } | null {
+  const target = splitOpenDefaultTab();
+  if (!target) return null;
+  if (target.tabId) {
+    // Tab ids are per-pane (`tab-N`), so identity is (paneId, tabId).
+    const tab = paneRouter(target.paneId).tabs().find((t) => t.id === target.tabId);
+    return tab ? { paneId: target.paneId, tabId: tab.id } : null;
+  }
+  if (!allPaneIds().includes(target.paneId)) return null;
+  const tab = paneRouter(target.paneId).tabs()[target.index];
+  return tab ? { paneId: target.paneId, tabId: tab.id } : null;
+}
+
+function appendSplitOpenItem(paneId: string, tabId: string, item: SidebarItem): boolean {
+  const router = paneRouter(paneId);
+  if (!router.tabs().some((tab) => tab.id === tabId)) return false;
+  router.setTabExtras(tabId, (items) => appendTabExtra(items, item));
+  focusedRouter().scheduleSessionSave();
+  return true;
+}
+
+export interface SplitOpenTabOption {
+  id: string;
+  title: string;
+}
+
+export interface SplitOpenPaneOption {
+  region: SplitOpenRegion;
+  paneId: string;
+  tabs: SplitOpenTabOption[];
+}
+
+/** Current region -> corner pane -> its tabs, for the block menu's nested
+ *  "Open in split" submenus. Resolved from the live layout each time the menu
+ *  opens so region targets follow layout changes. */
+export function splitOpenPaneOptions(sourcePaneId = focusedPaneId()): SplitOpenPaneOption[] {
+  const root = layoutRoot(windowOfPane(sourcePaneId));
+  return SPLIT_OPEN_REGIONS.map((region) => {
+    const paneId = paneAtLayoutCorner(root, region) ?? "";
+    const router = paneRouter(paneId);
+    return {
+      region,
+      paneId,
+      tabs: router.tabs().map((tab, index) => ({
+        id: tab.id,
+        title: `${index + 1}. ${routeTitle(router.tabRoute(tab))}`,
+      })),
+    };
+  });
+}
+
+/** "Open in split pane" (the split-open mode that replaces sidebar opening).
+ *  Destination order:
+ *   1. an explicit region + tab chosen from the block menu (append to that tab);
+ *   2. a tab marked via a tab's context menu ("set as default split-open tab");
+ *   3. the first tab of the pane at the configured corner region.
+ *  In a single-pane layout without an explicit target, split the source pane
+ *  toward the configured corner first and show the target as a normal tab in
+ *  the new pane. Returns "unavailable" on single-pane shells so the caller can
+ *  keep the same-tab append fallback. */
 function openSidebarItemInSplitPane(
   route: Route,
   item: SidebarItem,
+  target?: SplitOpenTarget,
   sourcePaneId = focusedPaneId(),
 ): SidebarSplitOutcome {
-  if (isSinglePaneShell()) return "unavailable";
   const root = layoutRoot(windowOfPane(sourcePaneId));
   const ids = layoutPaneIds(root);
   if (!ids.includes(sourcePaneId)) return "unavailable";
-  const existing = ids.find((id) => id.startsWith(SIDEBAR_PANE_PREFIX));
-  if (existing) {
-    const router = paneRouter(existing);
-    router.setActiveTabExtras((items) => appendTabExtra(items, item));
-    focusedRouter().scheduleSessionSave();
-    return "appended";
+  if (target?.region && target.tabId) {
+    const targetPane = paneAtLayoutCorner(root, target.region);
+    if (targetPane && appendSplitOpenItem(targetPane, target.tabId, item)) return "appended";
+    return "unavailable";
   }
-  const paneId = splitPane(sourcePaneId, "row", {
-    focusNew: false,
-    automatic: true,
-    paneId: freshSidebarPaneId(),
-  });
-  if (!paneId) return "unavailable";
-  showRouteInSeededTab(paneRouter(paneId), route);
-  setFocusedPaneId(sourcePaneId);
-  focusedRouter().scheduleSessionSave();
-  return "created";
+  if (!target?.region) {
+    const marked = resolveDefaultSplitTab();
+    if (marked && appendSplitOpenItem(marked.paneId, marked.tabId, item)) return "appended";
+  }
+  if (isSinglePaneShell()) return "unavailable";
+  const region = target?.region ?? splitOpenRegion();
+  if (ids.length === 1) {
+    const left = region === "top-left" || region === "bottom-left";
+    const paneId = splitPane(sourcePaneId, "row", {
+      focusNew: false,
+      automatic: true,
+      position: left ? "before" : "after",
+    });
+    if (!paneId) return "unavailable";
+    showRouteInSeededTab(paneRouter(paneId), route);
+    setFocusedPaneId(sourcePaneId);
+    focusedRouter().scheduleSessionSave();
+    return "created";
+  }
+  const targetPane = paneAtLayoutCorner(root, region);
+  if (!targetPane || !ids.includes(targetPane)) return "unavailable";
+  const firstTab = paneRouter(targetPane).tabs()[0];
+  if (!firstTab || !appendSplitOpenItem(targetPane, firstTab.id, item)) return "unavailable";
+  return "appended";
 }
 
 export function openRouteInOtherPane(route: Route, sourcePaneId = focusedPaneId()): string | null {
@@ -1209,7 +1286,7 @@ installNavigationInterceptor((paneId, r) => {
   return false;
 });
 registerPaneRouteProvider(activePaneRoutes);
-installSidebarSplitOpener((route, item, sourcePaneId) => openSidebarItemInSplitPane(route, item, sourcePaneId));
+installSidebarSplitOpener((route, item, target, sourcePaneId) => openSidebarItemInSplitPane(route, item, target, sourcePaneId));
 // Pointer/focus-driven pane changes are genuine foreground activations. Raw
 // setFocusedPaneId remains for restore/preload/layout construction, which must
 // not rewrite RECENT merely because a saved session was reconstructed.

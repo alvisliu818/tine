@@ -62,6 +62,7 @@ import { openJournalsFromClick } from "./journalsNavigation";
 import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
 import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
 import { initRightSidebarSetting, rightSidebarEnabled } from "./rightSidebarSetting";
+import { initSplitOpenSetting } from "./splitOpenSetting";
 import { TabExtras } from "./components/TabExtras";
 import { openShareDialog } from "./shareState";
 import { graphMeta, firstLoadDone, setFirstLoadDone, graphEpoch, setStartupOpenFailure } from "./graphSession";
@@ -1024,7 +1025,7 @@ export function App(): JSX.Element {
   onMount(() => void initSettingsLayout());
   onMount(() => { void initAutoHideScrollbars(); onCleanup(installAutoHideScrollbars()); });
   onMount(() => void initTabBarSettings());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());

@@ -1,8 +1,7 @@
-// Device-local choice for the right-hand reference sidebar. ON keeps the
-// existing sidebar panel (its items and open state persist). OFF disables the
-// panel: Shift-click / "open in sidebar" actions append the page, block or
-// query to the current tab as extra content shown under the tab's main route,
-// so an ordinary tab can hold several pages and blocks at once.
+// Device-local choice for the right-hand reference sidebar panel. ON keeps the
+// sidebar panel (its items and open state persist) and sends "open in sidebar"
+// gestures there. OFF hides the panel and its "open in sidebar" entries; the
+// separate split-open setting selects the split-pane replacement behavior.
 
 import { createSignal } from "solid-js";
 import { backend } from "./backend";

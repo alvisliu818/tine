@@ -17,6 +17,7 @@ import { ConflictFileRow } from "./JournalConflictFileRow";
 import { AnnotationVisibilitySettings } from "./AnnotationVisibilitySettings";
 import { settingsOpen, closeSettings, settingsTabRequest, clearSettingsTabRequest, workflow, changeWorkflow, timetrackingEnabled, changeTimetrackingEnabled, showBrackets, changeShowBrackets, changePreferredFormat, changeJournalTitleFormat, shortcutOverrides, setShortcutOverride, resetShortcutOverride, accentColor, changeAccent, wideMode, toggleWideMode, documentMode, toggleDocumentMode, docModeEnterForNewBlock, changeDocModeEnterForNewBlock, logicalOutdenting, changeLogicalOutdenting, typographyMode, setTypographyMode, autoPairing, setAutoPairing, dimInFocus, setDimInFocus, changeStartOfWeek, carryKeepsContext, setCarryKeepsContext, carryHeader, setCarryHeader, carryDays, setCarryDays, showCarryButtons, setShowCarryButtons, agendaDaysBack, setAgendaDaysBack, agendaDaysAhead, setAgendaDaysAhead, journalConflicts, refreshJournalConflicts, refreshSyncConflicts, closeRightSidebarSafely, type SettingsTabId } from "../ui";
 import { rightSidebarEnabled, setRightSidebarEnabled } from "../rightSidebarSetting";
+import { SPLIT_OPEN_REGIONS, normalizeSplitOpenRegion, setSplitOpenRegion, splitOpenEnabled, splitOpenRegion } from "../splitOpenSetting";
 import { pendingConflictCount } from "../liveConflicts";
 import { graphMeta } from "../graphSession";
 import { changedAny } from "../changeKeys";
@@ -591,6 +592,28 @@ function AppearanceTab(props: { search: string }): JSX.Element {
             setRightSidebarEnabled(next);
           }}
         />
+      </Field>
+      <Field setting={settings["settings-ui-split-open-enabled"]}>
+        <Toggle
+          on={splitOpenEnabled()}
+          onClick={() => {
+            const next = !splitOpenEnabled();
+            if (next) closeRightSidebarSafely();
+            setRightSidebarEnabled(!next);
+          }}
+        />
+      </Field>
+      <Field setting={settings["settings-ui-split-open-region"]}>
+        <select
+          class="settings-select"
+          data-split-open-region
+          value={splitOpenRegion()}
+          onChange={(event) => setSplitOpenRegion(normalizeSplitOpenRegion(event.currentTarget.value))}
+        >
+          <For each={SPLIT_OPEN_REGIONS}>{region => (
+            <option value={region}>{t(`settings-ui-split-open-region-${region}`)}</option>
+          )}</For>
+        </select>
       </Field>
       <Field setting={settings["settings-ui-interface-size"]}>
         <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>

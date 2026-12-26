@@ -49,6 +49,7 @@ context-menu-ui-hierarchify-into-columns = Hierarchify into columns
 context-menu-ui-hierarchify-by = Hierarchify by →
 context-menu-ui-flatten = Flatten
 context-menu-ui-open-in-sidebar = Open in sidebar
+context-menu-ui-open-in-split = Open in split pane
 context-menu-ui-go-to-block = Go to block
 context-menu-ui-copy-link = Copy link
 context-menu-ui-copy-as = Copy as

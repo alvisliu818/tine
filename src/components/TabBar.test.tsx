@@ -8,6 +8,7 @@ import { clearTransientLayersForTest, registerTransientLayer } from "../transien
 import { tabRoute, type PaneSnapshot } from "../router";
 import { WindowContext } from "../windowRealm";
 import { TabBar, tabDragState } from "./TabBar";
+import { resetSplitOpenSettingForTests, splitOpenDefaultTab } from "../splitOpenSetting";
 
 const floating = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("../workspaceWindows", async (importOriginal) => ({
@@ -105,6 +106,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   resetStore();
   resetPaneLayoutToSingle(journalsSnapshot());
+  resetSplitOpenSettingForTests();
 });
 
 describe("TabBar same-page tab labels (GH #528)", () => {
@@ -764,7 +766,7 @@ describe("TabBar tab context menu actions", () => {
       expect(
         [...document.querySelectorAll<HTMLButtonElement>(".tab-context-menu > button[data-tab-menu-action]")]
           .map((item) => item.dataset.tabMenuAction),
-      ).toEqual(["new", "duplicate", "pin", "floating", "close", "close-others", "close-left", "close-right"]);
+      ).toEqual(["new", "duplicate", "pin", "default-split-tab", "floating", "close", "close-others", "close-left", "close-right"]);
       expect(action("duplicate").textContent).toBe("Duplicate tab");
       action("duplicate").click();
       const router = paneRouter("main");
@@ -772,6 +774,22 @@ describe("TabBar tab context menu actions", () => {
       expect(namesForPane("main")).toEqual(["A", "B", "B"]);
       expect(router.activeId()).toBe(router.tabs()[2].id);
       expect(tabRoute(router.activeTab())).toMatchObject({ kind: "page", name: "B" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("marks the clicked tab as the default split-open tab from its context menu", async () => {
+    const { root, dispose } = mount(["A", "B"]);
+    try {
+      await openMenuOn(root, 1);
+      expect(action("default-split-tab").textContent).toBe("Set as default split-open tab");
+      action("default-split-tab").click();
+      expect(splitOpenDefaultTab()).toMatchObject({
+        paneId: "main",
+        index: 1,
+        tabId: paneRouter("main").tabs()[1].id,
+      });
     } finally {
       dispose();
     }

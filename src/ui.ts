@@ -19,6 +19,8 @@ import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedR
 // Zoom is route state; these are call-time only, so the ui↔router cycle is safe.
 import { route, focusBlock, scheduleSessionSave, openPageTarget, updateActiveTabExtras, followTabExtras, openSidebarItemInSplit } from "./routerBridge";
 import { rightSidebarEnabled } from "./rightSidebarSetting";
+import { sidebarOpenMode } from "./sidebarOpenMode";
+import type { SplitOpenTarget } from "./splitOpenSetting";
 import { beginConflictRefresh, conflictQueue, conflictRefreshCurrent, forgetArrivalNotice, setConflictInventory, trackArrivalNotice } from "./conflictQueue";
 export { conflictQueue, settleArtifactConflict, syncConflicts, setSyncConflicts } from "./conflictQueue";
 import { parseBlockPos, type PageFollower, type PageTarget, type Route } from "./routeTypes";
@@ -1149,7 +1151,8 @@ export function openPageInSidebar(
   pageKind = kind;
   path = targetPath;
   if (pageKind === "page" && !path) ({ name, kind: pageKind } = navigationTarget(name));
-  if (!rightSidebarEnabled()) {
+  const openMode = sidebarOpenMode();
+  if (openMode === "split") {
     const item: SidebarItem = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
     const route: Route = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
     if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
@@ -1195,7 +1198,7 @@ export function openBlockInSidebar(ref: {
   pageKind: "journal" | "page";
   path?: string;
   blockPos?: readonly number[];
-}, from?: Element) {
+}, from?: Element, target?: SplitOpenTarget) {
   const block = {
     kind: "block" as const,
     uuid: ref.uuid,
@@ -1204,7 +1207,8 @@ export function openBlockInSidebar(ref: {
     ...(ref.path ? { path: ref.path } : {}),
     ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
   };
-  if (!rightSidebarEnabled()) {
+  const openMode = sidebarOpenMode();
+  if (openMode === "split") {
     const item: SidebarItem = block;
     const route: Route = {
       kind: "page",
@@ -1214,7 +1218,7 @@ export function openBlockInSidebar(ref: {
       ...(ref.path ? { path: ref.path } : {}),
       ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
     };
-    if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
+    if (openSidebarItemInSplit(route, item, target) === "unavailable") addSidebarItemToActiveTab(item);
     return;
   }
   const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
