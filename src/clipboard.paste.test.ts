@@ -426,6 +426,20 @@ describe("clipboard payload insertion and identity validation", () => {
     expect(doc.byId[pastedRoot.children[0]].raw).toBe("child");
   });
 
+  it("returns the last nested block of a pasted section for focus, not its root", async () => {
+    await seed([
+      page("Source", [block(ID1, "source", [block(ID2, "child")])]),
+      page("Target", [block(HOST, "host")]),
+    ]);
+    await record("copy", "- source\n  - child", buildClipboardPayload([ID1])!);
+
+    const inserted = await paste();
+
+    const pastedRoot = doc.byId[roots("Target")[1]];
+    expect(pastedRoot.raw).toBe("source");
+    expect(inserted).toBe(doc.byId[pastedRoot.id].children[0]);
+  });
+
   it("strips the whole multi-page payload when only one source flush fails", async () => {
     resetStore();
     clearClipboardPayload();

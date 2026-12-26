@@ -6,7 +6,7 @@ import { initParser } from "../render/parse";
 import { pageByName, resetStore, undo } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { doc } from "../document/model";
-import { startEditing } from "../editorController";
+import { editingId, startEditing } from "../editorController";
 import type { BlockDto, PageDto } from "../types";
 import { Block } from "./Block";
 import { toasts, setToasts } from "../toasts";
@@ -371,6 +371,34 @@ describe("multiline paste into editor-visible empty blocks", () => {
       const roots = pageByName("Paste")!.roots;
       expect(roots.map((id) => doc.byId[id].raw)).toEqual(["# heading"]);
       expect(doc.byId[roots[0]].children.map((id) => doc.byId[id].raw)).toEqual(["body"]);
+      expect(editingId(), "caret follows the last pasted block, not the heading that owns it").toBe(doc.byId[roots[0]].children[0]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("focuses the last pasted block when the final heading parents nested content", () => {
+    const block: BlockDto = { id: "16161616-1616-4616-8616-161616161616", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      paste(maybeEditorIn(root) as EditorDriver, [
+        "## 以后如何避免再次下载",
+        "- 保持配置不变。",
+        "- 如果必须保留 cu128：",
+        "  ```toml",
+        "  [project]",
+        "  ```",
+      ].join("\n"));
+      const rootId = pageByName("Paste")!.roots[0];
+      const bullets = doc.byId[rootId].children;
+      const code = doc.byId[bullets.at(-1)!].children[0];
+      expect(doc.byId[rootId].raw).toBe("## 以后如何避免再次下载");
+      expect(doc.byId[code].raw).toContain("[project]");
+      expect(editingId()).toBe(code);
     } finally {
       dispose();
     }

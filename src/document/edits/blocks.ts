@@ -454,14 +454,30 @@ export function insertOutlineWithEdit(
   return inserted === undefined ? { refused: "refused" } : { inserted };
 }
 
+/** The last visible block of an inserted forest in document order: follow the
+ *  last child down to a leaf, stopping at a folded block. A pasted root that
+ *  heads a section (an ATX heading, a nested list item) owns the blocks below
+ *  it as children; focusing that root would leave the caret on the heading
+ *  instead of at the end of the paste. */
+export function trailingBlockId(id: string): string {
+  let at = id;
+  for (;;) {
+    const node = doc.byId[at];
+    const last = node && !node.collapsed ? node.children[node.children.length - 1] : undefined;
+    if (!last) return at;
+    at = last;
+  }
+}
+
 /** An editor gesture's outline with its text edit: a template completed from the slash menu or a
  *  multi-line paste. The outline goes in as the block's last children when `children`, else in place of
  *  a block the edit leaves empty and childless (OG 6e7afa8eb `insert-blocks!` `replace-empty-target?`,
  *  for both gestures), else after it. `hide` is the editor's hide policy: the block is empty when its
  *  edited text shows nothing under it. Without one only a blank text is, so a template keeps a block that
  *  holds hidden properties (an `id::` another block references) and goes after it. A refusal the user has
- *  not been told about shows `tooDeep` or `refused` as the one error toast. Returns the block to focus,
- *  or null when nothing changed. Cost: `insertOutlineWithEdit`'s, plus with `hide` the parser's emptiness check. */
+ *  not been told about shows `tooDeep` or `refused` as the one error toast. Returns the last block of the
+ *  inserted outline to focus (see {@link trailingBlockId}), or null when nothing changed.
+ *  Cost: `insertOutlineWithEdit`'s, plus with `hide` the parser's emptiness check. */
 export function insertEditorOutline(
   id: string,
   nodes: OutlineNode[],
@@ -473,7 +489,7 @@ export function insertEditorOutline(
   const empty = !opts.children && !!host && !host.children.length
     && (opts.hide ? isEditorEmpty(edit.raw, opts.hide, formatForBlock(id)) : edit.raw.trim() === "");
   const result = insertOutlineWithEdit(id, nodes, edit, tag, opts.children ? "children" : empty ? "replace-empty" : "after");
-  if ("inserted" in result) return result.inserted;
+  if ("inserted" in result) return result.inserted ? trailingBlockId(result.inserted) : null;
   if (result.refused !== "told") pushToast(result.refused === "too_deep" ? opts.tooDeep : opts.refused, "error");
   return null;
 }

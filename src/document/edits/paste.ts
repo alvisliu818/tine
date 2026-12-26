@@ -10,7 +10,7 @@ import { graphEpoch, graphMeta } from "../../graphSession";
 import { ownedWhen, readOwned } from "../../owned";
 import { unwrap, produce } from "solid-js/store";
 import { blockWritable } from "./properties";
-import { outlineFits } from "./blocks";
+import { outlineFits, trailingBlockId } from "./blocks";
 import { existingBlockId, UUID_RE } from "./identity";
 import { pushUndo } from "../history";
 import { backend } from "../../backend";
@@ -216,7 +216,7 @@ function insertClipboardBlocksSync(
     && !liveDocReferences(targetId);
   const parent = target.parent;
   const pageName = target.page;
-  let lastId: string | null = null;
+  let lastRoot: string | null = null;
 
   pushUndo("clipboard-paste", [pageName], preserveIds ? preservedIds : []);
   setDoc(produce((state) => {
@@ -243,12 +243,12 @@ function insertClipboardBlocksSync(
     } else {
       siblings.splice(at + 1, 0, ...created);
     }
-    lastId = created[created.length - 1] ?? null;
+    lastRoot = created[created.length - 1] ?? null;
   }));
   markDirty(pageName, replaceHost
     ? [preserveIds ? "move-blocks" : "insert-blocks", "delete-blocks"]
     : preserveIds ? "move-blocks" : "insert-blocks");
-  return lastId;
+  return lastRoot ? trailingBlockId(lastRoot) : null;
 }
 
 /** Associate an already-captured private clipboard slot with one target. The
