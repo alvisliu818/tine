@@ -1125,11 +1125,13 @@ html[data-system-insets="native-viewport"] {
   margin: -3px 0;
 }
 
-.pane-resizer.pane-seam-selected {
+.pane-resizer.pane-seam-selected,
+.pane-resizer.pane-resizer-active {
   background: color-mix(in srgb, var(--link-color) 72%, transparent);
   box-shadow: 0 0 10px 2px color-mix(in srgb, var(--link-color) 45%, transparent);
 }
-.pane-resizer.pane-seam-selected::after {
+.pane-resizer.pane-seam-selected::after,
+.pane-resizer.pane-resizer-active::after {
   opacity: 0;
 }
 

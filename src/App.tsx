@@ -142,6 +142,8 @@ import {
   detachAlignedRow,
   applySplitDrag,
   beginSplitDrag,
+  SEAM_DRAG_SLOP_PX,
+  SEAM_GROUP_HOLD_MS,
   setSplitRatio,
   topbarPaneIds,
   topbarPaneStrips,
@@ -315,12 +317,24 @@ export function PaneTree(props: { node: LayoutNode; path: number[] }): JSX.Eleme
   );
 }
 
+type SeamResizeHighlight = { windowId: string; dir: "row" | "col"; paths: string[] };
+const [seamResizeHighlight, setSeamResizeHighlight] = createSignal<SeamResizeHighlight | null>(null);
+const seamPathKey = (path: number[]) => path.join(".");
+
 function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element {
   const windowId = useWindowId(); // the seam's path is relative to its own window's tree
+  const highlightActive = () => {
+    const highlight = seamResizeHighlight();
+    return !!highlight && highlight.windowId === windowId && highlight.dir === props.dir
+      && highlight.paths.includes(seamPathKey(props.path));
+  };
   return (
     <div
       class={`pane-resizer pane-resizer-${props.dir}`}
-      classList={{ "pane-seam-selected": samePaneTarget(paneSel(), { kind: "seam", path: props.path }) }}
+      classList={{
+        "pane-seam-selected": samePaneTarget(paneSel(), { kind: "seam", path: props.path }),
+        "pane-resizer-active": highlightActive(),
+      }}
       data-pane-seam-path={props.path.join(".")}
       data-pane-seam-dir={props.dir}
       onPointerDown={(e) => {
@@ -329,16 +343,37 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
         const win = windowOf(e); // the drag continues in the seam's own window
         const dir = props.dir;
         const spanPx = dir === "row" ? box.width : box.height;
-        // Aligned parallel dividers move together by default. Hold Alt/Option
-        // to detach and drag only the grabbed divider (transposing a shared grid
-        // seam into independent columns/rows when needed).
-        const dragPath = e.altKey
-          ? (dir === "col"
-            ? detachAlignedColumn(props.path, (e.clientX - box.left) / Math.max(1, box.width), windowId) ?? props.path
-            : detachAlignedRow(props.path, (e.clientY - box.top) / Math.max(1, box.height), windowId) ?? props.path)
-          : props.path;
-        const plan = beginSplitDrag(dragPath, dir, spanPx, windowId, !e.altKey);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pressPath = props.path;
+        const pressKey = seamPathKey(pressPath);
+        // Hold the divider still until the whole aligned group turns blue to
+        // drag the aligned parallel dividers together; moving earlier detaches
+        // and drags only the grabbed divider.
+        const groupPlan = beginSplitDrag(pressPath, dir, spanPx, windowId, true);
+        const groupKeys = groupPlan ? groupPlan.seams.map((seam) => seamPathKey(seam.path)) : [pressKey];
+        let decided = false;
+        let dragPath = pressPath;
+        let plan: ReturnType<typeof beginSplitDrag> = null;
+        let highlightKeys = [pressKey];
+        let holdTimer: ReturnType<typeof setTimeout> | undefined;
+        const setHighlight = (paths: string[]) => {
+          highlightKeys = paths;
+          setSeamResizeHighlight({ windowId, dir, paths });
+        };
+        setHighlight([pressKey]);
         const onMove = (ev: PointerEvent) => {
+          if (!decided) {
+            const travel = dir === "row" ? Math.abs(ev.clientX - startX) : Math.abs(ev.clientY - startY);
+            if (travel < SEAM_DRAG_SLOP_PX) return;
+            decided = true;
+            if (holdTimer !== undefined) clearTimeout(holdTimer);
+            dragPath = dir === "col"
+              ? detachAlignedColumn(pressPath, (startX - box.left) / Math.max(1, box.width), windowId) ?? pressPath
+              : detachAlignedRow(pressPath, (startY - box.top) / Math.max(1, box.height), windowId) ?? pressPath;
+            plan = beginSplitDrag(dragPath, dir, spanPx, windowId, false);
+            setHighlight([seamPathKey(dragPath)]);
+          }
           const raw =
             dir === "row"
               ? (ev.clientX - box.left) / Math.max(1, box.width)
@@ -346,12 +381,26 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
           if (plan) applySplitDrag(plan, raw, spanPx, windowId);
           else setSplitRatio(dragPath, raw, windowId);
         };
-        const onUp = () => {
+        const finish = () => {
+          decided = true;
+          if (holdTimer !== undefined) clearTimeout(holdTimer);
           win.removeEventListener("pointermove", onMove);
-          win.removeEventListener("pointerup", onUp);
+          win.removeEventListener("pointerup", finish);
+          win.removeEventListener("pointercancel", finish);
+          win.removeEventListener("blur", finish);
+          setSeamResizeHighlight((current) => current && current.windowId === windowId && current.dir === dir
+            && current.paths.some((path) => highlightKeys.includes(path)) ? null : current);
         };
+        holdTimer = setTimeout(() => {
+          if (decided) return;
+          decided = true;
+          plan = groupPlan;
+          setHighlight(groupKeys);
+        }, SEAM_GROUP_HOLD_MS);
         win.addEventListener("pointermove", onMove);
-        win.addEventListener("pointerup", onUp);
+        win.addEventListener("pointerup", finish);
+        win.addEventListener("pointercancel", finish);
+        win.addEventListener("blur", finish);
       }}
     />
   );

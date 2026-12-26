@@ -430,7 +430,7 @@ settings-ui-split-open-region-bottom-right = 最右下角
 
 settings-ui-pane-snap-px = 分栏分界线吸附距离
 
-settings-ui-pane-snap-px-hint = 拖动分栏分界线时，与其它分界线相距不超过该像素值会自动吸附对齐。设为 0 可关闭吸附；已对齐的分界线默认一起拖动，按住 Alt 拖动可只移动当前分界线。默认 2px。保存在本设备。
+settings-ui-pane-snap-px-hint = 拖动分栏分界线时，与其它分界线相距不超过该像素值会自动吸附对齐。设为 0 可关闭吸附。按住分界线会变蓝；短暂按住后直接拖动只移动当前分界线，按住约 0.4 秒待整条分界线变蓝后再拖动，会带动已对齐的平行分界线一起移动。默认 2px。保存在本设备。
 
 settings-ui-interface-size = 界面大小
 

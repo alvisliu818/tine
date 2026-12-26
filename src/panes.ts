@@ -850,6 +850,13 @@ export type SplitDragPlan = {
   candidates: Array<{ pos: number; perpStart: number; perpEnd: number }>;
 };
 
+/** Hold a divider still this long before dragging to move its aligned group
+ *  together; moving sooner drags only the grabbed divider. */
+export const SEAM_GROUP_HOLD_MS = 400;
+/** Pointer travel (CSS px) that commits a press to a single-divider drag
+ *  before the group hold completes. */
+export const SEAM_DRAG_SLOP_PX = 4;
+
 const SEAM_OVERLAP_EPS = 1e-9;
 const ALIGNED_SEAM_TOLERANCE_PX = 0.5;
 

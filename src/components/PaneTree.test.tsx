@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { PaneTree } from "../App";
-import { focusPane, layoutRoot, paneRouter, resetPaneLayoutToSingle, restorePaneLayout, type LayoutNode } from "../panes";
+import { focusPane, layoutRoot, paneRouter, resetPaneLayoutToSingle, restorePaneLayout, SEAM_GROUP_HOLD_MS, type LayoutNode } from "../panes";
 import { setPaneSel } from "../paneSelect";
 import { resetStore } from "../document";
 import type { PaneSnapshot } from "../router";
@@ -12,6 +12,7 @@ const pageSnapshot = (name: string): PaneSnapshot => ({
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = "";
   setPaneSel(null);
   resetStore();
@@ -105,7 +106,7 @@ describe("PaneTree", () => {
     dispose();
   });
 
-  it("Alt-drags the shared seam of an aligned two-row grid to resize only the grabbed column", () => {
+  it("short-presses and drags the shared seam of an aligned two-row grid to resize only the grabbed column", () => {
     const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
     restorePaneLayout(
       {
@@ -126,21 +127,29 @@ describe("PaneTree", () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
     const dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
-    const resizer = root.querySelector<HTMLElement>(".pane-resizer-col")!;
-    resizer.parentElement!.getBoundingClientRect = () => ({
-      left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}),
-    });
-    resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 750, clientY: 320, altKey: true }));
-    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 750, clientY: 480 }));
-    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 750, clientY: 480 }));
-    const tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
-    expect(tree.dir).toBe("row");
-    expect(tree.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.4 });
-    expect(tree.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.6 });
-    dispose();
+    try {
+      const resizer = root.querySelector<HTMLElement>(".pane-resizer-col")!;
+      resizer.parentElement!.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}),
+      });
+      resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 750, clientY: 320 }));
+      expect(resizer.classList.contains("pane-resizer-active")).toBe(true);
+      // Moving before the hold threshold commits to the single grabbed column.
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 750, clientY: 480 }));
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(1);
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 750, clientY: 480 }));
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(0);
+      const tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+      expect(tree.dir).toBe("row");
+      expect(tree.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.4 });
+      expect(tree.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.6 });
+    } finally {
+      dispose();
+    }
   });
 
-  it("drags the shared seam of an aligned two-row grid with both rows by default", () => {
+  it("holding the shared seam of an aligned two-row grid turns it blue and drags both rows together", () => {
+    vi.useFakeTimers();
     const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
     restorePaneLayout(
       {
@@ -161,19 +170,96 @@ describe("PaneTree", () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
     const dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
-    const resizer = root.querySelector<HTMLElement>(".pane-resizer-col")!;
-    resizer.parentElement!.getBoundingClientRect = () => ({
-      left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}),
-    });
-    resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 750, clientY: 320 }));
-    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 750, clientY: 480 }));
-    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 750, clientY: 480 }));
-    const tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
-    expect(tree.dir).toBe("col");
-    expect(tree.ratio).toBeCloseTo(0.6, 6);
-    expect(tree.children[0]).toMatchObject({ kind: "split", dir: "row", ratio: 0.35 });
-    expect(tree.children[1]).toMatchObject({ kind: "split", dir: "row", ratio: 0.35 });
-    dispose();
+    try {
+      const resizer = root.querySelector<HTMLElement>(".pane-resizer-col")!;
+      resizer.parentElement!.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}),
+      });
+      resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 750, clientY: 320 }));
+      expect(resizer.classList.contains("pane-resizer-active")).toBe(true);
+      vi.advanceTimersByTime(SEAM_GROUP_HOLD_MS);
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(1);
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 750, clientY: 480 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 750, clientY: 480 }));
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(0);
+      const tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+      expect(tree.dir).toBe("col");
+      expect(tree.ratio).toBeCloseTo(0.6, 6);
+      expect(tree.children[0]).toMatchObject({ kind: "split", dir: "row", ratio: 0.35 });
+      expect(tree.children[1]).toMatchObject({ kind: "split", dir: "row", ratio: 0.35 });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("turns only the grabbed parallel divider blue on press and the whole aligned line blue after a long hold", () => {
+    vi.useFakeTimers();
+    const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+    const alignedColumns = () => restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "split", dir: "col", ratio: 0.35, children: [leaf("main"), leaf("pane-2")] },
+          { kind: "split", dir: "col", ratio: 0.35, children: [leaf("pane-3"), leaf("pane-4")] },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("Top left")], ["pane-2", pageSnapshot("Bottom left")],
+        ["pane-3", pageSnapshot("Top right")], ["pane-4", pageSnapshot("Bottom right")],
+      ]),
+      "main"
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    let dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
+    const prepare = () => {
+      for (const resizer of root.querySelectorAll<HTMLElement>(".pane-resizer-col")) {
+        resizer.parentElement!.getBoundingClientRect = () => ({
+          left: 0, top: 0, right: 500, bottom: 800, width: 500, height: 800, x: 0, y: 0, toJSON: () => ({}),
+        });
+      }
+      return root.querySelectorAll<HTMLElement>(".pane-resizer-col");
+    };
+    try {
+      alignedColumns();
+      let resizers = prepare();
+      expect(resizers).toHaveLength(2);
+      // A short press only highlights the grabbed divider and only moves it.
+      resizers[0].dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 250, clientY: 280 }));
+      resizers = root.querySelectorAll<HTMLElement>(".pane-resizer-col");
+      expect(resizers[0].classList.contains("pane-resizer-active")).toBe(true);
+      expect(resizers[1].classList.contains("pane-resizer-active")).toBe(false);
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 400 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 250, clientY: 400 }));
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(0);
+      let tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+      expect(tree.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.5 });
+      expect(tree.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.35 });
+
+      // Reset, then hold past the threshold: both aligned dividers turn blue and move together.
+      dispose();
+      resetPaneLayoutToSingle();
+      alignedColumns();
+      dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
+      resizers = prepare();
+      resizers[0].dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 250, clientY: 280 }));
+      resizers = root.querySelectorAll<HTMLElement>(".pane-resizer-col");
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(1);
+      vi.advanceTimersByTime(SEAM_GROUP_HOLD_MS);
+      resizers = root.querySelectorAll<HTMLElement>(".pane-resizer-col");
+      expect(resizers[0].classList.contains("pane-resizer-active")).toBe(true);
+      expect(resizers[1].classList.contains("pane-resizer-active")).toBe(true);
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 400 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 250, clientY: 400 }));
+      expect(root.querySelectorAll(".pane-resizer-active")).toHaveLength(0);
+      tree = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+      expect(tree.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.5 });
+      expect(tree.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.5 });
+    } finally {
+      dispose();
+    }
   });
 
   it("renders pane-select ring and seam highlight targets", () => {
