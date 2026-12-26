@@ -45,15 +45,30 @@
 /* Tab right-click menu: shares the .ctx-menu/.ctx-item surface with the app
    context menu, anchored at the pointer. */
 .tab-context-menu {
-  min-width: 200px;
+  min-width: 188px;
 }
 
 .tab-context-menu .ctx-item {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
+.tab-context-menu .ctx-submenu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tab-context-menu .ctx-submenu-arrow {
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.65;
+}
+
 .tab-context-menu .ctx-submenu-menu {
-  min-width: 120px;
+  min-width: 112px;
 }
 
 /* Link preview's "open in floating window" button, beside Open source. */

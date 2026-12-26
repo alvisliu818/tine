@@ -957,7 +957,7 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
                         aria-haspopup="menu"
                         data-tab-menu-submenu={entry.id}
                       >
-                        <span>{entry.label} ▸</span>
+                        <span class="ctx-submenu-label">{entry.label}<span class="ctx-submenu-arrow" aria-hidden="true">▸</span></span>
                         <div class="ctx-submenu-menu" role="menu">
                           <For each={entry.items}>
                             {(item) => (

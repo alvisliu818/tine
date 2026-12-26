@@ -836,7 +836,11 @@ export function PageView(): JSX.Element {
   // A block opened in a tab (the zoomed view) folds too, keeping its breadcrumb
   // as the header and hiding the zoomed block below it.
   const mainFoldAvailable = () => {
-    if (isPublishedExport() || displayRoute().kind !== "page") return false;
+    const r = displayRoute();
+    if (isPublishedExport() || r.kind !== "page") return false;
+    // A zoomed block can fold even when its owner page is not part of the
+    // filtered page list (e.g. while the target page is still settling).
+    if (zoomValid()) return !pageByName(r.name)?.guide;
     const page = pagesToRender()[0];
     return !!page && !page.guide;
   };

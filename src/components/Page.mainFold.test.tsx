@@ -144,12 +144,18 @@ describe("routed first page fold", () => {
       await expect.poll(() => root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
       expect(root.querySelector(".zoomed-block")?.textContent).toContain("Zoom child body");
 
+      // Right-clicking the fold icon works even before the tab has extras.
+      root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 90 }));
+      await expect.poll(() => document.querySelector(".rs-item-menu")).not.toBeNull();
+      expect(document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
+      expect(document.querySelector('[data-right-sidebar-item-action="close-others"]')).toBeNull();
+
       // Its fold icon right-click menu carries the same more/close actions as extras.
       mainPaneRouter.setActiveTabExtras(() => [{ kind: "page", name: pageA.name, pageKind: "page" }]);
       root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 90 }));
-      await expect.poll(() => document.querySelector(".rs-item-menu")).not.toBeNull();
-      expect(document.querySelector('[data-right-sidebar-item-action="close-others"]')).not.toBeNull();
+      await expect.poll(() => document.querySelector('[data-right-sidebar-item-action="close-others"]')).not.toBeNull();
       expect(document.querySelector('[data-right-sidebar-item-action="collapse-others"]')).not.toBeNull();
       expect(document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
       document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="collapse-others"]')!.click();
