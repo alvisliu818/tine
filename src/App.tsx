@@ -137,6 +137,7 @@ import {
   layoutPaneIds,
   allPaneIds,
   detachAlignedColumn,
+  detachAlignedRow,
   setSplitRatio,
   topbarPaneIds,
   topbarPaneStrips,
@@ -323,11 +324,11 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
         const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
         const win = windowOf(e); // the drag continues in the seam's own window
         const dir = props.dir;
-        // In an aligned grid (two rows with the same columns), grab the seam
-        // inside one column to detach just that column's top/bottom split.
+        // In an aligned grid, grab the seam inside one column (horizontal) or
+        // one row (vertical) to detach just that band's perpendicular split.
         const dragPath = dir === "col"
           ? detachAlignedColumn(props.path, (e.clientX - box.left) / Math.max(1, box.width), windowId) ?? props.path
-          : props.path;
+          : detachAlignedRow(props.path, (e.clientY - box.top) / Math.max(1, box.height), windowId) ?? props.path;
         const onMove = (ev: PointerEvent) => {
           const raw =
             dir === "row"

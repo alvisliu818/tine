@@ -4,6 +4,7 @@ import {
   closeLayoutPane,
   closePane,
   detachAlignedColumn,
+  detachAlignedRow,
   focusPane,
   openRouteInOtherPane,
   openPdf,
@@ -736,6 +737,60 @@ describe("independent top/bottom splits in aligned pane grids", () => {
     const original = grid(0.35, 0.5);
     expect(restorePaneLayout(original, snapshots(), "main")).toBe(true);
     expect(detachAlignedColumn([], 0.2)).toBeNull();
+    expect(layoutRoot()).toEqual(original);
+  });
+});
+
+describe("independent left/right splits in aligned pane grids", () => {
+  const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+  const columnGrid = (topRatio = 0.35, rightTopRatio = topRatio): LayoutNode => ({
+    kind: "split",
+    dir: "row",
+    ratio: 0.4,
+    children: [
+      { kind: "split", dir: "col", ratio: topRatio, children: [leaf("main"), leaf("pane-3")] },
+      { kind: "split", dir: "col", ratio: rightTopRatio, children: [leaf("pane-2"), leaf("pane-4")] },
+    ],
+  });
+  const snapshots = () => new Map([
+    ["main", pageSnapshot("Top left")],
+    ["pane-2", pageSnapshot("Top right")],
+    ["pane-3", pageSnapshot("Bottom left")],
+    ["pane-4", pageSnapshot("Bottom right")],
+  ]);
+
+  it("splits an aligned two-column grid into rows and resizes only the grabbed row", () => {
+    expect(restorePaneLayout(columnGrid(), snapshots(), "main")).toBe(true);
+    const topPath = detachAlignedRow([], 0.2);
+    expect(topPath).toEqual([0]);
+    expect(layoutRoot()).toEqual({
+      kind: "split",
+      dir: "col",
+      ratio: 0.35,
+      children: [
+        { kind: "split", dir: "row", ratio: 0.4, children: [leaf("main"), leaf("pane-2")] },
+        { kind: "split", dir: "row", ratio: 0.4, children: [leaf("pane-3"), leaf("pane-4")] },
+      ],
+    });
+    setSplitRatio(topPath!, 0.7);
+    const root = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(root.children[0]).toMatchObject({ dir: "row", ratio: 0.7 });
+    expect(root.children[1]).toMatchObject({ dir: "row", ratio: 0.4 });
+  });
+
+  it("picks the bottom row when the vertical seam is grabbed there", () => {
+    expect(restorePaneLayout(columnGrid(), snapshots(), "main")).toBe(true);
+    expect(detachAlignedRow([], 0.8)).toEqual([1]);
+    setSplitRatio([1], 0.6);
+    const root = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(root.children[0]).toMatchObject({ dir: "row", ratio: 0.4 });
+    expect(root.children[1]).toMatchObject({ dir: "row", ratio: 0.6 });
+  });
+
+  it("leaves non-aligned columns on their shared vertical split", () => {
+    const original = columnGrid(0.35, 0.5);
+    expect(restorePaneLayout(original, snapshots(), "main")).toBe(true);
+    expect(detachAlignedRow([], 0.2)).toBeNull();
     expect(layoutRoot()).toEqual(original);
   });
 });
