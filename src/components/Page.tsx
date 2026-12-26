@@ -1260,6 +1260,7 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
       </Show>
       <div class="page-title-row" classList={{ "journal-today": isTodayJournal() }}>
         <div class="page-title-main">
+        {props.titleAccessory}
         <Show
           when={!renaming()}
           fallback={
@@ -1330,7 +1331,6 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
             </Show>
           </h1>
         </Show>
-        {props.titleAccessory}
         <Show when={isTodayJournal() && selectedThemePresentation().todayTaskSummary === "compact"}>
           <TodayTaskSummary page={props.page} />
         </Show>

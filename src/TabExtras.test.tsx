@@ -98,12 +98,14 @@ describe("ordinary tab extras (sidebar disabled)", () => {
       expect(blockCrumb.textContent).toContain(pageB.name);
       expect(blockCrumb.textContent).toContain("Reference body");
       expect(pageItem.querySelector(".page-section > .page-breadcrumb")?.textContent).toContain(pageA.name);
-      // Fold toggles sit beside the breadcrumb/title, after the content so the
-      // left edge stays aligned with an ordinarily opened page/block.
+      // Fold toggles sit to the left of the breadcrumb/title.
       const blockToggle = blockItem.querySelector<HTMLButtonElement>(".tab-extra-block-breadcrumb > .tab-extra-toggle")!;
       expect(blockToggle).not.toBeNull();
-      expect(blockCrumb.compareDocumentPosition(blockToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(pageItem.querySelector(".page-title-row .tab-extra-toggle")).not.toBeNull();
+      expect(blockToggle.compareDocumentPosition(blockCrumb) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const pageTitle = pageItem.querySelector(".page-title-row .page-title")!;
+      const pageTitleToggle = pageItem.querySelector<HTMLButtonElement>(".page-title-row .tab-extra-toggle")!;
+      expect(pageTitleToggle).not.toBeNull();
+      expect(pageTitleToggle.compareDocumentPosition(pageTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(root.querySelector(".tab-extra-tools")).toBeNull();
       expect(root.querySelector(".tab-extra-item .rs-close")).toBeNull();
       expect(root.textContent).toContain("Reference body");
@@ -116,7 +118,7 @@ describe("ordinary tab extras (sidebar disabled)", () => {
       expect(collapsedBlock.querySelector(".tab-extra-block-breadcrumb .page-breadcrumb")?.textContent).toContain(pageB.name);
       const collapsedBlockToggle = collapsedBlock.querySelector<HTMLButtonElement>(":scope > .tab-extra-toggle")!;
       const collapsedBlockCrumb = collapsedBlock.querySelector(".tab-extra-block-breadcrumb")!;
-      expect(collapsedBlockCrumb.compareDocumentPosition(collapsedBlockToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(collapsedBlockToggle.compareDocumentPosition(collapsedBlockCrumb) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       collapsedBlockToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[0]?.collapsed).toBe(false);
 
@@ -124,9 +126,11 @@ describe("ordinary tab extras (sidebar disabled)", () => {
       pageToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[1]?.collapsed).toBe(true);
       await expect.poll(() => root.querySelector(".tab-extra-item-page")?.classList.contains("collapsed")).toBe(true);
-      expect(root.querySelector(".tab-extra-item-page .tab-extra-collapsed-label")?.textContent).toContain(pageA.name);
-      expect(root.querySelector(".tab-extra-item-page .tab-extra-collapsed > .tab-extra-toggle")).not.toBeNull();
-      root.querySelector<HTMLButtonElement>(".tab-extra-item-page .tab-extra-collapsed > .tab-extra-toggle")!.click();
+      const collapsedPageLabel = root.querySelector(".tab-extra-item-page .tab-extra-collapsed-label")!;
+      expect(collapsedPageLabel.textContent).toContain(pageA.name);
+      const collapsedPageToggle = root.querySelector<HTMLButtonElement>(".tab-extra-item-page .tab-extra-collapsed > .tab-extra-toggle")!;
+      expect(collapsedPageToggle.compareDocumentPosition(collapsedPageLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      collapsedPageToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[1]?.collapsed).toBe(false);
 
       // The fold icon's context menu carries the more actions and close.

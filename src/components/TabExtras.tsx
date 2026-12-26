@@ -3,7 +3,7 @@
 // tab and append later targets after it, so one tab can show several pages and
 // blocks in the same scroller. Pages and blocks render with the ordinary
 // page/block view; block extras keep a page breadcrumb above the block, and a
-// hover-revealed fold handle sits beside the breadcrumb or page title. Its
+// hover-revealed fold handle sits before the breadcrumb or page title. Its
 // right-click menu owns the item's more/close actions.
 
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js";
@@ -43,7 +43,7 @@ function restoreToggleFocus(root: ParentNode | undefined, key: string): void {
 }
 
 /** A page or block appended to a tab: ordinary page/block rendering with the
- *  fold and item actions floating in the left margin while hovered. */
+ *  fold and item actions revealed before the breadcrumb or title while hovered. */
 function InlineExtraItem(props: {
   item: SidebarPage | SidebarBlock;
   index: number;
@@ -154,13 +154,13 @@ function InlineExtraItem(props: {
         when={!props.collapsed}
         fallback={
           <div id={bodyId} class="tab-extra-collapsed" data-tab-extra-collapsed>
+            {toggleButton(false)}
             <Show
               when={props.item.kind === "block" && blockPage() && blockNode()}
               fallback={<span class="tab-extra-collapsed-label">{collapsedLabel()}</span>}
             >
               <div class="tab-extra-block-breadcrumb">{blockBreadcrumb()}</div>
             </Show>
-            {toggleButton(false)}
           </div>
         }
       >
@@ -183,8 +183,8 @@ function InlineExtraItem(props: {
                   <div class="page tab-extra-block-page">
                     <Show when={blockPage()}>
                       <div class="tab-extra-block-breadcrumb">
-                        {blockBreadcrumb()}
                         {toggleButton(true)}
+                        {blockBreadcrumb()}
                       </div>
                     </Show>
                     <div class="page-blocks">
