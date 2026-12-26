@@ -17,6 +17,7 @@ import { pluginManager } from "../plugins/manager";
 import { bindPluginBlockSnapshot, isPluginGraphOwnerCurrent } from "../plugins/ownership";
 import { linkAutocompletePolicy } from "./linkDefault";
 import { spaceAfterRefCompletion } from "../refCompletionSettings";
+import { pasteEntersEdit } from "../pasteSettings";
 import { codeFences } from "./fences";
 import { setMarker } from "./marker";
 import { insertLink, setPriority } from "./format";
@@ -391,7 +392,11 @@ export function editorCompletions(props: CompletionAdapter) {
       closeAc();
       const tooDeep = msg("editor-block-outline-is-too-deep-to-insert");
       const last = insertEditorOutline(props.id, nodes, props.stageDelete(t.start, t.end), `template:${props.id}`, { tooDeep, refused: tooDeep });
-      if (last && node(last)) startEditing(last, node(last).raw.length);
+      const lastNode = last ? node(last) : null;
+      if (last && lastNode) {
+        if (pasteEntersEdit()) startEditing(last, lastNode.raw.length);
+        else endEdit("paste");
+      }
       return;
     }
     switch (item.action) {

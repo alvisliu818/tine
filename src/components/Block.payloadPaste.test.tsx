@@ -4,7 +4,8 @@ import { For, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
 import { clearClipboardPayload, copyBlockOutline, peekClipboardPayload } from "../clipboard";
-import { startEditing } from "../editorController";
+import { editingId, startEditing } from "../editorController";
+import { resetPasteSettingsForTests } from "../pasteSettings";
 import { initParser } from "../render/parse";
 import { AstBody } from "../render/body";
 import { buildClipboardPayload, deleteBlock, ensurePageLoaded, pageByName, resetStore } from "../document";
@@ -21,6 +22,7 @@ import { openAsLoaded } from "./hostConflict.test.support";
 beforeAll(() => initParser());
 
 afterEach(() => {
+  resetPasteSettingsForTests({ autoEmbedVideoLinks: true, pasteEntersEdit: false });
   clearClipboardPayload();
   resetStore();
   setGraphMeta(null);
@@ -130,6 +132,36 @@ describe("private block payload paste necessity", () => {
       expect(resolveBlocks).toHaveBeenCalledTimes(2);
     } finally {
       rendered.dispose();
+    }
+  });
+
+  it("leaves an internally pasted nested outline in reading mode by default", async () => {
+    const host = "abababab-abab-4bab-8bab-abababababab";
+    seedHost(host);
+    setGraphMeta({ root: "/graph" } as any);
+    vi.spyOn(backend(), "writeRich").mockResolvedValue();
+    await copyBlockOutline("copy", "- parent\n\t- child", {
+      blocks: [{
+        raw: "parent",
+        sourceFormat: "md",
+        children: [{ raw: "child", sourceFormat: "md", children: [] }],
+      }],
+      sourcePages: [],
+    });
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      paste(maybeEditorIn(root)!, "- parent\n\t- child");
+      await vi.waitFor(() => {
+        const replayed = doc.byId[pageByName("Paste")!.roots[0]];
+        expect(replayed.raw).toBe("parent");
+        expect(doc.byId[replayed.children[0]].raw).toBe("child");
+        expect(editingId()).toBeNull();
+      });
+      expect(root.querySelector("[data-block-editor], textarea.block-editor")).toBeNull();
+    } finally {
+      dispose();
     }
   });
 

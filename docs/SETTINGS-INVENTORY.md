@@ -125,6 +125,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-trim-block-blank-lines` | `settings-trim-block-blank-lines` | Remove blank lines at the start and end of a block | Basic |
 | `settings-trim-block-line-spaces` | `settings-trim-block-line-spaces` | Remove spaces at the start and end of each block line | Basic |
 | `settings-auto-embed-video-links` | `settings-auto-embed-video-links` | Auto-embed pasted video links | Basic |
+| `settings-paste-enter-edit` | `settings-paste-enter-edit` | Edit after paste or template insert | Basic |
 | `settings-ui-spell-checker` | `settings-ui-spell-checker` | Spell checker | Basic |
 | `settings-ui-logical-outdenting` | `settings-ui-logical-outdenting` | Logical outdenting | Basic |
 | `settings-ui-spellcheck-languages` | `settings-ui-spellcheck-languages` | Spellcheck languages | Basic |

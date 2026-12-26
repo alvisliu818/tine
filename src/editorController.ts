@@ -33,6 +33,7 @@ export type EndEditReason =
   | "external-reload"
   | "graph-switch"
   | "page-navigation"
+  | "paste"
   | "query-builder"
   | "redo"
   | "rendered-selection"

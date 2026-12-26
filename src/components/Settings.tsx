@@ -35,7 +35,7 @@ import {
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
 import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbHighlightColors, breadcrumbHighlightLast, breadcrumbHighlightPalette, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbHighlightColors, setBreadcrumbHighlightLast, setBreadcrumbLabelWords, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbScrollToEnd, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
-import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
+import { autoEmbedVideoLinks, pasteEntersEdit, setAutoEmbedVideoLinks, setPasteEntersEdit } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "../localFileSettings";
 import { SaveSettings } from "./SaveSettings";
@@ -869,6 +869,9 @@ function EditorTab(props: { search: string }): JSX.Element {
       <SaveSettings />
       <Field setting={settings["settings-auto-embed-video-links"]}>
         <Toggle on={autoEmbedVideoLinks()} onClick={() => setAutoEmbedVideoLinks(!autoEmbedVideoLinks())} />
+      </Field>
+      <Field setting={settings["settings-paste-enter-edit"]}>
+        <Toggle on={pasteEntersEdit()} onClick={() => setPasteEntersEdit(!pasteEntersEdit())} />
       </Field>
       <Field
         setting={settings["settings-ui-file-format"]}

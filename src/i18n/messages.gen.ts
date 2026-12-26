@@ -2902,6 +2902,8 @@ export interface MessageArgs {
   "settings-page-properties-format-hint": {};
   "settings-page-properties-format-obsidian": {};
   "settings-page-properties-format-tine": {};
+  "settings-paste-enter-edit": {};
+  "settings-paste-enter-edit-hint": {};
   "settings-pinyin-description": {};
   "settings-pinyin-label": {};
   "settings-pinyin-reset": {};
@@ -3556,6 +3558,7 @@ export interface MessageArgs {
   "toast-save-outdenting-failed": {};
   "toast-save-page-format-failed": {};
   "toast-save-page-properties-format-failed": {};
+  "toast-save-paste-enter-edit-failed": {};
   "toast-save-query-export-limit-failed": {};
   "toast-save-query-text-failed": {};
   "toast-save-reference-click-failed": {};

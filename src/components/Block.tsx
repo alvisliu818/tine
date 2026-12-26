@@ -1,6 +1,6 @@
 import { shortcutKey } from "../shortcutKey";
 import { plainTextPaste } from "../editor/plainTextPaste";
-import { autoEmbedVideoLinks } from "../pasteSettings";
+import { autoEmbedVideoLinks, pasteEntersEdit } from "../pasteSettings";
 import { bindCollapseCommandSurface } from "../collapseCommandSurface";
 import { msg, t as translate } from "../i18n";
 import { codeWrapping } from "../codeDisplay";
@@ -2124,8 +2124,11 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
         // normalized text. Identity remains separately one-shot and validated.
         void readOwned(graphOwner(() => editorMounted), pasteClipboardPayload(props.id, slot))
           .then((result) => {
-            if (result.kind === "stale") return; const lastId = result.value;
-            if (lastId && docNode(lastId)) runGridOutline(sheetCell, () => startEditing(lastId, docNode(lastId).raw.length));
+            if (result.kind === "stale") {
+              if (editingId() === props.id) endEdit("paste");
+              return;
+            }
+            settlePastedOutline(result.value);
           })
           .catch((error) => reportUiFailure("clipboard-association", error));
         return;
@@ -2219,6 +2222,15 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
     // Single-line plain text still uses the browser's synchronous paste default.
     assets.pasteImage(e);
   };
+  function settlePastedOutline(lastId: string | null) {
+    if (!lastId) return;
+    const last = docNode(lastId);
+    if (!last) return;
+    runGridOutline(sheetCell, () => {
+      if (pasteEntersEdit()) startEditing(lastId, last.raw.length);
+      else endEdit("paste");
+    });
+  }
   function insertPastedOutline(nodes: OutlineNode[], tag: string, asChildren = false) {
     const current = docNode(props.id);
     if (!current) return;
@@ -2231,7 +2243,7 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
       // once the kernel has answered; a refusal or a parser failure writes neither.
       const lastId = insertEditorOutline(props.id, prepared, stage(rawAtPaste), tag, { children: asChildren, hide: hideFn(),
         tooDeep: msg("editor-block-pasted-outline-is-too-deep"), refused: msg("editor-block-pasted-outline-was-refused") });
-      if (!asChildren && lastId && docNode(lastId)) runGridOutline(sheetCell, () => startEditing(lastId, docNode(lastId).raw.length));
+      if (!asChildren) settlePastedOutline(lastId);
     };
     const prepared = sanitizeOutlineIdsForPaste(props.id, nodes);
     if (prepared instanceof Promise) void prepared.then(insert);

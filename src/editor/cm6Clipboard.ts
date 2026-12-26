@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { guardedCommands } from "./cm6Commands";
 import { clearClipboardPayload, normalizeClipboardText, peekClipboardPayload, readClipboardText } from "../clipboard";
 import { insertEditorOutline, node, outlineFits, pasteClipboardPayload, sanitizeOutlineIdsForPaste, type PendingEdit } from "../document";
-import { startEditing } from "../editorController";
+import { editingId, endEdit, startEditing } from "../editorController";
 import { pasteAsLinkEdit } from "../blockRefActions";
 import { copyBlockLink } from "../components/blockLinkCopy";
 import { shortcutKey } from "../shortcutKey";
@@ -23,7 +23,7 @@ import { structuredHtmlPaste } from "./htmlPaste";
 import { isPasteableUrl, videoPasteMacro, wrapLink } from "./format";
 import { editorAssets } from "./editorAssets";
 import { plainTextPaste } from "./plainTextPaste";
-import { autoEmbedVideoLinks } from "../pasteSettings";
+import { autoEmbedVideoLinks, pasteEntersEdit } from "../pasteSettings";
 
 interface ClipboardContext {
   cell?: SheetCellCtx | null;
@@ -45,6 +45,15 @@ export function cm6Clipboard(ctx: ClipboardContext) {
   const plainPaste = plainTextPaste();
   const clearRaw = plainPaste.clearRaw;
   const available = (v: EditorView) => ctx.current() && v.dom.isConnected && !v.compositionStarted;
+  const settleInsertedOutline = (lastId: string | null) => {
+    if (!lastId) return;
+    const last = node(lastId);
+    if (!last) return;
+    runGridOutline(ctx.cell, () => {
+      if (pasteEntersEdit()) startEditing(lastId, last.raw.length);
+      else endEdit("paste");
+    });
+  };
   const apply = (v: EditorView, edit: { text: string; start: number; end: number }) => {
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: edit.text },
       selection: { anchor: edit.start, head: edit.end }, userEvent: "input.paste", scrollIntoView: true });
@@ -74,7 +83,7 @@ export function cm6Clipboard(ctx: ClipboardContext) {
       // once the kernel has answered; a refusal or a parser failure writes neither.
       const lastId = insertEditorOutline(ctx.id, prepared, ctx.stage(rawAtPaste), tag, { children: asChildren, hide: ctx.hiddenProperties,
         tooDeep: msg("editor-block-pasted-outline-is-too-deep"), refused: msg("editor-block-pasted-outline-was-refused") });
-      if (!asChildren && lastId && node(lastId)) runGridOutline(ctx.cell, () => startEditing(lastId, node(lastId).raw.length));
+      if (!asChildren) settleInsertedOutline(lastId);
     };
     const prepared = sanitizeOutlineIdsForPaste(ctx.id, nodes);
     if (prepared instanceof Promise) void prepared.then(insert).catch(error => reportUiFailure("clipboard-association", error));
@@ -137,9 +146,11 @@ export function cm6Clipboard(ctx: ClipboardContext) {
     const slot = peekClipboardPayload();
     if (!syntaxSensitive && slot && text !== "" && normalizeClipboardText(text) === normalizeClipboardText(slot.text)) {
       void readOwned(graphOwner(() => ctx.current()), pasteClipboardPayload(ctx.id, slot)).then(result => {
-        if (result.kind === "stale") return;
-        const lastId = result.value;
-        if (lastId && node(lastId)) runGridOutline(ctx.cell, () => startEditing(lastId, node(lastId).raw.length));
+        if (result.kind === "stale") {
+          if (editingId() === ctx.id) endEdit("paste");
+          return;
+        }
+        settleInsertedOutline(result.value);
       }).catch(error => reportUiFailure("clipboard-association", error));
       return true;
     }

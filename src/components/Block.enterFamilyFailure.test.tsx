@@ -51,6 +51,7 @@ vi.mock("../render/wasm/lsdoc_wasm.js", async (importOriginal) => {
 
 import { Block } from "./Block";
 import { backend } from "../backend";
+import { resetPasteSettingsForTests } from "../pasteSettings";
 import { editingId, endEdit, startEditing } from "../editorController";
 import { isDirty, pageByName, redo, resetStore, setRaw, undo, undoTopTag } from "../document";
 import { loadSingle } from "../document/workingSet";
@@ -81,6 +82,7 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
   let root: HTMLElement;
   beforeEach(async () => { await initParser(); setToasts([]); });
   afterEach(() => {
+    resetPasteSettingsForTests({ autoEmbedVideoLinks: true, pasteEntersEdit: false });
     wasm.failNextApply = false;
     vi.restoreAllMocks();
     dispose?.(); dispose = undefined;
@@ -117,6 +119,14 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
   }
   const roots = () => pageByName("Third")!.roots;
   const texts = () => roots().map((id) => doc.byId[id].raw);
+  const trailingLeaf = (id: string): string => {
+    let at = id;
+    for (;;) {
+      const children = doc.byId[at].children;
+      if (!children.length) return at;
+      at = children[children.length - 1];
+    }
+  };
   const errors = () => toasts().filter((t) => t.kind === "error");
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   // The kernel's doors and the clock: what a gesture asks of the parser beyond rendering.
@@ -420,6 +430,7 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
     }
 
     it.each(["typing", "paste"])("finds an existing page by %s in the inserted meeting template's empty project property (#853)", async method => {
+      resetPasteSettingsForTests({ pasteEntersEdit: true });
       const raw = "###\nevent:: #meeting\nproject::";
       const editor = await openTemplate("/meeting", [{ id: "tpl", raw, collapsed: false, children: [] }], "meeting");
       vi.spyOn(backend(), "quickSwitch").mockImplementation(async query => query === "pro"
@@ -457,6 +468,7 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
 
     it.each([["after text", "intro /Daily", "intro "], ["in an empty block", "/Daily", null]] as const)(
       "%s: a completed template removes the trigger and inserts the outline, as one undo step", async (_, raw, head) => {
+        resetPasteSettingsForTests({ pasteEntersEdit: true });
         const editor = await openTemplate(raw);
         enter(editor);
         await settle();
@@ -464,13 +476,16 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
         const inserted = roots()[roots().length - 1];
         expect(doc.byId[inserted].children.map((id) => doc.byId[id].raw)).toEqual(["template child"]);
         expect(errors()).toHaveLength(0);
-        // The caret ends at the end of the template's text, in the block it inserted, as a freshly opened
-        // editor puts it (OG `insert-template!` → `edit-last-block-after-inserted!`, caret `:max`). In an
+        // The caret ends at the end of the template's trailing leaf block, as a freshly opened editor
+        // puts it (OG `insert-template!` → `edit-last-block-after-inserted!`, caret `:max`). In an
         // empty block the template took the block's place, so its own editor is the one that shows it.
-        expect(editingId()).toBe(inserted);
-        const shown = editorIn(root, inserted);
-        expect(shown.value()).toBe("from template");
-        expect(shown.selection()).toEqual([13, 13]);
+        const leaf = doc.byId[inserted].children.length
+          ? trailingLeaf(doc.byId[inserted].children.at(-1)!)
+          : inserted;
+        expect(editingId()).toBe(leaf);
+        const shown = editorIn(root, leaf);
+        expect(shown.value()).toBe("template child");
+        expect(shown.selection()).toEqual([14, 14]);
         // One Undo restores the trigger text and removes the template.
         expect(undo()).toBe(true);
         expect(texts()).toEqual(["first", raw]);
@@ -478,6 +493,7 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
 
     it.each([["after text", "intro /Daily"], ["in an empty block", "/Daily"]] as const)(
       "%s: a calculator template opens in calculator mode, with its results and the caret at its end", async (_, raw) => {
+        resetPasteSettingsForTests({ pasteEntersEdit: true });
         const editor = await openTemplate(raw, [{ id: "tpl", raw: "```calc\n1 + 1\n```", collapsed: false, children: [] }]);
         enter(editor);
         await settle();
@@ -491,6 +507,18 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
         expect(root.querySelector(".calc-results")?.textContent).toContain("2");
       });
 
+    it("a completed template stays in reading mode by default", async () => {
+      const editor = await openTemplate("intro /Daily");
+      enter(editor);
+      await settle();
+      expect(texts()).toEqual(["first", "intro ", "from template"]);
+      const inserted = roots()[roots().length - 1];
+      expect(doc.byId[inserted].children.map((id) => doc.byId[id].raw)).toEqual(["template child"]);
+      expect(editingId()).toBeNull();
+      expect(root.querySelector("[data-block-editor], textarea.block-editor")).toBeNull();
+      expect(undo()).toBe(true);
+      expect(texts()).toEqual(["first", "intro /Daily"]);
+    });
     it("a completed template asks the kernel once and writes the trigger's removal and the outline once each", async () => {
       const editor = await openTemplate("intro /Daily");
       writes.document = 0; wasm.calls = {};
@@ -516,7 +544,8 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
       expectUnchanged(editor, before);
     });
 
-    it("a one-root outline with children pasted into an empty block takes its place, the caret at the root's end", async () => {
+    it("a one-root outline with children pasted into an empty block takes its place, the caret at the trailing leaf's end", async () => {
+      resetPasteSettingsForTests({ pasteEntersEdit: true });
       const editor = mount("");
       editor.paste({ text: "- one\n  - child" });
       await settle();
@@ -524,10 +553,23 @@ describe.each<EditorKind>(["textarea", "cm6"])("%s editor: the Enter family comm
       expect(texts()).toEqual(["first", "one"]);
       expect(roots()[1]).toBe("target");
       expect(doc.byId.target.children.map((id) => doc.byId[id].raw)).toEqual(["child"]);
-      expect(editingId()).toBe("target");
-      const shown = editorIn(root, "target");
-      expect(shown.value()).toBe("one");
-      expect(shown.selection()).toEqual([3, 3]);
+      const leaf = doc.byId.target.children[0];
+      expect(editingId()).toBe(leaf);
+      const shown = editorIn(root, leaf);
+      expect(shown.value()).toBe("child");
+      expect(shown.selection()).toEqual([5, 5]);
+      expect(errors()).toHaveLength(0);
+    });
+
+    it("a pasted nested outline stays in reading mode by default", async () => {
+      const editor = mount("");
+      editor.paste({ text: "- one\n  - child" });
+      await settle();
+      expect(texts()).toEqual(["first", "one"]);
+      expect(roots()[1]).toBe("target");
+      expect(doc.byId.target.children.map((id) => doc.byId[id].raw)).toEqual(["child"]);
+      expect(editingId()).toBeNull();
+      expect(root.querySelector("[data-block-editor], textarea.block-editor")).toBeNull();
       expect(errors()).toHaveLength(0);
     });
 

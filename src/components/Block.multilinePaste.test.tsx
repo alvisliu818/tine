@@ -1,5 +1,6 @@
 import { maybeEditorIn, type EditorDriver } from "../tests/editorDriver";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { resetPasteSettingsForTests } from "../pasteSettings";
 import { For, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { initParser } from "../render/parse";
@@ -12,7 +13,7 @@ import { Block } from "./Block";
 import { toasts, setToasts } from "../toasts";
 
 beforeAll(() => initParser());
-afterEach(() => { resetStore(); setToasts([]); document.body.innerHTML = ""; });
+afterEach(() => { resetPasteSettingsForTests({ autoEmbedVideoLinks: true, pasteEntersEdit: false }); resetStore(); setToasts([]); document.body.innerHTML = ""; });
 
 function mount(node: () => JSX.Element) {
   const root = document.createElement("div");
@@ -360,6 +361,7 @@ describe("multiline paste into editor-visible empty blocks", () => {
   });
 
   it("parses Markdown ATX headings as nested outline blocks", () => {
+    resetPasteSettingsForTests({ pasteEntersEdit: true });
     const block: BlockDto = { id: "12121212-1212-4212-8212-121212121212", raw: "", collapsed: false, children: [] };
     loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
     startEditing(block.id, 0);
@@ -378,6 +380,7 @@ describe("multiline paste into editor-visible empty blocks", () => {
   });
 
   it("focuses the last pasted block when the final heading parents nested content", () => {
+    resetPasteSettingsForTests({ pasteEntersEdit: true });
     const block: BlockDto = { id: "16161616-1616-4616-8616-161616161616", raw: "", collapsed: false, children: [] };
     loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
     startEditing(block.id, 0);
@@ -399,6 +402,34 @@ describe("multiline paste into editor-visible empty blocks", () => {
       expect(doc.byId[rootId].raw).toBe("## 以后如何避免再次下载");
       expect(doc.byId[code].raw).toContain("[project]");
       expect(editingId()).toBe(code);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("leaves a pasted outline in reading mode by default instead of focusing its last leaf", () => {
+    const block: BlockDto = { id: "17171717-1717-4717-8717-171717171717", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      paste(maybeEditorIn(root) as EditorDriver, [
+        "## 以后如何避免再次下载",
+        "- 保持配置不变。",
+        "- 如果必须保留 cu128：",
+        "  ```toml",
+        "  [project]",
+        "  ```",
+      ].join("\n"));
+      const rootId = pageByName("Paste")!.roots[0];
+      const bullets = doc.byId[rootId].children;
+      const code = doc.byId[bullets.at(-1)!].children[0];
+      expect(doc.byId[rootId].raw).toBe("## 以后如何避免再次下载");
+      expect(doc.byId[code].raw).toContain("[project]");
+      expect(editingId()).toBeNull();
+      expect(root.querySelector("[data-block-editor], textarea.block-editor")).toBeNull();
     } finally {
       dispose();
     }

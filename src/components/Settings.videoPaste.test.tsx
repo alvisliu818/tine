@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
 import { setActiveLocale } from "../i18n";
-import { autoEmbedVideoLinks, initPasteSettings, setAutoEmbedVideoLinks } from "../pasteSettings";
+import { autoEmbedVideoLinks, initPasteSettings, pasteEntersEdit, resetPasteSettingsForTests, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { toasts, setToasts } from "../toasts";
 import { closeSettings, openSettings } from "../ui";
 import { Settings } from "./Settings";
@@ -10,10 +10,9 @@ import { Settings } from "./Settings";
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 afterEach(async () => {
   closeSettings();
-  vi.spyOn(backend(), "setAppBool").mockResolvedValue();
-  setAutoEmbedVideoLinks(true); await tick();
   await setActiveLocale("en"); setToasts([]);
   vi.restoreAllMocks(); document.body.replaceChildren();
+  resetPasteSettingsForTests({ autoEmbedVideoLinks: true, pasteEntersEdit: false });
 });
 
 it.each(["en", "zh-CN"])("offers a searchable Editor preference and persists the toggle (%s, GH #861)", async locale => {
@@ -54,11 +53,13 @@ it("defaults to embedding, restores the saved choice and rolls back a failed wri
 });
 
 it("does not let a late startup read overwrite the user's new choice", async () => {
-  let resolve!: (value: boolean) => void;
-  vi.spyOn(backend(), "getAppBool").mockReturnValue(new Promise(done => { resolve = done; }));
+  const pending: Array<(value: boolean) => void> = [];
+  vi.spyOn(backend(), "getAppBool").mockImplementation(() => new Promise(done => { pending.push(done); }));
   vi.spyOn(backend(), "setAppBool").mockResolvedValue();
   const loaded = initPasteSettings();
   setAutoEmbedVideoLinks(false);
-  resolve(true); await loaded; await tick();
+  for (const resolve of pending) resolve(true);
+  await loaded; await tick();
   expect(autoEmbedVideoLinks()).toBe(false);
+  expect(pasteEntersEdit()).toBe(true);
 });
