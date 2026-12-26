@@ -23,7 +23,7 @@ import { registerPaneFocusSetter } from "./ui";
 import { setCellSel } from "./sheet/selection";
 import { clearSelection, pageByName, registerPaneRouteProvider, installHistoryRouteContextAdapter, node as docNode, feedNames } from "./document";
 import { journalTitle, appNow } from "./journal";
-import { isSinglePaneShell, pdfTakesOverPane } from "./viewportClass";
+import { isSinglePaneShell, pdfTakesOverPane, tabStripFits } from "./viewportClass";
 import {
   nearestPane,
   nearestPaneInDirection,
@@ -210,6 +210,23 @@ export function layoutHasMultiplePanes(node: LayoutNode = layoutRoot()): boolean
 export function firstPaneId(node: LayoutNode | null): string | null {
   if (!node) return null;
   return node.kind === "pane" ? node.paneId : firstPaneId(node.children[0]);
+}
+
+/** The panes of a layout that all sit side by side in one band, left to right;
+ *  null once any pane is stacked above or below another. O(panes). */
+export function layoutFlatRow(node: LayoutNode): string[] | null {
+  if (node.kind === "pane") return [node.paneId];
+  if (node.dir !== "row") return null;
+  const left = layoutFlatRow(node.children[0]), right = layoutFlatRow(node.children[1]);
+  return left && right ? [...left, ...right] : null;
+}
+
+/** The panes whose tabs the main window's top bar shows: those of the visible
+ *  layout when all of them sit side by side in one band, and the bar has room
+ *  for tabs at all. The bar's room between its controls is split evenly
+ *  between them; any other layout gives each pane a strip of its own. O(panes). */
+export function topbarPaneIds(): string[] | null {
+  return tabStripFits() ? layoutFlatRow(visibleLayoutNode(MAIN_WINDOW_ID)) : null;
 }
 
 /** Routes shown in every window: a page open only in a workspace window stays

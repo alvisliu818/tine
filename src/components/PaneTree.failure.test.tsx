@@ -27,7 +27,7 @@ it("a rejected PDF resource is contained to its pane and Retry leaves the other 
   await vi.waitFor(() => expect(host.querySelector(".region-failure")?.textContent).toContain("PDF resource rejected"));
   const healthy = host.querySelector('[data-pane-id="pane-2"] [data-pdf-test]');
   expect(healthy?.textContent).toBe("healthy PDF");
-  expect(host.querySelectorAll(".pane-tab-bar")).toHaveLength(2);
+  expect(host.querySelectorAll(".pane-leaf")).toHaveLength(2);
   load.mockResolvedValue("recovered PDF");
   host.querySelector<HTMLButtonElement>(".region-failure-retry")!.click();
   await vi.waitFor(() => expect(host.querySelector('[data-pane-id="main"] [data-pdf-test]')?.textContent).toBe("recovered PDF"));

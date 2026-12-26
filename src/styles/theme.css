@@ -9,7 +9,7 @@
   --ls-main-content-max-width: var(--tine-content-width, 810px);
   --ls-main-content-max-width-wide: var(--tine-content-width-wide, 100%);
   --ls-left-sidebar-width: 246px;
-  --ls-headbar-height: 48px;
+  --ls-headbar-height: 40px;
   --ls-page-title-size: 28px;
   --ls-block-bullet-size: 6px;
   --ls-block-indent: 29px;

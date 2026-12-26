@@ -119,12 +119,11 @@ import { initDebug, dbg, recordDiagnostic, recordSessionActive } from "./debug";
 import { WindowControls, ResizeGrips, installWindowChrome, maximized } from "./components/WindowChrome";
 import { initNativeChrome, isMac, isMobilePlatform, osDrawsWindowControls, touchGesturePlatform } from "./nativeChrome";
 import { touchPrimary } from "./inputCapability";
-import { pdfTakesOverPane, tabStripFits } from "./viewportClass";
+import { pdfTakesOverPane } from "./viewportClass";
 import {
   PaneContext,
   closePane,
   currentLayoutWindowId,
-  firstPaneId,
   focusedPaneId,
   layoutHasMultiplePanes,
   layoutRoot,
@@ -135,6 +134,7 @@ import {
   layoutPaneIds,
   allPaneIds,
   setSplitRatio,
+  topbarPaneIds,
   type LayoutNode,
 } from "./panes";
 import { paneSel, samePaneTarget } from "./paneSelect";
@@ -497,6 +497,9 @@ function PaneLeaf(props: { paneId: string }): JSX.Element {
   const router = paneRouter(props.paneId);
   const windowId = useWindowId();
   const multi = () => layoutHasMultiplePanes(layoutRoot(windowId));
+  // The main window's top bar shows the tabs of panes side by side in one band; those leaves keep no
+  // strip of their own.
+  const ownStrip = () => multi() && !(windowId === MAIN_WINDOW_ID && topbarPaneIds() !== null);
   // STATIC per pane: context provider values freeze at mount, so the surface
   // must not depend on the pane's current route. Page.tsx's endEditForSurface
   // key uses the same mapping.
@@ -546,12 +549,14 @@ function PaneLeaf(props: { paneId: string }): JSX.Element {
           >
             <PaneTabSplitPreview paneId={props.paneId} />
             <PaneEdgeSegHighlight paneId={props.paneId} />
-            <FailureBoundary region="The tabs"><TabBar
-              router={router}
-              dragRegion={false}
-              paneStrip
-              focused={focusedPaneId() === props.paneId}
-            /></FailureBoundary>
+            <Show when={ownStrip()}>
+              <FailureBoundary region="The tabs"><TabBar
+                router={router}
+                dragRegion={false}
+                paneStrip
+                focused={focusedPaneId() === props.paneId}
+              /></FailureBoundary>
+            </Show>
             <PaneRouteBody paneId={props.paneId} router={router} scrollerClass="pane-main-content" />
           </div>
         </Show>
@@ -724,7 +729,14 @@ export function App(): JSX.Element {
   })));
   let openCalendarJump = () => {};
   const navigationAtBottom = () => touchPrimary() && mobileNavigationAtBottom();
-  const toolbarHasTabs = createMemo(() => tabStripFits() && !layoutHasMultiplePanes(layoutRoot(MAIN_WINDOW_ID)));
+  // The panes side by side in one band (one of them when the window is not split) show their tabs in
+  // the top bar, its room between the controls split evenly between them. Compared by pane ids so
+  // dragging a divider does not re-run the toolbar placement.
+  const topbarPanes = createMemo(() => topbarPaneIds(), undefined, {
+    equals: (before, after) => before === after
+      || (!!before && !!after && before.length === after.length && before.every((id, index) => id === after[index])),
+  });
+  const toolbarHasTabs = () => topbarPanes() !== null;
   const toolbarHasWindowControls = createMemo(() => isTauri() && !osDrawsWindowControls());
   const toolbar = createToolbarLayout(() => ({
     available: toolbarActions.map(action => action.id).filter(id =>
@@ -1440,11 +1452,14 @@ export function App(): JSX.Element {
               section is the way to switch there. A flex spacer keeps the
               right-side icons pinned to the edge. */}
           <Show when={toolbarHasTabs()} fallback={<div class="topbar-spacer" data-tauri-drag-region />}>
-            {/* Keyed on the SOLE pane's id: after closing panes the survivor
-                need not be "main", and TabBar freezes its router at mount. */}
-            <Show when={firstPaneId(layoutRoot(MAIN_WINDOW_ID)) ?? "main"} keyed>
-              {(soloId) => <FailureBoundary region="The tabs"><TabBar router={paneRouter(soloId)} /></FailureBoundary>}
-            </Show>
+            {/* One strip per pane, keyed on the pane's id: after closing panes the survivor need not be
+                "main", and TabBar freezes its router at mount. Side by side, the strips share the room
+                evenly and the focused pane's is underlined. */}
+            <div class="topbar-tabs" data-tauri-drag-region>
+              <For each={topbarPanes() ?? []}>{(paneId) => (
+                <FailureBoundary region="The tabs"><TabBar router={paneRouter(paneId)} focused={(topbarPanes()?.length ?? 0) > 1 && focusedPaneId() === paneId} /></FailureBoundary>
+              )}</For>
+            </div>
           </Show>
           <div class="topbar-right">
             <For each={toolbarOrder()}>{id => toolbarButtons[id]()}</For>

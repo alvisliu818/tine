@@ -7,6 +7,7 @@ import {
   openRouteInOtherPane,
   openPdf,
   openPdfNotes,
+  layoutFlatRow,
   layoutPaneIds,
   layoutRoot,
   focusedPaneId,
@@ -15,12 +16,14 @@ import {
   orderedPaneIds,
   paneRouter,
   resetPaneLayoutToSingle,
+  restorePaneLayout,
   setFocusedPaneId,
   splitLayoutNode,
   splitPane,
   splitRootAtEdge,
   splitTabToSide,
   togglePaneMaximize,
+  topbarPaneIds,
   visibleLayoutNode,
   type LayoutNode,
 } from "./panes";
@@ -537,6 +540,41 @@ describe("openRouteInOtherPane", () => {
 // Master 4fdb9253b (GH #285 follow-up): every focus route, including the
 // session/history adapters that call setFocusedPaneId directly, reveals the pane
 // it focuses; a hidden pane never becomes the logical target under a maximize.
+describe("top bar pane tabs", () => {
+  const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+  const row = (left: LayoutNode, right: LayoutNode): LayoutNode => ({ kind: "split", dir: "row", ratio: 0.5, children: [left, right] });
+  const col = (top: LayoutNode, bottom: LayoutNode): LayoutNode => ({ kind: "split", dir: "col", ratio: 0.5, children: [top, bottom] });
+
+  it("lists the panes of one horizontal band left to right, and nothing once any pane is stacked", () => {
+    expect(layoutFlatRow(leaf("A"))).toEqual(["A"]);
+    expect(layoutFlatRow(row(row(leaf("A"), leaf("B")), leaf("C")))).toEqual(["A", "B", "C"]);
+    expect(layoutFlatRow(col(leaf("A"), leaf("B")))).toBeNull();
+    expect(layoutFlatRow(row(leaf("A"), col(leaf("B"), leaf("C"))))).toBeNull();
+  });
+
+  it("gives the top bar the tabs of a left-right split and of a maximized pane, not of stacked splits", () => {
+    resetPaneLayoutToSingle(pageSnapshot("Main"));
+    expect(topbarPaneIds()).toEqual(["main"]);
+    const right = splitPane("main", "row")!;
+    expect(topbarPaneIds()).toEqual(["main", right]);
+    // Three panes side by side share the bar too.
+    const third = splitPane(right, "row")!;
+    expect(topbarPaneIds()).toEqual(["main", right, third]);
+    // Maximized: only the pane on screen keeps its tabs in the bar.
+    expect(togglePaneMaximize(right)).toBe(true);
+    expect(topbarPaneIds()).toEqual([right]);
+    expect(togglePaneMaximize(right)).toBe(true);
+    expect(topbarPaneIds()).toEqual(["main", right, third]);
+    // A stacked layout goes back to a strip above each pane.
+    expect(restorePaneLayout(
+      col(leaf("main"), leaf("pane-9")),
+      new Map([["main", pageSnapshot("Main")], ["pane-9", pageSnapshot("Below")]]),
+      "main"
+    )).toBe(true);
+    expect(topbarPaneIds()).toBeNull();
+  });
+});
+
 describe("pane maximize at the focus-state boundary", () => {
   it("restores the full layout when a hidden pane is focused through setFocusedPaneId", () => {
     resetPaneLayoutToSingle(pageSnapshot("Source"));

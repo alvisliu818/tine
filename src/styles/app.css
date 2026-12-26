@@ -533,6 +533,23 @@ html[data-system-insets="native-viewport"] {
   display: none;
 }
 
+/* Panes side by side in one band show their tabs in the top bar: its room between the controls is
+   split evenly between them, a rule between neighbours, the focused pane's strip underlined. */
+.topbar-tabs {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+.topbar-tabs > .tab-bar {
+  flex: 1 1 0;
+  padding-inline: 4px;
+}
+.topbar-tabs > .tab-bar + .tab-bar {
+  border-inline-start: 1px solid var(--border-color);
+}
+
 .pane-tab-bar {
   flex: 0 0 34px;
   padding: 4px 8px;

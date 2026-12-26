@@ -6,6 +6,7 @@ import { focusedPaneId, layoutPaneIds, layoutRoot, paneRouter, resetPaneLayoutTo
 import { resetStore } from "../document";
 import { clearTransientLayersForTest, registerTransientLayer } from "../transientLayers";
 import { tabRoute, type PaneSnapshot } from "../router";
+import { WindowContext } from "../windowRealm";
 import { TabBar, tabDragState } from "./TabBar";
 
 const floating = vi.hoisted(() => ({ open: vi.fn() }));
@@ -88,7 +89,10 @@ function renderSplit(mainNames = ["A", "B"], otherNames = ["X", "Y"]) {
   );
   const root = document.createElement("div");
   document.body.appendChild(root);
-  const dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
+  // A workspace window keeps a strip above each pane (the main window's top bar
+  // carries the strips of side-by-side panes), so these pane-level drag tests
+  // render the tree in one.
+  const dispose = render(() => <WindowContext.Provider value="ws-tab-tests"><PaneTree node={layoutRoot()} path={[]} /></WindowContext.Provider>, root);
   return { root, dispose };
 }
 
@@ -846,14 +850,15 @@ describe("TabBar tab context menu actions", () => {
     }
   });
 
-  it("offers top, bottom, left and right split in a Split tab submenu and duplicates a single tab", async () => {
+  it("offers right, below, left and above split in a Split tab submenu and duplicates a single tab", async () => {
     const { root, dispose } = mount(["A"]);
     try {
       await openMenuOn(root, 0);
       const split = document.querySelector<HTMLElement>('[data-tab-menu-submenu="split"]')!;
       expect(split.textContent).toContain("Split tab");
       const items = [...split.querySelectorAll<HTMLButtonElement>("[data-tab-menu-action]")];
-      expect(items.map((item) => item.textContent)).toEqual(["Split above", "Split below", "Split left", "Split right"]);
+      // Right first: the usual direction to open a second page beside the first.
+      expect(items.map((item) => item.textContent)).toEqual(["Split right", "Split below", "Split left", "Split above"]);
       action("split-right").click();
       const panes = layoutPaneIds(layoutRoot());
       expect(panes).toHaveLength(2);

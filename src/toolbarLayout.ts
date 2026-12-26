@@ -29,9 +29,10 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
       const gap = parseFloat(win.getComputedStyle(right).columnGap) || 0;
       const outerGap = parseFloat(win.getComputedStyle(root).columnGap) || 0;
       const outerGaps = Math.max(0, [...root.children].filter(element => win.getComputedStyle(element).display !== "none").length - 1);
-      const strip = root.querySelector<HTMLElement>(".tab-bar");
-      const fixed = (left?.offsetWidth ?? 0) + (controls?.offsetWidth ?? 0)
-        + (strip ? parseFloat(win.getComputedStyle(strip).minWidth) || 0 : 0) + outerGap * outerGaps;
+      // Every strip in the bar (one a pane, when panes sit side by side) keeps at least its minimum width.
+      const strips = [...root.querySelectorAll<HTMLElement>(".tab-bar")]
+        .reduce((room, strip) => room + (parseFloat(win.getComputedStyle(strip).minWidth) || 0), 0);
+      const fixed = (left?.offsetWidth ?? 0) + (controls?.offsetWidth ?? 0) + strips + outerGap * outerGaps;
       // Measure intrinsic control widths in one synchronous batch, then restore
       // their visibility before painting. This also measures custom.css widths
       // for buttons which were in the menu at the previous size.

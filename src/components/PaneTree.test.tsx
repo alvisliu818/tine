@@ -22,11 +22,11 @@ afterEach(() => {
 });
 
 describe("PaneTree", () => {
-  it("renders split leaves with independent pane tab bars", () => {
+  it("renders stacked split leaves with their own pane tab bars", () => {
     restorePaneLayout(
       {
         kind: "split",
-        dir: "row",
+        dir: "col",
         ratio: 0.5,
         children: [
           { kind: "pane", paneId: "main" },
@@ -48,10 +48,34 @@ describe("PaneTree", () => {
     dispose();
   });
 
+  it("leaves side-by-side panes without a tab strip of their own (the top bar carries them)", () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "pane", paneId: "main" },
+          { kind: "pane", paneId: "pane-2" },
+        ],
+      },
+      new Map([["main", pageSnapshot("Left")], ["pane-2", pageSnapshot("Right")]]),
+      "main"
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+
+    const dispose = render(() => <PaneTree node={layoutRoot()} path={[]} />, root);
+
+    expect(root.querySelectorAll("[data-pane-id]")).toHaveLength(2);
+    expect(root.querySelectorAll(".pane-tab-bar")).toHaveLength(0);
+    dispose();
+  });
+
   it("remounts a leaf whose paneId changes in place (frozen-router regression)", () => {
     const split = (second: string): Extract<ReturnType<typeof layoutRoot>, { kind: "split" }> => ({
       kind: "split",
-      dir: "row",
+      dir: "col",
       ratio: 0.5,
       children: [
         { kind: "pane", paneId: "main" },

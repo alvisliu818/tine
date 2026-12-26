@@ -57,10 +57,10 @@ function buildTabMenuEntries(router: PaneRouter, tabId: string): TabMenuEntry[] 
       id: "split",
       label: translate("tab-bar-split-tab"),
       items: [
-        { kind: "action", id: "split-up", label: translate("tab-bar-split-up"), run: () => { splitTabToSide(router.paneId, tab.id, "top"); } },
+        { kind: "action", id: "split-right", label: translate("tab-bar-split-right"), run: () => { splitTabToSide(router.paneId, tab.id, "right"); } },
         { kind: "action", id: "split-down", label: translate("tab-bar-split-down"), run: () => { splitTabToSide(router.paneId, tab.id, "bottom"); } },
         { kind: "action", id: "split-left", label: translate("tab-bar-split-left"), run: () => { splitTabToSide(router.paneId, tab.id, "left"); } },
-        { kind: "action", id: "split-right", label: translate("tab-bar-split-right"), run: () => { splitTabToSide(router.paneId, tab.id, "right"); } },
+        { kind: "action", id: "split-up", label: translate("tab-bar-split-up"), run: () => { splitTabToSide(router.paneId, tab.id, "top"); } },
       ],
     });
   }
