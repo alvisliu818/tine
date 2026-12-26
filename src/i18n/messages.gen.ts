@@ -2815,6 +2815,7 @@ export interface MessageArgs {
   "settings-conflicts-summary": { "count": number };
   "settings-could-not-apply-spellcheck-settings": {};
   "settings-could-not-load-asset-filename-format": {};
+  "settings-could-not-load-auto-hide-scrollbars": {};
   "settings-could-not-load-automatic-update-preference": {};
   "settings-could-not-load-block-reference-preference": {};
   "settings-could-not-load-collapse-guide-line-always-fold": {};
@@ -3043,6 +3044,8 @@ export interface MessageArgs {
   "settings-ui-appearance": {};
   "settings-ui-asset-names": {};
   "settings-ui-auto-enable-dim-inactive-blocks-t-b-when-entering": {};
+  "settings-ui-auto-hide-scrollbars": {};
+  "settings-ui-auto-hide-scrollbars-hint": {};
   "settings-ui-auto-pair-brackets-quotes": {};
   "settings-ui-autodetect-failed": {};
   "settings-ui-backup-damaged": {};
@@ -3508,6 +3511,7 @@ export interface MessageArgs {
   "toast-repeat-count": { "count": string | number };
   "toast-save-asset-format-failed": {};
   "toast-save-auto-embed-failed": {};
+  "toast-save-auto-hide-scrollbars-failed": {};
   "toast-save-automatic-updates-failed": {};
   "toast-save-brackets-failed": {};
   "toast-save-breadcrumb-auto-expand-failed": {};

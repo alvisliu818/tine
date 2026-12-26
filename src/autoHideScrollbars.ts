@@ -1,0 +1,272 @@
+// Device-local scrollbar preference: hidden while resting, revealed when the
+// pointer rests on a scrollbar gutter (desktop) or presses and holds it
+// (touch). Native scrollbars stay in place and keep their layout/geometry for
+// dragging; only their thumb/track colour is transparent until revealed. The
+// controller marks the hovered scroll container `data-scrollbar-reveal`, and
+// CSS in theme.css/app.css (plus the custom code-card/table strips) owns the
+// drawing. Saved on this device; ON by default.
+
+import { createEffect, createRoot, createSignal } from "solid-js";
+import { backend } from "./backend";
+import { msg } from "./i18n";
+import { preferenceReadCurrent, preferenceRevision, seedPreference, writePreference } from "./preferenceWrites";
+import { pushToast } from "./toasts";
+
+const KEY = "auto_hide_scrollbars";
+
+/** The root attribute CSS keys the hidden (default) scrollbar state on. */
+export const AUTO_HIDE_SCROLLBARS_ATTRIBUTE = "data-auto-hide-scrollbars";
+/** Set on the one scroll container whose bar is currently revealed. */
+export const SCROLLBAR_REVEAL_ATTRIBUTE = "data-scrollbar-reveal";
+/** How long the pointer must rest on a hidden scrollbar (or a finger must hold
+ *  it) before the bar appears. */
+export const SCROLLBAR_REVEAL_DELAY_MS = 350;
+
+const [hiddenByDefault, setHiddenByDefault] = createSignal(true);
+
+/** Reactive: true when scrollbars rest hidden and reveal on hover-dwell or
+ *  touch press-and-hold. ON by default. */
+export const autoHideScrollbars = hiddenByDefault;
+
+/** Apply the choice now and queue its persistence. A failed write rolls back
+ *  and toasts; return does not confirm persistence. */
+export function setAutoHideScrollbars(on: boolean): void {
+  writePreference(hiddenByDefault, setHiddenByDefault, on, (value) => backend().setAppBool(KEY, value), msg("toast-save-auto-hide-scrollbars-failed"));
+}
+
+/** Load the device choice at startup. A read failure toasts and resolves; a
+ *  later user write wins. */
+export async function initAutoHideScrollbars(): Promise<void> {
+  const revision = preferenceRevision(hiddenByDefault);
+  try {
+    const value = await backend().getAppBool(KEY, true);
+    if (preferenceReadCurrent(hiddenByDefault, revision)) {
+      setHiddenByDefault(value);
+      seedPreference(hiddenByDefault);
+    }
+  } catch {
+    pushToast(msg("settings-could-not-load-auto-hide-scrollbars"), "error");
+  }
+}
+
+/** Test seam: set the choice without persisting. `store`, when given, also
+ *  holds the device value a mounted app reads back at startup. */
+export function resetAutoHideScrollbarsForTests(on = true, store: (key: string, value: boolean) => void = () => {}): void {
+  setHiddenByDefault(on);
+  seedPreference(hiddenByDefault);
+  store(KEY, on);
+}
+
+function scrollable(value: string): boolean {
+  return value === "auto" || value === "scroll" || value === "overlay";
+}
+
+/** Whether (x, y), in client coordinates, falls in a scrollbar gutter of `el`.
+ *  Classic scrollbars reserve layout space, so the band is the actual
+ *  scrollbar width; overlay bars reserve none, so a narrow edge band keeps
+ *  the hidden bar discoverable. Returns the axis hit, or null outside the bar. */
+export function scrollbarGutterAt(el: HTMLElement, x: number, y: number): "vertical" | "horizontal" | "both" | null {
+  const view = el.ownerDocument.defaultView ?? window;
+  const style = view.getComputedStyle(el);
+  const canY = scrollable(style.overflowY) && el.scrollHeight > el.clientHeight + 1;
+  const canX = scrollable(style.overflowX) && el.scrollWidth > el.clientWidth + 1;
+  if (!canX && !canY) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0 || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
+  const px = (value: string) => parseFloat(value) || 0;
+  const scaleX = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1;
+  const scaleY = el.offsetHeight > 0 ? rect.height / el.offsetHeight : 1;
+  const rawV = canY ? el.offsetWidth - el.clientWidth - px(style.borderLeftWidth) - px(style.borderRightWidth) : 0;
+  const rawH = canX ? el.offsetHeight - el.clientHeight - px(style.borderTopWidth) - px(style.borderBottomWidth) : 0;
+  const fallback = 14;
+  const vBand = canY ? (rawV > 0 ? rawV : fallback) * scaleX : 0;
+  const hBand = canX ? (rawH > 0 ? rawH : fallback) * scaleY : 0;
+  const left = rect.left + px(style.borderLeftWidth) * scaleX;
+  const right = rect.right - px(style.borderRightWidth) * scaleX;
+  const top = rect.top + px(style.borderTopWidth) * scaleY;
+  const bottom = rect.bottom - px(style.borderBottomWidth) * scaleY;
+  const rtl = style.direction === "rtl";
+  const inVertical = canY && (rtl ? x >= left && x <= left + vBand : x >= right - vBand && x <= right) && y >= top && y <= bottom;
+  const inHorizontal = canX && y >= bottom - hBand && y <= bottom && x >= left && x <= right;
+  if (inVertical && inHorizontal) return "both";
+  if (inVertical) return "vertical";
+  if (inHorizontal) return "horizontal";
+  return null;
+}
+
+function elementTarget(target: EventTarget | null): Element | null {
+  if (!target) return null;
+  if (typeof Element !== "undefined" && target instanceof Element) return target;
+  if (typeof Node !== "undefined" && target instanceof Node) return target.parentElement;
+  return null;
+}
+
+/** The nearest scroll container whose own scrollbar gutter contains (x, y). */
+function scrollbarOwnerAt(target: EventTarget | null, x: number, y: number): HTMLElement | null {
+  for (let el = elementTarget(target); el; el = el.parentElement) {
+    if (el instanceof HTMLElement && scrollbarGutterAt(el, x, y)) return el;
+  }
+  return null;
+}
+
+type Press = {
+  el: HTMLElement;
+  pointerId: number;
+  touch: boolean;
+  x: number;
+  y: number;
+  timer: number | undefined;
+};
+
+/** Watch pointer/touch input and set `data-scrollbar-reveal` on the scroll
+ *  container whose bar the user is resting on / holding. Returns the cleanup.
+ *  Applies the root attribute too, so disabling the preference clears it. */
+export function installAutoHideScrollbars(win: Window = window): () => void {
+  const doc = win.document;
+  const root = doc.documentElement;
+  let revealed: HTMLElement | null = null;
+  let hovered: HTMLElement | null = null;
+  let dwell: number | undefined;
+  let press: Press | null = null;
+
+  const clearDwell = () => {
+    if (dwell !== undefined) { win.clearTimeout(dwell); dwell = undefined; }
+  };
+  const clearPressTimer = () => {
+    if (press?.timer !== undefined) { win.clearTimeout(press.timer); press.timer = undefined; }
+  };
+  const hideReveal = () => {
+    clearDwell();
+    hovered = null;
+    if (revealed) {
+      revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
+      revealed = null;
+    }
+  };
+  const dropPress = () => {
+    clearPressTimer();
+    press = null;
+  };
+  const showReveal = (el: HTMLElement) => {
+    if (!autoHideScrollbars()) return;
+    hovered = el;
+    if (revealed === el) return;
+    if (revealed) revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
+    el.setAttribute(SCROLLBAR_REVEAL_ATTRIBUTE, "true");
+    revealed = el;
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    if (!autoHideScrollbars()) return;
+    if (press && event.pointerId === press.pointerId) {
+      // Touch: moving the finger turns the hold into a scroll gesture.
+      if (press.touch && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
+        const touching = press.touch;
+        dropPress();
+        if (touching) hideReveal();
+      }
+      // Mouse: keep the bar visible while its thumb/track is being dragged.
+      return;
+    }
+    if (event.pointerType === "touch") return;
+    const hit = scrollbarOwnerAt(event.target, event.clientX, event.clientY);
+    if (!hit) { hideReveal(); return; }
+    if (revealed === hit) { hovered = hit; return; }
+    if (hovered === hit) return;
+    clearDwell();
+    hovered = hit;
+    if (revealed) { revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE); revealed = null; }
+    dwell = win.setTimeout(() => {
+      dwell = undefined;
+      if (autoHideScrollbars() && hovered === hit) showReveal(hit);
+    }, SCROLLBAR_REVEAL_DELAY_MS);
+  };
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (!autoHideScrollbars()) return;
+    const hit = scrollbarOwnerAt(event.target, event.clientX, event.clientY);
+    if (!hit) return;
+    dropPress();
+    clearDwell();
+    const touch = event.pointerType === "touch" || event.pointerType === "pen";
+    const held: Press = { el: hit, pointerId: event.pointerId, touch, x: event.clientX, y: event.clientY, timer: undefined };
+    press = held;
+    if (touch) {
+      held.timer = win.setTimeout(() => {
+        held.timer = undefined;
+        if (autoHideScrollbars() && press === held) showReveal(hit);
+      }, SCROLLBAR_REVEAL_DELAY_MS);
+      return;
+    }
+    showReveal(hit);
+  };
+
+  const onPointerUp = (event: PointerEvent) => {
+    if (!press || event.pointerId !== press.pointerId) return;
+    const wasTouch = press.touch;
+    dropPress();
+    if (wasTouch) { hideReveal(); return; }
+    // A mouse release still over the bar keeps it shown until the pointer moves off.
+    if (!scrollbarOwnerAt(event.target, event.clientX, event.clientY)) hideReveal();
+  };
+
+  const onPointerCancel = (event: PointerEvent) => {
+    if (!press || event.pointerId !== press.pointerId) return;
+    dropPress();
+    hideReveal();
+  };
+
+  const onPointerOut = (event: PointerEvent) => {
+    if (event.relatedTarget) return;
+    dropPress();
+    hideReveal();
+  };
+
+  const onBlur = () => {
+    dropPress();
+    hideReveal();
+  };
+
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") {
+      dropPress();
+      hideReveal();
+    }
+  };
+
+  const setRootState = (on: boolean) => {
+    root.setAttribute(AUTO_HIDE_SCROLLBARS_ATTRIBUTE, on ? "true" : "false");
+    if (!on) {
+      dropPress();
+      hideReveal();
+    }
+  };
+  setRootState(autoHideScrollbars());
+  let disposeEffect = () => {};
+  createRoot((dispose) => {
+    disposeEffect = dispose;
+    createEffect(() => setRootState(autoHideScrollbars()));
+  });
+
+  doc.addEventListener("pointermove", onPointerMove, true);
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("pointerup", onPointerUp, true);
+  doc.addEventListener("pointercancel", onPointerCancel, true);
+  doc.addEventListener("pointerout", onPointerOut, true);
+  win.addEventListener("blur", onBlur);
+  doc.addEventListener("visibilitychange", onVisibility);
+
+  return () => {
+    disposeEffect();
+    doc.removeEventListener("pointermove", onPointerMove, true);
+    doc.removeEventListener("pointerdown", onPointerDown, true);
+    doc.removeEventListener("pointerup", onPointerUp, true);
+    doc.removeEventListener("pointercancel", onPointerCancel, true);
+    doc.removeEventListener("pointerout", onPointerOut, true);
+    win.removeEventListener("blur", onBlur);
+    doc.removeEventListener("visibilitychange", onVisibility);
+    dropPress();
+    hideReveal();
+    root.removeAttribute(AUTO_HIDE_SCROLLBARS_ATTRIBUTE);
+  };
+}

@@ -26,3 +26,18 @@ button.code-language:focus-visible { outline: 2px solid var(--text-muted); outli
   .code-block::-webkit-scrollbar-thumb:hover,
   .code-block::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-hover, rgba(128, 128, 128, 0.75)); }
 }
+
+/* Auto-hide keeps the strip's 14px geometry but hides its thumb until the
+   pointer rests on it (autoHideScrollbars.ts marks the bar). */
+@media (pointer: fine) and (forced-colors: none) {
+  html[data-auto-hide-scrollbars="true"] .code-block::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+  html[data-auto-hide-scrollbars="true"] .code-block[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.5));
+  }
+  html[data-auto-hide-scrollbars="true"] .code-block[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:hover,
+  html[data-auto-hide-scrollbars="true"] .code-block[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-hover, rgba(128, 128, 128, 0.75));
+  }
+}

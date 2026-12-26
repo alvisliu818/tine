@@ -219,6 +219,57 @@ html[data-system-insets="native-viewport"] {
   }
 }
 
+/* Auto-hide scrollbars (device preference, default ON): resting scrollbars are
+   invisible but keep their layout, so a drag still hits the native thumb. The
+   controller (autoHideScrollbars.ts) marks the scroll container whose bar the
+   pointer rests on / a finger holds with `data-scrollbar-reveal`; that restores
+   the visible colour. Declared after the coarse-pointer rules so the preference
+   also wins on touch screens; forced-colors keeps native contrast. */
+@media (forced-colors: none) {
+  html[data-auto-hide-scrollbars="true"] {
+    scrollbar-color: transparent transparent;
+  }
+
+  html[data-auto-hide-scrollbars="true"] :is(
+    .left-sidebar-scroll,
+    .main-content,
+    .right-sidebar,
+    .settings-pane-body,
+    .settings-nav,
+    .page-breadcrumb-menu
+  ) {
+    scrollbar-color: transparent transparent;
+  }
+
+  html[data-auto-hide-scrollbars="true"] :is(
+    .left-sidebar-scroll,
+    .main-content,
+    .right-sidebar,
+    .settings-pane-body,
+    .settings-nav,
+    .page-breadcrumb-menu
+  )[data-scrollbar-reveal="true"] {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  /* Dialogs, textareas and every other standard-scrollbar container inherit
+     the hidden state from the root above; the hovered one restores its colour.
+     Code cards and wide tables keep `scrollbar-color: auto` so their own
+     ::-webkit-scrollbar strips draw the revealed thumb instead. */
+  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal="true"]:not(.code-block):not(.md-table-wrap) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
+/* The code card and wide table strips draw with ::-webkit-scrollbar; keep that
+   custom geometry while auto-hide governs their thumb colour (codeBlock.css /
+   tableWrap.css). Only on fine pointers: touch keeps a standard hidden bar. */
+@media (forced-colors: none) and (pointer: fine) {
+  html[data-auto-hide-scrollbars="true"] :is(.code-block, .md-table-wrap) {
+    scrollbar-color: auto;
+  }
+}
+
 .sidebar-resizer {
   position: absolute;
   top: 0;

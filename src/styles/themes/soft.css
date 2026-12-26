@@ -194,4 +194,13 @@ html[data-theme="dark"] {
   :is(.settings-pane-body, .settings-nav)::-webkit-scrollbar-thumb:hover {
     background-color: var(--scrollbar-thumb-hover);
   }
+  html[data-auto-hide-scrollbars="true"] :is(.settings-pane-body, .settings-nav)::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+  html[data-auto-hide-scrollbars="true"] :is(.settings-pane-body, .settings-nav)[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+  }
+  html[data-auto-hide-scrollbars="true"] :is(.settings-pane-body, .settings-nav)[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
 }

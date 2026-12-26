@@ -19,6 +19,15 @@
   }
 }
 
+@media (pointer: fine) and (forced-colors: none) {
+  html[data-auto-hide-scrollbars="true"] #sidebar-favorites-list {
+    scrollbar-color: transparent transparent;
+  }
+  html[data-auto-hide-scrollbars="true"] #sidebar-favorites-list[data-scrollbar-reveal="true"] {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
 #sidebar-favorites-list .nav-page {
   width: max-content;
   min-width: 100%;

@@ -86,6 +86,7 @@ import { settingEntries } from "./settingsRegistry";
 import { mediaEditorSetting, type SettingDescriptor } from "./settingsDescriptor";
 import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
 import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
+import { autoHideScrollbars, setAutoHideScrollbars } from "../autoHideScrollbars";
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 import { collapseGuideLineAlwaysFold, setCollapseGuideLineAlwaysFold } from "../collapseGuideSetting";
@@ -595,6 +596,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-ui-table-horizontal-scroll"]}>
         <Toggle on={tableHorizontalScroll()} onClick={() => setTableHorizontalScroll(!tableHorizontalScroll())} />
+      </Field>
+      <Field setting={settings["settings-ui-auto-hide-scrollbars"]}>
+        <Toggle on={autoHideScrollbars()} onClick={() => setAutoHideScrollbars(!autoHideScrollbars())} />
       </Field>
       <Field setting={settings["settings-ui-flatten-outline"]}>
         <Toggle on={flattenOutline()} onClick={() => setFlattenOutline(!flattenOutline())} />
