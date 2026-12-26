@@ -5,6 +5,11 @@ import { mainPages, pageByName, feedNames, revealNode, resolveBlockRef, onBlockR
 import { readOnlyFold } from "./components/block/readOnlyFold";
 import { viewFoldSurface } from "./components/block/viewFold";
 import { renderedBlockText, type RenderedTextOptions } from "./render/renderedText";
+import { inspectBeginQuery } from "./render/beginQuery";
+import { isQueryMacroName, queryMacroExtents } from "./editor/queryMacro";
+import { readEdnOptions, splitTrailingMap } from "./editor/edn";
+import { HIDE_ALL, splitProps } from "./editor/properties";
+import { t } from "./i18n";
 import { renderedBlocks } from "./lazyObserve";
 import { createPendingFindHosts } from "./inpageFindHosts";
 import type { Format } from "./types";
@@ -69,12 +74,51 @@ interface RenderedTextCacheEntry {
   text: string;
 }
 
+// A query/embed macro shows its rendered title or embedded blocks, never the
+// macro's source text. Searching the literal `{{...}}` source produced ghost
+// matches in query DSL (`contains`, `page`, ...) that had no DOM text to
+// highlight or scroll to. Embedded/query result blocks are counted separately
+// when they mount; the macro host itself only contributes its query title.
+function queryMacroTitle(argument: string): string {
+  try {
+    const { opts } = splitTrailingMap(argument.trim());
+    return readEdnOptions(opts)?.title ?? t("macro-prose-query");
+  } catch {
+    return t("macro-prose-query");
+  }
+}
+
+/** A standalone query host (properties may follow the macro) renders a title
+ *  and results; its authored query text is not visible block text. The parser's
+ *  inline macro stops at an options map's first `}}`, so read the native extent. */
+function standaloneQueryTitle(raw: string, format: Format): string | null {
+  if (!raw.includes("{{")) return null;
+  const visible = splitProps(raw, HIDE_ALL, format).visible.trim();
+  if (!visible.startsWith("{{")) return null;
+  const extent = queryMacroExtents(raw).find(candidate => raw.slice(candidate.start, candidate.end) === visible);
+  return extent ? queryMacroTitle(extent.argument) : null;
+}
+
 const renderedTextOptions: RenderedTextOptions = {
   typographicGlyphs: false,
   stripLinks: false,
   removeTags: false,
   removeProperties: false,
+  resolveMacro: (name, args) => {
+    const lower = name.toLowerCase();
+    if (lower === "embed") return { raw: "", format: "md", text: "" };
+    if (isQueryMacroName(lower)) return { raw: "", format: "md", text: queryMacroTitle(args.join(", ")) };
+    return null;
+  },
 };
+
+function visibleBlockFindText(raw: string, format: Format): string {
+  const begin = inspectBeginQuery(raw, format);
+  if (begin?.kind === "supported") return begin.title ?? t("macro-prose-query");
+  const queryTitle = standaloneQueryTitle(raw, format);
+  if (queryTitle !== null) return queryTitle;
+  return renderedBlockText(raw, format, renderedTextOptions);
+}
 
 const renderedTextCache = new Map<string, RenderedTextCacheEntry>();
 
@@ -85,7 +129,7 @@ function cachedRenderedBlockText(blockId: string, raw: string, format: Format): 
     renderedTextCache.set(blockId, cached);
     return cached.text;
   }
-  const text = renderedBlockText(raw, format, renderedTextOptions);
+  const text = visibleBlockFindText(raw, format);
   renderedTextCache.set(blockId, { raw, format, text });
   while (renderedTextCache.size > RENDERED_TEXT_CACHE_LIMIT) {
     const oldest = renderedTextCache.keys().next().value;
@@ -99,7 +143,7 @@ function cachedRenderedBlockText(blockId: string, raw: string, format: Format): 
  *  re-renders a candidate raw with it to prove an edit lands on the occurrence
  *  find showed (src/inpageReplace.ts). O(block bytes), one parse. */
 export function inPageFindRenderedText(raw: string, format: Format): string {
-  return renderedBlockText(raw, format, renderedTextOptions);
+  return visibleBlockFindText(raw, format);
 }
 
 /** The cached form of {@link inPageFindRenderedText} that the match walk reads. */

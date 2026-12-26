@@ -5,6 +5,7 @@ import {
   clearInPageFindRenderedTextCacheForTests,
   collectInPageFindMatches,
   findTextOccurrences,
+  inPageFindRenderedText,
   revealInPageFindMatch,
   scopedInPageFindMatchesForQuery,
   type InPageFindBlock,
@@ -347,5 +348,39 @@ describe("in-page find model", () => {
       delete (Range.prototype as unknown as { getClientRects?: unknown }).getClientRects;
       delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
     }
+  });
+
+  it("searches a query macro by its visible title, not its query source text", () => {
+    const raw = `{{tine-query @page and contains(name, <% current page %>) and not name = <% current page %> {:title "🧩 文件名包含当前页名的页面"}}}`;
+    expect(inPageFindRenderedText(raw, "md")).toBe("🧩 文件名包含当前页名的页面");
+    expect(findTextOccurrences(inPageFindRenderedText(raw, "md"), "ai", true)).toEqual([]);
+    expect(findTextOccurrences(inPageFindRenderedText(raw, "md"), "包含", true)).toHaveLength(1);
+
+    const untitled = `{{tine-query @page and contains(name, <% current page %>)}}`;
+    const untitledText = inPageFindRenderedText(untitled, "md");
+    expect(findTextOccurrences(untitledText, "ai", true)).toEqual([]);
+    expect(untitledText).not.toContain("current page");
+  });
+
+  it("does not let query macro source words become the first search matches", () => {
+    const query = `{{tine-query @page and contains(name, <% current page %>) {:title "🧩 文件名包含当前页名的页面"}}}`;
+    setDoc({
+      loaded: true,
+      feed: ["Outline"],
+      pages: [{ name: "Outline", kind: "page", title: "Outline", preBlock: null, roots: ["query", "heading"], format: "md", readOnly: false, guide: false }],
+      byId: {
+        query: { id: "query", raw: query, collapsed: false, parent: null, page: "Outline", children: [] },
+        heading: { id: "heading", raw: "# ai-service outline\ncollapsed:: true", collapsed: true, parent: null, page: "Outline", children: ["child"] },
+        child: { id: "child", raw: "AI child note", collapsed: false, parent: "heading", page: "Outline", children: [] },
+      },
+    });
+    resetPaneLayoutToSingle(pageSnapshot("Outline"));
+    expect(scopedInPageFindMatchesForQuery("ai").map(match => match.blockId)).toEqual(["heading", "child"]);
+    expect(scopedInPageFindMatchesForQuery("contains")).toEqual([]);
+  });
+
+  it("does not index embed macro source or BEGIN_QUERY EDN as visible page text", () => {
+    expect(inPageFindRenderedText("{{embed [[Source]]}}", "md")).toBe("");
+    expect(inPageFindRenderedText("#+BEGIN_QUERY\n{:title \"Open tasks\" :query (task TODO)}\n#+END_QUERY", "md")).toBe("Open tasks");
   });
 });
