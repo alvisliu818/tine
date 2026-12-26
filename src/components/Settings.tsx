@@ -36,6 +36,7 @@ import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, set
 import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbHighlightColors, breadcrumbHighlightLast, breadcrumbHighlightPalette, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbHighlightColors, setBreadcrumbHighlightLast, setBreadcrumbLabelWords, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbScrollToEnd, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, pasteEntersEdit, setAutoEmbedVideoLinks, setPasteEntersEdit } from "../pasteSettings";
+import { setTabMinWidth, tabMinWidth, TAB_MIN_WIDTH_MAX, TAB_MIN_WIDTH_MIN } from "../tabBarSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "../localFileSettings";
 import { SaveSettings } from "./SaveSettings";
@@ -567,10 +568,20 @@ function AppearanceTab(props: { search: string }): JSX.Element {
         </div>
       </div>
 
-      <Field
-        setting={settings["settings-ui-interface-size"]}
-
-      >
+      <Field setting={settings["settings-tab-min-width"]}>
+        <input
+          type="number" min={TAB_MIN_WIDTH_MIN} max={TAB_MIN_WIDTH_MAX} step="1"
+          aria-label={t("settings-tab-min-width")}
+          value={tabMinWidth()}
+          onChange={event => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setTabMinWidth(Number(input.value));
+            input.value = String(tabMinWidth());
+          }}
+        />
+        <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-pixels")}</span>
+      </Field>
+      <Field setting={settings["settings-ui-interface-size"]}>
         <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
           <button class="settings-btn" title={t("settings-ui-smaller-ctrl")} onClick={zoomOut}>−</button>
           <span class="mono" style={{ "min-width": "3.4em", "text-align": "center" }}>

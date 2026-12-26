@@ -286,6 +286,10 @@ settings-ui-couldn-t-save-the-window-frame-setting = Couldn't save the window-fr
 settings-ui-mode = Mode
 settings-ui-accent-color = Accent color
 settings-ui-reset = Reset
+settings-tab-min-width = Minimum tab width
+
+settings-tab-min-width-hint = Tab width adapts to the title; short titles stay at least this wide. Default 80 px. Saved on this device.
+
 settings-ui-interface-size = Interface size
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = Zoom the whole interface — Ctrl + / Ctrl − / Ctrl 0, or Ctrl + scroll. Saved on this device. (Over/within the PDF pane, those zoom the PDF instead.)
 settings-ui-smaller-ctrl = Smaller (Ctrl −)
@@ -675,6 +679,7 @@ settings-could-not-load-table-horizontal-scroll = Could not load the table horiz
 toast-save-auto-hide-scrollbars-failed = Could not save the vertical scrollbar auto-hide preference.
 toast-save-auto-hide-horizontal-scrollbars-failed = Could not save the horizontal scrollbar auto-hide preference.
 toast-save-scrollbar-press-only-reveal-failed = Could not save the press-to-reveal scrollbar preference.
+toast-save-tab-min-width-failed = Could not save the minimum tab width preference.
 settings-could-not-load-auto-hide-scrollbars = Could not load the scrollbar auto-hide preference.
 toast-save-mobile-reading-mode-failed = Could not save the reading mode preference.
 settings-could-not-load-mobile-reading-mode = Could not load the reading mode preference.

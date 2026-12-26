@@ -161,6 +161,7 @@ import { initSettingsLayout } from "./settingsLayout";
 import { initCodeDisplay } from "./codeDisplay";
 import { initStickyParents } from "./stickyParents";
 import { initContentWidths } from "./contentWidth";
+import { initTabBarSettings } from "./tabBarSettings";
 import { trackReadingLine } from "./scrollContainer";
 import { MAIN_WINDOW_ID, isElementNode, isHTMLElementNode, isNodeValue, mainWindow, newResizeObserver, registeredWindows, requestFrame, useWindowId, windowOf } from "./windowRealm";
 
@@ -991,6 +992,7 @@ export function App(): JSX.Element {
   }));
   onMount(() => void initSettingsLayout());
   onMount(() => { void initAutoHideScrollbars(); onCleanup(installAutoHideScrollbars()); });
+  onMount(() => void initTabBarSettings());
   onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());

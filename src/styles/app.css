@@ -665,15 +665,17 @@ html[data-system-insets="native-viewport"] {
 .tab {
   position: relative;
   display: flex;
-  /* GH #529: Chrome-style. Tabs stretch to fill a roomy strip up to 260px (about
-     31 title characters at 13px, matching the 32-character zoomed-block label) and
-     shrink evenly toward 144px (about 14 characters) before the strip scrolls. */
-  flex: 1 1 260px;
+  /* Tabs size to their label (pin, title, dirty dot and close button) up to
+     the 260px cap (about 31 title characters at 13px, matching the 32-character
+     zoomed-block label). Content narrower than the configurable minimum
+     (--tab-min-width, default 80px) stays at that minimum, and the strip
+     scrolls once the tabs no longer fit. */
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  min-width: 144px;
+  min-width: var(--tab-min-width, 80px);
   max-width: 260px;
   font-size: 13px;
   color: var(--text-secondary);

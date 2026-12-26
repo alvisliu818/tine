@@ -3020,6 +3020,8 @@ export interface MessageArgs {
   "settings-soonest-deadline-first-blocks-without-a-deadline": {};
   "settings-soonest-scheduled-first-blocks-without-one-last": {};
   "settings-stronger": {};
+  "settings-tab-min-width": {};
+  "settings-tab-min-width-hint": {};
   "settings-the-line-under-a-link-that-leaves": {};
   "settings-theme-dark": {};
   "settings-theme-light": {};
@@ -3576,6 +3578,7 @@ export interface MessageArgs {
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};
   "toast-save-style-failed": {};
+  "toast-save-tab-min-width-failed": {};
   "toast-save-table-horizontal-scroll-failed": {};
   "toast-save-time-tracking-failed": {};
   "toast-save-tray-minimize-failed": {};

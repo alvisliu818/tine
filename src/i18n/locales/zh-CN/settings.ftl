@@ -404,6 +404,10 @@ settings-ui-accent-color = 强调色
 
 settings-ui-reset = 重置
 
+settings-tab-min-width = 标签页最小宽度
+
+settings-tab-min-width-hint = 标签页宽度根据标题内容自动调整；内容较短时不会窄于该宽度。默认 80 像素。保存在本设备。
+
 settings-ui-interface-size = 界面大小
 
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = 缩放整个界面：Ctrl + / Ctrl − / Ctrl 0，或 Ctrl + 滚动。保存在本设备上。（鼠标位于 PDF 窗格内时，这些操作会缩放 PDF。）
@@ -856,6 +860,7 @@ settings-could-not-load-table-horizontal-scroll = 无法读取表格横向滚动
 toast-save-auto-hide-scrollbars-failed = 无法保存纵向滚动条自动隐藏偏好。
 toast-save-auto-hide-horizontal-scrollbars-failed = 无法保存横向滚动条自动隐藏偏好。
 toast-save-scrollbar-press-only-reveal-failed = 无法保存滚动条按住显示偏好。
+toast-save-tab-min-width-failed = 无法保存标签页最小宽度偏好。
 settings-could-not-load-auto-hide-scrollbars = 无法读取滚动条自动隐藏偏好。
 toast-save-mobile-reading-mode-failed = 无法保存阅读模式偏好。
 settings-could-not-load-mobile-reading-mode = 无法读取阅读模式偏好。

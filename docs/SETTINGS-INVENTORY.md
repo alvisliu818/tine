@@ -31,6 +31,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-breadcrumb-highlight-colors` | `settings-breadcrumb-highlight-colors` | Breadcrumb highlight colours | Advanced |
 | `settings-breadcrumb-scroll-to-end` | `settings-breadcrumb-scroll-to-end` | Auto-scroll the breadcrumb to the right end | Advanced |
 | `settings-sidebar-breadcrumb-headings-only` | `settings-sidebar-breadcrumb-headings-only` | Show only headings in the sidebar breadcrumb | Advanced |
+| `settings-tab-min-width` | `settings-tab-min-width` | Minimum tab width | Basic |
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |
 | `settings-mobile-navigation-label` | `settings-mobile-navigation-label` | Navigation buttons at the bottom | Basic |
 | `settings-ui-wide-mode` | `settings-ui-wide-mode` | Wide mode | Basic |

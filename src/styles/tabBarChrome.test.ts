@@ -23,17 +23,13 @@ describe("tab close stays rightmost (GH #340)", () => {
   });
 });
 
-// GH #529: tabs are wide enough to read typical page titles. They stretch into a
-// roomy strip up to the max and shrink evenly to the min before the strip scrolls.
-describe("tab width (GH #529)", () => {
-  const px = (prop: string) => Number(new RegExp(`${prop}:\\s*(\\d+)px`).exec(rule(".tab"))?.[1]);
-
-  it("keeps about 14 title characters at the narrowest and about 31 at the widest", () => {
-    expect(px("min-width")).toBe(144);
-    expect(px("max-width")).toBe(260);
-  });
-
-  it("stretches and shrinks (Chrome-style) instead of sizing to the label", () => {
-    expect(rule(".tab")).toMatch(/flex:\s*1\s+1\s+260px/);
+// Tabs size to their content between the configurable minimum width and the
+// 260px cap; the strip scrolls once the tabs no longer fit.
+describe("tab width", () => {
+  it("sizes tabs to content from the configurable minimum to the cap", () => {
+    expect(rule(".tab")).toMatch(/flex:\s*0\s+0\s+auto/);
+    expect(rule(".tab")).toMatch(/min-width:\s*var\(--tab-min-width,\s*80px\)/);
+    expect(rule(".tab")).toMatch(/max-width:\s*260px/);
+    expect(rule(".tab")).not.toMatch(/flex:\s*1\s+1\s+260px/);
   });
 });
