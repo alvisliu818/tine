@@ -9253,27 +9253,28 @@ html.tine-embed-shading-accent .embed-block {
   padding: 0;
   border-radius: 3px;
 }
-/* The fold handle sits to the left of the breadcrumb or title without moving
-   the text's left edge (gap 4 / title gap 8), so the item stays aligned with an
-   ordinarily opened page or block. */
+/* The fold handle sits 2px to the left of the breadcrumb or title without
+   moving the text's left edge, so the item stays aligned with an ordinarily
+   opened page or block. Its outer margins absorb the row/breadcrumb flex gap. */
 .tab-extra-block-breadcrumb > .tab-extra-inline-toggle,
 .tab-extra-collapsed > .tab-extra-toggle {
-  margin-inline-start: -24px;
+  margin-inline-start: -22px;
+  margin-inline-end: -2px;
 }
 .page-title-row .tab-extra-inline-toggle {
-  margin-inline-start: -28px;
+  margin-inline-start: -22px;
+  margin-inline-end: -6px;
 }
+/* Keep the hidden handle's hit box active so it reveals only when the pointer
+   enters that spot, not when hovering the page title or breadcrumb. */
 .tab-extra-inline-toggle {
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
   transition: opacity 0.12s ease;
 }
-.tab-extra-item:hover .tab-extra-inline-toggle,
-.tab-extra-item:focus-within .tab-extra-inline-toggle,
-.page:hover .tab-extra-inline-toggle,
-.page:focus-within .tab-extra-inline-toggle {
+.tab-extra-inline-toggle:hover,
+.tab-extra-inline-toggle:focus-visible {
   opacity: 1;
-  pointer-events: auto;
 }
 .tab-extra-block-breadcrumb {
   display: flex;
@@ -9330,6 +9331,7 @@ html.tine-embed-shading-accent .embed-block {
   .tab-extra-collapsed > .tab-extra-toggle,
   .page-title-row .tab-extra-inline-toggle {
     margin-inline-start: 0;
+    margin-inline-end: 0;
   }
 }
 .tab-extras .rs-item:last-child {
