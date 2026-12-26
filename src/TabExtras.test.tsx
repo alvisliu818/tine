@@ -110,28 +110,34 @@ describe("ordinary tab extras (sidebar disabled)", () => {
       expect(root.querySelector(".tab-extra-item .rs-close")).toBeNull();
       expect(root.textContent).toContain("Reference body");
 
-      // Collapsing a block shows its breadcrumb; collapsing a page shows its name.
+      // Collapsing only hides the content below the breadcrumb/title header.
       blockToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[0]?.collapsed).toBe(true);
       await expect.poll(() => root.querySelector(".tab-extra-item-block")?.classList.contains("collapsed")).toBe(true);
-      const collapsedBlock = root.querySelector(".tab-extra-item-block .tab-extra-collapsed")!;
-      expect(collapsedBlock.querySelector(".tab-extra-block-breadcrumb .page-breadcrumb")?.textContent).toContain(pageB.name);
-      const collapsedBlockToggle = collapsedBlock.querySelector<HTMLButtonElement>(":scope > .tab-extra-toggle")!;
-      const collapsedBlockCrumb = collapsedBlock.querySelector(".tab-extra-block-breadcrumb")!;
-      expect(collapsedBlockToggle.compareDocumentPosition(collapsedBlockCrumb) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(root.querySelector(".tab-extra-collapsed")).toBeNull();
+      const collapsedBlockCrumb = root.querySelector(".tab-extra-item-block .tab-extra-block-breadcrumb .page-breadcrumb")!;
+      expect(collapsedBlockCrumb.textContent).toContain(pageB.name);
+      const collapsedBlockToggle = root.querySelector<HTMLButtonElement>(".tab-extra-item-block .tab-extra-block-breadcrumb > .tab-extra-toggle")!;
+      expect(collapsedBlockToggle.getAttribute("aria-expanded")).toBe("false");
+      expect(root.querySelector(".tab-extra-item-block .tab-extra-block-page > .page-blocks")).toBeNull();
       collapsedBlockToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[0]?.collapsed).toBe(false);
+      expect(root.querySelector(".tab-extra-item-block .tab-extra-block-page > .page-blocks .ls-block")).not.toBeNull();
 
       const pageToggle = root.querySelector<HTMLButtonElement>(".tab-extra-item-page .page-title-row .tab-extra-toggle")!;
       pageToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[1]?.collapsed).toBe(true);
       await expect.poll(() => root.querySelector(".tab-extra-item-page")?.classList.contains("collapsed")).toBe(true);
-      const collapsedPageLabel = root.querySelector(".tab-extra-item-page .tab-extra-collapsed-label")!;
-      expect(collapsedPageLabel.textContent).toContain(pageA.name);
-      const collapsedPageToggle = root.querySelector<HTMLButtonElement>(".tab-extra-item-page .tab-extra-collapsed > .tab-extra-toggle")!;
-      expect(collapsedPageToggle.compareDocumentPosition(collapsedPageLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(root.querySelector(".tab-extra-collapsed")).toBeNull();
+      const collapsedPageItem = root.querySelector(".tab-extra-item-page")!;
+      expect(collapsedPageItem.querySelector(".page-title-row .page-title")?.textContent).toContain(pageA.name);
+      const collapsedPageToggle = collapsedPageItem.querySelector<HTMLButtonElement>(".page-title-row .tab-extra-toggle")!;
+      expect(collapsedPageToggle.getAttribute("aria-expanded")).toBe("false");
+      expect(collapsedPageItem.querySelector(".page-section > .page-breadcrumb")?.textContent).toContain(pageA.name);
+      expect(root.querySelector(".tab-extra-item-page .tab-extra-page-content > .page-section > .page-blocks")).toBeNull();
       collapsedPageToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[1]?.collapsed).toBe(false);
+      expect(root.querySelector(".tab-extra-item-page .tab-extra-page-content > .page-section > .page-blocks .ls-block")).not.toBeNull();
 
       // The fold icon's context menu carries the more actions and close.
       await expect.poll(() => root.querySelector(".tab-extra-item-block .tab-extra-block-breadcrumb > .tab-extra-toggle")).not.toBeNull();

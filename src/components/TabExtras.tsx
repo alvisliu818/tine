@@ -105,7 +105,6 @@ function InlineExtraItem(props: {
       )}
     </Show>
   );
-  const collapsedLabel = () => props.item.kind === "page" ? props.item.name : props.item.page;
   const bodyId = `tab-extra-body-${createUniqueId()}`;
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [menuPoint, setMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
@@ -150,43 +149,30 @@ function InlineExtraItem(props: {
       data-sidebar-surface={props.surfaceKey}
       data-tab-extra-kind={props.item.kind}
     >
-      <Show
-        when={!props.collapsed}
-        fallback={
-          <div id={bodyId} class="tab-extra-collapsed" data-tab-extra-collapsed>
-            {toggleButton(false)}
+      <div id={bodyId} class="tab-extra-body">
+        <Show
+          when={props.item.kind === "page"}
+          fallback={
             <Show
-              when={props.item.kind === "block" && blockPage() && blockNode()}
-              fallback={<span class="tab-extra-collapsed-label">{collapsedLabel()}</span>}
+              when={blockNode()}
+              fallback={
+                <Show
+                  when={blockPageLoaded()}
+                  fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
+                >
+                  <div class="tab-extra-missing">{t("right-sidebar-this-block-is-no-longer-available")}</div>
+                </Show>
+              }
             >
-              <div class="tab-extra-block-breadcrumb">{blockBreadcrumb()}</div>
-            </Show>
-          </div>
-        }
-      >
-        <div id={bodyId} class="tab-extra-body">
-          <Show
-            when={props.item.kind === "page"}
-            fallback={
-              <Show
-                when={blockNode()}
-                fallback={
-                  <Show
-                    when={blockPageLoaded()}
-                    fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
-                  >
-                    <div class="tab-extra-missing">{t("right-sidebar-this-block-is-no-longer-available")}</div>
+              {(n) => (
+                <div class="page tab-extra-block-page">
+                  <Show when={blockPage()}>
+                    <div class="tab-extra-block-breadcrumb">
+                      {toggleButton(true)}
+                      {blockBreadcrumb()}
+                    </div>
                   </Show>
-                }
-              >
-                {(n) => (
-                  <div class="page tab-extra-block-page">
-                    <Show when={blockPage()}>
-                      <div class="tab-extra-block-breadcrumb">
-                        {toggleButton(true)}
-                        {blockBreadcrumb()}
-                      </div>
-                    </Show>
+                  <Show when={!props.collapsed}>
                     <div class="page-blocks">
                       <OutlineScopeContext.Provider value={{ roots: [n().id], forceExpandedRoot: n().id }}>
                         <CommentSurface page={pageByName(n().page)} roots={[n().id]}>
@@ -194,30 +180,33 @@ function InlineExtraItem(props: {
                         </CommentSurface>
                       </OutlineScopeContext.Provider>
                     </div>
-                  </div>
-                )}
-              </Show>
-            }
-          >
-            <Show
-              when={page()}
-              fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
-            >
-              {(loaded) => (
-                <div class="page tab-extra-page-content">
-                  <PageSection
-                    page={loaded()}
-                    routed={false}
-                    surface={props.surfaceKey}
-                    titleAccessory={toggleButton(true)}
-                  />
-                  <PageExtraReferences page={loaded()} />
+                  </Show>
                 </div>
               )}
             </Show>
+          }
+        >
+          <Show
+            when={page()}
+            fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
+          >
+            {(loaded) => (
+              <div class="page tab-extra-page-content">
+                <PageSection
+                  page={loaded()}
+                  routed={false}
+                  surface={props.surfaceKey}
+                  titleAccessory={toggleButton(true)}
+                  folded={props.collapsed}
+                />
+                <Show when={!props.collapsed}>
+                  <PageExtraReferences page={loaded()} />
+                </Show>
+              </div>
+            )}
           </Show>
-        </div>
-      </Show>
+        </Show>
+      </div>
       <ItemActionMenu
         menuId={menuId}
         open={menuOpen}

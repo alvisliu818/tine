@@ -833,10 +833,6 @@ export function PageView(): JSX.Element {
     return page && !page.guide ? page : null;
   };
   const mainCollapsed = () => !!mainFoldPage() && !!mainFolds()[mainFoldKey()];
-  const mainFoldLabel = () => {
-    const page = mainFoldPage();
-    return page ? page.title || page.name : "";
-  };
   const toggleMainFold = (control: HTMLButtonElement) => {
     const key = mainFoldKey();
     if (!key) return;
@@ -852,9 +848,9 @@ export function PageView(): JSX.Element {
       feedRoot?.querySelector<HTMLButtonElement>("[data-main-page-toggle]")?.focus();
     });
   };
-  const mainFoldButton = (inline: boolean) => (
+  const mainFoldButton = () => (
     <button
-      class={inline ? "tab-extra-toggle tab-extra-inline-toggle" : "tab-extra-toggle"}
+      class="tab-extra-toggle tab-extra-inline-toggle"
       type="button"
       aria-label={mainCollapsed() ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
       aria-expanded={!mainCollapsed()}
@@ -864,7 +860,12 @@ export function PageView(): JSX.Element {
       <span aria-hidden="true">▸</span>
     </button>
   );
-  const renderDay = (p: FeedPage) => <PageSection page={p} routed={displayRoute().kind === "page"} titleAccessory={mainFoldPage() === p ? mainFoldButton(true) : undefined}>
+  const renderDay = (p: FeedPage) => <PageSection
+    page={p}
+    routed={displayRoute().kind === "page"}
+    titleAccessory={mainFoldPage() === p ? mainFoldButton() : undefined}
+    folded={mainCollapsed() && mainFoldPage() === p}
+  >
     {/* OG page/today-queries and journal: queries precede agenda. */}
     <Show when={p.kind === "journal" && p.name === journalTitle(localDateFromDayKey(currentDayKey()))}>
       <TodaySections today={p.name} upcoming={<UpcomingSection feed={displayRoute().kind === "journals"} />} />
@@ -882,15 +883,6 @@ export function PageView(): JSX.Element {
     }>
       <Show when={zoomValid()} fallback={
         <div class="page" ref={feedRoot}>
-          <Show
-            when={!mainCollapsed()}
-            fallback={
-              <div class="tab-extra-collapsed main-page-collapsed" data-main-page-collapsed>
-                {mainFoldButton(false)}
-                <span class="tab-extra-collapsed-label">{mainFoldLabel()}</span>
-              </div>
-            }
-          >
           <Show when={displayRoute().kind === "journals"} fallback={
             <For each={pagesToRender()}>{renderDay}</For>
           }>
@@ -910,7 +902,7 @@ export function PageView(): JSX.Element {
           <Show when={displayRoute().kind === "journals"}>
             <LoadMore onHit={loadMore} />
           </Show>
-          <Show when={displayRoute().kind === "page" && pagesToRender()[0]}>
+          <Show when={displayRoute().kind === "page" && pagesToRender()[0] && !mainCollapsed()}>
             <Show when={pagesToRender()[0].kind === "page" && !pagesToRender()[0].guide}>
               <NamespaceHierarchy name={pagesToRender()[0].name} />
               <FailureBoundary region="Tagged Pages"><TaggedPages name={pagesToRender()[0].name} /></FailureBoundary>
@@ -932,7 +924,6 @@ export function PageView(): JSX.Element {
                 <UnlinkedReferences name={pagesToRender()[0].name} />
               </FailureBoundary>
             </Show>
-          </Show>
           </Show>
         </div>
       }>
@@ -1095,7 +1086,7 @@ function openFullYamlFrontmatter(event: MouseEvent): void {
   if (open) void open();
 }
 
-export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; titleAccessory?: JSX.Element; children?: JSX.Element }): JSX.Element {
+export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; titleAccessory?: JSX.Element; folded?: boolean; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
   // "Changed since you last looked": the routed single page only (ADR 0079).
@@ -1411,6 +1402,7 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
           pageProperties={pageHeaderProperties(props.page).map(([key, value]) => ({ key, value }))}
         />
       </Show>
+      <Show when={!props.folded}>
       <AliasGroupHeader
         name={props.page.name}
         declared={pageAliasNames(props.page)}
@@ -1471,6 +1463,7 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
       <SeenRows seen={seen}><margin.Column /></SeenRows></CommentResolutionScope>
       {props.children}
       <PageTypingTarget page={() => props.page} surface={editSurface()} />
+      </Show>
     </div>
   );
 }

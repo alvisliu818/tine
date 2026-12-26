@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("routed first page fold", () => {
-  it("shows a fold toggle beside the first page title when the tab has appended items", async () => {
+  it("folds only the content below the first page title and breadcrumb", async () => {
     loadSingle(pageA);
     loadSingle(pageB);
     vi.spyOn(backend(), "getPage").mockResolvedValue(pageA as never);
@@ -60,29 +60,28 @@ describe("routed first page fold", () => {
     document.body.appendChild(root);
     const dispose = render(() => <><PageView /><TabExtras router={mainPaneRouter} /></>, root);
     try {
+      const mainSection = () => root.querySelector(".page > .page-section")!;
       await expect.poll(() => root.querySelector(".page-title-row h1")?.textContent).toContain(pageA.name);
       const titleToggle = root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]");
       expect(titleToggle).not.toBeNull();
       const title = root.querySelector(".page-title-row h1")!;
       expect(titleToggle!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(titleToggle!.getAttribute("aria-expanded")).toBe("true");
-      expect(root.querySelector("[data-main-page-collapsed]")).toBeNull();
+      expect(mainSection().querySelector(":scope > .page-blocks .ls-block")).not.toBeNull();
+      expect(mainSection().querySelector(":scope > .page-breadcrumb")?.textContent).toContain(pageA.name);
 
       titleToggle!.click();
-      await expect.poll(() => root.querySelector(".page > [data-main-page-collapsed]")).not.toBeNull();
-      const mainPage = root.querySelector(".page")!;
-      expect(mainPage.querySelector(".page-blocks")).toBeNull();
-      expect(mainPage.textContent).not.toContain("Main body");
-      const collapsedToggle = root.querySelector<HTMLButtonElement>("[data-main-page-collapsed] [data-main-page-toggle]")!;
-      expect(collapsedToggle.getAttribute("aria-expanded")).toBe("false");
-      const collapsedLabel = root.querySelector("[data-main-page-collapsed] .tab-extra-collapsed-label")!;
-      expect(collapsedLabel.textContent).toContain(pageA.name);
-      expect(collapsedToggle.compareDocumentPosition(collapsedLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+      expect(root.querySelector("[data-main-page-collapsed]")).toBeNull();
+      expect(root.querySelector(".tab-extra-collapsed")).toBeNull();
+      expect(root.querySelector(".page-title-row h1")?.textContent).toContain(pageA.name);
+      expect(mainSection().querySelector(":scope > .page-breadcrumb")?.textContent).toContain(pageA.name);
+      expect(mainSection().querySelector(":scope > .page-blocks")).toBeNull();
+      expect(mainSection().textContent).not.toContain("Main body");
 
-      collapsedToggle.click();
-      await expect.poll(() => root.querySelector(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
-      expect(mainPage.querySelector("[data-main-page-collapsed]")).toBeNull();
-      expect(mainPage.querySelector(".page-blocks .ls-block")).not.toBeNull();
+      root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")!.click();
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
+      expect(mainSection().querySelector(":scope > .page-blocks .ls-block")).not.toBeNull();
     } finally {
       dispose();
     }

@@ -9256,8 +9256,7 @@ html.tine-embed-shading-accent .embed-block {
 /* The fold handle sits 2px to the left of the breadcrumb or title without
    moving the text's left edge, so the item stays aligned with an ordinarily
    opened page or block. Its outer margins absorb the row/breadcrumb flex gap. */
-.tab-extra-block-breadcrumb > .tab-extra-inline-toggle,
-.tab-extra-collapsed > .tab-extra-toggle {
+.tab-extra-block-breadcrumb > .tab-extra-inline-toggle {
   margin-inline-start: -22px;
   margin-inline-end: -2px;
 }
@@ -9296,22 +9295,6 @@ html.tine-embed-shading-accent .embed-block {
 .tab-extra-query .rs-item-actions {
   display: none;
 }
-.tab-extra-collapsed {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.tab-extra-collapsed-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .tab-extra-loading {
   min-height: 20px;
 }
@@ -9328,7 +9311,6 @@ html.tine-embed-shading-accent .embed-block {
 }
 @media (max-width: 640px) {
   .tab-extra-block-breadcrumb > .tab-extra-inline-toggle,
-  .tab-extra-collapsed > .tab-extra-toggle,
   .page-title-row .tab-extra-inline-toggle {
     margin-inline-start: 0;
     margin-inline-end: 0;
