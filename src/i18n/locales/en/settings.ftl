@@ -300,6 +300,8 @@ settings-ui-split-open-region-top-right = Top right
 settings-ui-split-open-region-top-left = Top left
 settings-ui-split-open-region-bottom-left = Bottom left
 settings-ui-split-open-region-bottom-right = Bottom right
+settings-ui-pane-snap-px = Split divider snap distance
+settings-ui-pane-snap-px-hint = When dragging a split divider, it snaps into alignment with another divider within this many pixels. Set to 0 to turn snapping off. Aligned dividers move together by default; hold Alt while dragging to move only the grabbed divider. Default 2px. Saved on this device.
 
 settings-ui-interface-size = Interface size
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = Zoom the whole interface — Ctrl + / Ctrl − / Ctrl 0, or Ctrl + scroll. Saved on this device. (Over/within the PDF pane, those zoom the PDF instead.)
@@ -701,6 +703,7 @@ settings-could-not-load-collapse-guide-line-always-fold = Could not load the gui
 toast-save-flatten-outline-failed = Could not save the flatten outline preference.
 toast-save-right-sidebar-enabled-failed = Could not save the reference sidebar preference.
 toast-save-split-open-region-failed = Could not save the default split-open region.
+toast-save-pane-snap-px-failed = Could not save the split divider snap distance.
 toast-save-split-open-default-tab-failed = Could not save the default split-open tab.
 toast-save-context-cycle-failed = Could not save the show-context cycle setting.
 settings-could-not-load-flatten-outline = Could not load the flatten outline preference.

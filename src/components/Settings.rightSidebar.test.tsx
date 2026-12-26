@@ -5,6 +5,7 @@ import { Settings } from "./Settings";
 import { closeSettings, openSettings, rightSidebarOpen, setRightSidebarOpen } from "../ui";
 import { resetRightSidebarSettingForTests, rightSidebarEnabled } from "../rightSidebarSetting";
 import { resetSplitOpenSettingForTests, splitOpenEnabled, splitOpenRegion } from "../splitOpenSetting";
+import { PANE_SNAP_MAX, paneSnapPx, resetPaneSnapSettingForTests } from "../paneSnapSetting";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -14,6 +15,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   resetRightSidebarSettingForTests(true);
   resetSplitOpenSettingForTests();
+  resetPaneSnapSettingForTests();
   setRightSidebarOpen(false);
 });
 
@@ -91,5 +93,34 @@ it("links split-open inversely to the sidebar switch and persists the default sp
   await tick();
   expect(rightSidebarEnabled()).toBe(false);
   expect(splitOpenEnabled()).toBe(true);
+  dispose();
+});
+
+it("edits and persists the split divider snap distance", async () => {
+  resetPaneSnapSettingForTests();
+  const saved = vi.spyOn(backend(), "setAppString").mockResolvedValue();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  openSettings("appearance");
+  await tick();
+
+  const input = root.querySelector<HTMLInputElement>(
+    '.settings-field[data-setting-id="settings-ui-pane-snap-px"] input',
+  )!;
+  expect(input).not.toBeNull();
+  expect(input.value).toBe("2");
+
+  input.value = "5";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  expect(paneSnapPx()).toBe(5);
+  expect(saved).toHaveBeenCalledWith("pane_snap_px", "5");
+
+  input.value = "99";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  expect(paneSnapPx()).toBe(PANE_SNAP_MAX);
+  expect(input.value).toBe(String(PANE_SNAP_MAX));
   dispose();
 });

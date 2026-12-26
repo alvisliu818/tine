@@ -428,6 +428,10 @@ settings-ui-split-open-region-bottom-left = 最左下角
 
 settings-ui-split-open-region-bottom-right = 最右下角
 
+settings-ui-pane-snap-px = 分栏分界线吸附距离
+
+settings-ui-pane-snap-px-hint = 拖动分栏分界线时，与其它分界线相距不超过该像素值会自动吸附对齐。设为 0 可关闭吸附；已对齐的分界线默认一起拖动，按住 Alt 拖动可只移动当前分界线。默认 2px。保存在本设备。
+
 settings-ui-interface-size = 界面大小
 
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = 缩放整个界面：Ctrl + / Ctrl − / Ctrl 0，或 Ctrl + 滚动。保存在本设备上。（鼠标位于 PDF 窗格内时，这些操作会缩放 PDF。）
@@ -891,6 +895,8 @@ settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩�
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
 toast-save-split-open-region-failed = 无法保存默认分栏打开分区偏好。
+
+toast-save-pane-snap-px-failed = 无法保存分栏分界线吸附距离。
 toast-save-split-open-default-tab-failed = 无法保存默认分栏打开标签页偏好。
 
 toast-save-context-cycle-failed = 无法保存上下文显示循环设置。

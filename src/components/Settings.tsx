@@ -18,6 +18,7 @@ import { AnnotationVisibilitySettings } from "./AnnotationVisibilitySettings";
 import { settingsOpen, closeSettings, settingsTabRequest, clearSettingsTabRequest, workflow, changeWorkflow, timetrackingEnabled, changeTimetrackingEnabled, showBrackets, changeShowBrackets, changePreferredFormat, changeJournalTitleFormat, shortcutOverrides, setShortcutOverride, resetShortcutOverride, accentColor, changeAccent, wideMode, toggleWideMode, documentMode, toggleDocumentMode, docModeEnterForNewBlock, changeDocModeEnterForNewBlock, logicalOutdenting, changeLogicalOutdenting, typographyMode, setTypographyMode, autoPairing, setAutoPairing, dimInFocus, setDimInFocus, changeStartOfWeek, carryKeepsContext, setCarryKeepsContext, carryHeader, setCarryHeader, carryDays, setCarryDays, showCarryButtons, setShowCarryButtons, agendaDaysBack, setAgendaDaysBack, agendaDaysAhead, setAgendaDaysAhead, journalConflicts, refreshJournalConflicts, refreshSyncConflicts, closeRightSidebarSafely, type SettingsTabId } from "../ui";
 import { rightSidebarEnabled, setRightSidebarEnabled } from "../rightSidebarSetting";
 import { SPLIT_OPEN_REGIONS, normalizeSplitOpenRegion, setSplitOpenRegion, splitOpenEnabled, splitOpenRegion } from "../splitOpenSetting";
+import { PANE_SNAP_MAX, PANE_SNAP_MIN, paneSnapPx, setPaneSnapPx } from "../paneSnapSetting";
 import { pendingConflictCount } from "../liveConflicts";
 import { graphMeta } from "../graphSession";
 import { changedAny } from "../changeKeys";
@@ -614,6 +615,24 @@ function AppearanceTab(props: { search: string }): JSX.Element {
             <option value={region}>{t(`settings-ui-split-open-region-${region}`)}</option>
           )}</For>
         </select>
+      </Field>
+      <Field setting={settings["settings-ui-pane-snap-px"]}>
+        <input
+          type="number"
+          min={PANE_SNAP_MIN}
+          max={PANE_SNAP_MAX}
+          step="1"
+          class="settings-num"
+          data-pane-snap-px
+          aria-label={t("settings-ui-pane-snap-px")}
+          value={paneSnapPx()}
+          onChange={(event) => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setPaneSnapPx(Number(input.value));
+            input.value = String(paneSnapPx());
+          }}
+        />
+        <span class="settings-hint">{t("settings-pixels")}</span>
       </Field>
       <Field setting={settings["settings-ui-interface-size"]}>
         <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>

@@ -23,6 +23,7 @@ import { installSidebarSplitOpener, type SidebarSplitOutcome } from "./routerBri
 import { authorizeExternalPdf, type ExternalPdfRead } from "./externalPdfSource";
 import { registerPaneFocusSetter, appendTabExtra, type SidebarItem } from "./ui";
 import { SPLIT_OPEN_REGIONS, splitOpenDefaultTab, splitOpenRegion, type SplitOpenRegion, type SplitOpenTarget } from "./splitOpenSetting";
+import { paneSnapPx } from "./paneSnapSetting";
 import { setCellSel } from "./sheet/selection";
 import { clearSelection, pageByName, registerPaneRouteProvider, installHistoryRouteContextAdapter, node as docNode, feedNames } from "./document";
 import { journalTitle, appNow } from "./journal";
@@ -836,6 +837,29 @@ type PaneSeam = {
   axisEnd: number;
 };
 
+type SplitDragSeam = PaneSeam & { nodeSpan: number };
+
+/** Captured once at pointer-down so every pointer move resolves from the same
+ *  aligned group and starting geometry instead of chasing the already-moved
+ *  layout. */
+export type SplitDragPlan = {
+  dir: "row" | "col";
+  /** Index 0 is the grabbed divider; any other entries are dividers aligned
+   *  with it that move along as a group. */
+  seams: SplitDragSeam[];
+  candidates: Array<{ pos: number; perpStart: number; perpEnd: number }>;
+};
+
+const SEAM_OVERLAP_EPS = 1e-9;
+const ALIGNED_SEAM_TOLERANCE_PX = 0.5;
+
+function seamsOverlapPerp(
+  a: { perpStart: number; perpEnd: number },
+  b: { perpStart: number; perpEnd: number }
+): boolean {
+  return !(a.perpStart > b.perpEnd + SEAM_OVERLAP_EPS || a.perpEnd < b.perpStart - SEAM_OVERLAP_EPS);
+}
+
 function collectPaneSeams(
   node: LayoutNode,
   rect: { x0: number; y0: number; x1: number; y1: number },
@@ -861,48 +885,161 @@ function pathStartsWith(path: number[], prefix: number[]): boolean {
 }
 
 /**
+ * Capture the divider drag group for `path`: the grabbed seam plus every
+ * parallel seam that touches/overlaps it across the perpendicular axis and is
+ * already aligned with it (visually within half a pixel). Dragging the group
+ * preserves existing alignments; pass `groupAligned = false` (Alt-drag) to move
+ * only the grabbed seam. `spanPx` is the split's own box size along its resize
+ * axis. O(splits²) only at pointer-down.
+ */
+export function beginSplitDrag(
+  path: number[],
+  dir: "row" | "col",
+  spanPx: number,
+  windowId = currentLayoutWindowId(),
+  groupAligned = true
+): SplitDragPlan | null {
+  if (!(spanPx > 0)) return null;
+  const seams: PaneSeam[] = [];
+  collectPaneSeams(layoutRoot(windowId), { x0: 0, y0: 0, x1: 1, y1: 1 }, [], seams);
+  const current = seams.find((seam) => seam.dir === dir && seam.path.length === path.length
+    && seam.path.every((segment, index) => segment === path[index]));
+  if (!current) return null;
+  const nodeSpan = current.axisEnd - current.axisStart;
+  if (!(nodeSpan > 1e-9)) return null;
+  const pxPerRoot = spanPx / nodeSpan;
+  const conflicts = (a: number[], b: number[]) => pathStartsWith(a, b) || pathStartsWith(b, a);
+  const group: PaneSeam[] = [current];
+  if (groupAligned) {
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const candidate of seams) {
+        if (group.includes(candidate) || candidate.dir !== dir) continue;
+        if (group.some((member) => conflicts(candidate.path, member.path))) continue;
+        const aligned = group.some((member) => Math.abs(candidate.pos - member.pos) * pxPerRoot
+          <= ALIGNED_SEAM_TOLERANCE_PX + 1e-9 && seamsOverlapPerp(candidate, member));
+        if (!aligned) continue;
+        group.push(candidate);
+        grew = true;
+      }
+    }
+  }
+  const perpStart = Math.min(...group.map((seam) => seam.perpStart));
+  const perpEnd = Math.max(...group.map((seam) => seam.perpEnd));
+  const union = { perpStart, perpEnd };
+  const candidates = seams
+    .filter((seam) => seam.dir === dir && !group.includes(seam)
+      && !group.some((member) => conflicts(seam.path, member.path))
+      && seamsOverlapPerp(seam, union))
+    .map((seam) => ({ pos: seam.pos, perpStart: seam.perpStart, perpEnd: seam.perpEnd }));
+  return {
+    dir,
+    seams: group.map((seam) => ({ ...seam, nodeSpan: seam.axisEnd - seam.axisStart })),
+    candidates,
+  };
+}
+
+type SplitDragResolution = {
+  ratios: Array<{ path: number[]; ratio: number }>;
+  driverRatio: number;
+  snapped: boolean;
+};
+
+function resolveSplitDrag(
+  plan: SplitDragPlan,
+  rawRatio: number,
+  spanPx: number,
+  snapPx: number
+): SplitDragResolution | null {
+  const driver = plan.seams[0];
+  if (!driver || !(spanPx > 0) || !(driver.nodeSpan > 1e-9)) return null;
+  const pxPerRoot = spanPx / driver.nodeSpan;
+  const clamped = Math.min(0.85, Math.max(0.15, rawRatio));
+  const rawPos = driver.axisStart + clamped * driver.nodeSpan;
+  let snappedPos: number | null = null;
+  let bestPx = Infinity;
+  if (snapPx > 0) {
+    for (const candidate of plan.candidates) {
+      const targetRatio = (candidate.pos - driver.axisStart) / driver.nodeSpan;
+      if (targetRatio < 0.15 - 1e-9 || targetRatio > 0.85 + 1e-9) continue;
+      const distancePx = Math.abs(candidate.pos - rawPos) * pxPerRoot;
+      if (distancePx <= snapPx + 1e-6 && distancePx < bestPx) {
+        bestPx = distancePx;
+        snappedPos = candidate.pos;
+      }
+    }
+  }
+  let delta = (snappedPos ?? rawPos) - driver.pos;
+  // Limit the shared movement so every member of the aligned group stays
+  // inside the 15–85% divider clamp instead of drifting out of alignment.
+  let minDelta = -Infinity;
+  let maxDelta = Infinity;
+  for (const seam of plan.seams) {
+    const ratio = (seam.pos - seam.axisStart) / seam.nodeSpan;
+    minDelta = Math.max(minDelta, (0.15 - ratio) * seam.nodeSpan);
+    maxDelta = Math.min(maxDelta, (0.85 - ratio) * seam.nodeSpan);
+  }
+  delta = Math.min(maxDelta, Math.max(minDelta, delta));
+  const alignedPos = driver.pos + delta;
+  const ratios = plan.seams.map((seam) => ({
+    path: seam.path,
+    ratio: (alignedPos - seam.axisStart) / seam.nodeSpan,
+  }));
+  return { ratios, driverRatio: ratios[0].ratio, snapped: snappedPos !== null };
+}
+
+function withSplitRatios(node: LayoutNode, updates: Map<string, number>, path: number[] = []): LayoutNode {
+  if (node.kind === "pane") return node;
+  const ratio = updates.get(path.join(".")) ?? node.ratio;
+  return {
+    ...node,
+    ratio,
+    children: [
+      withSplitRatios(node.children[0], updates, [...path, 0]),
+      withSplitRatios(node.children[1], updates, [...path, 1]),
+    ],
+  };
+}
+
+/** Move a captured drag group to `rawRatio`, snapping it when another parallel
+ *  seam is within `snapPx` CSS pixels. */
+export function applySplitDrag(
+  plan: SplitDragPlan,
+  rawRatio: number,
+  spanPx: number,
+  windowId = currentLayoutWindowId(),
+  snapPx = paneSnapPx()
+): void {
+  const resolved = resolveSplitDrag(plan, rawRatio, spanPx, snapPx);
+  if (!resolved) return;
+  const updates = new Map<string, number>();
+  for (const { path, ratio } of resolved.ratios) updates.set(path.join("."), ratio);
+  commitLayout(withSplitRatios(layoutRoot(windowId), updates), windowId, "automatic");
+  focusedRouter().scheduleSessionSave();
+}
+
+/**
  * Magnetic snapping for a divider drag: when a dragging parallel seam comes
- * within 1 CSS pixel of another seam segment that touches or overlaps it across
- * the perpendicular axis (for example the two horizontal dividers of adjacent
- * columns in an aligned 2-by-N grid), snap the dragged split's ratio so both
- * dividers line up exactly. `spanPx` is the dragged split's own box size along
- * its resize axis. Ancestor/descendant dividers and alignments outside the
- * 15–85% drag clamp are ignored. O(splits).
+ * within the configured pixel distance (`snapPx`, defaulting to the setting,
+ * normally 2px) of another seam segment that touches or overlaps it across the
+ * perpendicular axis, snap the dragged split's ratio so both dividers line up
+ * exactly. `spanPx` is the dragged split's own box size along its resize axis.
+ * Ancestor/descendant dividers and alignments outside the 15–85% drag clamp
+ * are ignored. O(splits).
  */
 export function snapSplitRatio(
   path: number[],
   ratio: number,
   dir: "row" | "col",
   spanPx: number,
-  windowId = currentLayoutWindowId()
+  windowId = currentLayoutWindowId(),
+  snapPx = paneSnapPx()
 ): number {
-  if (!(spanPx > 0)) return ratio;
-  const seams: PaneSeam[] = [];
-  collectPaneSeams(layoutRoot(windowId), { x0: 0, y0: 0, x1: 1, y1: 1 }, [], seams);
-  const current = seams.find((seam) => seam.dir === dir && seam.path.length === path.length
-    && seam.path.every((segment, index) => segment === path[index]));
-  if (!current) return ratio;
-  const nodeSpan = current.axisEnd - current.axisStart;
-  if (!(nodeSpan > 1e-9)) return ratio;
-  const rootSpanPx = spanPx / nodeSpan;
-  const clamped = Math.min(0.85, Math.max(0.15, ratio));
-  const currentPos = current.axisStart + clamped * nodeSpan;
-  let snapped: number | null = null;
-  let bestPx = Infinity;
-  for (const candidate of seams) {
-    if (candidate === current || candidate.dir !== dir) continue;
-    if (pathStartsWith(candidate.path, path) || pathStartsWith(path, candidate.path)) continue;
-    // Parallel seam segments must meet or overlap across the seam direction.
-    if (candidate.perpStart > current.perpEnd + 1e-9 || candidate.perpEnd < current.perpStart - 1e-9) continue;
-    const targetRatio = (candidate.pos - current.axisStart) / nodeSpan;
-    if (targetRatio < 0.15 - 1e-9 || targetRatio > 0.85 + 1e-9) continue;
-    const distancePx = Math.abs(candidate.pos - currentPos) * rootSpanPx;
-    if (distancePx <= 1 + 1e-6 && distancePx < bestPx) {
-      bestPx = distancePx;
-      snapped = targetRatio;
-    }
-  }
-  return snapped ?? ratio;
+  const plan = beginSplitDrag(path, dir, spanPx, windowId, false);
+  if (!plan) return ratio;
+  const resolved = resolveSplitDrag(plan, ratio, spanPx, snapPx);
+  return resolved?.snapped ? resolved.driverRatio : ratio;
 }
 
 export function setSplitRatio(path: number[], ratio: number, windowId = currentLayoutWindowId()) {

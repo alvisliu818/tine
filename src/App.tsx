@@ -63,6 +63,7 @@ import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
 import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
 import { initRightSidebarSetting, rightSidebarEnabled } from "./rightSidebarSetting";
 import { initSplitOpenSetting } from "./splitOpenSetting";
+import { initPaneSnapSetting } from "./paneSnapSetting";
 import { TabExtras } from "./components/TabExtras";
 import { openShareDialog } from "./shareState";
 import { graphMeta, firstLoadDone, setFirstLoadDone, graphEpoch, setStartupOpenFailure } from "./graphSession";
@@ -139,8 +140,9 @@ import {
   allPaneIds,
   detachAlignedColumn,
   detachAlignedRow,
+  applySplitDrag,
+  beginSplitDrag,
   setSplitRatio,
-  snapSplitRatio,
   topbarPaneIds,
   topbarPaneStrips,
   type LayoutNode,
@@ -326,18 +328,23 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
         const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
         const win = windowOf(e); // the drag continues in the seam's own window
         const dir = props.dir;
-        // In an aligned grid, grab the seam inside one column (horizontal) or
-        // one row (vertical) to detach just that band's perpendicular split.
-        const dragPath = dir === "col"
-          ? detachAlignedColumn(props.path, (e.clientX - box.left) / Math.max(1, box.width), windowId) ?? props.path
-          : detachAlignedRow(props.path, (e.clientY - box.top) / Math.max(1, box.height), windowId) ?? props.path;
+        const spanPx = dir === "row" ? box.width : box.height;
+        // Aligned parallel dividers move together by default. Hold Alt/Option
+        // to detach and drag only the grabbed divider (transposing a shared grid
+        // seam into independent columns/rows when needed).
+        const dragPath = e.altKey
+          ? (dir === "col"
+            ? detachAlignedColumn(props.path, (e.clientX - box.left) / Math.max(1, box.width), windowId) ?? props.path
+            : detachAlignedRow(props.path, (e.clientY - box.top) / Math.max(1, box.height), windowId) ?? props.path)
+          : props.path;
+        const plan = beginSplitDrag(dragPath, dir, spanPx, windowId, !e.altKey);
         const onMove = (ev: PointerEvent) => {
           const raw =
             dir === "row"
               ? (ev.clientX - box.left) / Math.max(1, box.width)
               : (ev.clientY - box.top) / Math.max(1, box.height);
-          const snapped = snapSplitRatio(dragPath, raw, dir, dir === "row" ? box.width : box.height, windowId);
-          setSplitRatio(dragPath, snapped, windowId);
+          if (plan) applySplitDrag(plan, raw, spanPx, windowId);
+          else setSplitRatio(dragPath, raw, windowId);
         };
         const onUp = () => {
           win.removeEventListener("pointermove", onMove);
@@ -1025,7 +1032,7 @@ export function App(): JSX.Element {
   onMount(() => void initSettingsLayout());
   onMount(() => { void initAutoHideScrollbars(); onCleanup(installAutoHideScrollbars()); });
   onMount(() => void initTabBarSettings());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initPaneSnapSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());

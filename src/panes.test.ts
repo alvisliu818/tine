@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adjustPaneSize,
+  applySplitDrag,
+  beginSplitDrag,
   closeLayoutPane,
   closePane,
   detachAlignedColumn,
@@ -39,6 +41,7 @@ import type { PaneSnapshot } from "./router";
 import { clearRecent, recentPages } from "./ui";
 import { journalTitle } from "./journal";
 import { exitPaneSelect, rememberBlockSelectionForPaneReturn } from "./paneSelect";
+import { resetPaneSnapSettingForTests } from "./paneSnapSetting";
 import { pdfNavigationIntent, resetPdfNavigationForTest } from "./pdfNavigation";
 import { invalidateBinding } from "./binding";
 import { takeExternalPdfSource } from "./externalPdfSource";
@@ -814,19 +817,87 @@ describe("magnetic snapping between parallel pane dividers", () => {
     ],
   });
 
-  it("snaps horizontally split columns when their dividers are within 1px", () => {
+  it("snaps horizontally split columns when their dividers are within 2px by default", () => {
     expect(restorePaneLayout(columnsGrid(0.4, 0.4), snapshots(), "main")).toBe(true);
     const height = 600;
-    // Exactly 1px away → snapped into alignment with the right column's 0.4.
-    expect(snapSplitRatio([0], 0.4 + 1 / height, "col", height)).toBeCloseTo(0.4, 10);
+    // Exactly 2px away → snapped into alignment with the right column's 0.4.
+    expect(snapSplitRatio([0], 0.4 + 2 / height, "col", height)).toBeCloseTo(0.4, 10);
     // Inverse drag from the other column snaps to the left column's 0.4.
-    expect(snapSplitRatio([1], 0.4 - 1 / height, "col", height)).toBeCloseTo(0.4, 10);
-    // Just over 1px away → untouched, leaving the dividers 1px apart.
-    const further = 0.4 + 1.01 / height;
+    expect(snapSplitRatio([1], 0.4 - 2 / height, "col", height)).toBeCloseTo(0.4, 10);
+    // Just over 2px away → untouched, leaving the dividers slightly apart.
+    const further = 0.4 + 2.01 / height;
     expect(snapSplitRatio([0], further, "col", height)).toBeCloseTo(further, 10);
   });
 
-  it("snaps vertically split rows within 1px and ignores non-adjacent lines", () => {
+  it("snaps horizontally split columns at a configurable snap distance", () => {
+    expect(restorePaneLayout(columnsGrid(0.4, 0.4), snapshots(), "main")).toBe(true);
+    const height = 600;
+    try {
+      resetPaneSnapSettingForTests(4);
+      expect(snapSplitRatio([0], 0.4 + 3.5 / height, "col", height)).toBeCloseTo(0.4, 10);
+      expect(snapSplitRatio([0], 0.4 + 4.5 / height, "col", height)).toBeCloseTo(0.4 + 4.5 / height, 10);
+      resetPaneSnapSettingForTests(0);
+      const moved = 0.4 + 0.5 / height;
+      expect(snapSplitRatio([0], moved, "col", height)).toBeCloseTo(moved, 10);
+      // An explicit override wins over the stored preference.
+      expect(snapSplitRatio([0], 0.4 + 5 / height, "col", height, "main", 6)).toBeCloseTo(0.4, 10);
+    } finally {
+      resetPaneSnapSettingForTests();
+    }
+  });
+
+  it("aligns slightly off aligned parallel dividers exactly on the first drag", () => {
+    expect(restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "split", dir: "col", ratio: 0.4, children: [{ kind: "pane", paneId: "main" }, { kind: "pane", paneId: "pane-2" }] },
+          { kind: "split", dir: "col", ratio: 0.4 + 0.3 / 600, children: [{ kind: "pane", paneId: "pane-3" }, { kind: "pane", paneId: "pane-4" }] },
+        ],
+      },
+      snapshots(),
+      "main"
+    )).toBe(true);
+    const plan = beginSplitDrag([0], "col", 600)!;
+    expect(plan.seams).toHaveLength(2);
+    applySplitDrag(plan, 0.5, 600);
+    const root = layoutRoot() as Extract<LayoutNode, { kind: "split" }>;
+    expect(root.children[0]).toMatchObject({ kind: "split", dir: "col", ratio: 0.5 });
+    expect(root.children[1]).toMatchObject({ kind: "split", dir: "col", ratio: 0.5 });
+  });
+
+  it("drags aligned parallel dividers together unless the drag is detached", () => {
+    expect(restorePaneLayout(columnsGrid(0.4, 0.4), snapshots(), "main")).toBe(true);
+    const height = 600;
+    const group = beginSplitDrag([0], "col", height)!;
+    expect(group.seams).toHaveLength(2);
+    applySplitDrag(group, 0.5, height);
+    expect(layoutRoot()).toMatchObject({
+      kind: "split",
+      dir: "row",
+      children: [
+        { kind: "split", dir: "col", ratio: 0.5 },
+        { kind: "split", dir: "col", ratio: 0.5 },
+      ],
+    });
+
+    // Alt-style single drag moves only the grabbed column's divider.
+    const single = beginSplitDrag([0], "col", height, "main", false)!;
+    expect(single.seams).toHaveLength(1);
+    applySplitDrag(single, 0.3, height);
+    expect(layoutRoot()).toMatchObject({
+      kind: "split",
+      dir: "row",
+      children: [
+        { kind: "split", dir: "col", ratio: 0.3 },
+        { kind: "split", dir: "col", ratio: 0.5 },
+      ],
+    });
+  });
+
+  it("snaps vertically split rows within 2px and ignores non-adjacent lines", () => {
     const rows: LayoutNode = {
       kind: "split",
       dir: "col",
@@ -838,8 +909,8 @@ describe("magnetic snapping between parallel pane dividers", () => {
     };
     expect(restorePaneLayout(rows, snapshots(), "main")).toBe(true);
     const width = 800;
-    expect(snapSplitRatio([0], 0.35 + 1 / width, "row", width)).toBeCloseTo(0.35, 10);
-    const further = 0.35 + 1.01 / width;
+    expect(snapSplitRatio([0], 0.35 + 2 / width, "row", width)).toBeCloseTo(0.35, 10);
+    const further = 0.35 + 2.01 / width;
     expect(snapSplitRatio([0], further, "row", width)).toBeCloseTo(further, 10);
 
     // A third column only touching the middle column does not attract the left one.

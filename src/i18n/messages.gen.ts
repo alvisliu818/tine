@@ -3178,6 +3178,8 @@ export interface MessageArgs {
   "settings-ui-open-in-the-default-app": {};
   "settings-ui-org": {};
   "settings-ui-original-name": {};
+  "settings-ui-pane-snap-px": {};
+  "settings-ui-pane-snap-px-hint": {};
   "settings-ui-paste-an-image": { "value1": string | number };
   "settings-ui-permanently-delete-asset-files-in-logseq-tine-trash": {};
   "settings-ui-plain-clicking-an-inline-block-reference-on-zooms-into": {};
@@ -3580,6 +3582,7 @@ export interface MessageArgs {
   "toast-save-outdenting-failed": {};
   "toast-save-page-format-failed": {};
   "toast-save-page-properties-format-failed": {};
+  "toast-save-pane-snap-px-failed": {};
   "toast-save-paste-enter-edit-failed": {};
   "toast-save-query-export-limit-failed": {};
   "toast-save-query-text-failed": {};
