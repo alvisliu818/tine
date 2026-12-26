@@ -67,6 +67,12 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
       expect(strips()[0].classList.contains("pane-tab-focused")).toBe(false);
       expect(strips()[1].classList.contains("pane-tab-focused")).toBe(true);
 
+      // Clicking a top-bar tab focuses its pane, including an already-active tab.
+      panes.focusPane("main");
+      strips()[1].querySelector<HTMLElement>(".tab")!.click();
+      expect(panes.focusedPaneId()).toBe("pane-2");
+      expect(strips()[1].classList.contains("pane-tab-focused")).toBe(true);
+
       // Maximized: only the pane on screen keeps its tabs in the top bar.
       panes.togglePaneMaximize("pane-2");
       expect(strips().map((strip) => strip.dataset.tabStripPaneId)).toEqual(["pane-2"]);

@@ -8,7 +8,7 @@ import { splitProps, BUILTIN_HIDE, type PropFormat } from "../editor/properties"
 import { EmojiText } from "../render/emoji";
 import { parseBlock, parserReady } from "../render/parse";
 import { inlineText } from "../render/facets";
-import { moveTabToPane, moveTabToSeamSplit, moveTabToSplitPane, layoutHasMultiplePanes, layoutRoot, orderedPaneIds, splitTabToSide, windowOfPane } from "../panes";
+import { focusPane, moveTabToPane, moveTabToSeamSplit, moveTabToSplitPane, layoutHasMultiplePanes, layoutRoot, orderedPaneIds, splitTabToSide, windowOfPane } from "../panes";
 import { isSinglePaneShell } from "../viewportClass";
 import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLayers";
 import { MAIN_WINDOW_ID, isHTMLElementNode, newResizeObserver, useOwnerWindow } from "../windowRealm";
@@ -754,6 +754,9 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
             onClick={() => {
               if (suppressClick) return;
               router.setActiveTab(t.id);
+              // Tabs in the top bar live outside [data-pane-id], so the global
+              // outside-pane pointer handler cannot focus their pane for us.
+              focusPane(router.paneId);
             }}
             onDblClick={() => router.togglePin(t.id)}
             onAuxClick={(e) => {
