@@ -12,7 +12,7 @@ import { initNavSettings, setShowHelpButton, showHelpButton } from "../navSettin
 
 afterEach(() => { vi.restoreAllMocks(); ui.closeHelpPopup(); ui.closeSettings(); document.body.replaceChildren(); });
 
-it("GH #926: Settings → Appearance shows the help-button toggle without opening Advanced; the palette still opens help", async () => {
+it("GH #926: Settings → Appearance → Advanced hides the help button; the palette still opens help", async () => {
   let shown = true;
   vi.spyOn(backend(), "getAppBool").mockImplementation(async (key, fallback) => key === "show_help_button" ? shown : fallback);
   const save = vi.spyOn(backend(), "setAppBool").mockImplementation(async (key, value) => { if (key === "show_help_button") shown = value; });
@@ -24,13 +24,6 @@ it("GH #926: Settings → Appearance shows the help-button toggle without openin
   ui.openSettings("appearance");
   try {
     expect(helpHost.querySelector(".help-corner-btn")).not.toBeNull();
-    // This device switch sits in the basic Appearance list, not behind Advanced.
-    const visibleRow = await vi.waitFor(() => {
-      const found = settingsHost.querySelector('[data-setting-id="settings-show-help-button"]');
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    expect(visibleRow.closest(".settings-advanced-body")).toBeNull();
     const search = await vi.waitFor(() => { const s = settingsHost.querySelector<HTMLInputElement>(".settings-search-input"); expect(s).not.toBeNull(); return s!; });
     search.value = "help button";
     search.dispatchEvent(new InputEvent("input", { bubbles: true }));

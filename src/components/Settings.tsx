@@ -701,13 +701,12 @@ function AppearanceTab(props: { search: string }): JSX.Element {
         <Toggle on={allowLocalFileImages()} onClick={() => setAllowLocalFileImages(!allowLocalFileImages())} />
       </Field>
 
-      <Field setting={settings["settings-show-help-button"]}>
-        <Toggle on={showHelpButton()} onClick={() => setShowHelpButton(!showHelpButton())} />
-      </Field>
-
       <AdvancedSection tab="appearance" forceOpen={advancedMatch("appearance", props.search)}>
       <Field setting={settings["settings-show-workspaces"]}>
         <Toggle on={showWorkspaces()} onClick={() => setShowWorkspaces(!showWorkspaces())} />
+      </Field>
+      <Field setting={settings["settings-show-help-button"]}>
+        <Toggle on={showHelpButton()} onClick={() => setShowHelpButton(!showHelpButton())} />
       </Field>
       <Field setting={settings["settings-breadcrumb-auto-expand"]}>
         <Toggle on={breadcrumbAutoExpand()} onClick={() => setBreadcrumbAutoExpand(!breadcrumbAutoExpand())} />
