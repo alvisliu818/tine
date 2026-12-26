@@ -1041,7 +1041,7 @@ function openFullYamlFrontmatter(event: MouseEvent): void {
   if (open) void open();
 }
 
-export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; children?: JSX.Element }): JSX.Element {
+export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; titleAccessory?: JSX.Element; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
   // "Changed since you last looked": the routed single page only (ADR 0079).
@@ -1276,6 +1276,7 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
             </Show>
           </h1>
         </Show>
+        {props.titleAccessory}
         <Show when={isTodayJournal() && selectedThemePresentation().todayTaskSummary === "compact"}>
           <TodayTaskSummary page={props.page} />
         </Show>

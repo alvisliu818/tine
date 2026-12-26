@@ -76,17 +76,28 @@ describe("ordinary tab extras (sidebar disabled)", () => {
     try {
       await expect.poll(() => root.querySelectorAll(".tab-extra-item").length).toBe(2);
       expect(root.querySelectorAll(".tab-extras .rs-item")).toHaveLength(0);
-      expect(root.querySelector(".tab-extra-item-page .page-section .page-title")?.textContent).toContain(pageB.name);
-      expect(root.querySelector(".tab-extra-item-block .page-blocks .ls-block")).not.toBeNull();
+      const blockItem = root.querySelector(".tab-extra-item-block")!;
+      const pageItem = root.querySelector(".tab-extra-item-page")!;
+      expect(pageItem.querySelector(".page-section .page-title")?.textContent).toContain(pageB.name);
+      expect(blockItem.querySelector(".page-blocks .ls-block")).not.toBeNull();
+      expect(blockItem.querySelector(".tab-extra-block-breadcrumb .page-breadcrumb")?.textContent).toContain(pageB.name);
+      expect(blockItem.querySelector(".tab-extra-block-breadcrumb .page-breadcrumb")?.textContent).toContain("Reference body");
+      expect(pageItem.querySelector(".page-section > .page-breadcrumb")?.textContent).toContain(pageB.name);
+      // The fold toggle sits beside the block breadcrumb and the page title,
+      // not in the floating action margin.
+      expect(blockItem.querySelector(".tab-extra-block-breadcrumb > .tab-extra-toggle")).not.toBeNull();
+      expect(pageItem.querySelector(".page-title-row .tab-extra-toggle")).not.toBeNull();
+      expect(root.querySelector(".tab-extra-tools [data-right-sidebar-item-toggle]")).toBeNull();
       expect(root.querySelector(".tab-extras")?.textContent).toContain(pageB.name);
       expect(root.textContent).toContain("Reference body");
 
-      // Collapse hides the body; close removes just that item from the tab.
+      // Collapse hides the body and keeps the toggle beside the summary; close removes just that item.
       const firstToggle = root.querySelector<HTMLButtonElement>('[data-right-sidebar-item-toggle]')!;
       firstToggle.click();
       await expect.poll(() => mainPaneRouter.activeTab().extras?.[0]?.collapsed).toBe(true);
       expect(root.querySelectorAll(".tab-extra-item")[0].classList.contains("collapsed")).toBe(true);
       expect(root.querySelectorAll(".tab-extra-body")).toHaveLength(1);
+      expect(root.querySelector(".tab-extra-item.collapsed .tab-extra-collapsed > .tab-extra-toggle")).not.toBeNull();
       root.querySelectorAll<HTMLButtonElement>('[data-right-sidebar-item-toggle]')[0].click();
       await expect.poll(() => mainPaneRouter.activeTab().extras?.[0]?.collapsed).toBe(false);
 

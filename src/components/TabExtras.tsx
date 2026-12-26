@@ -1,8 +1,9 @@
 // Extra pages, blocks and queries carried by an ordinary tab. With the right
 // reference sidebar turned off, "open in sidebar" actions append their target
 // here instead, so one tab can show several pages and blocks in the same
-// scroller. Pages and blocks render with the ordinary page/block view; only a
-// hover-revealed fold handle sits in the left margin, like a normal outline.
+// scroller. Pages and blocks render with the ordinary page/block view; block
+// extras keep a page breadcrumb above the block, and a hover-revealed fold
+// handle sits beside the breadcrumb or page title.
 
 import { For, Show, createEffect, createMemo, createUniqueId, on, type JSX } from "solid-js";
 import {
@@ -10,11 +11,12 @@ import {
   node as docNode,
   ownSelectionSurface,
   pageByName,
+  pageHeaderProperties,
   resolveBlockRef,
   settleBlockRef,
 } from "../document";
 import { sidebarItemKey, type SidebarBlock, type SidebarItem, type SidebarPage, type SidebarQuery } from "../ui";
-import type { PaneRouter } from "../router";
+import { pageTargetFromFeedPage, type PaneRouter } from "../router";
 import { activeElement, documentOf } from "../windowRealm";
 import { t } from "../i18n";
 import { visibleBody } from "../render/block";
@@ -22,6 +24,7 @@ import { FailureBoundary } from "./FailureBoundary";
 import { Block, CollapseSurfaceContext, OutlineScopeContext, SurfaceContext } from "./Block";
 import { CommentSurface } from "./CommentSurface";
 import { dropViewFolds, viewFoldSurface } from "./block/viewFold";
+import { PageBreadcrumb } from "./PageBreadcrumb";
 import { PageExtraReferences, PageSection } from "./Page";
 import {
   ItemActions,
@@ -80,6 +83,10 @@ function InlineExtraItem(props: {
     const loaded = pageByName(props.item.page);
     return !!loaded && (!props.item.path || loaded.id === props.item.path);
   };
+  const blockPage = () => {
+    const n = blockNode();
+    return n ? pageByName(n.page) : undefined;
+  };
   const summary = () => {
     if (props.item.kind === "page") return props.item.name;
     const n = blockNode();
@@ -87,6 +94,19 @@ function InlineExtraItem(props: {
     return visibleBody(n.raw, formatForBlock(n.id))[0] || n.raw;
   };
   const bodyId = `tab-extra-body-${createUniqueId()}`;
+  const toggleButton = (inline: boolean) => (
+    <button
+      class={inline ? "tab-extra-toggle tab-extra-inline-toggle" : "tab-extra-toggle"}
+      type="button"
+      aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
+      aria-expanded={!props.collapsed}
+      aria-controls={bodyId}
+      data-right-sidebar-item-toggle
+      onClick={(event) => props.onToggle(event.currentTarget)}
+    >
+      <span aria-hidden="true">▸</span>
+    </button>
+  );
   return (
     <div
       class="tab-extra-item"
@@ -99,17 +119,6 @@ function InlineExtraItem(props: {
       data-tab-extra-kind={props.item.kind}
     >
       <div class="tab-extra-tools">
-        <button
-          class="tab-extra-toggle"
-          type="button"
-          aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
-          aria-expanded={!props.collapsed}
-          aria-controls={bodyId}
-          data-right-sidebar-item-toggle
-          onClick={(event) => props.onToggle(event.currentTarget)}
-        >
-          <span aria-hidden="true">▸</span>
-        </button>
         <ItemActions
           index={props.index}
           surfaceKey={props.surfaceKey}
@@ -123,6 +132,7 @@ function InlineExtraItem(props: {
         when={!props.collapsed}
         fallback={
           <div id={bodyId} class="tab-extra-collapsed" data-tab-extra-collapsed>
+            {toggleButton(false)}
             <span class="tab-extra-collapsed-label">{summary()}</span>
           </div>
         }
@@ -144,6 +154,22 @@ function InlineExtraItem(props: {
               >
                 {(n) => (
                   <div class="page tab-extra-block-page">
+                    <Show when={blockPage()}>
+                      {(loadedPage) => (
+                        <div class="tab-extra-block-breadcrumb">
+                          {toggleButton(true)}
+                          <PageBreadcrumb
+                            pageName={loadedPage().name}
+                            pageLabel={loadedPage().title}
+                            pageTarget={pageTargetFromFeedPage(loadedPage())}
+                            roots={loadedPage().roots}
+                            surface={props.surfaceKey}
+                            pageProperties={pageHeaderProperties(loadedPage()).map(([key, value]) => ({ key, value }))}
+                            zoomRoot={n().id}
+                          />
+                        </div>
+                      )}
+                    </Show>
                     <div class="page-blocks">
                       <OutlineScopeContext.Provider value={{ roots: [n().id], forceExpandedRoot: n().id }}>
                         <CommentSurface page={pageByName(n().page)} roots={[n().id]}>
@@ -162,7 +188,12 @@ function InlineExtraItem(props: {
             >
               {(loaded) => (
                 <div class="page tab-extra-page-content">
-                  <PageSection page={loaded()} routed={false} surface={props.surfaceKey} />
+                  <PageSection
+                    page={loaded()}
+                    routed={false}
+                    surface={props.surfaceKey}
+                    titleAccessory={toggleButton(true)}
+                  />
                   <PageExtraReferences page={loaded()} />
                 </div>
               )}
