@@ -139,6 +139,7 @@ import {
   detachAlignedColumn,
   detachAlignedRow,
   setSplitRatio,
+  snapSplitRatio,
   topbarPaneIds,
   topbarPaneStrips,
   type LayoutNode,
@@ -334,7 +335,8 @@ function PaneResizer(props: { dir: "row" | "col"; path: number[] }): JSX.Element
             dir === "row"
               ? (ev.clientX - box.left) / Math.max(1, box.width)
               : (ev.clientY - box.top) / Math.max(1, box.height);
-          setSplitRatio(dragPath, raw, windowId);
+          const snapped = snapSplitRatio(dragPath, raw, dir, dir === "row" ? box.width : box.height, windowId);
+          setSplitRatio(dragPath, snapped, windowId);
         };
         const onUp = () => {
           win.removeEventListener("pointermove", onMove);

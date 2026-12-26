@@ -831,6 +831,88 @@ export function detachAlignedRow(
   return [...path, ...columnLeafPath(left.length, targetByShare)];
 }
 
+type PaneSeam = {
+  path: number[];
+  dir: "row" | "col";
+  /** Seam coordinate in the root layout's normalized axis (0..1). */
+  pos: number;
+  /** Extent of the seam segment across the root layout, perpendicular to the seam. */
+  perpStart: number;
+  perpEnd: number;
+  /** Extent of the owning split along the seam's resize axis, in root coordinates. */
+  axisStart: number;
+  axisEnd: number;
+};
+
+function collectPaneSeams(
+  node: LayoutNode,
+  rect: { x0: number; y0: number; x1: number; y1: number },
+  path: number[],
+  out: PaneSeam[]
+): void {
+  if (node.kind === "pane") return;
+  if (node.dir === "col") {
+    const seam = rect.y0 + node.ratio * (rect.y1 - rect.y0);
+    out.push({ path, dir: "col", pos: seam, perpStart: rect.x0, perpEnd: rect.x1, axisStart: rect.y0, axisEnd: rect.y1 });
+    collectPaneSeams(node.children[0], { ...rect, y1: seam }, [...path, 0], out);
+    collectPaneSeams(node.children[1], { ...rect, y0: seam }, [...path, 1], out);
+  } else {
+    const seam = rect.x0 + node.ratio * (rect.x1 - rect.x0);
+    out.push({ path, dir: "row", pos: seam, perpStart: rect.y0, perpEnd: rect.y1, axisStart: rect.x0, axisEnd: rect.x1 });
+    collectPaneSeams(node.children[0], { ...rect, x1: seam }, [...path, 0], out);
+    collectPaneSeams(node.children[1], { ...rect, x0: seam }, [...path, 1], out);
+  }
+}
+
+function pathStartsWith(path: number[], prefix: number[]): boolean {
+  return prefix.length <= path.length && prefix.every((segment, index) => path[index] === segment);
+}
+
+/**
+ * Magnetic snapping for a divider drag: when a dragging parallel seam comes
+ * within 1 CSS pixel of another seam segment that touches or overlaps it across
+ * the perpendicular axis (for example the two horizontal dividers of adjacent
+ * columns in an aligned 2-by-N grid), snap the dragged split's ratio so both
+ * dividers line up exactly. `spanPx` is the dragged split's own box size along
+ * its resize axis. Ancestor/descendant dividers and alignments outside the
+ * 15–85% drag clamp are ignored. O(splits).
+ */
+export function snapSplitRatio(
+  path: number[],
+  ratio: number,
+  dir: "row" | "col",
+  spanPx: number,
+  windowId = currentLayoutWindowId()
+): number {
+  if (!(spanPx > 0)) return ratio;
+  const seams: PaneSeam[] = [];
+  collectPaneSeams(layoutRoot(windowId), { x0: 0, y0: 0, x1: 1, y1: 1 }, [], seams);
+  const current = seams.find((seam) => seam.dir === dir && seam.path.length === path.length
+    && seam.path.every((segment, index) => segment === path[index]));
+  if (!current) return ratio;
+  const nodeSpan = current.axisEnd - current.axisStart;
+  if (!(nodeSpan > 1e-9)) return ratio;
+  const rootSpanPx = spanPx / nodeSpan;
+  const clamped = Math.min(0.85, Math.max(0.15, ratio));
+  const currentPos = current.axisStart + clamped * nodeSpan;
+  let snapped: number | null = null;
+  let bestPx = Infinity;
+  for (const candidate of seams) {
+    if (candidate === current || candidate.dir !== dir) continue;
+    if (pathStartsWith(candidate.path, path) || pathStartsWith(path, candidate.path)) continue;
+    // Parallel seam segments must meet or overlap across the seam direction.
+    if (candidate.perpStart > current.perpEnd + 1e-9 || candidate.perpEnd < current.perpStart - 1e-9) continue;
+    const targetRatio = (candidate.pos - current.axisStart) / nodeSpan;
+    if (targetRatio < 0.15 - 1e-9 || targetRatio > 0.85 + 1e-9) continue;
+    const distancePx = Math.abs(candidate.pos - currentPos) * rootSpanPx;
+    if (distancePx <= 1 + 1e-6 && distancePx < bestPx) {
+      bestPx = distancePx;
+      snapped = targetRatio;
+    }
+  }
+  return snapped ?? ratio;
+}
+
 export function setSplitRatio(path: number[], ratio: number, windowId = currentLayoutWindowId()) {
   const clamp = Math.min(0.85, Math.max(0.15, ratio));
   const update = (node: LayoutNode, depth: number): LayoutNode => {

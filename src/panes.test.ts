@@ -21,6 +21,7 @@ import {
   restorePaneLayout,
   setFocusedPaneId,
   setSplitRatio,
+  snapSplitRatio,
   splitLayoutNode,
   splitPane,
   splitRootAtEdge,
@@ -792,6 +793,80 @@ describe("independent left/right splits in aligned pane grids", () => {
     expect(restorePaneLayout(original, snapshots(), "main")).toBe(true);
     expect(detachAlignedRow([], 0.2)).toBeNull();
     expect(layoutRoot()).toEqual(original);
+  });
+});
+
+describe("magnetic snapping between parallel pane dividers", () => {
+  const leaf = (paneId: string): LayoutNode => ({ kind: "pane", paneId });
+  const snapshots = () => new Map([
+    ["main", pageSnapshot("Top left")],
+    ["pane-2", pageSnapshot("Top right")],
+    ["pane-3", pageSnapshot("Bottom left")],
+    ["pane-4", pageSnapshot("Bottom right")],
+  ]);
+  const columnsGrid = (leftRatio: number, rightRatio: number): LayoutNode => ({
+    kind: "split",
+    dir: "row",
+    ratio: 0.5,
+    children: [
+      { kind: "split", dir: "col", ratio: leftRatio, children: [leaf("main"), leaf("pane-3")] },
+      { kind: "split", dir: "col", ratio: rightRatio, children: [leaf("pane-2"), leaf("pane-4")] },
+    ],
+  });
+
+  it("snaps horizontally split columns when their dividers are within 1px", () => {
+    expect(restorePaneLayout(columnsGrid(0.4, 0.4), snapshots(), "main")).toBe(true);
+    const height = 600;
+    // Exactly 1px away → snapped into alignment with the right column's 0.4.
+    expect(snapSplitRatio([0], 0.4 + 1 / height, "col", height)).toBeCloseTo(0.4, 10);
+    // Inverse drag from the other column snaps to the left column's 0.4.
+    expect(snapSplitRatio([1], 0.4 - 1 / height, "col", height)).toBeCloseTo(0.4, 10);
+    // Just over 1px away → untouched, leaving the dividers 1px apart.
+    const further = 0.4 + 1.01 / height;
+    expect(snapSplitRatio([0], further, "col", height)).toBeCloseTo(further, 10);
+  });
+
+  it("snaps vertically split rows within 1px and ignores non-adjacent lines", () => {
+    const rows: LayoutNode = {
+      kind: "split",
+      dir: "col",
+      ratio: 0.5,
+      children: [
+        { kind: "split", dir: "row", ratio: 0.35, children: [leaf("main"), leaf("pane-2")] },
+        { kind: "split", dir: "row", ratio: 0.35, children: [leaf("pane-3"), leaf("pane-4")] },
+      ],
+    };
+    expect(restorePaneLayout(rows, snapshots(), "main")).toBe(true);
+    const width = 800;
+    expect(snapSplitRatio([0], 0.35 + 1 / width, "row", width)).toBeCloseTo(0.35, 10);
+    const further = 0.35 + 1.01 / width;
+    expect(snapSplitRatio([0], further, "row", width)).toBeCloseTo(further, 10);
+
+    // A third column only touching the middle column does not attract the left one.
+    const three: LayoutNode = {
+      kind: "split",
+      dir: "row",
+      ratio: 0.33,
+      children: [
+        { kind: "split", dir: "col", ratio: 0.4, children: [leaf("main"), leaf("pane-3")] },
+        {
+          kind: "split",
+          dir: "row",
+          ratio: 0.5,
+          children: [
+            { kind: "split", dir: "col", ratio: 0.5, children: [leaf("pane-2"), leaf("pane-4")] },
+            { kind: "split", dir: "col", ratio: 0.4, children: [leaf("pane-5"), leaf("pane-6")] },
+          ],
+        },
+      ],
+    };
+    expect(restorePaneLayout(three, new Map([
+      ...snapshots(),
+      ["pane-5", pageSnapshot("Far top")],
+      ["pane-6", pageSnapshot("Far bottom")],
+    ]), "main")).toBe(true);
+    const moved = 0.4 + 0.5 / 600;
+    expect(snapSplitRatio([0], moved, "col", 600)).toBeCloseTo(moved, 10);
   });
 });
 
