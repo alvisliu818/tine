@@ -202,6 +202,8 @@ export interface CollapseSurfaceApi {
   /** A presentation-only view surface (sidebar item, secondary/floating pane):
    *  it also owns folds for read-only sources and avoids writing host embeds. */
   viewLocal?: boolean;
+  /** Whether this view folded `id` itself: undefined until it does, while the row shows its source's state. */
+  foldedHere?: (id: string) => boolean | undefined;
 }
 // Deliberate Tine divergence from OG Logseq: a block embed's root follows the
 // source until its macro host records an explicit occurrence-owned collapse
@@ -249,7 +251,13 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
   const embedRow = useContext(EmbedNavExitContext);
   const rowHost = () => embedRow?.rowHost(props.id) ?? null;
   bindCollapseCommandSurface(props.id, collapseSurface, outlineScope, editing, rowHost);
-  const collapsed = () => hostFolded(collapseSurface, props.id);
+  /** A block parked at the top of a view of its own (`forceExpanded`: a sidebar item's root) shows its
+   *  children whatever its source outline's fold. A view that can say which rows it folded itself opens
+   *  it that way, and only a fold made there closes it (nothing is written to the file). Elsewhere (the
+   *  main pane's zoom root, an embed's context root) it stays open, as before. */
+  const parkedInView = () => !!props.forceExpanded && !!collapseSurface?.foldedHere;
+  const collapsed = () => parkedInView() ? collapseSurface!.foldedHere!(props.id) === true : hostFolded(collapseSurface, props.id);
+  const alwaysOpen = () => !!props.forceExpanded && !parkedInView();
   const fmt = createMemo(() => pageByName(node().page)?.format ?? "md");
   const blockFacets = createMemo<Facets>(() => {
     const n = node();
@@ -307,7 +315,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
   const { commentSelector, storedAuthor, author, showsAuthor, bulletless, commentClasses } = commentFacts(node, () => blockFacets().properties, fmt, {
     id: () => props.id, neighbours: () => props.authorNeighbors,
     // A thread runs through the rows drawn: the first child shown, and a prior sibling's last row (fold state as this surface draws it).
-    firstChild: () => (props.forceExpanded || !collapsed()) && sheet().view === null ? outlineChildren()[0] : undefined,
+    firstChild: () => (alwaysOpen() || !collapsed()) && sheet().view === null ? outlineChildren()[0] : undefined,
     folded: id => hostFolded(collapseSurface, id),
   });
   const hasCommentIdentity = createMemo(() => author() !== null || bulletless());
@@ -320,7 +328,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
     header: <Show when={bulletless()}><CommentHeader id={props.id} author={author()} folded={collapsed()} toggleFold={() => toggleViewFold(props.id, viewCollapseSurface(), collapsed())} /></Show>,
     composer: <Show when={commentClasses()["comment-card"]}><CommentMessages id={props.id} collapsed={collapsed()} expand={expandThread} /><CommentComposer id={props.id} surface={surfaceKey} card={() => mainEl?.parentElement} collapsed={collapsed} expand={expandThread} /></Show>,
   } : null);
-  const stickyParent = () => stickyParents() && !bulletless() && (props.forceExpanded || !collapsed()) && (macro() ? blockHasPageEmbed(props.id) && !editing() : hasChildren());
+  const stickyParent = () => stickyParents() && !bulletless() && (alwaysOpen() || !collapsed()) && (macro() ? blockHasPageEmbed(props.id) && !editing() : hasChildren());
   return (
     <div
       class="ls-block"
@@ -442,7 +450,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
           </Show>
         </div>
         <Show when={node().children.length > 0}><MarginMarker parentId={props.id} comments={marginComments()} source={commentChildren} coverage={quoteCoverage()} />
-        <CommentBelowChip id={props.id} collapsed={collapsed() && !props.forceExpanded && !bulletless()} expand={() => toggleViewFold(props.id, viewCollapseSurface(), true)} /></Show>
+        <CommentBelowChip id={props.id} collapsed={collapsed() && !alwaysOpen() && !bulletless()} expand={() => toggleViewFold(props.id, viewCollapseSurface(), true)} /></Show>
       </div>
       <SeenRemoved first={props.id} />
       <Show when={showRefs()}>
@@ -450,7 +458,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
           <BlockReferences id={props.id} />
         </div>
       </Show>
-      <Show when={(props.forceExpanded || !collapsed()) && (hasChildren() || sheet().view === "grid" || sheet().view === "table" || sheet().view === "board")}>
+      <Show when={(alwaysOpen() || !collapsed()) && (hasChildren() || sheet().view === "grid" || sheet().view === "table" || sheet().view === "board")}>
         <Switch>
           <Match when={sheet().view === "grid"}>
             <SheetContainer>

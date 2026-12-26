@@ -54,6 +54,7 @@ export function viewFoldSurface(viewKey: string): CollapseSurfaceApi {
   };
   return {
     viewLocal: true,
+    foldedHere: (id) => local(id),
     collapsed: (id, stored) => {
       const value = local(id);
       if (value !== undefined) return value;

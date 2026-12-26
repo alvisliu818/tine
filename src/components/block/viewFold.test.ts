@@ -25,6 +25,13 @@ describe("presentation-only view folds", () => {
     a.setMany(["child-1", "child-2"], true);
     expect(a.collapsed("child-1", false)).toBe(true);
     expect(b.collapsed("child-1", false)).toBe(false);
+    // Only a fold this view made counts as its own: the source state it merely read is not one.
+    expect(a.collapsed("untouched", true)).toBe(true);
+    expect(a.foldedHere?.("untouched")).toBeUndefined();
+    expect(a.foldedHere?.("parent")).toBe(false);
+    expect(a.foldedHere?.("child-1")).toBe(true);
+    expect(b.foldedHere?.("parent")).toBeUndefined();
+    expect(b.foldedHere?.("child-1")).toBeUndefined();
   });
 
   it("drops one closed view and starts over on a graph epoch change", () => {

@@ -404,6 +404,26 @@ describe("right sidebar collapsed-source block (GH #358)", () => {
       dispose();
     }
   });
+
+  it("folds the parked block with its own toggle, for this sidebar only", async () => {
+    const { root, dispose } = mountParked();
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.rs-item-body .ls-block[data-block-id="parked-child-1"]')).not.toBeNull());
+      const parked = () => root.querySelector<HTMLElement>('.rs-item-body .ls-block[data-block-id="parked-parent"]')!;
+      const sourceRaw = doc.byId["parked-parent"].raw;
+      parked().querySelector<HTMLElement>(":scope > .block-main .collapse-toggle")!.click();
+      await vi.waitFor(() => expect(root.querySelector('.rs-item-body .ls-block[data-block-id="parked-child-1"]')).toBeNull());
+      expect(parked().classList.contains("collapsed")).toBe(true);
+      // The source outline is left as it was: nothing is written to the page.
+      expect([doc.byId["parked-parent"].collapsed, doc.byId["parked-parent"].raw]).toEqual([true, sourceRaw]);
+      expect(isDirty(collapsedPage.name)).toBe(false);
+      parked().querySelector<HTMLElement>(":scope > .block-main .collapse-toggle")!.click();
+      await vi.waitFor(() => expect(root.querySelector('.rs-item-body .ls-block[data-block-id="parked-child-1"]')).not.toBeNull());
+      expect(parked().classList.contains("collapsed")).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe("right sidebar page with nothing to type into (GH #483)", () => {
