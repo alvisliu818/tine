@@ -452,6 +452,7 @@ export function PageView(): JSX.Element {
   const [loadedEpoch, setLoadedEpoch] = createSignal<number | null>(null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [loadRetry, setLoadRetry] = createSignal(0);
+  const [mainFolds, setMainFolds] = createSignal<Record<string, boolean>>({});
 
   // Depend on the active route BY VALUE: opening a background tab (or pinning /
   // reordering / closing another tab) mutates the `tabs` signal but not the active
@@ -820,7 +821,50 @@ export function PageView(): JSX.Element {
     const retaining = loadedEpoch() === graphEpoch();
     return (loadedCurrent || retaining) && (r.kind !== "journals" || isLoaded() || !!feedRefusal());
   };
-  const renderDay = (p: FeedPage) => <PageSection page={p} routed={displayRoute().kind === "page"}>
+  const mainFoldKey = () => {
+    const r = displayRoute();
+    if (r.kind !== "page") return "";
+    return `${router.activeId()}\u0000${r.name}\u0000${r.pageKind}\u0000${r.path ?? ""}\u0000${r.block ?? ""}\u0000${(r.blockPos ?? []).join(",")}`;
+  };
+  // The first (routed) page of a tab folds like appended pages do.
+  const mainFoldPage = () => {
+    if (isPublishedExport() || displayRoute().kind !== "page" || zoomValid()) return null;
+    const page = pagesToRender()[0];
+    return page && !page.guide ? page : null;
+  };
+  const mainCollapsed = () => !!mainFoldPage() && !!mainFolds()[mainFoldKey()];
+  const mainFoldLabel = () => {
+    const page = mainFoldPage();
+    return page ? page.title || page.name : "";
+  };
+  const toggleMainFold = (control: HTMLButtonElement) => {
+    const key = mainFoldKey();
+    if (!key) return;
+    const next = !mainCollapsed();
+    const keepFocus = control.ownerDocument.activeElement === control;
+    if (next) endEditForSurface("page-navigation", pane.paneId === "main" ? "main" : `pane:${pane.paneId}`);
+    setMainFolds((current) => {
+      const updated = { ...current };
+      if (next) updated[key] = true; else delete updated[key];
+      return updated;
+    });
+    if (keepFocus) queueMicrotask(() => {
+      feedRoot?.querySelector<HTMLButtonElement>("[data-main-page-toggle]")?.focus();
+    });
+  };
+  const mainFoldButton = (inline: boolean) => (
+    <button
+      class={inline ? "tab-extra-toggle tab-extra-inline-toggle" : "tab-extra-toggle"}
+      type="button"
+      aria-label={mainCollapsed() ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
+      aria-expanded={!mainCollapsed()}
+      data-main-page-toggle
+      onClick={(event) => toggleMainFold(event.currentTarget)}
+    >
+      <span aria-hidden="true">▸</span>
+    </button>
+  );
+  const renderDay = (p: FeedPage) => <PageSection page={p} routed={displayRoute().kind === "page"} titleAccessory={mainFoldPage() === p ? mainFoldButton(true) : undefined}>
     {/* OG page/today-queries and journal: queries precede agenda. */}
     <Show when={p.kind === "journal" && p.name === journalTitle(localDateFromDayKey(currentDayKey()))}>
       <TodaySections today={p.name} upcoming={<UpcomingSection feed={displayRoute().kind === "journals"} />} />
@@ -838,6 +882,15 @@ export function PageView(): JSX.Element {
     }>
       <Show when={zoomValid()} fallback={
         <div class="page" ref={feedRoot}>
+          <Show
+            when={!mainCollapsed()}
+            fallback={
+              <div class="tab-extra-collapsed main-page-collapsed" data-main-page-collapsed>
+                {mainFoldButton(false)}
+                <span class="tab-extra-collapsed-label">{mainFoldLabel()}</span>
+              </div>
+            }
+          >
           <Show when={displayRoute().kind === "journals"} fallback={
             <For each={pagesToRender()}>{renderDay}</For>
           }>
@@ -879,6 +932,7 @@ export function PageView(): JSX.Element {
                 <UnlinkedReferences name={pagesToRender()[0].name} />
               </FailureBoundary>
             </Show>
+          </Show>
           </Show>
         </div>
       }>

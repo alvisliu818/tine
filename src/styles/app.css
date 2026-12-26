@@ -9282,7 +9282,9 @@ html.tine-embed-shading-accent .embed-block {
   transition: opacity 0.12s ease;
 }
 .tab-extra-item:hover .tab-extra-inline-toggle,
-.tab-extra-item:focus-within .tab-extra-inline-toggle {
+.tab-extra-item:focus-within .tab-extra-inline-toggle,
+.page:hover .tab-extra-inline-toggle,
+.page:focus-within .tab-extra-inline-toggle {
   opacity: 1;
   pointer-events: auto;
 }

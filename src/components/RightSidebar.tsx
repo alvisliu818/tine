@@ -353,7 +353,7 @@ export function SidebarItemView(props: {
  * item clips its overflow) and closes on an outside press or Escape. */
 export function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
   const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal({ top: 0, right: 0 });
+  const [pos, setPos] = createSignal({ top: 0, left: 0 });
   const menuId = `rs-item-menu-${createUniqueId()}`;
   let button: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
@@ -373,15 +373,24 @@ export function ItemActions(props: { index: number; surfaceKey: string; collecti
     queueMicrotask(() => { if (button?.isConnected) button.focus(); });
   };
   const run = (action: () => void) => () => { action(); finish(); };
+  const placeMenu = () => {
+    if (!button) return;
+    const view = button.ownerDocument.defaultView ?? mainWindow;
+    const rect = button.getBoundingClientRect();
+    const width = menu?.offsetWidth || 148;
+    const height = menu?.offsetHeight || 0;
+    setPos({
+      top: Math.max(8, Math.min(rect.bottom + 4, view.innerHeight - height - 8)),
+      left: Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)),
+    });
+  };
   const toggleOpen = () => {
-    if (!open() && button) {
-      const rect = button.getBoundingClientRect();
-      setPos({ top: rect.bottom + 4, right: Math.max(8, mainWindow.innerWidth - rect.right) });
-    }
+    if (!open()) placeMenu();
     setOpen(!open());
   };
   createEffect(() => {
     if (!open()) return;
+    placeMenu();
     queueMicrotask(() => menu?.querySelector<HTMLButtonElement>("button")?.focus());
     const unregister = registerTransientLayer({
       id: menuId,
@@ -428,7 +437,7 @@ export function ItemActions(props: { index: number; surfaceKey: string; collecti
             id={menuId}
             class="rs-actions-menu rs-item-menu"
             role="menu"
-            style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
+            style={{ top: `${pos().top}px`, left: `${pos().left}px` }}
             onKeyDown={onKeyDown}
           >
             <Show when={count() > 1}>

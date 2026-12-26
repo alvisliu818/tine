@@ -112,6 +112,23 @@ describe("right sidebar per-item menu (GH #462)", () => {
     } finally { dispose(); }
   });
 
+  it("opens the item menu from the button's left edge inside the viewport", () => {
+    const { root, dispose } = mount();
+    try {
+      vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
+      vi.spyOn(window, "innerHeight", "get").mockReturnValue(768);
+      const actions = root.querySelectorAll<HTMLButtonElement>("[data-right-sidebar-item-actions]")[0];
+      vi.spyOn(actions, "getBoundingClientRect").mockReturnValue({
+        left: 10, right: 32, top: 70, bottom: 90, width: 22, height: 20, x: 10, y: 70, toJSON: () => ({}),
+      } as DOMRect);
+      actions.click();
+      const menu = document.querySelector<HTMLElement>(".rs-item-menu")!;
+      expect(menu.style.left).toBe("10px");
+      expect(menu.style.top).toBe("94px");
+      expect(menu.style.right).toBe("");
+    } finally { dispose(); }
+  });
+
   it("a lone item offers no others/all entries, and only a page item offers Open as page", () => {
     const { root, dispose } = mount();
     try {
