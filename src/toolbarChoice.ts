@@ -16,6 +16,7 @@ const labels = {
   journals: msg("topbar-overflow-menu-journals"),
   share: msg("topbar-overflow-menu-share"),
   theme: msg("topbar-overflow-menu-toggle-theme"),
+  flatten: msg("settings-ui-flatten-outline"),
   "right-sidebar": msg("topbar-overflow-menu-toggle-right-sidebar"),
   workspaces: msg("workspace-switcher-workspaces"),
   settings: msg("settings-ui-settings"),
@@ -38,7 +39,7 @@ export const isToolbarNavigationAction = (id: ToolbarActionId): boolean => navig
 export const isToolbarWindowControlAction = (id: ToolbarActionId): boolean => windowSet.has(id);
 /** The shipped responsive default keeps the original optional-action tiers;
  * navigation and window controls remain fixed until the user customizes. */
-const optionalIds: ToolbarActionId[] = ["calendar", "journals", "share", "theme", "right-sidebar", "workspaces", "settings"];
+const optionalIds: ToolbarActionId[] = ["calendar", "journals", "share", "theme", "flatten", "right-sidebar", "workspaces", "settings"];
 const KEY = "toolbar_actions";
 const [choice, setChoice] = createSignal<ToolbarChoice | null>(null);
 /** Device-local choice, or null for the shipped responsive default. O(1). */

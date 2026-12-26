@@ -3,8 +3,8 @@ import { JournalsIcon } from "./JournalsIcon";
 import { ShareIcon } from "./ShareIcon";
 import type { ToolbarActionId } from "../toolbarChoice";
 
-/** Chrome glyphs shared by the toolbar and floating-window title bars. */
-export function ToolbarActionIcon(props: { id: ToolbarActionId | "flatten"; light?: boolean }) {
+/** Chrome glyphs shared by the toolbar and its customization list. */
+export function ToolbarActionIcon(props: { id: ToolbarActionId; light?: boolean }) {
   return <Switch fallback={<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><line x1="15" y1="4" x2="15" y2="20" stroke="currentColor" stroke-width="1.7" /></svg>}>
     <Match when={props.id === "sidebar"}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><line x1="9" y1="4" x2="9" y2="20" stroke="currentColor" stroke-width="1.7" /></svg></Match>
     <Match when={props.id === "search"}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7" /><line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="1.7" /></svg></Match>
