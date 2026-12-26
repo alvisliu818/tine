@@ -434,7 +434,9 @@ function hostChanged(): void {
   const shown = names.filter((name) => c!.conflicted(name) && c!.notice(name)?.conflictReported);
   const current = conflictList();
   if (shown.length !== current.length || shown.some((name, i) => name !== current[i])) setConflictList(shown);
-  const key = names.map((name) => `${name}\u0000${+c!.busy(name)}${+c!.owes(name)}${+c!.conflicted(name)}${+c!.isOpen(name)}${+c!.holdsContent(name)}`)
+  // A page turns dirty while it is already busy (input typed during an Open, or during a save boundary's
+  // write of its view state), so the dirty bit is part of the key: the unsaved dot must appear then.
+  const key = names.map((name) => `${name}\u0000${+c!.busy(name)}${+c!.isDirty(name)}${+c!.owes(name)}${+c!.conflicted(name)}${+c!.isOpen(name)}${+c!.holdsContent(name)}`)
     .join("\u0001")
     + `\u0002${[...early.keys()].join("\u0001")}`;
   if (key !== stateKey) {
@@ -643,6 +645,13 @@ export function noteViewStateWrite(name: string): void {
   host()?.noteViewState(name);
 }
 
+/** `name`'s text holds view state the host has not taken yet (until a client binds, the queue above
+ *  says so): a read of the file would replace it with the disk's, which still shows the block folded. */
+export function viewStatePending(name: string): boolean {
+  const c = host();
+  return c ? c.hasViewState(name) : viewStateWrites.has(name);
+}
+
 /** The automatic save boundary (`flushAll`, or a navigation leaving the page):
  *  send the pages whose view state changed through the ordinary guarded save
  *  path. A page still holding an unsaved user edit keeps its view state queued —
@@ -666,7 +675,9 @@ export function flushViewStateWrites(): void {
       hostChanged();
       continue;
     }
-    c.noteEdit(name, "save-block");
+    // The page's text through the ordinary guarded save, as a user edit's would be, without being one: the
+    // tab's and the title's unsaved dot do not show while this write is in flight.
+    c.sendViewState(name);
     void flushPage(name);
   }
 }
@@ -675,6 +686,7 @@ export function flushViewStateWrites(): void {
 export function clearViewStateWrites(): void {
   viewStateWrites.clear();
   userEdited.clear();
+  host()?.clearViewState();
 }
 // resetStore calls this; registering it too keeps the pair graph-scoped by the
 // binding contract (I-21: a module collection ends with its graph).

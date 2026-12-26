@@ -1,6 +1,6 @@
 import { type PageDto, type BlockDto, type PageKind } from "../types";
 import { activatePageInstance, pageInstanceGenerations, retirePageInstance } from "./instance";
-import { baseRevFor, clearViewStateWrites, deletePageOnDisk, forgetSaveState, hostBlocksReload, hostHolds, isConflicted, noteCleanPageContent, pageFrozen, rekeyPage, releaseHolds, setBaseRev, unsettledPages, untombstone } from "./host/wiring";
+import { baseRevFor, clearViewStateWrites, deletePageOnDisk, forgetSaveState, hostBlocksReload, hostHolds, isConflicted, noteCleanPageContent, pageFrozen, rekeyPage, releaseHolds, setBaseRev, unsettledPages, untombstone, viewStatePending } from "./host/wiring";
 import { clearCollapseEpochs, doc, hydrateWorkingSet, setDoc, setPageKind, writeWholePages, FeedPage, pageByName, pageReadOnly } from "./model";
 import { batch } from "solid-js";
 import { produce } from "solid-js/store";
@@ -641,9 +641,11 @@ export type ReloadDisposition = "reload" | "conflict" | "skip";
  *    NEVER clobber the in-memory edit with the disk version.
  *  - `"skip"` — a block move is mid-flight (the textarea is transiently
  *    blurred), a component draft pinned it (`pinPageWhileDrafting`, which an
- *    IME composition also takes), or a block on it is open in the editor and the
- *    incoming read is not known to be the same file (`incomingFile`, its path):
- *    leave it alone. A same-file read reloads and keeps the editor on its block.
+ *    IME composition also takes), its view state (a fold, the reading position)
+ *    is not written yet and the file still shows the block folded, or a block
+ *    on it is open in the editor and the incoming read is not known to be the
+ *    same file (`incomingFile`, its path): leave it alone. A same-file read
+ *    reloads and keeps the editor on its block.
  *  - `"reload"` — safe to replace the loaded copy with the disk version.
  *  Every replacement of a loaded instance except the user's explicit "use disk"
  *  asks this: the watcher, navigation/feed loads (`upsertUnlessDirty`),
@@ -654,6 +656,7 @@ export function reloadDisposition(name: string, incomingFile?: string | null): R
   // open for this window takes its disk changes as host mail, never a reload.
   if (hostBlocksReload(name)) return "conflict";
   if (isBlockMoving() || draftPinned(name) || hostHolds(name)) return "skip";
+  if (viewStatePending(name)) return "skip";
   // An open editor holds the page against a different file taking its name or
   // the page leaving the working set. A new read of the SAME file (`incomingFile`
   // is its path) is no reason to wait: `upsertPage` carries the editor across.

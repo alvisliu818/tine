@@ -116,9 +116,14 @@ interface Page {
   version: number | null;
   editSeq: number;
   sentSeq: number;
-  /** Local view-state changes (folds, scroll position) not yet sent as an edit.
-   *  They wait for a save boundary, but must still beat a stale Open answer. */
-  viewStateDirty: boolean;
+  /** The edit sequence after the page's last user edit. Input above it is view
+   *  state alone (a fold, the reading position a save boundary writes): it goes
+   *  out like an edit but is never unsaved work, so `isDirty` reads this, not
+   *  `editSeq`. */
+  userSeq: number;
+  /** The outstanding write (a submit, a move) carries a user edit, not view
+   *  state alone: `isWriting` shows the save indicator only then. */
+  writeIsUser: boolean;
   phase: Phase;
   /** Mail that arrived while a request was still `sending` (F1), replayed at admission. */
   stash: PageMail[];
@@ -250,6 +255,10 @@ export class HostClient {
   private readonly frozen = new Set<string>();
   /** Every local edit anywhere: a change across a barrier means new work (S1). */
   editClock = 0;
+  /** Pages whose text holds view state (folds, the reading position) the host has not taken yet. Kept by
+   *  name, apart from the pages' host state: the host closes a page as soon as nothing holds it, and the
+   *  next Open's answer (the file, where a block is still folded) must not replace that text. */
+  private readonly viewState = new Set<string>();
   /** The last host answer this client consumed (a restore's watermark, S8). */
   consumed = 0;
   /** Told after every change a view shows (an edit, a request sent, an admission, an answer, a push, a
@@ -283,6 +292,7 @@ export class HostClient {
     for (const page of pages) this.drop(page);
     this.unrouted = [];
     this.installed.clear();
+    this.viewState.clear();
     this.rebinding = [];
     try {
       await this.bind();
@@ -331,18 +341,42 @@ export class HostClient {
    *  the next save boundary. It is not a user edit, but an Open answer still
    *  carries older disk text and must not replace it. */
   noteViewState(name: string): void {
-    this.state(name).viewStateDirty = true;
+    this.viewState.add(name);
+  }
+
+  /** The page's text holds view state the host has not taken yet. Like input the host has not answered, it is
+   *  local text a read of the file must not replace: the disk still shows the block folded. Outlives the
+   *  host closing the page, like the text does. */
+  hasViewState(name: string): boolean {
+    return this.viewState.has(name);
+  }
+
+  /** The graph's pages are gone (a store reset): their queued view state is too. */
+  clearViewState(): void {
+    this.viewState.clear();
   }
 
   /** The dirty funnel (`markDirty`/`addDirty`): every programmatic mutation. An
    *  edit on a page no surface acquired opens it here (the fallback). */
   noteEdit(name: string, kinds: EditKind | EditKinds): void {
-    const page = this.state(name);
-    // The edit carries the pending view state into the ordinary send path.
-    page.viewStateDirty = false;
+    this.input(this.state(name), typeof kinds === "string" ? [kinds] : kinds, true);
+  }
+
+  /** A save boundary writes the page's queued view state (a fold, the reading
+   *  position): the same send path and guarded write as an edit, but not a user
+   *  edit, so the unsaved mark never shows for it, not even while it is in flight. */
+  sendViewState(name: string): void {
+    this.input(this.state(name), ["save-block"], false);
+  }
+
+  /** Input the host has not taken yet: a user edit (`userSeq` follows it) or view
+   *  state alone. Either carries the pending view state into the ordinary send path. */
+  private input(page: Page, kinds: readonly EditKind[], user: boolean): void {
+    this.viewState.delete(page.name);
     page.editSeq += 1;
+    if (user) page.userSeq = page.editSeq;
     this.editClock += 1;
-    for (const kind of typeof kinds === "string" ? [kinds] : kinds) if (!page.kinds.includes(kind)) page.kinds.push(kind);
+    for (const kind of kinds) if (!page.kinds.includes(kind)) page.kinds.push(kind);
     this.open(page);
     this.schedule(page);
     this.onChange();
@@ -354,6 +388,7 @@ export class HostClient {
     const page = this.pages.get(oldName);
     if (!page || this.pages.has(newName)) return;
     this.pages.delete(oldName);
+    if (this.viewState.delete(oldName)) this.viewState.add(newName);
     page.name = newName;
     this.pages.set(newName, page);
     const known = this.installed.get(oldName);
@@ -367,7 +402,7 @@ export class HostClient {
 
   isDirty(name: string): boolean {
     const page = this.pages.get(name);
-    return !!page && page.editSeq > page.sentSeq;
+    return !!page && page.userSeq > page.sentSeq;
   }
 
   /** Undo/redo restored a dirty page to the text the host last installed or
@@ -387,11 +422,12 @@ export class HostClient {
     return true;
   }
 
-  /** A write (submit/move) is in flight. Opens/reads/closes don't change what
-   *  is on disk, so save indicators must not flash during them. */
+  /** A write (submit/move) of a user edit is in flight. Opens/reads/closes don't
+   *  change what is on disk, and a save boundary's write of view state alone is
+   *  not the user's unsaved work, so save indicators must not flash for either. */
   isWriting(name: string): boolean {
     const page = this.pages.get(name);
-    return !!page && page.phase.kind !== "idle"
+    return !!page && page.writeIsUser && page.phase.kind !== "idle"
       && (page.phase.request === "submit" || page.phase.request === "move");
   }
 
@@ -536,7 +572,7 @@ export class HostClient {
     const before = [this.doc.dto(source), this.doc.dto(receiver)] as const;
     this.doc.install(source, { kind: "page", dto: sourceDto });
     this.doc.install(receiver, { kind: "page", dto: receiverDto });
-    for (const page of [a, b]) { page.editSeq += 1; this.editClock += 1; }
+    for (const page of [a, b]) { page.editSeq += 1; page.userSeq = page.editSeq; page.writeIsUser = true; this.editClock += 1; }
     const id = this.nextId++;
     for (const page of [a, b]) page.phase = { kind: "sending", id, request: "move", editSeq: page.editSeq, instance: this.instanceOf(page) };
     this.sent(a, id, sourceDto);
@@ -636,6 +672,7 @@ export class HostClient {
     // and the next review reads the disk afresh.
     page.held = null;
     page.editSeq += 1;
+    page.userSeq = page.editSeq;
     this.editClock += 1;
     this.doc.install(page.name, { kind: "page", dto: merged });
     return this.request(page, "submit", (id) =>
@@ -669,6 +706,7 @@ export class HostClient {
       const held = inFileFormat(dto, page.key!);
       this.doc.install(name, { kind: "page", dto: held });
       page.editSeq += 1;
+      page.userSeq = page.editSeq;
       this.editClock += 1;
       const answer = await this.request(page, "submit", (id) => this.host.submit(this.session, id, page.key!, held,
         current ? page.version ?? STALE_VERSION : STALE_VERSION, null, options.kinds ?? ["create-page"]), [], held);
@@ -857,7 +895,7 @@ export class HostClient {
     // After the took revision is pending, so a disk that already holds it proves it.
     this.observe(page, mail.page);
     const content = this.contentOf(mail.page);
-    const newer = page.editSeq > page.sentSeq || page.viewStateDirty;
+    const newer = page.editSeq > page.sentSeq || this.viewState.has(page.name);
     if (newer || this.holds(page)) {
       // Local input (or a component draft) newer than this request keeps its
       // text. It moves to the answer's version only when the host took the
@@ -887,7 +925,7 @@ export class HostClient {
     this.observe(page, mail.page);
     const content = this.contentOf(mail.page);
     if (!content) { this.onChange(); this.maybeClose(page); return; }
-    if (page.phase.kind === "idle" && page.editSeq === page.sentSeq && !page.viewStateDirty && !this.holds(page) && !this.doc.holdsPush(page.name))
+    if (page.phase.kind === "idle" && page.editSeq === page.sentSeq && !this.viewState.has(page.name) && !this.holds(page) && !this.doc.holdsPush(page.name))
       this.install(page, content, mail.page.version);
     else page.held = { content, version: mail.page.version };
     this.onChange();
@@ -911,7 +949,7 @@ export class HostClient {
   private state(name: string): Page {
     let page = this.pages.get(name);
     if (!page) {
-      page = { name, key: null, on: false, version: null, editSeq: 0, sentSeq: 0, viewStateDirty: false, phase: { kind: "idle" }, stash: [],
+      page = { name, key: null, on: false, version: null, editSeq: 0, sentSeq: 0, userSeq: 0, writeIsUser: false, phase: { kind: "idle" }, stash: [],
         baseline: null, observed: null, notice: null, held: null, needed: null, pending: new PendingBases(), reviewBase: null, waited: null, waiting: null, retry: null, refusal: null, refs: new Set(),
         kinds: [], timer: null, burst: null, waiters: [], answered: [], watches: [] };
       this.pages.set(name, page);
@@ -930,7 +968,7 @@ export class HostClient {
   private reevaluate(page: Page, acceptPush = false): void {
     if (!page.held || page.phase.kind !== "idle") return;
     if (page.editSeq > page.sentSeq) { page.held = null; return; }
-    if (this.holds(page) || page.viewStateDirty || (!acceptPush && this.doc.holdsPush(page.name))) return;
+    if (this.holds(page) || this.viewState.has(page.name) || (!acceptPush && this.doc.holdsPush(page.name))) return;
     const { content, version } = page.held;
     this.install(page, content, version);
   }
@@ -1062,7 +1100,7 @@ export class HostClient {
   private request(page: Page, request: Request, call: (id: number) => Promise<PageRefusal | null>,
     kinds: readonly EditKind[] = [], dto?: PageDto): Promise<Answered> {
     const id = this.nextId++;
-    if (dto) this.sent(page, id, dto);
+    if (dto) { this.sent(page, id, dto); page.writeIsUser = page.userSeq > page.sentSeq; }
     page.phase = { kind: "sending", id, request, editSeq: page.editSeq, instance: this.instanceOf(page) };
     const answered = new Promise<Answered>((resolve) => page.answered.push(resolve));
     void call(id).then((refusal) => {
@@ -1183,6 +1221,7 @@ export class HostClient {
     if (!page) return;
     page.refs.clear();
     page.editSeq = page.sentSeq;
+    page.userSeq = page.sentSeq;
     page.kinds = [];
     if (page.timer) { clearTimeout(page.timer); page.timer = null; }
     page.burst = null;

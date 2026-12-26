@@ -33,6 +33,34 @@ describe("§4.2 send and answer (model wSend/wRecv)", () => {
     release();
   });
 
+  it("keeps the queued view state after the host closed the page: the next Open's answer does not replace it", async () => {
+    const ctx = await setup();
+    const { host, doc, client } = ctx;
+    doc.load(page("P", "查询", "r1"));
+    doc.type("P", "查询\ncollapsed:: true");
+    client.noteViewState("P");
+    // A click into edit opens the page; the host's answer carries the file, where the block is still folded.
+    const edit = async () => {
+      const release = client.acquire("P");
+      await tick();
+      const open = host.last("open");
+      client.receive(mail(host.session, KEY,
+        mailPage(1, { kind: "page", dto: page("P", "查询", "r1") }, { disk: { kind: "file", rev: "r1" } }),
+        applied(open.id, 1)));
+      await tick();
+      return release;
+    };
+    // Leaving that edit, the host lets the page go.
+    (await edit())();
+    await tick();
+    expect(client.isOpen("P")).toBe(false);
+    expect(client.hasViewState("P")).toBe(true);
+    // The second click into edit opens the page again.
+    const release = await edit();
+    expect(textOf(doc.dto("P"))).toContain("collapsed:: true");
+    release();
+  });
+
   it("sends input on the version its text is typed on and adopts the version the host took", async () => {
     const ctx = await setup();
     const { host, doc, client } = ctx;
