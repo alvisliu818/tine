@@ -5,12 +5,12 @@ import { Rich } from "../i18n/Rich";
 import { BlockList } from "./BlockList";
 import { t, msg, type MessageId } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
 import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isPageWriting, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
 import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, type PageTarget, type PaneRouter } from "../router";
-import { PaneContext, focusedRouter, openRouteInOtherPane, rewritePageTargetAcrossPanes } from "../panes";
+import { PaneContext, focusedRouter, layoutHasMultiplePanes, layoutRoot, openRouteInOtherPane, rewritePageTargetAcrossPanes, windowOfPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
-import { isFavorite, toggleFavorite, openPageInSidebar, openPageContextMenu, carryDays, showCarryButtons, contextMenu, renamePageInNavigation, followPagesInNavigation, adoptResolvedPageName } from "../ui";
+import { isFavorite, toggleFavorite, openPageInSidebar, openPageContextMenu, carryDays, showCarryButtons, contextMenu, renamePageInNavigation, followPagesInNavigation, adoptResolvedPageName, sidebarItemKey, type SidebarBlock, type SidebarPage, type SidebarQuery } from "../ui";
 import { openShareDialog } from "../shareState";
 import { ShareIcon } from "./ShareIcon";
 import { QuickShareAll } from "./QuickShareAll";
@@ -47,6 +47,7 @@ import { TodayTaskSummary } from "./TodayTaskSummary";
 import { selectedThemePresentation } from "../themeGallery";
 import { NamespaceCrumb, NamespaceHierarchy } from "./Namespace";
 import { PageBreadcrumb } from "./PageBreadcrumb";
+import { ItemActionMenu, prepareSidebarSurface, type SidebarList } from "./RightSidebar";
 import { isRenderHiddenPageProp } from "../render/block";
 import { isScrollMemoryProperty } from "../scrollMemoryKey";
 import { PageRef } from "../render/inline";
@@ -832,7 +833,14 @@ export function PageView(): JSX.Element {
     const page = pagesToRender()[0];
     return page && !page.guide ? page : null;
   };
-  const mainCollapsed = () => !!mainFoldPage() && !!mainFolds()[mainFoldKey()];
+  // A block opened in a tab (the zoomed view) folds too, keeping its breadcrumb
+  // as the header and hiding the zoomed block below it.
+  const mainFoldAvailable = () => {
+    if (isPublishedExport() || displayRoute().kind !== "page") return false;
+    const page = pagesToRender()[0];
+    return !!page && !page.guide;
+  };
+  const mainCollapsed = () => mainFoldAvailable() && !!mainFolds()[mainFoldKey()];
   const toggleMainFold = (control: HTMLButtonElement) => {
     const key = mainFoldKey();
     if (!key) return;
@@ -848,6 +856,54 @@ export function PageView(): JSX.Element {
       feedRoot?.querySelector<HTMLButtonElement>("[data-main-page-toggle]")?.focus();
     });
   };
+  // Fold-icon context menu for the tab's first (routed) page or block: same
+  // more/close actions as the appended items' fold handles. The routed item is
+  // index 0 of a virtual collection followed by the tab's appended extras.
+  const foldMenuId = `main-fold-menu-${createUniqueId()}`;
+  const [foldMenu, setFoldMenu] = createSignal<{ point: { x: number; y: number }; trigger: HTMLElement } | null>(null);
+  const mainFoldRouteItem = (): SidebarPage | SidebarBlock | null => {
+    const r = displayRoute();
+    if (r.kind !== "page") return null;
+    if (r.block) {
+      const item: SidebarBlock = { kind: "block", uuid: r.block, page: r.name, pageKind: r.pageKind };
+      if (r.path) item.path = r.path;
+      if (r.blockPos) item.blockPos = r.blockPos;
+      return item;
+    }
+    const item: SidebarPage = { kind: "page", name: r.name, pageKind: r.pageKind };
+    if (r.path) item.path = r.path;
+    return item;
+  };
+  const mainFoldCloseOffered = () => router.tabs().length > 1
+    || layoutHasMultiplePanes(layoutRoot(windowOfPane(router.paneId)));
+  const mainFoldMenuCollection: SidebarList = {
+    items: () => {
+      const main = mainFoldRouteItem();
+      const extras = router.activeTab().extras ?? [];
+      return main ? [main, ...extras] : extras;
+    },
+    surfaceKey: (item) => `tab:${router.paneId}:${router.activeTab().id}:${sidebarItemKey(item)}`,
+    prepareItem: prepareSidebarSurface,
+    setItems: (next) => router.setActiveTabExtras(() => next.slice(1)),
+    replaceBlock: (from, to) => router.setActiveTabExtras((items) => items.map((item) => (item === from ? to : item))),
+    setQueryAuthor: (item: SidebarQuery, author: string) => {
+      const trimmed = author.trim();
+      router.setActiveTabExtras((items) => items.map((current) => {
+        if (current !== item) return current;
+        const { author: _drop, ...rest } = current;
+        return trimmed ? { ...rest, author: trimmed } : rest;
+      }));
+    },
+  };
+  const openMainFoldMenu = (event: MouseEvent) => {
+    if (!mainFoldAvailable()) return;
+    const trigger = event.currentTarget as HTMLElement;
+    const point = { x: event.clientX, y: event.clientY };
+    event.preventDefault();
+    event.stopPropagation();
+    if (!(router.activeTab().extras?.length) && !mainFoldCloseOffered()) return;
+    setFoldMenu({ point, trigger });
+  };
   const mainFoldButton = () => (
     <button
       class="tab-extra-toggle tab-extra-inline-toggle"
@@ -856,6 +912,7 @@ export function PageView(): JSX.Element {
       aria-expanded={!mainCollapsed()}
       data-main-page-toggle
       onClick={(event) => toggleMainFold(event.currentTarget)}
+      onContextMenu={openMainFoldMenu}
     >
       <span aria-hidden="true">▸</span>
     </button>
@@ -927,8 +984,28 @@ export function PageView(): JSX.Element {
           </Show>
         </div>
       }>
-        <ZoomedView id={zoomValid()!} />
+        <ZoomedView id={zoomValid()!} folded={mainCollapsed()} toggle={mainFoldButton()} />
       </Show>
+    </Show>
+    <Show when={foldMenu()}>
+      {(menu) => (
+        <ItemActionMenu
+          menuId={foldMenuId}
+          open={() => !!foldMenu()}
+          close={(focusTrigger) => {
+            const trigger = menu().trigger;
+            setFoldMenu(null);
+            if (focusTrigger) queueMicrotask(() => trigger.focus());
+          }}
+          trigger={() => foldMenu()?.trigger ?? null}
+          point={foldMenu()?.point ?? null}
+          index={0}
+          surfaceKey=""
+          collection={mainFoldMenuCollection}
+          onClose={() => void router.closeTab(router.activeId())}
+          includeClose={mainFoldCloseOffered()}
+        />
+      )}
     </Show>
     </Show>
   );
@@ -988,7 +1065,7 @@ function JournalLinkedReferences(props: { name: string }): JSX.Element {
 
 // A single zoomed-in block (its subtree) with the same page breadcrumb as a
 // normal page, pinned to the zoom root.
-function ZoomedView(props: { id: string }): JSX.Element {
+function ZoomedView(props: { id: string; folded?: boolean; toggle?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const pageName = () => docNode(props.id)?.page ?? "";
   // GH #845: zooming into a comment (a link, a search result) shows a hidden margin.
@@ -1023,6 +1100,7 @@ function ZoomedView(props: { id: string }): JSX.Element {
   return (
     <div class="page zoomed-page" ref={el => bindOutlineSelection(el, owner, true)}>
       <div class="zoom-breadcrumb">
+        {props.toggle}
         <PageBreadcrumb
           pageName={pageName()}
           pageLabel={pageLabel()}
@@ -1033,16 +1111,18 @@ function ZoomedView(props: { id: string }): JSX.Element {
           zoomRoot={props.id}
         />
       </div>
-      <div class="zoomed-block" ref={el => registerOutlineBlankZone(el, owner)}>
-        {/* A zoom root is a viewing boundary: reveal its immediate subtree even
-            when collapsed on the parent page, without mutating collapsed::.
-            Descendants still honor their own individual collapse state. */}
-        <OutlineScopeContext.Provider value={scope}><OutlineBlankOwner.Provider value={owner}>
-          <CommentSurface main page={pageByName(pageName())} roots={[props.id]}><Block id={props.id} forceExpanded /></CommentSurface>
-        </OutlineBlankOwner.Provider></OutlineScopeContext.Provider>
-      </div>
-      <Show when={!pageReadOnly(pageByName(pageName())) && !pageByName(pageName())?.guide}>
-        <TrailingBlockTarget onActivate={focusTrailing} />
+      <Show when={!props.folded}>
+        <div class="zoomed-block" ref={el => registerOutlineBlankZone(el, owner)}>
+          {/* A zoom root is a viewing boundary: reveal its immediate subtree even
+              when collapsed on the parent page, without mutating collapsed::.
+              Descendants still honor their own individual collapse state. */}
+          <OutlineScopeContext.Provider value={scope}><OutlineBlankOwner.Provider value={owner}>
+            <CommentSurface main page={pageByName(pageName())} roots={[props.id]}><Block id={props.id} forceExpanded /></CommentSurface>
+          </OutlineBlankOwner.Provider></OutlineScopeContext.Provider>
+        </div>
+        <Show when={!pageReadOnly(pageByName(pageName())) && !pageByName(pageName())?.guide}>
+          <TrailingBlockTarget onActivate={focusTrailing} />
+        </Show>
       </Show>
     </div>
   );

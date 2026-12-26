@@ -4335,6 +4335,19 @@ html[data-system-insets="native-viewport"] {
 /* zoom breadcrumb */
 .zoom-breadcrumb {
   margin: 4px 0 12px;
+  position: relative;
+}
+/* The zoomed block's fold handle sits in the gutter left of the breadcrumb
+   without changing the breadcrumb row's box or text alignment. */
+.zoom-breadcrumb > .tab-extra-inline-toggle {
+  position: absolute;
+  inset-inline-start: -22px;
+  top: 0;
+}
+/* The sticky breadcrumb pads 6px above its crumb row; line the toggle up with
+   the crumbs themselves, not the outer padding box. */
+.zoom-breadcrumb:has(> .page-breadcrumb-sticky) > .tab-extra-inline-toggle {
+  top: 6px;
 }
 
 .crumb {
@@ -9310,6 +9323,18 @@ html.tine-embed-shading-accent .embed-block {
   }
 }
 @media (max-width: 640px) {
+  .zoom-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .zoom-breadcrumb > .tab-extra-inline-toggle {
+    position: static;
+    height: 20px;
+  }
+  .zoom-breadcrumb:has(> .page-breadcrumb-sticky) > .tab-extra-inline-toggle {
+    top: auto;
+  }
   .tab-extra-block-breadcrumb > .tab-extra-inline-toggle,
   .page-title-row .tab-extra-inline-toggle {
     margin-inline-start: 0;

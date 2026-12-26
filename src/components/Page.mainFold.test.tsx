@@ -29,6 +29,18 @@ const pageB: PageDto & { id: string; rev: string } = {
   pre_block: null,
   blocks: [{ id: "ref-root", raw: "Reference body", collapsed: false, children: [] }],
 };
+const zoomPage: PageDto & { id: string; rev: string } = {
+  name: "Zoom page",
+  kind: "page",
+  title: "Zoom page",
+  id: "zoom.md",
+  rev: "r1",
+  pre_block: null,
+  blocks: [{
+    id: "zoom-root", raw: "Zoom root", collapsed: false,
+    children: [{ id: "zoom-child", raw: "Zoom child body", collapsed: false, children: [] }],
+  }],
+};
 
 beforeAll(async () => {
   await initParser();
@@ -82,6 +94,65 @@ describe("routed first page fold", () => {
       root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")!.click();
       await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
       expect(mainSection().querySelector(":scope > .page-blocks .ls-block")).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("folds a block opened in a tab below its breadcrumb", async () => {
+    loadSingle(zoomPage);
+    vi.spyOn(backend(), "getPage").mockResolvedValue(zoomPage as never);
+    vi.spyOn(backend(), "getPageByPath").mockResolvedValue(zoomPage as never);
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+    vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+    vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+    resetRightSidebarSettingForTests(false);
+    mainPaneRouter.openInNewTab({ kind: "page", name: zoomPage.name, pageKind: "page", path: zoomPage.id, block: "zoom-root" }, true);
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <PageView />, root);
+    try {
+      await expect.poll(() => root.querySelector(".zoomed-page .zoom-breadcrumb")).not.toBeNull();
+      const toggle = root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const breadcrumb = root.querySelector(".zoom-breadcrumb .page-breadcrumb")!;
+      expect(toggle.compareDocumentPosition(breadcrumb) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(breadcrumb.textContent).toContain(zoomPage.name);
+      expect(root.querySelector(".zoomed-block")?.textContent).toContain("Zoom child body");
+
+      toggle.click();
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+      expect(root.querySelector(".zoom-breadcrumb .page-breadcrumb")?.textContent).toContain(zoomPage.name);
+      expect(root.querySelector(".zoomed-block")).toBeNull();
+      expect(root.querySelector(".page-trailing-block-target")).toBeNull();
+      expect(root.querySelector(".zoomed-page")?.textContent).not.toContain("Zoom child body");
+
+      root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!.click();
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
+      expect(root.querySelector(".zoomed-block")?.textContent).toContain("Zoom child body");
+
+      // Its fold icon right-click menu carries the same more/close actions as extras.
+      mainPaneRouter.setActiveTabExtras(() => [{ kind: "page", name: pageA.name, pageKind: "page" }]);
+      root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 90 }));
+      await expect.poll(() => document.querySelector(".rs-item-menu")).not.toBeNull();
+      expect(document.querySelector('[data-right-sidebar-item-action="close-others"]')).not.toBeNull();
+      expect(document.querySelector('[data-right-sidebar-item-action="collapse-others"]')).not.toBeNull();
+      expect(document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
+      document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="collapse-others"]')!.click();
+      await expect.poll(() => mainPaneRouter.activeTab().extras?.[0]?.collapsed).toBe(true);
+      root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 90 }));
+      await expect.poll(() => document.querySelector('[data-right-sidebar-item-action="close-others"]')).not.toBeNull();
+      document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="close-others"]')!.click();
+      await expect.poll(() => mainPaneRouter.activeTab().extras ?? []).toHaveLength(0);
+      root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 90 }));
+      await expect.poll(() => document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
+      document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="close"]')!.click();
+      await expect.poll(() => mainPaneRouter.tabs()).toHaveLength(1);
     } finally {
       dispose();
     }
