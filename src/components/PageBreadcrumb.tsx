@@ -13,7 +13,7 @@ import { pageIcon } from "../pageIconBatch";
 import { InlineText } from "../render/inline";
 import { EmojiText } from "../render/emoji";
 import { facetsOf } from "../render/facets";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbHighlightLast, breadcrumbHighlightPalette, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky } from "../breadcrumbSettings";
 import { abbreviateBreadcrumbLabel, breadcrumbLabel, breadcrumbPath } from "../breadcrumbPath";
 import { FloatingPortal } from "./FloatingPortal";
 import { nearestScrollableY } from "./blockParts";
@@ -130,6 +130,20 @@ export function PageBreadcrumb(props: {
   /** Root first, current block last. A block from another page (a stale
    *  selection after navigation) contributes nothing. */
   const path = createMemo(() => breadcrumbPath(props.pageName, anchorId()));
+
+  /** The highlight colour of the trail's crumb `index` (the page is 0), or undefined when it is not
+   *  highlighted: the last `breadcrumbHighlightLast` crumbs are (0: all of them, once there is a path),
+   *  each in the next colour of the palette, from the first highlighted one. */
+  const toneAt = (index: number): string | undefined => {
+    const total = path().length + 1;
+    if (total === 1) return undefined;
+    const count = breadcrumbHighlightLast();
+    const first = count === 0 ? 0 : Math.max(0, total - count);
+    if (index < first) return undefined;
+    const palette = breadcrumbHighlightPalette();
+    return palette[(index - first) % palette.length];
+  };
+  const pageTone = createMemo(() => toneAt(0));
 
   const label = breadcrumbLabel;
   const pageCrumb = createMemo(() => abbreviateBreadcrumbLabel(props.pageLabel, breadcrumbLabelWords()));
@@ -674,6 +688,8 @@ export function PageBreadcrumb(props: {
         onPointerEnter={cancelClose}
         onPointerLeave={() => { if (menu()) closeSoon(); else clearTimers(); }}>
         <a class="crumb crumb-page page-breadcrumb-page"
+          classList={{ highlight: pageTone() !== undefined }}
+          style={pageTone() === undefined ? {} : { color: pageTone()! }}
           data-ref={props.pageName}
           title={props.pageLabel}
           onMouseDown={internalLinkMouseDown}
@@ -691,11 +707,13 @@ export function PageBreadcrumb(props: {
         <For each={path()}>
           {(id, index) => {
             const last = () => index() === path().length - 1;
+            const tone = () => toneAt(index() + 1);
             const abbreviated = createMemo(() => abbreviateBreadcrumbLabel(label(id), breadcrumbLabelWords()));
             return (
               <>
                 <span class="crumb-sep" aria-hidden="true">›</span>
-                <a class="crumb page-breadcrumb-block" classList={{ current: last() }}
+                <a class="crumb page-breadcrumb-block" classList={{ current: last(), highlight: tone() !== undefined }}
+                  style={tone() === undefined ? {} : { color: tone()! }}
                   data-ref={id}
                   title={label(id)}
                   aria-current={last() ? "location" : undefined}

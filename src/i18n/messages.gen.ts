@@ -2786,6 +2786,11 @@ export interface MessageArgs {
   "settings-breadcrumb-auto-expand-hint": {};
   "settings-breadcrumb-headings-only": {};
   "settings-breadcrumb-headings-only-hint": {};
+  "settings-breadcrumb-highlight-colors": {};
+  "settings-breadcrumb-highlight-colors-example": {};
+  "settings-breadcrumb-highlight-colors-hint": {};
+  "settings-breadcrumb-highlight-last": {};
+  "settings-breadcrumb-highlight-last-hint": {};
   "settings-breadcrumb-label-words": {};
   "settings-breadcrumb-label-words-hint": {};
   "settings-breadcrumb-panel-height": {};
@@ -3507,6 +3512,8 @@ export interface MessageArgs {
   "toast-save-brackets-failed": {};
   "toast-save-breadcrumb-auto-expand-failed": {};
   "toast-save-breadcrumb-headings-only-failed": {};
+  "toast-save-breadcrumb-highlight-colors-failed": {};
+  "toast-save-breadcrumb-highlight-last-failed": {};
   "toast-save-breadcrumb-label-words-failed": {};
   "toast-save-breadcrumb-panel-height-failed": {};
   "toast-save-breadcrumb-panel-width-failed": {};

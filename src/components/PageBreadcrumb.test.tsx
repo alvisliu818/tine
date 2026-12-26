@@ -630,3 +630,40 @@ it("follows scrolling: the trail tracks the outline block at the reading line an
   }
 });
 
+/** The trail's crumbs in order, the page first, each with the highlight colour it carries. */
+function trailTones(root: HTMLElement): (string | undefined)[] {
+  return [...root.querySelectorAll<HTMLElement>(".page-breadcrumb .crumb")].map((crumb) =>
+    crumb.classList.contains("highlight") ? crumb.style.color : undefined);
+}
+
+it("highlights the last crumb in the first highlight colour by default", () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    expect(trailTones(root)).toEqual([undefined, undefined, undefined, "var(--crumb-hue-1)"]);
+  } finally { dispose(); }
+});
+
+it("highlights the last crumbs of the trail, or all of them, each in the next colour", () => {
+  fixture();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, true, 12, true, 2);
+    expect(trailTones(root)).toEqual([undefined, undefined, "var(--crumb-hue-1)", "var(--crumb-hue-2)"]);
+    // 0 is the whole trail, the page included.
+    resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, true, 12, true, 0);
+    expect(trailTones(root)).toEqual(["var(--crumb-hue-1)", "var(--crumb-hue-2)", "var(--crumb-hue-3)", "var(--crumb-hue-4)"]);
+    // Colours of the person's own choosing replace the rainbow and repeat along the trail.
+    resetBreadcrumbSettingsForTests(true, false, 560, 480, true, true, true, 12, true, 0, "tomato, teal");
+    expect(trailTones(root)).toEqual(["tomato", "teal", "tomato", "teal"]);
+  } finally { dispose(); }
+});
+
+it("highlights nothing while the page has no current block", () => {
+  fixture();
+  clearSelection();
+  const { root, dispose } = renderBreadcrumb();
+  try {
+    expect(trailTones(root)).toEqual([undefined]);
+  } finally { dispose(); }
+});

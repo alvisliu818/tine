@@ -62,9 +62,37 @@
   background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
 }
 
-.page-breadcrumb .crumb.current {
+/* The highlighted crumbs: the trail's last few (Settings → Appearance → Breadcrumb
+   highlight count), each in the next highlight colour. The colour itself is set on
+   the crumb, so a palette the person chose wins; this one stands in for a colour the
+   engine refuses. */
+.page-breadcrumb .crumb.highlight {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+/* The default highlight palette (BREADCRUMB_RAINBOW in breadcrumbSettings.ts): a
+   rainbow from the page down, one hue a trail level. The steps are dark enough to
+   read on a light theme and light enough on a dark one; a theme that says neither
+   gets the light steps. */
+:root {
+  --crumb-hue-1: #c62828;
+  --crumb-hue-2: #c2410c;
+  --crumb-hue-3: #a16207;
+  --crumb-hue-4: #15803d;
+  --crumb-hue-5: #0e7490;
+  --crumb-hue-6: #1d4ed8;
+  --crumb-hue-7: #7e22ce;
+}
+
+html[data-theme="dark"] {
+  --crumb-hue-1: #f87171;
+  --crumb-hue-2: #fb923c;
+  --crumb-hue-3: #facc15;
+  --crumb-hue-4: #4ade80;
+  --crumb-hue-5: #22d3ee;
+  --crumb-hue-6: #60a5fa;
+  --crumb-hue-7: #c084fc;
 }
 
 .page-breadcrumb-page {

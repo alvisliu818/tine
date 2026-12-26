@@ -156,3 +156,21 @@
     max-width: 100%;
   }
 }
+
+/* Breadcrumb highlight colours (Settings → Appearance): the palette exactly as
+   the trail renders it, one square a colour, beside the field that lists them. */
+.breadcrumb-highlight-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.breadcrumb-highlight-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+}
+/* Wide enough for a palette of colours; the row's own rules still cap it to the pane. */
+.breadcrumb-highlight-colors-input {
+  width: 24rem;
+}

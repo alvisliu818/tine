@@ -65,6 +65,11 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-26: `settings.appearance.advanced` 26→30 for the two **Breadcrumb
+  highlight** settings (the highlight count and the highlight colours); the
+  measured control count also includes the two prior unrecorded breadcrumb
+  controls (**Breadcrumb label limit**, **Auto-scroll the breadcrumb to the
+  right end**, 2026-12-23).
 - 2026-12-23: `settings.editor.open` 13→16 for the **Auto-save when the window
   is minimized** switch beside the other save switches (the measured control
   count also includes two prior unrecorded editor controls).

@@ -16,6 +16,8 @@ const KEY_STICKY = "breadcrumb_sticky";
 const KEY_LABEL_WORDS = "breadcrumb_label_words";
 const KEY_SCROLL_TO_END = "breadcrumb_scroll_to_end";
 const KEY_SIDEBAR_HEADINGS_ONLY = "sidebar_breadcrumb_headings_only";
+const KEY_HIGHLIGHT_LAST = "breadcrumb_highlight_last";
+const KEY_HIGHLIGHT_COLORS = "breadcrumb_highlight_colors";
 
 /** Pixel bounds for the panel size preferences. The renderer still caps the
  *  panel to the viewport, so a large stored value never spills off-screen. */
@@ -28,6 +30,9 @@ const PANEL_HEIGHT_DEFAULT = 480;
 const LABEL_WORDS_MIN = 0;
 const LABEL_WORDS_MAX = 200;
 const LABEL_WORDS_DEFAULT = 12;
+const HIGHLIGHT_LAST_MIN = 0;
+const HIGHLIGHT_LAST_MAX = 50;
+const HIGHLIGHT_LAST_DEFAULT = 1;
 
 const [autoExpandSig, setAutoExpandSig] = createSignal(true);
 const [scrollExpandedToLeftSig, setScrollExpandedToLeftSig] = createSignal(true);
@@ -38,6 +43,8 @@ const [stickySig, setStickySig] = createSignal(true);
 const [labelWordsSig, setLabelWordsSig] = createSignal(LABEL_WORDS_DEFAULT);
 const [scrollToEndSig, setScrollToEndSig] = createSignal(true);
 const [sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig] = createSignal(true);
+const [highlightLastSig, setHighlightLastSig] = createSignal(HIGHLIGHT_LAST_DEFAULT);
+const [highlightColorsSig, setHighlightColorsSig] = createSignal("");
 
 /** Hovering a menu row opens its next level after a beat. Off leaves the ▸
  *  button as the only way to expand a branch. */
@@ -71,9 +78,31 @@ export const breadcrumbScrollToEnd = scrollToEndSig;
  *  the popup's own headings-only filter. Off returns it to the current path. */
 export const sidebarBreadcrumbHeadingsOnly = sidebarHeadingsOnlySig;
 
+/** How many of the trail's last crumbs are highlighted; 0 highlights the whole trail. */
+export const breadcrumbHighlightLast = highlightLastSig;
+
+/** The highlight colours as typed: CSS colours separated by commas, in trail order. Empty is the rainbow. */
+export const breadcrumbHighlightColors = highlightColorsSig;
+
+/** The default highlight colours, a rainbow from the page down. Each step has a light-theme and a
+ *  dark-theme value in breadcrumb.css, so yellow and cyan stay readable on either. */
+export const BREADCRUMB_RAINBOW: readonly string[] = [
+  "var(--crumb-hue-1)", "var(--crumb-hue-2)", "var(--crumb-hue-3)", "var(--crumb-hue-4)",
+  "var(--crumb-hue-5)", "var(--crumb-hue-6)", "var(--crumb-hue-7)",
+];
+
+/** The highlight colours in trail order: the setting's where it lists colours the engine can draw,
+ *  else the rainbow. */
+export function breadcrumbHighlightPalette(raw: string = highlightColorsSig()): string[] {
+  const colors = raw.split(",").map((color) => color.trim()).filter((color) => color !== "");
+  const drawable = typeof CSS === "undefined" ? colors : colors.filter((color) => CSS.supports("color", color));
+  return drawable.length ? drawable : [...BREADCRUMB_RAINBOW];
+}
+
 const clampWidth = (value: number) => Math.min(PANEL_WIDTH_MAX, Math.max(PANEL_WIDTH_MIN, Math.round(value)));
 const clampHeight = (value: number) => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(value)));
 const clampLabelWords = (value: number) => Math.min(LABEL_WORDS_MAX, Math.max(LABEL_WORDS_MIN, Math.round(value)));
+const clampHighlightLast = (value: number) => Math.min(HIGHLIGHT_LAST_MAX, Math.max(HIGHLIGHT_LAST_MIN, Math.round(value)));
 
 /** Apply now and queue a device-local write; failure rolls back and toasts. */
 export function setBreadcrumbAutoExpand(on: boolean): void {
@@ -111,6 +140,17 @@ export function setSidebarBreadcrumbHeadingsOnly(on: boolean): void {
   writePreference(sidebarHeadingsOnlySig, setSidebarHeadingsOnlySig, on, next => backend().setAppBool(KEY_SIDEBAR_HEADINGS_ONLY, next), msg("toast-save-sidebar-breadcrumb-headings-only-failed"));
 }
 
+/** Apply a clamped highlight count now and queue persistence; failed writes roll back. */
+export function setBreadcrumbHighlightLast(value: number): void {
+  if (!Number.isFinite(value)) return;
+  writePreference(highlightLastSig, setHighlightLastSig, clampHighlightLast(value), next => backend().setAppString(KEY_HIGHLIGHT_LAST, String(next)), msg("toast-save-breadcrumb-highlight-last-failed"));
+}
+
+/** Apply the highlight colours now and queue persistence; failed writes roll back. */
+export function setBreadcrumbHighlightColors(value: string): void {
+  writePreference(highlightColorsSig, setHighlightColorsSig, value, next => backend().setAppString(KEY_HIGHLIGHT_COLORS, next), msg("toast-save-breadcrumb-highlight-colors-failed"));
+}
+
 /** Apply a clamped width now and queue persistence; failed writes roll back. */
 export function setBreadcrumbPanelWidth(value: number): void {
   if (!Number.isFinite(value)) return;
@@ -143,6 +183,11 @@ export async function initBreadcrumbSettings(): Promise<void> {
     const parsed = v.trim() === "" ? NaN : Number(v);
     return Number.isFinite(parsed) ? clampHeight(parsed) : PANEL_HEIGHT_DEFAULT;
   }, renderEnglish(msg("settings-breadcrumb-panel-height")));
+  loadPreference(highlightLastSig, setHighlightLastSig, () => backend().getAppString(KEY_HIGHLIGHT_LAST, String(HIGHLIGHT_LAST_DEFAULT)), v => {
+    const parsed = v.trim() === "" ? NaN : Number(v);
+    return Number.isFinite(parsed) ? clampHighlightLast(parsed) : HIGHLIGHT_LAST_DEFAULT;
+  }, renderEnglish(msg("settings-breadcrumb-highlight-last")));
+  loadPreference(highlightColorsSig, setHighlightColorsSig, () => backend().getAppString(KEY_HIGHLIGHT_COLORS, ""), v => v, renderEnglish(msg("settings-breadcrumb-highlight-colors")));
 }
 
 /** Test seam: set values without persisting. */
@@ -156,6 +201,8 @@ export function resetBreadcrumbSettingsForTests(
   scrollExpandedToLeft = true,
   labelWords = LABEL_WORDS_DEFAULT,
   scrollToEnd = true,
+  highlightLast = HIGHLIGHT_LAST_DEFAULT,
+  highlightColors = "",
 ): void {
   setAutoExpandSig(autoExpand);
   seedPreference(autoExpandSig);
@@ -175,4 +222,8 @@ export function resetBreadcrumbSettingsForTests(
   seedPreference(scrollToEndSig);
   setSidebarHeadingsOnlySig(sidebarHeadingsOnly);
   seedPreference(sidebarHeadingsOnlySig);
+  setHighlightLastSig(clampHighlightLast(highlightLast));
+  seedPreference(highlightLastSig);
+  setHighlightColorsSig(highlightColors);
+  seedPreference(highlightColorsSig);
 }

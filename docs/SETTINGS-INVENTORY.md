@@ -27,6 +27,8 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-breadcrumb-panel-height` | `settings-breadcrumb-panel-height` | Breadcrumb panel height | Advanced |
 | `settings-breadcrumb-sticky` | `settings-breadcrumb-sticky` | Pin the breadcrumb to the top while scrolling | Advanced |
 | `settings-breadcrumb-label-words` | `settings-breadcrumb-label-words` | Breadcrumb label limit | Advanced |
+| `settings-breadcrumb-highlight-last` | `settings-breadcrumb-highlight-last` | Breadcrumb highlight count | Advanced |
+| `settings-breadcrumb-highlight-colors` | `settings-breadcrumb-highlight-colors` | Breadcrumb highlight colours | Advanced |
 | `settings-breadcrumb-scroll-to-end` | `settings-breadcrumb-scroll-to-end` | Auto-scroll the breadcrumb to the right end | Advanced |
 | `settings-sidebar-breadcrumb-headings-only` | `settings-sidebar-breadcrumb-headings-only` | Show only headings in the sidebar breadcrumb | Advanced |
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |

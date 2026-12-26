@@ -33,7 +33,7 @@ import {
   setRefClickZoom,
 } from "../copySettings";
 import { mobileNavigationAtBottom, navReuseTabs, searchResultsOpenInThisTab, setMobileNavigationAtBottom, setNavReuseTabs, setSearchResultsOpenInThisTab, showWorkspaces, setShowWorkspaces, showHelpButton, setShowHelpButton } from "../navSettings";
-import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbLabelWords, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbScrollToEnd, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
+import { breadcrumbAutoExpand, breadcrumbHeadingsOnly, breadcrumbHighlightColors, breadcrumbHighlightLast, breadcrumbHighlightPalette, breadcrumbLabelWords, breadcrumbPanelHeight, breadcrumbPanelWidth, breadcrumbScrollExpandedToLeft, breadcrumbScrollToEnd, breadcrumbSticky, setBreadcrumbAutoExpand, setBreadcrumbHeadingsOnly, setBreadcrumbHighlightColors, setBreadcrumbHighlightLast, setBreadcrumbLabelWords, setBreadcrumbPanelHeight, setBreadcrumbPanelWidth, setBreadcrumbScrollExpandedToLeft, setBreadcrumbScrollToEnd, setBreadcrumbSticky, setSidebarBreadcrumbHeadingsOnly, sidebarBreadcrumbHeadingsOnly } from "../breadcrumbSettings";
 import { spaceAfterRefCompletion, setSpaceAfterRefCompletion } from "../refCompletionSettings";
 import { autoEmbedVideoLinks, setAutoEmbedVideoLinks } from "../pasteSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
@@ -708,6 +708,33 @@ function AppearanceTab(props: { search: string }): JSX.Element {
           }}
         />
         <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-words")}</span>
+      </Field>
+      <Field setting={settings["settings-breadcrumb-highlight-last"]}>
+        <input
+          type="number" min="0" max="50" step="1"
+          aria-label={t("settings-breadcrumb-highlight-last")}
+          value={breadcrumbHighlightLast()}
+          onChange={event => {
+            const input = event.currentTarget;
+            if (input.value.trim() !== "") setBreadcrumbHighlightLast(Number(input.value));
+            input.value = String(breadcrumbHighlightLast());
+          }}
+        />
+      </Field>
+      <Field setting={settings["settings-breadcrumb-highlight-colors"]}>
+        <input
+          type="text"
+          class="settings-input breadcrumb-highlight-colors-input"
+          aria-label={t("settings-breadcrumb-highlight-colors")}
+          placeholder={t("settings-breadcrumb-highlight-colors-example")}
+          value={breadcrumbHighlightColors()}
+          spellcheck={false}
+          onChange={(event) => setBreadcrumbHighlightColors(event.currentTarget.value)}
+        />
+        {/* The palette as the trail will render it, so a typed colour shows at once. */}
+        <span class="breadcrumb-highlight-swatches" aria-hidden="true">
+          <For each={breadcrumbHighlightPalette()}>{(color) => <span class="breadcrumb-highlight-swatch" style={{ background: color }} />}</For>
+        </span>
       </Field>
       <Field setting={settings["settings-breadcrumb-panel-width"]}>
         <input
