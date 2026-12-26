@@ -4258,10 +4258,12 @@ html[data-system-insets="native-viewport"] {
    folded — they can, it's the same live block). Keep foldable blocks' arrows
    softly visible whenever the sidebar item is hovered, going full-strength on the
    block itself. Scoped to the sidebar so the main outline stays clean. */
-.right-sidebar .rs-item:hover .collapse-toggle.has-children {
+.right-sidebar .rs-item:hover .collapse-toggle.has-children,
+.tab-extras .rs-item:hover .collapse-toggle.has-children {
   opacity: 0.45;
 }
-.right-sidebar .ls-block:hover > .block-main > .block-controls > .collapse-toggle.has-children {
+.right-sidebar .ls-block:hover > .block-main > .block-controls > .collapse-toggle.has-children,
+.tab-extras .ls-block:hover > .block-main > .block-controls > .collapse-toggle.has-children {
   opacity: 1;
 }
 
@@ -9204,6 +9206,14 @@ html.tine-embed-shading-accent .embed-block {
 
 .right-sidebar-body {
   padding: 8px;
+}
+.tab-extras {
+  margin: 24px 0 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color);
+}
+.tab-extras .rs-item:last-child {
+  margin-bottom: 0;
 }
 .rs-empty {
   padding: 16px 6px;

@@ -290,6 +290,9 @@ settings-tab-min-width = Minimum tab width
 
 settings-tab-min-width-hint = Tab width adapts to the title; short titles stay at least this wide. Default 80 px. Saved on this device.
 
+settings-ui-right-sidebar-enabled = Reference sidebar
+settings-ui-right-sidebar-enabled-hint = Keep the right sidebar for reference pages and blocks. Turn it off to replace the sidebar with tabs: Shift-click or "Open in sidebar" adds the page, block or query to the current tab, so one tab can show several pages and blocks at once. On by default. Saved on this device.
+
 settings-ui-interface-size = Interface size
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = Zoom the whole interface — Ctrl + / Ctrl − / Ctrl 0, or Ctrl + scroll. Saved on this device. (Over/within the PDF pane, those zoom the PDF instead.)
 settings-ui-smaller-ctrl = Smaller (Ctrl −)
@@ -688,6 +691,7 @@ settings-could-not-load-collapse-toggle-hover-left = Could not load the fold-ico
 toast-save-collapse-guide-line-always-fold-failed = Could not save the guide-line collapse preference.
 settings-could-not-load-collapse-guide-line-always-fold = Could not load the guide-line collapse preference.
 toast-save-flatten-outline-failed = Could not save the flatten outline preference.
+toast-save-right-sidebar-enabled-failed = Could not save the reference sidebar preference.
 toast-save-context-cycle-failed = Could not save the show-context cycle setting.
 settings-could-not-load-flatten-outline = Could not load the flatten outline preference.
 toast-save-flatten-outline-numbers-failed = Could not save the flatten outline level numbers preference.

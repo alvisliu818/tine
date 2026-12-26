@@ -6,7 +6,7 @@ import { BlockList } from "./BlockList";
 import { CommentSurface } from "./CommentSurface";
 import { resizeSidebar, commitSidebarWidth, setLeftSidebarReserve } from "../sidebarSizing";
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js";
-import { rightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, closeOtherRightSidebarItems, collapseOtherRightSidebarItems, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem, type SidebarQuery } from "../ui";
+import { rightSidebar, setRightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem, type SidebarQuery } from "../ui";
 import { replaceSidebarItem } from "../sidebarReplace";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
 import "../styles/rightSidebarReorder.css";
@@ -44,6 +44,16 @@ function surfaceKey(item: SidebarItem): string {
   return `sidebar:${sidebarItemKey(item)}`;
 }
 
+/** Operations shared by the right sidebar and a tab's extra-items list. */
+export interface SidebarList {
+  items: () => SidebarItem[];
+  surfaceKey: (item: SidebarItem) => string;
+  prepareItem: (key: string) => void;
+  setItems: (items: SidebarItem[]) => void;
+  replaceBlock: (from: SidebarBlock, to: SidebarBlock) => void;
+  setQueryAuthor: (item: SidebarQuery, author: string) => void;
+}
+
 // Live drop target while a row reorder drag is in progress (GH #211).
 const [rsDropTarget, setRsDropTarget] = createSignal<RowDropTarget | null>(null);
 /** Pointerdown on a row head starts a reorder drag, unless it landed on an
@@ -74,6 +84,7 @@ function prepareSurfaceForUnmount(key: string) {
   }
   endEditForSurface("sidebar-collapse", key);
 }
+export { prepareSurfaceForUnmount as prepareSidebarSurface };
 
 function restoreDisclosureFocus(key: string) {
   queueMicrotask(() => {
@@ -89,6 +100,14 @@ function restoreDisclosureFocus(key: string) {
  * blocks) plus page-load latency. */
 export function RightSidebar(): JSX.Element {
   let body: HTMLDivElement | undefined;
+  const list: SidebarList = {
+    items: rightSidebar,
+    surfaceKey,
+    prepareItem: prepareSurfaceForUnmount,
+    setItems: setRightSidebar,
+    replaceBlock: replaceSidebarBlock,
+    setQueryAuthor: setCommentReviewAuthor,
+  };
   // Each sidebar item's block folds are presentation-only; drop them once the
   // item leaves the sidebar so a later reopen starts from the document again.
   let sidebarKeys = new Set(rightSidebar().map(surfaceKey));
@@ -233,7 +252,7 @@ export function RightSidebar(): JSX.Element {
                 // Each sidebar item is its own editing surface, so a block that
                 // also shows in the main pane doesn't fight it for the caret.
                 <SurfaceContext.Provider value={key}>
-                  <FailureBoundary region="This sidebar item"><SidebarItemView item={item} surfaceKey={key} collapsed={!!item.collapsed} onToggle={collapse} onClose={close} row={rowAttrs(i())} /></FailureBoundary>
+                  <FailureBoundary region="This sidebar item"><SidebarItemView collection={list} item={item} surfaceKey={key} collapsed={!!item.collapsed} onToggle={collapse} onClose={close} row={rowAttrs(i())} /></FailureBoundary>
                 </SurfaceContext.Provider>
                 );
               }}
@@ -298,15 +317,17 @@ function useEnsurePage(
   return loadError;
 }
 
-function SidebarItemView(props: {
+export function SidebarItemView(props: {
   item: SidebarItem;
+  collection: SidebarList;
   surfaceKey: string;
   collapsed: boolean;
   onToggle: (control: HTMLButtonElement) => void;
   onClose: () => void;
   row: Row;
+  reorder?: boolean;
 }): JSX.Element {
-  const shared = () => ({ surfaceKey: props.surfaceKey, collapsed: props.collapsed, onToggle: props.onToggle, onClose: props.onClose, row: props.row });
+  const shared = () => ({ collection: props.collection, surfaceKey: props.surfaceKey, collapsed: props.collapsed, onToggle: props.onToggle, onClose: props.onClose, row: props.row, reorder: props.reorder });
   const collapseSurface = createMemo(() => viewFoldSurface(props.surfaceKey));
   return (
     <CollapseSurfaceContext.Provider value={collapseSurface()}>
@@ -330,14 +351,23 @@ function SidebarItemView(props: {
  * Item toggles and header bulk actions retain the other operations.
  * The menu floats out of the item (the
  * item clips its overflow) and closes on an outside press or Escape. */
-function ItemActions(props: { index: number; surfaceKey: string; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
+function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [pos, setPos] = createSignal({ top: 0, right: 0 });
   const menuId = `rs-item-menu-${createUniqueId()}`;
   let button: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
-  const count = () => rightSidebar().length;
-  const prepareOthers = () => rightSidebar().forEach((it, i) => { if (i !== props.index) prepareSurfaceForUnmount(surfaceKey(it)); });
+  const count = () => props.collection.items().length;
+  const prepareOthers = () => props.collection.items().forEach((it, i) => {
+    if (i !== props.index) props.collection.prepareItem(props.collection.surfaceKey(it));
+  });
+  const closeOthers = () => {
+    const item = props.collection.items()[props.index];
+    if (item) props.collection.setItems([{ ...item, collapsed: false }]);
+  };
+  const collapseOthers = () => {
+    props.collection.setItems(props.collection.items().map((item, i) => i === props.index ? item : { ...item, collapsed: true }));
+  };
   const finish = () => {
     setOpen(false);
     queueMicrotask(() => { if (button?.isConnected) button.focus(); });
@@ -402,8 +432,8 @@ function ItemActions(props: { index: number; surfaceKey: string; page?: { name: 
             onKeyDown={onKeyDown}
           >
             <Show when={count() > 1}>
-              <button type="button" role="menuitem" data-right-sidebar-item-action="close-others" onClick={run(() => { prepareOthers(); closeOtherRightSidebarItems(props.index); })}>{t("right-sidebar-close-others")}</button>
-              <button type="button" role="menuitem" data-right-sidebar-item-action="collapse-others" onClick={run(() => { prepareOthers(); collapseOtherRightSidebarItems(props.index); })}>{t("right-sidebar-collapse-others")}</button>
+              <button type="button" role="menuitem" data-right-sidebar-item-action="close-others" onClick={run(() => { prepareOthers(); closeOthers(); })}>{t("right-sidebar-close-others")}</button>
+              <button type="button" role="menuitem" data-right-sidebar-item-action="collapse-others" onClick={run(() => { prepareOthers(); collapseOthers(); })}>{t("right-sidebar-collapse-others")}</button>
             </Show>
             <Show when={props.page}>
               {(p) => <button type="button" role="menuitem" data-right-sidebar-item-action="open-as-page" onClick={run(() => openPageTarget({ name: p().name, pageKind: p().pageKind, path: p().path }))}>{t("right-sidebar-open-as-page")}</button>}
@@ -417,11 +447,13 @@ function ItemActions(props: { index: number; surfaceKey: string; page?: { name: 
 
 function PageItem(props: {
   item: { name: string; pageKind: "journal" | "page"; path?: string };
+  collection: SidebarList;
   surfaceKey: string;
   collapsed: boolean;
   onToggle: (control: HTMLButtonElement) => void;
   onClose: () => void;
   row: Row;
+  reorder?: boolean;
 }): JSX.Element {
   const loadError = useEnsurePage(
     () => props.item.name,
@@ -436,7 +468,7 @@ function PageItem(props: {
   const bodyId = `rs-item-body-${createUniqueId()}`;
   return (
     <div class="rs-item" data-sidebar-surface={props.surfaceKey} data-row-index={props.row.index} classList={{ collapsed: props.collapsed, "row-drop-before": props.row.before(), "row-drop-after": props.row.after() }}>
-      <div class="rs-item-head" onPointerDown={(event) => startRowDrag(props.row.index, event)}>
+      <div class="rs-item-head" onPointerDown={(event) => { if (props.reorder !== false) startRowDrag(props.row.index, event); }}>
         <button class="rs-item-toggle" type="button" aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")} aria-expanded={!props.collapsed} aria-controls={bodyId} data-right-sidebar-item-toggle onClick={(event) => props.onToggle(event.currentTarget)}>
           <span aria-hidden="true">▸</span>
         </button>
@@ -453,7 +485,7 @@ function PageItem(props: {
           openPageTargetInNewTab({ name: props.item.name, pageKind: props.item.pageKind, path: props.item.path }))}>
           <Show when={pageIcon(props.item.name)}>{icon => <><PageIcon value={icon()} name={props.item.name} />{" "}</>}</Show><EmojiText text={props.item.name} />
         </a>
-        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} page={props.item} collapsed={props.collapsed} onClose={props.onClose} />
+        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collection={props.collection} page={props.item} collapsed={props.collapsed} onClose={props.onClose} />
       </div>
       <Show when={!props.collapsed}>
         <Show when={page()} fallback={<div id={bodyId} class="rs-item-body rs-item-loading">{loadError() ?? ""}</div>}>
@@ -489,11 +521,13 @@ function PageItem(props: {
 
 function BlockItem(props: {
   item: { uuid: string; page: string; pageKind: "journal" | "page"; path?: string; blockPos?: number[] };
+  collection: SidebarList;
   surfaceKey: string;
   collapsed: boolean;
   onToggle: (control: HTMLButtonElement) => void;
   onClose: () => void;
   row: Row;
+  reorder?: boolean;
 }): JSX.Element {
   const loadError = useEnsurePage(
     () => props.item.page,
@@ -515,7 +549,7 @@ function BlockItem(props: {
     const settled = settleBlockRef(item);
     if (!settled || settled.blockPos) return;
     const { blockPos: _drop, ...rest } = item;
-    replaceSidebarBlock(item as SidebarBlock, { ...rest, kind: "block", uuid: settled.uuid } as SidebarBlock);
+    props.collection.replaceBlock(item as SidebarBlock, { ...rest, kind: "block", uuid: settled.uuid } as SidebarBlock);
   });
   const pageLoaded = () => {
     const loaded = pageByName(props.item.page);
@@ -544,7 +578,7 @@ function BlockItem(props: {
   const bodyId = `rs-item-body-${createUniqueId()}`;
   return (
     <div class="rs-item" data-sidebar-surface={props.surfaceKey} data-row-index={props.row.index} classList={{ collapsed: props.collapsed, "row-drop-before": props.row.before(), "row-drop-after": props.row.after() }}>
-      <div class="rs-item-head" onPointerDown={(event) => startRowDrag(props.row.index, event)}>
+      <div class="rs-item-head" onPointerDown={(event) => { if (props.reorder !== false) startRowDrag(props.row.index, event); }}>
         <button class="rs-item-toggle" type="button" aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")} aria-expanded={!props.collapsed} aria-controls={bodyId} data-right-sidebar-item-toggle onClick={(event) => props.onToggle(event.currentTarget)}>
           <span aria-hidden="true">▸</span>
         </button>
@@ -578,7 +612,7 @@ function BlockItem(props: {
             </For>
           </span>
         </Show>
-        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collapsed={props.collapsed} onClose={props.onClose} />
+        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collection={props.collection} collapsed={props.collapsed} onClose={props.onClose} />
       </div>
       <Show when={!props.collapsed}>
         <Show
@@ -614,26 +648,28 @@ function BlockItem(props: {
  * the usual door). The head carries the author filter; the scope is the item's identity. */
 function QueryItem(props: {
   item: SidebarQuery;
+  collection: SidebarList;
   surfaceKey: string;
   collapsed: boolean;
   onToggle: (control: HTMLButtonElement) => void;
   onClose: () => void;
   row: Row;
+  reorder?: boolean;
 }): JSX.Element {
   const bodyId = `rs-item-body-${createUniqueId()}`;
   const title = () => props.item.scope === "graph"
     ? t("comment-review-title-graph")
     : t("comment-review-title-page", { page: props.item.page });
-  const commit = (input: HTMLInputElement) => setCommentReviewAuthor(props.item, input.value);
+  const commit = (input: HTMLInputElement) => props.collection.setQueryAuthor(props.item, input.value);
   return (
     <div class="rs-item rs-query-item" data-sidebar-surface={props.surfaceKey} data-row-index={props.row.index} data-comment-review={props.item.scope}
       classList={{ collapsed: props.collapsed, "row-drop-before": props.row.before(), "row-drop-after": props.row.after() }}>
-      <div class="rs-item-head" onPointerDown={(event) => startRowDrag(props.row.index, event)}>
+      <div class="rs-item-head" onPointerDown={(event) => { if (props.reorder !== false) startRowDrag(props.row.index, event); }}>
         <button class="rs-item-toggle" type="button" aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")} aria-expanded={!props.collapsed} aria-controls={bodyId} data-right-sidebar-item-toggle onClick={(event) => props.onToggle(event.currentTarget)}>
           <span aria-hidden="true">▸</span>
         </button>
         <span class="rs-item-title" title={title()}>{title()}</span>
-        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collapsed={props.collapsed} onClose={props.onClose} />
+        <ItemActions index={props.row.index} surfaceKey={props.surfaceKey} collection={props.collection} collapsed={props.collapsed} onClose={props.onClose} />
       </div>
       <Show when={!props.collapsed}>
         <div id={bodyId} class="rs-item-body">

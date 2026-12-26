@@ -408,6 +408,10 @@ settings-tab-min-width = 标签页最小宽度
 
 settings-tab-min-width-hint = 标签页宽度根据标题内容自动调整；内容较短时不会窄于该宽度。默认 80 像素。保存在本设备。
 
+settings-ui-right-sidebar-enabled = 侧边栏
+
+settings-ui-right-sidebar-enabled-hint = 开启时右侧显示参考侧边栏；关闭后用标签页代替侧边栏：Shift 点击或“在侧边栏打开”会把页面、块或查询加入当前标签页同屏显示，一个标签页内可以容纳多个页面和块。默认开启。保存在本设备。
+
 settings-ui-interface-size = 界面大小
 
 settings-ui-zoom-the-whole-interface-ctrl-ctrl-ctrl-0-or = 缩放整个界面：Ctrl + / Ctrl − / Ctrl 0，或 Ctrl + 滚动。保存在本设备上。（鼠标位于 PDF 窗格内时，这些操作会缩放 PDF。）
@@ -869,6 +873,7 @@ settings-could-not-load-collapse-toggle-hover-left = 无法读取仅悬浮显示
 toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线折叠偏好。
 settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
+toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
 
 toast-save-context-cycle-failed = 无法保存上下文显示循环设置。
 settings-could-not-load-flatten-outline = 无法读取大纲拉平偏好。

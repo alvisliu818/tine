@@ -917,6 +917,7 @@ installPaneRouterRegistry({
     setFocusedPaneId(paneId);
     return true;
   },
+  allRouters: () => [...routers.values()],
 });
 installHistoryRouteContextAdapter(historyRouteContextAdapter);
 installLastTabCloseHandler((paneId) => closePane(paneId));

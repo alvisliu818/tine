@@ -16,7 +16,7 @@ import {
   type Route,
   type SerializedTab,
 } from "./router";
-import { applySidebarSession, favoritesSectionExpanded, clearLegacyRecentSource, legacyRecentPages, recentSectionExpanded, recentPages, rightSidebar, rightSidebarOpen, sidebarOpen, type SidebarItem, type RecentItem, type SidebarSessionState, sanitizeRecent, setRecentPages } from "./ui";
+import { applySidebarSession, favoritesSectionExpanded, clearLegacyRecentSource, legacyRecentPages, recentSectionExpanded, recentPages, rightSidebar, rightSidebarOpen, sidebarOpen, validSidebarItem, type SidebarItem, type RecentItem, type SidebarSessionState, sanitizeRecent, setRecentPages } from "./ui";
 import {
   allPaneIds,
   feedPaneId,
@@ -264,11 +264,16 @@ function parseSnapshotValue(raw: unknown, seenViewIds: Set<string>): PaneSnapsho
     if (!t || !Array.isArray(t.history) || !t.history.length) return null;
     const history = t.history.map((route) => validRoute(route, seenViewIds)).filter((route): route is Route => !!route);
     if (!history.length) return null;
+    const rawExtras = (t as Partial<SerializedTab>).extras;
+    const extras = Array.isArray(rawExtras)
+      ? rawExtras.filter(validSidebarItem).map((item) => ({ ...item }))
+      : [];
     return {
       history,
       pos: Math.min(Math.max(0, t.pos ?? 0), history.length - 1),
       pinned: !!t.pinned,
       ...(t.collapsed === true ? { collapsed: true as const } : {}),
+      ...(extras.length ? { extras } : {}),
     };
   });
   const tabs = compactTabs(saved, kept);

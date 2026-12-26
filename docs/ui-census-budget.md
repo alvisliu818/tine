@@ -65,6 +65,11 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-26: `settings.appearance.open` 90→91 for the **Reference sidebar**
+  switch. Turning it off closes the right sidebar and routes Shift-click /
+  "Open in sidebar" pages, blocks and queries into the current tab's extra
+  items, so an ordinary tab can show several pages and blocks at once. The
+  switch is the explicitly requested visible off control.
 - 2026-12-26: `commands.registry` 158→159 and `commands.palette` 98→99 for
   adding **Toggle flatten outline** to the command table (no default binding,
   configurable in Settings → Shortcuts or config.edn) while keeping its

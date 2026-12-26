@@ -15,7 +15,8 @@ import { primeQuickShareGate, quickShareOffered } from "../quickShareGate";
 import { JournalFilenamePanel } from "./JournalFilenamePanel";
 import { ConflictFileRow } from "./JournalConflictFileRow";
 import { AnnotationVisibilitySettings } from "./AnnotationVisibilitySettings";
-import { settingsOpen, closeSettings, settingsTabRequest, clearSettingsTabRequest, workflow, changeWorkflow, timetrackingEnabled, changeTimetrackingEnabled, showBrackets, changeShowBrackets, changePreferredFormat, changeJournalTitleFormat, shortcutOverrides, setShortcutOverride, resetShortcutOverride, accentColor, changeAccent, wideMode, toggleWideMode, documentMode, toggleDocumentMode, docModeEnterForNewBlock, changeDocModeEnterForNewBlock, logicalOutdenting, changeLogicalOutdenting, typographyMode, setTypographyMode, autoPairing, setAutoPairing, dimInFocus, setDimInFocus, changeStartOfWeek, carryKeepsContext, setCarryKeepsContext, carryHeader, setCarryHeader, carryDays, setCarryDays, showCarryButtons, setShowCarryButtons, agendaDaysBack, setAgendaDaysBack, agendaDaysAhead, setAgendaDaysAhead, journalConflicts, refreshJournalConflicts, refreshSyncConflicts, type SettingsTabId } from "../ui";
+import { settingsOpen, closeSettings, settingsTabRequest, clearSettingsTabRequest, workflow, changeWorkflow, timetrackingEnabled, changeTimetrackingEnabled, showBrackets, changeShowBrackets, changePreferredFormat, changeJournalTitleFormat, shortcutOverrides, setShortcutOverride, resetShortcutOverride, accentColor, changeAccent, wideMode, toggleWideMode, documentMode, toggleDocumentMode, docModeEnterForNewBlock, changeDocModeEnterForNewBlock, logicalOutdenting, changeLogicalOutdenting, typographyMode, setTypographyMode, autoPairing, setAutoPairing, dimInFocus, setDimInFocus, changeStartOfWeek, carryKeepsContext, setCarryKeepsContext, carryHeader, setCarryHeader, carryDays, setCarryDays, showCarryButtons, setShowCarryButtons, agendaDaysBack, setAgendaDaysBack, agendaDaysAhead, setAgendaDaysAhead, journalConflicts, refreshJournalConflicts, refreshSyncConflicts, closeRightSidebarSafely, type SettingsTabId } from "../ui";
+import { rightSidebarEnabled, setRightSidebarEnabled } from "../rightSidebarSetting";
 import { pendingConflictCount } from "../liveConflicts";
 import { graphMeta } from "../graphSession";
 import { changedAny } from "../changeKeys";
@@ -580,6 +581,16 @@ function AppearanceTab(props: { search: string }): JSX.Element {
           }}
         />
         <span style={{ color: "var(--text-muted)", "font-size": "12px" }}>{t("settings-pixels")}</span>
+      </Field>
+      <Field setting={settings["settings-ui-right-sidebar-enabled"]}>
+        <Toggle
+          on={rightSidebarEnabled()}
+          onClick={() => {
+            const next = !rightSidebarEnabled();
+            if (!next) closeRightSidebarSafely();
+            setRightSidebarEnabled(next);
+          }}
+        />
       </Field>
       <Field setting={settings["settings-ui-interface-size"]}>
         <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>

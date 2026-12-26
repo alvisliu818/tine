@@ -9,7 +9,7 @@ import { revealCommentMarginFor } from "./commentMargin";
 // focused-pane shims, so existing call sites are unchanged.
 
 import { createMemo, createRoot, createSignal, type Accessor } from "solid-js";
-import { pushRecent } from "./ui";
+import { pushRecent, validSidebarItem, type SidebarItem } from "./ui";
 import { navigationTarget, ownerPath, resolvedTarget } from "./pageIndex";
 import { blockRef, resolveBlockRef, settleBlockRef, expandAncestors, extendFeedForScroll, type HistoryRouteContext, node as docNode, loadedPage } from "./document";
 import { backend } from "./backend";
@@ -77,6 +77,9 @@ export interface Tab {
   parent: string | null;
   /** Hides this tab's descendants in the sidebar Tabs list only (GH #704). */
   collapsed: boolean;
+  /** Pages/blocks/queries shown under this tab's main route (the tab-borne
+   *  replacement for the right sidebar). Absent/empty for an ordinary tab. */
+  extras?: SidebarItem[];
 }
 
 export interface SerializedTab {
@@ -88,6 +91,8 @@ export interface SerializedTab {
   parent?: number;
   /** Present (true) only for a collapsed tab that has children. */
   collapsed?: true;
+  /** Extra pages/blocks carried by the tab; omitted when none. */
+  extras?: SidebarItem[];
 }
 
 export interface PaneSnapshot {
@@ -101,6 +106,32 @@ export interface AdoptedTab {
   pos: number;
   pinned: boolean;
   scroll: number | null;
+  extras?: SidebarItem[];
+}
+
+const cloneExtras = (items: readonly SidebarItem[] | undefined): SidebarItem[] | undefined =>
+  items?.length ? items.map((item) => ({ ...item })) : undefined;
+
+function rewriteExtra(item: SidebarItem, follow: PageFollower): SidebarItem {
+  if (item.kind === "page") {
+    const to = follow({ name: item.name, pageKind: item.pageKind, ...(item.path ? { path: item.path } : {}) });
+    return to ? { ...item, name: to.name, pageKind: to.pageKind, ...(to.path ? { path: to.path } : {}) } : item;
+  }
+  if (item.kind === "block") {
+    const to = follow({ name: item.page, pageKind: item.pageKind, ...(item.path ? { path: item.path } : {}) });
+    return to ? { ...item, page: to.name, pageKind: to.pageKind, ...(to.path ? { path: to.path } : {}) } : item;
+  }
+  if (item.scope === "page") {
+    const to = follow({ name: item.page, pageKind: item.pageKind, ...(item.path ? { path: item.path } : {}) });
+    return to ? { ...item, page: to.name, pageKind: to.pageKind, ...(to.path ? { path: to.path } : {}) } : item;
+  }
+  return item;
+}
+
+function parseExtras(raw: unknown): SidebarItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw.filter(validSidebarItem).map((item) => ({ ...item }));
+  return items.length ? items : undefined;
 }
 
 export interface PaneRouter {
@@ -119,6 +150,10 @@ export interface PaneRouter {
    *  leaving a page route. Floating viewer windows keep in-memory scroll only. */
   setNoteScrollMemory(enabled: boolean): void;
   activeTab(): Tab;
+  /** Append/replace/remove extra pages, blocks and queries in the active tab. */
+  setActiveTabExtras(updater: (items: SidebarItem[]) => SidebarItem[]): void;
+  /** Follow page renames in this pane's tab extras (all tabs, open and closed). */
+  followTabExtras(follow: PageFollower): void;
   tabRoute(t: Tab): Route;
   route(): Route;
   restoreScrollFor(r: Route): void;
@@ -402,7 +437,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
   // In-memory only - like a browser, a reopen doesn't survive a restart (the whole
   // session is restored from disk on launch anyway). Capped so it can't grow without
   // bound over a long session.
-  const closedTabs: { history: Route[]; pos: number }[] = [];
+  const closedTabs: { history: Route[]; pos: number; extras?: SidebarItem[] }[] = [];
 
   // ---- per-route scroll restoration (Firefox-style) ------------------------
   //
@@ -441,8 +476,35 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     return tabs().find((t) => t.id === activeId()) ?? tabs()[0];
   }
 
+  function setActiveTabExtras(updater: (items: SidebarItem[]) => SidebarItem[]): void {
+    const id = activeId();
+    let changed = false;
+    const next = tabs().map((tab) => {
+      if (tab.id !== id) return tab;
+      const before = tab.extras ?? [];
+      const after = updater(before).filter(validSidebarItem);
+      if (after.length === before.length && after.every((item, index) => item === before[index])) return tab;
+      changed = true;
+      if (!after.length) {
+        const { extras: _dropped, ...rest } = tab;
+        return rest;
+      }
+      return { ...tab, extras: after };
+    });
+    if (!changed) return;
+    setTabs(next);
+    persist();
+  }
+
   function route(): Route {
     return routeVisit().route;
+  }
+
+  function followTabExtras(follow: PageFollower): void {
+    const rewriteItems = (items: SidebarItem[]) => items.map((item) => rewriteExtra(item, follow));
+    setTabs(tabs().map((tab) => (tab.extras ? { ...tab, extras: rewriteItems(tab.extras) } : tab)));
+    for (const closed of closedTabs) if (closed.extras) closed.extras = rewriteItems(closed.extras);
+    persist();
   }
 
   function activateCurrentRoute(): void {
@@ -912,8 +974,15 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
       const to = follow(r);
       return to ? { ...r, name: to.name, pageKind: to.pageKind, path: to.path } : r;
     };
-    setTabs(tabs().map((tab) => ({ ...tab, history: tab.history.map(rewrite) })));
-    for (const closed of closedTabs) closed.history = closed.history.map(rewrite);
+    setTabs(tabs().map((tab) => ({
+      ...tab,
+      history: tab.history.map(rewrite),
+      ...(tab.extras ? { extras: tab.extras.map((item) => rewriteExtra(item, follow)) } : {}),
+    })));
+    for (const closed of closedTabs) {
+      closed.history = closed.history.map(rewrite);
+      if (closed.extras) closed.extras = closed.extras.map((item) => rewriteExtra(item, follow));
+    }
     persist();
   }
 
@@ -1019,7 +1088,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     // reopen it. Most-recent last; cap the stack.
     if (t) {
       for (const entry of t.history) if (entry.kind === "pdf") retirePdfNavigationIntent(entry.viewId);
-      closedTabs.push({ history: t.history, pos: t.pos });
+      closedTabs.push({ history: t.history, pos: t.pos, ...(t.extras ? { extras: cloneExtras(t.extras) } : {}) });
       if (closedTabs.length > CLOSED_CAP) closedTabs.shift();
     }
     setTabs(next);
@@ -1045,11 +1114,11 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     if (closeable.has(activeBefore)) rememberScroll();
     intentRevision++;
     let next = current;
-    const closed: { history: Route[]; pos: number }[] = [];
+    const closed: { history: Route[]; pos: number; extras?: SidebarItem[] }[] = [];
     for (const tab of current) {
       if (!closeable.has(tab.id)) continue;
       for (const entry of tab.history) if (entry.kind === "pdf") retirePdfNavigationIntent(entry.viewId);
-      closed.push({ history: tab.history, pos: tab.pos });
+      closed.push({ history: tab.history, pos: tab.pos, ...(tab.extras ? { extras: cloneExtras(tab.extras) } : {}) });
       next = removeTabPromoting(next, tab.id);
     }
     for (const item of closed) {
@@ -1101,7 +1170,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     const id = newId();
     const pos = Math.min(Math.max(0, last.pos | 0), last.history.length - 1);
     // New tabs are unpinned, so appending preserves the pinned-left invariant.
-    setTabs([...tabs(), { id, history: last.history, pos, pinned: false, parent: null, collapsed: false }]);
+    setTabs([...tabs(), { id, history: last.history, pos, pinned: false, parent: null, collapsed: false, ...(last.extras ? { extras: cloneExtras(last.extras) } : {}) }]);
     setActiveId(id);
     activateCurrentRoute();
     persist();
@@ -1155,6 +1224,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
       pinned: source.pinned,
       parent: source.parent,
       collapsed: false,
+      ...(source.extras ? { extras: cloneExtras(source.extras) } : {}),
     };
     const end = subtreeEnd(list, index);
     const next = settleTabTree([...list.slice(0, end), copy, ...list.slice(end)]);
@@ -1207,6 +1277,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
       pos: moving.pos,
       pinned: moving.pinned,
       scroll: scrollByRoute.get(tabRoute(moving)) ?? null,
+      ...(moving.extras ? { extras: cloneExtras(moving.extras) } : {}),
     };
     if (list.length === 1) {
       const id = newId();
@@ -1232,7 +1303,7 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     if (!tab.history.length) return;
     const id = newId();
     const pos = Math.min(Math.max(0, tab.pos | 0), tab.history.length - 1);
-    const adopted: Tab = { id, history: tab.history, pos, pinned: tab.pinned, parent: null, collapsed: false };
+    const adopted: Tab = { id, history: tab.history, pos, pinned: tab.pinned, parent: null, collapsed: false, ...(tab.extras ? { extras: cloneExtras(tab.extras) } : {}) };
     if (typeof tab.scroll === "number" && tab.scroll > 0) scrollByRoute.set(adopted.history[pos], tab.scroll);
     const list = [...tabs()];
     // An arriving tab is a root: a drop inside a group lands after that group.
@@ -1257,6 +1328,8 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
         const parent = t.parent === null ? undefined : indexOf.get(t.parent);
         if (parent !== undefined) tab.parent = parent;
         if (t.collapsed) tab.collapsed = true;
+        const extras = cloneExtras(t.extras);
+        if (extras) tab.extras = extras;
         return tab;
       }),
       activeIndex: Math.max(0, list.findIndex((t) => t.id === activeId())),
@@ -1277,7 +1350,8 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
       const parentIndex = t.parent;
       const parent = typeof parentIndex === "number" && Number.isInteger(parentIndex) && parentIndex >= 0 && parentIndex < i
         ? idAt[parentIndex] ?? null : null;
-      const tab: Tab = { id: newId(), history: t.history, pos, pinned: !!t.pinned, parent, collapsed: t.collapsed === true };
+      const extras = parseExtras((t as SerializedTab).extras);
+      const tab: Tab = { id: newId(), history: t.history, pos, pinned: !!t.pinned, parent, collapsed: t.collapsed === true, ...(extras ? { extras } : {}) };
       idAt[i] = tab.id;
       restored.push(tab);
       const sc = scrolls[i];
@@ -1302,7 +1376,12 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     rememberScroll();
     const active = activeTab();
     return {
-      tabs: [{ history: active.history.map(duplicateRoute), pos: active.pos, pinned: active.pinned }],
+      tabs: [{
+        history: active.history.map(duplicateRoute),
+        pos: active.pos,
+        pinned: active.pinned,
+        ...(active.extras ? { extras: cloneExtras(active.extras) } : {}),
+      }],
       activeIndex: 0,
       scrolls: [scrollByRoute.get(active.history[active.pos]) ?? null],
     };
@@ -1313,7 +1392,12 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     if (!tab) return null;
     if (activeId() === id) rememberScroll();
     return {
-      tabs: [{ history: tab.history.map(duplicateRoute), pos: tab.pos, pinned: tab.pinned }],
+      tabs: [{
+        history: tab.history.map(duplicateRoute),
+        pos: tab.pos,
+        pinned: tab.pinned,
+        ...(tab.extras ? { extras: cloneExtras(tab.extras) } : {}),
+      }],
       activeIndex: 0,
       scrolls: [scrollByRoute.get(tabRoute(tab)) ?? null],
     };
@@ -1342,6 +1426,8 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     setScrollerElement,
     setNoteScrollMemory,
     activeTab,
+    setActiveTabExtras,
+    followTabExtras,
     tabRoute,
     route,
     restoreScrollFor,
@@ -1413,17 +1499,20 @@ let mainRouterProvider: () => PaneRouter = () => mainPaneRouter;
 let routerForPaneProvider: (paneId: string) => PaneRouter | undefined = (paneId) =>
   paneId === "main" ? mainPaneRouter : undefined;
 let activatePaneProvider: (paneId: string) => boolean = (paneId) => paneId === "main";
+let allRoutersProvider: () => PaneRouter[] = () => [mainPaneRouter];
 
 export function installPaneRouterRegistry(registry: {
   focusedRouter: () => PaneRouter;
   mainRouter: () => PaneRouter;
   routerForPane?: (paneId: string) => PaneRouter | undefined;
   activatePane?: (paneId: string) => boolean;
+  allRouters?: () => PaneRouter[];
 }) {
   focusedRouterProvider = registry.focusedRouter;
   mainRouterProvider = registry.mainRouter;
   if (registry.routerForPane) routerForPaneProvider = registry.routerForPane;
   if (registry.activatePane) activatePaneProvider = registry.activatePane;
+  if (registry.allRouters) allRoutersProvider = registry.allRouters;
 }
 
 function focusedRouterInstance(): PaneRouter {
@@ -1654,4 +1743,13 @@ export function restoreSession(): Promise<void> {
   return mainRouterInstance().restoreSession();
 }
 
-installRouterBridge({ route, focusBlock, scheduleSessionSave, openPageTarget });
+installRouterBridge({
+  route,
+  focusBlock,
+  scheduleSessionSave,
+  openPageTarget,
+  setActiveTabExtras: (updater) => focusedRouterInstance().setActiveTabExtras(updater),
+  followTabExtras: (follow) => {
+    for (const router of allRoutersProvider()) router.followTabExtras(follow);
+  },
+});

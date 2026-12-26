@@ -60,7 +60,9 @@ import { FailureBoundary } from "./components/FailureBoundary";
 import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
 import { openJournalsFromClick } from "./journalsNavigation";
 import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
-import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
+import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
+import { initRightSidebarSetting, rightSidebarEnabled } from "./rightSidebarSetting";
+import { TabExtras } from "./components/TabExtras";
 import { openShareDialog } from "./shareState";
 import { graphMeta, firstLoadDone, setFirstLoadDone, graphEpoch, setStartupOpenFailure } from "./graphSession";
 import { applyGraphChange, installAliasDraftRouteHandler, installExternalChangeUiHandler } from "./document";
@@ -466,6 +468,7 @@ function PaneRouteBody(props: { paneId: string; router: PaneRouter; scrollerClas
           <FailureBoundary region="This page" resetKey={route()}>
             <PaneContent router={props.router} />
           </FailureBoundary>
+          <TabExtras router={props.router} />
         </PaneScroller>
       }>
         {(invalid) => <div class="pane-route-error" role="alert">
@@ -1011,7 +1014,7 @@ export function App(): JSX.Element {
   onMount(() => void initSettingsLayout());
   onMount(() => { void initAutoHideScrollbars(); onCleanup(installAutoHideScrollbars()); });
   onMount(() => void initTabBarSettings());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initManualSaveSetting());
@@ -1357,7 +1360,10 @@ export function App(): JSX.Element {
   // The topbar spans the right sidebar too (window controls stay at the window
   // edge), while panes live only in the workspace beside it. In fill mode the
   // tab strips stop at the sidebar's edge so their boundaries match the panes.
-  const topbarTabInsetEnd = () => rightSidebarOpen() && !mobileDrawerMode() ? `${rightSidebarWidth()}px` : "0px";
+  const topbarTabInsetEnd = () => rightSidebarEnabled() && rightSidebarOpen() && !mobileDrawerMode() ? `${rightSidebarWidth()}px` : "0px";
+  createEffect(() => {
+    if (!rightSidebarEnabled() && rightSidebarOpen()) closeRightSidebarSafely();
+  });
   const toolbarButtons: Partial<Record<ToolbarActionId, () => JSX.Element>> = {
     "calendar": () => (
       <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" triggerStyle={toolbar.style("calendar")} onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
@@ -1581,7 +1587,9 @@ export function App(): JSX.Element {
           <PaneSelectHint />
           <PaneTree node={visibleLayoutNode(MAIN_WINDOW_ID)} path={[]} />
           </DrawerBackground>
-          <FailureBoundary region="The reference sidebar"><RightSidebar /></FailureBoundary>
+          <Show when={rightSidebarEnabled()}>
+            <FailureBoundary region="The reference sidebar"><RightSidebar /></FailureBoundary>
+          </Show>
         </div>
         <Show when={navigationAtBottom()}>
           <DrawerBackground class="mobile-navigation-toolbar" blockedBy="any">

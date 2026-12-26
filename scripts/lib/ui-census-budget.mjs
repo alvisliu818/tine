@@ -45,7 +45,7 @@ export const SURFACES = Object.freeze({
 
   // --- Settings ---------------------------------------------------------------
   "settings.tabs": { env: "desktop", budget: 11, what: "Settings tabs", source: "Settings nav items (components/Settings.tsx TABS, plugins tab included)" }, // D-20261113 / #926: Themes is its own category.
-  "settings.appearance.open": settingsOpen("appearance", 90), // D-20261113-UI / #926: 23 after Themes moved out; all 16 topbar actions get 3 move/remove controls + Reset (90 measured 2026-12-26; help-button switch stays in Advanced)
+  "settings.appearance.open": settingsOpen("appearance", 91), // D-20261113-UI / #926: 23 after Themes moved out; all 16 topbar actions get 3 move/remove controls + Reset; +1 reference sidebar switch that moves sidebar items into tab extras (91 measured 2026-12-26; help-button switch stays in Advanced)
   // D-20261102-GUIDES / GH #856: Martin asked for one advanced toggle to turn the level colours off.
   "settings.appearance.advanced": settingsAdvanced("appearance", 30), // D-20261111-QP2 / GH #926: Show the help button stays here; D-20261115-ALF / GH #892: Author marks; +7 breadcrumb controls, 2026-12-19; +4 breadcrumb controls (label limit, scroll to end, highlight count, highlight colours), 2026-12-26 (30 measured)
   "settings.themes.open": settingsOpen("themes", 8),

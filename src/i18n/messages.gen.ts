@@ -3191,6 +3191,8 @@ export interface MessageArgs {
   "settings-ui-restore": {};
   "settings-ui-restore-settings-size": {};
   "settings-ui-retry": {};
+  "settings-ui-right-sidebar-enabled": {};
+  "settings-ui-right-sidebar-enabled-hint": {};
   "settings-ui-right-to-left-note-layout": {};
   "settings-ui-saturday": {};
   "settings-ui-saved-restart-tine-to-apply-the-window-frame-change": {};
@@ -3572,6 +3574,7 @@ export interface MessageArgs {
   "toast-save-reference-click-failed": {};
   "toast-save-reference-completion-failed": {};
   "toast-save-reuse-tabs-failed": {};
+  "toast-save-right-sidebar-enabled-failed": {};
   "toast-save-scrollbar-press-only-reveal-failed": {};
   "toast-save-search-results-failed": {};
   "toast-save-sidebar-breadcrumb-headings-only-failed": {};

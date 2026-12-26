@@ -17,7 +17,8 @@ import { setFocusFullscreen } from "./focusFullscreen";
 import { captureBinding, clearOnBindingInvalidated, graphScopedSignal } from "./binding";
 import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedResource, writeOwned } from "./owned";
 // Zoom is route state; these are call-time only, so the ui↔router cycle is safe.
-import { route, focusBlock, scheduleSessionSave, openPageTarget } from "./routerBridge";
+import { route, focusBlock, scheduleSessionSave, openPageTarget, updateActiveTabExtras, followTabExtras } from "./routerBridge";
+import { rightSidebarEnabled } from "./rightSidebarSetting";
 import { beginConflictRefresh, conflictQueue, conflictRefreshCurrent, forgetArrivalNotice, setConflictInventory, trackArrivalNotice } from "./conflictQueue";
 export { conflictQueue, settleArtifactConflict, syncConflicts, setSyncConflicts } from "./conflictQueue";
 import { parseBlockPos, type PageFollower, type PageTarget } from "./routeTypes";
@@ -745,6 +746,7 @@ export function followPagesInNavigation(follow: PageFollower): void {
   if (nextSidebar.some((item, i) => item !== rightSidebar()[i]) || nextSidebar.length !== rightSidebar().length) {
     setRightSidebar(nextSidebar);
   }
+  followTabExtras(follow);
 }
 /** A load resolved the requested page name `from` to the backend's page `to`
  * (a case variant, or an alias's owner). Only the views (Recent, sidebar)
@@ -965,7 +967,7 @@ function sameSidebarItems(left: readonly SidebarItem[], right: readonly SidebarI
 // `pruneSidebarBlocks` drops the rest after the graph loads (see graph.ts), so
 // stale entries don't linger.
 const RS_ITEMS_KEY = "logseq-claude.rightSidebarItems";
-function validSidebarItem(i: unknown): i is SidebarItem {
+export function validSidebarItem(i: unknown): i is SidebarItem {
   if (!i || typeof i !== "object") return false;
   const o = i as Record<string, unknown>;
   if (o.collapsed !== undefined && typeof o.collapsed !== "boolean") return false;
@@ -1036,7 +1038,7 @@ function prepareRightSidebarMountedSurfaces(): boolean {
 
 export function activeDrawer(): DrawerSide | null {
   if (!mobileDrawerMode()) return null;
-  if (rightSidebarOpen()) return "right";
+  if (rightSidebarEnabled() && rightSidebarOpen()) return "right";
   return sidebarOpen() ? "left" : null;
 }
 
@@ -1044,6 +1046,7 @@ function setRightSidebarOpenState(
   v: boolean,
   options: { trigger?: HTMLElement | null; persist?: boolean; prepared?: boolean } = {}
 ): boolean {
+  if (v && !rightSidebarEnabled()) return false;
   if (rightSidebarOpen() === v) return false;
   if (!v && !options.prepared) prepareRightSidebarMountedSurfaces();
   if (v && mobileDrawerMode()) {
@@ -1068,6 +1071,7 @@ export function closeRightSidebarSafely() {
   return setRightSidebarOpenRaw(false);
 }
 export function toggleRightSidebar(trigger?: HTMLElement | null) {
+  if (!rightSidebarEnabled()) return;
   setRightSidebarOpenRaw(!rightSidebarOpen(), trigger);
 }
 export function setRightSidebar(items: SidebarItem[]) {
@@ -1101,6 +1105,48 @@ export function restoreHistorySidebarContext(context: HistorySidebarContext) {
   setRightSidebarOpen(context.open);
 }
 
+function mergeTabExtra(items: SidebarItem[], item: SidebarItem): SidebarItem[] {
+  if (item.kind === "page") {
+    const existing = items.findIndex((i) => i.kind === "page" && i.name === item.name && i.pageKind === item.pageKind);
+    const sameOwner = (i: SidebarItem) => i.kind === "page"
+      ? i.name === item.name && i.pageKind === item.pageKind
+      : i.page === item.name && i.pageKind === item.pageKind;
+    if (existing >= 0) {
+      const replaced = items.map((i, index) => index === existing ? { ...i, ...item, collapsed: false } : i);
+      const promoted = replaced[existing];
+      const compatible = replaced.filter((i, index) => index === existing || !sameOwner(i) || i.path === item.path);
+      return [promoted, ...compatible.filter((i) => i !== promoted)];
+    }
+    return [{ ...item, collapsed: false }, ...items.filter((i) => !sameOwner(i) || i.path === item.path)];
+  }
+  if (item.kind === "block") {
+    const existing = items.findIndex((i) => i.kind === "block" && i.uuid === item.uuid);
+    const sameOwner = (i: SidebarItem) => i.kind === "page"
+      ? i.name === item.page && i.pageKind === item.pageKind
+      : i.page === item.page && i.pageKind === item.pageKind;
+    if (existing >= 0) {
+      const updated = items.map((i, index) => index === existing ? { ...i, ...item, collapsed: false } : i);
+      const promoted = updated[existing];
+      const compatible = updated.filter((i, index) => index === existing || !sameOwner(i) || i.path === item.path);
+      return [promoted, ...compatible.filter((i) => i !== promoted)];
+    }
+    return [{ ...item, collapsed: false }, ...items.filter((i) => !sameOwner(i) || i.path === item.path)];
+  }
+  const key = sidebarItemKey(item);
+  const existing = items.findIndex((i) => sidebarItemKey(i) === key);
+  if (existing >= 0) {
+    const merged: SidebarItem = { ...items[existing], ...item, collapsed: false } as SidebarItem;
+    return [merged, ...items.filter((_, index) => index !== existing)];
+  }
+  return [{ ...item, collapsed: false }, ...items];
+}
+
+/** Append (or promote) a page/block/query item in the focused tab's extras; the
+ * tab-by-tab replacement for the right sidebar when that feature is disabled. */
+export function addSidebarItemToActiveTab(item: SidebarItem): void {
+  updateActiveTabExtras((items) => mergeTabExtra(items, item));
+}
+
 export function openPageInSidebar(target: PageTarget): void;
 export function openPageInSidebar(name: string, pageKind?: PageKind, path?: string): void;
 export function openPageInSidebar(
@@ -1114,6 +1160,10 @@ export function openPageInSidebar(
   pageKind = kind;
   path = targetPath;
   if (pageKind === "page" && !path) ({ name, kind: pageKind } = navigationTarget(name));
+  if (!rightSidebarEnabled()) {
+    addSidebarItemToActiveTab({ kind: "page", name, pageKind, path });
+    return;
+  }
   setRightSidebarOpen(true);
   // The working set is intentionally name-keyed. A duplicate physical file with
   // the same logical page name therefore replaces that one live sidebar slot;
@@ -1154,6 +1204,10 @@ export function openBlockInSidebar(ref: {
   pageKind: "journal" | "page";
   path?: string;
 }, from?: Element) {
+  if (!rightSidebarEnabled()) {
+    addSidebarItemToActiveTab({ kind: "block", ...ref });
+    return;
+  }
   const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
   if (row) keepRowThroughReflow(row);
   setRightSidebarOpen(true);
