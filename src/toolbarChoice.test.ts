@@ -14,9 +14,15 @@ describe("device toolbar choice (#926)", () => {
   it("ignores unknown ids, gives bar priority, keeps upgraded chrome on the bar and appends new optional actions", () => {
     expect(decodeToolbarChoice('{"bar":["settings","future","theme","settings"],"menu":["theme","journals","calendar"]}')).toEqual({
       bar: ["sidebar", "search", "back", "forward", "settings", "theme", "minimize", "maximize", "close", "reading-mode"],
-      menu: ["journals", "calendar", "share", "flatten", "right-sidebar", "workspaces"],
+      menu: ["journals", "calendar", "share", "right-sidebar", "workspaces"],
     });
     expect(decodeToolbarChoice("")).toBeNull();
+  });
+  it("drops a retired flatten action from saved records without re-adding it", () => {
+    expect(decodeToolbarChoice('{"bar":["flatten","theme"],"menu":["flatten","share"]}')).toEqual({
+      bar: ["sidebar", "search", "back", "forward", "theme", "minimize", "maximize", "close", "reading-mode"],
+      menu: ["share", "calendar", "journals", "right-sidebar", "workspaces", "settings"],
+    });
   });
   it("keeps an explicit all-in-menu choice intact, including fixed navigation and window controls", () => {
     const all = toolbarActions.map(action => action.id);

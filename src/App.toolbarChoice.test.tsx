@@ -1,12 +1,11 @@
 import { afterEach, expect, it } from "vitest";
 import { render } from "solid-js/web";
 import { App } from "./App";
-import { flattenOutline, resetFlattenOutlineForTests } from "./flattenOutlineSetting";
 import { closeSettings, closeSwitcher, setSidebarOpen, settingsOpen, settingsTabRequest, sidebarOpen, switcherOpen } from "./ui";
 import { saveToolbarChoice, toolbarActions } from "./toolbarChoice";
 
 let dispose = () => {};
-afterEach(async () => { dispose(); closeSettings(); closeSwitcher(); setSidebarOpen(true); saveToolbarChoice(null); await Promise.resolve(); resetFlattenOutlineForTests(false); document.body.innerHTML = ""; });
+afterEach(async () => { dispose(); closeSettings(); closeSwitcher(); setSidebarOpen(true); saveToolbarChoice(null); await Promise.resolve(); document.body.innerHTML = ""; });
 
 function rightClickTopbar(host: ParentNode, x = 640, y = 12) {
   const header = host.querySelector<HTMLElement>("header.topbar")!;
@@ -60,16 +59,9 @@ it("hosts fixed navigation buttons in the toolbar menu when the toolbar is custo
   expect(switcherOpen()).toBe(true);
 });
 
-it("keeps the flatten toolbar button's chrome the same whether flatten is on or off", () => {
-  resetFlattenOutlineForTests(false);
+it("does not expose flatten outline as a topbar button", () => {
   const host = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <App />, host);
-  const button = host.querySelector<HTMLButtonElement>('[data-toolbar-action="flatten"]')!;
-  expect(button).not.toBeNull();
-  const chrome = button.className;
-  expect(button.getAttribute("aria-pressed")).toBe("false");
-  button.click();
-  expect(flattenOutline()).toBe(true);
-  expect(button.className).toBe(chrome);
-  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector('[data-toolbar-action="flatten"]')).toBeNull();
+  expect(toolbarActions.some(action => action.id === ("flatten" as string))).toBe(false);
 });

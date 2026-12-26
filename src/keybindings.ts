@@ -15,6 +15,7 @@ import { openCssEditor, openCssInDefaultApp } from "./cssEditor";
 import { isMobilePlatform } from "./nativeChrome";
 import { openWorkspaceWindow, workspaceWindowsSupported } from "./workspaceWindows";
 import { browserPlatform } from "./browserPlatform";
+import { flattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
 // Configurable keyboard shortcuts. Defaults mirror OG Logseq command ids and
 // bindings; users override them via config.edn `:shortcuts {:cmd "binding"}`
 // or OG vectors such as `:shortcuts {:cmd ["mod+k" "mod+j"]}`.
@@ -459,6 +460,9 @@ const COMMANDS: CommandDef[] = [
   { id: "pane/move-tab-up", binding: "mod+alt+shift+up", label: msg("command-pane-move-tab-up"), scope: "global", run: () => moveActiveTab("up"), global: true },
   { id: "pane/move-tab-down", binding: "mod+alt+shift+down", label: msg("command-pane-move-tab-down"), scope: "global", run: () => moveActiveTab("down"), global: true },
   { id: "ui/toggle-theme", binding: "t t", label: msg("command-ui-toggle-theme"), scope: "global", run: toggleTheme },
+  // Flatten outline moved out of the topbar into the command table so it can
+  // be assigned a shortcut in Settings → Shortcuts or config.edn.
+  { id: "ui/toggle-flatten-outline", binding: "", label: msg("command-ui-toggle-flatten-outline"), scope: "global", run: () => setFlattenOutline(!flattenOutline()) },
   { id: "ui/reset-zoom", binding: "", label: msg("command-ui-reset-zoom"), scope: "global", run: zoomReset, global: true },
   // GH #797: the native webview reload (Ctrl/Cmd+R, F5) is consumed in the app
   // (see isWebviewReloadChord), so a stray key never reloads Tine.

@@ -58,6 +58,7 @@ command-pane-move-tab-right = Move tab to pane right
 command-pane-move-tab-up = Move tab to pane up
 command-pane-move-tab-down = Move tab to pane down
 command-ui-toggle-theme = Toggle dark / light
+command-ui-toggle-flatten-outline = Toggle flatten outline
 command-ui-reset-zoom = Reset interface zoom
 command-ui-reload-window = Reload window
 command-ui-toggle-brackets = Toggle reference brackets

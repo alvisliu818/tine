@@ -25,7 +25,6 @@ import { TopbarOverflowMenu } from "./components/TopbarOverflowMenu";
 import { toolbarActions, toolbarChoice, initToolbarChoice, isToolbarNavigationAction, isToolbarWindowControlAction, type ToolbarActionId } from "./toolbarChoice";
 import { createToolbarLayout } from "./toolbarLayout";
 import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
-import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
 import { ToolbarReadingModeButton, toggleMobileReadingMode } from "./components/ToolbarReadingModeButton";
 import { initMobileReadingMode, mobileReadingModeAvailable } from "./mobileReadingMode";
 import { openWorkspaceMenu } from "./workspaceCreation";
@@ -102,7 +101,7 @@ import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave } 
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initAutoHideScrollbars, installAutoHideScrollbars } from "./autoHideScrollbars";
 import { initContextCycle } from "./contextCycleSetting";
-import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline, setFlattenOutline } from "./flattenOutlineSetting";
+import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline, initFlattenOutline } from "./flattenOutlineSetting";
 import { collapseToggleHoverLeft, initCollapseToggleSetting } from "./collapseToggleSetting";
 import { initCollapseGuideLineSetting } from "./collapseGuideSetting";
 import { initBlockTrimSettings } from "./blockTrimSettings";
@@ -767,7 +766,6 @@ export function App(): JSX.Element {
     journals: openJournalsFromClick,
     share: () => { const page = sharePage(); if (page) openShareDialog({ page }); },
     theme: () => toggleTheme(),
-    flatten: () => setFlattenOutline(!flattenOutline()),
     rightSidebar: (trigger?: HTMLElement | null) => toggleRightSidebar(trigger),
     back: () => goBack(),
     forward: () => goForward(),
@@ -1363,7 +1361,6 @@ export function App(): JSX.Element {
         <ToolbarActionIcon id="theme" light={theme() === "light"} />
       </button>
     ),
-    "flatten": () => <ToolbarFlattenButton style={toolbar.style("flatten")} />,
     "right-sidebar": () => (
       <button
         class="icon-btn topbar-sidebar-action"
@@ -1524,7 +1521,7 @@ export function App(): JSX.Element {
               onJournals={topbarActions.journals}
               onShare={isPublishedExport() ? undefined : topbarActions.share}
               canShare={() => !!sharePage()}
-              onToggleTheme={topbarActions.theme} onToggleFlatten={topbarActions.flatten}
+              onToggleTheme={topbarActions.theme}
               onToggleRightSidebar={topbarActions.rightSidebar}
               onBack={topbarActions.back}
               onForward={topbarActions.forward}

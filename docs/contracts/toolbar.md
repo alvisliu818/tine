@@ -5,13 +5,16 @@ right-sidebar button), TOOLBAR-390B (unchanged default bar), and the approved
 two-list device record in the #926 implementation brief.
 
 Every topbar button is a movable action: the left-sidebar toggle, Search, Back,
-Forward, Calendar, Journals, Share, Theme, Flatten outline, Right sidebar,
-Workspaces, Settings, mobile reading mode, and the frameless window controls
-(Minimize, Maximize, Close). Each can be placed on the bar or in the toolbar
-menu. In the shipped default (no saved choice) the navigation buttons stay
-fixed on the bar, the optional buttons follow responsive tiers, and the menu
-keeps its fixed Back/Forward rows for narrow windows. Once a saved choice
-exists, all available actions follow that record's bar/menu placement and
+Forward, Calendar, Journals, Share, Theme, Right sidebar, Workspaces, Settings,
+mobile reading mode, and the frameless window controls (Minimize, Maximize,
+Close). Each can be placed on the bar or in the toolbar menu. Flatten outline is
+no longer a toolbar action: it is the global command
+`ui/toggle-flatten-outline` (command palette and Settings → Shortcuts, with no
+default binding), and a retired `flatten` id left in a saved record is dropped
+rather than restored. In the shipped default (no saved choice) the navigation
+buttons stay fixed on the bar, the optional buttons follow responsive tiers,
+and the menu keeps its fixed Back/Forward rows for narrow windows. Once a saved
+choice exists, all available actions follow that record's bar/menu placement and
 order; unavailable platform actions (for example window controls outside a
 frameless Tauri window) are omitted until available.
 
@@ -54,7 +57,7 @@ The observer disconnects on unmount; hidden menus mount on demand.
 
 Unit cost: 0 bytes, files and transport bytes per note edit on both 1-block and
 60-block pages. One preference move rewrites the existing device settings file
-through its audited update. The record's two lists contain at most sixteen known
-ids (188 UTF-8 payload bytes with all sixteen on the bar). A settings file
-holding only this key is about 234 bytes with the existing pretty-JSON writer
+through its audited update. The record's two lists contain at most fifteen known
+ids (178 UTF-8 payload bytes with all fifteen on the bar). A settings file
+holding only this key is about 240 bytes with the existing pretty-JSON writer
 and newline; other device preferences share that file. No sync transport.

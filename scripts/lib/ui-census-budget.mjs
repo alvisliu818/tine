@@ -34,10 +34,10 @@ const mobileMenu = (key, budget) => ({ env: "mobile", budget, what: `rows, menu.
 export const SURFACES = Object.freeze({
   // --- Commands: registries, no rendering ---------------------------------
   // GH #805 (0.10 lane brief): Quit Tine must be remappable in Shortcuts.
-  "commands.registry": { env: "desktop", budget: 158, // +2 open-comments review (this page / the graph), margin DESIGN §12 (D-20261108-MC4 family); +2 sidebar commands, GH #928; +1 Save, 2026-12-19
+  "commands.registry": { env: "desktop", budget: 159, // +2 open-comments review (this page / the graph), margin DESIGN §12 (D-20261108-MC4 family); +2 sidebar commands, GH #928; +1 Save, 2026-12-19; +1 Toggle flatten outline moved from toolbar, 2026-12-26
     what: "command ids in the Shortcuts list (remappable)", source: "src/keybindings.ts COMMANDS via commandDefaults()" },
   "commands.registry.editor": { env: "desktop", budget: 27, what: "editor-scope command ids", source: "commandDefaults() rows with scope \"editor\"" },
-  "commands.palette": { env: "desktop", budget: 98, // +2 open-comments review commands, margin DESIGN §12; +1 open today in sidebar, GH #928; +1 Remove author listed without a block in play, GH #918; +1 Save, 2026-12-19
+  "commands.palette": { env: "desktop", budget: 99, // +2 open-comments review commands, margin DESIGN §12; +1 open today in sidebar, GH #928; +1 Remove author listed without a block in play, GH #918; +1 Save, 2026-12-19; +1 Toggle flatten outline, 2026-12-26
     what: "built-in rows in the command palette (plugin rows excluded)", source: "paletteCommands() minus plugin: ids; a registry command with paletteHidden stays out of it" },
   "keys.builtin": { env: "desktop", budget: 23, what: "non-remappable builtin key rows (documentation only)", source: "src/keybindings.ts BUILTIN_KEYS" },
   "slash.menu": { env: "desktop", budget: 54, what: "slash-menu rows", source: "src/editor/autocomplete.ts COMMANDS (COMMAND_DEFINITIONS)" }, // +1 Link external file, 2026-12-19
@@ -45,7 +45,7 @@ export const SURFACES = Object.freeze({
 
   // --- Settings ---------------------------------------------------------------
   "settings.tabs": { env: "desktop", budget: 11, what: "Settings tabs", source: "Settings nav items (components/Settings.tsx TABS, plugins tab included)" }, // D-20261113 / #926: Themes is its own category.
-  "settings.appearance.open": settingsOpen("appearance", 90), // D-20261113-UI / #926: 23 after Themes moved out; all 16 topbar actions get 3 move/remove controls + Reset (90 measured 2026-12-26; help-button switch stays in Advanced)
+  "settings.appearance.open": settingsOpen("appearance", 87), // D-20261113-UI / #926: 23 after Themes moved out; all 15 topbar actions get 3 move/remove controls + Reset (87 measured 2026-12-26 after flatten moved to a command; help-button switch stays in Advanced)
   // D-20261102-GUIDES / GH #856: Martin asked for one advanced toggle to turn the level colours off.
   "settings.appearance.advanced": settingsAdvanced("appearance", 30), // D-20261111-QP2 / GH #926: Show the help button stays here; D-20261115-ALF / GH #892: Author marks; +7 breadcrumb controls, 2026-12-19; +4 breadcrumb controls (label limit, scroll to end, highlight count, highlight colours), 2026-12-26 (30 measured)
   "settings.themes.open": settingsOpen("themes", 8),
@@ -85,11 +85,11 @@ export const SURFACES = Object.freeze({
   "menu.query.readonly": { env: "desktop", budget: 5, what: "rows, query block menu on a read-only query", source: "QueryActions with editable false" },
   "menu.rsHeader": { env: "desktop", budget: 3, what: "rows, right sidebar header menu", source: "RightSidebar header ⋯ menu" },
   "menu.rsItem": { env: "desktop", budget: 3, what: "rows, right sidebar item menu (three items open, the first a page)", source: "RightSidebar item ⋯ menu" },
-  "menu.topbarOverflow": { env: "desktop", budget: 13, // 2026-12-26: all desktop-movable topbar actions (navigation + optional buttons + Settings) and Customize
-    what: "rows, topbar ··· overflow menu", source: "TopbarOverflowMenu opened inside the app" },
+  "menu.topbarOverflow": { env: "desktop", budget: 12, // 2026-12-26: all desktop-movable topbar actions (navigation + optional buttons + Settings) and Customize, after flatten moved to a command
+    what: "rows, topbar right-click menu", source: "TopbarOverflowMenu opened inside the app" },
 
   // --- Chrome at rest (DOM present; CSS-only hiding is not visible to jsdom) --
-  "topbar.atRest": { env: "desktop", budget: 13, what: "controls in the desktop topbar: toolbar buttons (not the ··· trigger) plus the frameless window controls", source: "App header.topbar controls outside .topbar-overflow, plus WindowControls buttons" },
+  "topbar.atRest": { env: "desktop", budget: 13, what: "controls in the desktop topbar: toolbar buttons plus the frameless window controls", source: "App header.topbar controls outside .topbar-overflow, plus WindowControls buttons" },
   "topbar.windowControls": { env: "desktop", budget: 3, what: "frameless window controls", source: "WindowControls buttons" },
   "sidebar.left.fixed": { env: "desktop", budget: 6, what: "controls in the left sidebar of an empty graph", source: "App .left-sidebar: workspace and graph switchers, Close navigation sidebar, Journals, All pages, New page" },
   "sidebar.left.full": { env: "desktop", budget: 9, what: "controls in the left sidebar with Favorites, Recent and Namespaces present", source: "the same selector with a favorite, a recent page and a namespaced page" },

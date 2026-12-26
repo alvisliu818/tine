@@ -107,6 +107,7 @@ command-pane-move-tab-up = 将标签页移到上方窗格
 command-pane-move-tab-down = 将标签页移到下方窗格
 
 command-ui-toggle-theme = 切换深色 / 浅色
+command-ui-toggle-flatten-outline = 切换大纲拉平
 
 command-ui-reset-zoom = 重置界面缩放
 command-ui-reload-window = 重新加载窗口
