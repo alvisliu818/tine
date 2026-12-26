@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+
+const app = readFileSync("src/styles/app.css", "utf8");
+
+describe("invisible split and sidebar dividers", () => {
+  it("leaves resize strips visually transparent and changes only their cursor", () => {
+    for (const selector of [".sidebar-resizer", ".rs-resizer", ".pane-resizer-row"]) {
+      expect(app).toContain(selector);
+    }
+    expect(app).toContain("cursor: col-resize");
+    expect(app).not.toMatch(/\.sidebar-resizer:hover\s*\{/);
+    expect(app).not.toMatch(/\.rs-resizer:hover\s*\{/);
+    expect(app).not.toMatch(/\.pane-resizer:hover\s*\{/);
+  });
+
+  it("does not draw a permanent rule between the sidebars and the main area", () => {
+    const leftSidebar = app.match(/^\.left-sidebar\s*\{([^}]*)\}/m)?.[1] ?? "";
+    const rightSidebar = app.match(/^\.right-sidebar\s*\{([^}]*)\}/m)?.[1] ?? "";
+    expect(leftSidebar).not.toContain("border-inline-end");
+    expect(rightSidebar).not.toContain("border-inline-start");
+  });
+});

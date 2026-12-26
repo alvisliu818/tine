@@ -130,7 +130,6 @@ html[data-system-insets="native-viewport"] {
   width: var(--ls-left-sidebar-width);
   flex: 0 0 var(--ls-left-sidebar-width);
   background: var(--bg-secondary);
-  border-inline-end: 1px solid var(--border-color);
   overflow: hidden;
 }
 
@@ -339,10 +338,6 @@ html[data-system-insets="native-viewport"] {
   height: 100%;
   cursor: col-resize;
   z-index: 20;
-}
-
-.sidebar-resizer:hover {
-  background: color-mix(in srgb, var(--link-color) 40%, transparent);
 }
 
 .inline-image-missing {
@@ -1067,10 +1062,6 @@ html[data-system-insets="native-viewport"] {
 .pane-resizer-col {
   cursor: row-resize;
   margin: -3px 0;
-}
-
-.pane-resizer:hover {
-  background: color-mix(in srgb, var(--link-color) 35%, transparent);
 }
 
 .pane-resizer.pane-seam-selected {
@@ -9085,7 +9076,6 @@ html.tine-embed-shading-accent .embed-block {
      drawer mode sets its own max-width above). */
   max-width: min(calc(70vw / var(--interface-zoom, 1)), calc(calc(100vw / var(--interface-zoom, 1)) - 360px));
   flex: 0 0 auto;
-  border-inline-start: 1px solid var(--border-color);
   background: var(--bg-secondary);
   overflow-y: auto;
   display: flex;
@@ -9100,9 +9090,6 @@ html.tine-embed-shading-accent .embed-block {
   height: 100%;
   cursor: col-resize;
   z-index: 20;
-}
-.rs-resizer:hover {
-  background: color-mix(in srgb, var(--link-color) 40%, transparent);
 }
 
 .right-sidebar-header {
