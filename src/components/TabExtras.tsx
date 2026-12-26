@@ -1,20 +1,33 @@
 // Extra pages, blocks and queries carried by an ordinary tab. With the right
 // reference sidebar turned off, "open in sidebar" actions append their target
 // here instead, so one tab can show several pages and blocks in the same
-// scroller. The item cards and their live edit surfaces are the same ones the
-// right sidebar uses; this component only supplies the tab-backed collection.
+// scroller. Pages and blocks render with the ordinary page/block view; only a
+// hover-revealed fold handle sits in the left margin, like a normal outline.
 
-import { For, Show, createEffect, on, type JSX } from "solid-js";
-import { ownSelectionSurface } from "../document";
-import { sidebarItemKey, type SidebarItem, type SidebarQuery } from "../ui";
+import { For, Show, createEffect, createMemo, createUniqueId, on, type JSX } from "solid-js";
+import {
+  formatForBlock,
+  node as docNode,
+  ownSelectionSurface,
+  pageByName,
+  resolveBlockRef,
+  settleBlockRef,
+} from "../document";
+import { sidebarItemKey, type SidebarBlock, type SidebarItem, type SidebarPage, type SidebarQuery } from "../ui";
 import type { PaneRouter } from "../router";
 import { activeElement, documentOf } from "../windowRealm";
+import { t } from "../i18n";
+import { visibleBody } from "../render/block";
 import { FailureBoundary } from "./FailureBoundary";
-import { SurfaceContext } from "./Block";
-import { dropViewFolds } from "./block/viewFold";
+import { Block, CollapseSurfaceContext, OutlineScopeContext, SurfaceContext } from "./Block";
+import { CommentSurface } from "./CommentSurface";
+import { dropViewFolds, viewFoldSurface } from "./block/viewFold";
+import { PageExtraReferences, PageSection } from "./Page";
 import {
+  ItemActions,
   SidebarItemView,
   prepareSidebarSurface,
+  useEnsurePage,
   type SidebarList,
 } from "./RightSidebar";
 
@@ -25,6 +38,140 @@ function restoreToggleFocus(root: ParentNode | undefined, key: string): void {
     const card = cards.find((element) => element.dataset.sidebarSurface === key);
     card?.querySelector<HTMLButtonElement>("[data-right-sidebar-item-toggle]")?.focus();
   });
+}
+
+/** A page or block appended to a tab: ordinary page/block rendering with the
+ *  fold and item actions floating in the left margin while hovered. */
+function InlineExtraItem(props: {
+  item: SidebarPage | SidebarBlock;
+  index: number;
+  collection: SidebarList;
+  surfaceKey: string;
+  collapsed: boolean;
+  onToggle: (control: HTMLButtonElement) => void;
+  onClose: () => void;
+}): JSX.Element {
+  const loadError = useEnsurePage(
+    () => props.item.kind === "page" ? props.item.name : props.item.page,
+    () => props.item.pageKind,
+    () => props.item.path,
+    () => !props.collapsed,
+  );
+  const page = () => {
+    if (props.item.kind !== "page") return undefined;
+    const loaded = pageByName(props.item.name);
+    return props.item.path && loaded?.id !== props.item.path ? undefined : loaded;
+  };
+  const blockNode = () => {
+    if (props.item.kind !== "block") return undefined;
+    const id = resolveBlockRef(props.item, { navigation: true });
+    return id ? docNode(id) : undefined;
+  };
+  createEffect(() => {
+    const item = props.item;
+    if (item.kind !== "block" || !item.blockPos) return;
+    const settled = settleBlockRef(item);
+    if (!settled || settled.blockPos) return;
+    const { blockPos: _drop, ...rest } = item;
+    props.collection.replaceBlock(item, { ...rest, kind: "block", uuid: settled.uuid });
+  });
+  const blockPageLoaded = () => {
+    if (props.item.kind !== "block") return false;
+    const loaded = pageByName(props.item.page);
+    return !!loaded && (!props.item.path || loaded.id === props.item.path);
+  };
+  const summary = () => {
+    if (props.item.kind === "page") return props.item.name;
+    const n = blockNode();
+    if (!n) return props.item.page;
+    return visibleBody(n.raw, formatForBlock(n.id))[0] || n.raw;
+  };
+  const bodyId = `tab-extra-body-${createUniqueId()}`;
+  return (
+    <div
+      class="tab-extra-item"
+      classList={{
+        collapsed: props.collapsed,
+        "tab-extra-item-page": props.item.kind === "page",
+        "tab-extra-item-block": props.item.kind === "block",
+      }}
+      data-sidebar-surface={props.surfaceKey}
+      data-tab-extra-kind={props.item.kind}
+    >
+      <div class="tab-extra-tools">
+        <button
+          class="tab-extra-toggle"
+          type="button"
+          aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
+          aria-expanded={!props.collapsed}
+          aria-controls={bodyId}
+          data-right-sidebar-item-toggle
+          onClick={(event) => props.onToggle(event.currentTarget)}
+        >
+          <span aria-hidden="true">▸</span>
+        </button>
+        <ItemActions
+          index={props.index}
+          surfaceKey={props.surfaceKey}
+          collection={props.collection}
+          page={props.item.kind === "page" ? props.item : undefined}
+          collapsed={props.collapsed}
+          onClose={props.onClose}
+        />
+      </div>
+      <Show
+        when={!props.collapsed}
+        fallback={
+          <div id={bodyId} class="tab-extra-collapsed" data-tab-extra-collapsed>
+            <span class="tab-extra-collapsed-label">{summary()}</span>
+          </div>
+        }
+      >
+        <div id={bodyId} class="tab-extra-body">
+          <Show
+            when={props.item.kind === "page"}
+            fallback={
+              <Show
+                when={blockNode()}
+                fallback={
+                  <Show
+                    when={blockPageLoaded()}
+                    fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
+                  >
+                    <div class="tab-extra-missing">{t("right-sidebar-this-block-is-no-longer-available")}</div>
+                  </Show>
+                }
+              >
+                {(n) => (
+                  <div class="page tab-extra-block-page">
+                    <div class="page-blocks">
+                      <OutlineScopeContext.Provider value={{ roots: [n().id], forceExpandedRoot: n().id }}>
+                        <CommentSurface page={pageByName(n().page)} roots={[n().id]}>
+                          <Block id={n().id} forceExpanded />
+                        </CommentSurface>
+                      </OutlineScopeContext.Provider>
+                    </div>
+                  </div>
+                )}
+              </Show>
+            }
+          >
+            <Show
+              when={page()}
+              fallback={<div class="tab-extra-loading tab-extra-missing">{loadError() ?? ""}</div>}
+            >
+              {(loaded) => (
+                <div class="page tab-extra-page-content">
+                  <PageSection page={loaded()} routed={false} surface={props.surfaceKey} />
+                  <PageExtraReferences page={loaded()} />
+                </div>
+              )}
+            </Show>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
 }
 
 export function TabExtras(props: { router: PaneRouter }): JSX.Element {
@@ -63,7 +210,7 @@ export function TabExtras(props: { router: PaneRouter }): JSX.Element {
   }, { defer: true }));
 
   // When a page/block/query is appended (or promoted to the top) in the tab
-  // that is already on screen, bring its card into view without stealing focus.
+  // that is already on screen, bring its item into view without stealing focus.
   let lastTabId = "";
   let lastKeys: string[] = [];
   createEffect(() => {
@@ -92,6 +239,7 @@ export function TabExtras(props: { router: PaneRouter }): JSX.Element {
         <For each={items()}>
           {(item, i) => {
             const key = surfaceKey(item);
+            const collapseSurface = createMemo(() => viewFoldSurface(key));
             ownSelectionSurface(key);
             const collapse = (control: HTMLButtonElement) => {
               const keepFocus = activeElement() === control;
@@ -106,18 +254,35 @@ export function TabExtras(props: { router: PaneRouter }): JSX.Element {
             };
             return (
               <SurfaceContext.Provider value={key}>
-                <FailureBoundary region="This tab item">
-                  <SidebarItemView
-                    collection={collection}
-                    item={item}
-                    surfaceKey={key}
-                    collapsed={!!item.collapsed}
-                    onToggle={collapse}
-                    onClose={close}
-                    row={{ index: i(), before: () => false, after: () => false }}
-                    reorder={false}
-                  />
-                </FailureBoundary>
+                <CollapseSurfaceContext.Provider value={collapseSurface()}>
+                  <FailureBoundary region="This tab item">
+                    <Show
+                      when={item.kind !== "query"}
+                      fallback={
+                        <SidebarItemView
+                          collection={collection}
+                          item={item}
+                          surfaceKey={key}
+                          collapsed={!!item.collapsed}
+                          onToggle={collapse}
+                          onClose={close}
+                          row={{ index: i(), before: () => false, after: () => false }}
+                          reorder={false}
+                        />
+                      }
+                    >
+                      <InlineExtraItem
+                        item={item as SidebarPage | SidebarBlock}
+                        index={i()}
+                        collection={collection}
+                        surfaceKey={key}
+                        collapsed={!!item.collapsed}
+                        onToggle={collapse}
+                        onClose={close}
+                      />
+                    </Show>
+                  </FailureBoundary>
+                </CollapseSurfaceContext.Provider>
               </SurfaceContext.Provider>
             );
           }}

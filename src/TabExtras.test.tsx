@@ -74,7 +74,10 @@ describe("ordinary tab extras (sidebar disabled)", () => {
     document.body.appendChild(root);
     const dispose = render(() => <TabExtras router={mainPaneRouter} />, root);
     try {
-      await expect.poll(() => root.querySelectorAll(".rs-item").length).toBe(2);
+      await expect.poll(() => root.querySelectorAll(".tab-extra-item").length).toBe(2);
+      expect(root.querySelectorAll(".tab-extras .rs-item")).toHaveLength(0);
+      expect(root.querySelector(".tab-extra-item-page .page-section .page-title")?.textContent).toContain(pageB.name);
+      expect(root.querySelector(".tab-extra-item-block .page-blocks .ls-block")).not.toBeNull();
       expect(root.querySelector(".tab-extras")?.textContent).toContain(pageB.name);
       expect(root.textContent).toContain("Reference body");
 
@@ -82,13 +85,13 @@ describe("ordinary tab extras (sidebar disabled)", () => {
       const firstToggle = root.querySelector<HTMLButtonElement>('[data-right-sidebar-item-toggle]')!;
       firstToggle.click();
       await expect.poll(() => mainPaneRouter.activeTab().extras?.[0]?.collapsed).toBe(true);
-      expect(root.querySelectorAll(".rs-item")[0].classList.contains("collapsed")).toBe(true);
-      expect(root.querySelectorAll(".rs-item-body")).toHaveLength(1);
+      expect(root.querySelectorAll(".tab-extra-item")[0].classList.contains("collapsed")).toBe(true);
+      expect(root.querySelectorAll(".tab-extra-body")).toHaveLength(1);
       root.querySelectorAll<HTMLButtonElement>('[data-right-sidebar-item-toggle]')[0].click();
       await expect.poll(() => mainPaneRouter.activeTab().extras?.[0]?.collapsed).toBe(false);
 
-      root.querySelector<HTMLButtonElement>(".rs-item .rs-close")!.click();
-      await expect.poll(() => root.querySelectorAll(".rs-item").length).toBe(1);
+      root.querySelector<HTMLButtonElement>(".tab-extra-item .rs-close")!.click();
+      await expect.poll(() => root.querySelectorAll(".tab-extra-item").length).toBe(1);
       expect(mainPaneRouter.activeTab().extras).toHaveLength(1);
       expect(mainPaneRouter.activeTab().extras?.[0]).toMatchObject({ kind: "page", name: pageB.name });
     } finally {

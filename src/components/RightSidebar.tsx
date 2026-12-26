@@ -269,7 +269,7 @@ export function RightSidebar(): JSX.Element {
 // retries once it opens. A load refused because another file holding the name
 // has unsaved work says so and re-runs once that page is replaceable, instead
 // of leaving an empty body observing nothing (GH #254 family, master 7bd793bd0).
-function useEnsurePage(
+export function useEnsurePage(
   name: () => string,
   kind: () => "journal" | "page",
   path: () => string | undefined,
@@ -351,7 +351,7 @@ export function SidebarItemView(props: {
  * Item toggles and header bulk actions retain the other operations.
  * The menu floats out of the item (the
  * item clips its overflow) and closes on an outside press or Escape. */
-function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
+export function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [pos, setPos] = createSignal({ top: 0, right: 0 });
   const menuId = `rs-item-menu-${createUniqueId()}`;

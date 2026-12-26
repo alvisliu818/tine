@@ -9152,7 +9152,8 @@ html.tine-embed-shading-accent .embed-block {
   gap: 4px;
 }
 .rs-actions-button,
-.rs-item-toggle {
+.rs-item-toggle,
+.tab-extra-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -9171,7 +9172,9 @@ html.tine-embed-shading-accent .embed-block {
 .rs-actions-button:hover,
 .rs-actions-button:focus-visible,
 .rs-item-toggle:hover,
-.rs-item-toggle:focus-visible {
+.rs-item-toggle:focus-visible,
+.tab-extra-toggle:hover,
+.tab-extra-toggle:focus-visible {
   color: var(--text-primary);
   background: var(--bg-tertiary);
 }
@@ -9209,8 +9212,83 @@ html.tine-embed-shading-accent .embed-block {
 }
 .tab-extras {
   margin: 24px 0 48px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-color);
+}
+.tab-extra-item {
+  position: relative;
+}
+.tab-extra-item + .tab-extra-item {
+  margin-top: 20px;
+}
+.tab-extra-item-block + .tab-extra-item-block {
+  margin-top: 4px;
+}
+.tab-extra-tools {
+  position: absolute;
+  inset-inline-start: -38px;
+  top: 8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 32px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.tab-extra-item:hover > .tab-extra-tools,
+.tab-extra-item:focus-within > .tab-extra-tools,
+.tab-extra-item.collapsed > .tab-extra-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tab-extra-item.collapsed > .tab-extra-tools {
+  opacity: 0.75;
+}
+.tab-extra-toggle {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 3px;
+}
+.tab-extra-toggle span {
+  transition: transform 0.1s ease;
+}
+.tab-extra-toggle[aria-expanded="true"] span {
+  transform: rotate(90deg);
+}
+.tab-extra-tools .rs-item-actions {
+  margin-inline-start: 0;
+}
+.tab-extra-collapsed {
+  padding: 4px 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-extra-loading {
+  min-height: 20px;
+}
+.tab-extra-missing {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-style: italic;
+}
+@media (hover: none), (pointer: coarse) {
+  .tab-extra-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (max-width: 640px) {
+  .tab-extra-tools {
+    inset-inline-start: -6px;
+    top: 2px;
+  }
 }
 .tab-extras .rs-item:last-child {
   margin-bottom: 0;

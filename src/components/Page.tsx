@@ -1041,7 +1041,7 @@ function openFullYamlFrontmatter(event: MouseEvent): void {
   if (open) void open();
 }
 
-function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.Element }): JSX.Element {
+export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
   // "Changed since you last looked": the routed single page only (ADR 0079).
@@ -1113,7 +1113,7 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
   const rootRow = (id: string, neighbours: AuthorNeighbors) => untrack(() => id === props.page.roots[0] || !!docNode(id)?.originatedFromPageHeader)
     ? <><Block id={id} authorNeighbors={neighbours} /><Show when={id === leadingHeaderId()}>{openingRow()}</Show></>
     : <Block id={id} authorNeighbors={neighbours} />;
-  const editSurface = () => pane.paneId === "main" ? "main" : `pane:${pane.paneId}`;
+  const editSurface = () => props.surface ?? (pane.paneId === "main" ? "main" : `pane:${pane.paneId}`);
   const owner = createOutlineOwner({ surface: editSurface(), get page() { return props.page.name; }, scope });
   // Every page section (including each journal day) owns its margin;
   // the available pane width chooses the tier, independent of route or split.
@@ -1417,6 +1417,36 @@ function PageSection(props: { page: FeedPage; routed: boolean; children?: JSX.El
       {props.children}
       <PageTypingTarget page={() => props.page} surface={editSurface()} />
     </div>
+  );
+}
+
+/** The ordinary page's reference sections for an embedded page copy (such as a
+ *  page appended into a tab with the reference sidebar disabled). */
+export function PageExtraReferences(props: { page: FeedPage }): JSX.Element {
+  return (
+    <>
+      <Show when={props.page.kind === "page" && !props.page.guide}>
+        <NamespaceHierarchy name={props.page.name} />
+        <FailureBoundary region="Tagged Pages"><TaggedPages name={props.page.name} /></FailureBoundary>
+      </Show>
+      <Show
+        when={props.page.kind === "page" && !props.page.guide && tagTableEnabled(props.page.name) && !isPublishedExport()}
+        fallback={
+          <Show when={!props.page.guide}>
+            <FailureBoundary region="Linked References">
+              <LinkedReferences name={props.page.name} />
+            </FailureBoundary>
+          </Show>
+        }
+      >
+        <TagPageTable pageName={props.page.name} />
+      </Show>
+      <Show when={!props.page.guide}>
+        <FailureBoundary region="Unlinked References">
+          <UnlinkedReferences name={props.page.name} />
+        </FailureBoundary>
+      </Show>
+    </>
   );
 }
 
