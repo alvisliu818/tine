@@ -577,7 +577,7 @@ describe("top bar pane tabs", () => {
     expect(layoutFlatRow(row(leaf("A"), col(leaf("B"), leaf("C"))))).toBeNull();
   });
 
-  it("gives the top bar the tabs of a left-right split and of a maximized pane, not of stacked splits", () => {
+  it("gives the top bar the tabs of a left-right split and of a maximized pane, not of stacked-below panes", () => {
     resetPaneLayoutToSingle(pageSnapshot("Main"));
     expect(topbarPaneIds()).toEqual(["main"]);
     const right = splitPane("main", "row")!;
@@ -590,13 +590,61 @@ describe("top bar pane tabs", () => {
     expect(topbarPaneIds()).toEqual([right]);
     expect(togglePaneMaximize(right)).toBe(true);
     expect(topbarPaneIds()).toEqual(["main", right, third]);
-    // A stacked layout goes back to a strip above each pane.
+    // A stacked layout keeps the top pane's tab in the top bar; the pane below
+  // keeps a strip of its own.
     expect(restorePaneLayout(
       col(leaf("main"), leaf("pane-9")),
       new Map([["main", pageSnapshot("Main")], ["pane-9", pageSnapshot("Below")]]),
       "main"
     )).toBe(true);
-    expect(topbarPaneIds()).toBeNull();
+    expect(topbarPaneIds()).toEqual(["main"]);
+    expect(topbarPaneStrips()).toEqual([{ paneId: "main", share: 1 }]);
+  });
+
+  it("keeps the top pane of each stacked column in the top bar with the column's width share", () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.4,
+        children: [
+          leaf("main"),
+          { kind: "split", dir: "col", ratio: 0.5, children: [leaf("pane-2"), leaf("pane-3")] },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("Main")],
+        ["pane-2", pageSnapshot("Top right")],
+        ["pane-3", pageSnapshot("Bottom right")],
+      ]),
+      "main"
+    );
+    expect(topbarPaneIds()).toEqual(["main", "pane-2"]);
+    const strips = topbarPaneStrips()!;
+    expect(strips[0].share).toBeCloseTo(0.4);
+    expect(strips[1].share).toBeCloseTo(0.6);
+    expect(strips.map((strip) => strip.paneId)).not.toContain("pane-3");
+
+    // A horizontal band inside the top of a stacked layout also shows in the bar.
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "col",
+        ratio: 0.4,
+        children: [
+          { kind: "split", dir: "row", ratio: 0.25, children: [leaf("main"), leaf("pane-2")] },
+          leaf("pane-3"),
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("Top left")],
+        ["pane-2", pageSnapshot("Top right")],
+        ["pane-3", pageSnapshot("Bottom")],
+      ]),
+      "main"
+    );
+    expect(topbarPaneIds()).toEqual(["main", "pane-2"]);
+    expect(topbarPaneStrips()!.map((strip) => strip.share)).toEqual([0.25, 0.75]);
   });
 
   it("weights top-bar strips by the pane widths, including nested and dragged splits", () => {

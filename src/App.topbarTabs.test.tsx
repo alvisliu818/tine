@@ -85,23 +85,30 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
       panes.togglePaneMaximize("pane-2");
       expect(strips()).toHaveLength(2);
 
-      // Stacked panes: the top bar goes back to a spacer and each pane has its own strip.
+      // Stacked panes: the top pane keeps its strip in the top bar, and only the
+      // pane below keeps its own strip above the pane.
       panes.restorePaneLayout(col(leaf("main"), leaf("pane-2")), pair, "main");
-      expect(host.querySelectorAll("header.topbar .tab-bar")).toHaveLength(0);
-      expect(host.querySelector("header.topbar .topbar-spacer")).not.toBeNull();
+      expect(strips().map((strip) => strip.dataset.tabStripPaneId)).toEqual(["main"]);
+      expect(strips()[0].querySelector(".tab-title")?.textContent).toBe("Left");
+      expect(host.querySelector("header.topbar .topbar-spacer")).toBeNull();
       const bars = [...host.querySelectorAll<HTMLElement>(".pane-leaf > .tab-bar.pane-tab-bar")];
-      expect(bars.map((bar) => bar.dataset.tabStripPaneId)).toEqual(["main", "pane-2"]);
-      expect(bars.map((bar) => bar.querySelector(".tab-title")?.textContent)).toEqual(["Left", "Right"]);
+      expect(bars.map((bar) => bar.dataset.tabStripPaneId)).toEqual(["pane-2"]);
+      expect(bars.map((bar) => bar.querySelector(".tab-title")?.textContent)).toEqual(["Right"]);
 
-      // A mixed tree (a pane beside a stacked pair) is not one band: strips stay in the panes.
+      // A mixed tree (a pane beside a stacked pair): the top-edge panes (left
+      // and right-top) share the top bar, the stacked-below pane keeps its own.
       panes.restorePaneLayout(
         row(leaf("main"), col(leaf("pane-2"), leaf("pane-3"))),
         new Map([["main", pageSnapshot("Left")], ["pane-2", pageSnapshot("Right")], ["pane-3", pageSnapshot("Third")]]),
         "main"
       );
-      expect(host.querySelectorAll("header.topbar .tab-bar")).toHaveLength(0);
-      expect(host.querySelector("header.topbar .topbar-spacer")).not.toBeNull();
-      expect(host.querySelectorAll(".pane-leaf > .tab-bar.pane-tab-bar")).toHaveLength(3);
+      expect(strips().map((strip) => strip.dataset.tabStripPaneId)).toEqual(["main", "pane-2"]);
+      expect(strips().map((strip) => strip.querySelector(".tab-title")?.textContent)).toEqual(["Left", "Right"]);
+      expect(strips().map((strip) => strip.style.flexGrow)).toEqual(["0.5", "0.5"]);
+      expect(host.querySelector("header.topbar .topbar-spacer")).toBeNull();
+      const mixedBars = [...host.querySelectorAll<HTMLElement>(".pane-leaf > .tab-bar.pane-tab-bar")];
+      expect(mixedBars.map((bar) => bar.dataset.tabStripPaneId)).toEqual(["pane-3"]);
+      expect(mixedBars.map((bar) => bar.querySelector(".tab-title")?.textContent)).toEqual(["Third"]);
     } finally { dispose(); }
   });
 
