@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { batchViewportChanges, cachedScrollContainer, preserveAboveViewport, scrollContainer, trackViewportAnchor } from "./scrollContainer";
+import { batchViewportChanges, cachedScrollContainer, keepRowThroughReflow, preserveAboveViewport, scrollContainer, trackReadingLine, trackViewportAnchor } from "./scrollContainer";
 import { observeNear, resetNearObserverForTests } from "./lazyObserve";
 import { createSignal, createRoot } from "solid-js";
 import { render } from "solid-js/web";
@@ -310,3 +310,133 @@ describe("GH #944: the reader's text holds when a query above it reruns", () => 
     } finally { Reflect.deleteProperty(document, "elementFromPoint"); }
   });
 });
+
+/** A pane's scroller (its top at 40, 800 wide) holding one 90px row 27px below the view's top, under a
+ *  pinned bar that covers the view's first 20px. `row.top` is the row's place in the scroller's content;
+ *  a read sees it as the reader does, `row.top - scrollTop`. */
+function mountReadingLine() {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
+  const root = document.createElement("div"), bar = document.createElement("div");
+  bar.className = "page-breadcrumb-sticky";
+  root.append(bar); document.body.append(root);
+  const state = { width: 800, scrollTop: 0, rowTop: 27, rowHeight: 90, writes: 0 };
+  let block: HTMLElement, row: HTMLElement;
+  vi.spyOn(root, "getBoundingClientRect").mockImplementation(() => ({ top: 40, left: 0, width: state.width, bottom: 640 }) as DOMRect);
+  Object.defineProperty(root, "clientWidth", { configurable: true, get: () => state.width });
+  Object.defineProperty(root, "scrollTop", { configurable: true, get: () => state.scrollTop, set: (value: number) => { state.writes++; state.scrollTop = value; } });
+  const draw = () => {
+    block = document.createElement("div"); block.className = "ls-block"; block.dataset.blockId = "b1";
+    row = document.createElement("div"); row.className = "block-main"; block.append(row); root.append(block);
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => ({ top: state.rowTop - state.scrollTop, height: state.rowHeight }) as DOMRect);
+  };
+  draw();
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: (_x: number, y: number) => {
+    if (y < 60) return bar;
+    const top = state.rowTop - state.scrollTop;
+    return y >= top && y < top + state.rowHeight ? row : root;
+  } });
+  const stop = trackReadingLine(root);
+  return { state, resize, redraw() { block.remove(); draw(); }, remove() { block.remove(); },
+    dispose() { stop(); Reflect.deleteProperty(document, "elementFromPoint"); } };
+}
+
+describe("the reader's line through a reflow", () => {
+  // Reading: the line first in view is 72 in the view (32 below the scroller's top), half-way down its row.
+  const read = (view: ReturnType<typeof mountReadingLine>) => view.state.rowTop = 27 + view.state.scrollTop;
+
+  it("goes back once the scroller reflows to a new width, and an ordinary scroll writes nothing", () => {
+    const view = mountReadingLine();
+    try {
+      view.state.scrollTop = 200; read(view);
+      rootScroll(view);
+      expect(view.state.writes).toBe(0);
+      // A sidebar opens: the pane narrows to 400, the row wraps to twice its height, and the browser's
+      // own anchoring moves the scroll offset with the block above it.
+      Object.assign(view.state, { width: 400, rowHeight: 180, rowTop: 800, scrollTop: 700 });
+      rootScroll(view);
+      // Half-way down the 180px row again, 32 below the scroller's top.
+      expect(view.state.scrollTop).toBe(800 + 90 - 72);
+      expect(view.state.writes).toBe(1);
+      // The scroll that correction causes changes nothing more.
+      rootScroll(view);
+      expect(view.state.writes).toBe(1);
+    } finally { view.dispose(); }
+  });
+
+  it("is put back by the resize observer when no scroll reported the reflow", () => {
+    const view = mountReadingLine();
+    try {
+      rootScroll(view);
+      // The browser anchored nothing here (the scroll offset stayed): only the scroller's box changed.
+      Object.assign(view.state, { width: 400, rowHeight: 180, rowTop: 27 + 60 });
+      view.resize();
+      expect(view.state.scrollTop).toBe(87 + 90 - 72);
+    } finally { view.dispose(); }
+  });
+
+  it("finds the row again by its block once the reflow re-rendered it, and leaves a row that is gone alone", () => {
+    const view = mountReadingLine();
+    try {
+      rootScroll(view);
+      // The reflow re-rendered the row: another element for the same block.
+      view.redraw();
+      Object.assign(view.state, { width: 400, rowHeight: 180, rowTop: 800, scrollTop: 700 });
+      rootScroll(view);
+      expect(view.state.scrollTop).toBe(800 + 90 - 72);
+      // A row that is gone (another page took the scroller) is left to the browser's own anchoring.
+      view.remove();
+      Object.assign(view.state, { width: 800, rowTop: 900, scrollTop: 800 });
+      rootScroll(view);
+      expect(view.state.writes).toBe(1);
+    } finally { view.dispose(); }
+  });
+});
+
+it("keeps the row a person acted on where it was, in place of the reader's line, through one reflow", () => {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
+  // A scroller (top 40, 800 wide) with the reader's row at its top, under a pinned bar, and a second row
+  // 300 below its top: the block a person opened in the right sidebar.
+  const root = document.createElement("div"), bar = document.createElement("div");
+  root.style.overflowY = "auto"; bar.className = "page-breadcrumb-sticky";
+  root.append(bar); document.body.append(root);
+  const state = { width: 800, scrollTop: 0, readerTop: 27, readerHeight: 90, actedTop: 340 };
+  const rows = ["reader", "acted"].map((id) => {
+    const block = document.createElement("div"); block.className = "ls-block"; block.dataset.blockId = id;
+    const row = document.createElement("div"); row.className = "block-main"; block.append(row); root.append(block);
+    return row;
+  });
+  const topOf = (row: HTMLElement) => (row === rows[0] ? state.readerTop : state.actedTop) - state.scrollTop;
+  vi.spyOn(root, "getBoundingClientRect").mockImplementation(() => ({ top: 40, left: 0, width: state.width, bottom: 640 }) as DOMRect);
+  Object.defineProperty(root, "clientWidth", { configurable: true, get: () => state.width });
+  Object.defineProperty(root, "scrollTop", { configurable: true, get: () => state.scrollTop, set: (value: number) => { state.scrollTop = value; } });
+  for (const row of rows) vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => ({ top: topOf(row), height: row === rows[0] ? state.readerHeight : 60 }) as DOMRect);
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: (_x: number, y: number) => {
+    if (y < 60) return bar;
+    return y >= topOf(rows[0]) && y < topOf(rows[0]) + state.readerHeight ? rows[0] : root;
+  } });
+  const stop = trackReadingLine(root);
+  const scroll = () => root.dispatchEvent(new Event("scroll"));
+  try {
+    scroll();
+    keepRowThroughReflow(rows[1]);
+    // The sidebar opens: the pane narrows, the reader's row wraps to twice its height and pushes the
+    // acted-on row 120 down.
+    Object.assign(state, { width: 400, readerHeight: 180, actedTop: 340 + 120 });
+    resize();
+    // The acted-on row is 300 below the scroller's top again; the reader's line moved for it.
+    expect(state.scrollTop).toBe(120);
+    expect(topOf(rows[1])).toBe(340);
+    // One reflow only: the next one keeps the reader's line (read again above, 165/180 into the row), as before.
+    scroll();
+    Object.assign(state, { width: 800, readerHeight: 90, actedTop: 460 });
+    resize();
+    expect(topOf(rows[0]) + (165 / 180) * state.readerHeight).toBeCloseTo(72);
+    expect(state.scrollTop).toBeCloseTo(37.5);
+  } finally { stop(); Reflect.deleteProperty(document, "elementFromPoint"); }
+});
+
+function rootScroll(view: ReturnType<typeof mountReadingLine>) {
+  document.body.querySelector(":scope > div")!.dispatchEvent(new Event("scroll"));
+}

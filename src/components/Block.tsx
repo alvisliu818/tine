@@ -380,7 +380,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
           // GH #726: a nested result/embed row owns its menu (contextMenuPolicy).
           if (!ownsBlockContextMenu(e.target, mainEl) || !shouldOpenBlockContextMenu(e.target)) return;
           e.preventDefault();
-          openContextMenu(e.clientX, e.clientY, rowHost()?.id ?? props.id);
+          openContextMenu(e.clientX, e.clientY, rowHost()?.id ?? props.id, mainEl);
         }}
       >
         <Show when={!blockEmbedHost() && !bulletless()}>

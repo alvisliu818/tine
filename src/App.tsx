@@ -160,6 +160,7 @@ import { initSettingsLayout } from "./settingsLayout";
 import { initCodeDisplay } from "./codeDisplay";
 import { initStickyParents } from "./stickyParents";
 import { initContentWidths } from "./contentWidth";
+import { trackReadingLine } from "./scrollContainer";
 import { MAIN_WINDOW_ID, isElementNode, isHTMLElementNode, isNodeValue, mainWindow, newResizeObserver, registeredWindows, requestFrame, useWindowId, windowOf } from "./windowRealm";
 
 
@@ -406,6 +407,8 @@ function PaneScroller(props: {
     // A hidden window (close, reload, minimize) records the place while the
     // graph is still live; the save it marks is picked up by the close flush.
     const onVisibility = () => { if (scroller.ownerDocument.visibilityState === "hidden") capture(); };
+    // A sidebar opening or a pane splitting reflows this pane to a new width: the reader's line stays put.
+    onCleanup(trackReadingLine(scroller));
     view.addEventListener("pagehide", capture);
     view.addEventListener("beforeunload", capture);
     scroller.ownerDocument.addEventListener("visibilitychange", onVisibility);

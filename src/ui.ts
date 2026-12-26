@@ -33,6 +33,7 @@ export { appearancePreference, theme, resolveTheme, applyTheme, setAppearancePre
 export type { ThemePreference } from "./themePreference";
 import { theme, setAppearancePreference } from "./themePreference";
 import { isHTMLElementNode, onEachWindow, windowOf } from "./windowRealm";
+import { keepRowThroughReflow } from "./scrollContainer";
 import { sameSidebarQuery, sidebarQueryKey, validSidebarQuery, type SidebarQuery } from "./sidebarQuery";
 export type { SidebarQuery };
 
@@ -1145,12 +1146,16 @@ export function openPageInSidebar(
   setRightSidebar([{ kind: "page", name, pageKind, path }, ...compatible]);
   focusOpenedSidebarItem();
 }
+/** `from` is the row the person acted on (a Shift-clicked bullet, the block under its right-click menu):
+ *  the sidebar this opens narrows the main pane, and that block stays where it is in the view. */
 export function openBlockInSidebar(ref: {
   uuid: string;
   page: string;
   pageKind: "journal" | "page";
   path?: string;
-}) {
+}, from?: Element) {
+  const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
+  if (row) keepRowThroughReflow(row);
   setRightSidebarOpen(true);
   const existing = rightSidebar().findIndex((i) => i.kind === "block" && i.uuid === ref.uuid);
   if (existing >= 0) {
@@ -1299,7 +1304,7 @@ export async function pruneSidebarBlocks(): Promise<void> {
 export type SheetCellRemoveCtx = { rowId?: string; gridId?: string; col?: number };
 
 export type CtxTarget =
-  | { kind: "block"; blockId: string }
+  | { kind: "block"; blockId: string; row?: Element }
   | {
       kind: "page";
       name: string;
@@ -1333,8 +1338,8 @@ export interface ContextMenuAction {
 export const [contextMenu, setContextMenu] = graphScopedSignal<
   { x: number; y: number } & CtxTarget
 >();
-export function openContextMenu(x: number, y: number, blockId: string) {
-  setContextMenu({ x, y, kind: "block", blockId });
+export function openContextMenu(x: number, y: number, blockId: string, row?: Element) {
+  setContextMenu({ x, y, kind: "block", blockId, row });
 }
 export function openPageContextMenu(
   x: number,

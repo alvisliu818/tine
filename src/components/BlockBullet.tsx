@@ -25,7 +25,7 @@ export function BlockBullet(props: { id: string; owner: string; closed: boolean;
       e.stopPropagation();
       if (bulletDragMoved()) return;
       switch (internalLinkDest(e)) {
-        case "sidebar": openDurableBlock(props.id, "sidebar"); break;
+        case "sidebar": openDurableBlock(props.id, "sidebar", e.currentTarget); break;
         case "background": openDurableBlock(props.id, "tab"); break;
         case "pane": openDurableBlock(props.id, "pane"); break;
         default: props.open();

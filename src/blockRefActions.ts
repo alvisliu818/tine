@@ -47,10 +47,11 @@ import { soleBlockMacro } from "./render/parse";
 import { isAnnotationBlock } from "./editor/annotation";
 import { embedHostSource, embedRootFold, setEmbedRootFold } from "./components/macroFold";
 
-/** Open a block in the sidebar, a new tab, the other pane, or a floating window. Synchronous: no save. */
-export function openDurableBlock(id: string, destination: "sidebar" | "tab" | "pane" | "floating"): void {
+/** Open a block in the sidebar, a new tab, the other pane, or a floating window. Synchronous: no save.
+ *  `from` is the element the person acted on; in the sidebar's case its block keeps its place. */
+export function openDurableBlock(id: string, destination: "sidebar" | "tab" | "pane" | "floating", from?: Element): void {
   const ref = blockRef(id);
-  if (destination === "sidebar") openBlockInSidebar(ref);
+  if (destination === "sidebar") openBlockInSidebar(ref, from);
   else {
     const route = { kind: "page" as const, name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) };
     if (destination === "pane") openRouteInOtherPane(route);

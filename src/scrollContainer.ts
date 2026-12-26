@@ -96,6 +96,78 @@ export function trackViewportAnchor(host: HTMLElement): () => void {
   return shared.retain(host);
 }
 
+/** The bars that pin to a scroller's top and cover the rows scrolling under them. */
+const STICKY_BARS = ".sticky-ancestor, .page-breadcrumb-sticky, .seen-header";
+
+/** A place in the scroller the reader is at: the outline row holding it, its share of the row's height
+ *  (0 is the row's top; a row re-wraps to more lines at a narrower width, and a line keeps its share of
+ *  the row), how far below the scroller's top it stood, and the scroller's width it was read at. */
+interface ReadingAnchor { row: HTMLElement; id: string; share: number; y: number; width: number }
+
+/** The line first in view that no pinned bar covers, as its row and place in it. Bounded probes down
+ *  the view (finely past the bars and ancestor pins, then coarsely past a tall page header), never a
+ *  scan of the rows; null when no outline row is in view. */
+function readingLineOf(root: HTMLElement): ReadingAnchor | null {
+  const box = root.getBoundingClientRect();
+  const x = box.left + box.width * 0.35;
+  for (let y = box.top + root.clientTop + 2, tries = 0; tries < 10 && y < box.bottom; tries++, y += tries < 4 ? 30 : 120) {
+    const hit = elementFromPointIn(root, x, y);
+    if (!hit || !root.contains(hit) || hit.closest(STICKY_BARS)) continue;
+    const block = hit.closest<HTMLElement>(".ls-block[data-block-id]");
+    const row = block?.querySelector<HTMLElement>(":scope > .block-main");
+    const rect = row?.getBoundingClientRect();
+    if (!block || !row || !rect || rect.height <= 0) continue;
+    return { row, id: block.dataset.blockId ?? "", share: (y - rect.top) / rect.height, y: y - box.top, width: root.clientWidth };
+  }
+  return null;
+}
+
+/** The row a person just acted on, per scroller (a block they opened in the right sidebar): through the
+ *  next reflow it stays where it is, in place of the reader's line. */
+const keptRows = new WeakMap<Element, ReadingAnchor>();
+
+/** Keep `row` where it is in its scroller's view through the next reflow: the sidebar this action opens
+ *  narrows the pane, and the reader's line would otherwise be what stays. One reflow, or one scroll
+ *  without one, ends it; a scroller without `trackReadingLine` is left to the browser. */
+export function keepRowThroughReflow(row: HTMLElement): void {
+  const root = cachedScrollContainer(row);
+  if (root) keptRows.set(root, { row, id: row.closest<HTMLElement>(".ls-block")?.dataset.blockId ?? "", share: 0,
+    y: row.getBoundingClientRect().top - root.getBoundingClientRect().top, width: root.clientWidth });
+}
+
+/** Put `place` back where the reader left it. The row is found again by its block when the reflow
+ *  re-rendered it. A row that is gone (another page took the scroller) is left to the browser's own
+ *  anchoring. */
+function scrollToPlace(root: HTMLElement, place: ReadingAnchor): void {
+  const row = place.row.isConnected && root.contains(place.row) ? place.row
+    : root.querySelector<HTMLElement>(`.ls-block[data-block-id="${place.id.replace(/["\\]/g, "\\$&")}"] > .block-main`);
+  const rect = row?.getBoundingClientRect();
+  if (!row || !rect || rect.height <= 0) return;
+  const delta = rect.top + place.share * rect.height - root.getBoundingClientRect().top - place.y;
+  if (Math.abs(delta) > 0.5) root.scrollTop += delta;
+}
+
+/** Keep the reader's place through a reflow of `root` to a new width (a sidebar opens or closes, a pane
+ *  splits, the interface zoom changes). The browser's own anchoring holds the top of the block that
+ *  begins above the view, so a block that wraps to more lines carries the line the reader is on down
+ *  with it. Each scroll re-reads where the reader is (one hit test); once the width changed, a row kept
+ *  with `keepRowThroughReflow` goes back first, else that line. Returns the release. */
+export function trackReadingLine(root: HTMLElement): () => void {
+  let line = readingLineOf(root);
+  const sync = () => {
+    const kept = keptRows.get(root);
+    keptRows.delete(root);
+    // The kept row stands in for the reader's line through the one reflow that follows it.
+    if (kept && kept.width !== root.clientWidth) { if (kept.row.isConnected && root.contains(kept.row)) scrollToPlace(root, kept); }
+    else if (line && root.clientWidth !== line.width) scrollToPlace(root, line);
+    line = readingLineOf(root);
+  };
+  root.addEventListener("scroll", sync, { passive: true });
+  const resize = newResizeObserver(root, sync);
+  resize?.observe(root);
+  return () => { root.removeEventListener("scroll", sync); resize?.disconnect(); };
+}
+
 /** Solid defers DOM writes until every entry has supplied its before geometry.
  * Only one anchor per root is needed, then one restore after the DOM commit. */
 export function batchViewportChanges(change: () => void): void {

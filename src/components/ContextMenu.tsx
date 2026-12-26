@@ -193,7 +193,7 @@ export function ContextMenu(): JSX.Element {
           >
             <Switch>
               <Match when={m().kind === "block"}>
-                <BlockMenu id={(m() as { blockId: string }).blockId} x={m().x} y={m().y} close={close} />
+                <BlockMenu id={(m() as { blockId: string }).blockId} row={(m() as { row?: Element }).row} x={m().x} y={m().y} close={close} />
               </Match>
               <Match when={m().kind === "blockref"}>
                 <BlockRefMenu
@@ -370,7 +370,7 @@ function CopyAsSubmenu(props: { items: MenuAction[]; page?: boolean; close: () =
   </div>;
 }
 
-function BlockMenu(props: { id: string; x: number; y: number; close: () => void }): JSX.Element {
+function BlockMenu(props: { id: string; row?: Element; x: number; y: number; close: () => void }): JSX.Element {
   // Margin dialogue: words selected in this block's rendered text when the menu
   // opened (the menu's own focus change can clear the DOM selection later).
   const commentSelection = renderedSelectionIn(props.id);
@@ -413,7 +413,7 @@ function BlockMenu(props: { id: string; x: number; y: number; close: () => void 
 
       <Show when={!readOnly() || headingsWritable()}><div class="ctx-sep" /></Show>
 
-      <For each={blockActions(props.id, props.x, props.y, commentSelection)}>
+      <For each={blockActions(props.id, props.x, props.y, commentSelection, props.row)}>
         {(it) => (
           <div
             class="ctx-item"
@@ -1303,7 +1303,7 @@ function favoriteAction(id: string): MenuAction {
     : { label: msg("favorites-block-action"), run: () => void favoriteBlock(id) };
 }
 
-function blockActions(id: string, x: number, y: number, commentSelection: ReturnType<typeof renderedSelectionIn> = null): MenuAction[] {
+function blockActions(id: string, x: number, y: number, commentSelection: ReturnType<typeof renderedSelectionIn> = null, row?: Element): MenuAction[] {
   const selected = selectedIds();
   const multi = selected.length > 1 && selected.includes(id);
   const commentRoot = threadRootOf(id);
@@ -1327,7 +1327,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
   if (!writable) {
     return [
       ...authorActions,
-      { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar"); } },
+      { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar", row); } },
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
       ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
@@ -1341,7 +1341,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     ];
   }
   return [
-    { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar"); } },
+    { label: msg("context-menu-ui-open-in-sidebar"), run: () => { openDurableBlock(id, "sidebar", row); } },
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),

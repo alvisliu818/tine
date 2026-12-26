@@ -17,7 +17,7 @@ export function BlockRefCountBadge(props: { id: string; hidden?: boolean; open: 
         title={t("editor-block-open-block-references-shift-click-sidebar")}
         onClick={(e) => {
           e.stopPropagation();
-          if (e.shiftKey) openDurableBlock(props.id, "sidebar");
+          if (e.shiftKey) openDurableBlock(props.id, "sidebar", e.currentTarget);
           else props.toggle();
         }}
       >
