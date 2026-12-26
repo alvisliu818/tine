@@ -3,7 +3,7 @@ import { backend } from "../backend";
 import { render } from "solid-js/web";
 import { Settings } from "./Settings";
 import { closeSettings, openSettings } from "../ui";
-import { autoHideScrollbars, resetAutoHideScrollbarsForTests } from "../autoHideScrollbars";
+import { autoHideHorizontalScrollbars, autoHideScrollbars, resetAutoHideScrollbarsForTests } from "../autoHideScrollbars";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -14,7 +14,7 @@ afterEach(() => {
   resetAutoHideScrollbarsForTests(true);
 });
 
-it("offers the hide-scrollbars-by-default switch and persists it", async () => {
+it("offers separate vertical and horizontal hide-scrollbars switches and persists each", async () => {
   const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
   const root = document.createElement("div");
   document.body.append(root);
@@ -32,5 +32,15 @@ it("offers the hide-scrollbars-by-default switch and persists it", async () => {
   expect(autoHideScrollbars()).toBe(false);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(saved).toHaveBeenCalledWith("auto_hide_scrollbars", false);
+
+  const horizontalField = root.querySelector('.settings-field[data-setting-id="settings-ui-auto-hide-horizontal-scrollbars"]');
+  expect(horizontalField).not.toBeNull();
+  const horizontalToggle = horizontalField!.querySelector<HTMLButtonElement>(".settings-toggle")!;
+  expect(horizontalToggle.getAttribute("aria-checked")).toBe("true");
+  horizontalToggle.click();
+  await tick();
+  expect(autoHideHorizontalScrollbars()).toBe(false);
+  expect(horizontalToggle.getAttribute("aria-checked")).toBe("false");
+  expect(saved).toHaveBeenCalledWith("auto_hide_horizontal_scrollbars", false);
   dispose();
 });

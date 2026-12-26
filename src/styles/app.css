@@ -37,7 +37,7 @@ body {
   --ls-block-content-pad-y: 2px;
   /* Width of the sidebar's drag-to-resize strip, and of the gutter the sidebar
      reserves so that strip never lands on top of the scrollbar (GH #435). */
-  --sidebar-resizer-width: 7px;
+  --sidebar-resizer-width: 4px;
   /* Mobile CSS zoom scales vh/vw lengths but not the viewport itself. Fixed
      surfaces divide those lengths by --interface-zoom; native desktop uses 1. */
   --interface-zoom: 1;
@@ -219,12 +219,14 @@ html[data-system-insets="native-viewport"] {
   }
 }
 
-/* Auto-hide scrollbars (device preference, default ON): resting scrollbars are
-   invisible but keep their layout, so a drag still hits the native thumb. The
-   controller (autoHideScrollbars.ts) marks the scroll container whose bar the
-   pointer rests on / a finger holds with `data-scrollbar-reveal`; that restores
-   the visible colour. Declared after the coarse-pointer rules so the preference
-   also wins on touch screens; forced-colors keeps native contrast. */
+/* Auto-hide scrollbars (device preferences, both default ON): resting scrollbars
+   are invisible but keep their layout, so a drag still hits the native thumb.
+   The vertical and horizontal choices are independent. The controller
+   (autoHideScrollbars.ts) marks the scroll container whose bar the pointer rests
+   on / a finger holds with `data-scrollbar-reveal="vertical|horizontal"` (or
+   both, space-separated); that restores the visible colour for those axes.
+   Declared after the coarse-pointer rules so the preference also wins on touch
+   screens; forced-colors keeps native contrast. */
 @media (forced-colors: none) {
   html[data-auto-hide-scrollbars="true"] {
     scrollbar-color: transparent transparent;
@@ -248,7 +250,7 @@ html[data-system-insets="native-viewport"] {
     .settings-pane-body,
     .settings-nav,
     .page-breadcrumb-menu
-  )[data-scrollbar-reveal="true"] {
+  )[data-scrollbar-reveal~="vertical"] {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 
@@ -256,16 +258,73 @@ html[data-system-insets="native-viewport"] {
      the hidden state from the root above; the hovered one restores its colour.
      Code cards and wide tables keep `scrollbar-color: auto` so their own
      ::-webkit-scrollbar strips draw the revealed thumb instead. */
-  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal="true"]:not(.code-block):not(.md-table-wrap) {
+  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  /* Horizontal-only scrollers follow the horizontal preference independently
+     of the vertical one (standard scrollbar-color cannot colour axes apart, so
+     this opt-out is how the horizontal bar stays visible when the vertical bar
+     is hidden, and vice versa). */
+  html[data-auto-hide-scrollbars="true"] :is(
+    #sidebar-favorites-list,
+    .sheet-scroll,
+    .tag-page-table,
+    .math > span,
+    .query-block .sheet-board,
+    .calc-wrap .block-editor,
+    .block-editor.code-edit,
+    .cm6-block-editor:has(.code-edit) .cm-scroller,
+    .cm6-block-editor.calc-wrap .cm-scroller,
+    .v2-table-wrap[data-horizontal-scroll="true"],
+    .mobile-keyboard-toolbar-nav,
+    .mobile-navigation-toolbar .navigation-actions
+  ) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  html[data-auto-hide-horizontal-scrollbars="true"] :is(
+    #sidebar-favorites-list,
+    .sheet-scroll,
+    .tag-page-table,
+    .math > span,
+    .query-block .sheet-board,
+    .calc-wrap .block-editor,
+    .block-editor.code-edit,
+    .cm6-block-editor:has(.code-edit) .cm-scroller,
+    .cm6-block-editor.calc-wrap .cm-scroller,
+    .v2-table-wrap[data-horizontal-scroll="true"],
+    .mobile-keyboard-toolbar-nav,
+    .mobile-navigation-toolbar .navigation-actions
+  ) {
+    scrollbar-color: transparent transparent;
+  }
+  html[data-auto-hide-horizontal-scrollbars="true"] :is(
+    #sidebar-favorites-list,
+    .sheet-scroll,
+    .tag-page-table,
+    .math > span,
+    .query-block .sheet-board,
+    .calc-wrap .block-editor,
+    .block-editor.code-edit,
+    .cm6-block-editor:has(.code-edit) .cm-scroller,
+    .cm6-block-editor.calc-wrap .cm-scroller,
+    .v2-table-wrap[data-horizontal-scroll="true"],
+    .mobile-keyboard-toolbar-nav,
+    .mobile-navigation-toolbar .navigation-actions
+  )[data-scrollbar-reveal~="horizontal"] {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }
 
 /* The code card and wide table strips draw with ::-webkit-scrollbar; keep that
-   custom geometry while auto-hide governs their thumb colour (codeBlock.css /
-   tableWrap.css). Only on fine pointers: touch keeps a standard hidden bar. */
+   custom geometry while auto-hide governs their thumb colour per axis
+   (codeBlock.css / tableWrap.css). `scrollbar-color: auto` is required because
+   standard scrollbar-color is inherited from the pane and would otherwise
+   override the WebKit axis selectors. Only on fine pointers: touch keeps a
+   standard hidden bar. */
 @media (forced-colors: none) and (pointer: fine) {
-  html[data-auto-hide-scrollbars="true"] :is(.code-block, .md-table-wrap) {
+  html[data-auto-hide-scrollbars="true"] :is(.code-block, .md-table-wrap),
+  html[data-auto-hide-horizontal-scrollbars="true"] :is(.code-block, .md-table-wrap) {
     scrollbar-color: auto;
   }
 }

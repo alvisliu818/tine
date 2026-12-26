@@ -223,11 +223,11 @@ html[data-theme="dark"] {
   html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu::-webkit-scrollbar-thumb {
     background: transparent;
   }
-  html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb {
+  html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb {
     background: var(--border-color);
     background: color-mix(in srgb, var(--text-muted) 32%, transparent);
   }
-  html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:hover {
+  html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:hover {
     background: color-mix(in srgb, var(--text-muted) 50%, transparent);
   }
 }

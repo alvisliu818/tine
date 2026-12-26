@@ -3046,6 +3046,8 @@ export interface MessageArgs {
   "settings-ui-appearance": {};
   "settings-ui-asset-names": {};
   "settings-ui-auto-enable-dim-inactive-blocks-t-b-when-entering": {};
+  "settings-ui-auto-hide-horizontal-scrollbars": {};
+  "settings-ui-auto-hide-horizontal-scrollbars-hint": {};
   "settings-ui-auto-hide-scrollbars": {};
   "settings-ui-auto-hide-scrollbars-hint": {};
   "settings-ui-auto-pair-brackets-quotes": {};
@@ -3513,6 +3515,7 @@ export interface MessageArgs {
   "toast-repeat-count": { "count": string | number };
   "toast-save-asset-format-failed": {};
   "toast-save-auto-embed-failed": {};
+  "toast-save-auto-hide-horizontal-scrollbars-failed": {};
   "toast-save-auto-hide-scrollbars-failed": {};
   "toast-save-automatic-updates-failed": {};
   "toast-save-brackets-failed": {};

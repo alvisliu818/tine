@@ -10,6 +10,9 @@
 #sidebar-favorites-list {
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  /* Reach the sidebar's trailing padding so long labels use that space instead
+     of leaving a wide blank strip beside the horizontal scroll range. */
+  margin-inline-end: -8px;
 }
 
 @media (pointer: fine) {
@@ -20,10 +23,10 @@
 }
 
 @media (pointer: fine) and (forced-colors: none) {
-  html[data-auto-hide-scrollbars="true"] #sidebar-favorites-list {
+  html[data-auto-hide-horizontal-scrollbars="true"] #sidebar-favorites-list {
     scrollbar-color: transparent transparent;
   }
-  html[data-auto-hide-scrollbars="true"] #sidebar-favorites-list[data-scrollbar-reveal="true"] {
+  html[data-auto-hide-horizontal-scrollbars="true"] #sidebar-favorites-list[data-scrollbar-reveal~="horizontal"] {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }

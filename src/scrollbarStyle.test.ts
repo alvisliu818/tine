@@ -32,18 +32,25 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(app).toContain("scrollbar-width: auto");
   });
 
-  it("keeps scrollbars resting-hidden until the hovered container is revealed", () => {
+  it("keeps scrollbars resting-hidden until the hovered container is revealed, with independent axes", () => {
     expect(app).toContain('html[data-auto-hide-scrollbars="true"]');
-    expect(app).toContain("[data-scrollbar-reveal=\"true\"]");
+    expect(app).toContain('html[data-auto-hide-horizontal-scrollbars="true"]');
+    expect(app).toContain("[data-scrollbar-reveal~=\"vertical\"]");
+    expect(app).toContain("[data-scrollbar-reveal~=\"horizontal\"]");
     expect(app).toContain("scrollbar-color: transparent transparent");
     expect(app).toContain("@media (forced-colors: none)");
     const favorites = fs.readFileSync(path.join(root, "src/styles/favorites.css"), "utf8");
-    expect(favorites).toContain('html[data-auto-hide-scrollbars="true"] #sidebar-favorites-list');
+    expect(favorites).toContain('html[data-auto-hide-horizontal-scrollbars="true"] #sidebar-favorites-list');
+    expect(favorites).toContain("[data-scrollbar-reveal~=\"horizontal\"]");
     expect(favorites).toContain("scrollbar-color: transparent transparent");
     for (const file of ["src/render/codeBlock.css", "src/components/tableWrap.css"]) {
       const css = fs.readFileSync(path.join(root, file), "utf8");
       expect(css).toContain('html[data-auto-hide-scrollbars="true"]');
-      expect(css).toContain("[data-scrollbar-reveal=\"true\"]");
+      expect(css).toContain('html[data-auto-hide-horizontal-scrollbars="true"]');
+      expect(css).toContain("[data-scrollbar-reveal~=\"vertical\"]");
+      expect(css).toContain("[data-scrollbar-reveal~=\"horizontal\"]");
+      expect(css).toContain("::-webkit-scrollbar-thumb:vertical");
+      expect(css).toContain("::-webkit-scrollbar-thumb:horizontal");
       expect(css).toContain("background-color: transparent");
     }
   });

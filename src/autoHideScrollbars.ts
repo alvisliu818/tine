@@ -1,10 +1,12 @@
-// Device-local scrollbar preference: hidden while resting, revealed when the
-// pointer rests on a scrollbar gutter (desktop) or presses and holds it
-// (touch). Native scrollbars stay in place and keep their layout/geometry for
-// dragging; only their thumb/track colour is transparent until revealed. The
-// controller marks the hovered scroll container `data-scrollbar-reveal`, and
-// CSS in theme.css/app.css (plus the custom code-card/table strips) owns the
-// drawing. Saved on this device; ON by default.
+// Device-local scrollbar preferences: vertical and horizontal scrollbars rest
+// hidden independently and reveal when the pointer rests on their gutter
+// (desktop) or presses and holds it (touch). Native scrollbars stay in place
+// and keep their layout/geometry for dragging; only their thumb/track colour
+// is transparent until revealed. The controller marks the hovered scroll
+// container `data-scrollbar-reveal` with the revealed axis/axes ("vertical",
+// "horizontal", or both separated by a space), and CSS in theme.css/app.css
+// (plus the custom code-card/table strips) owns the drawing. Saved on this
+// device; both ON by default.
 
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { backend } from "./backend";
@@ -13,59 +15,93 @@ import { preferenceReadCurrent, preferenceRevision, seedPreference, writePrefere
 import { pushToast } from "./toasts";
 
 const KEY = "auto_hide_scrollbars";
+const HORIZONTAL_KEY = "auto_hide_horizontal_scrollbars";
 
-/** The root attribute CSS keys the hidden (default) scrollbar state on. */
+/** Root attributes CSS keys the hidden (default) vertical/horizontal scrollbar
+ *  state on. */
 export const AUTO_HIDE_SCROLLBARS_ATTRIBUTE = "data-auto-hide-scrollbars";
-/** Set on the one scroll container whose bar is currently revealed. */
+export const AUTO_HIDE_HORIZONTAL_SCROLLBARS_ATTRIBUTE = "data-auto-hide-horizontal-scrollbars";
+/** Set on the one scroll container whose bar is currently revealed; the value
+ *  lists the revealed axes so either axis can show independently. */
 export const SCROLLBAR_REVEAL_ATTRIBUTE = "data-scrollbar-reveal";
 /** How long the pointer must rest on a hidden scrollbar (or a finger must hold
  *  it) before the bar appears. */
 export const SCROLLBAR_REVEAL_DELAY_MS = 350;
 
 const [hiddenByDefault, setHiddenByDefault] = createSignal(true);
+const [horizontalHiddenByDefault, setHorizontalHiddenByDefault] = createSignal(true);
 
-/** Reactive: true when scrollbars rest hidden and reveal on hover-dwell or
- *  touch press-and-hold. ON by default. */
+/** Reactive: true when vertical scrollbars rest hidden and reveal on
+ *  hover-dwell or touch press-and-hold. ON by default. */
 export const autoHideScrollbars = hiddenByDefault;
 
-/** Apply the choice now and queue its persistence. A failed write rolls back
- *  and toasts; return does not confirm persistence. */
+/** Reactive: true when horizontal scrollbars rest hidden and reveal on
+ *  hover-dwell or touch press-and-hold. Independent of the vertical choice.
+ *  ON by default. */
+export const autoHideHorizontalScrollbars = horizontalHiddenByDefault;
+
+/** Apply the vertical choice now and queue its persistence. A failed write
+ *  rolls back and toasts; return does not confirm persistence. */
 export function setAutoHideScrollbars(on: boolean): void {
   writePreference(hiddenByDefault, setHiddenByDefault, on, (value) => backend().setAppBool(KEY, value), msg("toast-save-auto-hide-scrollbars-failed"));
 }
 
-/** Load the device choice at startup. A read failure toasts and resolves; a
+/** Apply the horizontal choice now and queue its persistence. A failed write
+ *  rolls back and toasts; return does not confirm persistence. */
+export function setAutoHideHorizontalScrollbars(on: boolean): void {
+  writePreference(horizontalHiddenByDefault, setHorizontalHiddenByDefault, on, (value) => backend().setAppBool(HORIZONTAL_KEY, value),
+    msg("toast-save-auto-hide-horizontal-scrollbars-failed"));
+}
+
+/** Load the device choices at startup. A read failure toasts and resolves; a
  *  later user write wins. */
 export async function initAutoHideScrollbars(): Promise<void> {
   const revision = preferenceRevision(hiddenByDefault);
+  const horizontalRevision = preferenceRevision(horizontalHiddenByDefault);
   try {
-    const value = await backend().getAppBool(KEY, true);
+    const [vertical, horizontal] = await Promise.all([
+      backend().getAppBool(KEY, true),
+      backend().getAppBool(HORIZONTAL_KEY, true),
+    ]);
     if (preferenceReadCurrent(hiddenByDefault, revision)) {
-      setHiddenByDefault(value);
+      setHiddenByDefault(vertical);
       seedPreference(hiddenByDefault);
+    }
+    if (preferenceReadCurrent(horizontalHiddenByDefault, horizontalRevision)) {
+      setHorizontalHiddenByDefault(horizontal);
+      seedPreference(horizontalHiddenByDefault);
     }
   } catch {
     pushToast(msg("settings-could-not-load-auto-hide-scrollbars"), "error");
   }
 }
 
-/** Test seam: set the choice without persisting. `store`, when given, also
- *  holds the device value a mounted app reads back at startup. */
-export function resetAutoHideScrollbarsForTests(on = true, store: (key: string, value: boolean) => void = () => {}): void {
+/** Test seam: set the choices without persisting. `store`, when given, also
+ *  holds the device values a mounted app reads back at startup. */
+export function resetAutoHideScrollbarsForTests(
+  on = true,
+  horizontalOn = on,
+  store: (key: string, value: boolean) => void = () => {},
+): void {
   setHiddenByDefault(on);
   seedPreference(hiddenByDefault);
   store(KEY, on);
+  setHorizontalHiddenByDefault(horizontalOn);
+  seedPreference(horizontalHiddenByDefault);
+  store(HORIZONTAL_KEY, horizontalOn);
 }
 
 function scrollable(value: string): boolean {
   return value === "auto" || value === "scroll" || value === "overlay";
 }
 
+export type ScrollbarAxis = "vertical" | "horizontal" | "both";
+
 /** Whether (x, y), in client coordinates, falls in a scrollbar gutter of `el`.
  *  Classic scrollbars reserve layout space, so the band is the actual
  *  scrollbar width; overlay bars reserve none, so a narrow edge band keeps
  *  the hidden bar discoverable. Returns the axis hit, or null outside the bar. */
-export function scrollbarGutterAt(el: HTMLElement, x: number, y: number): "vertical" | "horizontal" | "both" | null {
+export function scrollbarGutterAt(el: HTMLElement, x: number, y: number): ScrollbarAxis | null {
   const view = el.ownerDocument.defaultView ?? window;
   const style = view.getComputedStyle(el);
   const canY = scrollable(style.overflowY) && el.scrollHeight > el.clientHeight + 1;
@@ -101,16 +137,31 @@ function elementTarget(target: EventTarget | null): Element | null {
   return null;
 }
 
+type ScrollbarHit = { el: HTMLElement; axis: ScrollbarAxis };
+
 /** The nearest scroll container whose own scrollbar gutter contains (x, y). */
-function scrollbarOwnerAt(target: EventTarget | null, x: number, y: number): HTMLElement | null {
+function scrollbarHitAt(target: EventTarget | null, x: number, y: number): ScrollbarHit | null {
   for (let el = elementTarget(target); el; el = el.parentElement) {
-    if (el instanceof HTMLElement && scrollbarGutterAt(el, x, y)) return el;
+    if (el instanceof HTMLElement) {
+      const axis = scrollbarGutterAt(el, x, y);
+      if (axis) return { el, axis };
+    }
   }
   return null;
 }
 
+/** The axes of `axis` whose auto-hide preference is enabled, formatted for
+ *  `data-scrollbar-reveal` (`~=` matches each word). */
+function revealValue(axis: ScrollbarAxis): string {
+  const parts: string[] = [];
+  if (autoHideScrollbars() && axis !== "horizontal") parts.push("vertical");
+  if (autoHideHorizontalScrollbars() && axis !== "vertical") parts.push("horizontal");
+  return parts.join(" ");
+}
+
 type Press = {
   el: HTMLElement;
+  axis: ScrollbarAxis;
   pointerId: number;
   touch: boolean;
   x: number;
@@ -120,12 +171,12 @@ type Press = {
 
 /** Watch pointer/touch input and set `data-scrollbar-reveal` on the scroll
  *  container whose bar the user is resting on / holding. Returns the cleanup.
- *  Applies the root attribute too, so disabling the preference clears it. */
+ *  Applies the root attributes too, so disabling a preference clears it. */
 export function installAutoHideScrollbars(win: Window = window): () => void {
   const doc = win.document;
   const root = doc.documentElement;
-  let revealed: HTMLElement | null = null;
-  let hovered: HTMLElement | null = null;
+  let revealed: { el: HTMLElement; value: string } | null = null;
+  let hovered: ScrollbarHit | null = null;
   let dwell: number | undefined;
   let press: Press | null = null;
 
@@ -139,7 +190,7 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     clearDwell();
     hovered = null;
     if (revealed) {
-      revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
+      revealed.el.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
       revealed = null;
     }
   };
@@ -147,17 +198,18 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     clearPressTimer();
     press = null;
   };
-  const showReveal = (el: HTMLElement) => {
-    if (!autoHideScrollbars()) return;
-    hovered = el;
-    if (revealed === el) return;
-    if (revealed) revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
-    el.setAttribute(SCROLLBAR_REVEAL_ATTRIBUTE, "true");
-    revealed = el;
+  const showReveal = (el: HTMLElement, axis: ScrollbarAxis) => {
+    const value = revealValue(axis);
+    if (!value) return;
+    hovered = { el, axis };
+    if (revealed && revealed.el === el && revealed.value === value) return;
+    if (revealed) revealed.el.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE);
+    el.setAttribute(SCROLLBAR_REVEAL_ATTRIBUTE, value);
+    revealed = { el, value };
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    if (!autoHideScrollbars()) return;
+    if (!autoHideScrollbars() && !autoHideHorizontalScrollbars()) return;
     if (press && event.pointerId === press.pointerId) {
       // Touch: moving the finger turns the hold into a scroll gesture.
       if (press.touch && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
@@ -169,36 +221,51 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
       return;
     }
     if (event.pointerType === "touch") return;
-    const hit = scrollbarOwnerAt(event.target, event.clientX, event.clientY);
+    const hit = scrollbarHitAt(event.target, event.clientX, event.clientY);
     if (!hit) { hideReveal(); return; }
-    if (revealed === hit) { hovered = hit; return; }
-    if (hovered === hit) return;
+    const value = revealValue(hit.axis);
+    if (!value) { hideReveal(); return; }
+    if (revealed && revealed.el === hit.el) {
+      const shown = revealed.value.split(" ");
+      const next = value.split(" ");
+      if (next.every((axis) => shown.includes(axis))) {
+        // Moving within an already-revealed bar keeps its visible axes; drop
+        // an axis the pointer has left without re-running the dwell delay.
+        if (value !== revealed.value) {
+          hit.el.setAttribute(SCROLLBAR_REVEAL_ATTRIBUTE, value);
+          revealed.value = value;
+        }
+        hovered = hit;
+        return;
+      }
+    }
+    if (hovered && hovered.el === hit.el && hovered.axis === hit.axis) return;
     clearDwell();
     hovered = hit;
-    if (revealed) { revealed.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE); revealed = null; }
+    if (revealed) { revealed.el.removeAttribute(SCROLLBAR_REVEAL_ATTRIBUTE); revealed = null; }
     dwell = win.setTimeout(() => {
       dwell = undefined;
-      if (autoHideScrollbars() && hovered === hit) showReveal(hit);
+      if (hovered && hovered.el === hit.el && hovered.axis === hit.axis && revealValue(hit.axis)) showReveal(hit.el, hit.axis);
     }, SCROLLBAR_REVEAL_DELAY_MS);
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    if (!autoHideScrollbars()) return;
-    const hit = scrollbarOwnerAt(event.target, event.clientX, event.clientY);
-    if (!hit) return;
+    if (!autoHideScrollbars() && !autoHideHorizontalScrollbars()) return;
+    const hit = scrollbarHitAt(event.target, event.clientX, event.clientY);
+    if (!hit || !revealValue(hit.axis)) return;
     dropPress();
     clearDwell();
     const touch = event.pointerType === "touch" || event.pointerType === "pen";
-    const held: Press = { el: hit, pointerId: event.pointerId, touch, x: event.clientX, y: event.clientY, timer: undefined };
+    const held: Press = { el: hit.el, axis: hit.axis, pointerId: event.pointerId, touch, x: event.clientX, y: event.clientY, timer: undefined };
     press = held;
     if (touch) {
       held.timer = win.setTimeout(() => {
         held.timer = undefined;
-        if (autoHideScrollbars() && press === held) showReveal(hit);
+        if (press === held && revealValue(hit.axis)) showReveal(hit.el, hit.axis);
       }, SCROLLBAR_REVEAL_DELAY_MS);
       return;
     }
-    showReveal(hit);
+    showReveal(hit.el, hit.axis);
   };
 
   const onPointerUp = (event: PointerEvent) => {
@@ -206,8 +273,10 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     const wasTouch = press.touch;
     dropPress();
     if (wasTouch) { hideReveal(); return; }
-    // A mouse release still over the bar keeps it shown until the pointer moves off.
-    if (!scrollbarOwnerAt(event.target, event.clientX, event.clientY)) hideReveal();
+    // A mouse release still over an auto-hidden bar keeps it shown until the
+    // pointer moves off.
+    const hit = scrollbarHitAt(event.target, event.clientX, event.clientY);
+    if (!hit || !revealValue(hit.axis)) hideReveal();
   };
 
   const onPointerCancel = (event: PointerEvent) => {
@@ -234,18 +303,19 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     }
   };
 
-  const setRootState = (on: boolean) => {
-    root.setAttribute(AUTO_HIDE_SCROLLBARS_ATTRIBUTE, on ? "true" : "false");
-    if (!on) {
+  const setRootState = (vertical: boolean, horizontal: boolean) => {
+    root.setAttribute(AUTO_HIDE_SCROLLBARS_ATTRIBUTE, vertical ? "true" : "false");
+    root.setAttribute(AUTO_HIDE_HORIZONTAL_SCROLLBARS_ATTRIBUTE, horizontal ? "true" : "false");
+    if (!vertical || !horizontal) {
       dropPress();
       hideReveal();
     }
   };
-  setRootState(autoHideScrollbars());
+  setRootState(autoHideScrollbars(), autoHideHorizontalScrollbars());
   let disposeEffect = () => {};
   createRoot((dispose) => {
     disposeEffect = dispose;
-    createEffect(() => setRootState(autoHideScrollbars()));
+    createEffect(() => setRootState(autoHideScrollbars(), autoHideHorizontalScrollbars()));
   });
 
   doc.addEventListener("pointermove", onPointerMove, true);
@@ -268,5 +338,6 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     dropPress();
     hideReveal();
     root.removeAttribute(AUTO_HIDE_SCROLLBARS_ATTRIBUTE);
+    root.removeAttribute(AUTO_HIDE_HORIZONTAL_SCROLLBARS_ATTRIBUTE);
   };
 }

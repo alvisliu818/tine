@@ -108,17 +108,27 @@
   .md-table-wrap::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-hover, rgba(128, 128, 128, 0.75)); }
 }
 
-/* Same auto-hide rule as the code card: keep the strip, hide the thumb until
-   the pointer rests on it. */
+/* Same auto-hide rule as the code card: keep the strip, hide each axis' thumb
+   until the pointer rests on it. */
 @media (pointer: fine) and (forced-colors: none) {
-  html[data-auto-hide-scrollbars="true"] .md-table-wrap::-webkit-scrollbar-thumb {
+  html[data-auto-hide-scrollbars="true"] .md-table-wrap::-webkit-scrollbar-thumb:vertical {
     background-color: transparent;
   }
-  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb {
+  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical {
     background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.5));
   }
-  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:hover,
-  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal="true"]::-webkit-scrollbar-thumb:active {
+  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical:hover,
+  html[data-auto-hide-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical:active {
+    background-color: var(--scrollbar-thumb-hover, rgba(128, 128, 128, 0.75));
+  }
+  html[data-auto-hide-horizontal-scrollbars="true"] .md-table-wrap::-webkit-scrollbar-thumb:horizontal {
+    background-color: transparent;
+  }
+  html[data-auto-hide-horizontal-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal {
+    background-color: var(--scrollbar-thumb, rgba(128, 128, 128, 0.5));
+  }
+  html[data-auto-hide-horizontal-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:hover,
+  html[data-auto-hide-horizontal-scrollbars="true"] .md-table-wrap[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:active {
     background-color: var(--scrollbar-thumb-hover, rgba(128, 128, 128, 0.75));
   }
 }
