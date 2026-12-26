@@ -841,10 +841,19 @@ export function PageView(): JSX.Element {
     return !!page && !page.guide;
   };
   const mainCollapsed = () => mainFoldAvailable() && !!mainFolds()[mainFoldKey()];
-  const toggleMainFold = (control: HTMLButtonElement) => {
-    const key = mainFoldKey();
+  // Every day in the journal feed is its own foldable page: the date header and
+  // breadcrumb stay, while the day's properties, blocks and backlinks hide.
+  const journalFoldKey = (name: string) => `${router.activeId()}\u0000journals\u0000${name}`;
+  const journalFoldAvailable = (page: FeedPage) => !isPublishedExport()
+    && displayRoute().kind === "journals" && !page.guide;
+  const journalCollapsed = (name: string) => !!mainFolds()[journalFoldKey(name)];
+  const toggleFold = (
+    key: string,
+    next: boolean,
+    control: HTMLButtonElement,
+    fallbackSelector: string,
+  ) => {
     if (!key) return;
-    const next = !mainCollapsed();
     const keepFocus = control.ownerDocument.activeElement === control;
     if (next) endEditForSurface("page-navigation", pane.paneId === "main" ? "main" : `pane:${pane.paneId}`);
     setMainFolds((current) => {
@@ -853,8 +862,15 @@ export function PageView(): JSX.Element {
       return updated;
     });
     if (keepFocus) queueMicrotask(() => {
-      feedRoot?.querySelector<HTMLButtonElement>("[data-main-page-toggle]")?.focus();
+      if (control.isConnected) control.focus();
+      else feedRoot?.querySelector<HTMLButtonElement>(fallbackSelector)?.focus();
     });
+  };
+  const toggleMainFold = (control: HTMLButtonElement) => {
+    toggleFold(mainFoldKey(), !mainCollapsed(), control, "[data-main-page-toggle]");
+  };
+  const toggleJournalFold = (page: FeedPage, control: HTMLButtonElement) => {
+    toggleFold(journalFoldKey(page.name), !journalCollapsed(page.name), control, "[data-journal-day-toggle]");
   };
   // Fold-icon context menu for the tab's first (routed) page or block: same
   // more/close actions as the appended items' fold handles. The routed item is
@@ -917,11 +933,23 @@ export function PageView(): JSX.Element {
       <span aria-hidden="true">▸</span>
     </button>
   );
+  const journalFoldButton = (page: FeedPage) => (
+    <button
+      class="tab-extra-toggle tab-extra-inline-toggle"
+      type="button"
+      aria-label={journalCollapsed(page.name) ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
+      aria-expanded={!journalCollapsed(page.name)}
+      data-journal-day-toggle={page.name}
+      onClick={(event) => toggleJournalFold(page, event.currentTarget)}
+    >
+      <span aria-hidden="true">▸</span>
+    </button>
+  );
   const renderDay = (p: FeedPage) => <PageSection
     page={p}
     routed={displayRoute().kind === "page"}
-    titleAccessory={mainFoldPage() === p ? mainFoldButton() : undefined}
-    folded={mainCollapsed() && mainFoldPage() === p}
+    titleAccessory={journalFoldAvailable(p) ? journalFoldButton(p) : mainFoldPage() === p ? mainFoldButton() : undefined}
+    folded={journalFoldAvailable(p) ? journalCollapsed(p.name) : mainCollapsed() && mainFoldPage() === p}
   >
     {/* OG page/today-queries and journal: queries precede agenda. */}
     <Show when={p.kind === "journal" && p.name === journalTitle(localDateFromDayKey(currentDayKey()))}>

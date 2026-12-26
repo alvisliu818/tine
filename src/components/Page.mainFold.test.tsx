@@ -8,6 +8,7 @@ import type { PageDto } from "../types";
 import { resetRightSidebarSettingForTests } from "../rightSidebarSetting";
 import { mainPaneRouter } from "../router";
 import { resetPaneLayoutToSingle } from "../panes";
+import { journalTitle } from "../journal";
 import { PageView } from "./Page";
 import { TabExtras } from "./TabExtras";
 
@@ -41,6 +42,16 @@ const zoomPage: PageDto & { id: string; rev: string } = {
     children: [{ id: "zoom-child", raw: "Zoom child body", collapsed: false, children: [] }],
   }],
 };
+
+function feedResponse(pages: PageDto[]) {
+  const now = new Date();
+  return {
+    pages,
+    next_before_day: null,
+    done: true,
+    as_of_day: now.getFullYear() * 10_000 + (now.getMonth() + 1) * 100 + now.getDate(),
+  };
+}
 
 beforeAll(async () => {
   await initParser();
@@ -153,6 +164,68 @@ describe("routed first page fold", () => {
       await expect.poll(() => document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
       document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="close"]')!.click();
       await expect.poll(() => mainPaneRouter.tabs()).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("shows a fold handle left of each journal day title and folds that day independently", async () => {
+    const now = new Date();
+    const today = journalTitle(now);
+    const yesterday = journalTitle(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    const journalDto = (name: string, raw: string): PageDto => ({
+      name,
+      kind: "journal",
+      title: name,
+      pre_block: null,
+      blocks: [{ id: `${name}-root`, raw, collapsed: false, children: [] }],
+    });
+    vi.spyOn(backend(), "journalFeedPage").mockResolvedValue(feedResponse([
+      journalDto(today, "Today body"),
+      journalDto(yesterday, "Yesterday body"),
+    ]) as never);
+    mainPaneRouter.resetTabsToJournals();
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <PageView />, root);
+    try {
+      await expect.poll(() => root.querySelectorAll(".journal-feed-day .page-title-row [data-journal-day-toggle]").length).toBe(2);
+      const daySection = (name: string) => [...root.querySelectorAll<HTMLElement>(".page-section")]
+        .find((section) => section.dataset.pageName === name)!;
+      const todaySection = () => daySection(today);
+      const yesterdaySection = () => daySection(yesterday);
+      const toggleFor = (section: HTMLElement) => section.querySelector<HTMLButtonElement>(
+        ".page-title-row [data-journal-day-toggle]",
+      )!;
+
+      const todayToggle = toggleFor(todaySection());
+      expect(todayToggle).not.toBeNull();
+      expect(todayToggle.closest(".page-title-main")).not.toBeNull();
+      expect(todayToggle.compareDocumentPosition(todaySection().querySelector(".page-title")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(todayToggle.getAttribute("aria-expanded")).toBe("true");
+      expect(todaySection().querySelector(".page-blocks")?.textContent).toContain("Today body");
+      expect(toggleFor(yesterdaySection()).getAttribute("aria-expanded")).toBe("true");
+      expect(yesterdaySection().querySelector(".page-blocks")?.textContent).toContain("Yesterday body");
+
+      todayToggle.click();
+      await expect.poll(() => toggleFor(todaySection()).getAttribute("aria-expanded")).toBe("false");
+      expect(todaySection().querySelector(".page-blocks")).toBeNull();
+      expect(todaySection().textContent).not.toContain("Today body");
+      expect(todaySection().querySelector(".page-title")?.textContent).toContain(today);
+      expect(todaySection().querySelector(".page-breadcrumb")?.textContent).toContain(today);
+      expect(toggleFor(yesterdaySection()).getAttribute("aria-expanded")).toBe("true");
+      expect(yesterdaySection().querySelector(".page-blocks")?.textContent).toContain("Yesterday body");
+
+      toggleFor(yesterdaySection()).click();
+      await expect.poll(() => toggleFor(yesterdaySection()).getAttribute("aria-expanded")).toBe("false");
+      expect(yesterdaySection().querySelector(".page-blocks")).toBeNull();
+      expect(yesterdaySection().textContent).not.toContain("Yesterday body");
+
+      toggleFor(todaySection()).click();
+      await expect.poll(() => toggleFor(todaySection()).getAttribute("aria-expanded")).toBe("true");
+      expect(todaySection().querySelector(".page-blocks")?.textContent).toContain("Today body");
+      expect(toggleFor(yesterdaySection()).getAttribute("aria-expanded")).toBe("false");
     } finally {
       dispose();
     }
