@@ -15,7 +15,8 @@ exists, all available actions follow that record's bar/menu placement and
 order; unavailable platform actions (for example window controls outside a
 frameless Tauri window) are omitted until available.
 
-Right-clicking the topbar opens the same toolbar menu. Tabs keep their own
+The topbar has no persistent "…" more button: right-clicking it opens the
+toolbar menu at the pointer, clamped inside the viewport. Tabs keep their own
 context menu and stop the event before it reaches the topbar handler.
 
 `src/toolbarChoice.ts` owns action order and placement. No choice means the
@@ -42,7 +43,7 @@ page remain present.
 Appearance reuses the Settings descriptor/search framework. Dragging and
 explicit up/down and section-move buttons save immediately through the shared
 preference writer; failed writes roll back and show its persistent error toast.
-The overflow customization row opens Appearance and uses the existing setting
+The Customize toolbar row opens Appearance and uses the existing setting
 search jump to reveal Toolbar, even below a long theme list.
 
 Cost: one startup preference read, one ordered device write per chosen move,

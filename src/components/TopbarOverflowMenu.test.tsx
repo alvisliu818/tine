@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { clearTransientLayersForTest, dismissTopTransient } from "../transientLayers";
-import { TopbarOverflowMenu, type TopbarOverflowMenuProps } from "./TopbarOverflowMenu";
+import { TopbarOverflowMenu, type TopbarMenuOpenRequest, type TopbarOverflowMenuProps } from "./TopbarOverflowMenu";
 import { toolbarActions } from "../toolbarChoice";
 
 let dispose = () => {};
@@ -13,9 +14,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(actions: Partial<TopbarOverflowMenuProps> = {}) {
+function mount(overrides: Partial<TopbarOverflowMenuProps> = {}) {
+  const [request, setRequest] = createSignal<TopbarMenuOpenRequest | null>(null);
   const defaults: TopbarOverflowMenuProps = {
-    actions: toolbarActions.map(action => action.id), visible: true,
+    actions: toolbarActions.map(action => action.id),
     onCalendar: vi.fn(),
     onJournals: vi.fn(),
     onToggleTheme: vi.fn(),
@@ -25,18 +27,47 @@ function mount(actions: Partial<TopbarOverflowMenuProps> = {}) {
     onForward: vi.fn(),
     canGoBack: () => true,
     canGoForward: () => true,
-    ...actions,
+    ...overrides,
   };
   const host = document.createElement("div");
   document.body.appendChild(host);
-  dispose = render(() => <TopbarOverflowMenu {...defaults} />, host);
-  return { host, actions: defaults };
+  dispose = render(() => <TopbarOverflowMenu {...defaults} openRequest={request()} />, host);
+  const open = (x = 40, y = 60) => setRequest({ x, y });
+  return { host, actions: defaults, open };
 }
 
 describe("TopbarOverflowMenu", () => {
+  it("has no always-visible more button and opens at the requested viewport point", async () => {
+    const { host, open } = mount();
+    expect(host.querySelector(".topbar-overflow-trigger")).toBeNull();
+    expect(host.querySelector("[data-topbar-overflow-trigger]")).toBeNull();
+    expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
+
+    open(140, 80);
+    await Promise.resolve();
+    const menu = host.querySelector<HTMLElement>(".topbar-overflow-menu")!;
+    expect(menu).not.toBeNull();
+    expect(menu.style.left).toBe("140px");
+    expect(menu.style.top).toBe("80px");
+  });
+
+  it("repositions an open menu from the pointer and clamps it inside the viewport", async () => {
+    const { host, open } = mount();
+    open(1020, 760);
+    await Promise.resolve();
+    const menu = host.querySelector<HTMLElement>(".topbar-overflow-menu")!;
+    expect(menu.style.left).toBe(`${Math.max(8, window.innerWidth - 174 - 8)}px`);
+    expect(menu.style.top).toBe(`${Math.max(8, window.innerHeight - 8)}px`);
+
+    open(120, 48);
+    await Promise.resolve();
+    expect(host.querySelector(".topbar-overflow-menu")).not.toBeNull();
+    expect(menu.style.left).toBe("120px");
+    expect(menu.style.top).toBe("48px");
+  });
+
   it("runs the same shared action handlers for every collapsed toolbar control", () => {
-    const { host, actions } = mount();
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
+    const { host, actions, open } = mount();
 
     for (const [id, handler] of [
       ["calendar", actions.onCalendar],
@@ -47,7 +78,7 @@ describe("TopbarOverflowMenu", () => {
       ["back", actions.onBack],
       ["forward", actions.onForward],
     ] as const) {
-      trigger.click();
+      open();
       host.querySelector<HTMLButtonElement>(`[data-topbar-overflow-action="${id}"]`)!.click();
       expect(handler).toHaveBeenCalledTimes(1);
       expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
@@ -57,8 +88,8 @@ describe("TopbarOverflowMenu", () => {
   it("keeps the chosen optional order and ends with Customize toolbar (GH #926)", () => {
     const onSettings = vi.fn();
     const onCustomize = vi.fn();
-    const { host } = mount({ onSettings, onShare: vi.fn(), actions: ["theme", "settings"], onCustomize });
-    host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    const { host, open } = mount({ onSettings, onShare: vi.fn(), actions: ["theme", "settings"], onCustomize });
+    open();
     const rows = [...host.querySelectorAll<HTMLButtonElement>("[data-topbar-overflow-action]")].filter(row => !["back", "forward"].includes(row.dataset.topbarOverflowAction!));
     expect(rows.map(row => row.dataset.topbarOverflowAction)).toEqual(["theme", "settings"]);
     expect(host.querySelector('[role="menu"] button:last-child')!.textContent).toBe("Customize toolbar…");
@@ -68,96 +99,81 @@ describe("TopbarOverflowMenu", () => {
   });
 
   it("omits the Settings row where Settings does not apply (a published export)", () => {
-    const { host } = mount();
-    host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    const { host, open } = mount();
+    open();
     expect(host.querySelector('[data-topbar-overflow-action="settings"]')).toBeNull();
   });
 
   it("offers Share as the twin of the topbar button: shown only when wired, disabled with no page", () => {
     const bare = mount();
-    bare.host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    bare.open();
     expect(bare.host.querySelector('[data-topbar-overflow-action="share"]')).toBeNull();
     dispose(); dispose = () => {}; document.body.innerHTML = "";
 
     const none = mount({ onShare: vi.fn(), canShare: () => false });
-    none.host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    none.open();
     expect(none.host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="share"]')!.disabled).toBe(true);
     dispose(); dispose = () => {}; document.body.innerHTML = "";
 
-    const { host, actions } = mount({ onShare: vi.fn(), canShare: () => true });
-    host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    const { host, actions, open } = mount({ onShare: vi.fn(), canShare: () => true });
+    open();
     host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="share"]')!.click();
     expect(actions.onShare).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
   });
 
-  it("is a transient-layer popover that dismisses and restores trigger focus", () => {
-    const { host } = mount();
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
-    trigger.click();
+  it("is a transient-layer popover that dismisses on Escape and restores prior focus", async () => {
+    const previous = document.body.appendChild(document.createElement("button"));
+    previous.focus();
+    const { host, open } = mount();
+    open(140, 80);
+    await Promise.resolve();
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
 
     expect(dismissTopTransient("escape")).toBe(true);
     expect(host.querySelector('[role="menu"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(previous);
   });
 
-  it("dismisses on a mousedown outside the menu (GH #205 follow-up)", () => {
-    const { host } = mount();
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
-    trigger.click();
+  it("dismisses on an outside pointerdown and keeps a mousedown inside the menu open", () => {
+    const { host, open } = mount();
+    open();
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
 
-    // A click somewhere else on the page (here: document.body) must close it.
+    const item = host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="theme"]')!;
+    item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("closes on an outside mousedown (GH #205 follow-up)", () => {
+    const { host, open } = mount();
+    open();
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+
     const outside = document.createElement("button");
     document.body.appendChild(outside);
     outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(host.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it("a mousedown INSIDE the menu does not dismiss it", () => {
-    const { host } = mount();
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
-    trigger.click();
-    const item = host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="theme"]')!;
-    item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    expect(host.querySelector('[role="menu"]')).not.toBeNull();
-  });
-
-  // GH #472 (master 8198daf34): "the user pressed outside" has one producer.
-  // A touch or pen press delivers pointerdown; this menu listened only for
-  // mousedown, so it stayed open when tapped away from.
-  it("closes on an outside pointerdown, and a press on its trigger still toggles", () => {
-    const { host } = mount();
-    const outside = document.createElement("button");
-    document.body.appendChild(outside);
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
-    trigger.click();
-    expect(host.querySelector(".topbar-overflow-menu")).not.toBeNull();
-    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
-
-    trigger.click();
-    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    trigger.dispatchEvent(new Event("mousedown", { bubbles: true }));
-    expect(host.querySelector(".topbar-overflow-menu")).not.toBeNull();
-    trigger.click();
-    expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
-  });
-
   it("renders every movable topbar action as one ordered row when the toolbar is customized", () => {
     const onSidebar = vi.fn(), onSearch = vi.fn(), onReadingMode = vi.fn(), onMinimize = vi.fn(), onMaximize = vi.fn(), onClose = vi.fn();
     const actions = ["sidebar", "search", "minimize", "maximize", "close", "back", "forward", "reading-mode"] as const;
-    const { host } = mount({
+    const { host, open } = mount({
       actions: [...actions], fixedNavigation: false,
       onSidebar, onSearch, onReadingMode, onMinimize, onMaximize, onClose,
     });
-    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
-    trigger.click();
+    open();
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-topbar-overflow-action]")]
       .map(row => row.dataset.topbarOverflowAction)).toEqual([...actions]);
     const clickRow = (id: string) => {
-      if (!host.querySelector(`[data-topbar-overflow-action="${id}"]`)) trigger.click();
+      if (!host.querySelector(`[data-topbar-overflow-action="${id}"]`)) open();
       host.querySelector<HTMLButtonElement>(`[data-topbar-overflow-action="${id}"]`)!.click();
     };
     for (const [id, handler] of [

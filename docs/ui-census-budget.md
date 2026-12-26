@@ -68,9 +68,10 @@ to print every count with the labels of the controls counted.
 - 2026-12-26: `settings.appearance.open` 45→90 and `menu.topbarOverflow`
   10→13 for making every topbar button (sidebar/search/back/forward navigation,
   the optional buttons, Settings, reading mode and frameless window controls)
-  movable between the bar and the toolbar menu. **Show the help button** stays
-  in its original Appearance → Advanced location, so `settings.appearance.advanced`
-  remains 30.
+  movable between the bar and the toolbar menu (now opened by right-clicking
+  the topbar at the pointer, with no persistent more button). **Show the help
+  button** stays in its original Appearance → Advanced location, so
+  `settings.appearance.advanced` remains 30.
 - 2026-12-26: `settings.appearance.advanced` 26→30 for the two **Breadcrumb
   highlight** settings (the highlight count and the highlight colours); the
   measured control count also includes the two prior unrecorded breadcrumb

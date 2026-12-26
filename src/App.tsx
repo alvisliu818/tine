@@ -740,6 +740,7 @@ export function App(): JSX.Element {
   });
   const toolbarHasTabs = () => topbarPanes() !== null;
   const toolbarHasWindowControls = createMemo(() => isTauri() && !osDrawsWindowControls());
+  const [topbarMenuPoint, setTopbarMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
   const toolbar = createToolbarLayout(() => {
     const published = isPublishedExport();
     return {
@@ -1477,14 +1478,11 @@ export function App(): JSX.Element {
             without the attribute, still click normally; double-click maximizes). */}
         <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-tauri-drag-region
           onContextMenu={(event) => {
-            // Right-clicking the topbar opens the toolbar menu (tabs keep their
-            // own context menu and stop propagation before reaching here).
+            // Right-clicking the topbar opens the toolbar menu at the pointer
+            // (tabs keep their own context menu and stop propagation first).
             if ((event.target as Element | null)?.closest(".topbar-overflow-menu")) return;
             event.preventDefault();
-            const overflow = event.currentTarget.querySelector<HTMLElement>(".topbar-overflow");
-            if (overflow?.dataset.topbarOverflowOpen !== "true") {
-              overflow?.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")?.click();
-            }
+            setTopbarMenuPoint({ x: event.clientX, y: event.clientY });
           }}>
           <Show when={!navigationAtBottom()}><FailureBoundary region="Navigation"><NavigationActions useToolbarChoice /></FailureBoundary></Show>
           {/* A collapsed sidebar has no mounted sidebar header. Keep a compact
@@ -1512,7 +1510,7 @@ export function App(): JSX.Element {
             <For each={toolbarOrder()}>{id => toolbarButtons[id]?.()}</For>
             <FailureBoundary region="The toolbar menu"><TopbarOverflowMenu
               actions={toolbar.placement().menu}
-              visible={toolbar.placement().overflow}
+              openRequest={topbarMenuPoint()}
               fixedNavigation={!toolbarChoice()}
               onSidebar={(trigger) => toggleSidebar(trigger)}
               onSearch={() => openSwitcher()}

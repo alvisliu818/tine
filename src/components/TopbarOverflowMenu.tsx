@@ -1,12 +1,19 @@
 import { render, t } from "../i18n";
-import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from "solid-js";
 import { internalLinkAuxClick, middleClickMouseDown } from "../linkGesture";
 import { toolbarActionLabel, type ToolbarActionId } from "../toolbarChoice";
 import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLayers";
+import { documentOf, windowOf } from "../windowRealm";
+
+export interface TopbarMenuOpenRequest {
+  x: number;
+  y: number;
+}
 
 export interface TopbarOverflowMenuProps {
   actions: ToolbarActionId[];
-  visible: boolean;
+  /** A new object asks the menu to open at that viewport point. */
+  openRequest?: TopbarMenuOpenRequest | null;
   onSidebar?: (trigger?: HTMLElement | null) => void;
   onSearch?: () => void;
   onReadingMode?: () => void;
@@ -35,20 +42,46 @@ export interface TopbarOverflowMenuProps {
 }
 
 /**
- * Rows come from the toolbar placement owner, in its menu order. The shipped
- * default retains its fixed Back/Forward rows and container tiers. Shared
- * transient dismissal.
+ * The toolbar menu, opened at the topbar right-click point. Rows come from the
+ * toolbar placement owner, in its menu order. The shipped default retains its
+ * fixed Back/Forward rows and container tiers. Shared transient dismissal.
  */
 export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element {
   let root: HTMLDivElement | undefined;
-  let trigger: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
   const [open, setOpen] = createSignal(false);
+  const [position, setPosition] = createSignal({ left: 0, top: 0 });
+  let returnFocus: HTMLElement | null = null;
 
   const close = (restoreFocus = false) => {
     setOpen(false);
-    if (restoreFocus) trigger?.focus();
+    if (restoreFocus && returnFocus?.isConnected) returnFocus.focus();
+    returnFocus = null;
   };
+
+  const placeAt = (x: number, y: number) => {
+    setPosition({ left: x, top: y });
+    setOpen(true);
+    queueMicrotask(() => {
+      if (!menu) return;
+      const win = windowOf(menu);
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 174;
+      const height = rect.height || 0;
+      const margin = 8;
+      const left = Math.max(margin, Math.min(x, Math.max(margin, win.innerWidth - width - margin)));
+      const top = Math.max(margin, Math.min(y, Math.max(margin, win.innerHeight - height - margin)));
+      if (left !== x || top !== y) setPosition({ left, top });
+    });
+  };
+
+  createEffect(() => {
+    const request = props.openRequest;
+    if (!request) return;
+    const active = root ? documentOf(root).activeElement : document.activeElement;
+    if (!untrack(open) && active instanceof HTMLElement && !root?.contains(active)) returnFocus = active;
+    placeAt(request.x, request.y);
+  });
 
   createEffect(() => {
     if (!open()) return;
@@ -56,25 +89,19 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
     const unregister = registerTransientLayer({
       id: "topbar-overflow",
       root: () => root ?? null,
-      trigger: () => trigger ?? null,
+      trigger: () => null,
       dismiss: () => { close(true); return true; },
     });
     onCleanup(unregister);
   });
-  // `root` already contains the trigger. Focus is NOT restored here, unlike the
-  // Escape/Back dismissal above: the user's intent was to click elsewhere.
   dismissOnOutsidePointer({ open, inside: () => [root], dismiss: () => close(false) });
 
   const run = (action: () => void) => {
-    // Restore focus to the "···" trigger before invoking the action. This is
-    // correct menu a11y on its own, and it also makes the trigger the opener an
-    // action-opened overlay (e.g. the right sidebar drawer) restores focus to on
-    // close — instead of focus falling back to the document body (GH #205).
     close(true);
     action();
   };
   const handlers = (): Partial<Record<ToolbarActionId, (event: MouseEvent) => void>> => ({
-    sidebar: () => props.onSidebar?.(trigger),
+    sidebar: () => props.onSidebar?.(null),
     search: () => props.onSearch?.(),
     back: () => props.onBack(),
     forward: () => props.onForward(),
@@ -83,7 +110,7 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
     share: () => props.onShare?.(),
     theme: () => props.onToggleTheme(),
     flatten: () => props.onToggleFlatten?.(),
-    "right-sidebar": () => props.onToggleRightSidebar(trigger),
+    "right-sidebar": () => props.onToggleRightSidebar(null),
     workspaces: () => props.onWorkspaces?.(),
     settings: () => props.onSettings?.(),
     "reading-mode": () => props.onReadingMode?.(),
@@ -117,23 +144,13 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
     const table = definedHandlers();
     return props.actions.filter(id => table[id] && !(fixedNavigation() && (id === "back" || id === "forward")));
   };
+  const currentPosition = () => position();
 
   return (
-    <div class="topbar-overflow" ref={root} data-topbar-overflow-open={open() ? "true" : "false"} style={{ display: props.visible || open() ? "block" : "none" }}>
-      <button
-        ref={trigger}
-        type="button"
-        class="icon-btn topbar-overflow-trigger"
-        title={t("topbar-overflow-menu-more-toolbar-actions")}
-        aria-label={t("topbar-overflow-menu-more-toolbar-actions")}
-        aria-haspopup="menu"
-        aria-expanded={open()}
-        data-topbar-overflow-trigger
-        style={{ display: props.visible ? undefined : "none" }}
-        onClick={() => setOpen((value) => !value)}
-      >···</button>
+    <div class="topbar-overflow" ref={root} data-topbar-overflow-open={open() ? "true" : "false"}>
       <Show when={open()}>
-        <div ref={menu} class="topbar-overflow-menu" role="menu" aria-label={t("topbar-overflow-menu-more-toolbar-actions")}>
+        <div ref={menu} class="topbar-overflow-menu" role="menu" aria-label={t("topbar-overflow-menu-more-toolbar-actions")}
+          style={{ left: `${currentPosition().left}px`, top: `${currentPosition().top}px` }}>
           <For each={rows()}>{id => {
             const disabled = () => (id === "share" && props.canShare ? !props.canShare() : id === "back" ? !props.canGoBack() : id === "forward" ? !props.canGoForward() : false);
             return <button type="button" role="menuitem" data-topbar-overflow-action={id}
@@ -151,7 +168,7 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
           </Show>
           <Show when={props.onCustomize}>
             <div class="topbar-overflow-settings-sep" role="separator" />
-            <button type="button" role="menuitem" onClick={() => run(props.onCustomize!)}>{t("toolbar-customize")}</button>
+            <button type="button" role="menuitem" onClick={() => run(() => props.onCustomize!())}>{t("toolbar-customize")}</button>
           </Show>
         </div>
       </Show>

@@ -26,7 +26,6 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
       const menu = right.querySelector<HTMLElement>(".topbar-overflow");
       const elements = [...root.querySelectorAll<HTMLElement>("[data-toolbar-action]")];
       const displays = elements.map(element => element.style.display);
-      const menuDisplay = menu?.style.display ?? "";
       const leftDisplay = left?.style.display ?? "";
       const seps = [...right.querySelectorAll<HTMLElement>(":scope > .topbar-sep")];
       const sepDisplays = seps.map(element => element.style.display);
@@ -42,10 +41,10 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
         .reduce((room, strip) => room + (parseFloat(win.getComputedStyle(strip).minWidth) || 0), 0);
       // Measure intrinsic control widths in one synchronous batch, then restore
       // their visibility before painting. This also measures custom.css widths
-      // for buttons which were in the menu at the previous size.
+      // for buttons which are in the menu at the previous size.
       elements.forEach(element => { element.style.display = ""; });
       if (left) left.style.display = "";
-      if (menu) menu.style.display = "block";
+      if (menu) menu.style.display = "";
       seps.forEach(element => { element.style.display = ""; });
       for (const element of elements) {
         const id = element.dataset.toolbarAction as ToolbarActionId;
@@ -59,11 +58,10 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
         return total + size + (parseFloat(style.marginInlineStart) || 0) + (parseFloat(style.marginInlineEnd) || 0) + gap;
       }, 0);
       const outerGaps = Math.max(0, [...root.children].filter(element => win.getComputedStyle(element).display !== "none").length - 1);
-      const trigger = menu?.offsetWidth ?? 0;
-      budget = Math.max(0, width - fixedLeft - fixedControls - strips - trigger - gap - divider - outerGap * outerGaps);
+      budget = Math.max(0, width - fixedLeft - fixedControls - strips - gap - divider - outerGap * outerGaps);
       elements.forEach((element, index) => { element.style.display = displays[index]; });
       if (left) left.style.display = leftDisplay;
-      if (menu) menu.style.display = menuDisplay;
+      if (menu) menu.style.display = "";
       seps.forEach((element, index) => { element.style.display = sepDisplays[index]; });
     }
     setPlacement(placeToolbarActions(choice, width / (parseFloat(win.getComputedStyle(documentOf(root).documentElement).fontSize) / 16), {

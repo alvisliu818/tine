@@ -137,7 +137,6 @@ async function measureChrome() {
   try {
     await refreshPageIndex();
     const topbar = await settled(() => required(app.root.querySelector<HTMLElement>("header.topbar"), "the topbar"));
-    const overflow = controlsIn(topbar, ".topbar-overflow button");
     const own = controlsIn(topbar).filter((el) => !el.closest(".topbar-overflow"));
     labels["topbar.atRest"] = own.map(describeControl);
     const windowControls = mount(() => <WindowControls />);
@@ -149,7 +148,7 @@ async function measureChrome() {
     labels["sidebar.left.fixed"] = [...leftSidebarControlSet(app.root)].map(describeControl);
     // Reach the maximal chosen menu, including its fixed Customize row.
     saveToolbarChoice({ bar: [], menu: toolbarActions.map(action => action.id) });
-    required(overflow.find((el) => el.classList.contains("topbar-overflow-trigger")) ?? null, "the toolbar overflow trigger").click();
+    topbar.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 400, clientY: 12 }));
     counts["menu.topbarOverflow"] = await settled(() => document.querySelectorAll('.topbar-overflow-menu [role="menuitem"]').length);
     // Every movable desktop action (navigation, optional buttons, settings) plus
     // Customize; reading mode and frameless window controls are unavailable in

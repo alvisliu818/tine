@@ -23,6 +23,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+function openToolbarMenu(host: ParentNode) {
+  const header = host.querySelector<HTMLElement>("header.topbar")!;
+  header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 420, clientY: 12 }));
+}
+
 describe("topbar workspace placement", () => {
   it.each(["button", "overflow"])("GH #740: Shift-click Journals in the %s opens today beside the current page", async (surface) => {
     const host = document.body.appendChild(document.createElement("div"));
@@ -30,7 +35,7 @@ describe("topbar workspace placement", () => {
     mainPaneRouter.openPage("Project", "page", { inPlace: true });
     const before = mainPaneRouter.route();
     dispose = render(() => <App />, host);
-    if (surface === "overflow") host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    if (surface === "overflow") openToolbarMenu(host);
     const journals = host.querySelector<HTMLElement>(surface === "button"
       ? 'header.topbar button[title="Journals"]'
       : '[data-topbar-overflow-action="journals"]')!;
@@ -39,7 +44,7 @@ describe("topbar workspace placement", () => {
     expect(mainPaneRouter.route()).toEqual(before);
 
     // The ordinary click/tap still opens the multi-day feed.
-    if (surface === "overflow") host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    if (surface === "overflow") openToolbarMenu(host);
     host.querySelector<HTMLElement>(surface === "button"
       ? 'header.topbar button[title="Journals"]'
       : '[data-topbar-overflow-action="journals"]')!.click();
@@ -61,7 +66,7 @@ describe("topbar workspace placement", () => {
     const project: Route = { kind: "page", name: "Project", pageKind: "page" };
     resetPaneLayoutToSingle({ tabs: [{ history: [project], pos: 0, pinned: false }], activeIndex: 0 });
     dispose = render(() => <App />, host);
-    if (surface === "overflow") host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    if (surface === "overflow") openToolbarMenu(host);
     const journals = host.querySelector<HTMLElement>(surface === "button"
       ? 'header.topbar button[title="Journals"]'
       : '[data-topbar-overflow-action="journals"]')!;
@@ -81,7 +86,7 @@ describe("topbar workspace placement", () => {
     const host = document.body.appendChild(document.createElement("div"));
     if (surface === "overflow") saveToolbarChoice({ bar: ["settings"], menu: ["journals", "calendar", "share", "theme", "right-sidebar", "workspaces"] });
     dispose = render(() => <App />, host);
-    if (surface === "overflow") host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    if (surface === "overflow") openToolbarMenu(host);
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, ...init });
     host.querySelector<HTMLElement>(surface === "button"
       ? 'header.topbar button[title="Journals"]'
@@ -95,7 +100,7 @@ describe("topbar workspace placement", () => {
     mainPaneRouter.openPage("Project", "page", { inPlace: true });
     const before = mainPaneRouter.route();
     dispose = render(() => <App />, host);
-    if (surface === "overflow") host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!.click();
+    if (surface === "overflow") openToolbarMenu(host);
     host.querySelector<HTMLElement>(surface === "button"
       ? 'header.topbar button[title="Journals"]'
       : '[data-topbar-overflow-action="journals"]')!
