@@ -417,13 +417,36 @@ describe("pane layout mutations", () => {
     expect(layoutPaneIds(layoutRoot())).toEqual(["main"]);
   });
 
-  it("the feed pane keeps its last tab", async () => {
+  it("the main window's only feed pane keeps its last tab", async () => {
     resetPaneLayoutToSingle(journalsSnapshot());
 
     await paneRouter("main").closeTab(paneRouter("main").activeId());
 
     expect(layoutPaneIds(layoutRoot())).toEqual(["main"]);
     expect(paneRouter("main").tabs()).toHaveLength(1);
+  });
+
+  it("closing the lone journals tab of a split pane closes that pane", async () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "pane", paneId: "main" },
+          { kind: "pane", paneId: "pane-2" },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("A")],
+        ["pane-2", journalsSnapshot()],
+      ]),
+      "main"
+    );
+
+    await paneRouter("pane-2").closeTab(paneRouter("pane-2").activeId());
+
+    expect(layoutPaneIds(layoutRoot())).toEqual(["main"]);
   });
 
   it("adopts the active tab into another pane preserving history, pin, and scroll", () => {

@@ -474,7 +474,7 @@ describe("TabBar close control on a split pane's only tab (GH #207)", () => {
     document.body.innerHTML = "";
   });
 
-  it("still hides the ✕ on a whole-window last tab and on a feed-only pane", () => {
+  it("hides the ✕ on the main window's last tab but offers it on a split pane's lone feed tab", () => {
     // Single-pane window: the one tab (journals feed) has nothing to close into.
     resetPaneLayoutToSingle(journalsSnapshot());
     const root = document.createElement("div");
@@ -483,8 +483,8 @@ describe("TabBar close control on a split pane's only tab (GH #207)", () => {
     expect(root.querySelector<HTMLElement>(".tab-close")).toBeNull();
     dispose();
 
-    // Split where THIS pane's only tab is the journals feed: the feed keeps its
-    // last tab (established invariant), so no close control is offered.
+    // Split where THIS pane's only tab is the journals feed: closing it closes
+    // the pane (the main window still keeps the other pane).
     restorePaneLayout(
       {
         kind: "split",
@@ -502,10 +502,13 @@ describe("TabBar close control on a split pane's only tab (GH #207)", () => {
       "main"
     );
     dispose = render(() => <TabBar router={paneRouter("pane-2")} paneStrip />, root);
-    expect(root.querySelector<HTMLElement>(".tab-close")).toBeNull();
+    const close = root.querySelector<HTMLElement>(".tab-close");
+    expect(close).not.toBeNull();
+    close!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    expect(layoutPaneIds()).toEqual(["main"]);
     dispose();
 
-    // …but once the feed pane also holds a page tab, every tab is closable again.
+    // …and a multi-tab feed pane still closes each of its tabs individually.
     restorePaneLayout(
       {
         kind: "split",
@@ -774,7 +777,7 @@ describe("TabBar tab context menu actions", () => {
     }
   });
 
-  it("disables close and bulk-close actions on a lone journals tab", async () => {
+  it("disables close actions on the main window's lone journals tab", async () => {
     resetPaneLayoutToSingle(journalsSnapshot());
     const root = document.createElement("div");
     document.body.appendChild(root);
@@ -787,6 +790,41 @@ describe("TabBar tab context menu actions", () => {
       }
       expect(action("pin").disabled).toBe(false);
       expect(action("duplicate").disabled).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("enables Close tab on a split pane's lone journals tab and closes that pane", async () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.5,
+        children: [
+          { kind: "pane", paneId: "main" },
+          { kind: "pane", paneId: "pane-2" },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot(["A"])],
+        ["pane-2", journalsSnapshot()],
+      ]),
+      "main"
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <TabBar router={paneRouter("pane-2")} />, root);
+    try {
+      await openMenuOn(root, 0);
+      expect(action("close").disabled).toBe(false);
+      expect(action("close").getAttribute("aria-disabled")).toBeNull();
+      // Bulk closes are pane-local: this pane has no other/left/right tabs.
+      for (const id of ["close-others", "close-left", "close-right"]) {
+        expect(action(id).disabled, id).toBe(true);
+      }
+      action("close").click();
+      expect(layoutPaneIds()).toEqual(["main"]);
     } finally {
       dispose();
     }

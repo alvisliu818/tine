@@ -16,13 +16,15 @@ import { isRtlContext } from "../render/textDirection";
 import { openRouteInFloatingWindow, workspaceWindowsSupported } from "../workspaceWindows";
 
 /** One predicate for the strip's ✕ and the overview's close button: closing is
- *  effective when another tab remains, or when this lone non-feed tab can close
- *  its whole split pane (the router's closeTab hands it to the pane close). */
-export function closeOffered(router: PaneRouter, t: Tab): boolean {
+ *  effective when another tab remains, or when this lone tab can close its whole
+ *  split pane (the router's closeTab hands it to the pane close). A lone tab in
+ *  the main window's only pane (the journals feed home) stays unclosable. */
+export function closeOffered(router: PaneRouter, _t: Tab): boolean {
   // A workspace window's last pane closes the window itself (src/panes.ts closePane).
   const windowId = windowOfPane(router.paneId);
-  return router.tabs().length > 1 || (router.tabRoute(t).kind !== "journals"
-    && (layoutHasMultiplePanes(layoutRoot(windowId)) || windowId !== MAIN_WINDOW_ID));
+  return router.tabs().length > 1
+    || layoutHasMultiplePanes(layoutRoot(windowId))
+    || windowId !== MAIN_WINDOW_ID;
 }
 
 type TabMenuAction = { kind: "action"; id: string; label: string; run: () => void; disabled?: boolean };
@@ -784,8 +786,8 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
             </Show>
             {/* Offer ✕ only when closing actually works: another tab remains, OR
                 this lone tab can close its whole split pane (GH #207 — closeTab
-                hands a lone non-feed tab to the pane's last-tab handler). The
-                window's very last tab and a feed pane's last tab stay unclosable.
+                hands a lone tab to the pane's last-tab handler). The window's
+                very last tab stays unclosable.
                 A real button with its own title: keyboard-operable, and its hover
                 tooltip can't fall back to the tab's pin hint (GH #340). */}
             <Show when={closeOffered(router, t)}>

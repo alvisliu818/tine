@@ -989,8 +989,10 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     const owner = graphOwner();
     let list = tabs();
     if (list.length === 1) {
-      if (route().kind !== "journals" && lastTabCloseHandler(paneId)) return;
-      return; // feed pane keeps its last tab
+      // A lone tab closes its pane when there is another pane or window target;
+      // the main window's only pane (the journals feed home) keeps its last tab.
+      if (lastTabCloseHandler(paneId)) return;
+      return;
     }
     const t = list.find((x) => x.id === id);
     // Pinned = sticky = "I want to keep this": confirm before closing, so an
