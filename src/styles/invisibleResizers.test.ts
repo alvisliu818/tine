@@ -3,15 +3,21 @@ import { readFileSync } from "node:fs";
 
 const app = readFileSync("src/styles/app.css", "utf8");
 
-describe("invisible split and sidebar dividers", () => {
-  it("leaves resize strips visually transparent and changes only their cursor", () => {
-    for (const selector of [".sidebar-resizer", ".rs-resizer", ".pane-resizer-row"]) {
+describe("resize handles", () => {
+  it("leaves sidebar resize strips visually transparent and changes only their cursor", () => {
+    for (const selector of [".sidebar-resizer", ".rs-resizer", ".pane-resizer"]) {
       expect(app).toContain(selector);
     }
     expect(app).toContain("cursor: col-resize");
     expect(app).not.toMatch(/\.sidebar-resizer:hover\s*\{/);
     expect(app).not.toMatch(/\.rs-resizer:hover\s*\{/);
     expect(app).not.toMatch(/\.pane-resizer:hover\s*\{/);
+  });
+
+  it("draws a visible rule at each pane split seam", () => {
+    expect(app).toMatch(/\.pane-resizer::after\s*\{[^}]*background:\s*var\(--border-color\)/);
+    expect(app).toMatch(/\.pane-resizer-row::after\s*\{[^}]*width:\s*1px/);
+    expect(app).toMatch(/\.pane-resizer-col::after\s*\{[^}]*height:\s*1px/);
   });
 
   it("does not draw a permanent rule between the sidebars and the main area", () => {

@@ -1089,9 +1089,30 @@ html[data-system-insets="native-viewport"] {
 }
 
 .pane-resizer {
+  position: relative;
   flex: 0 0 6px;
   z-index: 3;
   background: transparent;
+}
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--border-color);
+}
+.pane-resizer-row::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+.pane-resizer-col::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
 }
 
 .pane-resizer-row {
@@ -1107,6 +1128,9 @@ html[data-system-insets="native-viewport"] {
 .pane-resizer.pane-seam-selected {
   background: color-mix(in srgb, var(--link-color) 72%, transparent);
   box-shadow: 0 0 10px 2px color-mix(in srgb, var(--link-color) 45%, transparent);
+}
+.pane-resizer.pane-seam-selected::after {
+  opacity: 0;
 }
 
 .pane-edge-highlight {
