@@ -7,6 +7,9 @@ import { dismissOnOutsidePointer, registerTransientLayer } from "../transientLay
 export interface TopbarOverflowMenuProps {
   actions: ToolbarActionId[];
   visible: boolean;
+  onSidebar?: (trigger?: HTMLElement | null) => void;
+  onSearch?: () => void;
+  onReadingMode?: () => void;
   onWorkspaces?: () => void;
   onCustomize?: () => void;
   onCalendar: () => void;
@@ -21,13 +24,20 @@ export interface TopbarOverflowMenuProps {
   onForward: () => void;
   canGoBack: () => boolean;
   canGoForward: () => boolean;
+  onMinimize?: () => void;
+  onMaximize?: () => void;
+  onClose?: () => void;
+  /** The shipped default keeps Back/Forward rows in the menu for the narrow
+   *  CSS tiers. A saved toolbar choice moves those rows into `actions`. */
+  fixedNavigation?: boolean;
   /** Absent where Settings does not apply (a published export). */
   onSettings?: () => void;
 }
 
 /**
- * Optional rows come from the toolbar placement owner, in its menu order.
- * Fixed navigation retains its container tiers. Shared transient dismissal.
+ * Rows come from the toolbar placement owner, in its menu order. The shipped
+ * default retains its fixed Back/Forward rows and container tiers. Shared
+ * transient dismissal.
  */
 export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element {
   let root: HTMLDivElement | undefined;
@@ -63,14 +73,53 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
     close(true);
     action();
   };
-  const handlers = () => ({ calendar: props.onCalendar, journals: props.onJournals,
-    share: props.onShare, theme: props.onToggleTheme, flatten: props.onToggleFlatten,
+  const handlers = (): Partial<Record<ToolbarActionId, (event: MouseEvent) => void>> => ({
+    sidebar: () => props.onSidebar?.(trigger),
+    search: () => props.onSearch?.(),
+    back: () => props.onBack(),
+    forward: () => props.onForward(),
+    calendar: () => props.onCalendar(),
+    journals: event => props.onJournals(event),
+    share: () => props.onShare?.(),
+    theme: () => props.onToggleTheme(),
+    flatten: () => props.onToggleFlatten?.(),
     "right-sidebar": () => props.onToggleRightSidebar(trigger),
-    workspaces: props.onWorkspaces, settings: props.onSettings });
-  const rows = () => props.actions.filter(id => handlers()[id]);
+    workspaces: () => props.onWorkspaces?.(),
+    settings: () => props.onSettings?.(),
+    "reading-mode": () => props.onReadingMode?.(),
+    minimize: () => props.onMinimize?.(),
+    maximize: () => props.onMaximize?.(),
+    close: () => props.onClose?.(),
+  });
+  const definedHandlers = () => {
+    const table = handlers();
+    const present: Partial<Record<ToolbarActionId, (event: MouseEvent) => void>> = {};
+    if (props.onSidebar) present.sidebar = table.sidebar;
+    if (props.onSearch) present.search = table.search;
+    present.back = table.back;
+    present.forward = table.forward;
+    present.calendar = table.calendar;
+    present.journals = table.journals;
+    if (props.onShare) present.share = table.share;
+    present.theme = table.theme;
+    if (props.onToggleFlatten) present.flatten = table.flatten;
+    present["right-sidebar"] = table["right-sidebar"];
+    if (props.onWorkspaces) present.workspaces = table.workspaces;
+    if (props.onSettings) present.settings = table.settings;
+    if (props.onReadingMode) present["reading-mode"] = table["reading-mode"];
+    if (props.onMinimize) present.minimize = table.minimize;
+    if (props.onMaximize) present.maximize = table.maximize;
+    if (props.onClose) present.close = table.close;
+    return present;
+  };
+  const fixedNavigation = () => props.fixedNavigation !== false;
+  const rows = () => {
+    const table = definedHandlers();
+    return props.actions.filter(id => table[id] && !(fixedNavigation() && (id === "back" || id === "forward")));
+  };
 
   return (
-    <div class="topbar-overflow" ref={root} style={{ display: props.visible ? "block" : "none" }}>
+    <div class="topbar-overflow" ref={root} data-topbar-overflow-open={open() ? "true" : "false"} style={{ display: props.visible || open() ? "block" : "none" }}>
       <button
         ref={trigger}
         type="button"
@@ -80,20 +129,26 @@ export function TopbarOverflowMenu(props: TopbarOverflowMenuProps): JSX.Element 
         aria-haspopup="menu"
         aria-expanded={open()}
         data-topbar-overflow-trigger
+        style={{ display: props.visible ? undefined : "none" }}
         onClick={() => setOpen((value) => !value)}
       >···</button>
       <Show when={open()}>
         <div ref={menu} class="topbar-overflow-menu" role="menu" aria-label={t("topbar-overflow-menu-more-toolbar-actions")}>
-          <For each={rows()}>{id => <button type="button" role="menuitem" data-topbar-overflow-action={id}
-            disabled={id === "share" && props.canShare ? !props.canShare() : false}
-            onClick={event => run(() => handlers()[id]!(event))}
-            // Journals also takes a page link's middle-click (GH #1050).
-            onMouseDown={id === "journals" ? middleClickMouseDown : undefined}
-            onAuxClick={id === "journals" ? event => internalLinkAuxClick(event, () => run(() => props.onJournals(event))) : undefined}
-          >{render(toolbarActionLabel(id))}</button>}</For>
-          <div class="topbar-overflow-sep" role="separator" />
-          <button type="button" role="menuitem" data-topbar-overflow-action="back" disabled={!props.canGoBack()} onClick={() => run(props.onBack)}>{t("topbar-overflow-menu-back")}</button>
-          <button type="button" role="menuitem" data-topbar-overflow-action="forward" disabled={!props.canGoForward()} onClick={() => run(props.onForward)}>{t("topbar-overflow-menu-forward")}</button>
+          <For each={rows()}>{id => {
+            const disabled = () => (id === "share" && props.canShare ? !props.canShare() : id === "back" ? !props.canGoBack() : id === "forward" ? !props.canGoForward() : false);
+            return <button type="button" role="menuitem" data-topbar-overflow-action={id}
+              disabled={disabled()}
+              onClick={event => { const handler = definedHandlers()[id]; if (handler) run(() => handler(event)); }}
+              // Journals also takes a page link's middle-click (GH #1050).
+              onMouseDown={id === "journals" ? middleClickMouseDown : undefined}
+              onAuxClick={id === "journals" ? event => internalLinkAuxClick(event, () => run(() => props.onJournals(event))) : undefined}
+            >{render(toolbarActionLabel(id))}</button>;
+          }}</For>
+          <Show when={fixedNavigation()}>
+            <div class="topbar-overflow-sep" role="separator" />
+            <button type="button" role="menuitem" data-topbar-overflow-action="back" disabled={!props.canGoBack()} onClick={() => run(props.onBack)}>{t("topbar-overflow-menu-back")}</button>
+            <button type="button" role="menuitem" data-topbar-overflow-action="forward" disabled={!props.canGoForward()} onClick={() => run(props.onForward)}>{t("topbar-overflow-menu-forward")}</button>
+          </Show>
           <Show when={props.onCustomize}>
             <div class="topbar-overflow-settings-sep" role="separator" />
             <button type="button" role="menuitem" onClick={() => run(props.onCustomize!)}>{t("toolbar-customize")}</button>

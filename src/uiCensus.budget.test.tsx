@@ -151,7 +151,10 @@ async function measureChrome() {
     saveToolbarChoice({ bar: [], menu: toolbarActions.map(action => action.id) });
     required(overflow.find((el) => el.classList.contains("topbar-overflow-trigger")) ?? null, "the toolbar overflow trigger").click();
     counts["menu.topbarOverflow"] = await settled(() => document.querySelectorAll('.topbar-overflow-menu [role="menuitem"]').length);
-    expect(counts["menu.topbarOverflow"]).toBe(toolbarActions.length + 3);
+    // Every movable desktop action (navigation, optional buttons, settings) plus
+    // Customize; reading mode and frameless window controls are unavailable in
+    // the jsdom build.
+    expect(counts["menu.topbarOverflow"]).toBe(toolbarActions.length - 4 + 1);
     // Every conditional left-sidebar header: Favorites, Recent, Namespaces.
     seedFavorites(["Alpha"]);
     setRecentPages([{ name: "Alpha", kind: "page" }]);

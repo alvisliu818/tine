@@ -42,18 +42,31 @@ function windowAction(request: () => Promise<unknown>): void {
   void request().catch((error) => reportUiFailure("window-action", error));
 }
 
-/** Minimize / maximize-restore / close cluster for the far right of the toolbar. */
-export function WindowControls(): JSX.Element {
+export type WindowControlAction = "minimize" | "maximize" | "close";
+
+/** Run a window control from the toolbar menu as well as the titlebar cluster. */
+export function runWindowControl(action: WindowControlAction): void {
   const w = getCurrentWindow();
+  if (action === "minimize") windowAction(() => w.minimize());
+  else if (action === "maximize") windowAction(() => w.toggleMaximize());
+  else windowAction(() => w.close());
+}
+
+/** Minimize / maximize-restore / close cluster for the far right of the toolbar. */
+export function WindowControls(props: { actionStyle?: (action: WindowControlAction) => JSX.CSSProperties } = {}): JSX.Element {
+  const w = getCurrentWindow();
+  const action = (id: WindowControlAction): JSX.CSSProperties | undefined => props.actionStyle?.(id);
   return (
     <div class="win-controls">
-      <button class="win-btn" title={t("window-chrome-minimize")} onClick={() => windowAction(() => w.minimize())}>
+      <button class="win-btn" style={action("minimize")} data-toolbar-action={props.actionStyle ? "minimize" : undefined}
+        title={t("window-chrome-minimize")} onClick={() => windowAction(() => w.minimize())}>
         <svg viewBox="0 0 12 12" width="11" height="11">
           <line x1="2.5" y1="6" x2="9.5" y2="6" stroke="currentColor" stroke-width="1.1" />
         </svg>
       </button>
       <button
         class="win-btn"
+        style={action("maximize")} data-toolbar-action={props.actionStyle ? "maximize" : undefined}
         title={maximized() ? t("window-chrome-restore") : t("window-chrome-maximize")}
         onClick={() => windowAction(() => w.toggleMaximize())}
       >
@@ -71,7 +84,8 @@ export function WindowControls(): JSX.Element {
           </svg>
         </Show>
       </button>
-      <button class="win-btn win-close" title={t("window-chrome-close")} onClick={() => windowAction(() => w.close())}>
+      <button class="win-btn win-close" style={action("close")} data-toolbar-action={props.actionStyle ? "close" : undefined}
+        title={t("window-chrome-close")} onClick={() => windowAction(() => w.close())}>
         <svg viewBox="0 0 12 12" width="11" height="11">
           <path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.1" />
         </svg>

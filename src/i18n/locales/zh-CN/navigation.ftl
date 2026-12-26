@@ -196,6 +196,10 @@ tagged-pages-some-tagged-pages-are-omitted-because-the-query = 已达到查询�
 
 topbar-overflow-menu-more-toolbar-actions = 更多工具栏操作
 
+topbar-overflow-menu-toggle-sidebar = 切换侧边栏
+
+topbar-overflow-menu-toggle-reading-mode = 切换阅读模式
+
 topbar-overflow-menu-calendar = 日历
 
 topbar-overflow-menu-journals = 日记

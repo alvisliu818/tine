@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { decodeToolbarChoice, placeToolbarActions, saveToolbarChoice, toolbarActions } from "./toolbarChoice";
+import { decodeToolbarChoice, placeToolbarActions, saveToolbarChoice, toolbarActions, type ToolbarChoice } from "./toolbarChoice";
 
 // The browser mock loads on its first call; load it first, so a write the
 // previous test queued has landed before a test spies on the next one.
@@ -11,19 +11,27 @@ const available = toolbarActions.map(action => action.id);
 const options = { available, tabs: false, windowControls: false, workspace: false, budget: 64, costs: {} };
 
 describe("device toolbar choice (#926)", () => {
-  it("ignores unknown ids, gives bar priority, preserves both orders, appends new actions", () => {
+  it("ignores unknown ids, gives bar priority, keeps upgraded chrome on the bar and appends new optional actions", () => {
     expect(decodeToolbarChoice('{"bar":["settings","future","theme","settings"],"menu":["theme","journals","calendar"]}')).toEqual({
-      bar: ["settings", "theme"], menu: ["journals", "calendar", "share", "flatten", "right-sidebar", "workspaces"],
+      bar: ["sidebar", "search", "back", "forward", "settings", "theme", "minimize", "maximize", "close", "reading-mode"],
+      menu: ["journals", "calendar", "share", "flatten", "right-sidebar", "workspaces"],
     });
     expect(decodeToolbarChoice("")).toBeNull();
   });
+  it("keeps an explicit all-in-menu choice intact, including fixed navigation and window controls", () => {
+    const all = toolbarActions.map(action => action.id);
+    expect(decodeToolbarChoice(JSON.stringify({ bar: [], menu: all }))).toEqual({ bar: [], menu: all });
+  });
   it("overflows the rightmost chosen buttons first and never duplicates a visible button", () => {
-    const choice = decodeToolbarChoice('{"bar":["settings","theme","calendar"],"menu":["journals","share","right-sidebar","workspaces"]}')!;
+    const choice: ToolbarChoice = {
+      bar: ["settings", "theme", "calendar"],
+      menu: ["journals", "share", "right-sidebar", "workspaces", "sidebar", "search", "back", "forward", "reading-mode", "minimize", "maximize", "close"],
+    };
     const wide = placeToolbarActions(choice, 900, { ...options, budget: 96 });
     const narrow = placeToolbarActions(choice, 390, options);
     expect(wide.bar).toEqual(["settings", "theme", "calendar"]);
     expect(narrow.bar).toEqual(["settings", "theme"]);
-    expect(narrow.menu).toEqual(["calendar", "journals", "share", "right-sidebar", "workspaces", "flatten"]);
+    expect(narrow.menu).toEqual(["calendar", ...choice.menu]);
     expect(narrow.bar.filter(id => narrow.menu.includes(id))).toEqual([]);
   });
   it("saves once, restores after a reload, and Reset deletes the device record", async () => {
@@ -47,7 +55,7 @@ describe("device toolbar choice (#926)", () => {
     await restarted.initToolbarChoice();
     expect(restarted.toolbarChoice()).toBeNull();
   });
-  it("resolves the eight-button placement in bounded time", () => {
+  it("resolves the shipped default placement in bounded time", () => {
     const start = performance.now();
     for (let i = 0; i < 1000; i++) placeToolbarActions(null, 362, options);
     expect(performance.now() - start).toBeLessThan(50);

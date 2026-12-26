@@ -65,6 +65,12 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2026-12-26: `settings.appearance.open` 45→91, `settings.appearance.advanced`
+  30→29 and `menu.topbarOverflow` 10→13 for making every topbar button
+  (sidebar/search/back/forward navigation, the optional buttons, Settings,
+  reading mode and frameless window controls) movable between the bar and the
+  toolbar menu, and for moving **Show the help button** out of Advanced into the
+  basic Appearance list as requested.
 - 2026-12-26: `settings.appearance.advanced` 26→30 for the two **Breadcrumb
   highlight** settings (the highlight count and the highlight colours); the
   measured control count also includes the two prior unrecorded breadcrumb

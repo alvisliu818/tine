@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, ty
 import { placeToolbarActions, toolbarActions, toolbarChoice, type ToolbarActionId, type ToolbarPlacement } from "./toolbarChoice";
 import { documentOf, windowOf, newResizeObserver } from "./windowRealm";
 
-/** One owner of optional-action placement. One ResizeObserver measurement per
+/** One owner of topbar action placement. One ResizeObserver measurement per
  * resize, O(buttons) layout reads, no files/IPC or navigation/edit subscription.
  * A preference or chrome-availability change recomputes from the last width.
  * The observer and mount-scoped state are released with the toolbar. */
@@ -21,36 +21,50 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
     const costs: Partial<Record<ToolbarActionId, number>> = {};
     if (choice) {
       const left = options.navigationAtBottom ? null : root.querySelector<HTMLElement>(".topbar-left");
-      const right = root.querySelector<HTMLElement>(".topbar-right")!;
-      const menu = right.querySelector<HTMLElement>(".topbar-overflow")!;
+      const right = root.querySelector<HTMLElement>(".topbar-right");
+      if (!right) { setPlacement(placeToolbarActions(choice, width, { ...options, budget, costs })); return; }
+      const menu = right.querySelector<HTMLElement>(".topbar-overflow");
       const elements = [...root.querySelectorAll<HTMLElement>("[data-toolbar-action]")];
       const displays = elements.map(element => element.style.display);
-      const menuDisplay = menu.style.display;
+      const menuDisplay = menu?.style.display ?? "";
+      const leftDisplay = left?.style.display ?? "";
+      const seps = [...right.querySelectorAll<HTMLElement>(":scope > .topbar-sep")];
+      const sepDisplays = seps.map(element => element.style.display);
       const gap = parseFloat(win.getComputedStyle(right).columnGap) || 0;
+      const leftGap = left ? parseFloat(win.getComputedStyle(left).columnGap) || 0 : gap;
       const outerGap = parseFloat(win.getComputedStyle(root).columnGap) || 0;
-      const outerGaps = Math.max(0, [...root.children].filter(element => win.getComputedStyle(element).display !== "none").length - 1);
+      // A legacy fixed nav cluster (no action-identified buttons) is still a
+      // fixed cost; customizable buttons are measured individually below.
+      const fixedLeft = left && !left.querySelector("[data-toolbar-action]") ? left.offsetWidth : 0;
+      const fixedControls = controls && !controls.querySelector("[data-toolbar-action]") ? controls.offsetWidth : 0;
       // Every strip in the bar (one a pane, when panes sit side by side) keeps at least its minimum width.
       const strips = [...root.querySelectorAll<HTMLElement>(".tab-bar")]
         .reduce((room, strip) => room + (parseFloat(win.getComputedStyle(strip).minWidth) || 0), 0);
-      const fixed = (left?.offsetWidth ?? 0) + (controls?.offsetWidth ?? 0) + strips + outerGap * outerGaps;
       // Measure intrinsic control widths in one synchronous batch, then restore
       // their visibility before painting. This also measures custom.css widths
       // for buttons which were in the menu at the previous size.
       elements.forEach(element => { element.style.display = ""; });
-      menu.style.display = "block";
+      if (left) left.style.display = "";
+      if (menu) menu.style.display = "block";
+      seps.forEach(element => { element.style.display = ""; });
       for (const element of elements) {
         const id = element.dataset.toolbarAction as ToolbarActionId;
-        costs[id] = element.offsetWidth + gap;
+        const inLeft = !!left && left.contains(element);
+        costs[id] = element.offsetWidth + (inLeft ? leftGap : gap);
       }
-      const divider = [...right.querySelectorAll<HTMLElement>(":scope > .topbar-sep")].reduce((total, element) => {
+      const divider = seps.reduce((total, element) => {
         const size = element.offsetWidth;
         if (!size) return total;
         const style = win.getComputedStyle(element);
         return total + size + (parseFloat(style.marginInlineStart) || 0) + (parseFloat(style.marginInlineEnd) || 0) + gap;
       }, 0);
-      budget = Math.max(0, width - fixed - menu.offsetWidth - divider - (controls ? gap : 0));
+      const outerGaps = Math.max(0, [...root.children].filter(element => win.getComputedStyle(element).display !== "none").length - 1);
+      const trigger = menu?.offsetWidth ?? 0;
+      budget = Math.max(0, width - fixedLeft - fixedControls - strips - trigger - gap - divider - outerGap * outerGaps);
       elements.forEach((element, index) => { element.style.display = displays[index]; });
-      menu.style.display = menuDisplay;
+      if (left) left.style.display = leftDisplay;
+      if (menu) menu.style.display = menuDisplay;
+      seps.forEach((element, index) => { element.style.display = sepDisplays[index]; });
     }
     setPlacement(placeToolbarActions(choice, width / (parseFloat(win.getComputedStyle(documentOf(root).documentElement).fontSize) / 16), {
       ...options, budget, costs,

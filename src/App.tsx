@@ -22,11 +22,11 @@ const KeyedPdfViewer = lazy(() =>
 import { TabBar, tabDropHighlightsPane, tabSplitPreviewSideForPane } from "./components/TabBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { TopbarOverflowMenu } from "./components/TopbarOverflowMenu";
-import { toolbarActions, toolbarChoice, initToolbarChoice, type ToolbarActionId } from "./toolbarChoice";
+import { toolbarActions, toolbarChoice, initToolbarChoice, isToolbarNavigationAction, isToolbarWindowControlAction, type ToolbarActionId } from "./toolbarChoice";
 import { createToolbarLayout } from "./toolbarLayout";
 import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
 import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
-import { ToolbarReadingModeButton } from "./components/ToolbarReadingModeButton";
+import { ToolbarReadingModeButton, toggleMobileReadingMode } from "./components/ToolbarReadingModeButton";
 import { initMobileReadingMode, mobileReadingModeAvailable } from "./mobileReadingMode";
 import { openWorkspaceMenu } from "./workspaceCreation";
 import { WindowOverlays } from "./components/WindowOverlays";
@@ -117,7 +117,7 @@ import { preloadCm6Editor } from "./components/EditorGate";
 import { initNoteLayoutSetting } from "./noteLayoutSetting";
 import { rootIsRtl } from "./render/textDirection";
 import { initDebug, dbg, recordDiagnostic, recordSessionActive } from "./debug";
-import { WindowControls, ResizeGrips, installWindowChrome, maximized } from "./components/WindowChrome";
+import { WindowControls, ResizeGrips, installWindowChrome, maximized, runWindowControl } from "./components/WindowChrome";
 import { initNativeChrome, isMac, isMobilePlatform, osDrawsWindowControls, touchGesturePlatform } from "./nativeChrome";
 import { touchPrimary } from "./inputCapability";
 import { pdfTakesOverPane } from "./viewportClass";
@@ -740,13 +740,22 @@ export function App(): JSX.Element {
   });
   const toolbarHasTabs = () => topbarPanes() !== null;
   const toolbarHasWindowControls = createMemo(() => isTauri() && !osDrawsWindowControls());
-  const toolbar = createToolbarLayout(() => ({
-    available: toolbarActions.map(action => action.id).filter(id =>
-      !(isPublishedExport() && (id === "settings" || id === "share" || id === "workspaces")) && (id !== "workspaces" || showWorkspaces())),
-    workspace: !sidebarOpen(),
-    tabs: toolbarHasTabs(), windowControls: toolbarHasWindowControls(),
-    navigationAtBottom: navigationAtBottom(),
-  }));
+  const toolbar = createToolbarLayout(() => {
+    const published = isPublishedExport();
+    return {
+      available: toolbarActions.map(action => action.id).filter(id => {
+        if (isToolbarNavigationAction(id)) return !navigationAtBottom();
+        if (isToolbarWindowControlAction(id)) return toolbarHasWindowControls();
+        if (id === "reading-mode") return mobileReadingModeAvailable() && !published;
+        if (id === "workspaces") return showWorkspaces() && !published;
+        if (published && (id === "settings" || id === "share")) return false;
+        return true;
+      }),
+      workspace: !sidebarOpen(),
+      tabs: toolbarHasTabs(), windowControls: toolbarHasWindowControls(),
+      navigationAtBottom: navigationAtBottom(),
+    };
+  });
   // The page the focused pane shows, when it is one the user can share (not the bundled Guide).
   const sharePage = (): string | null => {
     const current = route();
@@ -1247,55 +1256,71 @@ export function App(): JSX.Element {
   // One shared group: the title bar by default (desktop, phone, tablet; GH #716),
   // or, on a mobile app that turned on "Navigation buttons at the bottom", a row
   // below the document (GH #598). Exactly one of the two is mounted.
-  const NavigationActions = () => (
-    <div class="navigation-actions topbar-left">
-      <button
-        class="icon-btn"
-        title={t("navigation-sidebar-title")}
-        onClick={(event) => toggleSidebar(event.currentTarget)}
-      >
-        <svg viewBox="0 0 24 24" class="nav-icon">
-          <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" />
-          <line x1="9" y1="4" x2="9" y2="20" stroke="currentColor" stroke-width="1.7" />
-        </svg>
-      </button>
-      <button
-        class="icon-btn"
-        title={t("navigation-search-title")}
-        aria-label={t("navigation-search")}
-        data-search-trigger
-        data-pane-focus-neutral
-        onClick={() => openSwitcher()}
-      >
-        <svg viewBox="0 0 24 24" class="nav-icon">
-          <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7" />
-          <line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="1.7" />
-        </svg>
-      </button>
-      <button
-        class="icon-btn topbar-navigation-action"
-        title={t("command-go-backward")}
-        data-pane-focus-neutral
-        disabled={!canGoBack()}
-        onClick={topbarActions.back}
-      >
-        <svg viewBox="0 0 24 24" class="nav-icon">
-          <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-      <button
-        class="icon-btn topbar-navigation-action"
-        title={t("command-go-forward")}
-        data-pane-focus-neutral
-        disabled={!canGoForward()}
-        onClick={topbarActions.forward}
-      >
-        <svg viewBox="0 0 24 24" class="nav-icon">
-          <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-    </div>
-  );
+  const NavigationActions = (props: { useToolbarChoice?: boolean } = {}) => {
+    // The top bar can place any of its four navigation buttons in the "…" menu.
+    // The same component also serves the mobile bottom row and keyboard dock,
+    // where the navigation set stays complete.
+    const customized = () => !!props.useToolbarChoice && !!toolbarChoice();
+    const placement = () => toolbar.placement();
+    const visible = () => !customized() || placement().bar.some(isToolbarNavigationAction);
+    return (
+      <div class="navigation-actions topbar-left" style={{ display: visible() ? undefined : "none" }}>
+        <button
+          class="icon-btn"
+          style={customized() ? toolbar.style("sidebar") : undefined}
+          data-toolbar-action={customized() ? "sidebar" : undefined}
+          title={t("navigation-sidebar-title")}
+          onClick={(event) => toggleSidebar(event.currentTarget)}
+        >
+          <svg viewBox="0 0 24 24" class="nav-icon">
+            <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" />
+            <line x1="9" y1="4" x2="9" y2="20" stroke="currentColor" stroke-width="1.7" />
+          </svg>
+        </button>
+        <button
+          class="icon-btn"
+          style={customized() ? toolbar.style("search") : undefined}
+          data-toolbar-action={customized() ? "search" : undefined}
+          title={t("navigation-search-title")}
+          aria-label={t("navigation-search")}
+          data-search-trigger
+          data-pane-focus-neutral
+          onClick={() => openSwitcher()}
+        >
+          <svg viewBox="0 0 24 24" class="nav-icon">
+            <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7" />
+            <line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="1.7" />
+          </svg>
+        </button>
+        <button
+          class="icon-btn topbar-navigation-action"
+          style={customized() ? toolbar.style("back") : undefined}
+          data-toolbar-action={customized() ? "back" : undefined}
+          title={t("command-go-backward")}
+          data-pane-focus-neutral
+          disabled={!canGoBack()}
+          onClick={topbarActions.back}
+        >
+          <svg viewBox="0 0 24 24" class="nav-icon">
+            <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <button
+          class="icon-btn topbar-navigation-action"
+          style={customized() ? toolbar.style("forward") : undefined}
+          data-toolbar-action={customized() ? "forward" : undefined}
+          title={t("command-go-forward")}
+          data-pane-focus-neutral
+          disabled={!canGoForward()}
+          onClick={topbarActions.forward}
+        >
+          <svg viewBox="0 0 24 24" class="nav-icon">
+            <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    );
+  };
 
   // Frameless window: the toolbar doubles as the title bar (decorations are off),
   // so track maximized state to drive our custom max/restore glyph + resize grips.
@@ -1309,9 +1334,12 @@ export function App(): JSX.Element {
 
   const toolbarOrder = createMemo(() => {
     const choice = toolbarChoice();
-    return choice ? [...choice.bar, ...choice.menu] : toolbarActions.map(action => action.id).filter(id => id !== "settings");
+    if (choice) return [...choice.bar, ...choice.menu].filter(id => !isToolbarNavigationAction(id) && !isToolbarWindowControlAction(id));
+    return toolbarActions.map(action => action.id).filter(id =>
+      id !== "settings" && id !== "reading-mode" && !isToolbarNavigationAction(id) && !isToolbarWindowControlAction(id));
   });
-  const toolbarButtons: Record<ToolbarActionId, () => JSX.Element> = {
+  const windowControlsOnBar = () => !toolbarChoice() || toolbar.placement().bar.some(isToolbarWindowControlAction);
+  const toolbarButtons: Partial<Record<ToolbarActionId, () => JSX.Element>> = {
     "calendar": () => (
       <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" triggerStyle={toolbar.style("calendar")} onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
     ),
@@ -1349,6 +1377,11 @@ export function App(): JSX.Element {
     "workspaces": () => (
       <Show when={toolbarChoice() && showWorkspaces() && !isPublishedExport()}>
         <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher compact toolbarStyle={toolbar.style("workspaces")} /></FailureBoundary>
+      </Show>
+    ),
+    "reading-mode": () => (
+      <Show when={mobileReadingModeAvailable() && !isPublishedExport()}>
+        <ToolbarReadingModeButton style={toolbar.style("reading-mode")} />
       </Show>
     ),
     settings: () => <Show when={!isPublishedExport()}>
@@ -1442,8 +1475,18 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-tauri-drag-region>
-          <Show when={!navigationAtBottom()}><FailureBoundary region="Navigation"><NavigationActions /></FailureBoundary></Show>
+        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-tauri-drag-region
+          onContextMenu={(event) => {
+            // Right-clicking the topbar opens the toolbar menu (tabs keep their
+            // own context menu and stop propagation before reaching here).
+            if ((event.target as Element | null)?.closest(".topbar-overflow-menu")) return;
+            event.preventDefault();
+            const overflow = event.currentTarget.querySelector<HTMLElement>(".topbar-overflow");
+            if (overflow?.dataset.topbarOverflowOpen !== "true") {
+              overflow?.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")?.click();
+            }
+          }}>
+          <Show when={!navigationAtBottom()}><FailureBoundary region="Navigation"><NavigationActions useToolbarChoice /></FailureBoundary></Show>
           {/* A collapsed sidebar has no mounted sidebar header. Keep a compact
               one-tap workspace path in the toolbar without putting its full
               non-shrinking label back in this no-wrap row. */}
@@ -1466,10 +1509,17 @@ export function App(): JSX.Element {
             </div>
           </Show>
           <div class="topbar-right">
-            <For each={toolbarOrder()}>{id => toolbarButtons[id]()}</For>
+            <For each={toolbarOrder()}>{id => toolbarButtons[id]?.()}</For>
             <FailureBoundary region="The toolbar menu"><TopbarOverflowMenu
               actions={toolbar.placement().menu}
               visible={toolbar.placement().overflow}
+              fixedNavigation={!toolbarChoice()}
+              onSidebar={(trigger) => toggleSidebar(trigger)}
+              onSearch={() => openSwitcher()}
+              onReadingMode={toggleMobileReadingMode}
+              onMinimize={() => runWindowControl("minimize")}
+              onMaximize={() => runWindowControl("maximize")}
+              onClose={() => runWindowControl("close")}
               onWorkspaces={openWorkspaceMenu}
               onCustomize={isPublishedExport() ? undefined : () => openSettings("toolbar")}
               onCalendar={topbarActions.calendar}
@@ -1484,18 +1534,18 @@ export function App(): JSX.Element {
               canGoForward={canGoForward}
               onSettings={isPublishedExport() ? undefined : () => openSettings()}
             /></FailureBoundary>
-            <Show when={mobileReadingModeAvailable() && !isPublishedExport()}>
+            <Show when={!toolbarChoice() && mobileReadingModeAvailable() && !isPublishedExport()}>
               <ToolbarReadingModeButton />
             </Show>
             {/* The default keeps Settings at the trailing edge beside a divider. */}
-            <Show when={!isPublishedExport() && !toolbarChoice()}><span class="topbar-sep" />{toolbarButtons.settings()}</Show>
+            <Show when={!isPublishedExport() && !toolbarChoice()}><span class="topbar-sep" />{toolbarButtons.settings?.()}</Show>
             {/* Frameless-window controls live at the very right, where the native
                 title bar's buttons used to be. Hidden when the OS draws its own
                 (macOS Overlay always; Linux/Windows when the native-frame toggle
                 is on). */}
             <Show when={toolbarHasWindowControls()}>
-              <span class="topbar-sep" />
-              <FailureBoundary region="Window controls"><WindowControls /></FailureBoundary>
+              <span class="topbar-sep" style={{ display: windowControlsOnBar() ? undefined : "none" }} />
+              <FailureBoundary region="Window controls"><WindowControls actionStyle={toolbarChoice() ? toolbar.style : undefined} /></FailureBoundary>
             </Show>
           </div>
         </header>

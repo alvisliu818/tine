@@ -3617,7 +3617,9 @@ export interface MessageArgs {
   "topbar-overflow-menu-journals": {};
   "topbar-overflow-menu-more-toolbar-actions": {};
   "topbar-overflow-menu-share": {};
+  "topbar-overflow-menu-toggle-reading-mode": {};
   "topbar-overflow-menu-toggle-right-sidebar": {};
+  "topbar-overflow-menu-toggle-sidebar": {};
   "topbar-overflow-menu-toggle-theme": {};
   "tray-the-tray-setting-was-saved-but-could-not": {};
   "ui-conflict-policy-could-not-load-always-ask": { "value1": string | number };

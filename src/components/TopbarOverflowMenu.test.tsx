@@ -144,4 +144,28 @@ describe("TopbarOverflowMenu", () => {
     trigger.click();
     expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
   });
+
+  it("renders every movable topbar action as one ordered row when the toolbar is customized", () => {
+    const onSidebar = vi.fn(), onSearch = vi.fn(), onReadingMode = vi.fn(), onMinimize = vi.fn(), onMaximize = vi.fn(), onClose = vi.fn();
+    const actions = ["sidebar", "search", "minimize", "maximize", "close", "back", "forward", "reading-mode"] as const;
+    const { host } = mount({
+      actions: [...actions], fixedNavigation: false,
+      onSidebar, onSearch, onReadingMode, onMinimize, onMaximize, onClose,
+    });
+    const trigger = host.querySelector<HTMLButtonElement>("[data-topbar-overflow-trigger]")!;
+    trigger.click();
+    expect([...host.querySelectorAll<HTMLButtonElement>("[data-topbar-overflow-action]")]
+      .map(row => row.dataset.topbarOverflowAction)).toEqual([...actions]);
+    const clickRow = (id: string) => {
+      if (!host.querySelector(`[data-topbar-overflow-action="${id}"]`)) trigger.click();
+      host.querySelector<HTMLButtonElement>(`[data-topbar-overflow-action="${id}"]`)!.click();
+    };
+    for (const [id, handler] of [
+      ["sidebar", onSidebar], ["search", onSearch], ["minimize", onMinimize],
+      ["maximize", onMaximize], ["close", onClose], ["reading-mode", onReadingMode],
+    ] as const) {
+      clickRow(id);
+      expect(handler).toHaveBeenCalledTimes(1);
+    }
+  });
 });

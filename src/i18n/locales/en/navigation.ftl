@@ -198,6 +198,10 @@ tagged-pages-some-tagged-pages-are-omitted-because-the-query = Some tagged pages
 
 topbar-overflow-menu-more-toolbar-actions = More toolbar actions
 
+topbar-overflow-menu-toggle-sidebar = Toggle sidebar
+
+topbar-overflow-menu-toggle-reading-mode = Toggle reading mode
+
 topbar-overflow-menu-calendar = Calendar
 
 topbar-overflow-menu-journals = Journals
