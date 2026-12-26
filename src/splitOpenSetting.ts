@@ -31,10 +31,12 @@ export interface SplitOpenTabTarget {
   tabId?: string | null;
 }
 
-/** One-shot destination override chosen from the block menu's region/tab
+/** One-shot destination override chosen from the block menu's pane/tab
  *  submenus; omitted fields fall back to the default split-open target. */
 export interface SplitOpenTarget {
   region?: SplitOpenRegion;
+  /** Live pane picked by number in the block menu (takes precedence over region). */
+  paneId?: string;
   tabId?: string;
 }
 

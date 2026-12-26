@@ -11,7 +11,6 @@ import { reportUiFailure } from "../uiFailure";
 import { For, Show, Switch, Match, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { contextMenu, closeContextMenu, zoomInto, openBlockInSidebar, openPageInSidebar, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
 import { openInSidebarMenuLabel, sidebarOpenMode } from "../sidebarOpenMode";
-import type { SplitOpenRegion } from "../splitOpenSetting";
 import { openShareDialog } from "../shareState";
 import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
@@ -285,16 +284,9 @@ function handlePageMenuKeyDown(
   items[next].focus();
 }
 
-function splitRegionLabel(region: SplitOpenRegion): Msg {
-  if (region === "top-right") return msg("settings-ui-split-open-region-top-right");
-  if (region === "top-left") return msg("settings-ui-split-open-region-top-left");
-  if (region === "bottom-left") return msg("settings-ui-split-open-region-bottom-left");
-  return msg("settings-ui-split-open-region-bottom-right");
-}
-
 /** The bulletin-dot menu's "Open in split" entry. In split mode it expands to
- *  region -> tab submenus built from the live layout; in sidebar mode it is the
- *  ordinary one-click sidebar action. */
+ *  pane number -> tab submenus built from the live layout; in sidebar mode it is
+ *  the ordinary one-click sidebar action. */
 function blockSplitOpenAction(id: string, row?: Element): MenuAction {
   const label = openInSidebarMenuLabel();
   if (sidebarOpenMode() !== "split") {
@@ -302,14 +294,11 @@ function blockSplitOpenAction(id: string, row?: Element): MenuAction {
   }
   return {
     label,
-    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option, index) => ({
-      label: msg("context-menu-split-open-region-n", {
-        index: index + 1,
-        region: renderUiText(splitRegionLabel(option.region)),
-      }),
+    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option) => ({
+      label: rawText(String(option.number)),
       children: option.tabs.map((tab) => ({
         label: rawText(tab.title),
-        run: () => { openDurableBlock(id, "sidebar", row, { region: option.region, tabId: tab.id }); },
+        run: () => { openDurableBlock(id, "sidebar", row, { paneId: option.paneId, tabId: tab.id }); },
       })),
     })),
   };

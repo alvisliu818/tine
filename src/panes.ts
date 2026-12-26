@@ -22,7 +22,7 @@ import { publishPdfNavigationIntent } from "./pdfNavigation";
 import { installSidebarSplitOpener, type SidebarSplitOutcome } from "./routerBridge";
 import { authorizeExternalPdf, type ExternalPdfRead } from "./externalPdfSource";
 import { registerPaneFocusSetter, appendTabExtra, type SidebarItem } from "./ui";
-import { SPLIT_OPEN_REGIONS, splitOpenDefaultTab, splitOpenRegion, type SplitOpenRegion, type SplitOpenTarget } from "./splitOpenSetting";
+import { splitOpenDefaultTab, splitOpenRegion, type SplitOpenRegion, type SplitOpenTarget } from "./splitOpenSetting";
 import { paneSnapPx } from "./paneSnapSetting";
 import { setCellSel } from "./sheet/selection";
 import { clearSelection, pageByName, registerPaneRouteProvider, installHistoryRouteContextAdapter, node as docNode, feedNames } from "./document";
@@ -1149,25 +1149,25 @@ export interface SplitOpenTabOption {
 }
 
 export interface SplitOpenPaneOption {
-  region: SplitOpenRegion;
+  number: number;
   paneId: string;
   tabs: SplitOpenTabOption[];
 }
 
-/** Current region -> corner pane -> its tabs, for the block menu's nested
- *  "Open in split" submenus. Resolved from the live layout each time the menu
- *  opens so region targets follow layout changes. */
+/** Current panes in the same reading-order numbering as the tab menu's
+ *  "Move tab to pane" destinations, each with its tabs, for the block menu's
+ *  nested "Open in split" submenus. Resolved from the live layout each time
+ *  the menu opens so pane numbers follow layout changes. */
 export function splitOpenPaneOptions(sourcePaneId = focusedPaneId()): SplitOpenPaneOption[] {
-  const root = layoutRoot(windowOfPane(sourcePaneId));
-  return SPLIT_OPEN_REGIONS.map((region) => {
-    const paneId = paneAtLayoutCorner(root, region) ?? "";
+  const windowId = windowOfPane(sourcePaneId);
+  return orderedPaneIds(windowId).map((paneId, index) => {
     const router = paneRouter(paneId);
     return {
-      region,
+      number: index + 1,
       paneId,
-      tabs: router.tabs().map((tab, index) => ({
+      tabs: router.tabs().map((tab, tabIndex) => ({
         id: tab.id,
-        title: `${index + 1}. ${routeTitle(router.tabRoute(tab))}`,
+        title: `${tabIndex + 1}. ${routeTitle(router.tabRoute(tab))}`,
       })),
     };
   });
@@ -1175,7 +1175,7 @@ export function splitOpenPaneOptions(sourcePaneId = focusedPaneId()): SplitOpenP
 
 /** "Open in split pane" (the split-open mode that replaces sidebar opening).
  *  Destination order:
- *   1. an explicit region + tab chosen from the block menu (append to that tab);
+ *   1. an explicit pane/region + tab chosen from the block menu (append to that tab);
  *   2. a tab marked via a tab's context menu ("set as default split-open tab");
  *   3. the first tab of the pane at the configured corner region.
  *  In a single-pane layout without an explicit target, split the source pane
@@ -1191,6 +1191,10 @@ function openSidebarItemInSplitPane(
   const root = layoutRoot(windowOfPane(sourcePaneId));
   const ids = layoutPaneIds(root);
   if (!ids.includes(sourcePaneId)) return "unavailable";
+  if (target?.paneId && target.tabId) {
+    if (!ids.includes(target.paneId) || !appendSplitOpenItem(target.paneId, target.tabId, item)) return "unavailable";
+    return "appended";
+  }
   if (target?.region && target.tabId) {
     const targetPane = paneAtLayoutCorner(root, target.region);
     if (targetPane && appendSplitOpenItem(targetPane, target.tabId, item)) return "appended";

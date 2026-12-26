@@ -1238,9 +1238,9 @@ describe("BlockMenu split-open region and tab submenus", () => {
       expect(splitEntry).toBeTruthy();
       const regions = [...splitEntry!.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-submenu")]
         .map((el) => el.querySelector(":scope > span")?.textContent?.trim());
-      expect(regions).toEqual(["1. Top right", "2. Top left", "3. Bottom left", "4. Bottom right"]);
-      const topRight = splitEntry!.querySelector<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-submenu")!;
-      const tabs = [...topRight.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-item")];
+      expect(regions).toEqual(["1", "2"]);
+      const secondPane = splitEntry!.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-submenu")[1];
+      const tabs = [...secondPane.querySelectorAll<HTMLElement>(":scope > .ctx-submenu-menu > .ctx-item")];
       expect(tabs.map((el) => el.textContent?.trim())).toEqual(["1. P", "2. Q"]);
       tabs[1].click();
       expect(paneRouter(rightPane).tabs()[0].extras).toBeUndefined();
