@@ -3,7 +3,7 @@ import { backend } from "./backend";
 import {
   AUTO_HIDE_HORIZONTAL_SCROLLBARS_ATTRIBUTE, AUTO_HIDE_SCROLLBARS_ATTRIBUTE, SCROLLBAR_REVEAL_ATTRIBUTE,
   SCROLLBAR_REVEAL_DELAY_MS, installAutoHideScrollbars, resetAutoHideScrollbarsForTests,
-  scrollbarGutterAt, setAutoHideHorizontalScrollbars, setAutoHideScrollbars,
+  scrollbarGutterAt, setAutoHideHorizontalScrollbars, setAutoHideScrollbars, setScrollbarRevealOnPressOnly,
 } from "./autoHideScrollbars";
 
 type PointerOptions = { x?: number; y?: number; pointerType?: string; pointerId?: number };
@@ -134,6 +134,46 @@ describe("auto-hide scrollbar reveal controller", () => {
       el.dispatchEvent(pointer("pointerup", { x: 196, y: 50 }));
       expect(el.getAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe("vertical");
       el.dispatchEvent(pointer("pointermove", { x: 100, y: 50 }));
+      expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
+    } finally { stop(); }
+  });
+
+  it("hides hover-revealed bars and requires mouse press-and-hold in press-only mode", () => {
+    resetAutoHideScrollbarsForTests(true, true, () => {}, true);
+    const el = makeScroller("vertical");
+    const stop = installAutoHideScrollbars(window);
+    try {
+      el.dispatchEvent(pointer("pointermove", { x: 196, y: 50 }));
+      vi.advanceTimersByTime(SCROLLBAR_REVEAL_DELAY_MS * 2);
+      expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
+
+      el.dispatchEvent(pointer("pointerdown", { x: 196, y: 50 }));
+      expect(el.getAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe("vertical");
+      el.dispatchEvent(pointer("pointermove", { x: 196, y: 70 }));
+      expect(el.getAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe("vertical");
+      el.dispatchEvent(pointer("pointerup", { x: 196, y: 70 }));
+      expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
+
+      // Releasing over the gutter must not leave it revealed to hover either.
+      el.dispatchEvent(pointer("pointermove", { x: 196, y: 50 }));
+      vi.advanceTimersByTime(SCROLLBAR_REVEAL_DELAY_MS * 2);
+      expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
+    } finally { stop(); }
+  });
+
+  it("clears a hover-revealed bar when press-only mode is switched on", async () => {
+    vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+    const el = makeScroller("vertical");
+    const stop = installAutoHideScrollbars(window);
+    try {
+      el.dispatchEvent(pointer("pointermove", { x: 196, y: 50 }));
+      vi.advanceTimersByTime(SCROLLBAR_REVEAL_DELAY_MS);
+      expect(el.getAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe("vertical");
+      setScrollbarRevealOnPressOnly(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
+      el.dispatchEvent(pointer("pointermove", { x: 196, y: 50 }));
+      vi.advanceTimersByTime(SCROLLBAR_REVEAL_DELAY_MS * 2);
       expect(el.hasAttribute(SCROLLBAR_REVEAL_ATTRIBUTE)).toBe(false);
     } finally { stop(); }
   });

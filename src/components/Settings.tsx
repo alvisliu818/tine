@@ -86,7 +86,7 @@ import { settingEntries } from "./settingsRegistry";
 import { mediaEditorSetting, type SettingDescriptor } from "./settingsDescriptor";
 import { settingsMaximized, setSettingsMaximized } from "../settingsLayout";
 import { setTableHorizontalScroll, tableHorizontalScroll } from "../tableLayoutSetting";
-import { autoHideHorizontalScrollbars, autoHideScrollbars, setAutoHideHorizontalScrollbars, setAutoHideScrollbars } from "../autoHideScrollbars";
+import { autoHideHorizontalScrollbars, autoHideScrollbars, scrollbarRevealOnPressOnly, setAutoHideHorizontalScrollbars, setAutoHideScrollbars, setScrollbarRevealOnPressOnly } from "../autoHideScrollbars";
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 import { collapseGuideLineAlwaysFold, setCollapseGuideLineAlwaysFold } from "../collapseGuideSetting";
@@ -602,6 +602,9 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       </Field>
       <Field setting={settings["settings-ui-auto-hide-horizontal-scrollbars"]}>
         <Toggle on={autoHideHorizontalScrollbars()} onClick={() => setAutoHideHorizontalScrollbars(!autoHideHorizontalScrollbars())} />
+      </Field>
+      <Field setting={settings["settings-ui-scrollbar-press-only-reveal"]}>
+        <Toggle on={scrollbarRevealOnPressOnly()} onClick={() => setScrollbarRevealOnPressOnly(!scrollbarRevealOnPressOnly())} />
       </Field>
       <Field setting={settings["settings-ui-flatten-outline"]}>
         <Toggle on={flattenOutline()} onClick={() => setFlattenOutline(!flattenOutline())} />

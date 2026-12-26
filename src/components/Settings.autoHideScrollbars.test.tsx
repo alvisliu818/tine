@@ -3,7 +3,7 @@ import { backend } from "../backend";
 import { render } from "solid-js/web";
 import { Settings } from "./Settings";
 import { closeSettings, openSettings } from "../ui";
-import { autoHideHorizontalScrollbars, autoHideScrollbars, resetAutoHideScrollbarsForTests } from "../autoHideScrollbars";
+import { autoHideHorizontalScrollbars, autoHideScrollbars, resetAutoHideScrollbarsForTests, scrollbarRevealOnPressOnly } from "../autoHideScrollbars";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -42,5 +42,15 @@ it("offers separate vertical and horizontal hide-scrollbars switches and persist
   expect(autoHideHorizontalScrollbars()).toBe(false);
   expect(horizontalToggle.getAttribute("aria-checked")).toBe("false");
   expect(saved).toHaveBeenCalledWith("auto_hide_horizontal_scrollbars", false);
+
+  const pressOnlyField = root.querySelector('.settings-field[data-setting-id="settings-ui-scrollbar-press-only-reveal"]');
+  expect(pressOnlyField).not.toBeNull();
+  const pressOnlyToggle = pressOnlyField!.querySelector<HTMLButtonElement>(".settings-toggle")!;
+  expect(pressOnlyToggle.getAttribute("aria-checked")).toBe("false");
+  pressOnlyToggle.click();
+  await tick();
+  expect(scrollbarRevealOnPressOnly()).toBe(true);
+  expect(pressOnlyToggle.getAttribute("aria-checked")).toBe("true");
+  expect(saved).toHaveBeenCalledWith("scrollbar_reveal_on_press_only", true);
   dispose();
 });

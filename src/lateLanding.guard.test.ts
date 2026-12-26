@@ -98,7 +98,7 @@ const EXEMPT_CALLS: Record<string, string[]> = {
   "src/i18n/preference.ts#setUiLanguage": ["setAppString"],
   "src/spellcheckSettings.ts#initSpellcheckSettings": ["getAppBool", "getAppString"],
   "src/tableLayoutSetting.ts#initTableHorizontalScroll": ["getAppBool"],
-  "src/autoHideScrollbars.ts#initAutoHideScrollbars": ["getAppBool", "getAppBool"],
+  "src/autoHideScrollbars.ts#initAutoHideScrollbars": ["getAppBool", "getAppBool", "getAppBool"],
   "src/themes/manager.ts#persist": ["setAppString"],
   "src/themes/manager.ts#initThemePackages": ["getAppString"],
   "src/systemBars.ts#update": ["setSystemBarAppearance"],

@@ -3191,6 +3191,8 @@ export interface MessageArgs {
   "settings-ui-right-to-left-note-layout": {};
   "settings-ui-saturday": {};
   "settings-ui-saved-restart-tine-to-apply-the-window-frame-change": {};
+  "settings-ui-scrollbar-press-only-reveal": {};
+  "settings-ui-scrollbar-press-only-reveal-hint": {};
   "settings-ui-search-settings": {};
   "settings-ui-search-settings-2": {};
   "settings-ui-search-shortcuts": {};
@@ -3567,6 +3569,7 @@ export interface MessageArgs {
   "toast-save-reference-click-failed": {};
   "toast-save-reference-completion-failed": {};
   "toast-save-reuse-tabs-failed": {};
+  "toast-save-scrollbar-press-only-reveal-failed": {};
   "toast-save-search-results-failed": {};
   "toast-save-sidebar-breadcrumb-headings-only-failed": {};
   "toast-save-smooth-scroll-failed": {};

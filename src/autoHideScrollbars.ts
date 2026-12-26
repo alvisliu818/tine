@@ -1,12 +1,15 @@
 // Device-local scrollbar preferences: vertical and horizontal scrollbars rest
 // hidden independently and reveal when the pointer rests on their gutter
-// (desktop) or presses and holds it (touch). Native scrollbars stay in place
-// and keep their layout/geometry for dragging; only their thumb/track colour
-// is transparent until revealed. The controller marks the hovered scroll
-// container `data-scrollbar-reveal` with the revealed axis/axes ("vertical",
-// "horizontal", or both separated by a space), and CSS in theme.css/app.css
-// (plus the custom code-card/table strips) owns the drawing. Saved on this
-// device; both ON by default.
+// (desktop) or presses and holds it (touch). An optional press-only preference
+// replaces the desktop hover-dwell with press-and-hold: the bar stays hidden
+// until the mouse button is down on its gutter and hides again on release.
+// Native scrollbars stay in place and keep their layout/geometry for dragging;
+// only their thumb/track colour is transparent until revealed. The controller
+// marks the revealed scroll container `data-scrollbar-reveal` with the
+// revealed axis/axes ("vertical", "horizontal", or both separated by a space),
+// and CSS in theme.css/app.css (plus the custom code-card/table strips) owns
+// the drawing. Saved on this device; both hide switches are ON by default and
+// press-only is OFF by default.
 
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { backend } from "./backend";
@@ -16,6 +19,7 @@ import { pushToast } from "./toasts";
 
 const KEY = "auto_hide_scrollbars";
 const HORIZONTAL_KEY = "auto_hide_horizontal_scrollbars";
+const PRESS_ONLY_KEY = "scrollbar_reveal_on_press_only";
 
 /** Root attributes CSS keys the hidden (default) vertical/horizontal scrollbar
  *  state on. */
@@ -30,6 +34,7 @@ export const SCROLLBAR_REVEAL_DELAY_MS = 350;
 
 const [hiddenByDefault, setHiddenByDefault] = createSignal(true);
 const [horizontalHiddenByDefault, setHorizontalHiddenByDefault] = createSignal(true);
+const [pressOnlyReveal, setPressOnlyReveal] = createSignal(false);
 
 /** Reactive: true when vertical scrollbars rest hidden and reveal on
  *  hover-dwell or touch press-and-hold. ON by default. */
@@ -39,6 +44,10 @@ export const autoHideScrollbars = hiddenByDefault;
  *  hover-dwell or touch press-and-hold. Independent of the vertical choice.
  *  ON by default. */
 export const autoHideHorizontalScrollbars = horizontalHiddenByDefault;
+
+/** Reactive: true when hidden scrollbars must stay hidden until the mouse is
+ *  pressed on their gutter (hover-dwell is disabled). OFF by default. */
+export const scrollbarRevealOnPressOnly = pressOnlyReveal;
 
 /** Apply the vertical choice now and queue its persistence. A failed write
  *  rolls back and toasts; return does not confirm persistence. */
@@ -53,15 +62,24 @@ export function setAutoHideHorizontalScrollbars(on: boolean): void {
     msg("toast-save-auto-hide-horizontal-scrollbars-failed"));
 }
 
+/** Apply the press-only choice now and queue its persistence. A failed write
+ *  rolls back and toasts; return does not confirm persistence. */
+export function setScrollbarRevealOnPressOnly(on: boolean): void {
+  writePreference(pressOnlyReveal, setPressOnlyReveal, on, (value) => backend().setAppBool(PRESS_ONLY_KEY, value),
+    msg("toast-save-scrollbar-press-only-reveal-failed"));
+}
+
 /** Load the device choices at startup. A read failure toasts and resolves; a
  *  later user write wins. */
 export async function initAutoHideScrollbars(): Promise<void> {
   const revision = preferenceRevision(hiddenByDefault);
   const horizontalRevision = preferenceRevision(horizontalHiddenByDefault);
+  const pressOnlyRevision = preferenceRevision(pressOnlyReveal);
   try {
-    const [vertical, horizontal] = await Promise.all([
+    const [vertical, horizontal, pressOnly] = await Promise.all([
       backend().getAppBool(KEY, true),
       backend().getAppBool(HORIZONTAL_KEY, true),
+      backend().getAppBool(PRESS_ONLY_KEY, false),
     ]);
     if (preferenceReadCurrent(hiddenByDefault, revision)) {
       setHiddenByDefault(vertical);
@@ -70,6 +88,10 @@ export async function initAutoHideScrollbars(): Promise<void> {
     if (preferenceReadCurrent(horizontalHiddenByDefault, horizontalRevision)) {
       setHorizontalHiddenByDefault(horizontal);
       seedPreference(horizontalHiddenByDefault);
+    }
+    if (preferenceReadCurrent(pressOnlyReveal, pressOnlyRevision)) {
+      setPressOnlyReveal(pressOnly);
+      seedPreference(pressOnlyReveal);
     }
   } catch {
     pushToast(msg("settings-could-not-load-auto-hide-scrollbars"), "error");
@@ -82,6 +104,7 @@ export function resetAutoHideScrollbarsForTests(
   on = true,
   horizontalOn = on,
   store: (key: string, value: boolean) => void = () => {},
+  pressOnlyOn = false,
 ): void {
   setHiddenByDefault(on);
   seedPreference(hiddenByDefault);
@@ -89,6 +112,9 @@ export function resetAutoHideScrollbarsForTests(
   setHorizontalHiddenByDefault(horizontalOn);
   seedPreference(horizontalHiddenByDefault);
   store(HORIZONTAL_KEY, horizontalOn);
+  setPressOnlyReveal(pressOnlyOn);
+  seedPreference(pressOnlyReveal);
+  store(PRESS_ONLY_KEY, pressOnlyOn);
 }
 
 function scrollable(value: string): boolean {
@@ -221,6 +247,11 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
       return;
     }
     if (event.pointerType === "touch") return;
+    if (scrollbarRevealOnPressOnly()) {
+      // Press-only mode: hovering must not reveal (or keep revealed) the bar.
+      hideReveal();
+      return;
+    }
     const hit = scrollbarHitAt(event.target, event.clientX, event.clientY);
     if (!hit) { hideReveal(); return; }
     const value = revealValue(hit.axis);
@@ -272,9 +303,9 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
     if (!press || event.pointerId !== press.pointerId) return;
     const wasTouch = press.touch;
     dropPress();
-    if (wasTouch) { hideReveal(); return; }
+    if (wasTouch || scrollbarRevealOnPressOnly()) { hideReveal(); return; }
     // A mouse release still over an auto-hidden bar keeps it shown until the
-    // pointer moves off.
+    // pointer moves off (the default hover-dwell mode).
     const hit = scrollbarHitAt(event.target, event.clientX, event.clientY);
     if (!hit || !revealValue(hit.axis)) hideReveal();
   };
@@ -315,7 +346,13 @@ export function installAutoHideScrollbars(win: Window = window): () => void {
   let disposeEffect = () => {};
   createRoot((dispose) => {
     disposeEffect = dispose;
-    createEffect(() => setRootState(autoHideScrollbars(), autoHideHorizontalScrollbars()));
+    createEffect(() => {
+      const vertical = autoHideScrollbars();
+      const horizontal = autoHideHorizontalScrollbars();
+      const pressOnly = scrollbarRevealOnPressOnly();
+      setRootState(vertical, horizontal);
+      if (pressOnly && !press) hideReveal();
+    });
   });
 
   doc.addEventListener("pointermove", onPointerMove, true);

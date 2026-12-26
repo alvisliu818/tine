@@ -37,6 +37,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-table-horizontal-scroll` | `settings-ui-table-horizontal-scroll` | Table horizontal scroll | Basic |
 | `settings-ui-auto-hide-scrollbars` | `settings-ui-auto-hide-scrollbars` | Hide vertical scrollbars by default | Basic |
 | `settings-ui-auto-hide-horizontal-scrollbars` | `settings-ui-auto-hide-horizontal-scrollbars` | Hide horizontal scrollbars by default | Basic |
+| `settings-ui-scrollbar-press-only-reveal` | `settings-ui-scrollbar-press-only-reveal` | Show hidden scrollbars only while pressing the mouse | Basic |
 | `settings-ui-flatten-outline` | `settings-ui-flatten-outline` | Flatten outline | Basic |
 | `settings-ui-flatten-outline-numbers` | `settings-ui-flatten-outline-numbers` | Flatten outline level numbers | Basic |
 | `settings-ui-flatten-outline-arrows` | `settings-ui-flatten-outline-arrows` | Flatten outline arrows | Basic |
