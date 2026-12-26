@@ -1,7 +1,9 @@
 import { revealOutlineBlock } from "./outlineViewport";
 import { revealFindSheetBlock } from "./sheet/find";
 import { batch, createMemo, createRoot, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import { mainPages, pageByName, feedNames, revealNode, resolveBlockRef, onBlockRawChanged, node as docNode } from "./document";
+import { mainPages, pageByName, feedNames, revealNode, resolveBlockRef, onBlockRawChanged, blockPageReadOnly, storedFold, node as docNode } from "./document";
+import { readOnlyFold } from "./components/block/readOnlyFold";
+import { viewFoldSurface } from "./components/block/viewFold";
 import { renderedBlockText, type RenderedTextOptions } from "./render/renderedText";
 import { renderedBlocks } from "./lazyObserve";
 import { createPendingFindHosts } from "./inpageFindHosts";
@@ -512,14 +514,34 @@ export function activateInPageFindIndex(index: number, matches = inPageFindMatch
   });
 }
 
-function expandAncestorsForFind(blockId: string) {
+/** Fold state is per surface: the document-backed main pane, a split/floating
+ *  pane's presentation view, a sidebar item's presentation view, or the shared
+ *  read-only view. Expand the ancestors in the surface that owns `scopeId`. */
+function expandAncestorsForFind(blockId: string, scopeId: string) {
+  const view = scopeId === "main" ? null
+    : viewFoldSurface(scopeId.startsWith("sidebar:") ? scopeId : `pane:${scopeId}`);
+  if (view) {
+    const folded: string[] = [];
+    let parent = docNode(blockId)?.parent ?? null;
+    while (parent !== null) {
+      const n = docNode(parent);
+      if (!n) break;
+      if (view.collapsed(parent, storedFold(parent))) folded.push(parent);
+      parent = n.parent;
+    }
+    if (folded.length) view.setMany(folded, false);
+    return;
+  }
+  const readOnly: string[] = [];
   let parent = docNode(blockId)?.parent ?? null;
   while (parent !== null) {
     const n = docNode(parent);
     if (!n) return;
     if (n.collapsed) revealNode(parent);
+    if (blockPageReadOnly(parent) && readOnlyFold.collapsed(parent, storedFold(parent))) readOnly.push(parent);
     parent = n.parent;
   }
+  if (readOnly.length) readOnlyFold.setMany(readOnly, false);
 }
 
 function blockSelector(id: string): string {
@@ -642,7 +664,7 @@ export async function revealInPageFindMatch(match: InPageFindMatch): Promise<boo
   if (!node && !inPageFindBlockElement(match.blockId, scopeId)) return false;
   if (node) {
     renderedBlocks.add(match.blockId);
-    expandAncestorsForFind(match.blockId);
+    expandAncestorsForFind(match.blockId, scopeId);
   }
   for (let i = 0; i < 20; i++) {
     await animationFrame();
