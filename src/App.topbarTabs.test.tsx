@@ -44,7 +44,7 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
     document.body.replaceChildren();
   });
 
-  it("splits the top bar between the strips of left-right panes and leaves stacked panes their own strip", async () => {
+  it("divides the top bar between the strips of left-right panes in proportion to their pane widths and leaves stacked panes their own strip", async () => {
     const panes = await load();
     const { host, dispose } = await mountApp();
     try {
@@ -58,6 +58,11 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
       expect(strips()).toHaveLength(2);
       expect(strips().map((strip) => strip.dataset.tabStripPaneId)).toEqual(["main", "pane-2"]);
       expect(strips().map((strip) => strip.querySelector(".tab-title")?.textContent)).toEqual(["Left", "Right"]);
+      // The strips split the bar in proportion to the pane widths below.
+      expect(strips().map((strip) => strip.style.flexGrow)).toEqual(["0.5", "0.5"]);
+      panes.setSplitRatio([], 0.25);
+      expect(strips().map((strip) => strip.style.flexGrow)).toEqual(["0.25", "0.75"]);
+      panes.setSplitRatio([], 0.5);
       // No strips under the top bar for these panes.
       expect(host.querySelectorAll(".pane-tab-bar")).toHaveLength(0);
       // The focused pane's strip is underlined, and following focus moves the underline.

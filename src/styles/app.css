@@ -639,7 +639,7 @@ html[data-system-insets="native-viewport"] {
 }
 
 /* Panes side by side in one band show their tabs in the top bar: its room between the controls is
-   split evenly between them, with a rule between neighbours. */
+   divided in proportion to the pane widths below, with a rule between neighbours. */
 .topbar-tabs {
   flex: 1 1 auto;
   align-self: stretch;
@@ -649,10 +649,43 @@ html[data-system-insets="native-viewport"] {
 }
 .topbar-tabs > .tab-bar {
   flex: 1 1 0;
-  padding-inline: 4px;
+  padding-inline: 0;
+}
+/* Keep the strip's visual inset inside its children: padding on the flex item
+   itself would consume flex free space unevenly and shift the strip boundary
+   away from the matching pane boundary. */
+.topbar-tabs > .tab-bar > .tab-strip-scroll {
+  margin-inline-start: 4px;
+}
+.topbar-tabs > .tab-bar:not(:has(> .tab-overview-trigger)) > .tab-strip-scroll {
+  margin-inline-end: 4px;
+}
+.topbar-tabs > .tab-bar > .tab-overview-trigger {
+  margin-inline-end: 4px;
 }
 .topbar-tabs > .tab-bar + .tab-bar {
   border-inline-start: 1px solid var(--border-color);
+}
+/* All toolbar actions are in the right-click menu: the strips span the whole
+   topbar so each boundary matches the pane boundary below exactly. The outer
+   strips keep the same 14px + 4px visual inset as a topbar with padding. */
+.topbar[data-topbar-tabs-fill="true"] {
+  padding-inline: 0;
+}
+.topbar[data-topbar-tabs-fill="true"] > .topbar-right {
+  display: contents;
+}
+.topbar[data-topbar-tabs-fill="true"] > .topbar-tabs > .tab-bar:first-child > .tab-strip-scroll {
+  margin-inline-start: 18px;
+}
+.topbar[data-topbar-tabs-fill="true"] > .topbar-tabs > .tab-bar:last-child > .tab-strip-scroll {
+  margin-inline-end: 18px;
+}
+.topbar[data-topbar-tabs-fill="true"] > .topbar-tabs > .tab-bar:last-child > .tab-overview-trigger {
+  margin-inline-end: 18px;
+}
+.topbar[data-topbar-tabs-fill="true"] > .topbar-tabs > .tab-bar:last-child:has(> .tab-overview-trigger) > .tab-strip-scroll {
+  margin-inline-end: 0;
 }
 
 .pane-tab-bar {

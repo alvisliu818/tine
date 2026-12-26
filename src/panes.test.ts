@@ -18,12 +18,14 @@ import {
   resetPaneLayoutToSingle,
   restorePaneLayout,
   setFocusedPaneId,
+  setSplitRatio,
   splitLayoutNode,
   splitPane,
   splitRootAtEdge,
   splitTabToSide,
   togglePaneMaximize,
   topbarPaneIds,
+  topbarPaneStrips,
   visibleLayoutNode,
   type LayoutNode,
 } from "./panes";
@@ -595,6 +597,43 @@ describe("top bar pane tabs", () => {
       "main"
     )).toBe(true);
     expect(topbarPaneIds()).toBeNull();
+  });
+
+  it("weights top-bar strips by the pane widths, including nested and dragged splits", () => {
+    restorePaneLayout(
+      {
+        kind: "split",
+        dir: "row",
+        ratio: 0.7,
+        children: [
+          leaf("main"),
+          { kind: "split", dir: "row", ratio: 0.5, children: [leaf("pane-2"), leaf("pane-3")] },
+        ],
+      },
+      new Map([
+        ["main", pageSnapshot("Main")],
+        ["pane-2", pageSnapshot("Second")],
+        ["pane-3", pageSnapshot("Third")],
+      ]),
+      "main"
+    );
+    const strips = topbarPaneStrips()!;
+    expect(strips.map((strip) => strip.paneId)).toEqual(["main", "pane-2", "pane-3"]);
+    expect(strips[0].share).toBeCloseTo(0.7);
+    expect(strips[1].share).toBeCloseTo(0.15);
+    expect(strips[2].share).toBeCloseTo(0.15);
+    expect(strips.reduce((sum, strip) => sum + strip.share, 0)).toBeCloseTo(1);
+
+    // Dragging the outer divider updates the shares immediately.
+    setSplitRatio([], 0.4);
+    const dragged = topbarPaneStrips()!;
+    expect(dragged[0].share).toBeCloseTo(0.4);
+    expect(dragged[1].share).toBeCloseTo(0.3);
+    expect(dragged[2].share).toBeCloseTo(0.3);
+
+    // Maximized: the one visible pane takes the whole bar.
+    togglePaneMaximize("main");
+    expect(topbarPaneStrips()).toEqual([{ paneId: "main", share: 1 }]);
   });
 });
 

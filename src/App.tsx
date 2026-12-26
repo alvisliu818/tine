@@ -136,6 +136,7 @@ import {
   allPaneIds,
   setSplitRatio,
   topbarPaneIds,
+  topbarPaneStrips,
   type LayoutNode,
 } from "./panes";
 import { paneSel, samePaneTarget } from "./paneSelect";
@@ -732,12 +733,16 @@ export function App(): JSX.Element {
   let openCalendarJump = () => {};
   const navigationAtBottom = () => touchPrimary() && mobileNavigationAtBottom();
   // The panes side by side in one band (one of them when the window is not split) show their tabs in
-  // the top bar, its room between the controls split evenly between them. Compared by pane ids so
-  // dragging a divider does not re-run the toolbar placement.
-  const topbarPanes = createMemo(() => topbarPaneIds(), undefined, {
+  // the top bar, its room between the controls divided in proportion to the pane widths below so
+  // each strip's boundary lines up with its pane boundary. The tab strips stay keyed by pane id;
+  // drag a divider updates their flex shares without remounting the strips.
+  const topbarStrips = createMemo(() => topbarPaneStrips());
+  const topbarPanes = createMemo(() => topbarStrips()?.map((strip) => strip.paneId) ?? null, undefined, {
     equals: (before, after) => before === after
       || (!!before && !!after && before.length === after.length && before.every((id, index) => id === after[index])),
   });
+  const topbarStripShare = (paneId: string) =>
+    topbarStrips()?.find((strip) => strip.paneId === paneId)?.share ?? 1;
   const toolbarHasTabs = () => topbarPanes() !== null;
   const toolbarHasWindowControls = createMemo(() => isTauri() && !osDrawsWindowControls());
   const [topbarMenuPoint, setTopbarMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
@@ -1340,6 +1345,12 @@ export function App(): JSX.Element {
       id !== "settings" && id !== "reading-mode" && !isToolbarNavigationAction(id) && !isToolbarWindowControlAction(id));
   });
   const windowControlsOnBar = () => !toolbarChoice() || toolbar.placement().bar.some(isToolbarWindowControlAction);
+  // When every toolbar action lives in the right-click menu, let the pane tab
+  // strips span the bar edge to edge so their boundaries match the pane
+  // boundaries below exactly; the strip content keeps the topbar's 14px inset.
+  const topbarTabsFill = () => toolbarHasTabs()
+    && toolbar.placement().bar.length === 0
+    && !(toolbarHasWindowControls() && windowControlsOnBar());
   const toolbarButtons: Partial<Record<ToolbarActionId, () => JSX.Element>> = {
     "calendar": () => (
       <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" triggerStyle={toolbar.style("calendar")} onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
@@ -1476,7 +1487,7 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-tauri-drag-region
+        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
           onContextMenu={(event) => {
             // Right-clicking the topbar opens the toolbar menu at the pointer
             // (tabs keep their own context menu and stop propagation first).
@@ -1499,10 +1510,10 @@ export function App(): JSX.Element {
           <Show when={toolbarHasTabs()} fallback={<div class="topbar-spacer" data-tauri-drag-region />}>
             {/* One strip per pane, keyed on the pane's id: after closing panes the survivor need not be
                 "main", and TabBar freezes its router at mount. Side by side, the strips share the room
-                evenly and the focused pane's active tab is underlined. */}
+                in proportion to their pane widths and the focused pane's active tab is underlined. */}
             <div class="topbar-tabs" data-tauri-drag-region>
               <For each={topbarPanes() ?? []}>{(paneId) => (
-                <FailureBoundary region="The tabs"><TabBar router={paneRouter(paneId)} focused={(topbarPanes()?.length ?? 0) > 1 && focusedPaneId() === paneId} /></FailureBoundary>
+                <FailureBoundary region="The tabs"><TabBar router={paneRouter(paneId)} focused={(topbarPanes()?.length ?? 0) > 1 && focusedPaneId() === paneId} grow={() => topbarStripShare(paneId)} /></FailureBoundary>
               )}</For>
             </div>
           </Show>

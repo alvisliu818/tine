@@ -328,7 +328,7 @@ function applyTabDrop(sourcePaneId: string, tabId: string, target: TabDropTarget
 // persist/restoreSession). Always shown — even a single tab is rendered, so the
 // pill signals that tabs exist (a feature OG Logseq lacks) without costing
 // extra vertical space.
-export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneStrip?: boolean; focused?: boolean }): JSX.Element {
+export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneStrip?: boolean; focused?: boolean; grow?: () => number }): JSX.Element {
   // The window this tab bar renders into (OG-MULTIWINDOW P1).
   const ownerWindow = useOwnerWindow();
   let suppressClick = false;
@@ -336,6 +336,11 @@ export function TabBar(props: { router: PaneRouter; dragRegion?: boolean; paneSt
   let strip: HTMLDivElement | undefined;
   let overviewTrigger: HTMLButtonElement | undefined;
   const router = props.router;
+  // Top-bar strips share the bar in proportion to the pane widths below; the
+  // parent passes the reactive share so dragging a pane divider updates it.
+  createEffect(() => {
+    if (root && props.grow) root.style.flexGrow = String(props.grow());
+  });
   const overviewId = `tab-overview-${createUniqueId()}`;
   const stripDragLayerId = `tab-strip-drag-${createUniqueId()}`;
   const [overflowing, setOverflowing] = createSignal(false);

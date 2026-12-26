@@ -221,12 +221,35 @@ export function layoutFlatRow(node: LayoutNode): string[] | null {
   return left && right ? [...left, ...right] : null;
 }
 
-/** The panes whose tabs the main window's top bar shows: those of the visible
- *  layout when all of them sit side by side in one band, and the bar has room
- *  for tabs at all. The bar's room between its controls is split evenly
- *  between them; any other layout gives each pane a strip of its own. O(panes). */
+/** Horizontal share of the visible layout each side-by-side pane occupies. */
+export interface TopbarPaneStrip {
+  paneId: string;
+  share: number;
+}
+
+function flatRowPaneStrips(node: LayoutNode): TopbarPaneStrip[] | null {
+  if (node.kind === "pane") return [{ paneId: node.paneId, share: 1 }];
+  if (node.dir !== "row") return null;
+  const left = flatRowPaneStrips(node.children[0]);
+  const right = flatRowPaneStrips(node.children[1]);
+  if (!left || !right) return null;
+  return [
+    ...left.map((strip) => ({ ...strip, share: strip.share * node.ratio })),
+    ...right.map((strip) => ({ ...strip, share: strip.share * (1 - node.ratio) })),
+  ];
+}
+
+/** The panes whose tabs the main window's top bar shows, with each pane's share
+ *  of the horizontal band: the strips divide the bar in proportion to the pane
+ *  widths below so their boundaries line up with the pane boundaries. Any
+ *  stacked layout gives each pane a strip of its own. O(panes). */
+export function topbarPaneStrips(): TopbarPaneStrip[] | null {
+  return tabStripFits() ? flatRowPaneStrips(visibleLayoutNode(MAIN_WINDOW_ID)) : null;
+}
+
+/** The panes whose tabs the main window's top bar shows, left to right. */
 export function topbarPaneIds(): string[] | null {
-  return tabStripFits() ? layoutFlatRow(visibleLayoutNode(MAIN_WINDOW_ID)) : null;
+  return topbarPaneStrips()?.map((strip) => strip.paneId) ?? null;
 }
 
 /** Routes shown in every window: a page open only in a workspace window stays
