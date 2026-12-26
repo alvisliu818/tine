@@ -302,8 +302,11 @@ function blockSplitOpenAction(id: string, row?: Element): MenuAction {
   }
   return {
     label,
-    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option) => ({
-      label: splitRegionLabel(option.region),
+    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option, index) => ({
+      label: msg("context-menu-split-open-region-n", {
+        index: index + 1,
+        region: renderUiText(splitRegionLabel(option.region)),
+      }),
       children: option.tabs.map((tab) => ({
         label: rawText(tab.title),
         run: () => { openDurableBlock(id, "sidebar", row, { region: option.region, tabId: tab.id }); },

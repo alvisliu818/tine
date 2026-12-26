@@ -525,6 +525,7 @@ export interface MessageArgs {
   "context-menu-file-open-failed": { "action": string | number; "error": string | number };
   "context-menu-include-parent-block": {};
   "context-menu-rename-success": { "next": string | number; "outcome": string | number };
+  "context-menu-split-open-region-n": { "index": string | number; "region": string | number };
   "context-menu-ui-a-template-named-already-exists": { "title": string | number };
   "context-menu-ui-add-child-bullet": {};
   "context-menu-ui-add-formula": {};
