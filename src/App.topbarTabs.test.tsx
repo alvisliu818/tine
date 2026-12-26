@@ -112,6 +112,28 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
     } finally { dispose(); }
   });
 
+  it("ends the filled top bar strips at an open right sidebar's edge", async () => {
+    const panes = await load();
+    panes.restorePaneLayout(
+      row(leaf("main"), leaf("pane-2")),
+      new Map([["main", pageSnapshot("Left")], ["pane-2", pageSnapshot("Right")]]),
+      "main"
+    );
+    const ui = await import("./ui");
+    const { host, dispose } = await mountApp();
+    try {
+      const header = host.querySelector<HTMLElement>("header.topbar")!;
+      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("0px");
+      ui.setRightSidebarWidth(360);
+      ui.setRightSidebarOpen(true);
+      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("360px");
+      ui.setRightSidebarWidth(280);
+      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("280px");
+      ui.setRightSidebarOpen(false);
+      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("0px");
+    } finally { dispose(); }
+  });
+
   it("keeps each pane's own strip when the window is too narrow for a tab strip in the top bar", async () => {
     const panes = await load(true);
     panes.restorePaneLayout(

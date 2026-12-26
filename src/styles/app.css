@@ -672,6 +672,11 @@ html[data-system-insets="native-viewport"] {
 .topbar[data-topbar-tabs-fill="true"] {
   padding-inline: 0;
 }
+.topbar[data-topbar-tabs-fill="true"] > .topbar-tabs {
+  /* Reserve the open right sidebar's width: the panes stop at its edge, so the
+     tab strips must too. Zero when the sidebar is closed or a mobile drawer. */
+  margin-inline-end: var(--topbar-tab-inset-end, 0px);
+}
 .topbar[data-topbar-tabs-fill="true"] > .topbar-right {
   display: contents;
 }

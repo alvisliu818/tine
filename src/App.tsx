@@ -60,7 +60,7 @@ import { FailureBoundary } from "./components/FailureBoundary";
 import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
 import { openJournalsFromClick } from "./journalsNavigation";
 import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
-import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, toggleRightSidebar, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
+import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
 import { openShareDialog } from "./shareState";
 import { graphMeta, firstLoadDone, setFirstLoadDone, graphEpoch, setStartupOpenFailure } from "./graphSession";
 import { applyGraphChange, installAliasDraftRouteHandler, installExternalChangeUiHandler } from "./document";
@@ -1354,6 +1354,10 @@ export function App(): JSX.Element {
   const topbarTabsFill = () => toolbarHasTabs()
     && toolbar.placement().bar.length === 0
     && !(toolbarHasWindowControls() && windowControlsOnBar());
+  // The topbar spans the right sidebar too (window controls stay at the window
+  // edge), while panes live only in the workspace beside it. In fill mode the
+  // tab strips stop at the sidebar's edge so their boundaries match the panes.
+  const topbarTabInsetEnd = () => rightSidebarOpen() && !mobileDrawerMode() ? `${rightSidebarWidth()}px` : "0px";
   const toolbarButtons: Partial<Record<ToolbarActionId, () => JSX.Element>> = {
     "calendar": () => (
       <FailureBoundary region="The calendar"><CalendarJump triggerClass="topbar-optional-action" triggerStyle={toolbar.style("calendar")} onOpenReady={(open) => { openCalendarJump = open; }} /></FailureBoundary>
@@ -1490,7 +1494,7 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
+        <header class="topbar" ref={toolbar.ref} style={{ "--topbar-tab-inset-end": topbarTabInsetEnd() }} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
           onContextMenu={(event) => {
             // Right-clicking the topbar opens the toolbar menu at the pointer
             // (tabs keep their own context menu and stop propagation first).
