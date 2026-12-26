@@ -1,13 +1,13 @@
 // Extra pages, blocks and queries carried by an ordinary tab. With the right
-// reference sidebar turned off, "open in sidebar" actions append their target
-// here instead, so one tab can show several pages and blocks in the same
-// scroller. Pages and blocks render with the ordinary page/block view; block
-// extras keep a page breadcrumb above the block, and a hover-revealed fold
-// handle sits beside the breadcrumb or page title.
+// reference sidebar turned off, "open in sidebar" actions open a normal split
+// tab and append later targets after it, so one tab can show several pages and
+// blocks in the same scroller. Pages and blocks render with the ordinary
+// page/block view; block extras keep a page breadcrumb above the block, and a
+// hover-revealed fold handle sits beside the breadcrumb or page title. Its
+// right-click menu owns the item's more/close actions.
 
-import { For, Show, createEffect, createMemo, createUniqueId, on, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js";
 import {
-  formatForBlock,
   node as docNode,
   ownSelectionSurface,
   pageByName,
@@ -19,7 +19,6 @@ import { sidebarItemKey, type SidebarBlock, type SidebarItem, type SidebarPage, 
 import { pageTargetFromFeedPage, type PaneRouter } from "../router";
 import { activeElement, documentOf } from "../windowRealm";
 import { t } from "../i18n";
-import { visibleBody } from "../render/block";
 import { FailureBoundary } from "./FailureBoundary";
 import { Block, CollapseSurfaceContext, OutlineScopeContext, SurfaceContext } from "./Block";
 import { CommentSurface } from "./CommentSurface";
@@ -27,7 +26,7 @@ import { dropViewFolds, viewFoldSurface } from "./block/viewFold";
 import { PageBreadcrumb } from "./PageBreadcrumb";
 import { PageExtraReferences, PageSection } from "./Page";
 import {
-  ItemActions,
+  ItemActionMenu,
   SidebarItemView,
   prepareSidebarSurface,
   useEnsurePage,
@@ -58,7 +57,7 @@ function InlineExtraItem(props: {
     () => props.item.kind === "page" ? props.item.name : props.item.page,
     () => props.item.pageKind,
     () => props.item.path,
-    () => !props.collapsed,
+    () => props.item.kind === "block" || !props.collapsed,
   );
   const page = () => {
     if (props.item.kind !== "page") return undefined;
@@ -87,22 +86,55 @@ function InlineExtraItem(props: {
     const n = blockNode();
     return n ? pageByName(n.page) : undefined;
   };
-  const summary = () => {
-    if (props.item.kind === "page") return props.item.name;
-    const n = blockNode();
-    if (!n) return props.item.page;
-    return visibleBody(n.raw, formatForBlock(n.id))[0] || n.raw;
-  };
+  const blockBreadcrumb = () => (
+    <Show when={blockPage()}>
+      {(loaded) => (
+        <Show when={blockNode()}>
+          {(n) => (
+            <PageBreadcrumb
+              pageName={loaded().name}
+              pageLabel={loaded().title}
+              pageTarget={pageTargetFromFeedPage(loaded())}
+              roots={loaded().roots}
+              surface={props.surfaceKey}
+              pageProperties={pageHeaderProperties(loaded()).map(([key, value]) => ({ key, value }))}
+              zoomRoot={n().id}
+            />
+          )}
+        </Show>
+      )}
+    </Show>
+  );
+  const collapsedLabel = () => props.item.kind === "page" ? props.item.name : props.item.page;
   const bodyId = `tab-extra-body-${createUniqueId()}`;
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [menuPoint, setMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
+  const menuId = `tab-extra-menu-${createUniqueId()}`;
+  let toggle: HTMLButtonElement | undefined;
+  const closeMenu = (focusTrigger = false) => {
+    setMenuOpen(false);
+    if (focusTrigger) queueMicrotask(() => { if (toggle?.isConnected) toggle.focus(); });
+  };
+  const openFoldMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuPoint({ x: event.clientX, y: event.clientY });
+    setMenuOpen(true);
+  };
   const toggleButton = (inline: boolean) => (
     <button
+      ref={(el) => { toggle = el; }}
       class={inline ? "tab-extra-toggle tab-extra-inline-toggle" : "tab-extra-toggle"}
       type="button"
       aria-label={props.collapsed ? t("right-sidebar-expand-sidebar-item") : t("right-sidebar-collapse-sidebar-item")}
       aria-expanded={!props.collapsed}
       aria-controls={bodyId}
       data-right-sidebar-item-toggle
-      onClick={(event) => props.onToggle(event.currentTarget)}
+      onContextMenu={openFoldMenu}
+      onClick={(event) => {
+        if (menuOpen()) closeMenu();
+        props.onToggle(event.currentTarget);
+      }}
     >
       <span aria-hidden="true">▸</span>
     </button>
@@ -118,22 +150,17 @@ function InlineExtraItem(props: {
       data-sidebar-surface={props.surfaceKey}
       data-tab-extra-kind={props.item.kind}
     >
-      <div class="tab-extra-tools">
-        <ItemActions
-          index={props.index}
-          surfaceKey={props.surfaceKey}
-          collection={props.collection}
-          page={props.item.kind === "page" ? props.item : undefined}
-          collapsed={props.collapsed}
-          onClose={props.onClose}
-        />
-      </div>
       <Show
         when={!props.collapsed}
         fallback={
           <div id={bodyId} class="tab-extra-collapsed" data-tab-extra-collapsed>
+            <Show
+              when={props.item.kind === "block" && blockPage() && blockNode()}
+              fallback={<span class="tab-extra-collapsed-label">{collapsedLabel()}</span>}
+            >
+              <div class="tab-extra-block-breadcrumb">{blockBreadcrumb()}</div>
+            </Show>
             {toggleButton(false)}
-            <span class="tab-extra-collapsed-label">{summary()}</span>
           </div>
         }
       >
@@ -155,20 +182,10 @@ function InlineExtraItem(props: {
                 {(n) => (
                   <div class="page tab-extra-block-page">
                     <Show when={blockPage()}>
-                      {(loadedPage) => (
-                        <div class="tab-extra-block-breadcrumb">
-                          {toggleButton(true)}
-                          <PageBreadcrumb
-                            pageName={loadedPage().name}
-                            pageLabel={loadedPage().title}
-                            pageTarget={pageTargetFromFeedPage(loadedPage())}
-                            roots={loadedPage().roots}
-                            surface={props.surfaceKey}
-                            pageProperties={pageHeaderProperties(loadedPage()).map(([key, value]) => ({ key, value }))}
-                            zoomRoot={n().id}
-                          />
-                        </div>
-                      )}
+                      <div class="tab-extra-block-breadcrumb">
+                        {blockBreadcrumb()}
+                        {toggleButton(true)}
+                      </div>
                     </Show>
                     <div class="page-blocks">
                       <OutlineScopeContext.Provider value={{ roots: [n().id], forceExpandedRoot: n().id }}>
@@ -201,6 +218,73 @@ function InlineExtraItem(props: {
           </Show>
         </div>
       </Show>
+      <ItemActionMenu
+        menuId={menuId}
+        open={menuOpen}
+        close={closeMenu}
+        trigger={() => toggle ?? null}
+        point={menuPoint()}
+        index={props.index}
+        surfaceKey={props.surfaceKey}
+        collection={props.collection}
+        page={props.item.kind === "page" ? props.item : undefined}
+        onClose={props.onClose}
+        includeClose
+      />
+    </div>
+  );
+}
+
+function QueryExtraItem(props: {
+  item: SidebarQuery;
+  index: number;
+  collection: SidebarList;
+  surfaceKey: string;
+  collapsed: boolean;
+  onToggle: (control: HTMLButtonElement) => void;
+  onClose: () => void;
+}): JSX.Element {
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [menuPoint, setMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
+  const menuId = `tab-extra-query-menu-${createUniqueId()}`;
+  let wrap: HTMLDivElement | undefined;
+  const trigger = () => wrap?.querySelector<HTMLButtonElement>("[data-right-sidebar-item-toggle]") ?? null;
+  const closeMenu = (focusTrigger = false) => {
+    setMenuOpen(false);
+    if (focusTrigger) queueMicrotask(() => { const el = trigger(); if (el?.isConnected) el.focus(); });
+  };
+  const onContextMenu = (event: MouseEvent) => {
+    const target = event.target as Element | null;
+    if (!target?.closest?.("[data-right-sidebar-item-toggle]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuPoint({ x: event.clientX, y: event.clientY });
+    setMenuOpen(true);
+  };
+  return (
+    <div class="tab-extra-query" ref={wrap} onContextMenu={onContextMenu}>
+      <SidebarItemView
+        collection={props.collection}
+        item={props.item}
+        surfaceKey={props.surfaceKey}
+        collapsed={props.collapsed}
+        onToggle={props.onToggle}
+        onClose={props.onClose}
+        row={{ index: props.index, before: () => false, after: () => false }}
+        reorder={false}
+      />
+      <ItemActionMenu
+        menuId={menuId}
+        open={menuOpen}
+        close={closeMenu}
+        trigger={trigger}
+        point={menuPoint()}
+        index={props.index}
+        surfaceKey={props.surfaceKey}
+        collection={props.collection}
+        onClose={props.onClose}
+        includeClose
+      />
     </div>
   );
 }
@@ -290,15 +374,14 @@ export function TabExtras(props: { router: PaneRouter }): JSX.Element {
                     <Show
                       when={item.kind !== "query"}
                       fallback={
-                        <SidebarItemView
+                        <QueryExtraItem
+                          item={item as SidebarQuery}
+                          index={i()}
                           collection={collection}
-                          item={item}
                           surfaceKey={key}
                           collapsed={!!item.collapsed}
                           onToggle={collapse}
                           onClose={close}
-                          row={{ index: i(), before: () => false, after: () => false }}
-                          reorder={false}
                         />
                       }
                     >

@@ -5,9 +5,9 @@ import { initParser } from "../render/parse";
 import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
 import type { PageDto } from "../types";
-import { openPageInSidebar } from "../ui";
 import { resetRightSidebarSettingForTests } from "../rightSidebarSetting";
 import { mainPaneRouter } from "../router";
+import { resetPaneLayoutToSingle } from "../panes";
 import { PageView } from "./Page";
 import { TabExtras } from "./TabExtras";
 
@@ -36,6 +36,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   resetRightSidebarSettingForTests(true);
+  resetPaneLayoutToSingle();
   mainPaneRouter.resetTabsToJournals();
   resetStore();
   document.body.innerHTML = "";
@@ -53,7 +54,7 @@ describe("routed first page fold", () => {
     vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
     resetRightSidebarSettingForTests(false);
     mainPaneRouter.openPage(pageA.name, "page");
-    openPageInSidebar(pageB.name);
+    mainPaneRouter.setActiveTabExtras(() => [{ kind: "page", name: pageB.name, pageKind: "page" }]);
 
     const root = document.createElement("div");
     document.body.appendChild(root);

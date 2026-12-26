@@ -18,8 +18,9 @@ import {
   type PdfRoute,
 } from "./router";
 import { publishPdfNavigationIntent } from "./pdfNavigation";
+import { installSidebarSplitOpener, type SidebarSplitOutcome } from "./routerBridge";
 import { authorizeExternalPdf, type ExternalPdfRead } from "./externalPdfSource";
-import { registerPaneFocusSetter } from "./ui";
+import { registerPaneFocusSetter, appendTabExtra, type SidebarItem } from "./ui";
 import { setCellSel } from "./sheet/selection";
 import { clearSelection, pageByName, registerPaneRouteProvider, installHistoryRouteContextAdapter, node as docNode, feedNames } from "./document";
 import { journalTitle, appNow } from "./journal";
@@ -163,12 +164,22 @@ function dropRouter(id: string): void {
   if (id !== "main") dropViewFolds(`pane:${id}`);
 }
 let paneCounter = 1;
+const SIDEBAR_PANE_PREFIX = "sidebar-";
+let sidebarPaneCounter = 1;
 
 function freshPaneId(): string {
   let id = "";
   do {
     id = `pane-${paneCounter++}`;
   } while (routers.has(id));
+  return id;
+}
+
+function freshSidebarPaneId(): string {
+  let id = "";
+  do {
+    id = `${SIDEBAR_PANE_PREFIX}${sidebarPaneCounter++}`;
+  } while (routers.has(id) || allPaneIds().includes(id));
   return id;
 }
 
@@ -424,12 +435,13 @@ export function orderedPaneIds(windowId = currentLayoutWindowId()): string[] {
 export function splitPane(
   paneId = focusedPaneId(),
   dir: "row" | "col" = "row",
-  opts: { focusNew?: boolean; position?: "before" | "after"; snapshot?: PaneSnapshot; automatic?: boolean } = {}
+  opts: { focusNew?: boolean; position?: "before" | "after"; snapshot?: PaneSnapshot; automatic?: boolean; paneId?: string } = {}
 ): string | null {
   if (isSinglePaneShell()) return null;
   const windowId = windowOfPane(paneId);
   if (!layoutPaneIds(layoutRoot(windowId)).includes(paneId)) return null;
-  const newPaneId = freshPaneId();
+  const newPaneId = opts.paneId ?? freshPaneId();
+  if (opts.paneId && (routers.has(newPaneId) || allPaneIds().includes(newPaneId))) return null;
   const source = paneRouter(paneId);
   const router = paneRouter(newPaneId);
   router.restoreSnapshot(opts.snapshot ?? splitSnapshotForNewPane(source));
@@ -792,6 +804,51 @@ export function adjustPaneSize(paneId: string, axis: "width" | "height", grow: b
   return false;
 }
 
+function showRouteInSeededTab(router: PaneRouter, route: Route) {
+  if (route.kind === "journals") router.openJournals();
+  else if (route.kind !== "page") router.replaceActiveRoute(route);
+  else if (route.block) {
+    // A block route means zoom, whereas openPageAtBlock is a whole-page
+    // search-result scroll. Keep the same route semantics as an existing pane.
+    router.openPageTarget(route, { inPlace: true });
+    router.replaceActiveRoute(route);
+  } else if (route.path) router.openFile(route.path, route.name, route.pageKind);
+  else router.openPage(route.name, route.pageKind);
+}
+
+/** "Open in sidebar" with the panel disabled: reuse the dedicated right split
+ * tab (pane ids are prefixed so this survives session restore), or create it
+ * with a normal tab showing the first target. Later targets append after the
+ * existing extras in that tab. Returns "unavailable" on single-pane shells so
+ * the caller can keep the old same-tab append fallback. */
+function openSidebarItemInSplitPane(
+  route: Route,
+  item: SidebarItem,
+  sourcePaneId = focusedPaneId(),
+): SidebarSplitOutcome {
+  if (isSinglePaneShell()) return "unavailable";
+  const root = layoutRoot(windowOfPane(sourcePaneId));
+  const ids = layoutPaneIds(root);
+  if (!ids.includes(sourcePaneId)) return "unavailable";
+  const existing = ids.find((id) => id.startsWith(SIDEBAR_PANE_PREFIX));
+  if (existing) {
+    const router = paneRouter(existing);
+    router.setActiveTabExtras((items) => appendTabExtra(items, item));
+    focusedRouter().scheduleSessionSave();
+    return "appended";
+  }
+  const paneId = splitPane(sourcePaneId, "row", {
+    focusNew: false,
+    automatic: true,
+    paneId: freshSidebarPaneId(),
+  });
+  if (!paneId) return "unavailable";
+  showRouteInSeededTab(paneRouter(paneId), route);
+  setFocusedPaneId(sourcePaneId);
+  focusedRouter().scheduleSessionSave();
+  return "created";
+}
+
 export function openRouteInOtherPane(route: Route, sourcePaneId = focusedPaneId()): string | null {
   const root = layoutRoot(windowOfPane(sourcePaneId));
   const ids = layoutPaneIds(root);
@@ -805,16 +862,7 @@ export function openRouteInOtherPane(route: Route, sourcePaneId = focusedPaneId(
     // place so the pane ends up with a single tab whose back-history is the
     // source context (matching the embryo-switcher flow) — openInNewTab here
     // would leave a stray duplicate tab beside the target.
-    if (route.kind === "journals") router.openJournals();
-    else if (route.kind === "query" || route.kind === "pdf" || route.kind === "invalid" || route.kind === "conflicts" || route.kind === "all-pages" || route.kind === "namespaces" || route.kind === "all-graphs" || route.kind === "import") router.replaceActiveRoute(route);
-    else if (route.block) {
-      // A block route means zoom, whereas openPageAtBlock is a whole-page
-      // search-result scroll. Keep the same route semantics as an existing pane.
-      router.openPageTarget(route, { inPlace: true });
-      router.replaceActiveRoute(route);
-    }
-    else if (route.path) router.openFile(route.path, route.name, route.pageKind);
-    else router.openPage(route.name, route.pageKind);
+    showRouteInSeededTab(router, route);
   } else {
     router.openInNewTab(route, true);
   }
@@ -1009,6 +1057,7 @@ installNavigationInterceptor((paneId, r) => {
   return false;
 });
 registerPaneRouteProvider(activePaneRoutes);
+installSidebarSplitOpener((route, item, sourcePaneId) => openSidebarItemInSplitPane(route, item, sourcePaneId));
 // Pointer/focus-driven pane changes are genuine foreground activations. Raw
 // setFocusedPaneId remains for restore/preload/layout construction, which must
 // not rewrite RECENT merely because a saved session was reconstructed.

@@ -17,11 +17,11 @@ import { setFocusFullscreen } from "./focusFullscreen";
 import { captureBinding, clearOnBindingInvalidated, graphScopedSignal } from "./binding";
 import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedResource, writeOwned } from "./owned";
 // Zoom is route state; these are call-time only, so the ui↔router cycle is safe.
-import { route, focusBlock, scheduleSessionSave, openPageTarget, updateActiveTabExtras, followTabExtras } from "./routerBridge";
+import { route, focusBlock, scheduleSessionSave, openPageTarget, updateActiveTabExtras, followTabExtras, openSidebarItemInSplit } from "./routerBridge";
 import { rightSidebarEnabled } from "./rightSidebarSetting";
 import { beginConflictRefresh, conflictQueue, conflictRefreshCurrent, forgetArrivalNotice, setConflictInventory, trackArrivalNotice } from "./conflictQueue";
 export { conflictQueue, settleArtifactConflict, syncConflicts, setSyncConflicts } from "./conflictQueue";
-import { parseBlockPos, type PageFollower, type PageTarget } from "./routeTypes";
+import { parseBlockPos, type PageFollower, type PageTarget, type Route } from "./routeTypes";
 import { PaneContext } from "./paneContext";
 import { exitPaneSelect } from "./paneSelect";
 import { DEFAULT_TITLE_FORMAT, setJournalTitleFormat } from "./journal";
@@ -1105,46 +1105,35 @@ export function restoreHistorySidebarContext(context: HistorySidebarContext) {
   setRightSidebarOpen(context.open);
 }
 
-function mergeTabExtra(items: SidebarItem[], item: SidebarItem): SidebarItem[] {
+/** Append (or move to the end) a page/block/query item in a tab's extra list. */
+export function appendTabExtra(items: SidebarItem[], item: SidebarItem): SidebarItem[] {
   if (item.kind === "page") {
     const existing = items.findIndex((i) => i.kind === "page" && i.name === item.name && i.pageKind === item.pageKind);
     const sameOwner = (i: SidebarItem) => i.kind === "page"
       ? i.name === item.name && i.pageKind === item.pageKind
       : i.page === item.name && i.pageKind === item.pageKind;
-    if (existing >= 0) {
-      const replaced = items.map((i, index) => index === existing ? { ...i, ...item, collapsed: false } : i);
-      const promoted = replaced[existing];
-      const compatible = replaced.filter((i, index) => index === existing || !sameOwner(i) || i.path === item.path);
-      return [promoted, ...compatible.filter((i) => i !== promoted)];
-    }
-    return [{ ...item, collapsed: false }, ...items.filter((i) => !sameOwner(i) || i.path === item.path)];
+    const merged: SidebarItem = existing >= 0 ? { ...items[existing], ...item, collapsed: false } : { ...item, collapsed: false };
+    return [...items.filter((i, index) => index !== existing && (!sameOwner(i) || i.path === item.path)), merged];
   }
   if (item.kind === "block") {
     const existing = items.findIndex((i) => i.kind === "block" && i.uuid === item.uuid);
     const sameOwner = (i: SidebarItem) => i.kind === "page"
       ? i.name === item.page && i.pageKind === item.pageKind
       : i.page === item.page && i.pageKind === item.pageKind;
-    if (existing >= 0) {
-      const updated = items.map((i, index) => index === existing ? { ...i, ...item, collapsed: false } : i);
-      const promoted = updated[existing];
-      const compatible = updated.filter((i, index) => index === existing || !sameOwner(i) || i.path === item.path);
-      return [promoted, ...compatible.filter((i) => i !== promoted)];
-    }
-    return [{ ...item, collapsed: false }, ...items.filter((i) => !sameOwner(i) || i.path === item.path)];
+    const merged: SidebarItem = existing >= 0 ? { ...items[existing], ...item, collapsed: false } : { ...item, collapsed: false };
+    return [...items.filter((i, index) => index !== existing && (!sameOwner(i) || i.path === item.path)), merged];
   }
   const key = sidebarItemKey(item);
   const existing = items.findIndex((i) => sidebarItemKey(i) === key);
-  if (existing >= 0) {
-    const merged: SidebarItem = { ...items[existing], ...item, collapsed: false } as SidebarItem;
-    return [merged, ...items.filter((_, index) => index !== existing)];
-  }
-  return [{ ...item, collapsed: false }, ...items];
+  const merged: SidebarItem = existing >= 0 ? { ...items[existing], ...item, collapsed: false } as SidebarItem : { ...item, collapsed: false };
+  return [...items.filter((_, index) => index !== existing), merged];
 }
 
-/** Append (or promote) a page/block/query item in the focused tab's extras; the
- * tab-by-tab replacement for the right sidebar when that feature is disabled. */
+/** Append a page/block/query item in the focused tab's extras; the tab-by-tab
+ * replacement for the right sidebar when that feature is disabled and no split
+ * sidebar tab can be created (mobile/single-pane shell). */
 export function addSidebarItemToActiveTab(item: SidebarItem): void {
-  updateActiveTabExtras((items) => mergeTabExtra(items, item));
+  updateActiveTabExtras((items) => appendTabExtra(items, item));
 }
 
 export function openPageInSidebar(target: PageTarget): void;
@@ -1161,7 +1150,9 @@ export function openPageInSidebar(
   path = targetPath;
   if (pageKind === "page" && !path) ({ name, kind: pageKind } = navigationTarget(name));
   if (!rightSidebarEnabled()) {
-    addSidebarItemToActiveTab({ kind: "page", name, pageKind, path });
+    const item: SidebarItem = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
+    const route: Route = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
+    if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
     return;
   }
   setRightSidebarOpen(true);
@@ -1203,9 +1194,27 @@ export function openBlockInSidebar(ref: {
   page: string;
   pageKind: "journal" | "page";
   path?: string;
+  blockPos?: readonly number[];
 }, from?: Element) {
+  const block = {
+    kind: "block" as const,
+    uuid: ref.uuid,
+    page: ref.page,
+    pageKind: ref.pageKind,
+    ...(ref.path ? { path: ref.path } : {}),
+    ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
+  };
   if (!rightSidebarEnabled()) {
-    addSidebarItemToActiveTab({ kind: "block", ...ref });
+    const item: SidebarItem = block;
+    const route: Route = {
+      kind: "page",
+      name: ref.page,
+      pageKind: ref.pageKind,
+      block: ref.uuid,
+      ...(ref.path ? { path: ref.path } : {}),
+      ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
+    };
+    if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
     return;
   }
   const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
@@ -1214,7 +1223,7 @@ export function openBlockInSidebar(ref: {
   const existing = rightSidebar().findIndex((i) => i.kind === "block" && i.uuid === ref.uuid);
   if (existing >= 0) {
     const updated = rightSidebar().map((item, i) =>
-      i === existing ? { ...item, ...ref, collapsed: false } : item
+      i === existing ? { ...item, ...block, collapsed: false } : item
     );
     const compatible = updated.filter((item, i) => {
       if (i === existing) return true;
@@ -1239,7 +1248,7 @@ export function openBlockInSidebar(ref: {
     const itemPath = item.path;
     return itemPath === ref.path;
   });
-  setRightSidebar([{ kind: "block", ...ref }, ...compatible]);
+  setRightSidebar([block, ...compatible]);
   focusOpenedSidebarItem();
 }
 

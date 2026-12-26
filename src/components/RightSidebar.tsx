@@ -346,17 +346,23 @@ export function SidebarItemView(props: {
   );
 }
 
-/** The per-item "more actions" menu with the item's close button (GH #462).
- * Close others and Collapse others need a second item; Open as page is page-only.
- * Item toggles and header bulk actions retain the other operations.
- * The menu floats out of the item (the
- * item clips its overflow) and closes on an outside press or Escape. */
-export function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
-  const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal({ top: 0, left: 0 });
-  const menuId = `rs-item-menu-${createUniqueId()}`;
-  let button: HTMLButtonElement | undefined;
+/** The shared item actions menu. `ItemActions` opens it from a `⋯` button;
+ *  tab extras open the same menu from the fold icon's context menu. */
+export function ItemActionMenu(props: {
+  menuId: string;
+  open: () => boolean;
+  close: (focusTrigger?: boolean) => void;
+  trigger: () => HTMLElement | null | undefined;
+  point?: { x: number; y: number } | null;
+  index: number;
+  surfaceKey: string;
+  collection: SidebarList;
+  page?: { name: string; pageKind: "journal" | "page"; path?: string };
+  onClose: () => void;
+  includeClose?: boolean;
+}): JSX.Element {
   let menu: HTMLDivElement | undefined;
+  const [pos, setPos] = createSignal({ top: 0, left: 0 });
   const count = () => props.collection.items().length;
   const prepareOthers = () => props.collection.items().forEach((it, i) => {
     if (i !== props.index) props.collection.prepareItem(props.collection.surfaceKey(it));
@@ -368,39 +374,44 @@ export function ItemActions(props: { index: number; surfaceKey: string; collecti
   const collapseOthers = () => {
     props.collection.setItems(props.collection.items().map((item, i) => i === props.index ? item : { ...item, collapsed: true }));
   };
-  const finish = () => {
-    setOpen(false);
-    queueMicrotask(() => { if (button?.isConnected) button.focus(); });
-  };
-  const run = (action: () => void) => () => { action(); finish(); };
+  const run = (action: () => void) => () => { action(); props.close(true); };
   const placeMenu = () => {
-    if (!button) return;
-    const view = button.ownerDocument.defaultView ?? mainWindow;
-    const rect = button.getBoundingClientRect();
+    const trigger = props.trigger();
+    if (!trigger) return;
+    const view = trigger.ownerDocument.defaultView ?? mainWindow;
+    const rect = trigger.getBoundingClientRect();
     const width = menu?.offsetWidth || 148;
     const height = menu?.offsetHeight || 0;
+    const point = props.point;
+    if (point) {
+      setPos({
+        top: Math.max(8, Math.min(point.y, view.innerHeight - height - 8)),
+        left: Math.max(8, Math.min(point.x, view.innerWidth - width - 8)),
+      });
+      return;
+    }
     setPos({
       top: Math.max(8, Math.min(rect.bottom + 4, view.innerHeight - height - 8)),
       left: Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)),
     });
   };
-  const toggleOpen = () => {
-    if (!open()) placeMenu();
-    setOpen(!open());
-  };
   createEffect(() => {
-    if (!open()) return;
+    if (!props.open()) return;
+    // Track the context-menu point as well as open state so a second
+    // right-click moves the menu instead of leaving it at the old spot.
+    props.point?.x;
+    props.point?.y;
     placeMenu();
-    queueMicrotask(() => menu?.querySelector<HTMLButtonElement>("button")?.focus());
+    queueMicrotask(() => { placeMenu(); menu?.querySelector<HTMLButtonElement>("button")?.focus(); });
     const unregister = registerTransientLayer({
-      id: menuId,
+      id: props.menuId,
       root: () => menu ?? null,
-      trigger: () => button ?? null,
-      dismiss: () => { setOpen(false); button?.focus(); return true; },
+      trigger: () => props.trigger() ?? null,
+      dismiss: () => { props.close(true); return true; },
     });
     onCleanup(unregister);
   });
-  dismissOnOutsidePointer({ open, inside: () => [button, menu], dismiss: () => setOpen(false) });
+  dismissOnOutsidePointer({ open: props.open, inside: () => [props.trigger() ?? null, menu ?? null], dismiss: () => props.close(false) });
   const onKeyDown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
     const buttons = [...(menu?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     const index = buttons.indexOf(mainWindow.document.activeElement as HTMLButtonElement);
@@ -412,6 +423,42 @@ export function ItemActions(props: { index: number; surfaceKey: string; collecti
     else return; // Escape: the global transient registry owns it
     event.preventDefault();
     buttons[next]?.focus();
+  };
+  return (
+    <Show when={props.open()}>
+      <FloatingPortal>
+        <div
+          ref={menu}
+          id={props.menuId}
+          class="rs-actions-menu rs-item-menu"
+          role="menu"
+          style={{ top: `${pos().top}px`, left: `${pos().left}px` }}
+          onKeyDown={onKeyDown}
+        >
+          <Show when={count() > 1}>
+            <button type="button" role="menuitem" data-right-sidebar-item-action="close-others" onClick={run(() => { prepareOthers(); closeOthers(); })}>{t("right-sidebar-close-others")}</button>
+            <button type="button" role="menuitem" data-right-sidebar-item-action="collapse-others" onClick={run(() => { prepareOthers(); collapseOthers(); })}>{t("right-sidebar-collapse-others")}</button>
+          </Show>
+          <Show when={props.page}>
+            {(p) => <button type="button" role="menuitem" data-right-sidebar-item-action="open-as-page" onClick={run(() => openPageTarget({ name: p().name, pageKind: p().pageKind, path: p().path }))}>{t("right-sidebar-open-as-page")}</button>}
+          </Show>
+          <Show when={props.includeClose}>
+            <button type="button" role="menuitem" data-right-sidebar-item-action="close" onClick={run(() => props.onClose())}>{t("right-sidebar-close")}</button>
+          </Show>
+        </div>
+      </FloatingPortal>
+    </Show>
+  );
+}
+
+export function ItemActions(props: { index: number; surfaceKey: string; collection: SidebarList; page?: { name: string; pageKind: "journal" | "page"; path?: string }; collapsed: boolean; onClose: () => void }): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  const menuId = `rs-item-menu-${createUniqueId()}`;
+  let button: HTMLButtonElement | undefined;
+  const count = () => props.collection.items().length;
+  const close = (focusTrigger = false) => {
+    setOpen(false);
+    if (focusTrigger) queueMicrotask(() => { if (button?.isConnected) button.focus(); });
   };
   return (
     <div class="rs-item-actions">
@@ -426,30 +473,21 @@ export function ItemActions(props: { index: number; surfaceKey: string; collecti
         aria-expanded={open()}
         aria-controls={open() ? menuId : undefined}
         data-right-sidebar-item-actions
-        onClick={toggleOpen}
+        onClick={() => setOpen(!open())}
       >⋯</button>
       </Show>
       <button class="rs-close" onClick={props.onClose} title={t("right-sidebar-close")}>✕</button>
-      <Show when={open()}>
-        <FloatingPortal>
-          <div
-            ref={menu}
-            id={menuId}
-            class="rs-actions-menu rs-item-menu"
-            role="menu"
-            style={{ top: `${pos().top}px`, left: `${pos().left}px` }}
-            onKeyDown={onKeyDown}
-          >
-            <Show when={count() > 1}>
-              <button type="button" role="menuitem" data-right-sidebar-item-action="close-others" onClick={run(() => { prepareOthers(); closeOthers(); })}>{t("right-sidebar-close-others")}</button>
-              <button type="button" role="menuitem" data-right-sidebar-item-action="collapse-others" onClick={run(() => { prepareOthers(); collapseOthers(); })}>{t("right-sidebar-collapse-others")}</button>
-            </Show>
-            <Show when={props.page}>
-              {(p) => <button type="button" role="menuitem" data-right-sidebar-item-action="open-as-page" onClick={run(() => openPageTarget({ name: p().name, pageKind: p().pageKind, path: p().path }))}>{t("right-sidebar-open-as-page")}</button>}
-            </Show>
-          </div>
-        </FloatingPortal>
-      </Show>
+      <ItemActionMenu
+        menuId={menuId}
+        open={open}
+        close={close}
+        trigger={() => button ?? null}
+        index={props.index}
+        surfaceKey={props.surfaceKey}
+        collection={props.collection}
+        page={props.page}
+        onClose={props.onClose}
+      />
     </div>
   );
 }
