@@ -534,7 +534,7 @@ html[data-system-insets="native-viewport"] {
 }
 
 /* Panes side by side in one band show their tabs in the top bar: its room between the controls is
-   split evenly between them, a rule between neighbours, the focused pane's strip underlined. */
+   split evenly between them, with a rule between neighbours. */
 .topbar-tabs {
   flex: 1 1 auto;
   align-self: stretch;
@@ -555,10 +555,6 @@ html[data-system-insets="native-viewport"] {
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-primary);
-}
-
-.pane-tab-focused {
-  box-shadow: inset 0 -2px 0 var(--accent, var(--link-color));
 }
 
 .tab {
@@ -585,6 +581,11 @@ html[data-system-insets="native-viewport"] {
 .tab.active {
   background: var(--bg-tertiary);
   color: var(--text-title);
+}
+/* Mark the focused split pane with a hairline under its active tab only,
+   rather than a full-width stripe across the pane's whole tab strip. */
+.tab-bar.pane-tab-focused .tab.active {
+  box-shadow: inset 0 -1px 0 var(--accent, var(--link-color));
 }
 
 .tab:hover {

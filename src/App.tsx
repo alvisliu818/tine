@@ -1454,7 +1454,7 @@ export function App(): JSX.Element {
           <Show when={toolbarHasTabs()} fallback={<div class="topbar-spacer" data-tauri-drag-region />}>
             {/* One strip per pane, keyed on the pane's id: after closing panes the survivor need not be
                 "main", and TabBar freezes its router at mount. Side by side, the strips share the room
-                evenly and the focused pane's is underlined. */}
+                evenly and the focused pane's active tab is underlined. */}
             <div class="topbar-tabs" data-tauri-drag-region>
               <For each={topbarPanes() ?? []}>{(paneId) => (
                 <FailureBoundary region="The tabs"><TabBar router={paneRouter(paneId)} focused={(topbarPanes()?.length ?? 0) > 1 && focusedPaneId() === paneId} /></FailureBoundary>
