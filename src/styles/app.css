@@ -4408,6 +4408,27 @@ html[data-system-insets="native-viewport"] {
   margin: 4px 0 12px;
   position: relative;
 }
+/* The wrapper is only one breadcrumb row tall. A sticky bar inside it can only
+   stick within that short box and scrolls away immediately with the row, so
+   move the pin to the wrapper itself and let the bar lay out normally inside.
+   The -6px top offset plus 6px padding keeps the crumb text at its original
+   row while extending the pin background above it, like the page breadcrumb. */
+.zoom-breadcrumb:has(> .page-breadcrumb-sticky) {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-top: -2px;
+  padding-top: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 1px 0 var(--border-color);
+}
+.zoom-breadcrumb:has(> .page-breadcrumb-sticky) > .page-breadcrumb-sticky {
+  position: static;
+  margin-top: 0;
+  padding-top: 0;
+  background: transparent;
+  box-shadow: none;
+}
 /* The zoomed block's fold handle sits in the gutter left of the breadcrumb
    without changing the breadcrumb row's box or text alignment. */
 .zoom-breadcrumb > .tab-extra-inline-toggle {
@@ -9365,6 +9386,24 @@ html.tine-embed-shading-accent .embed-block {
   gap: 4px;
   flex: 0 1 auto;
   min-width: 0;
+}
+/* Same short-wrapper constraint as the zoomed tab breadcrumb: pin the row
+   wrapper so the breadcrumb stays fixed while this appended block scrolls. */
+.tab-extra-block-breadcrumb:has(> .page-breadcrumb-sticky) {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-top: -6px;
+  padding-top: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 1px 0 var(--border-color);
+}
+.tab-extra-block-breadcrumb:has(> .page-breadcrumb-sticky) > .page-breadcrumb-sticky {
+  position: static;
+  margin-top: 0;
+  padding-top: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .tab-extra-block-breadcrumb > .page-breadcrumb {
   flex: 0 1 auto;
