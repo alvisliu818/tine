@@ -1,0 +1,154 @@
+/* Block-level comparison inside the similar-pages dialog. */
+.similar-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.similar-compare-pickers {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.similar-compare-select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  background: var(--bg-primary, transparent);
+  color: var(--text-primary);
+}
+.similar-compare-swap {
+  flex: none;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.similar-compare-swap:hover {
+  color: var(--link-color);
+  border-color: var(--link-color);
+}
+.similar-compare-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.similar-compare-identical {
+  color: var(--link-color);
+}
+.similar-compare-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.18));
+  border-radius: 8px;
+  overflow: hidden;
+}
+.similar-compare-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.similar-compare-row + .similar-compare-row,
+.similar-compare-fold .similar-compare-row {
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.1));
+}
+.similar-compare-cell {
+  padding: 5px 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.similar-compare-cell.left {
+  border-right: 1px solid var(--border, rgba(127, 127, 127, 0.18));
+}
+.similar-compare-row[data-compare-row="same"] .similar-compare-cell {
+  color: var(--text-muted);
+}
+.similar-compare-cell.diff.left {
+  background: rgba(217, 83, 79, 0.11);
+  color: var(--text-primary);
+}
+.similar-compare-cell.diff.right {
+  background: rgba(46, 155, 95, 0.12);
+  color: var(--text-primary);
+}
+.similar-compare-cell.absent {
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(127, 127, 127, 0.06) 5px 10px);
+}
+.similar-compare-text {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.similar-compare-absent {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+.similar-compare-kind {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 5px;
+  margin: 0 6px 2px 0;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--text-secondary);
+  vertical-align: 1px;
+}
+.similar-compare-kind[data-kind="changed"] {
+  background: rgba(217, 140, 60, 0.18);
+  color: var(--text-primary);
+}
+.similar-compare-kind[data-kind="removed"] {
+  background: rgba(217, 83, 79, 0.2);
+  color: var(--text-primary);
+}
+.similar-compare-kind[data-kind="added"] {
+  background: rgba(46, 155, 95, 0.2);
+  color: var(--text-primary);
+}
+.similar-compare-fold-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: none;
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 9px;
+  cursor: pointer;
+  text-align: left;
+}
+.similar-compare-fold-toggle:hover {
+  color: var(--text-primary);
+  background: rgba(127, 127, 127, 0.14);
+}
+.similar-compare-fold-action {
+  font-size: 11.5px;
+  color: var(--link-color);
+}
+/* Two side-by-side columns need room; below phone width they stack. */
+.similar-overview.comparing {
+  width: min(1040px, calc(100vw - 32px));
+}
+@media (max-width: 620px) {
+  .similar-compare-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .similar-compare-cell.left {
+    border-right: none;
+    border-bottom: 1px dashed var(--border, rgba(127, 127, 127, 0.18));
+  }
+}

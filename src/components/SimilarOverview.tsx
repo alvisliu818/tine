@@ -1,4 +1,4 @@
-import { Show, For, createMemo, onCleanup, onMount, type JSX } from "solid-js";
+import { Show, For, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { backend } from "../backend";
 import { changed } from "../changeKeys";
@@ -8,6 +8,7 @@ import { readOr } from "../resourceRead";
 import { openPage } from "../router";
 import type { SimilarPageRef } from "../types";
 import { ResourceFailure } from "./ResourceFailure";
+import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
 import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
 import "./SimilarOverview.css";
@@ -35,6 +36,11 @@ function OverviewDialog(): JSX.Element {
     },
   );
   const overview = createMemo(() => readOr(answer, undefined, "similar overview"));
+  const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
+  const compareCluster = (pages: SimilarPageRef[]) => {
+    if (pages.length < 2) return;
+    setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
+  };
   let root!: HTMLDivElement;
   const dismiss = () => closeSimilarOverview();
   const open = (page: SimilarPageRef) => {
@@ -50,64 +56,94 @@ function OverviewDialog(): JSX.Element {
   });
   return (
     <div class="modal-overlay graph-name-overlay" onClick={dismiss}>
-      <div ref={root} class="export-modal similar-overview" role="dialog" aria-modal="true"
+      <div ref={root} class="export-modal similar-overview" classList={{ comparing: !!compare() }} role="dialog" aria-modal="true"
         aria-label={t("similar-overview-title")} onClick={(event) => event.stopPropagation()}>
         <div class="export-head similar-overview-head">
-          <span>{t("similar-overview-title")}</span>
+          <Show
+            when={compare()}
+            fallback={<span>{t("similar-overview-title")}</span>}
+          >
+            <span class="similar-overview-head-left">
+              <button type="button" class="similar-overview-back" onClick={() => setCompare(null)}>
+                ← {t("similar-overview-back")}
+              </button>
+              <span class="similar-overview-head-title">{t("similar-compare-title")}</span>
+            </span>
+          </Show>
           <button type="button" class="similar-overview-close" aria-label={t("similar-overview-close")} onClick={dismiss}>×</button>
         </div>
         <div class="similar-overview-body">
-          <Show when={answer.loading && !overview()}>
-            <p class="similar-overview-note">{t("similar-overview-loading")}</p>
-          </Show>
-          <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
-          <Show when={overview()}>
-            {(data) => (
-              <>
-                <Show when={data().clusters.length === 0 && data().topics.length === 0}>
-                  <p class="similar-overview-empty">{t("similar-overview-empty")}</p>
-                </Show>
-                <Show when={data().clusters.length > 0}>
-                  <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
-                  <For each={data().clusters}>
-                    {(cluster) => (
-                      <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
-                        <span class="similar-overview-badge" data-relation={cluster.relation}>
-                          {cluster.relation === "exact" ? t("similar-overview-exact") : t("similar-overview-near")}
-                        </span>
-                        <span class="similar-overview-pages">
-                          <For each={cluster.pages}>
-                            {(page) => (
-                              <button type="button" class="similar-overview-link" onClick={() => open(page)}>{page.name}</button>
-                            )}
-                          </For>
-                        </span>
-                        <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
-                      </div>
-                    )}
-                  </For>
-                  <Show when={data().more_clusters > 0}>
-                    <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
-                  </Show>
-                </Show>
-                <Show when={data().topics.length > 0}>
-                  <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
-                  <For each={data().topics}>
-                    {(pair) => (
-                      <div class="similar-overview-topic" data-similar-topic>
-                        <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
-                        <span class="similar-overview-arrow" aria-hidden="true">↔</span>
-                        <button type="button" class="similar-overview-link" onClick={() => open(pair.b)}>{pair.b.name}</button>
-                        <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>
-                      </div>
-                    )}
-                  </For>
-                  <Show when={data().more_topics > 0}>
-                    <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
-                  </Show>
-                </Show>
-                <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
-              </>
+          <Show when={compare()} fallback={
+            <>
+              <Show when={answer.loading && !overview()}>
+                <p class="similar-overview-note">{t("similar-overview-loading")}</p>
+              </Show>
+              <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
+              <Show when={overview()}>
+                {(data) => (
+                  <>
+                    <Show when={data().clusters.length === 0 && data().topics.length === 0}>
+                      <p class="similar-overview-empty">{t("similar-overview-empty")}</p>
+                    </Show>
+                    <Show when={data().clusters.length > 0}>
+                      <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
+                      <For each={data().clusters}>
+                        {(cluster) => (
+                          <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
+                            <span class="similar-overview-badge" data-relation={cluster.relation}>
+                              {cluster.relation === "exact" ? t("similar-overview-exact") : t("similar-overview-near")}
+                            </span>
+                            <span class="similar-overview-pages">
+                              <For each={cluster.pages}>
+                                {(page) => (
+                                  <button type="button" class="similar-overview-link" onClick={() => open(page)}>{page.name}</button>
+                                )}
+                              </For>
+                            </span>
+                            <Show when={cluster.pages.length >= 2}>
+                              <button type="button" class="similar-overview-compare" onClick={() => compareCluster(cluster.pages)}>
+                                {t("similar-overview-compare")}
+                              </button>
+                            </Show>
+                            <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
+                          </div>
+                        )}
+                      </For>
+                      <Show when={data().more_clusters > 0}>
+                        <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
+                      </Show>
+                    </Show>
+                    <Show when={data().topics.length > 0}>
+                      <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
+                      <For each={data().topics}>
+                        {(pair) => (
+                          <div class="similar-overview-topic" data-similar-topic>
+                            <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
+                            <span class="similar-overview-arrow" aria-hidden="true">↔</span>
+                            <button type="button" class="similar-overview-link" onClick={() => open(pair.b)}>{pair.b.name}</button>
+                            <button type="button" class="similar-overview-compare" onClick={() => compareCluster([pair.a, pair.b])}>
+                              {t("similar-overview-compare")}
+                            </button>
+                            <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>
+                          </div>
+                        )}
+                      </For>
+                      <Show when={data().more_topics > 0}>
+                        <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
+                      </Show>
+                    </Show>
+                    <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
+                  </>
+                )}
+              </Show>
+            </>
+          }>
+            {(active) => (
+              <SimilarCompare
+                pair={active().pair}
+                candidates={active().candidates}
+                onPair={(pair) => setCompare({ pair, candidates: active().candidates })}
+              />
             )}
           </Show>
         </div>

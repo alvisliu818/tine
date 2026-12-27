@@ -6,7 +6,7 @@ import { SimilarOverview } from "./SimilarOverview";
 import { closeSimilarOverview, openSimilarOverview } from "../similarOverviewState";
 import { backend } from "../backend";
 import { resetTabsToJournals, route } from "../router";
-import type { SimilarOverview as Overview } from "../types";
+import type { PageRead, SimilarOverview as Overview } from "../types";
 
 afterEach(() => {
   closeSimilarOverview();
@@ -60,5 +60,60 @@ it("shows an empty state when the graph has no similar pages", async () => {
   try {
     openSimilarOverview();
     await vi.waitFor(() => expect(host.textContent).toContain("No similar pages found in this graph."));
+  } finally { dispose(); }
+});
+
+const pageRead = (name: string, lines: string[]): PageRead => ({
+  id: `pages/${name}.md`, name, title: name, kind: "page", pre_block: null,
+  blocks: lines.map((raw, i) => ({ id: `${name}-${i}`, raw, collapsed: false, children: [] })),
+});
+
+it("compares blocks with identical runs folded, highlights differences and switches pages", async () => {
+  const answer: Overview = {
+    clusters: [{
+      relation: "near", score: 0.9,
+      pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }, { name: "Close", kind: "page" }],
+    }],
+    more_clusters: 0, topics: [], more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const pages: Record<string, PageRead> = {
+    Origin: pageRead("Origin", ["shared one", "old line", "shared two"]),
+    Copy: pageRead("Copy", ["shared one", "new line", "shared two"]),
+    Close: pageRead("Close", ["shared one", "brand new", "shared two", "extra"]),
+  };
+  const getPage = vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name] ?? null);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelector(".similar-overview-compare")).toBeTruthy());
+    (host.querySelector(".similar-overview-compare") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='changed']")).toBeTruthy());
+    expect(host.textContent).toContain("Compare pages");
+    expect(host.textContent).toContain("1 differing blocks · 2 identical blocks");
+    expect(host.querySelectorAll("[data-compare-row='changed']")).toHaveLength(1);
+    expect(host.querySelector("[data-compare-row='changed']")?.textContent).toContain("old line");
+    expect(host.querySelector("[data-compare-row='changed']")?.textContent).toContain("new line");
+    expect(host.querySelector("[data-compare-row='changed']")?.textContent).toContain("Changed");
+    // Identical runs are folded by default: no same rows are visible.
+    expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(2);
+    expect(host.querySelector("[data-compare-same]")?.textContent).toContain("1 identical blocks folded");
+    (host.querySelector(".similar-compare-fold-toggle") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(1));
+    expect(host.querySelector("[data-compare-row='same']")?.textContent).toContain("shared one");
+    // Pick another page on the right from the cluster candidate list.
+    const right = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select")[1];
+    right.value = "page\0Close";
+    right.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(getPage).toHaveBeenCalledWith("Close", "page"));
+    await vi.waitFor(() => expect(host.textContent).toContain("2 differing blocks · 2 identical blocks"));
+    expect(host.querySelectorAll("[data-compare-row='added']")).toHaveLength(1);
+    expect(host.querySelector("[data-compare-row='added']")?.textContent).toContain("extra");
+    // A new pair starts with identical runs folded again.
+    expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0);
+    (host.querySelector(".similar-overview-back") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster]")).toBeTruthy());
+    expect(host.querySelector("[data-compare-row]")).toBeNull();
   } finally { dispose(); }
 });
