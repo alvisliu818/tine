@@ -1,12 +1,10 @@
 // GH #435: browser geometry regression for the left sidebar's resize strip.
 //
-// The strip is absolutely positioned over the sidebar's right edge — the same
-// column a classic (Windows) scrollbar occupies. Two Windows users reported the
-// consequence: the sidebar resizes fine, but the scrollbar underneath it can
-// never be grabbed. jsdom applies no CSS layout, so this is the only layer that
-// can see it. The contract asserted is the user outcome — the scrollbar and the
-// resize strip occupy disjoint columns, so moving a few pixels left off the
-// strip reaches the bar — not the particular widths.
+// The resize strip sits immediately outside the sidebar's right boundary while the
+// sidebar scrollbar's right edge is flush with that boundary. The contract asserted
+// is the user outcome — the scrollbar and the resize strip occupy disjoint columns,
+// so moving a few pixels left off the strip reaches the bar — not the particular
+// widths or which side of the boundary each one occupies.
 import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,10 +27,10 @@ const shell = `
 // This Chromium always draws overlay scrollbars, which consume no layout width
 // and therefore cannot reproduce the reported condition at all. The reporters
 // are on Windows, where WebView2 draws a classic bar INSIDE the layout — that
-// bar is what the resize strip was sitting on. `scrollbar-gutter: stable`
-// reserves exactly that column here (`::-webkit-scrollbar` widths are ignored
-// by this build). Fixture-only: production sets no scrollbar width or gutter,
-// so overlay platforms keep their overlay bars.
+// bar is what the resize strip used to sit on. `scrollbar-gutter: stable`
+// reserves exactly that column here. Fixture-only: production uses the WebKit
+// strip on fine pointers and no gutter, so overlay platforms keep their overlay
+// bars where supported.
 const windowsClassicScrollbar = `.left-sidebar-scroll { scrollbar-gutter: stable; }`;
 
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-gpu"] });
@@ -51,6 +49,7 @@ try {
     const scrollbarWidth = scroll.offsetWidth - scroll.clientWidth - borderLeft - borderRight;
     const paddingBoxRight = scroll.getBoundingClientRect().right - borderRight;
     return {
+      sidebarRight: scroll.getBoundingClientRect().right,
       scrollbar: { left: paddingBoxRight - scrollbarWidth, right: paddingBoxRight, width: scrollbarWidth },
       resizer: (({ left, right, width }) => ({ left, right, width }))(resizer.getBoundingClientRect()),
       overflows: scroll.scrollHeight > scroll.clientHeight,
@@ -65,6 +64,12 @@ try {
     // fail rather than pass on an assertion that was never evaluated.
     throw new Error(`the fixture produced no layout-consuming scrollbar to test against: ${detail}`);
   }
+  if (Math.abs(geometry.scrollbar.right - geometry.sidebarRight) > 0.5) {
+    throw new Error(
+      `the sidebar scrollbar's right edge (${geometry.scrollbar.right.toFixed(1)}px) is not flush with the ` +
+        `sidebar boundary (${geometry.sidebarRight.toFixed(1)}px): ${detail}`
+    );
+  }
   if (geometry.scrollbar.right > geometry.resizer.left) {
     throw new Error(
       `the resize strip covers ${(geometry.scrollbar.right - geometry.resizer.left).toFixed(1)}px of the ` +
@@ -73,7 +78,7 @@ try {
   }
 
   console.log(
-    `PASS: sidebar scrollbar occupies ${geometry.scrollbar.width}px ending at ` +
+    `PASS: sidebar scrollbar occupies ${geometry.scrollbar.width}px ending flush at ` +
       `${geometry.scrollbar.right}px and the ${geometry.resizer.width}px resize strip starts at ` +
       `${geometry.resizer.left}px — disjoint columns`
   );

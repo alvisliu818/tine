@@ -130,7 +130,9 @@ html[data-system-insets="native-viewport"] {
   width: var(--ls-left-sidebar-width);
   flex: 0 0 var(--ls-left-sidebar-width);
   background: var(--bg-secondary);
-  overflow: hidden;
+  /* The scrollbar sits flush against the sidebar's right edge, and the resize
+     strip starts on the other side of that boundary, so it must not clip. */
+  overflow: visible;
 }
 
 .left-sidebar-scroll {
@@ -141,29 +143,29 @@ html[data-system-insets="native-viewport"] {
      height and the footer (conflict badge, New page) sat below the fold. */
   display: flex;
   flex-direction: column;
-  /* GH #435: the resize strip is absolutely positioned over this element's right
-     edge, where a classic (Windows) scrollbar lives, so the sidebar could be
-     resized but the bar never grabbed. A transparent right border moves the
-     scrollbar inboard by the strip's own width; the two occupy disjoint columns.
-     scripts/check-sidebar-resizer-scrollbar.mjs holds them apart. */
-  border-inline-end: var(--sidebar-resizer-width) solid transparent;
-}
-
-/* The mobile drawer hides the resize strip, so the sidebar keeps its full width. */
-.app-container[data-mobile-drawer-mode="true"] .left-sidebar-scroll {
-  border-inline-end-width: 0;
 }
 
 /* One restrained scrollbar vocabulary for the three primary outline surfaces.
-   Standard properties cover Firefox/current engines. The WebKit fallback avoids
-   setting ::-webkit-scrollbar width/height: doing that turns overlay scrollbars
-   into layout-consuming classic bars on some GTK/macOS configurations. */
+   Fine-pointer Chromium/WebView2 draws a slim WebKit strip whose thumb is flush
+   with the surface's right boundary (the track keeps its full hit width). Other
+   engines get the standard thin scrollbar fallback. */
 @media (pointer: fine) {
-  .left-sidebar-scroll,
-  .main-content,
-  .right-sidebar {
-    scrollbar-color: var(--scrollbar-thumb) transparent;
-    scrollbar-width: thin;
+  @supports not selector(::-webkit-scrollbar) {
+    .left-sidebar-scroll,
+    .main-content,
+    .right-sidebar {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+      scrollbar-width: thin;
+    }
+  }
+}
+
+@media (forced-colors: none) and (pointer: fine) {
+  .left-sidebar-scroll::-webkit-scrollbar,
+  .main-content::-webkit-scrollbar,
+  .right-sidebar::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-track,
@@ -179,7 +181,8 @@ html[data-system-insets="native-viewport"] {
   .main-content::-webkit-scrollbar-thumb,
   .right-sidebar::-webkit-scrollbar-thumb {
     min-height: 32px;
-    border: 3px solid transparent;
+    border: 0 solid transparent;
+    border-inline-start: 3px solid transparent;
     border-radius: 999px;
     background-color: var(--scrollbar-thumb);
     background-clip: padding-box;
@@ -315,6 +318,39 @@ html[data-system-insets="native-viewport"] {
   }
 }
 
+@media (forced-colors: none) and (pointer: fine) {
+  @supports selector(::-webkit-scrollbar) {
+    html[data-auto-hide-scrollbars="true"] :is(
+      .left-sidebar-scroll,
+      .main-content,
+      .right-sidebar
+    ) {
+      scrollbar-color: auto;
+    }
+    html[data-auto-hide-scrollbars="true"] :is(
+      .left-sidebar-scroll,
+      .main-content,
+      .right-sidebar
+    )::-webkit-scrollbar-thumb {
+      background-color: transparent;
+    }
+    html[data-auto-hide-scrollbars="true"] :is(
+      .left-sidebar-scroll,
+      .main-content,
+      .right-sidebar
+    )[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+    }
+    html[data-auto-hide-scrollbars="true"] :is(
+      .left-sidebar-scroll,
+      .main-content,
+      .right-sidebar
+    )[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
+  }
+}
+
 /* The code card and wide table strips draw with ::-webkit-scrollbar; keep that
    custom geometry while auto-hide governs their thumb colour per axis
    (codeBlock.css / tableWrap.css). `scrollbar-color: auto` is required because
@@ -331,9 +367,9 @@ html[data-system-insets="native-viewport"] {
 .sidebar-resizer {
   position: absolute;
   top: 0;
-  inset-inline-end: 0;
-  /* One width for the strip and for the gutter `.left-sidebar-scroll` reserves
-     for it; they must not drift apart or the strip covers the scrollbar again. */
+  /* Sit immediately outside the sidebar boundary so the scrollbar inside can
+     stay flush against that same edge without sharing its hit column. */
+  inset-inline-end: calc(-1 * var(--sidebar-resizer-width));
   width: var(--sidebar-resizer-width);
   height: 100%;
   cursor: col-resize;
