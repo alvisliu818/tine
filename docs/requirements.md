@@ -163,7 +163,7 @@
   - 标签页内追加的所有页面、块和查询条目全部折叠，保留各条目标题或面包屑。
 - 右键点击非当前标签页时同样生效；之后切换到该标签页时，已折叠状态必须保持。
 - 不修改页面内容或文档块的持久折叠属性，只改变视图层的展开/折叠状态。
-- 实现：本次提交（`src/components/tabFold.ts`、`Page.tsx`、`TabBar.tsx`）。
+- 实现提交：`43c29fd`（`src/components/tabFold.ts`、`Page.tsx`、`TabBar.tsx`）。
 
 ---
 
@@ -194,6 +194,13 @@
 - 基于最新代码构建 Android arm64 APK，包名 `page.tine.beta`，版本 `0.10.0-beta.2`，versionCode `10002`。
 - 本机没有正式 release keystore 时，产出使用 Android debug 密钥签名的可安装 APK；需与之前 debug 签名安装保持同签名以便覆盖安装。
 - 当前 Windows 构建环境只产出 Android 包，不包含 iOS 包。
+- 本机 Android 构建使用 JDK 21 与 NDK `26.3.11579264`（匹配 `build.gradle.kts` 的 `ndkVersion`），并设置 `CARGO_INCREMENTAL=0` 避开 rustc 增量缓存 ICE；通过临时 `--config` 将 `identifier` 覆盖为 `page.tine.app` 以匹配现有 Android namespace，不修改受版本控制的 `tauri.conf.json`。
+
+### 最近交付记录（2026-12-27）
+
+- 构建基线：最新代码 `78eda39`（包含 `91ee1d9` 的块标签页面包屑固定修复）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,882,585 字节，SHA-256 `BDE77CEBC81C91FAD579ED2CED6EC886A63944241AF0F21B5BD3EDACF7655BCF`。解压后验证 `Tine-Beta.exe --version` 返回 `tine 0.10.0-beta.2`，且解压出的 exe 与 `target\release\tine.exe` 的 SHA-256 一致；若单独使用的 `bundle\portable\Tine-Beta.exe` 正被运行中的 Tine 占用则不强制覆盖，以 ZIP 内包含的最新 exe 为准。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `5572FF682F91087CF0678D7936ABF95C276276DEE0AC610DCE1528F2C5572743`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端资源已确认为最新构建。
 
 ---
 
@@ -213,7 +220,7 @@
 | `836efd1`、`2329f0d` | REQ-PANE-02 吸附距离与可配置设置 |
 | `ae1a2a2`、`fef7d3a` | REQ-PANE-03 长按整组拖动与 1px 蓝色高亮 |
 | `7286c62` | REQ-OPEN-05 分栏打开二级菜单按实际分区号编号（修正 `b0f4f15`） |
-| 本次提交 | REQ-TAB-02 标签页右键“折叠所有” |
+| `43c29fd` | REQ-TAB-02 标签页右键“折叠所有” |
 | `cc5e48f`、`b240647`、`b49659d`、`b513b08` | REQ-SCROLL-01 滚动条贴右、6px 圆头细条、始终占位与显隐不切回原生条 |
 | `91ee1d9` | REQ-FOLD-05 标签页打开的块/追加块面包屑固定在面板顶部不随正文滚动 |
 
@@ -224,3 +231,4 @@
 - 2026-12-27：新增 REQ-SCROLL-01，滚动条右侧与区域右边界对齐。
 - 2026-12-27：补全 REQ-SCROLL-01：滚动条轨道/滑块统一为 6px 满宽胶囊（无左侧空轨道、无尖头），显隐始终使用自定义细条，`scrollbar-gutter: stable` 保证无横向抖动（`b513b08`）。
 - 2026-12-27：补全 REQ-FOLD-05：标签页打开的块与追加块的面包屑必须固定在面板顶部，不随正文滚动（`91ee1d9`）。
+- 2026-12-27：补记 REQ-TAB-02 实现提交 `43c29fd`；补充 Android 构建环境约束与 2026-12-27 最新桌面/移动端交付产物记录（构建基线 `78eda39`）。
