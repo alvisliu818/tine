@@ -32,7 +32,8 @@ import { pushToast } from "../toasts";
 import { focusPageTrailing } from "./pageTrailing";
 import { ensureJournalTemplateForDay, renameOrMergePage, renameOutcomeMessage, switchGraph } from "../graph";
 import { pagePropertiesReadOnly } from "../pagePropertiesReadOnly";
-import { Block, OutlineScopeContext } from "./Block";
+import { Block, CollapseSurfaceContext, OutlineScopeContext } from "./Block";
+import { zoomRootFoldSurface } from "./block/viewFold";
 import { bindOutlineSelection, createOutlineOwner, OutlineBlankOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
 import { TaggedPages } from "./TaggedPages";
 import { AliasGroupHeader } from "./AliasGroup";
@@ -1133,6 +1134,15 @@ function JournalLinkedReferences(props: { name: string }): JSX.Element {
 // normal page, pinned to the zoom root.
 function ZoomedView(props: { id: string; folded?: boolean; toggle?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
+  const inheritedCollapse = useContext(CollapseSurfaceContext);
+  const [zoomRootFoldId, setZoomRootFoldId] = createSignal<string | null>(null);
+  const zoomRootFolded = () => zoomRootFoldId() === props.id;
+  const zoomFold = zoomRootFoldSurface(
+    () => props.id,
+    inheritedCollapse,
+    zoomRootFolded,
+    folded => setZoomRootFoldId(folded ? props.id : null),
+  );
   const pageName = () => docNode(props.id)?.page ?? "";
   // GH #845: zooming into a comment (a link, a search result) shows a hidden margin.
   createEffect(() => revealCommentMarginFor(props.id));
@@ -1181,9 +1191,14 @@ function ZoomedView(props: { id: string; folded?: boolean; toggle?: JSX.Element 
         <div class="zoomed-block" ref={el => registerOutlineBlankZone(el, owner)}>
           {/* A zoom root is a viewing boundary: reveal its immediate subtree even
               when collapsed on the parent page, without mutating collapsed::.
-              Descendants still honor their own individual collapse state. */}
+              Its own collapse control folds the subtree locally; descendants
+              still honor their own individual collapse state. */}
           <OutlineScopeContext.Provider value={scope}><OutlineBlankOwner.Provider value={owner}>
-            <CommentSurface main page={pageByName(pageName())} roots={[props.id]}><Block id={props.id} forceExpanded /></CommentSurface>
+            <CommentSurface main page={pageByName(pageName())} roots={[props.id]}>
+              <CollapseSurfaceContext.Provider value={zoomFold}>
+                <Block id={props.id} forceExpanded />
+              </CollapseSurfaceContext.Provider>
+            </CommentSurface>
           </OutlineBlankOwner.Provider></OutlineScopeContext.Provider>
         </div>
         <Show when={!pageReadOnly(pageByName(pageName())) && !pageByName(pageName())?.guide}>

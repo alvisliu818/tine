@@ -3,9 +3,11 @@ import { render } from "solid-js/web";
 import { backend } from "../backend";
 import { initParser } from "../render/parse";
 import { resetStore } from "../document";
+import { doc } from "../document/model";
 import { loadSingle } from "../document/workingSet";
 import type { PageDto } from "../types";
 import { resetRightSidebarSettingForTests } from "../rightSidebarSetting";
+import { resetFlattenOutlineForTests } from "../flattenOutlineSetting";
 import { mainPaneRouter } from "../router";
 import { resetPaneLayoutToSingle } from "../panes";
 import { journalTitle } from "../journal";
@@ -60,6 +62,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   resetRightSidebarSettingForTests(true);
+  resetFlattenOutlineForTests(false);
   resetPaneLayoutToSingle();
   mainPaneRouter.resetTabsToJournals();
   resetStore();
@@ -142,6 +145,20 @@ describe("routed first page fold", () => {
       expect(breadcrumb.textContent).toContain(zoomPage.name);
       expect(root.querySelector(".zoomed-block")?.textContent).toContain("Zoom child body");
 
+      // The first block's own fold arrow folds only its subtree in this view,
+      // without touching the stored document state or the whole-block fold.
+      const rootBlock = root.querySelector<HTMLElement>('.zoomed-block [data-block-id="zoom-root"]')!;
+      const rootFold = rootBlock.querySelector<HTMLElement>(":scope > .block-main > .block-controls > .collapse-toggle")!;
+      expect(rootFold).not.toBeNull();
+      rootFold.click();
+      await expect.poll(() => root.querySelector(".zoomed-block")?.textContent).not.toContain("Zoom child body");
+      expect(rootBlock.textContent).toContain("Zoom root");
+      expect(doc.byId["zoom-root"].raw).not.toContain("collapsed::");
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      rootFold.click();
+      await expect.poll(() => root.querySelector(".zoomed-block")?.textContent).toContain("Zoom child body");
+      expect(doc.byId["zoom-root"].raw).not.toContain("collapsed::");
+
       toggle.click();
       await expect.poll(() => root.querySelector<HTMLButtonElement>(".zoom-breadcrumb [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
       expect(root.querySelector(".zoom-breadcrumb .page-breadcrumb")?.textContent).toContain(zoomPage.name);
@@ -179,6 +196,54 @@ describe("routed first page fold", () => {
       await expect.poll(() => document.querySelector('[data-right-sidebar-item-action="close"]')).not.toBeNull();
       document.querySelector<HTMLButtonElement>('[data-right-sidebar-item-action="close"]')!.click();
       await expect.poll(() => mainPaneRouter.tabs()).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("opens a collapsed zoom root in a flattened outline and folds it locally from its own arrow", async () => {
+    const flatZoomPage: PageDto & { id: string; rev: string } = {
+      name: "Flat zoom page",
+      kind: "page",
+      title: "Flat zoom page",
+      id: "flat-zoom.md",
+      rev: "r1",
+      pre_block: null,
+      blocks: [{
+        id: "flat-root", raw: "Flat root\ncollapsed:: true", collapsed: true,
+        children: [{ id: "flat-child", raw: "Flat child body", collapsed: false, children: [] }],
+      }],
+    };
+    loadSingle(flatZoomPage);
+    vi.spyOn(backend(), "getPage").mockResolvedValue(flatZoomPage as never);
+    vi.spyOn(backend(), "getPageByPath").mockResolvedValue(flatZoomPage as never);
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+    vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+    vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+    resetRightSidebarSettingForTests(false);
+    resetFlattenOutlineForTests(true);
+    mainPaneRouter.openInNewTab({ kind: "page", name: flatZoomPage.name, pageKind: "page", path: flatZoomPage.id, block: "flat-root" }, true);
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => (
+      <div class="app-container" data-flatten-outline="true" data-flatten-arrows="true"><PageView /></div>
+    ), root);
+    try {
+      await expect.poll(() => root.querySelector(".zoomed-block")?.textContent).toContain("Flat child body");
+      const rootBlock = root.querySelector<HTMLElement>('.zoomed-block [data-block-id="flat-root"]')!;
+      const arrow = rootBlock.querySelector<HTMLElement>(":scope > .block-main > .block-controls > .collapse-toggle")!;
+      const before = JSON.stringify(doc.byId["flat-root"]);
+      expect(arrow.querySelector(".triangle")).not.toBeNull();
+
+      arrow.click();
+      await expect.poll(() => root.querySelector(".zoomed-block")?.textContent).not.toContain("Flat child body");
+      expect(root.querySelector(".zoomed-block")?.textContent).toContain("Flat root");
+      expect(JSON.stringify(doc.byId["flat-root"])).toBe(before);
+
+      arrow.click();
+      await expect.poll(() => root.querySelector(".zoomed-block")?.textContent).toContain("Flat child body");
+      expect(JSON.stringify(doc.byId["flat-root"])).toBe(before);
     } finally {
       dispose();
     }

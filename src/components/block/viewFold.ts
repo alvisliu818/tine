@@ -7,8 +7,9 @@
 import { createStore } from "solid-js/store";
 import { clearOnBindingInvalidated } from "../../binding";
 import { graphEpoch } from "../../graphSession";
-import { node } from "../../document";
+import { blockPageReadOnly, node, setCollapsedBlocks, toggleCollapse } from "../../document";
 import type { CollapseSurfaceApi } from "../Block";
+import { readOnlyFold } from "./readOnlyFold";
 
 // `view` holds local overrides keyed by [viewKey, page, blockId]. `snapshots`
 // holds the first stored fold read for each key, so untouched rows keep the
@@ -71,6 +72,55 @@ export function viewFoldSurface(viewKey: string): CollapseSurfaceApi {
     },
     toggle: (id, current) => setMany([id], !current),
     setMany,
+  };
+}
+
+/** A zoomed block's own fold surface. The force-expanded zoom root starts open
+ *  but its own collapse control folds the subtree locally (never writing
+ *  `collapsed::`). A split/floating pane's surface already owns its folds, so
+ *  keep it unchanged; in the main pane, non-root rows keep the main pane's
+ *  document-backed folds (and the read-only map on read-only sources). */
+export function zoomRootFoldSurface(
+  rootId: () => string,
+  inherited: CollapseSurfaceApi | null,
+  rootFolded: () => boolean,
+  setRootFolded: (folded: boolean) => void,
+): CollapseSurfaceApi | null {
+  if (inherited?.foldedHere) return inherited;
+  const isRoot = (id: string) => id === rootId();
+  const outerLocal = () => inherited?.viewLocal === true;
+  return {
+    // Keep writable main-pane rows document-backed, including nested embeds;
+    // a read-only root still needs this surface to own its local root fold.
+    get viewLocal() { return outerLocal() || blockPageReadOnly(rootId()); },
+    foldedHere: id => isRoot(id) ? rootFolded() : inherited?.foldedHere?.(id),
+    collapsed: (id, stored) => {
+      if (isRoot(id)) return rootFolded();
+      if (inherited && (outerLocal() || !blockPageReadOnly(id))) return inherited.collapsed(id, stored);
+      return blockPageReadOnly(id) ? readOnlyFold.collapsed(id, stored) : stored;
+    },
+    toggle: (id, current) => {
+      if (isRoot(id)) { setRootFolded(!current); return; }
+      if (inherited && (outerLocal() || !blockPageReadOnly(id))) { inherited.toggle(id, current); return; }
+      if (blockPageReadOnly(id)) { readOnlyFold.toggle(id, current); return; }
+      toggleCollapse(id);
+    },
+    setMany: (ids, collapsed) => {
+      const rest: string[] = [];
+      for (const id of ids) {
+        if (isRoot(id)) setRootFolded(collapsed);
+        else rest.push(id);
+      }
+      if (rest.length === 0) return;
+      if (inherited && outerLocal()) { inherited.setMany(rest, collapsed); return; }
+      const readOnly = rest.filter(blockPageReadOnly);
+      const writable = rest.filter(id => !blockPageReadOnly(id));
+      if (readOnly.length > 0) readOnlyFold.setMany(readOnly, collapsed);
+      if (writable.length > 0) {
+        if (inherited) inherited.setMany(writable, collapsed);
+        else setCollapsedBlocks(writable, collapsed);
+      }
+    },
   };
 }
 
