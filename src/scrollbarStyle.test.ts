@@ -28,6 +28,11 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(thumb).toContain("border-inline-start: 6px solid transparent");
   });
 
+  it("always reserves the primary panes' scrollbar gutter so appearing bars do not shift content", () => {
+    const gutter = app.match(/\.left-sidebar-scroll,\s*\.main-content,\s*\.right-sidebar\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(gutter).toContain("scrollbar-gutter: stable");
+  });
+
   it("restores native behavior for forced colors and coarse pointers", () => {
     expect(app).toContain("@media (forced-colors: active)");
     expect(app).toContain("@media (pointer: coarse)");

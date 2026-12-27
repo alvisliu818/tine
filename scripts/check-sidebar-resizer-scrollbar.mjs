@@ -28,9 +28,9 @@ const shell = `
 // and therefore cannot reproduce the reported condition at all. The reporters
 // are on Windows, where WebView2 draws a classic bar INSIDE the layout — that
 // bar is what the resize strip used to sit on. `scrollbar-gutter: stable`
-// reserves the column here when this Chromium would otherwise paint no bar.
-// Fixture-only: production draws the WebKit strip on fine pointers and no
-// gutter.
+// Production already sets `scrollbar-gutter: stable` on the primary panes;
+// repeating it here keeps the fixture measurable in Chromium builds that hide
+// custom scrollbar geometry in headless mode.
 const windowsClassicScrollbar = `.left-sidebar-scroll { scrollbar-gutter: stable; }`;
 
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-gpu"] });

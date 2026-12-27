@@ -145,6 +145,15 @@ html[data-system-insets="native-viewport"] {
   flex-direction: column;
 }
 
+/* Keep the vertical scrollbar's column reserved in every state — no overflow,
+   auto-hidden thumb, or revealed thumb — so right-aligned pane rows never jump
+   sideways when a scrollbar appears or disappears. */
+.left-sidebar-scroll,
+.main-content,
+.right-sidebar {
+  scrollbar-gutter: stable;
+}
+
 /* One restrained scrollbar vocabulary for the three primary outline surfaces.
    Fine-pointer Chromium/WebView2 draws a slim WebKit strip whose thumb is flush
    with the surface's right boundary (the track keeps its full hit width). Other
