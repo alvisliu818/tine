@@ -47,10 +47,16 @@
 .similar-overview-back:hover {
   text-decoration: underline;
 }
+.similar-overview-back:disabled,
+.similar-overview-close:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .similar-overview-head-title {
   font-weight: 600;
 }
-.similar-overview-compare {
+.similar-overview-compare,
+.similar-overview-merge {
   flex: none;
   border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
   background: transparent;
@@ -62,6 +68,10 @@
   cursor: pointer;
 }
 .similar-overview-compare:hover {
+  color: var(--link-color);
+  border-color: var(--link-color);
+}
+.similar-overview-merge:hover {
   color: var(--link-color);
   border-color: var(--link-color);
 }

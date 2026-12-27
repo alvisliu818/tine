@@ -1,0 +1,97 @@
+// Merge panel: previews appended blocks, flags duplicates, allows swapping and
+// only calls onConfirm with the loaded page paths after explicit confirmation.
+import { afterEach, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
+import { backend } from "../backend";
+import type { PageRead, SimilarPageRef } from "../types";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.body.replaceChildren();
+});
+
+const pageRead = (name: string, lines: string[]): PageRead => ({
+  id: `pages/${name}.md`, name, title: name, kind: "page", pre_block: null,
+  blocks: lines.map((raw, i) => ({ id: `${name}-${i}`, raw, collapsed: false, children: [] })),
+});
+
+const candidates: SimilarPageRef[] = [
+  { name: "Keep", kind: "page" },
+  { name: "Source", kind: "page" },
+  { name: "Third", kind: "page" },
+];
+
+function mount(options: { confirming?: boolean; error?: string | null; onConfirm?: (target: SimilarMergeTarget) => void } = {}) {
+  const pages: Record<string, PageRead> = {
+    Keep: pageRead("Keep", ["shared line", "keep only"]),
+    Source: pageRead("Source", ["shared line", "source only"]),
+    Third: pageRead("Third", ["third line"]),
+  };
+  vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name] ?? null);
+  const [choice, setChoice] = createSignal<SimilarMergeChoice>({ keep: candidates[0], source: candidates[1] });
+  const [confirming, setConfirming] = createSignal(options.confirming ?? false);
+  const [error, setError] = createSignal<string | null>(options.error ?? null);
+  const onConfirm = options.onConfirm ?? vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => (
+    <SimilarMerge
+      choice={choice()}
+      candidates={candidates}
+      onChoice={setChoice}
+      onConfirm={onConfirm}
+      confirming={confirming()}
+      error={error()}
+    />
+  ), host);
+  return { host, dispose, choice, setConfirming, setError, onConfirm };
+}
+
+it("previews kept then appended blocks, flags duplicates and confirms with file paths", async () => {
+  const onConfirm = vi.fn();
+  const { host, dispose } = mount({ onConfirm });
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(4));
+    expect(host.textContent).toContain("Source will have its 2 body blocks appended after Keep.");
+    expect(host.querySelector("[data-merge-duplicates]")?.textContent).toContain("1 of those blocks");
+    expect(host.querySelectorAll(".similar-merge-block[data-merge-from='keep']")).toHaveLength(2);
+    expect(host.querySelectorAll(".similar-merge-block[data-merge-from='source']")).toHaveLength(2);
+    expect(host.querySelectorAll(".similar-merge-block.duplicate")).toHaveLength(1);
+    expect(host.querySelector(".similar-merge-block.duplicate")?.textContent).toContain("Duplicate");
+    expect(host.textContent).toContain("Aliases and references to Source will point to Keep instead.");
+    expect(host.textContent).toContain("Source will be moved to the recoverable trash.");
+    const button = host.querySelector<HTMLButtonElement>(".similar-merge-confirm")!;
+    expect(button.disabled).toBe(false);
+    button.click();
+    expect(onConfirm).toHaveBeenCalledWith({
+      choice: { keep: candidates[0], source: candidates[1] },
+      keepPath: "pages/Keep.md",
+      sourcePath: "pages/Source.md",
+    });
+  } finally { dispose(); }
+});
+
+it("swaps keep and source and reloads the preview", async () => {
+  const { host, dispose } = mount();
+  try {
+    await vi.waitFor(() => expect(host.querySelector("[data-merge-preview]")).toBeTruthy());
+    (host.querySelector(".similar-compare-swap") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Keep will have its 2 body blocks appended after Source."));
+    const selects = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select");
+    expect(selects[0].value).toBe("page\0Source");
+    expect(selects[1].value).toBe("page\0Keep");
+  } finally { dispose(); }
+});
+
+it("disables confirmation while merging and shows an inline error", async () => {
+  const { host, dispose } = mount({ confirming: true, error: "disk busy" });
+  try {
+    await vi.waitFor(() => expect(host.querySelector("[data-merge-preview]")).toBeTruthy());
+    const button = host.querySelector<HTMLButtonElement>(".similar-merge-confirm")!;
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe("Merging…");
+    expect(host.querySelector("[role='alert']")?.textContent).toBe("disk busy");
+  } finally { dispose(); }
+});

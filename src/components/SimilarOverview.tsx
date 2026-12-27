@@ -1,23 +1,29 @@
 import { Show, For, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { t } from "../i18n";
-import { backend } from "../backend";
+import { backend, isTauri } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
 import { graphOwner, latestOwner, readOwned } from "../owned";
 import { readOr } from "../resourceRead";
 import { openPage } from "../router";
+import { renameOrMergePage, renameOutcomeMessage } from "../graph";
+import { pushToast } from "../toasts";
 import type { SimilarPageRef } from "../types";
 import { ResourceFailure } from "./ResourceFailure";
 import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
+import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
 import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
 import "./SimilarOverview.css";
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
- *  and topic-only pairs. Read-only: every row only opens a page. Native-only
- *  (`similarOverview` is absent in published exports, and the command palette
- *  entry hides there). The host caches the scan index per graph revision, so
- *  opening the dialog after the first change rebuilds it once. */
+ *  and topic-only pairs. Every row can open a page; clusters and pairs can open
+ *  the read-only block comparison, and on desktop the merge panel. Merge writes
+ *  only after the panel's explicit confirmation, through the existing page
+ *  merge transaction. Native-only (`similarOverview` is absent in published
+ *  exports, and the command palette entry hides there). The host caches the
+ *  scan index per graph revision, so opening the dialog after the first change
+ *  rebuilds it once. */
 export function SimilarOverview(): JSX.Element {
   return <Show when={similarOverviewOpen()}><OverviewDialog /></Show>;
 }
@@ -37,15 +43,78 @@ function OverviewDialog(): JSX.Element {
   );
   const overview = createMemo(() => readOr(answer, undefined, "similar overview"));
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
+  const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
+  const [merging, setMerging] = createSignal(false);
+  const [mergeError, setMergeError] = createSignal<string | null>(null);
   const compareCluster = (pages: SimilarPageRef[]) => {
     if (pages.length < 2) return;
     setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
   };
+  const openMerge = (pages: SimilarPageRef[]) => {
+    if (pages.length < 2) return;
+    setMergeError(null);
+    setMerging(false);
+    setMerge({ choice: { keep: pages[0], source: pages[1] }, candidates: pages });
+  };
+  const backToOverview = () => {
+    if (merging()) return;
+    setCompare(null);
+    setMerge(null);
+    setMergeError(null);
+  };
   let root!: HTMLDivElement;
-  const dismiss = () => closeSimilarOverview();
+  const dismiss = () => {
+    if (!merging()) closeSimilarOverview();
+  };
   const open = (page: SimilarPageRef) => {
     closeSimilarOverview();
     openPage(page.name, page.kind);
+  };
+  const performMerge = async (target: SimilarMergeTarget) => {
+    const keep = target.choice.keep;
+    const source = target.choice.source;
+    setMerging(true);
+    setMergeError(null);
+    let navigated = false;
+    try {
+      const outcome = await renameOrMergePage(
+        source.name,
+        keep.name,
+        { name: source.name, pageKind: source.kind, path: target.sourcePath },
+        (owner) => {
+          if (!owner()) return;
+          navigated = true;
+          closeSimilarOverview();
+          openPage(keep.name, keep.kind);
+        },
+        undefined,
+        true,
+      );
+      if (outcome === "cancelled") {
+        if (!navigated) setMerging(false);
+        return;
+      }
+      const message = renameOutcomeMessage(outcome, source.name, keep.name);
+      if (message) {
+        pushToast(message, "error");
+        if (!navigated) setMerging(false);
+        return;
+      }
+      if (outcome === "merged" || outcome === "renamed") {
+        if (!navigated) {
+          closeSimilarOverview();
+          openPage(keep.name, keep.kind);
+        }
+        pushToast(t("similar-merge-done", { source: source.name, keep: keep.name }), "success");
+        return;
+      }
+      if (!navigated) setMerging(false);
+    } catch (error) {
+      if (!navigated) {
+        setMerging(false);
+        setMergeError(t("similar-merge-failed", { error: String(error) }));
+      }
+    }
   };
   onMount(() => {
     onCleanup(registerTransientLayer({
@@ -56,87 +125,112 @@ function OverviewDialog(): JSX.Element {
   });
   return (
     <div class="modal-overlay graph-name-overlay" onClick={dismiss}>
-      <div ref={root} class="export-modal similar-overview" classList={{ comparing: !!compare() }} role="dialog" aria-modal="true"
+      <div ref={root} class="export-modal similar-overview" classList={{ comparing: !!compare() || !!merge() }} role="dialog" aria-modal="true"
         aria-label={t("similar-overview-title")} onClick={(event) => event.stopPropagation()}>
         <div class="export-head similar-overview-head">
           <Show
-            when={compare()}
+            when={compare() || merge()}
             fallback={<span>{t("similar-overview-title")}</span>}
           >
             <span class="similar-overview-head-left">
-              <button type="button" class="similar-overview-back" onClick={() => setCompare(null)}>
+              <button type="button" class="similar-overview-back" disabled={merging()} onClick={backToOverview}>
                 ← {t("similar-overview-back")}
               </button>
-              <span class="similar-overview-head-title">{t("similar-compare-title")}</span>
+              <span class="similar-overview-head-title">
+                {compare() ? t("similar-compare-title") : t("similar-merge-title")}
+              </span>
             </span>
           </Show>
-          <button type="button" class="similar-overview-close" aria-label={t("similar-overview-close")} onClick={dismiss}>×</button>
+          <button type="button" class="similar-overview-close" aria-label={t("similar-overview-close")} disabled={merging()} onClick={dismiss}>×</button>
         </div>
         <div class="similar-overview-body">
           <Show when={compare()} fallback={
-            <>
-              <Show when={answer.loading && !overview()}>
-                <p class="similar-overview-note">{t("similar-overview-loading")}</p>
-              </Show>
-              <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
-              <Show when={overview()}>
-                {(data) => (
-                  <>
-                    <Show when={data().clusters.length === 0 && data().topics.length === 0}>
-                      <p class="similar-overview-empty">{t("similar-overview-empty")}</p>
-                    </Show>
-                    <Show when={data().clusters.length > 0}>
-                      <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
-                      <For each={data().clusters}>
-                        {(cluster) => (
-                          <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
-                            <span class="similar-overview-badge" data-relation={cluster.relation}>
-                              {cluster.relation === "exact" ? t("similar-overview-exact") : t("similar-overview-near")}
-                            </span>
-                            <span class="similar-overview-pages">
-                              <For each={cluster.pages}>
-                                {(page) => (
-                                  <button type="button" class="similar-overview-link" onClick={() => open(page)}>{page.name}</button>
-                                )}
-                              </For>
-                            </span>
-                            <Show when={cluster.pages.length >= 2}>
-                              <button type="button" class="similar-overview-compare" onClick={() => compareCluster(cluster.pages)}>
+            <Show when={merge()} fallback={
+              <>
+                <Show when={answer.loading && !overview()}>
+                  <p class="similar-overview-note">{t("similar-overview-loading")}</p>
+                </Show>
+                <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
+                <Show when={overview()}>
+                  {(data) => (
+                    <>
+                      <Show when={data().clusters.length === 0 && data().topics.length === 0}>
+                        <p class="similar-overview-empty">{t("similar-overview-empty")}</p>
+                      </Show>
+                      <Show when={data().clusters.length > 0}>
+                        <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
+                        <For each={data().clusters}>
+                          {(cluster) => (
+                            <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
+                              <span class="similar-overview-badge" data-relation={cluster.relation}>
+                                {cluster.relation === "exact" ? t("similar-overview-exact") : t("similar-overview-near")}
+                              </span>
+                              <span class="similar-overview-pages">
+                                <For each={cluster.pages}>
+                                  {(page) => (
+                                    <button type="button" class="similar-overview-link" onClick={() => open(page)}>{page.name}</button>
+                                  )}
+                                </For>
+                              </span>
+                              <Show when={cluster.pages.length >= 2}>
+                                <button type="button" class="similar-overview-compare" onClick={() => compareCluster(cluster.pages)}>
+                                  {t("similar-overview-compare")}
+                                </button>
+                              </Show>
+                              <Show when={isTauri() && cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page")}>
+                                <button type="button" class="similar-overview-merge" onClick={() => openMerge(cluster.pages)}>
+                                  {t("similar-overview-merge")}
+                                </button>
+                              </Show>
+                              <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
+                            </div>
+                          )}
+                        </For>
+                        <Show when={data().more_clusters > 0}>
+                          <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
+                        </Show>
+                      </Show>
+                      <Show when={data().topics.length > 0}>
+                        <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
+                        <For each={data().topics}>
+                          {(pair) => (
+                            <div class="similar-overview-topic" data-similar-topic>
+                              <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
+                              <span class="similar-overview-arrow" aria-hidden="true">↔</span>
+                              <button type="button" class="similar-overview-link" onClick={() => open(pair.b)}>{pair.b.name}</button>
+                              <button type="button" class="similar-overview-compare" onClick={() => compareCluster([pair.a, pair.b])}>
                                 {t("similar-overview-compare")}
                               </button>
-                            </Show>
-                            <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
-                          </div>
-                        )}
-                      </For>
-                      <Show when={data().more_clusters > 0}>
-                        <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
+                              <Show when={isTauri() && pair.a.kind === "page" && pair.b.kind === "page"}>
+                                <button type="button" class="similar-overview-merge" onClick={() => openMerge([pair.a, pair.b])}>
+                                  {t("similar-overview-merge")}
+                                </button>
+                              </Show>
+                              <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>
+                            </div>
+                          )}
+                        </For>
+                        <Show when={data().more_topics > 0}>
+                          <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
+                        </Show>
                       </Show>
-                    </Show>
-                    <Show when={data().topics.length > 0}>
-                      <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
-                      <For each={data().topics}>
-                        {(pair) => (
-                          <div class="similar-overview-topic" data-similar-topic>
-                            <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
-                            <span class="similar-overview-arrow" aria-hidden="true">↔</span>
-                            <button type="button" class="similar-overview-link" onClick={() => open(pair.b)}>{pair.b.name}</button>
-                            <button type="button" class="similar-overview-compare" onClick={() => compareCluster([pair.a, pair.b])}>
-                              {t("similar-overview-compare")}
-                            </button>
-                            <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>
-                          </div>
-                        )}
-                      </For>
-                      <Show when={data().more_topics > 0}>
-                        <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
-                      </Show>
-                    </Show>
-                    <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
-                  </>
-                )}
-              </Show>
-            </>
+                      <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
+                    </>
+                  )}
+                </Show>
+              </>
+            }>
+              {(active) => (
+                <SimilarMerge
+                  choice={active().choice}
+                  candidates={active().candidates}
+                  onChoice={(choice) => setMerge({ choice, candidates: active().candidates })}
+                  onConfirm={(target) => void performMerge(target)}
+                  confirming={merging()}
+                  error={mergeError()}
+                />
+              )}
+            </Show>
           }>
             {(active) => (
               <SimilarCompare

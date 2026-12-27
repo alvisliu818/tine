@@ -539,10 +539,12 @@ export type RenameOutcome = Exclude<Awaited<ReturnType<typeof renamePageOnDisk>>
  *  succeeds. Cost: one rename plan for the question (plus the dialog's plans),
  *  a dialog when merging, the helper's edits, plus the rename; a recovery
  *  click adds one ordinary exact-file save before repeating that same request
- *  (helper edits included). */
+ *  (helper edits included). `preConfirmed` skips the merge confirm for a caller
+ *  that already showed its own merge preview and explicit confirmation; every
+ *  backend check and helper edit still runs. */
 export async function renameOrMergePage(
   from: string, to: string, target?: PageTarget, onRefreshed?: (owner: Owner) => void,
-  onRecovered?: (outcome: "renamed" | "merged") => void,
+  onRecovered?: (outcome: "renamed" | "merged") => void, preConfirmed = false,
 ): Promise<RenameOutcome> {
   const owner = bindingOwner();
   let asked: Owned<RenameOffer>;
@@ -577,10 +579,12 @@ export async function renameOrMergePage(
       return renameOrMergePage(from, to, next, onRefreshed, onRecovered);
     }
     case "merge": {
-      const question = t("graph-page-already-exists-merge-into", { to: offer.name, from: from });
-      const text = offer.tags ? `${question}\n\n${t("graph-merge-unites-tags", { tags: offer.tags.united })}` : question;
-      const confirmed = await readOwned(owner, backend().confirm(text, { okLabel: t("confirm-merge-pages"), cancelLabel: t("confirm-cancel") }));
-      if (confirmed.kind === "stale" || !confirmed.value) return "cancelled";
+      if (!preConfirmed) {
+        const question = t("graph-page-already-exists-merge-into", { to: offer.name, from: from });
+        const text = offer.tags ? `${question}\n\n${t("graph-merge-unites-tags", { tags: offer.tags.united })}` : question;
+        const confirmed = await readOwned(owner, backend().confirm(text, { okLabel: t("confirm-merge-pages"), cancelLabel: t("confirm-cancel") }));
+        if (confirmed.kind === "stale" || !confirmed.value) return "cancelled";
+      }
       into = offer.into;
       edits = tagEdits(offer.tags, offer.name, offer.journal);
       break;
