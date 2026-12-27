@@ -40,7 +40,7 @@ describe("resize handles", () => {
     const resizer = app.match(/^\.sidebar-resizer\s*\{([^}]*)\}/m)?.[1] ?? "";
     expect(resizer).toMatch(/inset-inline-end:\s*calc\(-1 \* var\(--sidebar-resizer-width\)\)/);
     const thumb = app.match(/\.left-sidebar-scroll::-webkit-scrollbar-thumb,\s*\.main-content::-webkit-scrollbar-thumb,\s*\.right-sidebar::-webkit-scrollbar-thumb\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(thumb).toContain("border-inline-start: 3px solid transparent");
+    expect(thumb).toContain("border-inline-start: 6px solid transparent");
     expect(thumb).not.toContain("border: 3px solid transparent");
   });
 });

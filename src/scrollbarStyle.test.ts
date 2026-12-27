@@ -13,7 +13,7 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(theme).toMatch(/--scrollbar-thumb:[^;]*var\(--text-secondary\)/);
   });
 
-  it("styles every primary pane without forcing classic scrollbar geometry", () => {
+  it("draws the primary panes' slim scrollbar only on fine pointers, matching the horizontal strip thickness", () => {
     for (const selector of [".left-sidebar-scroll", ".main-content", ".right-sidebar"]) {
       expect(app).toContain(selector);
     }
@@ -22,7 +22,10 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(app).toContain("::-webkit-scrollbar-thumb");
     expect(app).toContain("::-webkit-scrollbar-track");
     expect(app).toContain("::-webkit-scrollbar-corner");
-    expect(app).not.toMatch(/::-webkit-scrollbar\s*\{[^}]*\b(?:width|height)\s*:/s);
+    const fine = app.slice(app.indexOf("@media (forced-colors: none) and (pointer: fine)"));
+    expect(fine).toMatch(/\.left-sidebar-scroll::-webkit-scrollbar,\s*\.main-content::-webkit-scrollbar,\s*\.right-sidebar::-webkit-scrollbar\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/);
+    const thumb = fine.match(/\.left-sidebar-scroll::-webkit-scrollbar-thumb,\s*\.main-content::-webkit-scrollbar-thumb,\s*\.right-sidebar::-webkit-scrollbar-thumb\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(thumb).toContain("border-inline-start: 6px solid transparent");
   });
 
   it("restores native behavior for forced colors and coarse pointers", () => {

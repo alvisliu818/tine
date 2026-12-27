@@ -181,11 +181,21 @@ html[data-system-insets="native-viewport"] {
   .main-content::-webkit-scrollbar-thumb,
   .right-sidebar::-webkit-scrollbar-thumb {
     min-height: 32px;
+    min-width: 32px;
     border: 0 solid transparent;
-    border-inline-start: 3px solid transparent;
+    /* 6px visible thumb, matching the 6px horizontal strips in code blocks and
+       wide tables (12px track, 3px inset on both sides), while staying flush
+       against the panes' right boundary. */
+    border-inline-start: 6px solid transparent;
     border-radius: 999px;
     background-color: var(--scrollbar-thumb);
     background-clip: padding-box;
+  }
+
+  .left-sidebar-scroll::-webkit-scrollbar-thumb:horizontal,
+  .main-content::-webkit-scrollbar-thumb:horizontal,
+  .right-sidebar::-webkit-scrollbar-thumb:horizontal {
+    border: 3px solid transparent;
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-thumb:hover,

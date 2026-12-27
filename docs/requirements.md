@@ -172,8 +172,8 @@
 
 - 左侧栏、主内容区和右侧栏的纵向滚动条，其**右侧（滑块右边缘）必须与所在区域右边界对齐**，不得额外留出内缩空隙。
 - 左侧栏不得为了避让分栏拖拽条而在右侧预留透明边框把滚动条向内推；分栏拖拽条改为放在侧栏边界外侧，保证滚动条与拖拽条不重叠、滚动条仍可抓取。
-- 滚动条保持细条与自动隐藏/悬停显示行为，强制高对比度模式和触摸指针保留原生滚动条。
-- 实现：本次提交（`src/styles/app.css`、`scripts/check-sidebar-resizer-scrollbar.mjs`、`src/styles/invisibleResizers.test.ts`）。
+- 滚动条保持细条与自动隐藏/悬停显示行为：纵向滚动条可见滑块宽度为 6px，与代码块/宽表格的横向滚动条一致；强对比度模式和触摸指针保留原生滚动条。
+- 实现：本次提交（`src/styles/app.css`、`scripts/check-sidebar-resizer-scrollbar.mjs`、`src/styles/invisibleResizers.test.ts`、`src/scrollbarStyle.test.ts`）。
 
 ---
 
