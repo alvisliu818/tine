@@ -68,6 +68,7 @@ command-ui-open-settings = Open settings
 command-page-export-pdf = Export current page to PDF…
 command-ui-toggle-wide-mode = Toggle wide mode
 command-ui-toggle-code-block-wrap = Toggle code block wrap
+command-ui-toggle-import-auto-number = Toggle auto-numbering on import
 command-ui-toggle-document-mode = Toggle document mode
 command-ui-toggle-comment-margin = Show/Hide comments
 command-ui-toggle-author-marks = Show/Hide author marks

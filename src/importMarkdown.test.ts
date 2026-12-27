@@ -1,6 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { dismissMarkdownImportView, importingMarkdown, importMarkdownFileFromPicker, importMarkdownFileWithName, importMarkdownFolderEntryWithName, importMarkdownFolderFromPicker, markdownImportView } from "./importMarkdown";
+import {
+  dismissMarkdownImportView,
+  importingMarkdown,
+  importMarkdownAutoNumberEnabled,
+  importMarkdownFileFromPicker,
+  importMarkdownFileWithName,
+  importMarkdownFolderEntryWithName,
+  importMarkdownFolderFromPicker,
+  initImportMarkdownAutoNumberSetting,
+  markdownImportView,
+  nextImportPageName,
+  resetImportMarkdownAutoNumberForTests,
+  setImportMarkdownAutoNumber,
+} from "./importMarkdown";
+import { runGlobalCommand } from "./keybindings";
 import { graphMeta, setGraphMeta } from "./graphSession";
 import { pageIdentityKey } from "./pageIdentity";
 import { refreshPageIndex, resetPageIndex } from "./pageIndex";
@@ -28,6 +42,7 @@ async function listPages(...names: string[]) {
 
 afterEach(() => {
   dismissMarkdownImportView();
+  resetImportMarkdownAutoNumberForTests();
   setToasts([]);
   setGraphMeta(null);
   resetPageIndex();
@@ -51,7 +66,7 @@ it("picks a folder, confirms, calls the native import and reports the summary", 
   } as never);
   await importMarkdownFolderFromPicker();
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault", undefined, NO_TRIM);
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined, NO_TRIM, false);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -85,7 +100,7 @@ it("hands the configured new-page template, variables expanded, to the native im
       { id: "", raw: "<% imported content %>", collapsed: false, children: [] },
       { id: "", raw: "创建于 [[\u0000tine-import-page\u0000]]", collapsed: false, children: [] },
     ],
-  }], NO_TRIM);
+  }], NO_TRIM, false);
 });
 
 it("hands the two block-trim switches to the native import", async () => {
@@ -98,7 +113,7 @@ it("hands the two block-trim switches to the native import", async () => {
     images_missing: 0, warnings: [], conflicts: [],
   } as never);
   await importMarkdownFolderFromPicker();
-  expect(run).toHaveBeenCalledWith("C:/vault", undefined, { blankLines: true, lineSpaces: true });
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined, { blankLines: true, lineSpaces: true }, false);
 });
 
 it("imports without a template when the configured one is missing, and reports one it cannot read", async () => {
@@ -112,13 +127,13 @@ it("imports without a template when the configured one is missing, and reports o
     images_missing: 0, warnings: [], conflicts: [],
   } as never);
   await importMarkdownFileFromPicker();
-  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM, false);
   expect(toasts().some((toast) => toast.kind === "error")).toBe(false);
 
   listTemplates.mockRejectedValue(new Error("graph closed"));
   await importMarkdownFileFromPicker();
   // The pages are still imported, without the template; that is reported.
-  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
+  expect(run).toHaveBeenLastCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM, false);
   expect(toasts().some((toast) => toast.kind === "error")).toBe(true);
 });
 
@@ -192,7 +207,7 @@ it("picks one Markdown file, confirms, imports it and reports the summary", asyn
     "Choose a Markdown file to import",
   );
   expect(confirm).toHaveBeenCalledOnce();
-  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM);
+  expect(run).toHaveBeenCalledWith("C:/vault/Note.md", undefined, undefined, NO_TRIM, false);
   expect(run.mock.contexts[0]).toBe(backend());
   expect(importingMarkdown()).toBe(false);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
@@ -219,6 +234,68 @@ it("hands a duplicate default page name to the rename dialog instead of importin
   expect(confirm).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
   expect(toasts()).toEqual([]);
+});
+
+it("auto-numbers a duplicate single file when the switch is on instead of opening the rename dialog", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:\\vault\\Note.md");
+  await listPages("Note", "Note 2");
+  expect(nextImportPageName("Note")).toBe("Note 3");
+  expect(nextImportPageName("Other")).toBe("Other");
+  setImportMarkdownAutoNumber(true);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const run = vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  const duplicate = vi.fn();
+  await importMarkdownFileFromPicker(duplicate);
+  expect(duplicate).not.toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(String(confirm.mock.calls[0]![0])).toContain("auto-numbered");
+  expect(run).toHaveBeenCalledWith("C:\\vault\\Note.md", undefined, undefined, NO_TRIM, true);
+  expect(markdownImportView()?.items).toEqual([{
+    relative: "Note.md",
+    pageName: "Note 3",
+    status: "imported",
+    warning: null,
+  }]);
+  expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
+});
+
+it("passes the auto-number switch to a folder import and explains it in the confirm text", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  vi.spyOn(backend(), "pickFolder").mockResolvedValue("C:/vault");
+  setImportMarkdownAutoNumber(true);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const run = vi.spyOn(backend(), "importMarkdownFolder" as never).mockResolvedValue({
+    pages_imported: 1, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0,
+    images_missing: 0, warnings: [], conflicts: [],
+  } as never);
+  await importMarkdownFolderFromPicker();
+  expect(String(confirm.mock.calls[0]![0])).toContain("auto-numbered");
+  expect(run).toHaveBeenCalledWith("C:/vault", undefined, NO_TRIM, true);
+});
+
+it("toggles import auto-numbering through the command and persists the preference", async () => {
+  await seedGraph();
+  const save = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  expect(importMarkdownAutoNumberEnabled()).toBe(false);
+  expect(runGlobalCommand("ui/toggle-import-auto-number")).toBe(true);
+  expect(importMarkdownAutoNumberEnabled()).toBe(true);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledWith("import_markdown_auto_number", true));
+  expect(runGlobalCommand("ui/toggle-import-auto-number")).toBe(true);
+  expect(importMarkdownAutoNumberEnabled()).toBe(false);
+  await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith("import_markdown_auto_number", false));
+});
+
+it("loads the saved import auto-number switch on startup", async () => {
+  const read = vi.spyOn(backend(), "getAppBool").mockResolvedValue(true);
+  await initImportMarkdownAutoNumberSetting();
+  expect(read).toHaveBeenCalledWith("import_markdown_auto_number", false);
+  expect(importMarkdownAutoNumberEnabled()).toBe(true);
 });
 
 it("imports a picked file under a renamed page", async () => {

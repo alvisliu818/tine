@@ -98,6 +98,7 @@ import { initRefCompletionSettings } from "./refCompletionSettings";
 import { initPasteSettings } from "./pasteSettings";
 import { initHoverPreviewSettings } from "./hoverPreviewSettings";
 import { initNavSettings, mobileNavigationAtBottom, showWorkspaces } from "./navSettings";
+import { initImportMarkdownAutoNumberSetting } from "./importMarkdown";
 import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
@@ -1070,6 +1071,7 @@ export function App(): JSX.Element {
   onMount(() => void initPasteSettings());
   onMount(initHoverPreviewSettings);
   onMount(() => void initNavSettings());
+  onMount(() => void initImportMarkdownAutoNumberSetting());
   onMount(() => void initBreadcrumbSettings());
   onMount(() => void initToolbarChoice());
   onMount(() => { initCommentIdentity(); initCommentNamePrompt(); });

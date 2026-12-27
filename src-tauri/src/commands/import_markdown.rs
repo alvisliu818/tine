@@ -3,27 +3,32 @@
 
 use crate::state::{slot_for_context, GraphContext};
 use tauri::Emitter;
-use tine_graph_features::import_markdown::ImportTrimOptions;
+use tine_graph_features::import_markdown::{ImportTrimOptions, MarkdownImportOptions};
 
 #[tauri::command]
 pub(crate) async fn import_markdown_folder(
     path: String,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     trim: Option<ImportTrimOptions>,
+    auto_number: Option<bool>,
     app: tauri::AppHandle,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
+    let options = MarkdownImportOptions {
+        auto_number: auto_number.unwrap_or(false),
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let host_slot = slot.host_slot()?;
         let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_folder_with_progress(
+        tine_graph_features::import_markdown::import_markdown_folder_with_progress_options(
             &slot.store,
             host,
             &slot.root_key,
             std::path::Path::new(&path),
             template_blocks.as_deref(),
             trim.unwrap_or_default(),
+            options,
             &mut |progress| {
                 let _ = app.emit("import-markdown-progress", progress);
             },
@@ -41,13 +46,17 @@ pub(crate) async fn import_markdown_folder_entry(
     page_name: String,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     trim: Option<ImportTrimOptions>,
+    auto_number: Option<bool>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
+    let options = MarkdownImportOptions {
+        auto_number: auto_number.unwrap_or(false),
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let host_slot = slot.host_slot()?;
         let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_folder_entry(
+        tine_graph_features::import_markdown::import_markdown_folder_entry_options(
             &slot.store,
             host,
             &slot.root_key,
@@ -56,6 +65,7 @@ pub(crate) async fn import_markdown_folder_entry(
             &page_name,
             template_blocks.as_deref(),
             trim.unwrap_or_default(),
+            options,
         )
         .map_err(|error| error.to_string())
     })
@@ -69,14 +79,18 @@ pub(crate) async fn import_markdown_file(
     page_name: Option<String>,
     template_blocks: Option<Vec<tine_core::model::BlockDto>>,
     trim: Option<ImportTrimOptions>,
+    auto_number: Option<bool>,
     app: tauri::AppHandle,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::import_markdown::ImportMarkdownResult, String> {
     let slot = slot_for_context(&state)?;
+    let options = MarkdownImportOptions {
+        auto_number: auto_number.unwrap_or(false),
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let host_slot = slot.host_slot()?;
         let host = host_slot.running()?;
-        tine_graph_features::import_markdown::import_markdown_file_as_with_progress(
+        tine_graph_features::import_markdown::import_markdown_file_as_with_progress_options(
             &slot.store,
             host,
             &slot.root_key,
@@ -84,6 +98,7 @@ pub(crate) async fn import_markdown_file(
             page_name.as_deref(),
             template_blocks.as_deref(),
             trim.unwrap_or_default(),
+            options,
             &mut |progress| {
                 let _ = app.emit("import-markdown-progress", progress);
             },

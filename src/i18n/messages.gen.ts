@@ -302,6 +302,7 @@ export interface MessageArgs {
   "command-ui-toggle-flatten-outline": {};
   "command-ui-toggle-focus-mode": {};
   "command-ui-toggle-help": {};
+  "command-ui-toggle-import-auto-number": {};
   "command-ui-toggle-left-sidebar": {};
   "command-ui-toggle-right-sidebar": {};
   "command-ui-toggle-theme": {};
@@ -1361,9 +1362,11 @@ export interface MessageArgs {
   "import-markdown-cancel": {};
   "import-markdown-choose-folder": {};
   "import-markdown-confirm": { "path": string | number };
+  "import-markdown-confirm-auto-number": { "path": string | number };
   "import-markdown-failed": { "detail": string | number };
   "import-markdown-file-choose": {};
   "import-markdown-file-confirm": { "path": string | number };
+  "import-markdown-file-confirm-auto-number": { "path": string | number };
   "import-markdown-file-filter": {};
   "import-markdown-file-importing": { "path": string | number };
   "import-markdown-file-title": {};
@@ -3573,6 +3576,7 @@ export interface MessageArgs {
   "toast-save-gallery-theme-failed": {};
   "toast-save-help-button-failed": {};
   "toast-save-hover-delay-failed": {};
+  "toast-save-import-auto-number-failed": {};
   "toast-save-launcher-ranking-failed": {};
   "toast-save-link-autocomplete-failed": {};
   "toast-save-local-images-failed": {};

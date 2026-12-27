@@ -5,7 +5,9 @@
 //! `notes/daily/2026-12-18`), so folder structure is kept as page namespaces
 //! and same-named files in different folders do not collide. A single chosen
 //! file becomes a page named by its file stem. Existing pages are never
-//! overwritten: a name already in the graph is skipped.
+//! overwritten: by default a name already in the graph is skipped, and with
+//! [`MarkdownImportOptions::auto_number`] the file is imported under the
+//! first free numbered name (`Name 2`, `Name 3`, …) instead.
 //!
 //! Local images referenced by the Markdown are copied into the graph's
 //! `assets/` directory and the references are rewritten to the stored asset
@@ -132,6 +134,16 @@ impl ImportTrimOptions {
     }
 }
 
+/// Behavior switches for one Markdown import. Defaults preserve the original
+/// behavior: a page name already in the graph is skipped and listed as a
+/// rename-and-import conflict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MarkdownImportOptions {
+    /// Import a duplicate page name under the first free numbered variant
+    /// (`Name 2`, `Name 3`, …) instead of skipping it.
+    pub auto_number: bool,
+}
+
 /// A host's progress sink. The page host remains the only writer; the callback
 /// reports one page at a time and cannot change the import.
 pub type ImportProgressCallback<'a> = &'a mut dyn FnMut(ImportMarkdownProgress);
@@ -174,6 +186,31 @@ pub fn import_markdown_folder_with_progress(
     source_root: &Path,
     template_blocks: Option<&[BlockDto]>,
     trim: ImportTrimOptions,
+    progress: ImportProgressCallback<'_>,
+) -> io::Result<ImportMarkdownResult> {
+    import_markdown_folder_with_progress_options(
+        store,
+        host,
+        graph_root,
+        source_root,
+        template_blocks,
+        trim,
+        MarkdownImportOptions::default(),
+        progress,
+    )
+}
+
+/// [`import_markdown_folder_with_progress`] with explicit behavior options
+/// (for example auto-numbering same-name pages).
+#[allow(clippy::too_many_arguments)]
+pub fn import_markdown_folder_with_progress_options(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_root: &Path,
+    template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
+    options: MarkdownImportOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
@@ -220,6 +257,7 @@ pub fn import_markdown_folder_with_progress(
         scanned.images,
         template_blocks,
         trim,
+        options,
         progress,
     )
 }
@@ -237,6 +275,32 @@ pub fn import_markdown_folder_entry(
     page_name: &str,
     template_blocks: Option<&[BlockDto]>,
     trim: ImportTrimOptions,
+) -> io::Result<ImportMarkdownResult> {
+    import_markdown_folder_entry_options(
+        store,
+        host,
+        graph_root,
+        source_root,
+        relative,
+        page_name,
+        template_blocks,
+        trim,
+        MarkdownImportOptions::default(),
+    )
+}
+
+/// [`import_markdown_folder_entry`] with explicit behavior options.
+#[allow(clippy::too_many_arguments)]
+pub fn import_markdown_folder_entry_options(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_root: &Path,
+    relative: &str,
+    page_name: &str,
+    template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
+    options: MarkdownImportOptions,
 ) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
         io::Error::new(
@@ -321,6 +385,7 @@ pub fn import_markdown_folder_entry(
         images,
         template_blocks,
         trim,
+        options,
         &mut |_| {},
     )
 }
@@ -371,6 +436,33 @@ pub fn import_markdown_file_as_with_progress(
     page_name_override: Option<&str>,
     template_blocks: Option<&[BlockDto]>,
     trim: ImportTrimOptions,
+    progress: ImportProgressCallback<'_>,
+) -> io::Result<ImportMarkdownResult> {
+    import_markdown_file_as_with_progress_options(
+        store,
+        host,
+        graph_root,
+        source_file,
+        page_name_override,
+        template_blocks,
+        trim,
+        MarkdownImportOptions::default(),
+        progress,
+    )
+}
+
+/// [`import_markdown_file_as_with_progress`] with explicit behavior options
+/// (for example auto-numbering a same-name page).
+#[allow(clippy::too_many_arguments)]
+pub fn import_markdown_file_as_with_progress_options(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_file: &Path,
+    page_name_override: Option<&str>,
+    template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
+    options: MarkdownImportOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let file = fs::canonicalize(source_file).map_err(|error| {
@@ -446,6 +538,7 @@ pub fn import_markdown_file_as_with_progress(
         images,
         template_blocks,
         trim,
+        options,
         progress,
     )
 }
@@ -494,6 +587,7 @@ fn import_candidates(
     images: ImageIndex,
     template_blocks: Option<&[BlockDto]>,
     trim: ImportTrimOptions,
+    options: MarkdownImportOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
     let mut result = ImportMarkdownResult::default();
@@ -523,21 +617,30 @@ fn import_candidates(
     let total = candidates.len();
 
     for (position, candidate) in candidates.iter().enumerate() {
-        let report = |status, warning| ImportMarkdownProgress {
+        // With auto-numbering on, a taken page name gets the first free
+        // numbered variant (`Name 2`, `Name 3`, …); existing pages stay
+        // untouched. Off, the candidate keeps its name and is skipped below.
+        let page_name = if options.auto_number && !candidate.page_name.is_empty() {
+            free_import_page_name(&candidate.page_name, &view, &created)
+        } else {
+            candidate.page_name.clone()
+        };
+        let report = |page_name: &str, status, warning| ImportMarkdownProgress {
             index: position + 1,
             total,
             relative: candidate.relative.clone(),
-            page_name: candidate.page_name.clone(),
+            page_name: page_name.to_owned(),
             status,
             warning,
         };
-        progress(report(ImportMarkdownStatus::Importing, None));
+        progress(report(&page_name, ImportMarkdownStatus::Importing, None));
         let (outcome, missing_images) = import_candidate(
             store,
             host,
             source_root,
             contained,
             candidate,
+            &page_name,
             &view,
             &images,
             &mut assets,
@@ -553,7 +656,7 @@ fn import_candidates(
                 result.pages_imported += 1;
                 result.pages.push(MarkdownImportedPage {
                     relative: candidate.relative.clone(),
-                    page_name: candidate.page_name.clone(),
+                    page_name: page_name.clone(),
                 });
                 (ImportMarkdownStatus::Imported, None)
             }
@@ -561,7 +664,7 @@ fn import_candidates(
                 result.pages_skipped += 1;
                 result.conflicts.push(MarkdownImportConflict {
                     relative: candidate.relative.clone(),
-                    page_name: candidate.page_name.clone(),
+                    page_name: page_name.clone(),
                 });
                 (ImportMarkdownStatus::Skipped, None)
             }
@@ -571,12 +674,39 @@ fn import_candidates(
                 (ImportMarkdownStatus::Failed, Some(warning))
             }
         };
-        progress(report(status, warning));
+        progress(report(&page_name, status, warning));
     }
 
     result.assets_imported = assets.imported;
     result.assets_reused = assets.reused;
     Ok(result)
+}
+
+/// The page name a candidate is imported under when auto-numbering is on:
+/// `base` when no page or alias claims it, otherwise the first free numbered
+/// variant `Name 2`, `Name 3`, … (the app's duplicate-name convention).
+/// `view` is the import snapshot and `created` the names this import already
+/// created.
+fn free_import_page_name(
+    base: &str,
+    view: &tine_store::WholeGraph,
+    created: &HashSet<String>,
+) -> String {
+    let free = |name: &str| {
+        !created.contains(&tine_core::refs::page_key(name))
+            && matches!(view.resolve(name, false), Resolved::Absent { .. })
+    };
+    if free(base) {
+        return base.to_owned();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base} {suffix}");
+        if free(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
 }
 
 /// Read, rewrite and create one candidate's page. Never reports progress and
@@ -588,6 +718,7 @@ fn import_candidate(
     source_root: &Path,
     contained: bool,
     candidate: &MarkdownCandidate,
+    page_name: &str,
     view: &tine_store::WholeGraph,
     images: &ImageIndex,
     assets: &mut AssetImporter<'_>,
@@ -598,7 +729,6 @@ fn import_candidate(
     trim: ImportTrimOptions,
 ) -> (CandidateOutcome, usize) {
     let relative = &candidate.relative;
-    let page_name = candidate.page_name.as_str();
     if page_name.is_empty() {
         return (
             CandidateOutcome::Failed(format!("{relative}: empty page name")),
@@ -2616,6 +2746,113 @@ mod tests {
             .unwrap();
         assert_eq!(skipped.page_name, "Beta");
         assert_eq!(skipped.warning, None);
+    }
+
+    #[test]
+    fn auto_numbers_folder_duplicates_past_existing_and_same_import_pages() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(fixture.graph_root.join("pages/Name.md"), "- first\n").unwrap();
+        fs::write(fixture.graph_root.join("pages/Name 2.md"), "- second\n").unwrap();
+        fs::write(source.join("Name.md"), "# New Name\n").unwrap();
+        fs::write(source.join("Note.markdown"), "# First Note\n").unwrap();
+        fs::write(source.join("Note.md"), "# Second Note\n").unwrap();
+        let template = [template_block(
+            "",
+            vec![template_block(
+                &format!("see [[{IMPORT_PAGE_SENTINEL}]]"),
+                vec![],
+            )],
+        )];
+
+        let mut events = Vec::new();
+        let result = import_markdown_folder_with_progress_options(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some(&template),
+            ImportTrimOptions::default(),
+            MarkdownImportOptions { auto_number: true },
+            &mut |progress| events.push(progress),
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 3, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
+        assert_eq!(result.conflicts, []);
+        let mut names: Vec<&str> = result
+            .pages
+            .iter()
+            .map(|page| page.page_name.as_str())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Name 3", "Note", "Note 2"]);
+        assert_eq!(events.len(), 6, "{events:?}");
+        for pair in events.chunks(2) {
+            assert_eq!(pair[0].status, ImportMarkdownStatus::Importing);
+            assert_eq!(pair[0].page_name, pair[1].page_name);
+            assert_ne!(pair[1].status, ImportMarkdownStatus::Importing);
+            assert_ne!(pair[1].status, ImportMarkdownStatus::Skipped);
+        }
+        assert!(events.iter().any(|event| {
+            event.status == ImportMarkdownStatus::Imported && event.page_name == "Name 3"
+        }));
+        assert_eq!(page_text(&fixture, "Name"), "- first\n");
+        assert_eq!(page_text(&fixture, "Name 2"), "- second\n");
+        let numbered = page_text(&fixture, "Name 3");
+        assert!(numbered.contains("# New Name\n"), "{numbered}");
+        // The template's current-page link uses the final numbered page name.
+        assert!(numbered.contains("see [[Name 3]]"), "{numbered}");
+        let note = page_text(&fixture, "Note");
+        let note2 = page_text(&fixture, "Note 2");
+        assert!(note.contains("see [[Note]]"), "{note}");
+        assert!(note2.contains("see [[Note 2]]"), "{note2}");
+        assert!(
+            (note.contains("# First Note\n") && note2.contains("# Second Note\n"))
+                || (note.contains("# Second Note\n") && note2.contains("# First Note\n")),
+            "{note}\n---\n{note2}"
+        );
+    }
+
+    #[test]
+    fn auto_numbers_a_single_file_duplicate_when_enabled() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        let file = source.join("Note.md");
+        fs::write(&file, "# New\n").unwrap();
+        fs::write(fixture.graph_root.join("pages/Note.md"), "- first\n").unwrap();
+        fs::write(fixture.graph_root.join("pages/Note 2.md"), "- second\n").unwrap();
+
+        let result = import_markdown_file_as_with_progress_options(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &file,
+            None,
+            None,
+            ImportTrimOptions::default(),
+            MarkdownImportOptions { auto_number: true },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
+        assert_eq!(result.conflicts, []);
+        assert_eq!(
+            result
+                .pages
+                .iter()
+                .map(|page| page.page_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Note 3"]
+        );
+        assert_eq!(page_text(&fixture, "Note"), "- first\n");
+        assert_eq!(page_text(&fixture, "Note 2"), "- second\n");
+        assert!(page_text(&fixture, "Note 3").contains("# New\n"));
     }
 
     #[test]

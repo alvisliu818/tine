@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { msg, t } from "./i18n";
+import { msg, renderEnglish, t } from "./i18n";
 import { backend } from "./backend";
 import { graphScopedSignal } from "./binding";
 import { bindingOwner, readOwned, writeOwned, type Owned, type WriteOwner } from "./owned";
@@ -8,6 +8,7 @@ import { pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
 import { blockTrimOptions } from "./blockTrimSettings";
 import { resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
+import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
 import type { BlockDto } from "./types";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
 
@@ -15,6 +16,48 @@ const [importing, setImporting] = createSignal(false);
 
 /** Reactive: a Markdown import is currently running. */
 export const importingMarkdown = importing;
+
+/** Device preference key for auto-numbering same-name pages during import. */
+const IMPORT_AUTO_NUMBER_KEY = "import_markdown_auto_number";
+const [importMarkdownAutoNumber, setImportMarkdownAutoNumberSig] = createSignal(false);
+
+/** Reactive: whether importing a file/folder auto-numbers a page name that
+ *  already exists (`Name 2`, `Name 3`, …) instead of skipping it and offering
+ *  the rename dialog. Default off (original skip/rename behavior). */
+export const importMarkdownAutoNumberEnabled = importMarkdownAutoNumber;
+
+/** Apply and persist the import auto-number switch. */
+export function setImportMarkdownAutoNumber(on: boolean): void {
+  writePreference(
+    importMarkdownAutoNumber,
+    setImportMarkdownAutoNumberSig,
+    on,
+    (value) => backend().setAppBool(IMPORT_AUTO_NUMBER_KEY, value),
+    msg("toast-save-import-auto-number-failed"),
+  );
+}
+
+/** Toggle auto-numbering of same-name imported pages (command palette / shortcut). */
+export function toggleImportMarkdownAutoNumber(): void {
+  setImportMarkdownAutoNumber(!importMarkdownAutoNumber());
+}
+
+/** Load the device's import auto-number switch on startup (defaults off). */
+export function initImportMarkdownAutoNumberSetting(): Promise<void> {
+  return loadPreference(
+    importMarkdownAutoNumber,
+    setImportMarkdownAutoNumberSig,
+    () => backend().getAppBool(IMPORT_AUTO_NUMBER_KEY, false),
+    (value) => value,
+    renderEnglish(msg("command-ui-toggle-import-auto-number")),
+  );
+}
+
+/** Test seam: reset the switch without touching device storage. */
+export function resetImportMarkdownAutoNumberForTests(enabled = false): void {
+  setImportMarkdownAutoNumberSig(enabled);
+  seedPreference(importMarkdownAutoNumber);
+}
 
 /** One file's row in the import panel. */
 export interface MarkdownImportItem {
@@ -153,6 +196,17 @@ export function importNameFree(name: string): boolean {
   return target === undefined || target.kind === "absent";
 }
 
+/** The page name an imported file gets when auto-numbering is on and `name`
+ *  or its numbered variants are taken: `name`, then `name 2`, `name 3`, …
+ *  — the same numbering the backend applies. */
+export function nextImportPageName(name: string): string {
+  if (!name || importNameFree(name)) return name;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${name} ${suffix}`;
+    if (importNameFree(candidate)) return candidate;
+  }
+}
+
 /** Stands in for the page a template is read for while that page's name is
  *  not known yet (a Markdown import names its pages in the backend): every
  *  `<% current page %>` becomes a link to this, and the backend gives each
@@ -247,14 +301,16 @@ async function runImport(
 
 /** Pick a folder, confirm, and import every Markdown file under it into the
  * open graph (referenced local images copied to assets/). Errors are shown as
- * toasts; when duplicate page names were skipped, `onConflicts` receives them
- * for the per-file rename-and-import result dialog. */
+ * toasts. With auto-numbering on, same-name pages are imported under the
+ * first free numbered name; off (default), skipped duplicates are passed to
+ * `onConflicts` for the per-file rename-and-import result dialog. */
 export async function importMarkdownFolderFromPicker(
   onConflicts?: (summary: FolderImportConflicts) => void,
 ): Promise<void> {
   if (importing()) return;
   const owner = bindingOwner();
   if (!owner()) return;
+  const autoNumber = importMarkdownAutoNumber();
   let folder: string | null;
   try {
     const picked = await readOwned(owner, backend().pickFolder(t("import-markdown-choose-folder")));
@@ -267,7 +323,8 @@ export async function importMarkdownFolderFromPicker(
   if (!folder) return;
   let confirmed = false;
   try {
-    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(t("import-markdown-confirm", { path: folder }), {
+    const confirmText = t(autoNumber ? "import-markdown-confirm-auto-number" : "import-markdown-confirm", { path: folder });
+    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(confirmText, {
       title: t("import-markdown-title"),
       okLabel: t("import-markdown-import"),
       cancelLabel: t("import-markdown-cancel"),
@@ -286,19 +343,20 @@ export async function importMarkdownFolderFromPicker(
   }
   const templateBlocks = await importTemplateBlocks();
   const trim = blockTrimOptions();
-  const result = await runImport(owner, folder, (path) => api.importMarkdownFolder!(path, templateBlocks, trim));
+  const result = await runImport(owner, folder, (path) => api.importMarkdownFolder!(path, templateBlocks, trim, autoNumber));
   if (result && result.conflicts.length > 0) onConflicts?.({ sourceRoot: folder, result });
 }
 
-/** Pick one Markdown file. When its default page name already exists and
- * `onDuplicate` is given, hand the conflict to the rename dialog instead of
- * importing; otherwise confirm and import the file under its default name. */
+/** Pick one Markdown file. With auto-numbering off (default), a default page
+ * name that already exists is handed to `onDuplicate` for the rename dialog;
+ * on, the file is imported under the next free numbered name (`Name 2`, …). */
 export async function importMarkdownFileFromPicker(
   onDuplicate?: (prompt: ImportDuplicatePrompt) => void,
 ): Promise<void> {
   if (importing()) return;
   const owner = bindingOwner();
   if (!owner()) return;
+  const autoNumber = importMarkdownAutoNumber();
   let file: string | null;
   try {
     const picked = await readOwned(owner, backend().pickFile(
@@ -313,13 +371,14 @@ export async function importMarkdownFileFromPicker(
   }
   if (!file) return;
   const originalName = markdownFileStem(file);
-  if (onDuplicate && originalName && !importNameFree(originalName)) {
+  if (!autoNumber && onDuplicate && originalName && !importNameFree(originalName)) {
     onDuplicate({ path: file, originalName });
     return;
   }
   let confirmed = false;
   try {
-    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(t("import-markdown-file-confirm", { path: file }), {
+    const confirmText = t(autoNumber ? "import-markdown-file-confirm-auto-number" : "import-markdown-file-confirm", { path: file });
+    const answer: Owned<boolean> = await readOwned(owner, backend().confirm(confirmText, {
       title: t("import-markdown-file-title"),
       okLabel: t("import-markdown-import"),
       cancelLabel: t("import-markdown-cancel"),
@@ -337,11 +396,12 @@ export async function importMarkdownFileFromPicker(
     return;
   }
   const templateBlocks = await importTemplateBlocks();
+  const panelName = autoNumber ? nextImportPageName(originalName) : originalName;
   await runImport(
     owner,
     file,
-    (path) => api.importMarkdownFile!(path, undefined, templateBlocks, blockTrimOptions()),
-    originalName ? [{ relative: markdownFileName(file), pageName: originalName }] : [],
+    (path) => api.importMarkdownFile!(path, undefined, templateBlocks, blockTrimOptions(), autoNumber),
+    panelName ? [{ relative: markdownFileName(file), pageName: panelName }] : [],
   );
 }
 

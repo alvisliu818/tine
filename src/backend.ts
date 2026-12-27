@@ -803,14 +803,14 @@ class TauriBackend implements Backend {
   importAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("import_asset", { path, name }, bindingGeneration);
   }
-  importMarkdownFolder(path: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks, trim });
+  importMarkdownFolder(path: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks, trim, autoNumber });
   }
-  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks, trim });
+  importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks, trim, autoNumber });
   }
-  importMarkdownFile(path: string, pageName?: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions) {
-    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName, templateBlocks, trim });
+  importMarkdownFile(path: string, pageName?: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean) {
+    return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_file", { path, pageName, templateBlocks, trim, autoNumber });
   }
   captureImportAsset(path: string, name: string | undefined, bindingGeneration: number) {
     return this.assetCall<string>("capture_import_asset", { path, name }, bindingGeneration);
