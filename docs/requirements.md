@@ -15,6 +15,7 @@
 | OPEN | 侧栏与分栏打开 | 关闭侧栏即启用分栏打开并替换原侧栏打开；支持默认分区、默认标签页、Shift 点击与二/三级菜单选择 |
 | TAB | 标签页右键菜单 | 所有标签页右键菜单包含“设为默认分栏打开标签页”和“折叠所有”；菜单字体、图标与间距更紧凑 |
 | SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐 |
+| NAV | 侧边栏标题大纲 | 点击标题准确滚动到吸顶预留位置下方；窗口化渲染高度变化时自动修正落点；到达稳定后再播放高亮 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 ZIP |
 
 ---
@@ -191,7 +192,19 @@
 
 ---
 
-## 6. 交付与打包
+## 6. 侧边栏标题大纲
+
+### REQ-NAV-01 点击标题的落点与高亮时机
+
+- 点击侧边栏“标题大纲”中的标题时，目标标题行必须稳定停在吸顶预留区下方（沿用既有面包屑吸顶预留高度、祖先吸顶固定计数与缩放换算规则），不得因页面窗口化渲染（`BlockList` 估算高度被真实高度替换）导致落点漂移或停在视口外。
+- 平滑滚动过程中目标窗口被卸载或重新挂载导致布局变化时，必须重新定位目标并修正落点，直到误差进入容差或到达滚动边界（例如页面底部限制，但目标仍保持可见），不得停在错误位置。
+- 只有目标落点稳定并二次确认无漂移后才播放 `block-flash` 高亮（约 1.2 秒）；不得在目标尚未到达视口时提前播放并消失。
+- 用户手动滚动、触摸或按下指针时应立即中止自动导航，不抢滚动；再次点击标题、切换页面或组件卸载时取消上一次导航与旧高亮。
+- 实现提交：`da3f149`（`src/components/SidebarBreadcrumb.tsx`、`src/components/SidebarBreadcrumb.test.tsx`）。
+
+---
+
+## 7. 交付与打包
 
 ### REQ-DELIVERY-01 Windows 免安装便携版
 
@@ -208,13 +221,13 @@
 
 ### 最近交付记录（2026-12-27）
 
-- 构建基线：最新代码 `5aab86d`（包含 `45652a1` 的聚焦视图首块本地折叠修复）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,884,088 字节，SHA-256 `EDCB0FA3DF983A4CC9C060D5CD8ECEE6217D5FB7C89369B38EBDE814298A8FDC`。解压出的 `Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe`、便携目录副本与 `target\release\tine.exe` 均为 65,600,000 字节，SHA-256 均为 `F6A22ECCE6456B6D43FC029E11E7903E3E511216BB19881CBD620547C8AEEABA`；已用实际 ZIP 解压程序配合隔离测试图谱，在真实 WebView2 窗口验证拉平大纲聚焦视图中第一个块自身折叠按钮可折叠/展开其子树，首块行与面包屑保留、图谱文件不变。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `DFBDEB152D804D316E0E3F4B80E6EB59CA9DA8B148B2E801A9DFA0EC86294001`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源为最新构建 `app-D1pOq-l4.css`、主 JS 资源为 `main-BgZIfPeO.js`。
+- 构建基线：最新代码 `da3f149`（修复侧边栏“标题大纲”在窗口化页面上的点击定位漂移与高亮提前消失）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,884,144 字节，SHA-256 `2F6AEB58C6D72CFE796F32F60B8AA3DD4B6B4BDA15250AEF170006F81CDEDEA9`。ZIP 内 `Tine-Beta.exe`、解压目录副本、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 65,604,096 字节，SHA-256 均为 `D9F39F0AE2F4C1C664C01FC724E1BD8C9F4BB1EE150745C846932FD838FC50AA`，版本号 `0.10.0-beta.2`。真实 WebView2 验证：因本机已有旧实例运行，使用实际 Release 构建的隔离副本（仅临时替换内嵌 identifier）在隔离图谱验证——`Outline Huge` 的 `Huge heading 150` 最终停在吸顶预留下方 `rowTop=72` 再播放高亮约 1.2 秒；末尾 `Huge heading 159` 到达页面底部滚动上限且可见后再播放高亮；`Outline Test` 的 `Section heading 145` 从顶部和从底部向上定位、快速连点 `145→60` 均取消旧导航并准确定位，`npx tsc --noEmit` 与 11 项组件测试通过。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,317,604 字节，SHA-256 `1E77F6EB6E436A4DE078686C428EAF38A68C29F157092E07CB13CA734B23A674`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源为最新构建 `app-D1pOq-l4.css`、主 JS 资源为 `main-Dh5atxs2.js`。
 
 ---
 
-## 7. 实现提交索引
+## 8. 实现提交索引
 
 | 提交 | 对应需求 |
 | --- | --- |
@@ -235,8 +248,9 @@
 | `91ee1d9` | REQ-FOLD-05 标签页打开的块/追加块面包屑固定在面板顶部不随正文滚动 |
 | `8bfddb6` | REQ-FOLD-07 页面面包屑吸顶固定时左侧显示折叠按钮并折叠页面 |
 | `45652a1` | REQ-FOLD-05 聚焦视图首块自身可折叠（本地折叠，不写 `collapsed::`） |
+| `da3f149` | REQ-NAV-01 侧边栏标题大纲点击定位校正与稳定后高亮 |
 
-## 8. 变更记录
+## 9. 变更记录
 
 - 2026-12-27：创建需求文档，汇总本轮界面交互、设置项与打包交付需求。
 - 2026-12-27：新增 REQ-TAB-02，标签页右键菜单增加“折叠所有”。
@@ -248,3 +262,4 @@
 - 2026-12-27：更新 2026-12-27 交付记录：按基线 `8b28954` 重新打包桌面便携版与 Android APK，记录最新产物路径、大小、SHA-256、签名与验证结果。
 - 2026-12-27：修正 REQ-FOLD-05：标签页打开的块（含拉平大纲显示）第一个块自身左侧折叠按钮必须能折叠/展开其子树，折叠仅作用于当前聚焦视图且不修改图谱文件（`45652a1`）。
 - 2026-12-27：按基线 `5aab86d` 重新打包桌面端便携 exe/ZIP 与 Android APK，更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
+- 2026-12-27：新增 REQ-NAV-01，修复窗口化页面侧边栏“标题大纲”点击定位漂移与高亮提前消失（`da3f149`）；按基线 `da3f149` 重新打包桌面端便携 exe/ZIP 与 Android APK，并更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
