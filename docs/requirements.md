@@ -206,9 +206,9 @@
 
 ### 最近交付记录（2026-12-27）
 
-- 构建基线：最新代码 `78eda39`（包含 `91ee1d9` 的块标签页面包屑固定修复）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,882,585 字节，SHA-256 `BDE77CEBC81C91FAD579ED2CED6EC886A63944241AF0F21B5BD3EDACF7655BCF`。解压后验证 `Tine-Beta.exe --version` 返回 `tine 0.10.0-beta.2`，且解压出的 exe 与 `target\release\tine.exe` 的 SHA-256 一致；若单独使用的 `bundle\portable\Tine-Beta.exe` 正被运行中的 Tine 占用则不强制覆盖，以 ZIP 内包含的最新 exe 为准。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `5572FF682F91087CF0678D7936ABF95C276276DEE0AC610DCE1528F2C5572743`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端资源已确认为最新构建。
+- 构建基线：最新代码 `8b28954`（包含 `8bfddb6` 的页面面包屑吸顶折叠按钮修复）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,883,617 字节，SHA-256 `BBE417A42EBA79A4D6BA0C8E8A95A947D53A28BB9ED80D2486A9BEF572EA89D7`。解压出的 `Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe`、便携目录副本与 `target\release\tine.exe` 的 SHA-256 均为 `831499D82B1A256961896A629F4AAE63E56D415CC4285E4C77BC356C3DAB4CF5`；已用实际 ZIP 解压程序配合隔离测试图谱，在真实 WebView2 窗口验证页面面包屑吸顶、悬停显示折叠按钮及折叠/展开页面。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `A09E0BAC1E05D4094B98F04E8E9E8E73F64D1F27DEEEF4B189C4443B76D3C0D9`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源已确认为最新构建 `app-D1pOq-l4.css`。
 
 ---
 
@@ -242,3 +242,4 @@
 - 2026-12-27：补全 REQ-FOLD-05：标签页打开的块与追加块的面包屑必须固定在面板顶部，不随正文滚动（`91ee1d9`）。
 - 2026-12-27：补记 REQ-TAB-02 实现提交 `43c29fd`；补充 Android 构建环境约束与 2026-12-27 最新桌面/移动端交付产物记录（构建基线 `78eda39`）。
 - 2026-12-27：新增 REQ-FOLD-07：页面面包屑吸顶固定时在左侧显示折叠按钮并支持折叠/展开页面（`8bfddb6`）。
+- 2026-12-27：更新 2026-12-27 交付记录：按基线 `8b28954` 重新打包桌面便携版与 Android APK，记录最新产物路径、大小、SHA-256、签名与验证结果。
