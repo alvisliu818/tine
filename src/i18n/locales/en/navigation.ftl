@@ -176,6 +176,8 @@ tab-bar-unpin-tab = Unpin tab
 
 tab-bar-set-default-split-open-tab = Set as default split-open tab
 
+tab-bar-collapse-all = Collapse all
+
 tab-bar-close-other-tabs = Close other tabs
 
 tab-bar-close-tabs-to-the-left = Close tabs to the left

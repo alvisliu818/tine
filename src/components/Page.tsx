@@ -7,7 +7,7 @@ import { t, msg, type MessageId } from "../i18n";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, untrack, useContext, type JSX } from "solid-js";
 import { admitRead, mainPages, pageByName, loadFeed, appendFeed, withToday, toLoadablePage, loadRoutedPage, setFeedExtender, pageAliasNames, readPageProperties, readPageProperty, setPageProperty, appendToTodayJournal, ensureEmptyBlock, insertEmptyChildBlock, promotePagePreamble, beginPageHeaderEdit, pageHeaderProperties, isBlockMoving, isDirty, isPageWriting, isSaving, installPageIdentityNavigation, rekeyPageIdentityByPath, followPageIdentity, pageTemplateSeed, newPageWith, type FeedPage, node as docNode, feedNames, isLoaded, loadedPage, pinPageWhileDrafting, type PageTemplateSeed } from "../document";
-import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, type PageTarget, type PaneRouter } from "../router";
+import { resolveRouteBlock, sameRoute, pageTargetFromFeedPage, pageTargetFromRoute, pageTargetMatchesLoaded, openPageTargetInNewTab, tabRoute, type PageTarget, type PaneRouter } from "../router";
 import { PaneContext, focusedRouter, layoutHasMultiplePanes, layoutRoot, openRouteInOtherPane, rewritePageTargetAcrossPanes, windowOfPane } from "../panes";
 import { internalLinkAuxClick, internalLinkDest, internalLinkMouseDown } from "../linkGesture";
 import { isFavorite, toggleFavorite, openPageInSidebar, openPageContextMenu, carryDays, showCarryButtons, contextMenu, renamePageInNavigation, followPagesInNavigation, adoptResolvedPageName, sidebarItemKey, type SidebarBlock, type SidebarPage, type SidebarQuery } from "../ui";
@@ -75,6 +75,7 @@ import { MarginContext } from "./marginContext";
 import { CommentResolutionScope } from "./CommentResolutionScope";
 import { CommentSurface } from "./CommentSurface";
 import { JournalFeedDays } from "./JournalFeedDays";
+import { journalFoldKeyForDay, mainFoldKeyForRoute, registerTabFoldAllHandler } from "./tabFold";
 import { SeenHeader, SeenRemoved, SeenRows } from "../seen/SeenHeader";
 import { createPageSeen } from "../seen/pageSeen";
 import { markSeenOnLeave } from "../seen/leave";
@@ -822,11 +823,7 @@ export function PageView(): JSX.Element {
     const retaining = loadedEpoch() === graphEpoch();
     return (loadedCurrent || retaining) && (r.kind !== "journals" || isLoaded() || !!feedRefusal());
   };
-  const mainFoldKey = () => {
-    const r = displayRoute();
-    if (r.kind !== "page") return "";
-    return `${router.activeId()}\u0000${r.name}\u0000${r.pageKind}\u0000${r.path ?? ""}\u0000${r.block ?? ""}\u0000${(r.blockPos ?? []).join(",")}`;
-  };
+  const mainFoldKey = () => mainFoldKeyForRoute(router.activeId(), displayRoute());
   // The first (routed) page of a tab folds like appended pages do.
   const mainFoldPage = () => {
     if (isPublishedExport() || displayRoute().kind !== "page" || zoomValid()) return null;
@@ -847,7 +844,7 @@ export function PageView(): JSX.Element {
   const mainCollapsed = () => mainFoldAvailable() && !!mainFolds()[mainFoldKey()];
   // Every day in the journal feed is its own foldable page: the date header and
   // breadcrumb stay, while the day's properties, blocks and backlinks hide.
-  const journalFoldKey = (name: string) => `${router.activeId()}\u0000journals\u0000${name}`;
+  const journalFoldKey = (name: string) => journalFoldKeyForDay(router.activeId(), name);
   const journalFoldAvailable = (page: FeedPage) => !isPublishedExport()
     && displayRoute().kind === "journals" && !page.guide;
   const journalCollapsed = (name: string) => !!mainFolds()[journalFoldKey(name)];
@@ -876,6 +873,38 @@ export function PageView(): JSX.Element {
   const toggleJournalFold = (page: FeedPage, control: HTMLButtonElement) => {
     toggleFold(journalFoldKey(page.name), !journalCollapsed(page.name), control, "[data-journal-day-toggle]");
   };
+  onCleanup(registerTabFoldAllHandler(router, (tabId) => {
+    const tab = router.tabs().find((item) => item.id === tabId);
+    if (!tab) return;
+    const route = tabRoute(tab);
+    const keys: string[] = [];
+    if (route.kind === "page") {
+      if (!isGuidePageName(route.name) && !pageByName(route.name)?.guide) {
+        keys.push(mainFoldKeyForRoute(tabId, route));
+        // A restored zoom settles its blockPos into a live block id; fold both keys.
+        if (route.blockPos) keys.push(mainFoldKeyForRoute(tabId, { ...route, blockPos: undefined }));
+      }
+    } else if (route.kind === "journals") {
+      for (const name of feedNames()) {
+        if (!isGuidePageName(name) && !pageByName(name)?.guide) keys.push(journalFoldKeyForDay(tabId, name));
+      }
+    }
+    if (!keys.length) return;
+    if (router.activeId() === tabId) {
+      endEditForSurface("page-navigation", pane.paneId === "main" ? "main" : `pane:${pane.paneId}`);
+    }
+    setMainFolds((current) => {
+      let changed = false;
+      const updated = { ...current };
+      for (const key of keys) {
+        if (!updated[key]) {
+          updated[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? updated : current;
+    });
+  }));
   // Fold-icon context menu for the tab's first (routed) page or block: same
   // more/close actions as the appended items' fold handles. The routed item is
   // index 0 of a virtual collection followed by the tab's appended extras.

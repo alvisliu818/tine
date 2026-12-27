@@ -3443,6 +3443,7 @@ export interface MessageArgs {
   "tab-bar-close-tab": {};
   "tab-bar-close-tabs-to-the-left": {};
   "tab-bar-close-tabs-to-the-right": {};
+  "tab-bar-collapse-all": {};
   "tab-bar-collapse-group": {};
   "tab-bar-double-click-to-pin-sticky": {};
   "tab-bar-drag-to-reorder-alt-up-down-moves-the": {};

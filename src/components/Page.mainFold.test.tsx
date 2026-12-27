@@ -10,6 +10,7 @@ import { mainPaneRouter } from "../router";
 import { resetPaneLayoutToSingle } from "../panes";
 import { journalTitle } from "../journal";
 import { PageView } from "./Page";
+import { TabBar } from "./TabBar";
 import { TabExtras } from "./TabExtras";
 
 const pageA: PageDto & { id: string; rev: string } = {
@@ -232,6 +233,123 @@ describe("routed first page fold", () => {
       await expect.poll(() => toggleFor(todaySection()).getAttribute("aria-expanded")).toBe("true");
       expect(todaySection().querySelector(".page-blocks")?.textContent).toContain("Today body");
       expect(toggleFor(yesterdaySection()).getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      dispose();
+    }
+  });
+
+  async function collapseAllFromTabMenu(root: ParentNode, index = 0) {
+    const tabEl = root.querySelectorAll<HTMLElement>(".tab")[index]!;
+    tabEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 }));
+    await vi.waitFor(() => expect(document.querySelector(".tab-context-menu")).toBeTruthy());
+    const action = document.querySelector<HTMLButtonElement>('[data-tab-menu-action="collapse-all"]');
+    expect(action?.textContent).toBe("Collapse all");
+    action!.click();
+  }
+
+  it("folds the routed page and every appended page and block from the tab context menu", async () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    loadSingle(zoomPage);
+    vi.spyOn(backend(), "getPage").mockResolvedValue(pageA as never);
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+    vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+    vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+    resetRightSidebarSettingForTests(false);
+    mainPaneRouter.openPage(pageA.name, "page");
+    mainPaneRouter.setActiveTabExtras(() => [
+      { kind: "page", name: pageB.name, pageKind: "page" },
+      { kind: "block", uuid: "zoom-root", page: zoomPage.name, pageKind: "page" },
+    ]);
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <><PageView /><TabExtras router={mainPaneRouter} /><TabBar router={mainPaneRouter} /></>, root);
+    try {
+      await expect.poll(() => root.querySelectorAll(".tab-extra-item").length).toBe(2);
+      await expect.poll(() => root.textContent).toContain("Reference body");
+      await expect.poll(() => root.textContent).toContain("Zoom child body");
+      expect(root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
+
+      await collapseAllFromTabMenu(root);
+
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+      expect(root.textContent).not.toContain("Main body");
+      expect(root.textContent).not.toContain("Reference body");
+      expect(root.textContent).not.toContain("Zoom child body");
+      const extras = [...root.querySelectorAll<HTMLElement>(".tab-extra-item")];
+      expect(extras).toHaveLength(2);
+      for (const extra of extras) {
+        expect(extra.classList.contains("collapsed")).toBe(true);
+        expect(extra.querySelector(".tab-extra-toggle")?.getAttribute("aria-expanded")).toBe("false");
+      }
+      expect(root.querySelector(".tab-extra-block-breadcrumb")?.textContent).toContain(zoomPage.name);
+      expect(mainPaneRouter.activeTab().extras?.every((item) => item.collapsed)).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("folds every journal day page from the journals tab context menu", async () => {
+    const now = new Date();
+    const today = journalTitle(now);
+    const yesterday = journalTitle(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    const journalDto = (name: string, raw: string): PageDto => ({
+      name,
+      kind: "journal",
+      title: name,
+      pre_block: null,
+      blocks: [{ id: `${name}-root`, raw, collapsed: false, children: [] }],
+    });
+    vi.spyOn(backend(), "journalFeedPage").mockResolvedValue(feedResponse([
+      journalDto(today, "Today body"),
+      journalDto(yesterday, "Yesterday body"),
+    ]) as never);
+    mainPaneRouter.resetTabsToJournals();
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <><PageView /><TabBar router={mainPaneRouter} /></>, root);
+    try {
+      await expect.poll(() => root.querySelectorAll(".journal-feed-day .page-title-row [data-journal-day-toggle]").length).toBe(2);
+      await collapseAllFromTabMenu(root);
+      await expect.poll(() => [...root.querySelectorAll<HTMLButtonElement>(".journal-feed-day [data-journal-day-toggle]")]
+        .every((toggle) => toggle.getAttribute("aria-expanded") === "false")).toBe(true);
+      expect(root.textContent).not.toContain("Today body");
+      expect(root.textContent).not.toContain("Yesterday body");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("folds a background tab from its context menu and applies the folded state when it opens", async () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    vi.spyOn(backend(), "getPage").mockImplementation(async (name: string) => (name === pageB.name ? pageB : pageA) as never);
+    vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+    vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+    vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+    resetRightSidebarSettingForTests(false);
+    mainPaneRouter.openPage(pageA.name, "page");
+    mainPaneRouter.openInNewTab({ kind: "page", name: pageB.name, pageKind: "page" }, false);
+    const background = mainPaneRouter.tabs()[1];
+    mainPaneRouter.setTabExtras(background.id, () => [{ kind: "page", name: pageA.name, pageKind: "page", collapsed: false }]);
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <><PageView /><TabExtras router={mainPaneRouter} /><TabBar router={mainPaneRouter} /></>, root);
+    try {
+      await expect.poll(() => root.querySelector(".page-title-row h1")?.textContent).toContain(pageA.name);
+      expect(mainPaneRouter.activeId()).toBe(mainPaneRouter.tabs()[0].id);
+
+      await collapseAllFromTabMenu(root, 1);
+
+      expect(mainPaneRouter.tabs()[1].extras?.[0]?.collapsed).toBe(true);
+      mainPaneRouter.setActiveTab(background.id);
+      await expect.poll(() => root.querySelector(".page-title-row h1")?.textContent).toContain(pageB.name);
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+      expect(root.textContent).not.toContain("Reference body");
+      expect(root.querySelectorAll<HTMLElement>(".tab-extra-item.collapsed")).toHaveLength(1);
     } finally {
       dispose();
     }

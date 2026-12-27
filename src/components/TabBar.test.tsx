@@ -766,7 +766,7 @@ describe("TabBar tab context menu actions", () => {
       expect(
         [...document.querySelectorAll<HTMLButtonElement>(".tab-context-menu > button[data-tab-menu-action]")]
           .map((item) => item.dataset.tabMenuAction),
-      ).toEqual(["new", "duplicate", "pin", "default-split-tab", "floating", "close", "close-others", "close-left", "close-right"]);
+      ).toEqual(["new", "duplicate", "pin", "default-split-tab", "collapse-all", "floating", "close", "close-others", "close-left", "close-right"]);
       expect(action("duplicate").textContent).toBe("Duplicate tab");
       action("duplicate").click();
       const router = paneRouter("main");
