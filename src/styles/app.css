@@ -166,6 +166,13 @@ html[data-system-insets="native-viewport"] {
       scrollbar-color: var(--scrollbar-thumb) transparent;
       scrollbar-width: thin;
     }
+    html[data-auto-hide-scrollbars="true"] :is(
+      .left-sidebar-scroll,
+      .main-content,
+      .right-sidebar
+    )[data-scrollbar-reveal~="vertical"] {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
   }
 }
 
@@ -173,8 +180,8 @@ html[data-system-insets="native-viewport"] {
   .left-sidebar-scroll::-webkit-scrollbar,
   .main-content::-webkit-scrollbar,
   .right-sidebar::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
+    width: 6px;
+    height: 6px;
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-track,
@@ -191,20 +198,13 @@ html[data-system-insets="native-viewport"] {
   .right-sidebar::-webkit-scrollbar-thumb {
     min-height: 32px;
     min-width: 32px;
-    border: 0 solid transparent;
-    /* 6px visible thumb, matching the 6px horizontal strips in code blocks and
-       wide tables (12px track, 3px inset on both sides), while staying flush
-       against the panes' right boundary. */
-    border-inline-start: 6px solid transparent;
+    border: 0;
+    /* The 6px thumb fills the whole 6px strip, matching the visible thickness
+       of the horizontal strips in code blocks and wide tables. Keeping the
+       track the same width leaves no empty gutter beside the thumb and lets
+       both pill caps round symmetrically. */
     border-radius: 999px;
     background-color: var(--scrollbar-thumb);
-    background-clip: padding-box;
-  }
-
-  .left-sidebar-scroll::-webkit-scrollbar-thumb:horizontal,
-  .main-content::-webkit-scrollbar-thumb:horizontal,
-  .right-sidebar::-webkit-scrollbar-thumb:horizontal {
-    border: 3px solid transparent;
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-thumb:hover,
@@ -264,10 +264,11 @@ html[data-system-insets="native-viewport"] {
     scrollbar-color: transparent transparent;
   }
 
+  /* Primary panes draw their revealed thumb through their own
+     ::-webkit-scrollbar rules below when those exist; keep their standard
+     scrollbar-color at `auto` so Chromium never swaps in a native bar on
+     reveal. This rule only covers the remaining standard-scrollbar panes. */
   html[data-auto-hide-scrollbars="true"] :is(
-    .left-sidebar-scroll,
-    .main-content,
-    .right-sidebar,
     .settings-pane-body,
     .settings-nav,
     .page-breadcrumb-menu
@@ -279,7 +280,7 @@ html[data-system-insets="native-viewport"] {
      the hidden state from the root above; the hovered one restores its colour.
      Code cards and wide tables keep `scrollbar-color: auto` so their own
      ::-webkit-scrollbar strips draw the revealed thumb instead. */
-  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap) {
+  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap):not(.left-sidebar-scroll):not(.main-content):not(.right-sidebar) {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 

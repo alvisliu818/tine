@@ -23,14 +23,35 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(app).toContain("::-webkit-scrollbar-track");
     expect(app).toContain("::-webkit-scrollbar-corner");
     const fine = app.slice(app.indexOf("@media (forced-colors: none) and (pointer: fine)"));
-    expect(fine).toMatch(/\.left-sidebar-scroll::-webkit-scrollbar,\s*\.main-content::-webkit-scrollbar,\s*\.right-sidebar::-webkit-scrollbar\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/);
+    expect(fine).toMatch(/\.left-sidebar-scroll::-webkit-scrollbar,\s*\.main-content::-webkit-scrollbar,\s*\.right-sidebar::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;/);
     const thumb = fine.match(/\.left-sidebar-scroll::-webkit-scrollbar-thumb,\s*\.main-content::-webkit-scrollbar-thumb,\s*\.right-sidebar::-webkit-scrollbar-thumb\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(thumb).toContain("border-inline-start: 6px solid transparent");
+    expect(thumb).toContain("border: 0");
+    expect(thumb).toContain("border-radius: 999px");
+    expect(thumb).not.toContain("border-inline-start");
   });
 
   it("always reserves the primary panes' scrollbar gutter so appearing bars do not shift content", () => {
     const gutter = app.match(/\.left-sidebar-scroll,\s*\.main-content,\s*\.right-sidebar\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(gutter).toContain("scrollbar-gutter: stable");
+  });
+
+  it("keeps primary panes on the WebKit strip when auto-hide reveals their thumb", () => {
+    // A generic `[data-scrollbar-reveal]` rule with higher specificity than the
+    // pane-level `scrollbar-color: auto` override would switch Chromium back to
+    // the native scrollbar on hover (15px wide with arrow buttons), undoing the
+    // 12px/6px strip and shifting content by 3px.
+    expect(app).not.toMatch(/\[data-scrollbar-reveal~="vertical"\]:not\(\.code-block\):not\(\.md-table-wrap\)\s*\{/);
+    const generic = app.match(/\[data-scrollbar-reveal~="vertical"\]:not\(\.code-block\):not\(\.md-table-wrap\)([^{]*)\{/)?.[1] ?? "";
+    expect(generic).toContain(":not(.left-sidebar-scroll)");
+    expect(generic).toContain(":not(.main-content)");
+    expect(generic).toContain(":not(.right-sidebar)");
+    const autoHideBlock = app.slice(app.indexOf("/* Auto-hide scrollbars"), app.indexOf("@supports selector(::-webkit-scrollbar)"));
+    const standardReveal = autoHideBlock.match(/html\[data-auto-hide-scrollbars="true"\] :is\(([^)]*)\)\[data-scrollbar-reveal~="vertical"\]\s*\{([^}]*)\}/);
+    expect(standardReveal?.[1] ?? "").not.toMatch(/left-sidebar-scroll|main-content|right-sidebar/);
+    const webkitBlock = app.slice(app.indexOf("@supports selector(::-webkit-scrollbar)"), app.indexOf("/* The code card and wide table strips"));
+    expect(webkitBlock).toContain("scrollbar-color: auto");
+    expect(webkitBlock).toContain("[data-scrollbar-reveal~=\"vertical\"]::-webkit-scrollbar-thumb");
+    expect(webkitBlock).toContain("background-color: var(--scrollbar-thumb)");
   });
 
   it("restores native behavior for forced colors and coarse pointers", () => {
