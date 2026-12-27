@@ -47,6 +47,7 @@ import { TodayTaskSummary } from "./TodayTaskSummary";
 import { selectedThemePresentation } from "../themeGallery";
 import { NamespaceCrumb, NamespaceHierarchy } from "./Namespace";
 import { PageBreadcrumb } from "./PageBreadcrumb";
+import { breadcrumbSticky } from "../breadcrumbSettings";
 import { ItemActionMenu, prepareSidebarSurface, type SidebarList } from "./RightSidebar";
 import { isRenderHiddenPageProp } from "../render/block";
 import { isScrollMemoryProperty } from "../scrollMemoryKey";
@@ -67,7 +68,7 @@ import { ResourceFailure } from "./ResourceFailure";
 import type { AuthorNeighbors } from "./authorRuns";
 import { pageIdentityKey } from "../pageIdentity";
 import { ExternalChangeBar } from "./ExternalChangeBar";
-import { isElementNode, newIntersectionObserver, onAppReturn, requestFrame, useOwnerWindow, useWindowId } from "../windowRealm";
+import { isElementNode, newIntersectionObserver, newResizeObserver, onAppReturn, requestFrame, useOwnerWindow, useWindowId } from "../windowRealm";
 import { captureReadingViewport } from "./readingViewportAnchor";
 import { revealCommentMarginFor } from "../commentMargin";
 import { createMarginSurface } from "./MarginColumn";
@@ -978,10 +979,14 @@ export function PageView(): JSX.Element {
       <span aria-hidden="true">▸</span>
     </button>
   );
+  const dayFoldToggle = (p: FeedPage) => journalFoldAvailable(p)
+    ? journalFoldButton(p)
+    : mainFoldPage() === p ? mainFoldButton() : undefined;
   const renderDay = (p: FeedPage) => <PageSection
     page={p}
     routed={displayRoute().kind === "page"}
-    titleAccessory={journalFoldAvailable(p) ? journalFoldButton(p) : mainFoldPage() === p ? mainFoldButton() : undefined}
+    titleAccessory={dayFoldToggle(p)}
+    breadcrumbToggle={dayFoldToggle(p)}
     folded={journalFoldAvailable(p) ? journalCollapsed(p.name) : mainCollapsed() && mainFoldPage() === p}
   >
     {/* OG page/today-queries and journal: queries precede agenda. */}
@@ -1227,7 +1232,61 @@ function openFullYamlFrontmatter(event: MouseEvent): void {
   if (open) void open();
 }
 
-export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; titleAccessory?: JSX.Element; folded?: boolean; children?: JSX.Element }): JSX.Element {
+/** The ordinary page breadcrumb gets the same pinned wrapper as a zoomed block,
+ *  so its hover-revealed fold handle can sit in the gutter left of the crumbs
+ *  without joining the horizontally scrolling breadcrumb bar. The handle stays
+ *  hidden until this row is actually stuck at the top of the scroller, or the
+ *  page is folded, so the title-row handle is the only one visible at page top. */
+function PageBreadcrumbRow(props: { toggle?: JSX.Element; folded?: boolean; children: JSX.Element }): JSX.Element {
+  const owner = useOwnerWindow();
+  const [stuck, setStuck] = createSignal(false);
+  let row: HTMLDivElement | undefined;
+  createEffect(() => {
+    const enabled = breadcrumbSticky();
+    const element = row;
+    if (!enabled || !props.toggle || !element) { setStuck(false); return; }
+    let scroller: HTMLElement | null = null;
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      const overflow = owner.getComputedStyle(parent).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") {
+        scroller = parent;
+        break;
+      }
+    }
+    if (!scroller) { setStuck(false); return; }
+    let frame: (() => void) | null = null;
+    const measure = () => {
+      frame = null;
+      const view = scroller!.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const atTop = scroller!.scrollTop > 0
+        && box.top <= view.top + scroller!.clientTop + 0.5;
+      setStuck((current) => (current === atTop ? current : atTop));
+    };
+    const schedule = () => { if (frame === null) frame = requestFrame(owner, measure); };
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    owner.addEventListener("resize", schedule);
+    const observer = newResizeObserver(owner, schedule);
+    observer?.observe(scroller);
+    if (element.parentElement) observer?.observe(element.parentElement);
+    measure();
+    onCleanup(() => {
+      if (frame !== null) frame();
+      scroller!.removeEventListener("scroll", schedule);
+      owner.removeEventListener("resize", schedule);
+      observer?.disconnect();
+    });
+  });
+  const showToggle = () => breadcrumbSticky() && !!props.toggle && (stuck() || !!props.folded);
+  return (
+    <div class="page-breadcrumb-row" ref={row} data-breadcrumb-fold-visible={showToggle() ? "true" : "false"}>
+      {props.toggle}
+      {props.children}
+    </div>
+  );
+}
+
+export function PageSection(props: { page: FeedPage; routed: boolean; surface?: string; titleAccessory?: JSX.Element; breadcrumbToggle?: JSX.Element; folded?: boolean; children?: JSX.Element }): JSX.Element {
   const pane = paneContextFromContext();
   const router = pane.router;
   // "Changed since you last looked": the routed single page only (ADR 0079).
@@ -1533,15 +1592,17 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
         </div>
       </div>
       <Show when={!isPublishedExport() && !props.page.guide}>
-        <PageBreadcrumb
-          pageName={props.page.name}
-          pageLabel={displayedTitle()}
-          pageTarget={pageTarget()}
-          roots={props.page.roots}
-          surface={editSurface()}
-          within={() => outline ?? null}
-          pageProperties={pageHeaderProperties(props.page).map(([key, value]) => ({ key, value }))}
-        />
+        <PageBreadcrumbRow toggle={props.breadcrumbToggle} folded={props.folded}>
+          <PageBreadcrumb
+            pageName={props.page.name}
+            pageLabel={displayedTitle()}
+            pageTarget={pageTarget()}
+            roots={props.page.roots}
+            surface={editSurface()}
+            within={() => outline ?? null}
+            pageProperties={pageHeaderProperties(props.page).map(([key, value]) => ({ key, value }))}
+          />
+        </PageBreadcrumbRow>
       </Show>
       <Show when={!props.folded}>
       <AliasGroupHeader

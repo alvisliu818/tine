@@ -4442,6 +4442,44 @@ html[data-system-insets="native-viewport"] {
   top: 6px;
 }
 
+/* The ordinary page breadcrumb uses the same sticky wrapper so its fold handle
+   can sit in the gutter left of the crumbs without joining the horizontally
+   scrolling bar. The handle stays hidden until that row is actually stuck at the
+   top (or the page is folded, so the breadcrumb can unfold it). */
+.page-breadcrumb-row {
+  position: relative;
+}
+.page-breadcrumb-row > .tab-extra-inline-toggle {
+  position: absolute;
+  inset-inline-start: -22px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.page-breadcrumb-row[data-breadcrumb-fold-visible="true"] > .tab-extra-inline-toggle {
+  visibility: visible;
+  pointer-events: auto;
+}
+.page-breadcrumb-row:has(> .page-breadcrumb-sticky) {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-top: -6px;
+  padding-top: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 1px 0 var(--border-color);
+}
+.page-breadcrumb-row:has(> .page-breadcrumb-sticky) > .page-breadcrumb-sticky {
+  position: static;
+  margin-top: 0;
+  padding-top: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.page-breadcrumb-row:has(> .page-breadcrumb-sticky) > .tab-extra-inline-toggle {
+  top: 6px;
+}
+
 .crumb {
   cursor: pointer;
   color: var(--text-secondary);
@@ -9444,6 +9482,25 @@ html.tine-embed-shading-accent .embed-block {
   }
   .zoom-breadcrumb:has(> .page-breadcrumb-sticky) > .tab-extra-inline-toggle {
     top: auto;
+  }
+  .page-breadcrumb-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .page-breadcrumb-row > .page-breadcrumb {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .page-breadcrumb-row > .tab-extra-inline-toggle {
+    position: static;
+    height: 20px;
+  }
+  .page-breadcrumb-row:has(> .page-breadcrumb-sticky) > .tab-extra-inline-toggle {
+    top: auto;
+  }
+  .page-breadcrumb-row:not([data-breadcrumb-fold-visible="true"]) > .tab-extra-inline-toggle {
+    display: none;
   }
   .tab-extra-block-breadcrumb > .tab-extra-inline-toggle,
   .page-title-row .tab-extra-inline-toggle {

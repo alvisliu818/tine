@@ -99,7 +99,7 @@ describe("split-open mode (sidebar disabled)", () => {
       const blockCrumb = blockItem.querySelector(".tab-extra-block-breadcrumb .page-breadcrumb")!;
       expect(blockCrumb.textContent).toContain(pageB.name);
       expect(blockCrumb.textContent).toContain("Reference body");
-      expect(pageItem.querySelector(".page-section > .page-breadcrumb")?.textContent).toContain(pageA.name);
+      expect(pageItem.querySelector(".page-section > .page-breadcrumb-row > .page-breadcrumb")?.textContent).toContain(pageA.name);
       // Fold toggles sit to the left of the breadcrumb/title.
       const blockToggle = blockItem.querySelector<HTMLButtonElement>(".tab-extra-block-breadcrumb > .tab-extra-toggle")!;
       expect(blockToggle).not.toBeNull();
@@ -135,7 +135,7 @@ describe("split-open mode (sidebar disabled)", () => {
       expect(collapsedPageItem.querySelector(".page-title-row .page-title")?.textContent).toContain(pageA.name);
       const collapsedPageToggle = collapsedPageItem.querySelector<HTMLButtonElement>(".page-title-row .tab-extra-toggle")!;
       expect(collapsedPageToggle.getAttribute("aria-expanded")).toBe("false");
-      expect(collapsedPageItem.querySelector(".page-section > .page-breadcrumb")?.textContent).toContain(pageA.name);
+      expect(collapsedPageItem.querySelector(".page-section > .page-breadcrumb-row > .page-breadcrumb")?.textContent).toContain(pageA.name);
       expect(root.querySelector(".tab-extra-item-page .tab-extra-page-content > .page-section > .page-blocks")).toBeNull();
       collapsedPageToggle.click();
       await expect.poll(() => sidebarRouter.activeTab().extras?.[1]?.collapsed).toBe(false);

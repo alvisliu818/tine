@@ -97,7 +97,7 @@ export function trackViewportAnchor(host: HTMLElement): () => void {
 }
 
 /** The bars that pin to a scroller's top and cover the rows scrolling under them. */
-const STICKY_BARS = ".sticky-ancestor, .page-breadcrumb-sticky, .seen-header";
+const STICKY_BARS = ".sticky-ancestor, .page-breadcrumb-sticky, .page-breadcrumb-row, .seen-header";
 
 /** A place in the scroller the reader is at: the outline row holding it, its share of the row's height
  *  (0 is the row's top; a row re-wraps to more lines at a narrower width, and a line keeps its share of

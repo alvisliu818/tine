@@ -117,6 +117,7 @@ function InlineExtraItem(props: {
   const openFoldMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
+    toggle = event.currentTarget as HTMLButtonElement;
     setMenuPoint({ x: event.clientX, y: event.clientY });
     setMenuOpen(true);
   };
@@ -197,6 +198,7 @@ function InlineExtraItem(props: {
                   routed={false}
                   surface={props.surfaceKey}
                   titleAccessory={toggleButton(true)}
+                  breadcrumbToggle={toggleButton(true)}
                   folded={props.collapsed}
                 />
                 <Show when={!props.collapsed}>

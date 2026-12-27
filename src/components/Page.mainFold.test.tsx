@@ -91,20 +91,28 @@ describe("routed first page fold", () => {
       const title = root.querySelector(".page-title-row h1")!;
       expect(titleToggle!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(titleToggle!.getAttribute("aria-expanded")).toBe("true");
+      const breadcrumbToggle = root.querySelector<HTMLButtonElement>(".page-breadcrumb-row [data-main-page-toggle]");
+      expect(breadcrumbToggle).not.toBeNull();
+      const breadcrumb = mainSection().querySelector(":scope > .page-breadcrumb-row > .page-breadcrumb")!;
+      expect(breadcrumb.textContent).toContain(pageA.name);
+      expect(breadcrumbToggle!.compareDocumentPosition(breadcrumb) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(breadcrumbToggle!.getAttribute("aria-expanded")).toBe("true");
       expect(mainSection().querySelector(":scope > .page-blocks .ls-block")).not.toBeNull();
-      expect(mainSection().querySelector(":scope > .page-breadcrumb")?.textContent).toContain(pageA.name);
 
       titleToggle!.click();
       await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+      expect(breadcrumbToggle!.getAttribute("aria-expanded")).toBe("false");
       expect(root.querySelector("[data-main-page-collapsed]")).toBeNull();
       expect(root.querySelector(".tab-extra-collapsed")).toBeNull();
       expect(root.querySelector(".page-title-row h1")?.textContent).toContain(pageA.name);
-      expect(mainSection().querySelector(":scope > .page-breadcrumb")?.textContent).toContain(pageA.name);
+      expect(mainSection().querySelector(":scope > .page-breadcrumb-row > .page-breadcrumb")?.textContent).toContain(pageA.name);
       expect(mainSection().querySelector(":scope > .page-blocks")).toBeNull();
       expect(mainSection().textContent).not.toContain("Main body");
 
-      root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")!.click();
-      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-title-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
+      // The pinned breadcrumb's fold handle toggles the same page state.
+      breadcrumbToggle!.click();
+      await expect.poll(() => root.querySelector<HTMLButtonElement>(".page-breadcrumb-row [data-main-page-toggle]")?.getAttribute("aria-expanded")).toBe("true");
+      expect(titleToggle!.getAttribute("aria-expanded")).toBe("true");
       expect(mainSection().querySelector(":scope > .page-blocks .ls-block")).not.toBeNull();
     } finally {
       dispose();
