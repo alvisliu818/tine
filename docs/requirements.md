@@ -16,6 +16,7 @@
 | TAB | 标签页右键菜单 | 所有标签页右键菜单包含“设为默认分栏打开标签页”和“折叠所有”；菜单字体、图标与间距更紧凑 |
 | SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐 |
 | NAV | 侧边栏标题大纲 | 点击标题准确滚动到吸顶预留位置下方；窗口化渲染高度变化时自动修正落点；到达稳定后再播放高亮 |
+| ASSET | 未引用媒体清理 | Settings → Files“全部移入回收站”后台批量执行并显示进度；关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 ZIP |
 
 ---
@@ -204,7 +205,21 @@
 
 ---
 
-## 7. 交付与打包
+## 7. 未引用媒体清理
+
+### REQ-ASSET-01 “全部移入回收站”后台批量执行与提速
+
+- Settings → Files → “全部移入回收站”（Trash all）必须作为**单个后台批量任务**执行：关闭设置面板、切换到其他设置标签或继续使用 Tine 都不中断任务；重新打开设置可看到当前进度与最终结果。
+- 任务执行期间显示 `已处理 / 总数` 进度（`settings-trashing-assets-progress`；进度事件同时携带 moved / kept / failed 统计）；结束后自动重新扫描未引用媒体并刷新回收站统计，按“已移入 / 因新引用而保留 / 失败（含未处理）”分别提示结果。切换图谱（绑定失效）或存储关闭后，任务在待处理项之间停止，剩余文件保留在 `assets/`。
+- 每个文件在写锁内仍按最新已发布图谱重新校验引用：扫描后被页面引用的文件保留在 `assets/` 并计入 `kept`；缺失文件、非法名称或单项失败计入 `failed`，不阻断其他文件继续处理。
+- 性能要求：单文件校验改用按 64 KiB 分块流式计算文件修订号（`Store::file_rev`），不再把整个文件读入内存；同一批小文件（最多 16 个且合计不超过 8 MiB）共享一个事务、一次写锁、一次发布和一次变更事件；超过 8 MiB 的大文件单独走单文件路径，并复用已流式读取的修订号，仅在写锁冲突时回退到单文件重读重试路径。批量事务遇到被引用文件导致回滚时将其计入 `kept` 并重试其余文件；其余可干净回滚的失败降级为逐项 `trash_asset` 重试；回滚或发布不完整时停止后续批次并将该批计为失败。
+- 孤儿媒体列表首屏仅渲染前 200 行（`ORPHAN_PAGE_ROWS = 200`），超出部分通过“再显示 N 个 / Show N more”按钮按页展开（每页最多 200 行），避免大量未引用媒体一次性创建全部 DOM 行。
+- I18n：新增 `settings-trashing-assets-progress`、`settings-orphan-list-show-more`（en / zh-CN，并接受 zh-CN 已审核翻译哈希）；前端进度订阅、后台完成 toast 与重开显示、关闭设置后完成等有组件测试覆盖。
+- 实现提交：`5d16765`（`crates/tine-store/src/store.rs`、`crates/tine-graph-features/src/assets.rs`、`src-tauri/src/asset_trash.rs`、`src/components/AssetsSettings.tsx`、`src/backend*.ts`、`src/i18n/*` 等）。
+
+---
+
+## 8. 交付与打包
 
 ### REQ-DELIVERY-01 Windows 免安装便携版
 
@@ -221,13 +236,13 @@
 
 ### 最近交付记录（2026-12-27）
 
-- 构建基线：最新代码 `da3f149`（修复侧边栏“标题大纲”在窗口化页面上的点击定位漂移与高亮提前消失）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,884,144 字节，SHA-256 `2F6AEB58C6D72CFE796F32F60B8AA3DD4B6B4BDA15250AEF170006F81CDEDEA9`。ZIP 内 `Tine-Beta.exe`、解压目录副本、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 65,604,096 字节，SHA-256 均为 `D9F39F0AE2F4C1C664C01FC724E1BD8C9F4BB1EE150745C846932FD838FC50AA`，版本号 `0.10.0-beta.2`。真实 WebView2 验证：因本机已有旧实例运行，使用实际 Release 构建的隔离副本（仅临时替换内嵌 identifier）在隔离图谱验证——`Outline Huge` 的 `Huge heading 150` 最终停在吸顶预留下方 `rowTop=72` 再播放高亮约 1.2 秒；末尾 `Huge heading 159` 到达页面底部滚动上限且可见后再播放高亮；`Outline Test` 的 `Section heading 145` 从顶部和从底部向上定位、快速连点 `145→60` 均取消旧导航并准确定位，`npx tsc --noEmit` 与 11 项组件测试通过。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,317,604 字节，SHA-256 `1E77F6EB6E436A4DE078686C428EAF38A68C29F157092E07CB13CA734B23A674`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源为最新构建 `app-D1pOq-l4.css`、主 JS 资源为 `main-Dh5atxs2.js`。
+- 构建基线：最新代码 `5d16765`（Settings → Files → 未引用媒体“全部移入回收站”改为后台批量任务：关闭设置不中断、进度显示、结束后重扫与 toast；小文件批量事务 + 大文件流式修订号；孤儿列表 200 行分页）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,903,808 字节，SHA-256 `58B1D2A92C24FEDFE3CAFC9E96812CA0F64E66AF332ECF93AA3BD324278F3F7B`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 65,657,856 字节，SHA-256 均为 `45F21DDB20E4691A9EE48202FBE9B8415F320E5F5D8BBA878A8D17F6A6608680`，`--version` 为 `tine 0.10.0-beta.2`；独立 `bundle\portable\Tine-Beta.exe` 因正被运行中的旧实例占用未能覆盖（仍为上一版 65,604,096 字节、SHA-256 `D9F39F0AE2F4C1C664C01FC724E1BD8C9F4BB1EE150745C846932FD838FC50AA`），以最新 ZIP 与 `Tine-Beta-portable` 目录副本为准。真实 WebView2 验证：用实际 ZIP 解压出的 Release 便携副本（仅临时替换内嵌 identifier 避免与本机运行实例的单实例锁冲突，并用隔离图谱与 WebView 数据目录），准备 401 个未引用媒体（390 个顶层小文件、10 个 `assets/nested/` 小文件、1 个 12 MiB 大文件）与 1 个被 `Media.md` 引用的 `used.png`——扫描后首屏只渲染 200 行并显示“再显示 200 个”，展开后共 401 行且包含嵌套文件与 `big-video.bin`；点击“全部移入回收站”看到“正在移入回收站… 0 / 401”，随即按 Esc 关闭设置，任务在后台继续并完成，弹出“已将 401 个未引用文件移入回收站”，`assets/` 仅保留 `used.png`、`logseq/` 下回收站文件共 402 个（含 401 个已移入媒体）；重新打开 Settings → Files 显示“没有未引用的媒体”且回收站统计为 401。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,317,604 字节，SHA-256 `5FFFDFEF96D1049F2FF1241004A662059C6FB86F1A1BF5151CE6D32FF205F897`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内 `lib/arm64-v8a/libtine_lib.so` 内嵌前端资源已确认为最新构建 `app-D1pOq-l4.css`、`main-vpOGoq4n.js`。
 
 ---
 
-## 8. 实现提交索引
+## 9. 实现提交索引
 
 | 提交 | 对应需求 |
 | --- | --- |
@@ -249,8 +264,9 @@
 | `8bfddb6` | REQ-FOLD-07 页面面包屑吸顶固定时左侧显示折叠按钮并折叠页面 |
 | `45652a1` | REQ-FOLD-05 聚焦视图首块自身可折叠（本地折叠，不写 `collapsed::`） |
 | `da3f149` | REQ-NAV-01 侧边栏标题大纲点击定位校正与稳定后高亮 |
+| `5d16765` | REQ-ASSET-01 未引用媒体“全部移入回收站”后台批量任务、流式修订号与分页列表 |
 
-## 9. 变更记录
+## 10. 变更记录
 
 - 2026-12-27：创建需求文档，汇总本轮界面交互、设置项与打包交付需求。
 - 2026-12-27：新增 REQ-TAB-02，标签页右键菜单增加“折叠所有”。
@@ -262,4 +278,4 @@
 - 2026-12-27：更新 2026-12-27 交付记录：按基线 `8b28954` 重新打包桌面便携版与 Android APK，记录最新产物路径、大小、SHA-256、签名与验证结果。
 - 2026-12-27：修正 REQ-FOLD-05：标签页打开的块（含拉平大纲显示）第一个块自身左侧折叠按钮必须能折叠/展开其子树，折叠仅作用于当前聚焦视图且不修改图谱文件（`45652a1`）。
 - 2026-12-27：按基线 `5aab86d` 重新打包桌面端便携 exe/ZIP 与 Android APK，更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
-- 2026-12-27：新增 REQ-NAV-01，修复窗口化页面侧边栏“标题大纲”点击定位漂移与高亮提前消失（`da3f149`）；按基线 `da3f149` 重新打包桌面端便携 exe/ZIP 与 Android APK，并更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
+- 2026-12-27：新增 REQ-ASSET-01，“全部移入回收站”改为后台批量任务（关闭设置不中断、进度、结束后重扫与 toast），小文件批量事务 + 大文件流式修订号、孤儿列表 200 行分页（`5d16765`）；按基线 `5d16765` 重新打包桌面端便携 exe/ZIP 与 Android APK，并更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
