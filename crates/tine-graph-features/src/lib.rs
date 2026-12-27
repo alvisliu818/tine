@@ -52,6 +52,8 @@ pub mod run_revert;
 pub use render::{SheetExport, SheetInput};
 pub mod search;
 pub mod share_admission;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod similar;
 pub mod templates;
 
 use std::io;

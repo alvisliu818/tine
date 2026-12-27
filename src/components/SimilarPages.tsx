@@ -1,0 +1,68 @@
+import { t } from "../i18n";
+import { For, Show, createMemo, type JSX } from "solid-js";
+import { backend } from "../backend";
+import { changed } from "../changeKeys";
+import { createGraphResource } from "../graphResource";
+import { graphOwner, latestOwner, readOwned } from "../owned";
+import { PageRef } from "../render/inline";
+import { readOr } from "../resourceRead";
+import type { SimilarPage } from "../types";
+
+/** The page header's similar-pages rows, rendered directly under the page
+ *  name: exact copies and near duplicates ("Nearly identical") and topic
+ *  neighbours ("Related topic"). Native-only (`similarPages` is absent in
+ *  published exports, so the rows hide there); Guide pages are not in the
+ *  graph and show nothing. The answer covers the whole graph and is refetched
+ *  on each publication (debounced by changeKeys); the host caches the index
+ *  per graph revision, so only the first read after a change pays the O(P)
+ *  rebuild. */
+export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): JSX.Element {
+  const owners = {};
+  const [answer] = createGraphResource(
+    () => props.inGraph && !!backend().similarPages && `${props.name}\0${changed("publication")}`,
+    async () => {
+      const client = backend();
+      if (!client.similarPages) return undefined;
+      const owner = latestOwner(owners, "similar-pages", graphOwner());
+      const fetchSimilar = client.similarPages.bind(client);
+      const result = await readOwned(owner, fetchSimilar(props.name));
+      return result.kind === "stale" ? undefined : result.value;
+    },
+  );
+  const groups = createMemo(() => {
+    const items: SimilarPage[] = readOr(answer, undefined, "similar pages")?.items ?? [];
+    return {
+      near: items.filter((item) => item.relation !== "topic"),
+      topic: items.filter((item) => item.relation === "topic"),
+    };
+  });
+  return (
+    <>
+      <Show when={groups().near.length}>
+        <div class="page-aliases page-similar" data-similar-pages="near" title={t("page-ui-similar-pages-title")}>
+          <span class="page-aliases-label">{t("page-ui-similar-near")}</span>
+          <For each={groups().near}>
+            {(item) => (
+              <span class="alias-chip similar-chip" data-similar-relation={item.relation}
+                title={item.relation === "exact" ? t("page-ui-similar-exact-title") : undefined}>
+                <PageRef name={item.name} alias={item.name} />
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={groups().topic.length}>
+        <div class="page-aliases page-similar" data-similar-pages="topic" title={t("page-ui-similar-topic-title")}>
+          <span class="page-aliases-label">{t("page-ui-similar-topic")}</span>
+          <For each={groups().topic}>
+            {(item) => (
+              <span class="alias-chip similar-chip" data-similar-relation="topic">
+                <PageRef name={item.name} alias={item.name} />
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
+  );
+}

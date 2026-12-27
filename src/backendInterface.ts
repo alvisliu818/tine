@@ -139,6 +139,12 @@ export interface Backend {
    *  names with no file of their own, and the other names a file claims.
    *  O(group); waits for graph load. */
   pageAliasGroup(name: string): Promise<import("./types").AliasGroup>;
+  /** The page header's similar pages of `name`: exact copies, near duplicates
+   *  and topic neighbours over the current published snapshot. Native-only (a
+   *  published export leaves it absent and the header row hides); the host
+   *  caches one index per graph revision, so only the first call after a
+   *  publication pays the O(P) build. */
+  similarPages?(name: string): Promise<import("./types").SimilarPages>;
   /** The page host (STEP3-DESIGN §3; `src-tauri/src/page_commands.rs`): the only
    * page persistence of a window. Only `src/document/host/wiring.ts` calls these
    * (I-1). Mutating commands carry the window's session and a request id and go

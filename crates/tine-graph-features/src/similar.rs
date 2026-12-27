@@ -1,0 +1,627 @@
+//! Similar-page detection over one graph view: exact copies (L1), near
+//! duplicates (L2: block overlap + MinHash shingles), and topic neighbours
+//! (L3: TF-IDF cosine). Reads only the parsed active corpus; no I/O.
+//!
+//! The index is derived state for one published `GraphRev`: its cost is O(P)
+//! over active page text, and `similar_to` is O(P) over stored profiles. The
+//! Tauri layer caches one index per graph slot and revision.
+
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use tine_core::doc::DocBlock;
+use tine_core::model::PageKind;
+use tine_core::refs::page_key;
+use tine_store::WholeGraph;
+
+/// Pages shorter than this (normalized characters) take part in no similarity
+/// relation: tiny stubs ("TODO", a lone tag) would otherwise become twins.
+pub const MIN_CONTENT_CHARS: usize = 8;
+/// L2: minimum block-Dice or MinHash-Jaccard estimate for a near duplicate.
+pub const NEAR_THRESHOLD: f32 = 0.60;
+/// L3: minimum TF-IDF cosine for a topic neighbour.
+pub const TOPIC_THRESHOLD: f32 = 0.30;
+/// L3 also requires this many shared weighted terms, so one repeated rare word
+/// does not link two unrelated pages.
+pub const TOPIC_MIN_SHARED_TERMS: usize = 2;
+pub const MAX_NEAR: usize = 8;
+pub const MAX_TOPIC: usize = 5;
+
+const MINHASH_K: usize = 16;
+const MAX_SHINGLES: usize = 512;
+const MAX_TOKENS: usize = 4096;
+const MAX_TERMS: usize = 96;
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x1000_0000_01b3;
+
+/// One similar page as the page-header row shows it: `relation` is `exact`,
+/// `near` or `topic`; `score` is in 0..=1 (rounded to three decimals).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarPageWire {
+    pub name: String,
+    pub kind: &'static str,
+    pub relation: &'static str,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarPagesWire {
+    pub name: String,
+    pub items: Vec<SimilarPageWire>,
+}
+
+/// Derived profiles for every active page with enough content. Holds no page
+/// documents and no file paths beyond the page id used to skip the query page.
+pub struct SimilarIndex {
+    pages: Vec<PageProfile>,
+}
+
+struct PageProfile {
+    key: String,
+    name: String,
+    kind: &'static str,
+    exact_hash: u64,
+    body_chars: u32,
+    blocks: HashMap<u64, u32>,
+    block_chars: u32,
+    minhash: Option<Box<[u64; MINHASH_K]>>,
+    terms: Vec<(u64, u32)>,
+    vector: Vec<(u64, f32)>,
+}
+
+impl SimilarIndex {
+    /// Build the index from the view's active parsed pages.
+    pub fn build(view: &WholeGraph) -> Self {
+        let corpus = view.corpus(None, true);
+        let mut pages: Vec<PageProfile> = corpus
+            .pages
+            .iter()
+            .filter_map(PageProfile::build)
+            .collect();
+        let page_count = pages.len() as f32;
+        let mut document_frequency: HashMap<u64, u32> = HashMap::new();
+        for page in &pages {
+            for &(term, _) in &page.terms {
+                *document_frequency.entry(term).or_insert(0) += 1;
+            }
+        }
+        for page in &mut pages {
+            let mut vector: Vec<(u64, f32)> = page
+                .terms
+                .iter()
+                .map(|&(term, tf)| {
+                    let df = document_frequency.get(&term).copied().unwrap_or(0) as f32;
+                    let idf = ((page_count + 1.0) / (df + 1.0)).ln() + 1.0;
+                    (term, (1.0 + (tf as f32).ln()) * idf)
+                })
+                .collect();
+            let norm = vector.iter().map(|(_, weight)| weight * weight).sum::<f32>().sqrt();
+            if norm > 0.0 {
+                for (_, weight) in &mut vector {
+                    *weight /= norm;
+                }
+            }
+            page.vector = vector;
+        }
+        Self { pages }
+    }
+
+    /// Similar pages of `name`, exact/near first (score desc), then topic
+    /// neighbours (score desc). Excludes the queried page's own identity.
+    pub fn similar_to(&self, name: &str, max_near: usize, max_topic: usize) -> Vec<SimilarPageWire> {
+        let key = page_key(name);
+        let targets: Vec<&PageProfile> = self.pages.iter().filter(|page| page.key == key).collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+
+        let mut near: Vec<(u8, f32, &PageProfile)> = Vec::new();
+        let mut topic: Vec<(f32, &PageProfile)> = Vec::new();
+        for candidate in &self.pages {
+            if candidate.key == key {
+                continue;
+            }
+            let mut best: Option<(u8, f32, &'static str)> = None;
+            for target in &targets {
+                let found = if candidate.exact_hash == target.exact_hash
+                    && candidate.body_chars == target.body_chars
+                {
+                    Some((0u8, 1.0f32, "exact"))
+                } else {
+                    let near_score = near_score(target, candidate);
+                    if near_score >= NEAR_THRESHOLD {
+                        Some((1u8, near_score, "near"))
+                    } else {
+                        let (cosine, shared_terms) = cosine(&target.vector, &candidate.vector);
+                        (shared_terms >= TOPIC_MIN_SHARED_TERMS && cosine >= TOPIC_THRESHOLD)
+                            .then_some((2u8, cosine, "topic"))
+                    }
+                };
+                let Some(found) = found else { continue };
+                best = match best {
+                    Some(current)
+                        if current.0 < found.0 || (current.0 == found.0 && current.1 >= found.1) =>
+                    {
+                        Some(current)
+                    }
+                    _ => Some(found),
+                };
+            }
+            if let Some((rank, score, _)) = best {
+                if rank <= 1 {
+                    near.push((rank, score, candidate));
+                } else {
+                    topic.push((score, candidate));
+                }
+            }
+        }
+
+        near.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(b.1.total_cmp(&a.1))
+                .then_with(|| a.2.name.cmp(&b.2.name))
+                .then_with(|| a.2.kind.cmp(b.2.kind))
+        });
+        topic.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| a.1.name.cmp(&b.1.name))
+                .then_with(|| a.1.kind.cmp(b.1.kind))
+        });
+
+        let mut out = Vec::new();
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        for &(rank, score, page) in near.iter().take(max_near) {
+            if seen.insert((&page.name, page.kind)) {
+                out.push(similar_wire(page, if rank == 0 { "exact" } else { "near" }, score));
+            }
+        }
+        for &(score, page) in topic.iter() {
+            if out.len() >= max_near + max_topic {
+                break;
+            }
+            if seen.insert((&page.name, page.kind)) {
+                out.push(similar_wire(page, "topic", score));
+            }
+        }
+        out
+    }
+}
+
+fn similar_wire(page: &PageProfile, relation: &'static str, score: f32) -> SimilarPageWire {
+    SimilarPageWire {
+        name: page.name.clone(),
+        kind: page.kind,
+        relation,
+        score: (score * 1000.0).round() / 1000.0,
+    }
+}
+
+/// Wire form of `similar_to` with the default limits.
+pub fn similar_pages_wire(index: &SimilarIndex, name: &str) -> SimilarPagesWire {
+    SimilarPagesWire {
+        name: name.to_owned(),
+        items: index.similar_to(name, MAX_NEAR, MAX_TOPIC),
+    }
+}
+
+impl PageProfile {
+    fn build(page: &tine_core::CorpusPage) -> Option<Self> {
+        let mut blocks_text = Vec::new();
+        collect_doc_blocks(&page.document.roots, &mut blocks_text);
+        if blocks_text.is_empty() {
+            return None;
+        }
+        let body = blocks_text.join("\n");
+        let body_chars = body.chars().count();
+        if body_chars < MIN_CONTENT_CHARS {
+            return None;
+        }
+        let mut blocks: HashMap<u64, u32> = HashMap::new();
+        for text in &blocks_text {
+            let len = text.chars().count() as u32;
+            blocks.entry(hash_str(text)).or_insert(len);
+        }
+        let block_chars: u32 = blocks.values().sum();
+        let tokens_full = tokenize(&body);
+        let tokens = &tokens_full[..tokens_full.len().min(MAX_TOKENS)];
+        let minhash = minhash_signature(tokens).map(Box::new);
+
+        let mut counts: HashMap<u64, u32> = HashMap::new();
+        for &token in tokens {
+            *counts.entry(token).or_insert(0) += 1;
+        }
+        let mut terms: Vec<(u64, u32)> = counts.into_iter().collect();
+        terms.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        terms.truncate(MAX_TERMS);
+        terms.sort_unstable_by_key(|(term, _)| *term);
+
+        Some(Self {
+            key: page_key(&page.name),
+            name: page.name.clone(),
+            kind: match page.kind {
+                PageKind::Journal => "journal",
+                PageKind::Page => "page",
+            },
+            exact_hash: hash_str(&body),
+            body_chars: body_chars as u32,
+            blocks,
+            block_chars,
+            minhash,
+            terms,
+            vector: Vec::new(),
+        })
+    }
+}
+
+/// Block Dice coefficient (character-weighted) and MinHash Jaccard estimate,
+/// whichever is larger.
+fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
+    let (small, large) = if a.blocks.len() <= b.blocks.len() {
+        (&a.blocks, &b.blocks)
+    } else {
+        (&b.blocks, &a.blocks)
+    };
+    let mut common = 0u32;
+    for (hash, len) in small {
+        if large.contains_key(hash) {
+            common += *len;
+        }
+    }
+    let total = a.block_chars + b.block_chars;
+    let dice = if total > 0 {
+        (2.0 * common as f32) / total as f32
+    } else {
+        0.0
+    };
+    let minhash = match (&a.minhash, &b.minhash) {
+        (Some(x), Some(y)) => {
+            let equal = x.iter().zip(y.iter()).filter(|(l, r)| l == r).count();
+            equal as f32 / MINHASH_K as f32
+        }
+        _ => 0.0,
+    };
+    dice.max(minhash)
+}
+
+fn cosine(a: &[(u64, f32)], b: &[(u64, f32)]) -> (f32, usize) {
+    let (mut i, mut j, mut dot, mut shared) = (0usize, 0usize, 0.0f32, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].0.cmp(&b[j].0) {
+            std::cmp::Ordering::Equal => {
+                dot += a[i].1 * b[j].1;
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+        }
+    }
+    (dot, shared)
+}
+
+fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
+    let mut stack: Vec<&DocBlock> = roots.iter().rev().collect();
+    while let Some(block) = stack.pop() {
+        let text = normalize(block.visible_text());
+        if !text.is_empty() {
+            out.push(text);
+        }
+        for child in block.children.iter().rev() {
+            stack.push(child);
+        }
+    }
+}
+
+/// Lowercase + collapse whitespace runs to one space + trim. Punctuation and
+/// inline markup stay so "almost the same" text still differs in fingerprints.
+fn normalize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+        }
+    }
+    out
+}
+
+fn hash_str(text: &str) -> u64 {
+    let mut hash = FNV_OFFSET;
+    for &byte in text.as_bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+fn mix64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff
+    )
+}
+
+fn tokenize(text: &str) -> Vec<u64> {
+    let mut tokens = Vec::new();
+    let mut word = String::new();
+    let mut cjk: Vec<char> = Vec::new();
+    for ch in text.chars() {
+        if is_cjk(ch) {
+            flush_word(&mut word, &mut tokens);
+            cjk.push(ch);
+        } else if ch.is_alphanumeric() {
+            flush_cjk(&mut cjk, &mut tokens);
+            for lower in ch.to_lowercase() {
+                word.push(lower);
+            }
+        } else {
+            flush_word(&mut word, &mut tokens);
+            flush_cjk(&mut cjk, &mut tokens);
+        }
+    }
+    flush_word(&mut word, &mut tokens);
+    flush_cjk(&mut cjk, &mut tokens);
+    tokens
+}
+
+fn flush_word(word: &mut String, tokens: &mut Vec<u64>) {
+    if word.chars().count() >= 2 && !is_stopword(word) {
+        tokens.push(hash_str(word));
+    }
+    word.clear();
+}
+
+fn flush_cjk(chars: &mut Vec<char>, tokens: &mut Vec<u64>) {
+    if chars.is_empty() {
+        return;
+    }
+    if chars.len() == 1 {
+        let text = chars[0].to_string();
+        if !is_stopword(&text) {
+            tokens.push(hash_str(&text));
+        }
+    } else {
+        let mut pair = String::with_capacity(8);
+        for window in chars.windows(2) {
+            pair.clear();
+            pair.push(window[0]);
+            pair.push(window[1]);
+            if !is_stopword(&pair) {
+                tokens.push(hash_str(&pair));
+            }
+        }
+    }
+    chars.clear();
+}
+
+fn is_stopword(word: &str) -> bool {
+    matches!(
+        word,
+        "an" | "and"
+            | "are"
+            | "as"
+            | "at"
+            | "be"
+            | "been"
+            | "but"
+            | "by"
+            | "can"
+            | "could"
+            | "did"
+            | "do"
+            | "does"
+            | "for"
+            | "from"
+            | "had"
+            | "has"
+            | "have"
+            | "he"
+            | "her"
+            | "his"
+            | "how"
+            | "if"
+            | "in"
+            | "into"
+            | "is"
+            | "it"
+            | "its"
+            | "me"
+            | "my"
+            | "no"
+            | "not"
+            | "of"
+            | "on"
+            | "or"
+            | "our"
+            | "she"
+            | "so"
+            | "that"
+            | "the"
+            | "their"
+            | "them"
+            | "then"
+            | "there"
+            | "these"
+            | "they"
+            | "this"
+            | "to"
+            | "was"
+            | "we"
+            | "were"
+            | "what"
+            | "when"
+            | "where"
+            | "which"
+            | "who"
+            | "will"
+            | "with"
+            | "would"
+            | "you"
+            | "your"
+            | "我们"
+            | "这个"
+            | "那个"
+            | "一个"
+            | "可以"
+            | "没有"
+            | "就是"
+            | "如果"
+            | "因为"
+            | "所以"
+            | "但是"
+            | "然后"
+            | "还是"
+            | "以及"
+            | "或者"
+            | "不是"
+            | "这些"
+            | "那些"
+            | "什么"
+            | "怎么"
+            | "如何"
+            | "已经"
+    )
+}
+
+fn minhash_signature(tokens: &[u64]) -> Option<[u64; MINHASH_K]> {
+    if tokens.len() < 3 {
+        return None;
+    }
+    let shingles: Vec<u64> = tokens
+        .windows(3)
+        .map(|window| mix64(window[0] ^ window[1].rotate_left(21) ^ window[2].rotate_left(42)))
+        .collect();
+    let seeds: [u64; MINHASH_K] = std::array::from_fn(|i| {
+        mix64(0x243f_6a88_85a3_08d3 ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    });
+    let mut signature = [u64::MAX; MINHASH_K];
+    let step = shingles.len().div_ceil(MAX_SHINGLES);
+    for &shingle in shingles.iter().step_by(step) {
+        for i in 0..MINHASH_K {
+            let value = mix64(shingle ^ seeds[i]);
+            if value < signature[i] {
+                signature[i] = value;
+            }
+        }
+    }
+    Some(signature)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_index(pages: &[(&str, &str)]) -> SimilarIndex {
+        let files: Vec<(String, Vec<u8>)> = pages
+            .iter()
+            .map(|(name, body)| (format!("pages/{name}.md"), body.as_bytes().to_vec()))
+            .collect();
+        let (graph, _) = WholeGraph::from_files(files, Vec::new(), true).unwrap();
+        SimilarIndex::build(&graph)
+    }
+
+    #[test]
+    fn exact_copies_ignore_case_whitespace_and_properties() {
+        let index = build_index(&[
+            (
+                "Alpha",
+                "- The release checklist covers sync\n  id:: 11111111-1111-4111-8111-111111111111\n- verify every workspace\n- run the full test suite\n",
+            ),
+            (
+                "Beta",
+                "- the   RELEASE checklist covers sync\n- verify every workspace\n- run the full test suite\n",
+            ),
+            ("Gamma", "- cooking tomato soup\n- simmer onions and garlic\n"),
+        ]);
+        let items = index.similar_to("alpha", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(
+            items,
+            vec![SimilarPageWire {
+                name: "Beta".into(),
+                kind: "page",
+                relation: "exact",
+                score: 1.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn near_duplicate_with_one_changed_block() {
+        let base: String = (0..10)
+            .map(|i| format!("- section {i} explains the workflow step {i} in detail\n"))
+            .collect();
+        let changed = base.replace(
+            "- section 7 explains the workflow step 7 in detail",
+            "- section 7 now points at a completely different procedure",
+        );
+        let index = build_index(&[("Origin", &base), ("Copy", &changed)]);
+        let items = index.similar_to("Origin", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].name, "Copy");
+        assert_eq!(items[0].relation, "near");
+        assert!(items[0].score >= 0.8 && items[0].score < 1.0, "{items:?}");
+    }
+
+    #[test]
+    fn topic_neighbours_share_vocabulary_without_duplicate_blocks() {
+        let index = build_index(&[
+            (
+                "Ownership",
+                "- Rust ownership and borrowing keep memory safety\n- Lifetimes prevent dangling references in safe code\n",
+            ),
+            (
+                "Borrowing",
+                "- Memory safety in Rust depends on ownership rules\n- Borrowing and lifetimes stop dangling references\n",
+            ),
+            (
+                "Soup",
+                "- tomato soup needs onions garlic and basil\n- simmer gently until the vegetables soften\n",
+            ),
+        ]);
+        let items = index.similar_to("Ownership", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            items.iter().any(|item| item.name == "Borrowing" && item.relation == "topic"),
+            "{items:?}"
+        );
+        assert!(!items.iter().any(|item| item.name == "Soup"), "{items:?}");
+    }
+
+    #[test]
+    fn short_pages_and_self_are_never_reported() {
+        let index = build_index(&[
+            ("Stub", "- TODO\n"),
+            ("Empty", "- \n"),
+            ("Real", "- a real page with enough content to index\n"),
+        ]);
+        assert!(index.similar_to("Stub", MAX_NEAR, MAX_TOPIC).is_empty());
+        assert!(index.similar_to("Real", MAX_NEAR, MAX_TOPIC).is_empty());
+        assert!(index.similar_to("Missing", MAX_NEAR, MAX_TOPIC).is_empty());
+    }
+
+    #[test]
+    fn identical_content_matches_regardless_of_name_case() {
+        let index = build_index(&[
+            ("Daily Log 2026", "- planned the release and verified the sync run\n- noted follow ups for tomorrow\n"),
+            ("Daily Log 2026 copy", "- planned the release and verified the sync run\n- noted follow ups for tomorrow\n"),
+        ]);
+        let items = index.similar_to("daily log 2026", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].relation, "exact");
+    }
+}

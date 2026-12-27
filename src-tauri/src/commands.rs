@@ -19,6 +19,7 @@ use tine_graph_features::inventory_wire::{
     PageInventoryWire, PageModifiedWire, ResolvedWire,
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
+use tine_graph_features::similar::{similar_pages_wire, SimilarIndex, SimilarPagesWire};
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
 #[cfg(test)]
@@ -322,6 +323,39 @@ pub(crate) async fn page_alias_group(
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))
             .map(|view| alias_group_wire(&view, &name))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The page header's similar pages of `name`: exact copies, near duplicates,
+/// and topic neighbours over the current published snapshot. The index is
+/// cached per graph slot revision; the first call after a publication rebuilds
+/// it on the blocking pool (O(P) over active page text, no I/O beyond the
+/// already-parsed corpus).
+#[tauri::command]
+pub(crate) async fn similar_pages(
+    name: String,
+    state: GraphContext<'_>,
+) -> Result<SimilarPagesWire, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let view = slot
+            .store
+            .whole_graph()
+            .map_err(|e| format!("graph load failed: {e:?}"))?;
+        let rev = view.rev();
+        let mut cached = slot.similar_pages.lock().unwrap();
+        let index = match cached.as_ref() {
+            Some((cached_rev, index)) if *cached_rev == rev => Arc::clone(index),
+            _ => {
+                let built = Arc::new(SimilarIndex::build(&view));
+                *cached = Some((rev, Arc::clone(&built)));
+                built
+            }
+        };
+        drop(cached);
+        Ok(similar_pages_wire(&index, &name))
     })
     .await
     .map_err(|error| error.to_string())?

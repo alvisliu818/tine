@@ -37,6 +37,7 @@ import { zoomRootFoldSurface } from "./block/viewFold";
 import { bindOutlineSelection, createOutlineOwner, OutlineBlankOwner, registerOutlineBlankZone } from "../outlineSelectionTarget";
 import { TaggedPages } from "./TaggedPages";
 import { AliasGroupHeader } from "./AliasGroup";
+import { SimilarPagesHeader } from "./SimilarPages";
 import { LinkedReferences } from "./LinkedReferences";
 import { observeNear, unobserveNear } from "../lazyObserve";
 import { FailureBoundary } from "./FailureBoundary";
@@ -1606,6 +1607,9 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
         </Show>
         </div>
       </div>
+      <Show when={!props.folded}>
+        <SimilarPagesHeader name={props.page.name} inGraph={!props.page.guide} />
+      </Show>
       <Show when={!isPublishedExport() && !props.page.guide}>
         <PageBreadcrumbRow toggle={props.breadcrumbToggle} folded={props.folded}>
           <PageBreadcrumb

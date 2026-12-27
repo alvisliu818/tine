@@ -81,6 +81,9 @@ export const OPTIONAL_METHODS = new Set([
   "retireDraft",
   // GH #181: external Tine links need the native URL handler; a published guide has none.
   "tineLinks",
+  // Page-header similar pages are an editor-surface read; a read-only export
+  // hides the row (the browser fallback never calls it).
+  "similarPages",
   // CLI slice 2: only a native window answers its graph owner's flush requests.
   "onOwnerFlushRequest",
   "onOwnerPageRenamed",

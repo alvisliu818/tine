@@ -243,6 +243,25 @@ export interface AliasGroup {
   pages: string[];
 }
 
+/** How one page in the page header's similar row relates to the open page:
+ *  identical content (`exact`), near duplicate (`near`), or shared topic
+ *  vocabulary (`topic`); `score` is in 0..1. */
+export type SimilarRelation = "exact" | "near" | "topic";
+
+export interface SimilarPage {
+  name: string;
+  kind: PageKind;
+  relation: SimilarRelation;
+  score: number;
+}
+
+/** `similar_pages` result: similar pages of `name`, exact/near first then
+ *  topic neighbours, each group sorted by descending score. */
+export interface SimilarPages {
+  name: string;
+  items: SimilarPage[];
+}
+
 /** Why the backend refused a rename the user can act on
  *  (`pages::RenameBlocked`, model r6): the new name is inside the page's own
  *  namespace and used (CM-OWN-CHILD, M-Q6), its file belongs to another page

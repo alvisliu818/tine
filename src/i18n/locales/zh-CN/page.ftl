@@ -97,3 +97,9 @@ obsidian-property-type-text = 文本
 page-properties-readonly-title = 页面属性只读（可在插件设置中关闭）
 page-yaml-edit-title = 编辑当前页完整 YAML frontmatter
 page-yaml-edit = 完整 YAML
+# 页面标题下方的相似文档行。
+page-ui-similar-pages-title = 与当前页面内容几乎重复的文件，点击链接打开该文件。
+page-ui-similar-near = 几乎重复
+page-ui-similar-exact-title = 忽略空白与大小写后内容完全相同。
+page-ui-similar-topic-title = 与当前页面主题词汇相近的文件。
+page-ui-similar-topic = 主题相近

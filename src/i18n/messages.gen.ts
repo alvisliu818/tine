@@ -1683,6 +1683,11 @@ export interface MessageArgs {
   "page-ui-read-only-this-org-file-uses-a-structure-tine": {};
   "page-ui-rename-failed": { "value1": string | number };
   "page-ui-show-tagged-blocks-as-a-table": {};
+  "page-ui-similar-exact-title": {};
+  "page-ui-similar-near": {};
+  "page-ui-similar-pages-title": {};
+  "page-ui-similar-topic": {};
+  "page-ui-similar-topic-title": {};
   "page-ui-table": {};
   "page-ui-tag-table-couldn-t-load": { "error": string | number };
   "page-ui-tine-can-t-reproduce-this-org-file-byte-for": {};

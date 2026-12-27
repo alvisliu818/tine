@@ -62,3 +62,9 @@ obsidian-property-type-text = text
 page-properties-readonly-title = Page properties are read-only (turn it off in the plugin settings)
 page-yaml-edit-title = Edit this page's whole YAML frontmatter
 page-yaml-edit = Full YAML
+# The page header's similar-pages rows, directly under the page name.
+page-ui-similar-pages-title = Pages whose content is nearly identical to this page. Each link opens that page.
+page-ui-similar-near = Nearly identical
+page-ui-similar-exact-title = Identical content after whitespace and case normalization.
+page-ui-similar-topic-title = Pages that share the main topic words of this page.
+page-ui-similar-topic = Related topic

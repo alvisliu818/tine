@@ -3611,6 +3611,18 @@ html[data-system-insets="native-viewport"] {
   color: var(--text-secondary);
   border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
 }
+/* The page header's similar-pages rows (SimilarPages.tsx), directly under the
+   page name: same chip rhythm as the alias rows, a little tighter. */
+.page-similar {
+  margin: -2px 0 6px;
+}
+.page-similar .alias-chip a {
+  color: inherit;
+}
+.page-similar .alias-chip:hover {
+  border-color: var(--link-color);
+  color: var(--link-color);
+}
 
 .prop-row {
   padding: 1px 0;

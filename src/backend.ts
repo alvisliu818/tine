@@ -351,6 +351,9 @@ class TauriBackend implements Backend {
   pageAliasGroup(name: string) {
     return this.call<import("./types").AliasGroup>("page_alias_group", { name });
   }
+  similarPages(name: string) {
+    return this.call<import("./types").SimilarPages>("similar_pages", { name });
+  }
   pageWindowReloaded() {
     return this.call<{ session: number; nextId: number }>("page_window_reloaded");
   }

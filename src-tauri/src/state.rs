@@ -26,6 +26,15 @@ pub(crate) struct GraphSlot {
     /// Latest `((` request per transport lane for this window binding.
     pub(crate) block_search_lanes: tine_graph_features::search::SearchLanes,
     pub(crate) block_dates: Mutex<crate::owner::seen::last_changed::Cache>,
+    /// Latest similar-page index, keyed by the graph revision it was built at:
+    /// the page header's read reuses it until the next publication. Rebuilds
+    /// are O(P) over active page text; the index holds profiles only.
+    pub(crate) similar_pages: Mutex<
+        Option<(
+            tine_store::GraphRev,
+            Arc<tine_graph_features::similar::SimilarIndex>,
+        )>,
+    >,
     /// One cancellation flag per in-flight IR query run (`query_run`,
     /// `query_explain_empty`, the owner's `query` verb). Revoking the binding
     /// sets every one, so a graph switch or close stops a running query
@@ -191,6 +200,7 @@ impl GraphSlot {
             store: store.into(),
             block_search_lanes: tine_graph_features::search::SearchLanes::default(),
             block_dates: Default::default(),
+            similar_pages: Default::default(),
             query_runs: QueryRuns::default(),
             root_key,
             binding_generation: NEXT_BINDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

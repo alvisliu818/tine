@@ -1,0 +1,92 @@
+// Similar-pages rows under the page title: exact/near duplicates and topic
+// neighbours are separate rows of real page links, and clicking one opens it.
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { PageView } from "./Page";
+import { applySidebarSession } from "../ui";
+import { backend } from "../backend";
+import { initParser } from "../render/parse";
+import { loadSingle } from "../document/workingSet";
+import { resetStore } from "../document";
+import { mainPaneRouter, resetTabsToJournals, route } from "../router";
+import { refreshPageIndex, resetPageIndex } from "../pageIndex";
+import type { PageInventoryEntry, SimilarPages } from "../types";
+
+vi.mock("./LinkedReferences", () => ({ LinkedReferences: () => <div class="linked-references">Linked References</div> }));
+vi.mock("./UnlinkedReferences", () => ({ UnlinkedReferences: () => <div>Unlinked References</div> }));
+vi.mock("./TaggedPages", () => ({ TaggedPages: () => null }));
+beforeAll(initParser);
+afterEach(() => {
+  applySidebarSession({ right: false, items: [] });
+  resetStore();
+  resetTabsToJournals();
+  resetPageIndex();
+  vi.restoreAllMocks();
+  document.body.replaceChildren();
+});
+
+const existing = (name: string): PageInventoryEntry => ({
+  key: name.toLowerCase(), name, is_journal: false, day: null,
+  target: { kind: "existing", id: `pages/${name}.md`, others: [] },
+});
+
+async function pagesGraph() {
+  const names = ["Target", "Copy", "Close", "Topic"];
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: names.map(existing) });
+  await refreshPageIndex();
+  const page = (name: string) => ({ id: `pages/${name}.md`, name, title: name, kind: "page" as const, pre_block: null, blocks: [] });
+  const pages = Object.fromEntries(names.map((name) => [name, page(name)]));
+  vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name as keyof typeof pages] ?? null);
+  vi.spyOn(backend(), "getPageByPath").mockImplementation(async (path) => Object.values(pages).find((dto) => dto.id === path) ?? null);
+  vi.spyOn(backend(), "pageAliasGroup").mockResolvedValue({ aliases: [], pages: [] });
+  for (const dto of Object.values(pages)) loadSingle(dto);
+}
+
+const names = (host: HTMLElement, selector: string) =>
+  [...host.querySelectorAll(`${selector} a.page-ref`)].map((link) => link.textContent);
+
+function mountMain(name: string) {
+  mainPaneRouter.openPage(name, "page");
+  const host = document.createElement("div");
+  document.body.append(host);
+  return { host, dispose: render(() => <PageView />, host) };
+}
+
+it("shows nearly-identical and related-topic rows under the page title and opens the clicked page", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
+    expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+    expect(host.querySelector("[data-similar-pages='near']")?.textContent).toContain("Nearly identical");
+    expect(host.querySelector("[data-similar-pages='topic']")?.textContent).toContain("Related topic");
+    expect(host.querySelector("[data-similar-relation='exact']")).toBeTruthy();
+    // Rows sit below the page title (DOM order).
+    const title = host.querySelector("h1.page-title")!;
+    const row = host.querySelector("[data-similar-pages='near']")!;
+    expect(title.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(similar).toHaveBeenCalledWith("Target");
+    ([...host.querySelectorAll<HTMLElement>("[data-similar-pages='near'] a.page-ref")].find((el) => el.textContent === "Close")!).click();
+    expect(route()).toMatchObject({ kind: "page", name: "Close" });
+  } finally { dispose(); }
+});
+
+it("hides both rows when a page has no similar pages", async () => {
+  await pagesGraph();
+  const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({ name: "Target", items: [] });
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(similar).toHaveBeenCalledWith("Target"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.querySelector(".page-similar")).toBeNull();
+  } finally { dispose(); }
+});
