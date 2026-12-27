@@ -275,6 +275,58 @@ it("scrolls the target row below the sticky ancestor pins", () => {
   }
 });
 
+it("corrects the landing after windowed layout drift before flashing", async () => {
+  const root = { ...blk("root", "Root heading"), heading_level: 1 };
+  loadSingle(page("Bread", [root]));
+  mainPaneRouter.openPage("Bread", "page", { inPlace: true });
+  const scope = document.body.appendChild(document.createElement("div"));
+  scope.className = "main-content";
+  scope.style.overflowY = "auto";
+  scope.style.setProperty("--breadcrumb-sticky-height", "30px");
+  let scrollTop = 0;
+  let drift = 0;
+  Object.defineProperties(scope, {
+    scrollHeight: { value: 4000, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+    scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = value; }, configurable: true },
+  });
+  scope.getBoundingClientRect = () => ({ top: 0, left: 0, width: 800, height: 500 } as DOMRect);
+  const block = document.createElement("div");
+  block.className = "ls-block";
+  block.dataset.blockId = "root";
+  const row = document.createElement("div");
+  row.className = "block-main";
+  row.getBoundingClientRect = () => ({ top: 500 + drift - scrollTop, left: 0, width: 800, height: 30 } as DOMRect);
+  scope.scrollTo = vi.fn((options?: ScrollToOptions) => {
+    // The smooth scroll aimed with estimated heights: it stops short and the
+    // lazy windows that mounted on the way push the heading further down.
+    scrollTop = Math.min(options?.top ?? 0, 300);
+    drift = 150;
+    scope.dispatchEvent(new Event("scrollend"));
+  });
+  block.append(row);
+  scope.append(block);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SidebarBreadcrumb />, host);
+  try {
+    const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
+      .find((r) => r.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root heading")!;
+    rootRow.click();
+    expect(scope.scrollTo).toHaveBeenCalledWith({ top: 468, behavior: "smooth" });
+    expect(block.classList.contains("block-flash")).toBe(false);
+    // The heading starts at 500 and should rest at 30 + 2; after the drift it
+    // sits at 350 until the corrected scrollTop (618) brings it back to 32.
+    await vi.waitFor(() => {
+      expect(scope.scrollTop).toBe(618);
+      expect(block.classList.contains("block-flash")).toBe(true);
+    });
+  } finally {
+    dispose();
+    host.remove();
+    scope.remove();
+  }
+});
+
 it("clicking a heading clears selection but keeps that heading current in the outline", () => {
   const root = {
     ...blk("root", "Root"),

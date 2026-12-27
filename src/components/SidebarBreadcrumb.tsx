@@ -38,20 +38,23 @@ type PageOutline = { key: string; label: string; children: CrumbNode[] };
 
 const [expanded, setExpanded] = createSignal(true);
 const FLASH_MS = 1200;
-const SCROLL_QUIET_MS = 160;
-const SCROLL_CAP_MS = 4000;
+const SCROLL_QUIET_MS = 100;
+const SCROLL_VERIFY_MS = 90;
+const SCROLL_RETRY_MS = 50;
+const SCROLL_CAP_MS = 6000;
+const SCROLL_MAX_ROUNDS = 24;
+const SCROLL_TOLERANCE_PX = 1.5;
 const STICKY_ROW = 30;
 const PIN_CLEARANCE = 2;
 
-/** Scroll `row` just below the sticky ancestor pins. The browser's
+type HeadingPlacement = { element: HTMLElement; row: HTMLElement };
+
+/** The viewport y where `row` should rest: just below the scroll padding, the
+ * sticky page chrome and any sticky ancestor pins. The browser's
  * scrollIntoView aligns a sticky-parent row with its own pin slot, so the
  * row's pin (and its sticky descendants' pins) can cover it immediately; a
  * small clearance keeps the actual row visible below the ancestor bars. */
-function scrollBelowPins(row: HTMLElement, scroller: HTMLElement | null): void {
-  if (!scroller || typeof scroller.scrollTo !== "function") {
-    row.scrollIntoView({ block: "start", behavior: "smooth" });
-    return;
-  }
+function headingTop(row: HTMLElement, scroller: HTMLElement): number {
   const zoom = cssInterfaceZoom() || 1;
   const style = windowOf(scroller).getComputedStyle(scroller);
   const reserved = Math.max(
@@ -64,9 +67,201 @@ function scrollBelowPins(row: HTMLElement, scroller: HTMLElement | null): void {
     if (el.hasAttribute("data-sticky-parent")) pins++;
   }
   const view = scroller.getBoundingClientRect();
-  const top = view.top + (scroller.clientTop + reserved + pins * STICKY_ROW) * zoom + PIN_CLEARANCE * zoom;
-  const delta = row.getBoundingClientRect().top - top;
-  scroller.scrollTo({ top: scroller.scrollTop + delta / zoom, behavior: "smooth" });
+  return view.top + (scroller.clientTop + reserved + pins * STICKY_ROW) * zoom + PIN_CLEARANCE * zoom;
+}
+
+function locateHeading(scope: HTMLElement, blockId: string): HeadingPlacement | null {
+  const element = scope.querySelector<HTMLElement>(`.ls-block[data-block-id="${blockId}"]`);
+  if (!element) return null;
+  // `.ls-block` contains the whole descendant subtree; scroll the block's
+  // own row below its sticky ancestors rather than its whole subtree.
+  const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
+  return { element, row };
+}
+
+/** Keep `row` aligned under the sticky chrome until the windowed outline's
+ * lazy windows have mounted and measured along the way. A single smooth
+ * scrollTo aims at today's layout: every intermediate window that mounts
+ * replaces an estimate with its real height, and the target drifts (or the
+ * initial target was clamped to an underestimated scrollHeight), so the
+ * browser stops short of the heading. Keep the smooth first leg, then after
+ * it settles re-measure and snap the remaining distance until the heading is
+ * actually resting in place; only flash after a short verification wait shows
+ * no further drift. */
+function followScrollerHeading(
+  scope: HTMLElement,
+  blockId: string,
+  first: HeadingPlacement,
+  scroller: HTMLElement,
+): () => void {
+  let stopped = false;
+  let landed = false;
+  let active = first;
+  let rounds = 0;
+  const started = Date.now();
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  let verify: ReturnType<typeof setTimeout> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  let remove: ReturnType<typeof setTimeout> | undefined;
+
+  const detach = () => {
+    scroller.removeEventListener("scroll", onScroll);
+    scroller.removeEventListener("scrollend", onScrollEnd);
+    scroller.removeEventListener("wheel", onUserInput);
+    scroller.removeEventListener("touchstart", onUserInput);
+    scroller.removeEventListener("pointerdown", onUserInput);
+  };
+  const stop = () => {
+    stopped = true;
+    detach();
+    clearTimeout(quiet);
+    clearTimeout(verify);
+    clearTimeout(retry);
+    clearTimeout(cap);
+    clearTimeout(remove);
+    quiet = verify = retry = cap = remove = undefined;
+    active.element.classList.remove("block-flash");
+  };
+
+  const geometry = (row: HTMLElement) => {
+    const zoom = cssInterfaceZoom() || 1;
+    const delta = row.getBoundingClientRect().top - headingTop(row, scroller);
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const want = Math.min(Math.max(scroller.scrollTop + delta / zoom, 0), max);
+    const canMove = Math.abs(want - scroller.scrollTop) > 0.5;
+    return { delta, want, canMove };
+  };
+
+  const ensure = (): HeadingPlacement | null => {
+    let found = locateHeading(scope, blockId);
+    if (!found) {
+      revealOutlineBlock(blockId, scope);
+      found = locateHeading(scope, blockId);
+    }
+    if (found) active = found;
+    return found;
+  };
+
+  const flash = () => {
+    if (stopped || landed) return;
+    landed = true;
+    detach();
+    clearTimeout(quiet);
+    clearTimeout(verify);
+    clearTimeout(retry);
+    clearTimeout(cap);
+    quiet = verify = retry = cap = undefined;
+    const element = active.element;
+    if (!element.isConnected) return;
+    // Restart the CSS animation when the same row is clicked twice.
+    void element.offsetWidth;
+    element.classList.add("block-flash");
+    remove = setTimeout(() => {
+      element.classList.remove("block-flash");
+      remove = undefined;
+    }, FLASH_MS);
+  };
+
+  const armQuiet = (ms: number) => {
+    clearTimeout(quiet);
+    quiet = setTimeout(settle, ms);
+  };
+  function onScroll(): void {
+    if (!stopped && !landed) armQuiet(SCROLL_QUIET_MS);
+  }
+  function onScrollEnd(): void {
+    if (!stopped && !landed) armQuiet(30);
+  }
+  function onUserInput(): void {
+    if (!stopped && !landed) stop();
+  }
+
+  const aim = (want: number, smooth: boolean) => {
+    if (stopped || landed) return;
+    // A loop that somehow never converges still ends and flashes where it is.
+    if (rounds++ >= SCROLL_MAX_ROUNDS || Date.now() - started >= SCROLL_CAP_MS) {
+      flash();
+      return;
+    }
+    if (smooth) scroller.scrollTo({ top: want, behavior: "smooth" });
+    else scroller.scrollTop = want;
+    armQuiet(SCROLL_QUIET_MS);
+  };
+
+  const confirm = () => {
+    if (stopped || landed) return;
+    verify = undefined;
+    const found = ensure();
+    if (!found) {
+      if (Date.now() - started >= SCROLL_CAP_MS) {
+        flash();
+        return;
+      }
+      retry = setTimeout(settle, SCROLL_RETRY_MS);
+      return;
+    }
+    const { delta, want, canMove } = geometry(found.row);
+    if (Math.abs(delta) <= SCROLL_TOLERANCE_PX || !canMove || Date.now() - started >= SCROLL_CAP_MS) {
+      flash();
+      return;
+    }
+    aim(want, false);
+  };
+
+  const settle = () => {
+    if (stopped || landed) return;
+    quiet = undefined;
+    const found = ensure();
+    if (!found) {
+      if (Date.now() - started >= SCROLL_CAP_MS) {
+        flash();
+        return;
+      }
+      retry = setTimeout(settle, SCROLL_RETRY_MS);
+      return;
+    }
+    const { delta, want, canMove } = geometry(found.row);
+    if (Math.abs(delta) <= SCROLL_TOLERANCE_PX || !canMove) {
+      // Let IntersectionObserver mounts around the target land before trusting
+      // this position; anything later that shifts the row re-aims.
+      verify = setTimeout(confirm, SCROLL_VERIFY_MS);
+      return;
+    }
+    aim(want, false);
+  };
+
+  scroller.addEventListener("scroll", onScroll, { passive: true });
+  scroller.addEventListener("scrollend", onScrollEnd);
+  scroller.addEventListener("wheel", onUserInput, { passive: true });
+  scroller.addEventListener("touchstart", onUserInput, { passive: true });
+  scroller.addEventListener("pointerdown", onUserInput);
+  cap = setTimeout(() => {
+    if (stopped || landed) return;
+    clearTimeout(quiet);
+    settle();
+  }, SCROLL_CAP_MS);
+
+  const initial = geometry(first.row);
+  if (Math.abs(initial.delta) <= SCROLL_TOLERANCE_PX || !initial.canMove) {
+    // Already in place, or the scroller cannot move at all: no scroll event
+    // will arrive to settle on.
+    flash();
+  } else {
+    aim(initial.want, true);
+  }
+  return stop;
+}
+
+/** Click-to-heading navigation. The non-scrolling fallbacks keep the old
+ * behavior (scrollIntoView + wait for its scroll events). */
+function navigateToHeading(scope: HTMLElement, blockId: string, first: HeadingPlacement): () => void {
+  const scroller = nearestScrollableY(first.row);
+  if (!scroller || typeof scroller.scrollTo !== "function") {
+    first.row.scrollIntoView({ block: "start", behavior: "smooth" });
+    return flashAfterScroll(first.element, scroller);
+  }
+  return followScrollerHeading(scope, blockId, first, scroller);
 }
 
 /** Begin the flash only once the smooth scroll settles: scrollend is
@@ -131,9 +326,17 @@ export function SidebarBreadcrumb(): JSX.Element {
    *  editor, so the live selection can disappear between mousedown and click;
    *  this keeps the outline on the level the person just chose. */
   const [pinnedId, setPinnedId] = createSignal<string | null>(null);
-  createEffect(on(pageName, () => { setPinnedId(null); setCollapsedIds(new Set<string>()); }));
-  let stopFlash: (() => void) | undefined;
-  onCleanup(() => stopFlash?.());
+  let stopNavigation: (() => void) | undefined;
+  const cancelNavigation = () => {
+    stopNavigation?.();
+    stopNavigation = undefined;
+  };
+  createEffect(on(pageName, () => {
+    cancelNavigation();
+    setPinnedId(null);
+    setCollapsedIds(new Set<string>());
+  }));
+  onCleanup(cancelNavigation);
 
   /** The caret/edit target in this page, matching the horizontal bar's rule:
    *  an active edit wins, then the single selection, then any selected block. */
@@ -287,6 +490,7 @@ export function SidebarBreadcrumb(): JSX.Element {
   });
 
   const jump = (node: CrumbNode) => {
+    cancelNavigation();
     setPinnedId(node.blockId);
     // Navigating from the outline only reveals and flashes the heading; it
     // must not enter block selection or leave an unrelated block selected.
@@ -299,20 +503,24 @@ export function SidebarBreadcrumb(): JSX.Element {
     ) ?? owner.document.querySelector<HTMLElement>(".main-content");
     if (!scope) return;
     let tries = 0;
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let stopScroll: (() => void) | undefined;
     const reveal = () => {
+      if (stopped) return;
       revealOutlineBlock(node.blockId, scope);
-      const element = scope.querySelector<HTMLElement>(`.ls-block[data-block-id="${node.blockId}"]`);
-      if (!element) {
-        if (tries++ < 20) setTimeout(reveal, 50);
+      const found = locateHeading(scope, node.blockId);
+      if (!found) {
+        if (tries++ < 20) retry = setTimeout(reveal, 50);
         return;
       }
-      // `.ls-block` contains the whole descendant subtree; scroll the block's
-      // own row below its sticky ancestors rather than its whole subtree.
-      const row = element.querySelector<HTMLElement>(":scope > .block-main") ?? element;
-      const scroller = nearestScrollableY(row);
-      scrollBelowPins(row, scroller);
-      stopFlash?.();
-      stopFlash = flashAfterScroll(element, scroller);
+      stopScroll = navigateToHeading(scope, node.blockId, found);
+    };
+    stopNavigation = () => {
+      stopped = true;
+      clearTimeout(retry);
+      stopScroll?.();
+      stopScroll = undefined;
     };
     reveal();
   };
