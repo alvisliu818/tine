@@ -3623,6 +3623,21 @@ html[data-system-insets="native-viewport"] {
   border-color: var(--link-color);
   color: var(--link-color);
 }
+.page-similar-footer {
+  margin: -4px 0 8px;
+}
+.similar-overview-open {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.similar-overview-open:hover {
+  color: var(--link-color);
+  text-decoration: underline;
+}
 
 .prop-row {
   padding: 1px 0;

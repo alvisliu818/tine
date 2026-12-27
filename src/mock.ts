@@ -16,6 +16,7 @@ import { mockQuickShareCommands } from "./mockQuickShare";
 import { mockGitCommands } from "./mockGit";
 import { mockPageHost } from "./mockPageHost";
 import { mockSimilarPages } from "./mockSimilarPages";
+import { mockSimilarOverview } from "./mockSimilarOverview";
 import { createMockCaptureReceipts } from "./mockCaptureReceipts";
 import type { BlockDto, Highlight, PdfState } from "./types";
 import { SAMPLE_PDF_B64 } from "./sample-pdf";
@@ -88,6 +89,9 @@ export function mockBackend(options: MockOptions = {}): Backend {
     ...pageHost,
     async similarPages(name: string) {
       return mockSimilarPages(reads, name);
+    },
+    async similarOverview() {
+      return mockSimilarOverview(reads);
     },
     async loadGraph() {
       const { meta, config_problem } = await graphIdentity(graph.read);

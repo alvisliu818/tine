@@ -245,6 +245,7 @@ export interface MessageArgs {
   "command-go-search-pages": {};
   "command-go-search-selection": {};
   "command-go-search-tab": {};
+  "command-go-similar-pages": {};
   "command-graph-export-html": {};
   "command-guide-open": {};
   "command-page-export-pdf": {};
@@ -1685,6 +1686,7 @@ export interface MessageArgs {
   "page-ui-show-tagged-blocks-as-a-table": {};
   "page-ui-similar-exact-title": {};
   "page-ui-similar-near": {};
+  "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
   "page-ui-similar-topic": {};
   "page-ui-similar-topic-title": {};
@@ -3444,6 +3446,16 @@ export interface MessageArgs {
   "sidebar-sizing-could-not-save-right-sidebar-width": {};
   "sidebar-sizing-could-not-save-sidebar-width": {};
   "sidebar-tine": {};
+  "similar-overview-close": {};
+  "similar-overview-clusters": {};
+  "similar-overview-empty": {};
+  "similar-overview-exact": {};
+  "similar-overview-hint": {};
+  "similar-overview-loading": {};
+  "similar-overview-more": { "count": string | number };
+  "similar-overview-near": {};
+  "similar-overview-title": {};
+  "similar-overview-topics": {};
   "smooth-scroll-could-not-load-smooth-scrolling-preference": {};
   "source-page-is-no-longer-there": { "not_done": string | number; "page": string | number };
   "sticky-parents-load-error": {};

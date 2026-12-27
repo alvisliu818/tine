@@ -19,7 +19,9 @@ use tine_graph_features::inventory_wire::{
     PageInventoryWire, PageModifiedWire, ResolvedWire,
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
-use tine_graph_features::similar::{similar_pages_wire, SimilarIndex, SimilarPagesWire};
+use tine_graph_features::similar::{
+    similar_overview_wire, similar_pages_wire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
+};
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
 #[cfg(test)]
@@ -356,6 +358,36 @@ pub(crate) async fn similar_pages(
         };
         drop(cached);
         Ok(similar_pages_wire(&index, &name))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Whole-graph similar-pages overview: duplicate clusters (exact/near) and
+/// topic-only pairs. Shares the same per-revision cached index as
+/// `similar_pages`; the O(P²) scan runs on demand on the blocking pool.
+#[tauri::command]
+pub(crate) async fn similar_overview(
+    state: GraphContext<'_>,
+) -> Result<SimilarOverviewWire, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let view = slot
+            .store
+            .whole_graph()
+            .map_err(|e| format!("graph load failed: {e:?}"))?;
+        let rev = view.rev();
+        let mut cached = slot.similar_pages.lock().unwrap();
+        let index = match cached.as_ref() {
+            Some((cached_rev, index)) if *cached_rev == rev => Arc::clone(index),
+            _ => {
+                let built = Arc::new(SimilarIndex::build(&view));
+                *cached = Some((rev, Arc::clone(&built)));
+                built
+            }
+        };
+        drop(cached);
+        Ok(similar_overview_wire(&index))
     })
     .await
     .map_err(|error| error.to_string())?

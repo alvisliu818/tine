@@ -34,7 +34,9 @@ import { msg, render, renderEnglish, type UiText, type Msg } from "./i18n";
 import { customCssDisabled, setCustomCssDisabled } from "./customCss";
 import { KNOBS, setKnob, styleKnobValues } from "./styleKnobs";
 import { restoreDrawerFocus } from "./mobileDrawers";
-import { isTauri } from "./backend";
+import { backend, isTauri } from "./backend";
+import { graphMeta } from "./graphSession";
+import { openSimilarOverview } from "./similarOverviewState";
 import { zoomReset } from "./zoom";
 import { zoomInOnTarget, zoomOutOneLevel } from "./zoomCommands";
 import { activeWindowId, documentOf, isElementNode, MAIN_WINDOW_ID, onEachWindow, queryAllWindows, selectionOf } from "./windowRealm";
@@ -394,6 +396,7 @@ const COMMANDS: CommandDef[] = [
   { id: "seen/mark-graph", binding: "", label: msg("command-seen-mark-graph"), scope: "global", available: () => { ensureSeenAvailability(); return seenAvailable() === true; }, run: () => void markGraphSeenNow() },
   { id: "go/journals", binding: "g j", label: msg("command-go-journals"), scope: "global", run: openJournals },
   { id: "go/all-graphs", binding: "g shift+g", label: msg("command-go-all-graphs"), scope: "global", run: openAllGraphs },
+  { id: "page/find-similar", binding: "", label: msg("command-go-similar-pages"), scope: "global", available: () => !!backend().similarOverview && graphMeta() !== null, run: openSimilarOverview },
   { id: "go/home", binding: "g h", label: msg("command-go-home"), scope: "global", run: goHome },
   { id: "go/journal-next", binding: "g n", label: msg("command-go-journal-next"), scope: "global", run: () => goAdjacentJournal(1) },
   { id: "go/journal-prev", binding: "g p", label: msg("command-go-journal-prev"), scope: "global", run: () => goAdjacentJournal(-1) },

@@ -11,7 +11,7 @@ const page = (name: string, lines: string[]): PageRead => ({
   title: name,
   kind: "page",
   pre_block: null,
-  blocks: lines.map((raw, i) => ({ id: `b${i}`, raw, children: [] })),
+  blocks: lines.map((raw, i) => ({ id: `b${i}`, raw, level: 0, marker: "-", number: null, collapsed: false, children: [] })),
 });
 
 async function similarOf(pages: Record<string, PageRead>, name: string) {

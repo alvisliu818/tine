@@ -84,6 +84,7 @@ export const OPTIONAL_METHODS = new Set([
   // Page-header similar pages are an editor-surface read; a read-only export
   // hides the row (the browser fallback never calls it).
   "similarPages",
+  "similarOverview",
   // CLI slice 2: only a native window answers its graph owner's flush requests.
   "onOwnerFlushRequest",
   "onOwnerPageRenamed",

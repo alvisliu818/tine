@@ -25,6 +25,8 @@ pub const TOPIC_THRESHOLD: f32 = 0.30;
 pub const TOPIC_MIN_SHARED_TERMS: usize = 2;
 pub const MAX_NEAR: usize = 8;
 pub const MAX_TOPIC: usize = 5;
+pub const MAX_OVERVIEW_CLUSTERS: usize = 50;
+pub const MAX_OVERVIEW_TOPICS: usize = 50;
 
 const MINHASH_K: usize = 16;
 const MAX_SHINGLES: usize = 512;
@@ -48,6 +50,43 @@ pub struct SimilarPageWire {
 pub struct SimilarPagesWire {
     pub name: String,
     pub items: Vec<SimilarPageWire>,
+}
+
+/// One page in the whole-graph similar-pages overview.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarPageRefWire {
+    pub name: String,
+    pub kind: &'static str,
+}
+
+/// A connected duplicate group: two or more pages linked by exact/near
+/// relations. `relation` is `exact` when every member has the same normalized
+/// body, otherwise `near`; `score` is the average pairwise similarity.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarClusterWire {
+    pub relation: &'static str,
+    pub score: f32,
+    pub pages: Vec<SimilarPageRefWire>,
+}
+
+/// An unordered pair of pages whose vocabulary is related without being
+/// duplicates (L3).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarTopicPairWire {
+    pub a: SimilarPageRefWire,
+    pub b: SimilarPageRefWire,
+    pub score: f32,
+}
+
+/// Whole-graph overview for the "similar pages" dialog. Duplicate clusters
+/// come first, then topic-only pairs; `more_*` counts the entries dropped by
+/// the display caps.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarOverviewWire {
+    pub clusters: Vec<SimilarClusterWire>,
+    pub more_clusters: usize,
+    pub topics: Vec<SimilarTopicPairWire>,
+    pub more_topics: usize,
 }
 
 /// Derived profiles for every active page with enough content. Holds no page
@@ -185,6 +224,155 @@ impl SimilarIndex {
         }
         out
     }
+
+    /// Whole-graph duplicate clusters (exact/near connected components) and
+    /// topic-only pairs, capped for display. O(P²) pairwise over the stored
+    /// profiles; the dialog calls this on demand, never per keystroke.
+    pub fn overview(&self, max_clusters: usize, max_topics: usize) -> SimilarOverviewWire {
+        let count = self.pages.len();
+        let mut parent: Vec<usize> = (0..count).collect();
+        let mut topics: Vec<(f32, usize, usize)> = Vec::new();
+        for i in 0..count {
+            for j in (i + 1)..count {
+                let a = &self.pages[i];
+                let b = &self.pages[j];
+                if a.key == b.key {
+                    continue;
+                }
+                if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
+                    union(&mut parent, i, j);
+                } else if near_score(a, b) >= NEAR_THRESHOLD {
+                    union(&mut parent, i, j);
+                } else {
+                    let (cosine, shared_terms) = cosine(&a.vector, &b.vector);
+                    if shared_terms >= TOPIC_MIN_SHARED_TERMS && cosine >= TOPIC_THRESHOLD {
+                        topics.push((cosine, i, j));
+                    }
+                }
+            }
+        }
+
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..count {
+            let root = find(&mut parent, i);
+            groups.entry(root).or_default().push(i);
+        }
+        let mut clusters: Vec<SimilarClusterWire> = Vec::new();
+        for mut members in groups.into_values() {
+            if members.len() < 2 {
+                continue;
+            }
+            members.sort_by(|&a, &b| {
+                let pa = &self.pages[a];
+                let pb = &self.pages[b];
+                pa.name
+                    .cmp(&pb.name)
+                    .then_with(|| pa.kind.cmp(pb.kind))
+                    .then_with(|| pa.key.cmp(&pb.key))
+            });
+            let first = &self.pages[members[0]];
+            let exact = members.iter().all(|&i| {
+                let page = &self.pages[i];
+                page.exact_hash == first.exact_hash && page.body_chars == first.body_chars
+            });
+            let mut sum = 0.0f32;
+            let mut pairs = 0usize;
+            for x in 0..members.len() {
+                for y in (x + 1)..members.len() {
+                    let a = &self.pages[members[x]];
+                    let b = &self.pages[members[y]];
+                    if a.key == b.key {
+                        continue;
+                    }
+                    let score = if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
+                        1.0
+                    } else {
+                        near_score(a, b)
+                    };
+                    sum += score;
+                    pairs += 1;
+                }
+            }
+            let score = if pairs > 0 { sum / pairs as f32 } else { 1.0 };
+            clusters.push(SimilarClusterWire {
+                relation: if exact { "exact" } else { "near" },
+                score: round3(score),
+                pages: members.iter().map(|&i| page_ref(&self.pages[i])).collect(),
+            });
+        }
+        clusters.sort_by(|a, b| {
+            b.pages
+                .len()
+                .cmp(&a.pages.len())
+                .then_with(|| (b.relation == "exact").cmp(&(a.relation == "exact")))
+                .then_with(|| a.pages[0].name.cmp(&b.pages[0].name))
+                .then_with(|| a.pages[0].kind.cmp(b.pages[0].kind))
+        });
+        let total_clusters = clusters.len();
+        clusters.truncate(max_clusters);
+
+        topics.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| self.pages[a.1].name.cmp(&self.pages[b.1].name))
+                .then_with(|| self.pages[a.1].kind.cmp(self.pages[b.1].kind))
+                .then_with(|| self.pages[a.2].name.cmp(&self.pages[b.2].name))
+                .then_with(|| self.pages[a.2].kind.cmp(self.pages[b.2].kind))
+        });
+        let total_topics = topics.len();
+        let topics = topics
+            .iter()
+            .take(max_topics)
+            .map(|&(score, i, j)| SimilarTopicPairWire {
+                a: page_ref(&self.pages[i]),
+                b: page_ref(&self.pages[j]),
+                score: round3(score),
+            })
+            .collect();
+        SimilarOverviewWire {
+            clusters,
+            more_clusters: total_clusters.saturating_sub(max_clusters),
+            topics,
+            more_topics: total_topics.saturating_sub(max_topics),
+        }
+    }
+}
+
+fn find(parent: &mut [usize], x: usize) -> usize {
+    let mut root = x;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    let mut current = x;
+    while parent[current] != current {
+        let next = parent[current];
+        parent[current] = root;
+        current = next;
+    }
+    root
+}
+
+fn union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = find(parent, a);
+    let rb = find(parent, b);
+    if ra != rb {
+        parent[rb] = ra;
+    }
+}
+
+fn page_ref(page: &PageProfile) -> SimilarPageRefWire {
+    SimilarPageRefWire {
+        name: page.name.clone(),
+        kind: page.kind,
+    }
+}
+
+fn round3(score: f32) -> f32 {
+    (score * 1000.0).round() / 1000.0
+}
+
+/// Wire form of `overview` with the default display caps.
+pub fn similar_overview_wire(index: &SimilarIndex) -> SimilarOverviewWire {
+    index.overview(MAX_OVERVIEW_CLUSTERS, MAX_OVERVIEW_TOPICS)
 }
 
 fn similar_wire(page: &PageProfile, relation: &'static str, score: f32) -> SimilarPageWire {
@@ -623,5 +811,65 @@ mod tests {
         let items = index.similar_to("daily log 2026", MAX_NEAR, MAX_TOPIC);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].relation, "exact");
+    }
+
+    #[test]
+    fn overview_groups_duplicates_and_lists_topic_pairs_separately() {
+        let base: String = (0..10)
+            .map(|i| format!("- section {i} explains the workflow step {i} in detail\n"))
+            .collect();
+        let copy = base.to_uppercase();
+        let changed = base.replace(
+            "- section 7 explains the workflow step 7 in detail",
+            "- section 7 now points at a completely different procedure",
+        );
+        let index = build_index(&[
+            ("Origin", &base),
+            ("Copy", &copy),
+            ("Close", &changed),
+            (
+                "Ownership",
+                "- Rust ownership and borrowing keep memory safety\n- Lifetimes prevent dangling references in safe code\n",
+            ),
+            (
+                "Borrowing",
+                "- Memory safety in Rust depends on ownership rules\n- Borrowing and lifetimes stop dangling references\n",
+            ),
+            (
+                "Soup",
+                "- tomato soup needs onions garlic and basil\n- simmer gently until the vegetables soften\n",
+            ),
+        ]);
+        let overview = similar_overview_wire(&index);
+        assert_eq!(overview.clusters.len(), 1);
+        assert_eq!(overview.clusters[0].relation, "near");
+        assert!(overview.clusters[0].score >= 0.8 && overview.clusters[0].score < 1.0);
+        let names: Vec<&str> = overview.clusters[0].pages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Close", "Copy", "Origin"]);
+        assert!(overview.topics.iter().any(|pair| {
+            (pair.a.name == "Borrowing" && pair.b.name == "Ownership")
+                || (pair.a.name == "Ownership" && pair.b.name == "Borrowing")
+        }));
+        assert!(overview.topics.iter().all(|pair| pair.a.name != "Soup" && pair.b.name != "Soup"));
+    }
+
+    #[test]
+    fn overview_near_cluster_reports_average_similarity_and_caps_work() {
+        let base: String = (0..10)
+            .map(|i| format!("- section {i} explains the workflow step {i} in detail\n"))
+            .collect();
+        let changed = base.replace(
+            "- section 7 explains the workflow step 7 in detail",
+            "- section 7 now points at a completely different procedure",
+        );
+        let index = build_index(&[("Origin", &base), ("Close", &changed)]);
+        let overview = index.overview(10, 10);
+        assert_eq!(overview.clusters.len(), 1);
+        assert_eq!(overview.clusters[0].relation, "near");
+        assert!(overview.clusters[0].score >= 0.8 && overview.clusters[0].score < 1.0);
+        assert_eq!(overview.more_clusters, 0);
+        let capped = index.overview(0, 0);
+        assert!(capped.clusters.is_empty());
+        assert_eq!(capped.more_clusters, 1);
     }
 }

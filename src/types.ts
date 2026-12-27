@@ -262,6 +262,36 @@ export interface SimilarPages {
   items: SimilarPage[];
 }
 
+/** One page in the whole-graph similar-pages overview. */
+export interface SimilarPageRef {
+  name: string;
+  kind: PageKind;
+}
+
+/** A connected duplicate group: `exact` when every member has the same
+ *  normalized body, `near` otherwise; `score` is the average pairwise score. */
+export interface SimilarCluster {
+  relation: "exact" | "near";
+  score: number;
+  pages: SimilarPageRef[];
+}
+
+/** Topic-only pair (L3) in the overview. */
+export interface SimilarTopicPair {
+  a: SimilarPageRef;
+  b: SimilarPageRef;
+  score: number;
+}
+
+/** `similar_overview` result: duplicate clusters first, then topic pairs;
+ *  `more_*` counts entries beyond the display caps. */
+export interface SimilarOverview {
+  clusters: SimilarCluster[];
+  more_clusters: number;
+  topics: SimilarTopicPair[];
+  more_topics: number;
+}
+
 /** Why the backend refused a rename the user can act on
  *  (`pages::RenameBlocked`, model r6): the new name is inside the page's own
  *  namespace and used (CM-OWN-CHILD, M-Q6), its file belongs to another page

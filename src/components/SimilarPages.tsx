@@ -6,6 +6,7 @@ import { createGraphResource } from "../graphResource";
 import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
+import { openSimilarOverview } from "../similarOverviewState";
 import type { SimilarPage } from "../types";
 
 /** The page header's similar-pages rows, rendered directly under the page
@@ -61,6 +62,13 @@ export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): J
               </span>
             )}
           </For>
+        </div>
+      </Show>
+      <Show when={(groups().near.length > 0 || groups().topic.length > 0) && !!backend().similarOverview}>
+        <div class="page-similar-footer">
+          <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
+            {t("page-ui-similar-open-overview")}
+          </button>
         </div>
       </Show>
     </>
