@@ -379,6 +379,28 @@ export interface GraphAccessInspection {
 /** Typed result of `trashAsset`: `referenced` = another reference remains, file kept. */
 export type TrashAssetOutcome = "trashed" | "referenced";
 
+/** Progress of a background batch asset trash (`trashOrphanAssets`). Events
+ * arrive at most every 50 ms plus the final item; the operation id filters
+ * events from another run. */
+export interface AssetTrashBatchProgress {
+  operationId: string;
+  processed: number;
+  total: number;
+  moved: number;
+  kept: number;
+  failed: number;
+}
+
+/** Totals of `trashOrphanAssets`. `processed` is below the submitted count
+ * when the job stopped early (graph binding retired or store closed) and the
+ * rest stayed in `assets/`. */
+export interface AssetTrashBatchResult {
+  moved: number;
+  kept: number;
+  failed: number;
+  processed: number;
+}
+
 /** Native publication delta of a watcher event.
  * Values are final counts for only the changed targets; zero clears a badge. */
 export interface GraphAnswersChange {

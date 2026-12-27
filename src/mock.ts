@@ -305,6 +305,12 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async trashAsset() {
       return "trashed" as const; // no-op in the browser mock
     },
+    async trashOrphanAssets(names: string[]) {
+      return { moved: names.length, kept: 0, failed: 0, processed: names.length };
+    },
+    async onAssetTrashProgress(): Promise<() => void> {
+      return () => {};
+    },
     async assetTrashStats() {
       return { count: 3, bytes: 1_572_864, pages: 1, journals: 0, conflicts: 0, other: 0 };
     },

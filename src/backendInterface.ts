@@ -43,7 +43,7 @@ import type {
   QueryPublicationPlan,
   PublicationReceipt,
 } from "./types";
-import type { GraphFolderPickResult, PreparedGraphFolder, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheLoad, LoadGraphResult, GraphAccessInspection, TrayStatus, GitAutocommitStatus, GitPolicy, GitSyncStatus, MarkdownImportProgress } from "./backendTypes";
+import type { GraphFolderPickResult, PreparedGraphFolder, ClipboardFileList, MediaCaptureResult, KnownGraph, InstalledPluginRecord, PluginRegistryCacheLoad, LoadGraphResult, GraphAccessInspection, TrayStatus, GitAutocommitStatus, GitPolicy, GitSyncStatus, MarkdownImportProgress, AssetTrashBatchProgress, AssetTrashBatchResult } from "./backendTypes";
 import type { EditKinds } from "./editKind";
 import type { SheetExport, SheetInput, SheetScope } from "./sheet/staticExport";
 import type { NativeTineLinks } from "./nativeTineLinks";
@@ -393,6 +393,16 @@ export interface Backend {
    * assets and exhausted conflicts reject. Cost O(file bytes + graph references)
    * per attempt. */
   trashAsset(name: string, bindingGeneration: number): Promise<TrashAssetOutcome>;
+  /** Move the named unreferenced assets to the recoverable trash as one
+   * background job. Every asset still rechecks the latest published references
+   * under the writer and a still-referenced asset is kept; a failed item does
+   * not stop the rest. `processed` is below `names.length` when the job stopped
+   * early (binding retired or store closed). Cost O(file bytes + references)
+   * per asset plus one transaction per bounded batch. */
+  trashOrphanAssets(names: string[], operationId: string, bindingGeneration: number): Promise<AssetTrashBatchResult>;
+  /** Progress of `trashOrphanAssets`, filtered by operation id. Returns an
+   * unsubscribe callback. */
+  onAssetTrashProgress(cb: (progress: AssetTrashBatchProgress) => void): Promise<() => void>;
   /** Count + total bytes of the recoverable asset trash (logseq/.tine-trash). */
   assetTrashStats(): Promise<TrashStats>;
   /** Permanently purge asset trash and return completed entry count. A failure

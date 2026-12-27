@@ -369,3 +369,183 @@ fn the_second_reviews_in_use_files_are_never_offered_for_trash() {
     }
     store.close();
 }
+
+#[test]
+fn file_rev_streams_the_same_revision_as_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(root.join("assets/a.bin"), b"streamed revision").unwrap();
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let id = store.file_id(Area::Assets, "a.bin").unwrap();
+    let (bytes, rev) = store.read(&id, None).unwrap();
+    let (streamed, len) = store.file_rev(&id).unwrap();
+    assert_eq!(streamed, rev);
+    assert_eq!(len, bytes.len() as u64);
+    let missing = store.file_id(Area::Assets, "gone.bin").unwrap();
+    assert!(matches!(
+        store.file_rev(&missing),
+        Err(StoreError::NotFound(_))
+    ));
+    store.close();
+}
+
+/// A batch trash reports one item at a time: small orphan files move
+/// together, a still-referenced file is kept, and missing or invalid names
+/// fail without stopping the rest.
+#[test]
+fn trash_assets_moves_small_orphans_and_keeps_referenced_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets/ppt"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("pages/a.md"), "- ![used](../assets/used.png)\n").unwrap();
+    for name in ["used.png", "a.png", "ppt/b.png", "c.png"] {
+        std::fs::write(root.join("assets").join(name), name.as_bytes()).unwrap();
+    }
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let names: Vec<String> = [
+        "used.png",
+        "a.png",
+        "missing.png",
+        "ppt/b.png",
+        "../pages/a.md",
+        "c.png",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let mut progress = Vec::new();
+    let summary = trash_assets(&store, &names, &|| false, &mut |p| progress.push(*p));
+    assert_eq!(
+        summary,
+        BatchTrashSummary {
+            moved: 3,
+            kept: 1,
+            failed: 2,
+            processed: 6,
+        }
+    );
+    assert_eq!(progress.len(), 6);
+    assert_eq!(
+        progress.last().copied(),
+        Some(BatchTrashProgress {
+            processed: 6,
+            total: 6,
+            moved: 3,
+            kept: 1,
+            failed: 2,
+        })
+    );
+    assert!(root.join("assets/used.png").exists());
+    for moved in ["a.png", "ppt/b.png", "c.png"] {
+        assert!(!root.join("assets").join(moved).exists(), "{moved}");
+    }
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 3);
+    store.close();
+}
+
+/// A referenced item in the middle of a batch rolls the earlier items back;
+/// the batch retries the rest so only the referenced file stays.
+#[test]
+fn trash_assets_retries_other_items_after_a_referenced_item_rolls_the_batch_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("pages/a.md"), "- ![used](../assets/used.png)\n").unwrap();
+    for name in ["a.png", "used.png", "c.png"] {
+        std::fs::write(root.join("assets").join(name), name.as_bytes()).unwrap();
+    }
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let names: Vec<String> = ["a.png", "used.png", "c.png"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let summary = trash_assets(&store, &names, &|| false, &mut |_| {});
+    assert_eq!(
+        summary,
+        BatchTrashSummary {
+            moved: 2,
+            kept: 1,
+            failed: 0,
+            processed: 3,
+        }
+    );
+    assert!(root.join("assets/used.png").exists());
+    assert!(!root.join("assets/a.png").exists());
+    assert!(!root.join("assets/c.png").exists());
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 2);
+    store.close();
+}
+
+/// More than one batch moves every item; stopping between items leaves the
+/// rest in assets/ and reports only what was processed.
+#[test]
+fn trash_assets_batches_large_lists_and_stops_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let names: Vec<String> = (0..17).map(|index| format!("f{index}.png")).collect();
+    for name in &names {
+        std::fs::write(root.join("assets").join(name), b"x").unwrap();
+    }
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let summary = trash_assets(
+        &store,
+        &names,
+        &|| stop.load(std::sync::atomic::Ordering::Acquire),
+        &mut |p| {
+            if p.processed >= 1 {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+            }
+        },
+    );
+    assert_eq!(
+        summary,
+        BatchTrashSummary {
+            moved: 16,
+            kept: 0,
+            failed: 0,
+            processed: 16,
+        }
+    );
+    assert!(root.join("assets/f16.png").exists());
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 16);
+    store.close();
+}
+
+/// A file over the batch byte cap uses the single-asset path on its own,
+/// without holding the small files in the same transaction.
+#[test]
+fn trash_assets_moves_a_large_file_alone_beside_small_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(root.join("assets/a.png"), b"a").unwrap();
+    std::fs::write(root.join("assets/big.bin"), vec![0u8; 9 * 1024 * 1024]).unwrap();
+    std::fs::write(root.join("assets/b.png"), b"b").unwrap();
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let names: Vec<String> = ["a.png", "big.bin", "b.png"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let summary = trash_assets(&store, &names, &|| false, &mut |_| {});
+    assert_eq!(
+        summary,
+        BatchTrashSummary {
+            moved: 3,
+            kept: 0,
+            failed: 0,
+            processed: 3,
+        }
+    );
+    for name in &names {
+        assert!(!root.join("assets").join(name).exists(), "{name}");
+    }
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 3);
+    store.close();
+}

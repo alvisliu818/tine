@@ -325,6 +325,8 @@ settings-scanning = 正在扫描…
 
 settings-trashing-assets = 正在移入回收站…
 
+settings-trashing-assets-progress = 正在移入回收站… { $processed } / { $total }
+
 settings-rescan = 重新扫描
 
 settings-scan-for-orphans = 扫描未引用文件
@@ -838,6 +840,8 @@ settings-ui-open-in-the-default-app = 用默认应用打开
 settings-ui-trash = 移入回收站
 
 settings-ui-trash-all = 全部移入回收站
+
+settings-orphan-list-show-more = 再显示 { $count } 个
 
 # Helper-return and component-prop interface text (GH #107).
 settings-prose-always-ask-before-applying-an-external-change = 应用外部更改前始终询问

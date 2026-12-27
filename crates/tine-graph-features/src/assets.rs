@@ -11,9 +11,12 @@ use std::collections::HashSet;
 use std::io;
 use std::time::UNIX_EPOCH;
 use tine_core::model::{AssetInfo, TrashStats};
-use tine_store::{Area, Content, StepResult, Store, StoreError, TrashKind};
+use tine_store::{
+    Area, Content, FileId, FileRev, Refusal, StepResult, Store, StoreError, TrashIf, TrashKind,
+    TxOutcome, Why,
+};
 
-use crate::{store_error, tx_error};
+use crate::{is_conflict, retry_on_conflict, store_error, tx_error};
 
 const COMPOUND_EXTS: &[&str] = &[".drawio.svg", ".excalidraw.svg", ".excalidraw.png"];
 
@@ -295,6 +298,33 @@ pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
         .collect())
 }
 
+/// Commit one already-revised trash attempt. `Ok(None)` is a writer conflict
+/// that should retry with a fresh revision; `Ok(Some(_))` finished (a still
+/// referenced asset is kept, not an error).
+fn commit_asset_trash(
+    store: &Store,
+    id: &FileId,
+    rev: FileRev,
+) -> io::Result<Option<TrashOutcome>> {
+    let mut tx = store.transaction(None);
+    tx.trash(id, rev, TrashIf::UnreferencedAsset);
+    let outcome = tx.commit();
+    if is_conflict(&outcome) {
+        return Ok(None);
+    }
+    match tx_error(outcome) {
+        Ok(_) => Ok(Some(TrashOutcome::Trashed)),
+        Err(error)
+            if error
+                .get_ref()
+                .is_some_and(|source| source.is::<AssetReferenced>()) =>
+        {
+            Ok(Some(TrashOutcome::Referenced))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Move one asset into recoverable trash, accepting a top-level or nested
 /// `assets/`-relative name. Reads its current revision and retries a concurrent
 /// external write at most four times. The transaction rechecks the latest
@@ -312,29 +342,265 @@ pub fn trash_asset(store: &Store, name: &str) -> io::Result<TrashOutcome> {
         ));
     }
     let id = store.file_id(Area::Assets, name).map_err(store_error)?;
-    let moved = crate::retry_on_conflict("asset changed repeatedly during trash", || {
-        let rev = match store.read(&id, None) {
-            Ok((_, rev)) => rev,
+    retry_on_conflict("asset changed repeatedly during trash", || {
+        // Stream the revision instead of loading the whole file: a large video
+        // only needs its bytes hashed, not held in memory.
+        let rev = match store.file_rev(&id) {
+            Ok((rev, _)) => rev,
             Err(StoreError::NotFound(_)) => {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "no such asset"))
             }
             Err(error) => return Err(store_error(error)),
         };
-        let mut tx = store.transaction(None);
-        tx.trash(&id, rev, tine_store::TrashIf::UnreferencedAsset);
-        Ok(crate::commit_retry(tx.commit())?.then_some(()))
+        commit_asset_trash(store, &id, rev)
+    })
+}
+
+/// Counters after one finished item of [`trash_assets`], for progress events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchTrashProgress {
+    /// Items finished so far (moved + kept + failed).
+    pub processed: usize,
+    /// Items submitted to the run.
+    pub total: usize,
+    /// Items moved to the recoverable trash.
+    pub moved: u64,
+    /// Items kept because a page references them now.
+    pub kept: u64,
+    /// Items that failed (missing, bad name, I/O failure or a stopped transaction).
+    pub failed: u64,
+}
+
+/// Totals of one [`trash_assets`] run. `processed` is `moved + kept + failed`;
+/// it is below the submitted count when the run stopped early (store closed or
+/// `should_stop` true) and the rest was left in `assets/`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BatchTrashSummary {
+    /// Items moved to the recoverable trash.
+    pub moved: u64,
+    /// Items kept because a page references them now.
+    pub kept: u64,
+    /// Items that failed; a failure never stops later items.
+    pub failed: u64,
+    /// Items finished so far.
+    pub processed: usize,
+}
+
+/// Files per multi-step trash transaction, and the sum of their bytes. Small
+/// images share one transaction (one writer lock, one publication, one change
+/// event); a larger file travels alone so prior bytes held through commit stay
+/// bounded.
+const BATCH_MAX_FILES: usize = 16;
+const BATCH_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+struct BatchItem {
+    name: String,
+    id: FileId,
+    rev: FileRev,
+}
+
+fn report_progress(
+    summary: &BatchTrashSummary,
+    total: usize,
+    on_progress: &mut dyn FnMut(&BatchTrashProgress),
+) {
+    on_progress(&BatchTrashProgress {
+        processed: summary.processed,
+        total,
+        moved: summary.moved,
+        kept: summary.kept,
+        failed: summary.failed,
     });
-    match moved {
-        Ok(()) => Ok(TrashOutcome::Trashed),
-        Err(error)
-            if error
-                .get_ref()
-                .is_some_and(|source| source.is::<AssetReferenced>()) =>
-        {
-            Ok(TrashOutcome::Referenced)
-        }
-        Err(error) => Err(error),
+}
+
+fn finish_item(
+    summary: &mut BatchTrashSummary,
+    outcome: Result<TrashOutcome, ()>,
+    total: usize,
+    on_progress: &mut dyn FnMut(&BatchTrashProgress),
+) {
+    match outcome {
+        Ok(TrashOutcome::Trashed) => summary.moved += 1,
+        Ok(TrashOutcome::Referenced) => summary.kept += 1,
+        Err(()) => summary.failed += 1,
     }
+    summary.processed += 1;
+    report_progress(summary, total, on_progress);
+}
+
+/// Run one prepared batch in a single transaction. Returns false when the job
+/// must stop: an incomplete rollback/publication leaves disk state to inspect,
+/// so nothing further is attempted.
+fn commit_batch(
+    store: &Store,
+    batch: Vec<BatchItem>,
+    total: usize,
+    should_stop: &dyn Fn() -> bool,
+    summary: &mut BatchTrashSummary,
+    on_progress: &mut dyn FnMut(&BatchTrashProgress),
+) -> bool {
+    if should_stop() || store.is_closed() {
+        return false;
+    }
+    let mut tx = store.transaction(None);
+    for item in &batch {
+        tx.trash(&item.id, item.rev.clone(), TrashIf::UnreferencedAsset);
+    }
+    match tx.commit() {
+        TxOutcome::Committed { steps, .. } => {
+            for step in &steps {
+                let outcome = if matches!(step, StepResult::Trashed { .. }) {
+                    Ok(TrashOutcome::Trashed)
+                } else {
+                    Err(())
+                };
+                finish_item(summary, outcome, total, on_progress);
+            }
+            true
+        }
+        TxOutcome::NotCommitted {
+            step,
+            why,
+            rollback,
+            ..
+        } if matches!(why, Why::Refused(Refusal::AssetReferenced))
+            && rollback.undo_failed.is_empty()
+            && rollback.kept_external.is_empty()
+            && step < batch.len() =>
+        {
+            // The referenced item stays in assets/; everything before it was
+            // rolled back to the source, so retry all the other items.
+            finish_item(summary, Ok(TrashOutcome::Referenced), total, on_progress);
+            if should_stop() || store.is_closed() {
+                return false;
+            }
+            let rest: Vec<BatchItem> = batch
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| *index != step)
+                .map(|(_, item)| item)
+                .collect();
+            rest.is_empty() || commit_batch(store, rest, total, should_stop, summary, on_progress)
+        }
+        TxOutcome::NotCommitted {
+            why: _,
+            rollback,
+            publication_errors,
+            ..
+        } if rollback.undo_failed.is_empty()
+            && rollback.kept_external.is_empty()
+            && publication_errors.is_empty() =>
+        {
+            // A duplicate/malformed name or an external write raced the batch;
+            // the transaction rolled back cleanly. Use the single-asset path,
+            // which retries conflicts and reports a newly referenced file.
+            for item in batch {
+                if should_stop() || store.is_closed() {
+                    return false;
+                }
+                match trash_asset(store, &item.name) {
+                    Ok(outcome) => finish_item(summary, Ok(outcome), total, on_progress),
+                    Err(_) => finish_item(summary, Err(()), total, on_progress),
+                }
+            }
+            true
+        }
+        _ => {
+            // A failed/incomplete rollback or publication leaves disk state to
+            // inspect; stop rather than build on it, and count this batch failed.
+            for _ in &batch {
+                finish_item(summary, Err(()), total, on_progress);
+            }
+            false
+        }
+    }
+}
+
+/// Move many named assets into the recoverable trash as one background job.
+/// Each item is validated and revised like [`trash_asset`]; small items share
+/// one transaction (so one writer lock, one publication and one change event
+/// per batch), larger items or raced batches fall back to the single-asset
+/// path. A still-referenced asset is kept and reported in `kept`; a missing,
+/// bad or failed item does not stop the others. Stops between items when
+/// `should_stop` is true or the store closes, leaving the rest in `assets/`.
+/// Cost O(file bytes + references) per asset, plus one transaction per batch.
+pub fn trash_assets(
+    store: &Store,
+    names: &[String],
+    should_stop: &dyn Fn() -> bool,
+    on_progress: &mut dyn FnMut(&BatchTrashProgress),
+) -> BatchTrashSummary {
+    let total = names.len();
+    let mut summary = BatchTrashSummary::default();
+    let mut cursor = 0usize;
+    'outer: while cursor < total {
+        if should_stop() || store.is_closed() {
+            break;
+        }
+        let mut batch: Vec<BatchItem> = Vec::new();
+        let mut batch_bytes = 0u64;
+        while cursor < total && batch.len() < BATCH_MAX_FILES {
+            if should_stop() || store.is_closed() {
+                break 'outer;
+            }
+            let name = &names[cursor];
+            if !validate_read_name(name) {
+                cursor += 1;
+                finish_item(&mut summary, Err(()), total, on_progress);
+                continue;
+            }
+            let id = match store.file_id(Area::Assets, name) {
+                Ok(id) => id,
+                Err(_) => {
+                    cursor += 1;
+                    finish_item(&mut summary, Err(()), total, on_progress);
+                    continue;
+                }
+            };
+            let (rev, bytes) = match store.file_rev(&id) {
+                Ok(pair) => pair,
+                Err(StoreError::Closed) => break 'outer,
+                Err(_) => {
+                    cursor += 1;
+                    finish_item(&mut summary, Err(()), total, on_progress);
+                    continue;
+                }
+            };
+            if bytes > BATCH_MAX_BYTES {
+                if !batch.is_empty() {
+                    break;
+                }
+                cursor += 1;
+                // Reuse the revision just streamed instead of hashing a large
+                // file twice; a writer conflict falls back to the single-asset
+                // path, which re-reads the revision and retries.
+                let outcome = match commit_asset_trash(store, &id, rev) {
+                    Ok(Some(outcome)) => Ok(outcome),
+                    Ok(None) => trash_asset(store, name).map_err(|_| ()),
+                    Err(_) => Err(()),
+                };
+                finish_item(&mut summary, outcome, total, on_progress);
+                continue;
+            }
+            if !batch.is_empty() && batch_bytes + bytes > BATCH_MAX_BYTES {
+                break;
+            }
+            batch.push(BatchItem {
+                name: name.clone(),
+                id,
+                rev,
+            });
+            batch_bytes += bytes;
+            cursor += 1;
+        }
+        if batch.is_empty() {
+            continue;
+        }
+        if !commit_batch(store, batch, total, should_stop, &mut summary, on_progress) {
+            break;
+        }
+    }
+    summary
 }
 
 #[cfg(test)]

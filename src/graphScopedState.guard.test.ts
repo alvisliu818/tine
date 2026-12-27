@@ -305,6 +305,8 @@ export function unprovenPopupConsumers(sources: Sources = repoSources()): string
 const CLASSIFIED_CONSUMERS: Record<string, string> = {
   "src/components/CommentEntry.tsx#replyFocusRequest": "reveals the mounted block's thread only; no graph write or delayed action. The entry unmounts with its source block and graphScopedSignal clears the request on binding invalidation",
   "src/changeSummary.ts#latest": "read-only publication evidence; graphScopedSignal clears it at binding invalidation, the accessor checks graphEpoch, and it never writes graph content",
+  "src/components/AssetsSettings.tsx#trashInventory": "recoverable asset-trash totals for the bound graph; graphScopedSignal clears on binding invalidation and every write follows readOwned/writeOwned with a bindingOwner() owner, never crossing an intent change",
+  "src/components/AssetsSettings.tsx#trashJob": "progress of the bound graph's background Trash all; graphScopedSignal clears on binding invalidation, progress writes check bindingCurrent(binding) for the captured job binding, and the backend command carries the intent-time bindingGeneration",
   "src/queryResultDrafts.ts#drafts": "read-only result retention leases, not a popup writer; graphScopedSignal clears them at binding invalidation, release checks its captured binding, and captureResultDraft guards the actual cell write",
   "src/components/Page.tsx#upcomingFeed": "reads graph-bound feed metadata for rendering only; the owned feed restart publishes it after its graph/surface admission checks",
   "src/components/RightSidebar.tsx#rightSidebarFocusRequest": "scrolls and focuses the mounted card only; no graph write. The queued callback rechecks request identity, and graphScopedSignal clears the request on a graph switch",

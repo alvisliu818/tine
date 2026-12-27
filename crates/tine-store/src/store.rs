@@ -1524,7 +1524,9 @@ impl Store {
         Ok(self.changes.rev())
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
+    /// Whether the store was closed; long-running work should stop between
+    /// items. Cost O(1).
+    pub fn is_closed(&self) -> bool {
         self.load.closed.load(Ordering::Acquire)
     }
 
@@ -1778,6 +1780,28 @@ impl Store {
         }
         let rev = FileRev::from_bytes(&bytes);
         Ok((bytes, rev))
+    }
+
+    /// One file's raw-byte revision and byte count without holding its bytes in
+    /// memory: the file is read in 64 KiB chunks and hashed like `read`. A final
+    /// symlink follows the same containment rule as `read`. Missing files report
+    /// `NotFound`. Cost O(file bytes).
+    pub fn file_rev(&self, file: &FileId) -> Result<(FileRev, u64), StoreError> {
+        let path = self.path_for_os_handoff(file, false)?;
+        let (mut input, _) = crate::open_regular_file(&path, crate::FinalSymlink::Follow)
+            .map_err(|error| StoreError::from_open(error, file))?;
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut len: u64 = 0;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let count = input.read(&mut buf).map_err(StoreError::from_io)?;
+            if count == 0 {
+                break;
+            }
+            hash = fnv_update(hash, &buf[..count]);
+            len += count as u64;
+        }
+        Ok((FileRev(format!("{hash:016x}")), len))
     }
 
     /// Open a validated file for streaming and return its length. The final

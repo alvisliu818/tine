@@ -10,6 +10,7 @@ mod android_quick_share_tls;
 mod android_safe_back;
 mod android_system_bars;
 mod app_identity;
+mod asset_trash;
 mod backup;
 mod capture_asset;
 mod capture_receipts;
@@ -99,6 +100,7 @@ mod webview2_args;
 mod window_frame;
 mod workspace_windows;
 mod youtube_identity;
+use asset_trash::trash_orphan_assets;
 use backup::{delete_old_backups, get_backup_keep, list_backups, restore_backup, set_backup_keep};
 use capture_asset::{capture_import_asset, capture_save_asset};
 use commands::{
@@ -1178,6 +1180,7 @@ pub fn run() {
             detect_media_editor,
             list_orphan_assets,
             trash_asset,
+            trash_orphan_assets,
             asset_trash_stats,
             empty_asset_trash,
             list_journal_conflicts,

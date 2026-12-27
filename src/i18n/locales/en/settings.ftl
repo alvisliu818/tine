@@ -243,6 +243,7 @@ settings-autodetect = Autodetect
 settings-orphaned-media = Orphaned media
 settings-scanning = Scanning…
 settings-trashing-assets = Moving to trash…
+settings-trashing-assets-progress = Moving to trash… { $processed } / { $total }
 settings-rescan = Rescan
 settings-scan-for-orphans = Scan for orphans
 settings-ui-appearance = Appearance
@@ -571,6 +572,11 @@ settings-orphaned-assets-summary =
 settings-ui-open-in-the-default-app = Open in the default app
 settings-ui-trash = Trash
 settings-ui-trash-all = Trash all
+settings-orphan-list-show-more =
+    { $count ->
+        [one] Show 1 more
+       *[other] Show { $count } more
+    }
 
 # Helper-return and component-prop interface text (GH #107).
 settings-prose-always-ask-before-applying-an-external-change = Always ask before applying an external change

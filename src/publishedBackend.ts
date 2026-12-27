@@ -435,6 +435,7 @@ export function publishedBackend(load: () => Promise<{ name: string; read: Graph
       return null;
     },
     // Quick share is a native feature (DESIGN §3.9): a published export refuses the listing, so links are not offered.
+    onAssetTrashProgress: unsubscribed,
     async quickShareList(): Promise<QuickShareListing> {
       throw { kind: "disabled" };
     },

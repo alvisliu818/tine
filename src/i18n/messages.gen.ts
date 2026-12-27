@@ -2898,6 +2898,7 @@ export interface MessageArgs {
   "settings-oldest-first-journal-pages-by-their": {};
   "settings-opacity": { "title": string | number };
   "settings-open-developer-tools": {};
+  "settings-orphan-list-show-more": { "count": number };
   "settings-orphaned-assets-summary": { "count": number; "size": string | number };
   "settings-orphaned-media": {};
   "settings-outline": {};
@@ -3036,6 +3037,7 @@ export interface MessageArgs {
   "settings-trash-protected-pages": { "pages": number };
   "settings-trash-protected-summary": { "beforeConflicts": number; "beforeJournals": number; "beforeOther": number; "conflicts": number; "journals": number; "other": number; "pages": number };
   "settings-trashing-assets": {};
+  "settings-trashing-assets-progress": { "processed": string | number; "total": string | number };
   "settings-trim-block-blank-lines": {};
   "settings-trim-block-blank-lines-hint": {};
   "settings-trim-block-line-spaces": {};
