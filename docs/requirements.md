@@ -208,9 +208,9 @@
 
 ### 最近交付记录（2026-12-27）
 
-- 构建基线：最新代码 `8b28954`（包含 `8bfddb6` 的页面面包屑吸顶折叠按钮修复）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,883,617 字节，SHA-256 `BBE417A42EBA79A4D6BA0C8E8A95A947D53A28BB9ED80D2486A9BEF572EA89D7`。解压出的 `Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe`、便携目录副本与 `target\release\tine.exe` 的 SHA-256 均为 `831499D82B1A256961896A629F4AAE63E56D415CC4285E4C77BC356C3DAB4CF5`；已用实际 ZIP 解压程序配合隔离测试图谱，在真实 WebView2 窗口验证页面面包屑吸顶、悬停显示折叠按钮及折叠/展开页面。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `A09E0BAC1E05D4094B98F04E8E9E8E73F64D1F27DEEEF4B189C4443B76D3C0D9`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源已确认为最新构建 `app-D1pOq-l4.css`。
+- 构建基线：最新代码 `5aab86d`（包含 `45652a1` 的聚焦视图首块本地折叠修复）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,884,088 字节，SHA-256 `EDCB0FA3DF983A4CC9C060D5CD8ECEE6217D5FB7C89369B38EBDE814298A8FDC`。解压出的 `Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe`、便携目录副本与 `target\release\tine.exe` 均为 65,600,000 字节，SHA-256 均为 `F6A22ECCE6456B6D43FC029E11E7903E3E511216BB19881CBD620547C8AEEABA`；已用实际 ZIP 解压程序配合隔离测试图谱，在真实 WebView2 窗口验证拉平大纲聚焦视图中第一个块自身折叠按钮可折叠/展开其子树，首块行与面包屑保留、图谱文件不变。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,297,116 字节，SHA-256 `DFBDEB152D804D316E0E3F4B80E6EB59CA9DA8B148B2E801A9DFA0EC86294001`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内前端 CSS 资源为最新构建 `app-D1pOq-l4.css`、主 JS 资源为 `main-BgZIfPeO.js`。
 
 ---
 
@@ -247,3 +247,4 @@
 - 2026-12-27：新增 REQ-FOLD-07：页面面包屑吸顶固定时在左侧显示折叠按钮并支持折叠/展开页面（`8bfddb6`）。
 - 2026-12-27：更新 2026-12-27 交付记录：按基线 `8b28954` 重新打包桌面便携版与 Android APK，记录最新产物路径、大小、SHA-256、签名与验证结果。
 - 2026-12-27：修正 REQ-FOLD-05：标签页打开的块（含拉平大纲显示）第一个块自身左侧折叠按钮必须能折叠/展开其子树，折叠仅作用于当前聚焦视图且不修改图谱文件（`45652a1`）。
+- 2026-12-27：按基线 `5aab86d` 重新打包桌面端便携 exe/ZIP 与 Android APK，更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
