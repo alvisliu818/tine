@@ -1,9 +1,9 @@
 import { Show, For, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { t } from "../i18n";
+import { render, t } from "../i18n";
 import { backend, isTauri } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
-import { graphOwner, latestOwner, readOwned } from "../owned";
+import { bindingOwner, graphOwner, latestOwner, readOwned, type Owner } from "../owned";
 import { readOr } from "../resourceRead";
 import { openPage } from "../router";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
@@ -11,7 +11,7 @@ import { pushToast } from "../toasts";
 import type { SimilarPageRef } from "../types";
 import { ResourceFailure } from "./ResourceFailure";
 import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
-import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
+import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeProgress, type SimilarMergeTarget } from "./SimilarMerge";
 import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
 import {
@@ -22,6 +22,7 @@ import "./SimilarOverview.css";
 
 const OVERVIEW_PAGE_SIZE = 50;
 const MAX_OVERVIEW_LIMIT = 1000;
+const sameRef = (a: SimilarPageRef, b: SimilarPageRef) => a.kind === b.kind && a.name === b.name;
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
  *  and topic-only pairs. Every row can open a page; clusters and pairs can open
@@ -105,6 +106,7 @@ function OverviewDialog(): JSX.Element {
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
+  const [mergeProgress, setMergeProgress] = createSignal<SimilarMergeProgress | null>(null);
   const compareCluster = (pages: SimilarPageRef[]) => {
     if (pages.length < 2) return;
     setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
@@ -113,6 +115,7 @@ function OverviewDialog(): JSX.Element {
     if (pages.length < 2) return;
     setMergeError(null);
     setMerging(false);
+    setMergeProgress(null);
     setMerge({ choice: { keep: pages[0], source: pages[1] }, candidates: pages });
   };
   const backToOverview = () => {
@@ -120,6 +123,7 @@ function OverviewDialog(): JSX.Element {
     setCompare(null);
     setMerge(null);
     setMergeError(null);
+    setMergeProgress(null);
   };
   let root!: HTMLDivElement;
   const dismiss = () => {
@@ -134,6 +138,7 @@ function OverviewDialog(): JSX.Element {
     const source = target.choice.source;
     setMerging(true);
     setMergeError(null);
+    setMergeProgress(null);
     let navigated = false;
     try {
       const outcome = await renameOrMergePage(
@@ -176,6 +181,85 @@ function OverviewDialog(): JSX.Element {
       }
     }
   };
+  const performMergeAll = async (choice: SimilarMergeChoice, candidates: SimilarPageRef[]) => {
+    if (merging()) return;
+    const keep = choice.keep;
+    const sources = candidates.filter((candidate) => !sameRef(candidate, keep));
+    const total = sources.length;
+    if (total === 0) return;
+    let owner: Owner = bindingOwner();
+    if (!owner()) return;
+    setMerging(true);
+    setMergeError(null);
+    setMergeProgress({ done: 0, total, current: sources[0].name });
+    let merged = 0;
+    let failure: string | null = null;
+    let failureSource = "";
+    let failureReason = "";
+    const fail = (source: string, reason: string) => {
+      failureSource = source;
+      failureReason = reason;
+      failure = t("similar-merge-all-failed", { source, error: reason });
+    };
+    try {
+      for (let index = 0; index < sources.length; index++) {
+        const source = sources[index];
+        if (!owner()) return;
+        setMergeProgress({ done: index, total, current: source.name });
+        let sourcePath: string;
+        try {
+          const read = await readOwned(owner, backend().getPage(source.name, source.kind));
+          if (read.kind === "stale" || !owner()) return;
+          if (!read.value) {
+            fail(source.name, t("similar-merge-missing"));
+            break;
+          }
+          sourcePath = read.value.id;
+        } catch (error) {
+          fail(source.name, String(error));
+          break;
+        }
+        let outcome: Awaited<ReturnType<typeof renameOrMergePage>>;
+        let refreshed: Owner | null = null;
+        try {
+          outcome = await renameOrMergePage(
+            source.name,
+            keep.name,
+            { name: source.name, pageKind: source.kind, path: sourcePath },
+            (nextOwner) => { refreshed = nextOwner; },
+            undefined,
+            true,
+          );
+        } catch (error) {
+          fail(source.name, String(error));
+          break;
+        }
+        if (refreshed) owner = refreshed;
+        if (outcome === "cancelled") break;
+        const message = renameOutcomeMessage(outcome, source.name, keep.name);
+        if (message) {
+          fail(source.name, render(message));
+          break;
+        }
+        if (outcome !== "merged" && outcome !== "renamed") break;
+        forgetSimilarPage(source);
+        merged++;
+        setMergeProgress({ done: merged, total, current: source.name });
+      }
+      if (!owner()) return;
+      if (failure) setMergeError(failure);
+      if (merged > 0) {
+        closeSimilarOverview();
+        openPage(keep.name, keep.kind);
+        pushToast(t("similar-merge-all-done", { count: merged, keep: keep.name }), "success");
+        if (failure) pushToast(t("similar-merge-all-failed", { source: failureSource, error: failureReason }), "error");
+      }
+    } finally {
+      setMerging(false);
+      setMergeProgress(null);
+    }
+  };
+
   onMount(() => {
     const requested = takeSimilarOverviewRequest();
     if (requested) {
@@ -388,7 +472,9 @@ function OverviewDialog(): JSX.Element {
                   candidates={active().candidates}
                   onChoice={(choice) => setMerge({ choice, candidates: active().candidates })}
                   onConfirm={(target) => void performMerge(target)}
+                  onConfirmAll={() => void performMergeAll(active().choice, active().candidates)}
                   confirming={merging()}
+                  progress={mergeProgress()}
                   error={mergeError()}
                 />
               )}

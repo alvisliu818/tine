@@ -10,6 +10,7 @@ import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAs
 import type { DuplicateAssetGroup } from "../types";
 import { closeSettings, settingsOpen, settingsTabRequest, takeDuplicateAssetScanRequest } from "../ui";
 import { Block } from "./Block";
+import { setToasts, toasts } from "../toasts";
 
 beforeAll(initParser);
 afterEach(() => {
@@ -18,6 +19,7 @@ afterEach(() => {
   resetBlockDuplicateAssetIndexForTest();
   unignoreAllDuplicateGroups();
   resetStore();
+  setToasts([]);
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
@@ -161,6 +163,50 @@ it("merges a still-referenced duplicate into the block's resource with link rewr
     await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("photo.png", ["photo-copy.png"], expect.any(Number)));
     await vi.waitFor(() => expect(chipNames(host)).toEqual(["nested/photo-2.png"]));
     expect(host.querySelector('[data-duplicate-asset-merge="photo-copy.png"]')).toBeNull();
+  } finally { dispose(); }
+});
+
+it("handles all duplicate copies under a block in one action", async () => {
+  let groups = [duplicateGroup()].map((group) => ({
+    ...group,
+    copies: group.copies.map((copy) => copy.name === "photo-copy.png"
+      ? { ...copy, referenced: true, referenced_by: [{ name: "Other", kind: "page" as const }] }
+      : copy),
+  }));
+  vi.spyOn(backend(), "listDuplicateAssets").mockImplementation(async () => groups);
+  const trash = vi.spyOn(backend(), "trashAsset").mockImplementation(async (name: string) => {
+    groups = groups.map((group) => ({
+      ...group,
+      copies: group.copies.filter((copy) => copy.name !== name),
+    }));
+    return "trashed" as const;
+  });
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets").mockImplementation(async (keeper, duplicates) => {
+    groups = groups.map((group) => ({
+      ...group,
+      copies: group.copies.filter((copy) => !duplicates.includes(copy.name)),
+    }));
+    return {
+      keeper,
+      rewrittenPages: 1,
+      rewrittenLinks: 2,
+      trashed: duplicates,
+      kept: [],
+      failed: [],
+    };
+  });
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    const all = host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")!;
+    expect(all.textContent).toBe("Handle all");
+    all.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledWith("nested/photo-2.png", expect.anything()));
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("photo.png", ["photo-copy.png"], expect.any(Number)));
+    await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
+    expect(toasts().some((toast) =>
+      toast.kind === "success" && toast.message.includes("Handled 2 duplicate copies")
+    )).toBe(true);
   } finally { dispose(); }
 });
 

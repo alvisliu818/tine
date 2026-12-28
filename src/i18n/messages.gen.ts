@@ -99,6 +99,10 @@ export interface MessageArgs {
   "block-duplicate-assets-manage": {};
   "block-duplicate-assets-manage-title": {};
   "block-duplicate-assets-merge-title": { "name": string | number; "source": string | number };
+  "block-duplicate-assets-process-all": {};
+  "block-duplicate-assets-process-all-title": {};
+  "block-duplicate-assets-process-done": { "count": string | number; "links": string | number; "pages": string | number };
+  "block-duplicate-assets-processing": {};
   "block-duplicate-assets-title": {};
   "block-duplicate-assets-trash-title": { "name": string | number };
   "block-last-changed-date": { "date": string | number };
@@ -3529,7 +3533,13 @@ export interface MessageArgs {
   "similar-compare-stats": { "diff": string | number; "same": string | number };
   "similar-compare-swap": {};
   "similar-compare-title": {};
+  "similar-merge-all": { "count": string | number };
+  "similar-merge-all-done": { "count": number; "keep": string | number };
+  "similar-merge-all-failed": { "error": string | number; "source": string | number };
+  "similar-merge-all-progress": { "current": string | number; "done": string | number; "total": string | number };
+  "similar-merge-all-title": { "keep": string | number };
   "similar-merge-confirm": {};
+  "similar-merge-confirm-all": { "count": string | number };
   "similar-merge-confirming": {};
   "similar-merge-done": { "keep": string | number; "source": string | number };
   "similar-merge-duplicate-badge": {};

@@ -3903,6 +3903,7 @@ html[data-system-insets="native-viewport"] {
   opacity: 0.3;
   cursor: default;
 }
+.block-duplicate-assets-process,
 .block-duplicate-assets-manage {
   border: none;
   background: none;
@@ -3915,9 +3916,15 @@ html[data-system-insets="native-viewport"] {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.block-duplicate-assets-process:hover,
+.block-duplicate-assets-process:focus-visible,
 .block-duplicate-assets-manage:hover,
 .block-duplicate-assets-manage:focus-visible {
   color: var(--text-primary);
+}
+.block-duplicate-assets-process:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .prop-row {

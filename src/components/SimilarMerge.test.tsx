@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
+import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeProgress, type SimilarMergeTarget } from "./SimilarMerge";
 import { backend } from "../backend";
 import type { PageRead, SimilarPageRef } from "../types";
 
@@ -23,7 +23,13 @@ const candidates: SimilarPageRef[] = [
   { name: "Third", kind: "page" },
 ];
 
-function mount(options: { confirming?: boolean; error?: string | null; onConfirm?: (target: SimilarMergeTarget) => void } = {}) {
+function mount(options: {
+  confirming?: boolean;
+  error?: string | null;
+  onConfirm?: (target: SimilarMergeTarget) => void;
+  onConfirmAll?: () => void;
+  progress?: SimilarMergeProgress | null;
+} = {}) {
   const pages: Record<string, PageRead> = {
     Keep: pageRead("Keep", ["shared line", "keep only"]),
     Source: pageRead("Source", ["shared line", "source only"]),
@@ -42,7 +48,9 @@ function mount(options: { confirming?: boolean; error?: string | null; onConfirm
       candidates={candidates}
       onChoice={setChoice}
       onConfirm={onConfirm}
+      onConfirmAll={options.onConfirmAll}
       confirming={confirming()}
+      progress={options.progress}
       error={error()}
     />
   ), host);
@@ -82,6 +90,23 @@ it("swaps keep and source and reloads the preview", async () => {
     const selects = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select");
     expect(selects[0].value).toBe("page\0Source");
     expect(selects[1].value).toBe("page\0Keep");
+  } finally { dispose(); }
+});
+
+it("offers merging all remaining pages and shows batch progress", async () => {
+  const onConfirmAll = vi.fn();
+  const { host, dispose } = mount({
+    onConfirmAll,
+    progress: { done: 1, total: 2, current: "Third" },
+  });
+  try {
+    await vi.waitFor(() => expect(host.querySelector("[data-merge-preview]")).toBeTruthy());
+    expect(host.querySelector("[role='status']")?.textContent).toBe("Merging Third (1 / 2)…");
+    const all = host.querySelector<HTMLButtonElement>("[data-merge-all]")!;
+    expect(all.textContent).toBe("Merge remaining 2 pages");
+    expect(all.disabled).toBe(false);
+    all.click();
+    expect(onConfirmAll).toHaveBeenCalledOnce();
   } finally { dispose(); }
 });
 

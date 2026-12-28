@@ -81,6 +81,10 @@ block-duplicate-assets-title = Other resources whose content is identical to a r
 block-duplicate-assets-item-title = { $name } has the same content as { $source }. Click to open this resource.
 block-duplicate-assets-manage = Manage
 block-duplicate-assets-manage-title = Open Settings › Files and scan duplicate resources.
+block-duplicate-assets-process-all = Handle all
+block-duplicate-assets-process-all-title = Move unreferenced duplicate copies to the recoverable trash and merge still-referenced copies into this block's resource, rewriting all page links.
+block-duplicate-assets-processing = Handling…
+block-duplicate-assets-process-done = Handled { $count } duplicate copies; rewrote { $links } links in { $pages } pages.
 block-duplicate-assets-trash-title = Move the unreferenced duplicate { $name } to the recoverable trash.
 block-duplicate-assets-merge-title = Merge { $name } into { $source }: rewrite all page links to { $source } and move { $name } to the recoverable trash.
 similar-overview-title = Similar pages
@@ -139,6 +143,15 @@ similar-merge-from-source-badge = Appended
 similar-merge-duplicate-badge = Duplicate
 similar-merge-preview-hint = Body preview only. Page properties, aliases and references are merged by the existing safe merge transaction; nothing changes until you confirm.
 similar-merge-confirm = Confirm merge
+similar-merge-all = Merge remaining { $count } pages
+similar-merge-confirm-all = Merge remaining { $count } pages
+similar-merge-all-title = Merge every other page in this duplicate group into { $keep }, one after another
+similar-merge-all-progress = Merging { $current } ({ $done } / { $total })…
+similar-merge-all-done = { $count ->
+    [one] Merged 1 page into { $keep }
+   *[other] Merged { NUMBER($count, useGrouping: 0) } pages into { $keep }
+}
+similar-merge-all-failed = Merge failed for { $source }: { $error }
 similar-merge-confirming = Merging…
 similar-merge-done = Merged { $source } into { $keep }
 similar-merge-failed = Merge failed: { $error }

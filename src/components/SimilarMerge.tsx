@@ -21,6 +21,12 @@ export interface SimilarMergeTarget {
   sourcePath: string;
 }
 
+export interface SimilarMergeProgress {
+  done: number;
+  total: number;
+  current: string;
+}
+
 const refKey = (ref: SimilarPageRef) => `${ref.kind}\0${ref.name}`;
 
 /** Preview and explicit confirmation for merging one similar page into another.
@@ -32,7 +38,9 @@ export function SimilarMerge(props: {
   candidates: SimilarPageRef[];
   onChoice: (choice: SimilarMergeChoice) => void;
   onConfirm: (target: SimilarMergeTarget) => void;
+  onConfirmAll?: () => void;
   confirming: boolean;
+  progress?: SimilarMergeProgress | null;
   error: string | null;
 }): JSX.Element {
   const owners = {};
@@ -180,10 +188,33 @@ export function SimilarMerge(props: {
               </For>
             </div>
             <p class="similar-overview-hint">{t("similar-merge-preview-hint")}</p>
+            <Show when={props.progress}>
+              {(progress) => (
+                <p class="similar-merge-progress" role="status">
+                  {t("similar-merge-all-progress", {
+                    current: progress().current,
+                    done: String(progress().done),
+                    total: String(progress().total),
+                  })}
+                </p>
+              )}
+            </Show>
             <Show when={props.error}>
               <p class="similar-merge-error" role="alert">{props.error}</p>
             </Show>
             <div class="similar-merge-actions">
+              <Show when={props.onConfirmAll && props.candidates.length > 2}>
+                <button
+                  type="button"
+                  class="similar-merge-confirm-all"
+                  data-merge-all
+                  disabled={!preview() || props.confirming}
+                  title={t("similar-merge-all-title", { keep: props.choice.keep.name })}
+                  onClick={() => props.onConfirmAll?.()}
+                >
+                  {t("similar-merge-all", { count: String(props.candidates.length - 1) })}
+                </button>
+              </Show>
               <button
                 type="button"
                 class="similar-merge-confirm"

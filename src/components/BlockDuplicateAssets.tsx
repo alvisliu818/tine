@@ -24,7 +24,8 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
   const duplicates = createMemo(() => duplicatesForBlockRaw(props.raw));
   const [trashing, setTrashing] = createSignal<string | null>(null);
   const [merging, setMerging] = createSignal<string | null>(null);
-  const busy = () => trashing() !== null || merging() !== null;
+  const [processing, setProcessing] = createSignal(false);
+  const busy = () => trashing() !== null || merging() !== null || processing();
   const open = (asset: BlockDuplicateAsset) => {
     void readOwned(graphOwner(), backend().openAsset(asset.name, backend().graphBindingGeneration()))
       .catch((error) => reportLinkOpenFailure(asset.name, error));
@@ -81,6 +82,77 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
       setMerging(null);
     }
   };
+  const processAll = async () => {
+    if (busy()) return;
+    const items = duplicates();
+    if (items.length === 0) return;
+    setProcessing(true);
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    let removed = 0;
+    let pages = 0;
+    let links = 0;
+    let kept = 0;
+    let failed = 0;
+    try {
+      const mergeItems = items.filter((item) => !item.trashable);
+      if (mergeItems.length > 0 && !(await flushAll())) {
+        if (bindingCurrent(binding)) pushToast(t("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
+        return;
+      }
+      if (!bindingCurrent(binding)) return;
+      for (const asset of items.filter((item) => item.trashable)) {
+        if (!bindingCurrent(binding)) return;
+        try {
+          const result = await writeOwned(owner, backend().trashAsset(asset.name, binding.backendGeneration));
+          if (result.kind === "stale") return;
+          if (result.value === "referenced") {
+            kept++;
+            continue;
+          }
+          removed++;
+        } catch {
+          failed++;
+        }
+      }
+      const bySource = new Map<string, string[]>();
+      for (const asset of mergeItems) {
+        const names = bySource.get(asset.source);
+        if (names) names.push(asset.name);
+        else bySource.set(asset.source, [asset.name]);
+      }
+      for (const [source, names] of bySource) {
+        if (!bindingCurrent(binding)) return;
+        try {
+          const result = await writeOwned(owner, backend().mergeDuplicateAssets(source, names, binding.backendGeneration));
+          if (result.kind === "stale") return;
+          const outcome = result.value;
+          removed += outcome.trashed.length;
+          pages += outcome.rewrittenPages;
+          links += outcome.rewrittenLinks;
+          kept += outcome.kept.length;
+          failed += outcome.failed.length;
+        } catch {
+          failed += names.length;
+        }
+      }
+      if (!bindingCurrent(binding)) return;
+      refreshDuplicateAssetIndex();
+      if (removed > 0 || pages > 0) {
+        pushToast(t("block-duplicate-assets-process-done", {
+          count: String(removed),
+          links: String(links),
+          pages: String(pages),
+        }), "success");
+      }
+      if (kept > 0) pushToast(t("settings-ui-duplicate-merge-kept", { count: String(kept) }), "info");
+      if (failed > 0) pushToast(t("settings-ui-duplicate-merge-failed", { count: String(failed) }), "error");
+    } catch (error) {
+      if (bindingCurrent(binding)) pushToast(t("settings-ui-duplicate-merge-error", { value1: String(error) }), "error");
+    } finally {
+      setProcessing(false);
+    }
+  };
   const stop = (event: MouseEvent) => event.stopPropagation();
   return (
     <Show when={duplicates().length > 0}>
@@ -115,7 +187,7 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
                   data-duplicate-asset-remove={item.name}
                   title={t("block-duplicate-assets-trash-title", { name: item.name })}
                   aria-label={t("block-duplicate-assets-trash-title", { name: item.name })}
-                  disabled={trashing() === item.name || merging() !== null}
+                  disabled={trashing() === item.name || merging() !== null || processing()}
                   onClick={(event) => {
                     event.stopPropagation();
                     void trash(item);
@@ -129,7 +201,7 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
                   data-duplicate-asset-merge={item.name}
                   title={t("block-duplicate-assets-merge-title", { name: item.name, source: item.source })}
                   aria-label={t("block-duplicate-assets-merge-title", { name: item.name, source: item.source })}
-                  disabled={merging() === item.name || trashing() !== null}
+                  disabled={merging() === item.name || trashing() !== null || processing()}
                   onClick={(event) => {
                     event.stopPropagation();
                     void merge(item);
@@ -139,6 +211,19 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
             </span>
           )}
         </For>
+        <Show when={duplicates().length > 1}>
+          <button
+            type="button"
+            class="block-duplicate-assets-process"
+            data-duplicate-assets-process-all
+            title={t("block-duplicate-assets-process-all-title")}
+            disabled={busy()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void processAll();
+            }}
+          >{processing() ? t("block-duplicate-assets-processing") : t("block-duplicate-assets-process-all")}</button>
+        </Show>
         <button
           type="button"
           class="block-duplicate-assets-manage"

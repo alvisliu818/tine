@@ -100,6 +100,12 @@
   color: #b4453f;
   line-height: 1.5;
 }
+.similar-merge-progress {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
 .similar-merge-actions {
   display: flex;
   justify-content: flex-end;
@@ -116,6 +122,25 @@
   padding: 5px 14px;
   border-radius: 7px;
   cursor: pointer;
+}
+.similar-merge-confirm-all {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.similar-merge-confirm-all:hover:not(:disabled) {
+  border-color: var(--link-color);
+  color: var(--link-color);
+}
+.similar-merge-confirm-all:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .similar-merge-confirm:hover:not(:disabled) {
   filter: brightness(1.06);
