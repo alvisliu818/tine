@@ -21,7 +21,8 @@
 | IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源 |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动 |
 | UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启） |
-| DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 ZIP |
+| DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
+| DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 
 ---
 
@@ -338,14 +339,23 @@
 
 - 基于最新代码构建 Windows x64 Release 可执行文件，前端资源与 WASM 内嵌在 exe 中。
 - 便携包 ZIP 根目录包含 `Tine-Beta.exe` 与 `tine-data/README.txt`；解压后同目录存在真实的 `tine-data` 文件夹即进入便携模式，数据写入该目录。
-- 交付前验证可执行文件版本号与解压启动。
+- 每次打包必须同时覆盖所有可直接启动的桌面 exe 入口：`target\release\tine.exe`、独立便携 `bundle\portable\Tine-Beta.exe`、便携目录副本 `bundle\portable\Tine-Beta-portable\Tine-Beta.exe` 以及便携 ZIP 内的 exe，并校验它们的大小与 SHA-256 一致，避免旧实例占用导致某个入口残留旧版本。
+- 交付前验证可执行文件版本号，并用**实际打包产物**（建议解压 ZIP 后得到的 exe，配合隔离测试图谱与 WebView 数据目录）在真实 WebView2 窗口验证本次改动或修复；不能只验证源码开发态或 ZIP 压缩包本身。
+- 交付说明或交付记录必须写明构建基线提交、产物路径、大小、SHA-256 与实际验证结果。
 
 ### REQ-DELIVERY-02 Android 移动端安装包
 
 - 基于最新代码构建 Android arm64 APK，包名 `page.tine.beta`，版本 `0.10.0-beta.2`，versionCode `10002`。
 - 本机没有正式 release keystore 时，产出使用 Android debug 密钥签名的可安装 APK；需与之前 debug 签名安装保持同签名以便覆盖安装。
 - 当前 Windows 构建环境只产出 Android 包，不包含 iOS 包。
-- 本机 Android 构建使用 JDK 21 与 NDK `26.3.11579264`（匹配 `build.gradle.kts` 的 `ndkVersion`），并设置 `CARGO_INCREMENTAL=0` 避开 rustc 增量缓存 ICE；通过临时 `--config` 将 `identifier` 覆盖为 `page.tine.app` 以匹配现有 Android namespace，不修改受版本控制的 `tauri.conf.json`。
+- 本机 Android 构建使用 JDK 21 与 NDK `26.3.11579264`（匹配 `build.gradle.kts` 的 `ndkVersion`），并设置 `CARGO_INCREMENTAL=0` 避开 rustc 增量缓存 ICE；通过临时 `--config` 将 `identifier` 覆盖为 `page.tine.app` 以匹配现有 Android namespace，不修改受版本控制的 `tauri.conf.json`，构建后删除临时配置。
+- 交付前核对 APK 包名、versionName、versionCode、debug 证书指纹，并确认内嵌前端资源（`lib/arm64-v8a/libtine_lib.so` 中的 CSS/JS 资源名）来自本次构建。
+
+### REQ-DOC-01 需求文档持续维护
+
+- 每次完成用户确认的功能、修复或打包后，必须同步更新本需求文档，不能只改代码而不更新需求记录。
+- 需求变更需更新对应 `REQ-*` 条目、需求总览、实现提交索引与变更记录；打包交付需更新构建基线、产物信息、SHA-256 与真实打包产物验证结果。
+- 历史对话中已经明确确认的约束（包括“不要移除原入口”“设置项位置与默认值”“验证必须使用实际产物”等）不得在后续文档更新中丢失。
 
 ### 最近交付记录（2026-12-27）
 
@@ -455,4 +465,5 @@
 - 2026-12-28：补全 REQ-IMPORT-03：`assets_touched` 收录导入后最终页面文本中指向的全部 `assets/` 资源名（含保留原样的已有图谱资源链接、复制/复用/同内容匹配资源及模板和合并日志正文中的引用），前端去重并去掉 `assets/` 前缀后定向扫描重复资源；未触及任何资源时跳过重复资源扫描。
 - 2026-12-28：新增 REQ-UI-01（首段面包屑与页面标题、属性区左对齐，`7e88e67`）与 REQ-UI-02（Settings → Appearance“图片最大宽度为编辑器宽度”开关，`d8a32b2`）；补全需求总览与实现提交索引，将 Git 历史需求移至交付章节前并统一后续章节编号。
 - 2026-12-28：新增 REQ-ASSET-03：明确未引用媒体的保守判定规则（解析器目标与宽松 `assets/...` 提及并集、路径/编码/大小写归一）、折叠文件名匹配、不可读条目直接报错、隐藏/`.edn`/PDF 批注区域图片目录保护、移入回收站前写锁内按最新已发布图谱复核引用，以及仅覆盖图谱已发布页面与外部未发布写入竞态边界（判定实现 `db120b8`，后台批量移入见 REQ-ASSET-01/`5d16765`）。
+- 2026-12-28：根据历史对话复核并补全需求文档：REQ-DELIVERY-01 增加所有桌面 exe 入口统一覆盖及真实打包产物验证要求；REQ-DELIVERY-02 增加 APK 包名/版本/签名/内嵌资源校验与临时配置清理要求；新增 REQ-DOC-01 需求文档持续维护规则。
 - 2026-12-28：补充 REQ-IMPORT-01：`ui/toggle-import-auto-number`（“切换导入同名自动编号”）是导入同名自动编号行为的开关，不是导入文件/文件夹入口的显示或隐藏开关；任何状态下均保留导入入口，默认关闭时保持原跳过/改名对话框行为。
