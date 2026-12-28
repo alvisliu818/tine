@@ -374,6 +374,8 @@ settings-ui-dim-in-focus-mode = Dim in focus mode
 settings-ui-auto-enable-dim-inactive-blocks-t-b-when-entering = Auto-enable dim inactive blocks (t b) when entering focus mode (t f).
 settings-ui-load-local-file-images = Load local-file images
 settings-ui-let-raw-html-tags-in-notes-load-images-from = Let raw-HTML <img> tags in notes load images from absolute paths anywhere on this computer (e.g. an imported note's <img src="/home/…/pic.png">). Off by default — this is a permission: a synced or imported note isn't self-authored, so only enable it for graphs you trust. In-graph images and https images always work regardless.
+settings-ui-image-max-width-editor = Image max width is editor width
+settings-ui-image-max-width-editor-hint = When on, images in notes — including raw-HTML <img> tags — never grow wider than the editor column, and oversized images shrink proportionally without stretching. On by default. Applies to editing and reading views; opening the image viewer is unaffected. Saved on this device.
 settings-ui-smooth-scrolling-experimental = Smooth scrolling (experimental)
 settings-ui-animate-the-journal-feed-s-scrolling-to-smooth-out = Animate the journal feed's scrolling to smooth out WebKitGTK's stepped mouse-wheel jumps. Off by default; this is a feel experiment — turn it off if it gets in the way.
 settings-ui-system-title-bar-window-controls = System title bar & window controls
@@ -815,6 +817,7 @@ toast-save-collapse-guide-line-always-fold-failed = Could not save the guide-lin
 settings-could-not-load-collapse-guide-line-always-fold = Could not load the guide-line collapse preference.
 toast-save-similar-ignore-blank-failed = Could not save the blank-page duplicate preference.
 settings-could-not-load-similar-ignore-blank = Could not load the blank-page duplicate preference.
+toast-save-image-max-width-failed = Could not save the image max-width preference.
 toast-save-flatten-outline-failed = Could not save the flatten outline preference.
 toast-save-right-sidebar-enabled-failed = Could not save the reference sidebar preference.
 toast-save-split-open-region-failed = Could not save the default split-open region.

@@ -103,6 +103,7 @@ import { initBreadcrumbSettings } from "./breadcrumbSettings";
 import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
+import { imageMaxWidthEditor, initImageWidthSetting } from "./imageWidthSetting";
 import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave } from "./manualSave";
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initAutoHideScrollbars, installAutoHideScrollbars } from "./autoHideScrollbars";
@@ -1087,6 +1088,7 @@ export function App(): JSX.Element {
   onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initPaneSnapSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
+  onMount(() => void initImageWidthSetting());
   onMount(() => void initManualSaveSetting());
   onMount(() => void initBlockTrimSettings());
   onMount(() => void loadLinkSchemeSettings());
@@ -1494,6 +1496,7 @@ export function App(): JSX.Element {
       data-mobile-drawer-mode={mobileDrawerMode() ? "true" : "false"}
       data-active-drawer={activeDrawer() ?? ""}
       data-table-horizontal-scroll={tableHorizontalScroll() ? "true" : "false"}
+      data-image-max-width-editor={imageMaxWidthEditor() ? "true" : "false"}
       data-flatten-outline={flattenOutline() ? "true" : "false"} data-flatten-level-numbers={flatLevelNumbers() ? "true" : "false"} data-flatten-arrows={flatOutlineArrows() ? "true" : "false"} data-flatten-bullets={flatOutlineBullets() ? "true" : "false"}
       data-collapse-toggle-hover-left={collapseToggleHoverLeft() ? "true" : "false"}
       classList={{

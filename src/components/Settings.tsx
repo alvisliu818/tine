@@ -42,6 +42,7 @@ import { autoEmbedVideoLinks, pasteEntersEdit, setAutoEmbedVideoLinks, setPasteE
 import { setTabMinWidth, tabMinWidth, TAB_MIN_WIDTH_MAX, TAB_MIN_WIDTH_MIN } from "../tabBarSettings";
 import { hoverPreviewDelaySeconds, setHoverPreviewDelaySeconds, previewsEnabled, changePreviewsEnabled } from "../hoverPreviewSettings";
 import { allowLocalFileImages, setAllowLocalFileImages } from "../localFileSettings";
+import { imageMaxWidthEditor, setImageMaxWidthEditor } from "../imageWidthSetting";
 import { SaveSettings } from "./SaveSettings";
 import { linkAutocompletePolicy, setLinkAutocompletePolicy, type LinkAutocompletePolicy } from "../editor/linkDefault";
 import { cm6EditorEnabled, setCm6EditorEnabled } from "../editor/cm6Setting";
@@ -753,6 +754,10 @@ function AppearanceTab(props: { search: string }): JSX.Element {
 
       >
         <Toggle on={allowLocalFileImages()} onClick={() => setAllowLocalFileImages(!allowLocalFileImages())} />
+      </Field>
+
+      <Field setting={settings["settings-ui-image-max-width-editor"]}>
+        <Toggle on={imageMaxWidthEditor()} onClick={() => setImageMaxWidthEditor(!imageMaxWidthEditor())} />
       </Field>
 
       <AdvancedSection tab="appearance" forceOpen={advancedMatch("appearance", props.search)}>

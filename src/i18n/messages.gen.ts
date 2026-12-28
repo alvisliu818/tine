@@ -3287,6 +3287,8 @@ export interface MessageArgs {
   "settings-ui-ignored-duplicate-restore-filtered": { "count": string | number };
   "settings-ui-ignored-duplicate-restored-one-toast": { "name": string | number };
   "settings-ui-ignored-duplicate-search": {};
+  "settings-ui-image-max-width-editor": {};
+  "settings-ui-image-max-width-editor-hint": {};
   "settings-ui-in-the-quick-capture-window-on-enter-files-the": {};
   "settings-ui-interface-size": {};
   "settings-ui-is-used-by-a-page-now-so-it-was": { "name": string | number };
@@ -3874,6 +3876,7 @@ export interface MessageArgs {
   "toast-save-gallery-theme-failed": {};
   "toast-save-help-button-failed": {};
   "toast-save-hover-delay-failed": {};
+  "toast-save-image-max-width-failed": {};
   "toast-save-import-auto-number-failed": {};
   "toast-save-launcher-ranking-failed": {};
   "toast-save-link-autocomplete-failed": {};

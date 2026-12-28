@@ -533,6 +533,10 @@ settings-ui-load-local-file-images = 加载本地文件图片
 
 settings-ui-let-raw-html-tags-in-notes-load-images-from = 允许笔记中的原始 HTML <img> 标签从此计算机任意绝对路径加载图片（如导入笔记中的 <img src="/home/…/pic.png">）。默认关闭。这是一项权限：同步或导入的笔记可能并非你本人编写，仅应为可信图谱启用。图谱内图片和 https 图片始终可用。
 
+settings-ui-image-max-width-editor = 图片最大宽度为编辑器宽度
+
+settings-ui-image-max-width-editor-hint = 开启后，笔记中的图片（包括原始 HTML <img> 图片）最宽不超过编辑器正文宽度；超出时按原比例缩小，不会拉伸变形。默认开启。影响编辑和阅读视图，不影响打开图片查看器。保存在本设备。
+
 settings-ui-smooth-scrolling-experimental = 平滑滚动（实验性）
 
 settings-ui-animate-the-journal-feed-s-scrolling-to-smooth-out = 为日记列表滚动添加动画，缓解 WebKitGTK 鼠标滚轮的阶梯式跳动。默认关闭，这是体验实验；如影响使用，请关闭。
@@ -982,6 +986,7 @@ toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线�
 settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
 toast-save-similar-ignore-blank-failed = 无法保存“空白不算重复”设置。
 settings-could-not-load-similar-ignore-blank = 无法读取“空白不算重复”设置。
+toast-save-image-max-width-failed = 无法保存图片最大宽度设置。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
 toast-save-split-open-region-failed = 无法保存默认分栏打开分区偏好。

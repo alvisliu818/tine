@@ -6034,6 +6034,20 @@ mark {
   line-height: 1.5;
 }
 
+/* Settings → Appearance → Image max width:
+   keep note images inside the editor column. Markdown images already have a
+   wrapper, while raw-HTML <img> tags need an explicit height:auto so width and
+   height attributes still scale proportionally when max-width kicks in. */
+.app-container[data-image-max-width-editor="true"] .block-content :is(.inline-image-wrap, .inline-image, .raw-html img) {
+  max-width: 100%;
+}
+.app-container[data-image-max-width-editor="true"] .block-content .raw-html img {
+  height: auto;
+}
+.app-container[data-image-max-width-editor="false"] .block-content :is(.inline-image-wrap, .inline-image, .raw-html img) {
+  max-width: none;
+}
+
 /* Drag-to-resize wrapper: the grip sits in the image's bottom-right corner and
    appears on hover. `line-height: 0` keeps the inline wrapper from adding a
    descender gap below the image. */
