@@ -675,7 +675,14 @@ fn saved_assets_use_type_folders_and_still_participate_in_duplicate_merge() {
         save_asset(&store, "art.excalidraw.png", b"png bytes").unwrap(),
         "png/art.excalidraw.png"
     );
-    assert_eq!(save_asset(&store, "README", b"readme").unwrap(), "README");
+    assert_eq!(
+        save_asset(&store, "README", b"readme").unwrap(),
+        "other/README"
+    );
+    assert_eq!(
+        save_asset(&store, "notes.a b", b"odd extension").unwrap(),
+        "other/notes.a b"
+    );
     assert_eq!(
         save_asset(&store, "paper.pdf", b"second pdf").unwrap(),
         "pdf/paper_1.pdf"
@@ -685,7 +692,8 @@ fn saved_assets_use_type_folders_and_still_participate_in_duplicate_merge() {
         "pdf/paper_1.pdf",
         "jpg/Photo.JPG",
         "png/art.excalidraw.png",
-        "README",
+        "other/README",
+        "other/notes.a b",
     ] {
         assert!(root.join("assets").join(rel).is_file(), "{rel}");
     }

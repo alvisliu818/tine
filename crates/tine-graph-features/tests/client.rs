@@ -853,9 +853,15 @@ fn failed_journal_repair_keeps_legacy_filename() {
 fn save_and_stream_import_match_legacy_collision_names_and_bytes() {
     let _integration_guard = crate::integration_lock();
     let (a, store) = fixture("asset-new");
-    assert_eq!(assets::save_asset(&store, "X", b"one").unwrap(), "X");
-    assert_eq!(assets::save_asset(&store, "X", b"two").unwrap(), "X_1");
-    assert_eq!(fs::read(a.join("assets/X_1")).unwrap(), b"two");
+    assert_eq!(
+        assets::save_asset(&store, "X", b"one").unwrap(),
+        "other/X"
+    );
+    assert_eq!(
+        assets::save_asset(&store, "X", b"two").unwrap(),
+        "other/X_1"
+    );
+    assert_eq!(fs::read(a.join("assets/other/X_1")).unwrap(), b"two");
     let source = a.join("source.drawio.svg");
     fs::write(&source, b"diagram").unwrap();
     assert_eq!(
@@ -903,8 +909,8 @@ fn asset_collisions_put_the_counter_before_a_whole_compound_extension() {
         ("paper.pdf", "pdf/paper_1.pdf"),
         ("paper.pdf", "pdf/paper_2.pdf"),
         ("REPORT.PDF", "pdf/REPORT.PDF"),
-        ("NOTES", "NOTES"),
-        ("NOTES", "NOTES_1"),
+        ("NOTES", "other/NOTES"),
+        ("NOTES", "other/NOTES_1"),
         ("flow.drawio.svg", "svg/flow.drawio.svg"),
         ("flow.drawio.svg", "svg/flow_1.drawio.svg"),
         ("flow.drawio.svg", "svg/flow_2.drawio.svg"),
@@ -968,6 +974,7 @@ fn stream_cap_and_missing_trash_leave_no_asset() {
     )
     .is_err());
     assert!(!root.join("assets/capture").exists());
+    assert!(!root.join("assets/other/capture").exists());
     assert_eq!(
         assets::trash_asset(&store, "missing")
             .unwrap_err()
@@ -1311,6 +1318,9 @@ fn old_vs_new_matrix_on_identical_fixtures() {
                 "assets/png/photo.png" => "assets/photo.png",
                 "assets/png/photo_1.png" => "assets/photo_1.png",
                 "assets/edn/paper.edn" => "assets/paper.edn",
+                "assets/other/X" => "assets/X",
+                "assets/other/X_1" => "assets/X_1",
+                "assets/other/capture" => "assets/capture",
                 _ => rel,
             });
         assert_eq!(
@@ -1340,7 +1350,7 @@ fn old_vs_new_matrix_on_identical_fixtures() {
     same("assets/png/photo_1.png");
     let source = a.join("X");
     fs::write(&source, b"stream").unwrap();
-    for (index, expected) in ["X", "X_1"].into_iter().enumerate() {
+    for (index, expected) in ["other/X", "other/X_1"].into_iter().enumerate() {
         let actual = assets::import_asset(
             &store,
             "X",
@@ -1354,8 +1364,8 @@ fn old_vs_new_matrix_on_identical_fixtures() {
         assert_eq!(
             format!("{:?}", actual),
             match index {
-                0 => "\"X\"",
-                1 => "\"X_1\"",
+                0 => "\"other/X\"",
+                1 => "\"other/X_1\"",
                 _ => unreachable!(),
             }
         );
@@ -1374,16 +1384,16 @@ fn old_vs_new_matrix_on_identical_fixtures() {
             )
             .unwrap()
         ),
-        "\"capture\""
+        "\"other/capture\""
     );
-    same("assets/capture");
+    same("assets/other/capture");
     let same_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
     for name in [
         "png/photo.png",
         "png/photo_1.png",
-        "X",
-        "X_1",
-        "capture",
+        "other/X",
+        "other/X_1",
+        "other/capture",
     ] {
         // Setting times needs write access on Windows (FILE_WRITE_ATTRIBUTES).
         fs::File::options()
@@ -1401,7 +1411,7 @@ fn old_vs_new_matrix_on_identical_fixtures() {
     assert!(!new_orphans
         .iter()
         .any(|(name, _, _)| name == "referenced.png"));
-    assert_eq!(format!("{:?}", new_orphans), "[(\"X\", 6, Some(1700000000)), (\"X_1\", 6, Some(1700000000)), (\"capture\", 6, Some(1700000000)), (\"png/photo.png\", 3, Some(1700000000)), (\"png/photo_1.png\", 3, Some(1700000000))]");
+    assert_eq!(format!("{:?}", new_orphans), "[(\"other/X\", 6, Some(1700000000)), (\"other/X_1\", 6, Some(1700000000)), (\"other/capture\", 6, Some(1700000000)), (\"png/photo.png\", 3, Some(1700000000)), (\"png/photo_1.png\", 3, Some(1700000000))]");
     assert_eq!(
         format!(
             "{:?}",
