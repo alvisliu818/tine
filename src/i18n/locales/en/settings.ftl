@@ -633,6 +633,8 @@ settings-orphaned-assets-summary =
        *[other] { $count } orphans · { $size } reclaimable
     }
 settings-ui-open-in-the-default-app = Open in the default app
+settings-ui-reveal-in-file-manager = Show in file manager
+settings-ui-couldn-t-reveal = Couldn’t show { $name } in the file manager: { $value1 }
 settings-ui-trash = Trash
 settings-ui-trash-all = Trash all
 settings-orphan-list-show-more =

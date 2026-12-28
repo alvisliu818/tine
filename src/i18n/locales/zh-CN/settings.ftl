@@ -887,6 +887,8 @@ settings-orphaned-assets-summary = { $count ->
     }
 
 settings-ui-open-in-the-default-app = 用默认应用打开
+settings-ui-reveal-in-file-manager = 在文件管理器中显示
+settings-ui-couldn-t-reveal = 无法在文件管理器中显示 { $name }：{ $value1 }
 
 settings-ui-trash = 移入回收站
 

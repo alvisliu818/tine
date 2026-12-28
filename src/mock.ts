@@ -301,6 +301,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
       throw new Error("local text files are unavailable in the browser mock");
     },
     async openAsset(): Promise<void> {},
+    async revealAsset(): Promise<void> {},
     async openPageFile(): Promise<void> {},
     async openGraphFile(): Promise<void> {},
     async editAssetExternal(): Promise<void> {},

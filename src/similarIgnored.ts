@@ -142,6 +142,37 @@ export function unignoreAllSimilarPairs(): void {
   if ((store()[root] ?? []).length) updateRoot(root, []);
 }
 
+/** Copy the current graph's ignored list so a destructive restore-all can be undone. */
+export function snapshotIgnoredSimilarPairs(): SimilarIgnoredPair[] {
+  return ignoredSimilarPairs().map((pair) => ({
+    key: pair.key,
+    a: { ...pair.a },
+    b: { ...pair.b },
+    at: pair.at,
+  }));
+}
+
+/** Put back previously ignored entries without duplicating any still-ignored pair. */
+export function restoreIgnoredSimilarPairs(pairs: readonly SimilarIgnoredPair[]): void {
+  if (!pairs.length) return;
+  const root = currentRoot();
+  const current = store()[root] ?? [];
+  const seen = new Set(current.map((pair) => pair.key));
+  const merged = [...current];
+  for (const pair of pairs) {
+    if (seen.has(pair.key)) continue;
+    seen.add(pair.key);
+    merged.push({
+      key: pair.key,
+      a: { ...pair.a },
+      b: { ...pair.b },
+      at: pair.at,
+    });
+  }
+  merged.sort((left, right) => left.at - right.at);
+  updateRoot(root, merged.slice(-MAX_PAIRS_PER_GRAPH));
+}
+
 /** Drop entries naming a page that no longer exists after a merge. */
 export function forgetSimilarPage(ref: SimilarPageRef): void {
   const root = currentRoot();

@@ -4,7 +4,8 @@
 import { afterEach, expect, it } from "vitest";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs,
-  isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreAllSimilarPairs, unignoreSimilarPair,
+  isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage,
+  snapshotIgnoredSimilarPairs, unignoreAllSimilarPairs, unignoreSimilarPair,
   unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
 } from "./similarIgnored";
 import { setGraphMeta } from "./graphSession";
@@ -79,4 +80,20 @@ it("ignores every pair of a cluster and drops pairs naming a merged page", () =>
   expect(ignoredSimilarPairs().map((pair) => pair.key)).toEqual([pairKey(A, C)]);
   unignoreSimilarPairs([pairKey(A, C)]);
   expect(ignoredSimilarPairs()).toEqual([]);
+});
+
+it("snapshots ignored pairs and restores them without duplicates", () => {
+  setGraphMeta({ root: "/graphs/a" } as never);
+  ignoreSimilarPair(A, B);
+  ignoreSimilarPair(A, C);
+  const snapshot = snapshotIgnoredSimilarPairs();
+  expect(snapshot.map((pair) => pair.key).sort()).toEqual([pairKey(A, B), pairKey(A, C)].sort());
+  unignoreAllSimilarPairs();
+  expect(ignoredSimilarPairs()).toEqual([]);
+  ignoreSimilarPair(B, C);
+  restoreIgnoredSimilarPairs(snapshot);
+  expect(ignoredSimilarPairs().map((pair) => pair.key).sort())
+    .toEqual([pairKey(A, B), pairKey(A, C), pairKey(B, C)].sort());
+  restoreIgnoredSimilarPairs(snapshot);
+  expect(ignoredSimilarPairs()).toHaveLength(3);
 });

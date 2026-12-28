@@ -494,13 +494,22 @@ export function AssetsTab(): JSX.Element {
     await mergeAllDuplicateGroups(groups);
   };
 
-  const open = async (a: AssetInfo) => {
+  const open = async (a: AssetInfo | DuplicateAssetCopy) => {
     const binding = captureBinding();
     const owner = graphOwner();
     try {
       await readOwned(owner, backend().openAsset(a.name, binding.backendGeneration));
     } catch (e) {
       pushToast(msg("settings-ui-couldn-t-open", { name: a.name, value1: String(e) }), "error");
+    }
+  };
+  const reveal = async (a: DuplicateAssetCopy) => {
+    const binding = captureBinding();
+    const owner = graphOwner();
+    try {
+      await readOwned(owner, backend().revealAsset(a.name, binding.backendGeneration));
+    } catch (e) {
+      pushToast(msg("settings-ui-couldn-t-reveal", { name: a.name, value1: String(e) }), "error");
     }
   };
   const openReferrer = (ref: AssetReferrer) => {
@@ -824,6 +833,13 @@ export function AssetsTab(): JSX.Element {
                           <button type="button" class="settings-asset-name mono" title={t("settings-ui-open-in-the-default-app")} onClick={() => void open(copy)}>
                             {copy.name}
                           </button>
+                          <button
+                            type="button"
+                            class="settings-dup-reveal"
+                            title={t("settings-ui-reveal-in-file-manager")}
+                            aria-label={t("settings-ui-reveal-in-file-manager")}
+                            onClick={() => void reveal(copy)}
+                          >📁</button>
                           <span class="settings-asset-date">{fmtDate(copy.modified)}</span>
                           <span class="settings-backup-files mono">{fmtSize(copy.size)}</span>
                           <span class="settings-duplicate-meta">

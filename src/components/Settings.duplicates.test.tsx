@@ -355,6 +355,20 @@ it("scopes bulk duplicate actions to the groups shown by the current search and 
   } finally { dispose(); }
 });
 
+it("reveals a duplicate asset in the file manager", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const reveal = vi.spyOn(backend(), "revealAsset").mockResolvedValue();
+    const row = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((item) => item.textContent?.includes("photo-copy.png"))!;
+    const button = row.querySelector<HTMLButtonElement>(".settings-dup-reveal")!;
+    expect(button.getAttribute("aria-label")).toBe("Show in file manager");
+    button.click();
+    await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("photo-copy.png", expect.any(Number)));
+  } finally { dispose(); }
+});
+
 it("sorts duplicate groups by file size, copy count or name", async () => {
   const { root, dispose } = mount();
   try {

@@ -295,7 +295,8 @@
   overflow-wrap: anywhere;
 }
 .similar-overview-unignore,
-.similar-overview-unignore-all {
+.similar-overview-unignore-all,
+.similar-overview-ignored-toggle {
   border: none;
   background: transparent;
   color: var(--link-color);

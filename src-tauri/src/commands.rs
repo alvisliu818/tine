@@ -1673,6 +1673,20 @@ pub(crate) async fn open_asset(name: String, state: GraphContext<'_>) -> Result<
     .map_err(|error| error.to_string())?
 }
 
+/// Reveal an `assets/`-relative file in the OS file manager, selecting it where
+/// supported. Gated to the canonical assets dir; mobile rejects via platform.
+#[tauri::command]
+pub(crate) async fn reveal_asset(name: String, state: GraphContext<'_>) -> Result<(), String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = tine_graph_features::assets::path_for_os_open(&slot.store, &name)
+            .map_err(feature_asset_access_error)?;
+        reveal_page_source(&target)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn open_asset_with_os(name: &str, target: &std::path::Path, editing: bool) -> Result<(), String> {
     #[cfg(desktop)]
     {

@@ -16,12 +16,14 @@ import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs, pairKey,
+  restoreIgnoredSimilarPairs, snapshotIgnoredSimilarPairs,
   unignoreAllSimilarPairs, unignoreSimilarPair, unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
 } from "../similarIgnored";
 import "./SimilarOverview.css";
 
 const OVERVIEW_PAGE_SIZE = 50;
 const MAX_OVERVIEW_LIMIT = 1000;
+const IGNORED_ROW_LIMIT = 20;
 const sameRef = (a: SimilarPageRef, b: SimilarPageRef) => a.kind === b.kind && a.name === b.name;
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
@@ -62,6 +64,7 @@ function OverviewDialog(): JSX.Element {
   const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
   const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic">("all");
   const [query, setQuery] = createSignal("");
+  const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
   const normalizedQuery = createMemo(() => query().trim().toLowerCase());
   const filtering = () => relationFilter() !== "all" || normalizedQuery().length > 0;
   const filterOptions = [
@@ -115,6 +118,16 @@ function OverviewDialog(): JSX.Element {
     if (unique.length === 0) return;
     pushToast(t("page-ui-similar-ignore-cluster-toast", { count: unique.length }), "info", {
       action: { label: t("toasts-undo"), run: () => unignoreSimilarPairs(unique) },
+    });
+  };
+  const restoreAllIgnored = () => {
+    const snapshot = snapshotIgnoredSimilarPairs();
+    if (snapshot.length === 0) return;
+    const count = snapshot.length;
+    unignoreAllSimilarPairs();
+    setIgnoredExpanded(false);
+    pushToast(t("similar-overview-restored-all-toast", { count }), "info", {
+      action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
     });
   };
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
@@ -462,12 +475,12 @@ function OverviewDialog(): JSX.Element {
                             <h3 class="similar-overview-section">
                               {t("similar-overview-ignored-section", { count: String(ignored().length) })}
                             </h3>
-                            <button type="button" class="similar-overview-unignore-all" onClick={() => unignoreAllSimilarPairs()}>
+                            <button type="button" class="similar-overview-unignore-all" onClick={restoreAllIgnored}>
                               {t("similar-overview-unignore-all")}
                             </button>
                           </div>
                           <p class="similar-overview-ignored-hint">{t("similar-overview-ignored-hint")}</p>
-                          <For each={ignored()}>
+                          <For each={ignoredExpanded() ? ignored() : ignored().slice(0, IGNORED_ROW_LIMIT)}>
                             {(pair) => (
                               <div class="similar-overview-ignored-row" data-ignored-pair={pair.key}>
                                 <span class="similar-overview-ignored-name">{pair.a.name}</span>
@@ -483,6 +496,19 @@ function OverviewDialog(): JSX.Element {
                               </div>
                             )}
                           </For>
+                          <Show when={ignored().length > IGNORED_ROW_LIMIT}>
+                            <button
+                              type="button"
+                              class="similar-overview-ignored-toggle"
+                              data-similar-ignored-toggle
+                              aria-expanded={ignoredExpanded()}
+                              onClick={() => setIgnoredExpanded((expanded) => !expanded)}
+                            >
+                              {ignoredExpanded()
+                                ? t("similar-overview-ignored-less")
+                                : t("similar-overview-ignored-more", { count: ignored().length - IGNORED_ROW_LIMIT })}
+                            </button>
+                          </Show>
                         </div>
                       </Show>
                     </>

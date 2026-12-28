@@ -2859,6 +2859,22 @@ html[data-system-insets="native-viewport"] {
   outline: none;
   border-color: var(--link-color, #4a7);
 }
+.settings-dup-reveal {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 5px;
+}
+.settings-dup-reveal:hover,
+.settings-dup-reveal:focus-visible {
+  color: var(--link-color, #4a7);
+  background: var(--bg-secondary);
+  outline: none;
+}
 .settings-dup-filters {
   display: flex;
   flex-wrap: wrap;

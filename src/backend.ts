@@ -616,6 +616,9 @@ class TauriBackend implements Backend {
   openAsset(name: string, bindingGeneration: number) {
     return this.assetCall<void>("open_asset", { name }, bindingGeneration);
   }
+  revealAsset(name: string, bindingGeneration: number) {
+    return this.assetCall<void>("reveal_asset", { name }, bindingGeneration);
+  }
   openGraphFile(path: string, bindingGeneration: number, purpose: FilePurpose) {
     return this.assetCall<void>("open_graph_file", { path, purpose }, bindingGeneration);
   }

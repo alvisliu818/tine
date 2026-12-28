@@ -3139,6 +3139,7 @@ export interface MessageArgs {
   "settings-ui-couldn-t-empty-trash": { "value1": string | number };
   "settings-ui-couldn-t-find-it-set-the-command-manually": {};
   "settings-ui-couldn-t-open": { "name": string | number; "value1": string | number };
+  "settings-ui-couldn-t-reveal": { "name": string | number; "value1": string | number };
   "settings-ui-couldn-t-save": { "value1": string | number };
   "settings-ui-couldn-t-save-the-window-frame-setting": { "value1": string | number };
   "settings-ui-couldn-t-trash": { "value1": string | number };
@@ -3286,6 +3287,7 @@ export interface MessageArgs {
   "settings-ui-restore": {};
   "settings-ui-restore-settings-size": {};
   "settings-ui-retry": {};
+  "settings-ui-reveal-in-file-manager": {};
   "settings-ui-right-sidebar-enabled": {};
   "settings-ui-right-sidebar-enabled-hint": {};
   "settings-ui-right-to-left-note-layout": {};
@@ -3584,6 +3586,8 @@ export interface MessageArgs {
   "similar-overview-ignore-cluster": {};
   "similar-overview-ignore-filtered": { "count": string | number };
   "similar-overview-ignored-hint": {};
+  "similar-overview-ignored-less": {};
+  "similar-overview-ignored-more": { "count": string | number };
   "similar-overview-ignored-section": { "count": string | number };
   "similar-overview-load-more": {};
   "similar-overview-loading": {};
@@ -3591,6 +3595,7 @@ export interface MessageArgs {
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
   "similar-overview-no-match": {};
+  "similar-overview-restored-all-toast": { "count": string | number };
   "similar-overview-search": {};
   "similar-overview-title": {};
   "similar-overview-topics": {};

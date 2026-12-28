@@ -381,6 +381,9 @@ export interface Backend {
    * In-area symlinks may resolve; invalid/escaped paths, missing files, I/O, and
    * unsupported mobile handoff reject. Cost O(path components). */
   openAsset(name: string, bindingGeneration: number): Promise<void>;
+  /** Reveal an existing regular assets-relative file in the desktop OS file manager,
+   * selecting it where supported. Same path gating and platform limits as openAsset. */
+  revealAsset(name: string, bindingGeneration: number): Promise<void>;
   /** Open an existing graph-relative file or folder (a resolved relative link,
    * GH #457) in the desktop OS default app. A lexical escape, a final target
    * outside the graph folder, a missing target, and mobile reject; a path not
