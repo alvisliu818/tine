@@ -536,6 +536,21 @@ export interface DuplicateAssetGroup {
   copies: DuplicateAssetCopy[];
 }
 
+/** Result of merging content-identical assets into one kept copy. */
+export interface MergeDuplicateAssetsResult {
+  keeper: string;
+  /** Pages whose raw text was rewritten through guarded saves. */
+  rewrittenPages: number;
+  /** Asset references rewritten from a source copy name to the keeper. */
+  rewrittenLinks: number;
+  /** Copies moved to the recoverable trash. */
+  trashed: string[];
+  /** Copies still referenced after the rewrite; left in `assets/`. */
+  kept: string[];
+  /** Copies whose trash attempt failed; left in `assets/` to retry. */
+  failed: string[];
+}
+
 /** Asset trash totals plus protected non-asset recovery entries in logseq/.tine-trash. */
 export interface TrashStats {
   count: number;

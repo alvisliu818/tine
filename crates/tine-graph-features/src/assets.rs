@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tine_core::model::{AssetInfo, AssetReferrer, TrashStats};
 use tine_store::{
-    Area, Content, FileId, FileRev, Refusal, StepResult, Store, StoreError, TrashIf, TrashKind,
-    TxOutcome, Why,
+    Area, Content, FileId, FileRev, Input, PageHost, PageId, Refusal, StepResult, Store,
+    StoreError, TrashIf, TrashKind, TxOutcome, Why,
 };
 
 use crate::{is_conflict, retry_on_conflict, store_error, tx_error};
@@ -517,6 +517,190 @@ pub fn trash_asset(store: &Store, name: &str) -> io::Result<TrashOutcome> {
         };
         commit_asset_trash(store, &id, rev)
     })
+}
+
+/// Result of merging content-identical asset copies into one keeper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeDuplicateAssetsResult {
+    /// The copy whose file name stays in `assets/`.
+    pub keeper: String,
+    /// Pages whose raw text was rewritten (each written through guarded host saves).
+    pub rewritten_pages: usize,
+    /// Asset references rewritten from a source copy name to `keeper`.
+    pub rewritten_links: usize,
+    /// Source copies moved to the recoverable trash.
+    pub trashed: Vec<String>,
+    /// Source copies still referenced after the rewrite, left in `assets/`.
+    pub kept: Vec<String>,
+    /// Source copies whose trash attempt failed; left in `assets/` to retry.
+    pub failed: Vec<String>,
+}
+
+fn asset_digest(store: &Store, name: &str) -> io::Result<(u64, String)> {
+    let id = store.file_id(Area::Assets, name).map_err(store_error)?;
+    let (mut file, len) = store.open_read(&id).map_err(store_error)?;
+    let hash = sha256_file(&mut file, name, len)?;
+    Ok((len, hash))
+}
+
+fn rewrite_page_asset_links(
+    store: &Store,
+    host: &PageHost,
+    page: &PageId,
+    sources: &[String],
+    keeper: &str,
+) -> io::Result<Option<usize>> {
+    let mut planned = None;
+    crate::retained::operation(
+        host,
+        Input::Flush,
+        std::slice::from_ref(page),
+        "rewriting asset links",
+        "a page kept changing while rewriting asset links",
+        crate::retained::unsaved,
+        || {
+            planned = None;
+            let (bytes, rev) = match store.read(&page.file(), None) {
+                Ok(read) => read,
+                Err(StoreError::NotFound(_)) => return Ok(None),
+                Err(error) => return Err(store_error(error)),
+            };
+            let text = std::str::from_utf8(&bytes).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "page is not valid UTF-8")
+            })?;
+            let (next, links) = tine_core::asset_refs::rewrite_asset_links(text, sources, keeper);
+            if links == 0 || next == text {
+                return Ok(None);
+            }
+            let mut tx = store.page_plan(Some(tine_store::EditKind::ReplacePage));
+            tx.replace_page_bytes(page, rev, next.into_bytes());
+            let op = crate::retained::plan(tx)?;
+            planned = Some(links);
+            Ok(Some(op))
+        },
+    )?;
+    Ok(planned)
+}
+
+/// Merge content-identical copies into `keeper`: rewrite every reference to a
+/// source copy in openable pages to `keeper` through guarded host saves (pages
+/// are flushed first, raw bytes are preserved except the asset paths), then
+/// move each source copy to the recoverable trash. Only copies whose bytes
+/// still hash identically to `keeper` are merged. A source still referenced
+/// after the rewrite (for example by a set-aside duplicate-day file) stays in
+/// `assets/` and is reported in `kept`; a failed trash attempt is reported in
+/// `failed`. A page rewrite failure returns an error before any source is
+/// trashed; pages already rewritten still point at the existing keeper, so a
+/// retry is safe. Cost O(keeper/source bytes + referring pages + file bytes).
+pub fn merge_duplicate_assets(
+    store: &Store,
+    host: &PageHost,
+    keeper: &str,
+    duplicates: &[String],
+) -> io::Result<MergeDuplicateAssetsResult> {
+    if !validate_read_name(keeper) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bad asset name",
+        ));
+    }
+    let mergeable = |name: &str| {
+        !name.is_empty()
+            && !name.ends_with(".edn")
+            && !name.split('/').any(|part| part.starts_with('.'))
+    };
+    if !mergeable(keeper) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "asset cannot be merged",
+        ));
+    }
+    let mut sources: Vec<String> = Vec::new();
+    for name in duplicates {
+        if !validate_read_name(name) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "bad asset name",
+            ));
+        }
+        if !mergeable(name) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "asset cannot be merged",
+            ));
+        }
+        if name != keeper && !sources.iter().any(|seen| seen == name) {
+            sources.push(name.clone());
+        }
+    }
+    if sources.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no duplicate assets selected",
+        ));
+    }
+    let keeper_digest = asset_digest(store, keeper)?;
+    if keeper_digest.0 == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "empty assets are not merged",
+        ));
+    }
+    for source in &sources {
+        let digest = asset_digest(store, source)?;
+        if digest.0 == 0 || digest != keeper_digest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("assets/{source} is no longer identical to assets/{keeper}"),
+            ));
+        }
+    }
+    let referrers = store.asset_referrers()?;
+    let mut pages: Vec<PageId> = Vec::new();
+    let mut seen: HashSet<PageId> = HashSet::new();
+    for source in &sources {
+        let key = tine_core::asset_refs::live_key(source);
+        let lookup = if key.is_empty() {
+            source.as_str()
+        } else {
+            key.as_str()
+        };
+        if let Some(list) = referrers.get(lookup) {
+            for referrer in list {
+                if let Some(read) = store
+                    .page_named(&referrer.name, referrer.kind)
+                    .map_err(store_error)?
+                {
+                    if seen.insert(read.id.clone()) {
+                        pages.push(read.id);
+                    }
+                }
+            }
+        }
+    }
+    let mut result = MergeDuplicateAssetsResult {
+        keeper: keeper.to_owned(),
+        rewritten_pages: 0,
+        rewritten_links: 0,
+        trashed: Vec::new(),
+        kept: Vec::new(),
+        failed: Vec::new(),
+    };
+    for page in &pages {
+        if let Some(links) = rewrite_page_asset_links(store, host, page, &sources, keeper)? {
+            result.rewritten_pages += 1;
+            result.rewritten_links += links;
+        }
+    }
+    for source in &sources {
+        match trash_asset(store, source) {
+            Ok(TrashOutcome::Trashed) => result.trashed.push(source.clone()),
+            Ok(TrashOutcome::Referenced) => result.kept.push(source.clone()),
+            Err(_) => result.failed.push(source.clone()),
+        }
+    }
+    Ok(result)
 }
 
 /// Counters after one finished item of [`trash_assets`], for progress events.

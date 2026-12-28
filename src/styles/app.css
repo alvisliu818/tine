@@ -2750,6 +2750,31 @@ html[data-system-insets="native-viewport"] {
 .settings-duplicate-group-note {
   margin: 2px 0 4px;
 }
+.settings-duplicate-merge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0 4px;
+}
+.settings-dup-merge-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.settings-dup-merge-select {
+  max-width: 220px;
+  min-width: 100px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.settings-dup-merge-btn {
+  white-space: nowrap;
+}
 .settings-duplicate-row {
   grid-template-columns: minmax(120px, 1fr) auto auto minmax(0, auto);
 }

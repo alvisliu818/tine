@@ -608,3 +608,139 @@ fn trash_assets_moves_a_large_file_alone_beside_small_ones() {
     assert_eq!(asset_trash_stats(&store).unwrap().count, 3);
     store.close();
 }
+
+/// Merging a duplicate group into its keeper rewrites Markdown/Org references
+/// in every referring page through guarded page-host saves, then moves the
+/// source copies to the recoverable trash.
+#[test]
+fn merge_duplicate_assets_rewrites_links_and_trashes_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(
+        root.join("pages/a.md"),
+        "- ![one](../assets/old%20copy.png)\n- [[assets/old2.png]]\n- ![keep](assets/keep.png)\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("pages/b.md"), "- ![two](assets/old2.png?raw=1)\n").unwrap();
+    std::fs::write(root.join("pages/c.md"), "- unrelated page\n").unwrap();
+    for (name, bytes) in [
+        ("keep.png", b"identical".as_slice()),
+        ("old copy.png", b"identical".as_slice()),
+        ("old2.png", b"identical".as_slice()),
+        ("other.png", b"different".as_slice()),
+    ] {
+        std::fs::write(root.join("assets").join(name), bytes).unwrap();
+    }
+    let store = std::sync::Arc::new(Store::open(root, Default::default()).unwrap().0);
+    let host = crate::test_host(&store);
+    let groups = duplicate_assets(&store).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].copies.len(), 3);
+
+    let result = merge_duplicate_assets(
+        &store,
+        &host,
+        "keep.png",
+        &["old copy.png".to_owned(), "old2.png".to_owned()],
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        MergeDuplicateAssetsResult {
+            keeper: "keep.png".to_owned(),
+            rewritten_pages: 2,
+            rewritten_links: 3,
+            trashed: vec!["old copy.png".to_owned(), "old2.png".to_owned()],
+            kept: Vec::new(),
+            failed: Vec::new(),
+        }
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/a.md")).unwrap(),
+        "- ![one](../assets/keep.png)\n- [[assets/keep.png]]\n- ![keep](assets/keep.png)\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/b.md")).unwrap(),
+        "- ![two](assets/keep.png?raw=1)\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/c.md")).unwrap(),
+        "- unrelated page\n"
+    );
+    assert!(root.join("assets/keep.png").exists());
+    assert!(!root.join("assets/old copy.png").exists());
+    assert!(!root.join("assets/old2.png").exists());
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 2);
+    assert!(duplicate_assets(&store).unwrap().is_empty());
+    assert!(store.referenced_assets().unwrap().contains("keep.png"));
+    assert!(!store.referenced_assets().unwrap().contains("old2.png"));
+    drop(host);
+    store.close();
+}
+
+#[test]
+fn merge_duplicate_assets_keeps_a_copy_with_a_residual_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    // HTML entity spelling is live through the sanitizer view but not a plain
+    // path spelling the rewriter can safely replace; trash must keep the source.
+    std::fs::write(
+        root.join("pages/a.md"),
+        "- <img src=\"../assets/r&#101;al.png\">\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("assets/real.png"), b"same").unwrap();
+    std::fs::write(root.join("assets/real-copy.png"), b"same").unwrap();
+    let store = std::sync::Arc::new(Store::open(root, Default::default()).unwrap().0);
+    let host = crate::test_host(&store);
+    let result =
+        merge_duplicate_assets(&store, &host, "real-copy.png", &["real.png".to_owned()]).unwrap();
+    assert_eq!(result.rewritten_pages, 0);
+    assert!(result.trashed.is_empty());
+    assert_eq!(result.kept, ["real.png"]);
+    assert!(result.failed.is_empty());
+    assert!(root.join("assets/real.png").exists());
+    assert!(root.join("assets/real-copy.png").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/a.md")).unwrap(),
+        "- <img src=\"../assets/r&#101;al.png\">\n"
+    );
+    drop(host);
+    store.close();
+}
+
+#[test]
+fn merge_duplicate_assets_refuses_non_identical_or_invalid_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("pages/a.md"), "- ![a](assets/a.png)\n").unwrap();
+    std::fs::write(root.join("assets/a.png"), b"same").unwrap();
+    std::fs::write(root.join("assets/b.png"), b"same").unwrap();
+    std::fs::write(root.join("assets/c.png"), b"different").unwrap();
+    let store = std::sync::Arc::new(Store::open(root, Default::default()).unwrap().0);
+    let host = crate::test_host(&store);
+    let err = merge_duplicate_assets(&store, &host, "a.png", &["c.png".to_owned()])
+        .expect_err("different bytes must be refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(merge_duplicate_assets(&store, &host, "../a.png", &["b.png".to_owned()]).is_err());
+    assert!(merge_duplicate_assets(&store, &host, "a.png", &[]).is_err());
+    assert!(merge_duplicate_assets(&store, &host, "a.png", &["a.png".to_owned()]).is_err());
+    assert!(root.join("assets/a.png").exists());
+    assert!(root.join("assets/c.png").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/a.md")).unwrap(),
+        "- ![a](assets/a.png)\n"
+    );
+    assert_eq!(asset_trash_stats(&store).unwrap().count, 0);
+    drop(host);
+    store.close();
+}

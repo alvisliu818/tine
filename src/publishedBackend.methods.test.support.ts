@@ -227,6 +227,7 @@ export const PUBLISHED_REFUSED_METHODS = [
   "editGlobalCss",
   "editAssetExternal",
   "trashAsset",
+  "mergeDuplicateAssets",
   "trashOrphanAssets",
   "emptyAssetTrash",
   "duplicateJournalDiff",

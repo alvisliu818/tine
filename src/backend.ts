@@ -625,6 +625,9 @@ class TauriBackend implements Backend {
   listDuplicateAssets() {
     return this.call<import("./types").DuplicateAssetGroup[]>("list_duplicate_assets");
   }
+  mergeDuplicateAssets(keeper: string, duplicates: string[], bindingGeneration: number) {
+    return this.assetCall<import("./types").MergeDuplicateAssetsResult>("merge_duplicate_assets", { keeper, duplicates }, bindingGeneration);
+  }
   trashAsset(name: string, bindingGeneration: number) {
     return this.assetCall<TrashAssetOutcome>("trash_asset", { name }, bindingGeneration);
   }

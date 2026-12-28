@@ -2080,6 +2080,26 @@ pub(crate) async fn list_duplicate_assets(
     .map_err(|error| error.to_string())?
 }
 
+/// Merge content-identical copies into `keeper`: rewrite references in
+/// referring pages through guarded page-host saves, then move each copy to the
+/// recoverable trash.
+#[tauri::command]
+pub(crate) async fn merge_duplicate_assets(
+    keeper: String,
+    duplicates: Vec<String>,
+    state: GraphContext<'_>,
+) -> Result<tine_graph_features::assets::MergeDuplicateAssetsResult, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host_slot = slot.host_slot()?;
+        let host = host_slot.running()?;
+        tine_graph_features::assets::merge_duplicate_assets(&slot.store, host, &keeper, &duplicates)
+            .map_err(|error| feature_asset_error(error, &slot))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Result of [`trash_asset`]: `referenced` means the published graph still uses
 /// the file, so it was kept (GH #623). A normal outcome, not an error.
 #[derive(Serialize)]

@@ -326,6 +326,17 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async trashAsset() {
       return "trashed" as const; // no-op in the browser mock
     },
+    async mergeDuplicateAssets(keeper: string, duplicates: string[]) {
+      const trashed = duplicates.filter((name) => name !== keeper);
+      return {
+        keeper,
+        rewrittenPages: trashed.length > 0 ? 1 : 0,
+        rewrittenLinks: trashed.length,
+        trashed,
+        kept: [],
+        failed: [],
+      };
+    },
     async trashOrphanAssets(names: string[]) {
       return { moved: names.length, kept: 0, failed: 0, processed: names.length };
     },

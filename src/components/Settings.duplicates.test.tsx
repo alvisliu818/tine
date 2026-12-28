@@ -80,6 +80,40 @@ async function scanGroups(root: HTMLElement, groups: DuplicateAssetGroup[]) {
   await vi.waitFor(() => expect(root.textContent).toContain(groups[0].copies[0].name));
 }
 
+it("merges a duplicate group into the chosen keeper with link rewriting", async () => {
+  flush.mockResolvedValue(true);
+  const scan = vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([FULLY_REFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets").mockResolvedValue({
+    keeper: "ref-two.png",
+    rewrittenPages: 1,
+    rewrittenLinks: 1,
+    trashed: ["ref-one.png"],
+    kept: [],
+    failed: [],
+  });
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("ref-one.png"));
+    const select = root.querySelector<HTMLSelectElement>(".settings-dup-merge-select")!;
+    expect(select.value).toBe("ref-one.png");
+    select.value = "ref-two.png";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const button = root.querySelector<HTMLButtonElement>(".settings-dup-merge-btn")!;
+    expect(button.textContent).toBe("Merge & rewrite links");
+    button.click();
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("ref-two.png", ["ref-one.png"], expect.any(Number)));
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.message.includes("Kept ref-two.png"))).toBe(true));
+    await vi.waitFor(() => expect(root.textContent).toContain("No duplicate media"));
+  } finally { dispose(); }
+});
+
 it("scans duplicate assets automatically when opened from a block duplicate row", async () => {
   flush.mockResolvedValue(true);
   const scan = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP]);

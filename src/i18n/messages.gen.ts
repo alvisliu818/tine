@@ -3140,6 +3140,14 @@ export interface MessageArgs {
   "settings-ui-duplicate-group-ignored-toast": { "count": string | number };
   "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
   "settings-ui-duplicate-journal-days": {};
+  "settings-ui-duplicate-merge-action": {};
+  "settings-ui-duplicate-merge-busy": {};
+  "settings-ui-duplicate-merge-done": { "count": string | number; "keeper": string | number; "links": string | number; "pages": string | number };
+  "settings-ui-duplicate-merge-error": { "value1": string | number };
+  "settings-ui-duplicate-merge-failed": { "count": string | number };
+  "settings-ui-duplicate-merge-keeper": {};
+  "settings-ui-duplicate-merge-kept": { "count": string | number };
+  "settings-ui-duplicate-merge-title": {};
   "settings-ui-edit": {};
   "settings-ui-edit-diagram-assets-in-your-own-installed-app-a": {};
   "settings-ui-editor": {};

@@ -398,6 +398,13 @@ export interface Backend {
    * and openable referring pages. Hidden files, sidecars, and PDF area-image
    * folders are excluded. Cost O(asset bytes + references); no writes. */
   listDuplicateAssets(): Promise<import("./types").DuplicateAssetGroup[]>;
+  /** Merge content-identical assets into `keeper`: rewrite references to each
+   * duplicate in referring pages through guarded saves, then move each duplicate
+   * to the recoverable trash. Rejects without trashing when the files are no
+   * longer identical, a page cannot be saved, or a request is invalid; copies
+   * still referenced after the rewrite are reported in `kept`. Cost O(keeper +
+   * duplicate bytes + referring pages + file bytes). */
+  mergeDuplicateAssets(keeper: string, duplicates: string[], bindingGeneration: number): Promise<import("./types").MergeDuplicateAssetsResult>;
   /** Move one top-level asset to the recoverable trash unless the published
    * graph still references it: that resolves `"referenced"` with the file kept
    * (GH #623; the caller reports it, never matching error text). Reads the whole

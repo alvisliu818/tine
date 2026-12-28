@@ -12,6 +12,7 @@ const captureCommands = ["capture_import_asset", "capture_save_asset"];
 const commands = [
   "copy_asset_file_to_clipboard",
   "edit_asset_external", "empty_asset_trash", "import_asset", "import_native_capture",
+  "merge_duplicate_assets",
   "open_asset", "open_pdf", "rollback_pdf_area_image", "save_asset", "save_pdf_area_image", "trash_asset",
   "trash_orphan_assets",
   "write_highlights",

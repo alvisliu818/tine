@@ -704,3 +704,229 @@ fn find_assets(b: &[u8], from: usize) -> Option<usize> {
     }
     None
 }
+
+/// Rewrite every `assets` reference naming a file in `sources` so it names
+/// `keeper`, preserving the surrounding text (relative folder prefix, link
+/// brackets, URL query/fragment, line layout). Path matching decodes percent
+/// escapes once and compares names with [`live_key`], the same folding the
+/// liveness checks use; the replacement is a percent-encoded `keeper` path.
+/// Returns the rewritten text and the number of references replaced. Pure and
+/// O(text bytes + matched path lengths); no filesystem access.
+pub fn rewrite_asset_links(text: &str, sources: &[String], keeper: &str) -> (String, usize) {
+    let keeper_norm = normalize_asset_path(keeper);
+    if sources.is_empty() || keeper_norm.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    let encoded = encode_asset_path(&keeper_norm);
+    let mut targets: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
+    let mut max_source = 0usize;
+    for source in sources {
+        let norm = normalize_asset_path(source);
+        if norm.is_empty() || norm == keeper_norm {
+            continue;
+        }
+        max_source = max_source.max(norm.len());
+        let key = live_key(&norm);
+        targets.insert(if key.is_empty() { norm } else { key }, ());
+    }
+    if targets.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0usize;
+    let mut at = 0usize;
+    let mut count = 0usize;
+    while let Some(found) = find_assets(bytes, at) {
+        let sep = match bytes.get(found + 6..) {
+            Some([b'/', ..]) | Some([b'\\', ..]) => 1usize,
+            Some([b'%', b'2', b'F' | b'f', ..]) | Some([b'%', b'5', b'C' | b'c', ..]) => 3,
+            _ => {
+                at = found + 6;
+                continue;
+            }
+        };
+        let name_start = found + 6 + sep;
+        if let Some(len) = match_source_path(&text[name_start..], &targets, max_source) {
+            out.push_str(&text[copied..name_start]);
+            out.push_str(&encoded);
+            copied = name_start + len;
+            at = copied;
+            count += 1;
+        } else {
+            at = name_start;
+        }
+    }
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+fn normalize_asset_path(path: &str) -> String {
+    normalize_decoded_asset_path(path)
+}
+
+fn normalize_decoded_asset_path(path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    slashed
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn encode_asset_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(path.len());
+    for &byte in path.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn asset_boundary(tail: &str, raw: usize) -> bool {
+    match tail.get(raw..).and_then(|rest| rest.chars().next()) {
+        None => true,
+        Some(ch) => {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    ')' | ']'
+                        | '}'
+                        | '"'
+                        | '\''
+                        | '<'
+                        | '>'
+                        | '|'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '?'
+                        | '#'
+                        | '`'
+                        | '&'
+                )
+        }
+    }
+}
+
+/// Length in raw bytes of the source path at the start of `tail`, or None.
+/// Decodes percent escapes one step at a time and stops at line/quote
+/// terminators or after a bounded window past the longest source name.
+fn match_source_path(
+    tail: &str,
+    targets: &std::collections::HashMap<String, ()>,
+    max_source: usize,
+) -> Option<usize> {
+    if max_source == 0 {
+        return None;
+    }
+    let bytes = tail.as_bytes();
+    let limit = tail
+        .len()
+        .min(max_source.saturating_mul(3).saturating_add(1024));
+    let mut decoded: Vec<u8> = Vec::with_capacity(max_source);
+    let mut raw = 0usize;
+    while raw < limit {
+        let byte = bytes[raw];
+        if matches!(
+            byte,
+            b'\n' | b'\r' | b'\t' | b'"' | b'\'' | b'<' | b'>' | b'|' | b'`'
+        ) {
+            break;
+        }
+        if byte == b'%' && raw + 3 <= bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_value(bytes[raw + 1]), hex_value(bytes[raw + 2])) {
+                decoded.push((hi << 4) | lo);
+                raw += 3;
+            } else {
+                decoded.push(byte);
+                raw += 1;
+            }
+        } else {
+            let Some(ch) = tail[raw..].chars().next() else {
+                break;
+            };
+            let mut buf = [0u8; 4];
+            decoded.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            raw += ch.len_utf8();
+        }
+        if let Ok(decoded_text) = std::str::from_utf8(&decoded) {
+            let norm = normalize_decoded_asset_path(decoded_text);
+            let key = live_key(&norm);
+            let lookup = if key.is_empty() {
+                norm.as_str()
+            } else {
+                key.as_str()
+            };
+            if targets.contains_key(lookup) && asset_boundary(tail, raw) {
+                return Some(raw);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod rewrite_tests {
+    use super::*;
+
+    fn rewrite(text: &str, sources: &[&str], keeper: &str) -> (String, usize) {
+        let sources: Vec<String> = sources.iter().map(|name| (*name).to_owned()).collect();
+        rewrite_asset_links(text, &sources, keeper)
+    }
+
+    #[test]
+    fn rewrites_markdown_images_and_org_links_with_encoding() {
+        let text = "- ![pic](../assets/old%20copy.png)\n- [[file:assets/old2.png][doc]]\n- <img src=\"./assets/old-copy.png\">\n";
+        let (out, count) = rewrite(
+            text,
+            &["old copy.png", "old2.png", "old-copy.png"],
+            "keep name.png",
+        );
+        assert_eq!(count, 3);
+        assert_eq!(
+            out,
+            "- ![pic](../assets/keep%20name.png)\n- [[file:assets/keep%20name.png][doc]]\n- <img src=\"./assets/keep%20name.png\">\n"
+        );
+    }
+
+    #[test]
+    fn rewrites_bare_and_percent_encoded_spellings_case_insensitively() {
+        let text = "see assets/Foo.PNG and ASSETS/Foo.PNG?raw=1, plus assets/Foo.PNG.bak";
+        let (out, count) = rewrite(text, &["foo.png"], "photo.png");
+        assert_eq!(count, 2);
+        assert_eq!(
+            out,
+            "see assets/photo.png and ASSETS/photo.png?raw=1, plus assets/Foo.PNG.bak"
+        );
+    }
+
+    #[test]
+    fn leaves_other_assets_and_plain_mentions_untouched() {
+        let text = "assets/other.png\nassets/old.png extra\nassets/old.png2\nassets/./old.png";
+        let (out, count) = rewrite(text, &["old.png"], "new.png");
+        assert_eq!(count, 2);
+        assert_eq!(
+            out,
+            "assets/other.png\nassets/new.png extra\nassets/old.png2\nassets/new.png"
+        );
+    }
+}

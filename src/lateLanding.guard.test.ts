@@ -144,7 +144,7 @@ const DURABLE_BACKEND_METHODS = new Set([
   "setGuideAnnounced", "renamePage", "followPageIdentity", "publishQuery", "publishLive", "setFavorites",
   "setPreferredWorkflow", "setDefaultHome", "setTimetrackingEnabled", "setShowBrackets", "setEnableTooltip", "setDocModeEnterForNewBlock",
   "setLogicalOutdenting", "setPreferredFormat", "setJournalTitleFormat", "setDefaultJournalTemplate", "setDefaultPageTemplate",
-  "setStartOfWeek", "editAssetExternal", "editCustomCss", "editGlobalCss", "trashAsset", "trashOrphanAssets", "emptyAssetTrash", "trashJournalFile",
+  "setStartOfWeek", "editAssetExternal", "editCustomCss", "editGlobalCss", "trashAsset", "trashOrphanAssets", "mergeDuplicateAssets", "emptyAssetTrash", "trashJournalFile",
   "applyJournalFilenameMigrations",
   "mergePages", "renameFileToPage", "resolveSyncConflict", "resolveVcsMarkerConflict", "resolveDuplicateJournalDay", "trashSyncConflict", "saveAsset",
   "importAsset", "captureImportAsset", "captureSaveAsset", "importNativeCapture", "writeText", "writeRich", "copyImageToClipboard", "copyAssetFileToClipboard",

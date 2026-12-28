@@ -578,6 +578,14 @@ settings-ui-duplicate-assets-summary = { $groups } duplicate { $groups ->
 } · { $size } reclaimable
 settings-ui-duplicate-group-summary = { $count } identical files · { $size } each
 settings-ui-clean-duplicate-copies = Clean redundant copies
+settings-ui-duplicate-merge-keeper = Keep
+settings-ui-duplicate-merge-action = Merge & rewrite links
+settings-ui-duplicate-merge-busy = Merging…
+settings-ui-duplicate-merge-title = Move the other copies to the recoverable trash and rewrite every page link to the kept copy.
+settings-ui-duplicate-merge-done = Kept { $keeper }: moved { $count } copies to trash and rewrote { $links } links in { $pages } pages.
+settings-ui-duplicate-merge-kept = { $count } copies were still referenced after the rewrite and were kept.
+settings-ui-duplicate-merge-failed = { $count } copies could not be moved to trash.
+settings-ui-duplicate-merge-error = Couldn't merge duplicate assets: { $value1 }
 settings-ui-clean-all-duplicate-copies = Clean redundant copies ({ $count })
 settings-ui-ignore-duplicate-group = Ignore group
 settings-ui-duplicate-group-ignored-toast = Ignored a duplicate group of { $count } files.
