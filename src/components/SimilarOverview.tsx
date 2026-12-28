@@ -33,6 +33,8 @@ const TWIN_PAGE_SIZE = 30;
 const CLUSTER_PAGE_ROW_LIMIT = 8;
 const clusterPagesKey = (cluster: { relation: string; pages: readonly SimilarPageRef[] }) =>
   `${cluster.relation}:${cluster.pages.map((page) => `${page.kind}:${page.name}`).join("\u0001")}`;
+const mergeablePages = (pages: readonly SimilarPageRef[]) =>
+  pages.length >= 2 && pages.every((page) => page.kind === "page");
 const sameRef = (a: SimilarPageRef, b: SimilarPageRef) => a.kind === b.kind && a.name === b.name;
 
 interface TwinGroup {
@@ -107,6 +109,7 @@ function OverviewDialog(): JSX.Element {
   const clusters = createMemo(() => visibleSimilarClusters(overview()?.clusters ?? [], ignoredKeys()));
   const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
   const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic" | "twin">("all");
+  const [mergeableOnly, setMergeableOnly] = createSignal(false);
   const [sortOrder, setSortOrder] = createSignal<"default" | "score" | "pages" | "name">("default");
   const [query, setQuery] = createSignal("");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
@@ -127,7 +130,7 @@ function OverviewDialog(): JSX.Element {
       pair.a.name.toLowerCase().includes(needle) || pair.b.name.toLowerCase().includes(needle));
   });
   const shownIgnored = () => ignoredExpanded() ? filteredIgnored() : filteredIgnored().slice(0, IGNORED_ROW_LIMIT);
-  const filtering = () => relationFilter() !== "all" || normalizedQuery().length > 0;
+  const filtering = () => relationFilter() !== "all" || mergeableOnly() || normalizedQuery().length > 0;
   const twinGroups = createMemo<TwinGroup[]>(() => {
     const pages = allPages();
     if (!pages) return [];
@@ -185,6 +188,7 @@ function OverviewDialog(): JSX.Element {
     const needle = normalizedQuery();
     const matched = clusters().filter((cluster) => (
       (relation === "all" || cluster.relation === relation)
+      && (!mergeableOnly() || mergeablePages(cluster.pages))
       && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
     ));
     const sort = sortOrder();
@@ -208,9 +212,10 @@ function OverviewDialog(): JSX.Element {
     if (relationFilter() === "exact" || relationFilter() === "near" || relationFilter() === "twin") return [];
     const needle = normalizedQuery();
     const matched = topics().filter((pair) => (
-      !needle
-      || pair.a.name.toLowerCase().includes(needle)
-      || pair.b.name.toLowerCase().includes(needle)
+      (!mergeableOnly() || mergeablePages([pair.a, pair.b]))
+      && (!needle
+        || pair.a.name.toLowerCase().includes(needle)
+        || pair.b.name.toLowerCase().includes(needle))
     ));
     const sort = sortOrder();
     if (sort === "default" || sort === "pages") return matched;
@@ -946,6 +951,15 @@ function OverviewDialog(): JSX.Element {
                             </For>
                           </div>
                           <Show when={relationFilter() !== "twin"}>
+                            <label class="similar-overview-mergeable-filter" title={t("similar-overview-mergeable-filter-title")}>
+                              <input
+                                type="checkbox"
+                                data-similar-mergeable-filter
+                                checked={mergeableOnly()}
+                                onChange={(event) => setMergeableOnly(event.currentTarget.checked)}
+                              />
+                              <span>{t("similar-overview-mergeable-filter")}</span>
+                            </label>
                             <select
                               class="similar-overview-sort"
                               data-similar-sort

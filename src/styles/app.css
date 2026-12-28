@@ -2878,7 +2878,8 @@ html[data-system-insets="native-viewport"] {
   outline: none;
   border-color: var(--link-color, #4a7);
 }
-.settings-dup-sort {
+.settings-dup-sort,
+.settings-dup-kind {
   border: 1px solid var(--border-color);
   border-radius: 7px;
   background: var(--bg-secondary);
@@ -2887,7 +2888,8 @@ html[data-system-insets="native-viewport"] {
   font: inherit;
   font-size: 12px;
 }
-.settings-dup-sort:focus {
+.settings-dup-sort:focus,
+.settings-dup-kind:focus {
   outline: none;
   border-color: var(--link-color, #4a7);
 }

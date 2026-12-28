@@ -3198,6 +3198,12 @@ export interface MessageArgs {
   "settings-ui-dup-filter-referenced": {};
   "settings-ui-dup-groups-less": {};
   "settings-ui-dup-groups-more": { "count": string | number };
+  "settings-ui-dup-kind-all": {};
+  "settings-ui-dup-kind-audio": {};
+  "settings-ui-dup-kind-image": {};
+  "settings-ui-dup-kind-other": {};
+  "settings-ui-dup-kind-pdf": {};
+  "settings-ui-dup-kind-video": {};
   "settings-ui-dup-ref-less": {};
   "settings-ui-dup-ref-more": { "count": string | number };
   "settings-ui-duplicate-assets-failed": { "count": number };
@@ -3244,6 +3250,7 @@ export interface MessageArgs {
   "settings-ui-files-in-assets-that-no-block-links-to-deleting": {};
   "settings-ui-filter-duplicate-files": {};
   "settings-ui-filter-duplicate-groups": {};
+  "settings-ui-filter-duplicate-kind": {};
   "settings-ui-first-day-of-week": {};
   "settings-ui-flatten-outline": {};
   "settings-ui-flatten-outline-arrows": {};
@@ -3677,6 +3684,8 @@ export interface MessageArgs {
   "similar-overview-merge-shown-confirm": { "groups": string | number; "pages": string | number };
   "similar-overview-merge-shown-done": { "count": number };
   "similar-overview-merge-shown-ok": {};
+  "similar-overview-mergeable-filter": {};
+  "similar-overview-mergeable-filter-title": {};
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
   "similar-overview-no-match": {};

@@ -108,6 +108,40 @@ it("sorts duplicate clusters and topic pairs without changing the active filter"
 
     (host.querySelector("[data-similar-filter='twin']") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-sort]")).toBeNull());
+    expect(host.querySelector("[data-similar-mergeable-filter]")).toBeNull();
+  } finally { dispose(); }
+});
+
+it("filters to mergeable groups made of ordinary pages only", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Page A", kind: "page" }, { name: "Page B", kind: "page" }] },
+      { relation: "near", score: 0.8, pages: [{ name: "Journal A", kind: "journal" }, { name: "Page C", kind: "page" }] },
+    ],
+    more_clusters: 0,
+    topics: [
+      { a: { name: "Topic A", kind: "page" }, b: { name: "Topic B", kind: "page" }, score: 0.5 },
+      { a: { name: "Journal T", kind: "journal" }, b: { name: "Other T", kind: "page" }, score: 0.4 },
+    ],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(2);
+    const toggle = host.querySelector<HTMLInputElement>("[data-similar-mergeable-filter]")!;
+    expect(toggle.checked).toBe(false);
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(host.querySelector("[data-similar-cluster]")?.textContent).toContain("Page A");
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(1);
+    expect(host.querySelector("[data-similar-topic]")?.textContent).toContain("Topic A");
+    expect(host.querySelector("[data-similar-ignore-filtered]")?.textContent).toBe("Ignore shown (2)");
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(2);
   } finally { dispose(); }
 });
 

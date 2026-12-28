@@ -33,6 +33,30 @@ const DUP_REFERRER_LIMIT = 8;
 const DUP_COPY_PAGE_ROWS = 8;
 /** The duplicate-groups list starts with this many groups. */
 const DUP_GROUP_PAGE_ROWS = 50;
+type DuplicateAssetKind = "all" | "image" | "video" | "audio" | "pdf" | "other";
+const DUP_KIND_EXTS: Record<Exclude<DuplicateAssetKind, "all">, ReadonlySet<string>> = {
+  image: new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "heic", "heif", "tif", "tiff", "ico"]),
+  video: new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v", "mpg", "mpeg"]),
+  audio: new Set(["mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"]),
+  pdf: new Set(["pdf"]),
+  other: new Set(),
+};
+const DUP_KIND_OPTIONS = [
+  { id: "all", i18nKey: "settings-ui-dup-kind-all" },
+  { id: "image", i18nKey: "settings-ui-dup-kind-image" },
+  { id: "video", i18nKey: "settings-ui-dup-kind-video" },
+  { id: "audio", i18nKey: "settings-ui-dup-kind-audio" },
+  { id: "pdf", i18nKey: "settings-ui-dup-kind-pdf" },
+  { id: "other", i18nKey: "settings-ui-dup-kind-other" },
+] as const;
+function duplicateAssetKind(name: string): Exclude<DuplicateAssetKind, "all"> {
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+  for (const kind of ["image", "video", "audio", "pdf"] as const) {
+    if (DUP_KIND_EXTS[kind].has(ext)) return kind;
+  }
+  return "other";
+}
 
 /** One graph's orphan scan (I-20): null once its binding is stale, so Trash cannot carry an old graph's name into the new one. */
 const [orphanScan, setOrphanScan] = graphScopedSignal<AssetInfo[]>();
@@ -333,6 +357,7 @@ export function AssetsTab(): JSX.Element {
   const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
   const [dupQuery, setDupQuery] = createSignal("");
   const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
+  const [dupKind, setDupKind] = createSignal<DuplicateAssetKind>("all");
   const [dupSort, setDupSort] = createSignal<"default" | "size" | "copies" | "name">("default");
   const [dupGroupScope, setDupGroupScope] = createSignal<ReadonlySet<string> | null>(null);
   const [dupGroupsExpanded, setDupGroupsExpanded] = createSignal(false);
@@ -340,9 +365,11 @@ export function AssetsTab(): JSX.Element {
   const shownDuplicateGroups = () => {
     const needle = normalizedDupQuery();
     const filter = dupFilter();
+    const kind = dupKind();
     const scope = dupGroupScope();
     const groups = duplicateGroups().filter((group) => {
       if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
+      if (kind !== "all" && !group.copies.some((copy) => duplicateAssetKind(copy.name) === kind)) return false;
       if (needle && !group.copies.some((copy) =>
         copy.name.toLowerCase().includes(needle)
         || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
@@ -371,7 +398,7 @@ export function AssetsTab(): JSX.Element {
   const renderedDuplicateGroups = () => dupGroupsExpanded()
     ? shownDuplicateGroups()
     : shownDuplicateGroups().slice(0, DUP_GROUP_PAGE_ROWS);
-  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupGroupScope() !== null;
+  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all" || dupGroupScope() !== null;
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
     { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
@@ -489,7 +516,10 @@ export function AssetsTab(): JSX.Element {
 
   onMount(() => {
     const requestedGroupKeys = takeDuplicateAssetGroupKeysRequest();
-    if (requestedGroupKeys && requestedGroupKeys.length > 0) setDupGroupScope(new Set(requestedGroupKeys));
+    if (requestedGroupKeys && requestedGroupKeys.length > 0) {
+      setDupKind("all");
+      setDupGroupScope(new Set(requestedGroupKeys));
+    }
     void refreshTrashStats();
     if (takeDuplicateAssetScanRequest()) void refreshDuplicates();
   });
@@ -868,6 +898,20 @@ export function AssetsTab(): JSX.Element {
                 )}
               </For>
             </div>
+            <select
+              class="settings-dup-kind"
+              data-dup-kind
+              aria-label={t("settings-ui-filter-duplicate-kind")}
+              value={dupKind()}
+              onChange={(event) => {
+                setDupKind(event.currentTarget.value as DuplicateAssetKind);
+                setDupGroupsExpanded(false);
+              }}
+            >
+              <For each={DUP_KIND_OPTIONS}>
+                {(option) => <option value={option.id}>{t(option.i18nKey)}</option>}
+              </For>
+            </select>
             <select
               class="settings-dup-sort"
               aria-label={t("settings-ui-sort-duplicate-groups")}

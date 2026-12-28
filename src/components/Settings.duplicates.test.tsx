@@ -414,6 +414,55 @@ it("filters duplicate groups by referring page name", async () => {
   } finally { dispose(); }
 });
 
+it("filters duplicate groups by file type", async () => {
+  const makeGroup = (hashChar: string, names: string[]): DuplicateAssetGroup => ({
+    hash: hashChar.repeat(32),
+    size: 10,
+    wasted_bytes: 10,
+    copies: names.map((name) => ({ name, size: 10, modified: null, referenced: false, referenced_by: [] })),
+  });
+  const groups = [
+    REFERENCED_GROUP,
+    makeGroup("11", ["doc.pdf", "doc-copy.pdf"]),
+    makeGroup("22", ["voice.mp3", "voice-copy.wav"]),
+    makeGroup("33", ["notes.txt", "notes-copy.txt"]),
+  ];
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, groups);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(4);
+    const select = root.querySelector<HTMLSelectElement>("[data-dup-kind]")!;
+    expect(select.getAttribute("aria-label")).toBe("Filter duplicate groups by file type");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "All types", "Images", "Videos", "Audio", "PDF", "Other",
+    ]);
+    const choose = async (value: string) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+    };
+    await choose("image");
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).toContain("photo.png");
+    expect(root.querySelector("[data-dup-scope-hint]")).toBeTruthy();
+    await choose("pdf");
+    await vi.waitFor(() => expect(root.textContent).toContain("doc.pdf"));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1);
+    await choose("audio");
+    await vi.waitFor(() => expect(root.textContent).toContain("voice.mp3"));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1);
+    await choose("other");
+    await vi.waitFor(() => expect(root.textContent).toContain("notes.txt"));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1);
+    await choose("video");
+    await vi.waitFor(() => expect(root.textContent).toContain("No duplicate groups match this filter."));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0);
+    await choose("all");
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(4));
+    expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
+  } finally { dispose(); }
+});
+
 it("scopes bulk duplicate actions to the groups shown by the current search and filter", async () => {
   const { root, dispose } = mount();
   try {
