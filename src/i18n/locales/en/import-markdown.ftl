@@ -32,6 +32,7 @@ import-progress-empty = No Markdown import has run yet.
 import-progress-summary = Finished: { $imported } imported, { $skipped } skipped, { $failed } failed.
 import-progress-duplicate-pages = Imported pages with duplicate documents: { $count }.
 import-progress-duplicate-page-row = { $page } ↔ { $match }
+import-progress-merge-duplicate-pair = Compare and merge “{ $page }” with “{ $match }”, keeping “{ $match }” by default
 import-progress-duplicate-assets = Imported content touches duplicate resource groups: { $count }.
 import-progress-review-duplicates = View duplicate documents
 import-progress-manage-duplicates = Manage duplicate resources

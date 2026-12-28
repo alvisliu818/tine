@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import { dismissMarkdownImportView, markdownImportPanelOpen, markdownImportView, type MarkdownImportItem, type MarkdownImportView } from "../importMarkdown";
 import { openInNewTab, openPage, openPageInNewTab } from "../router";
-import { openSimilarOverview } from "../similarOverviewState";
+import { openSimilarOverview, openSimilarOverviewMerge } from "../similarOverviewState";
 import { openDuplicateAssetSettings } from "../ui";
 
 const STATUS_MESSAGE = {
@@ -89,12 +89,31 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
                 </div>
                 <ul class="markdown-import-duplicate-list">
                   <For each={duplicates().pages.slice(0, 3)}>
-                    {(item) => (
-                      <li>{t("import-progress-duplicate-page-row", {
+                    {(item) => {
+                      const match = () => item.matches[0];
+                      const label = () => t("import-progress-duplicate-page-row", {
                         page: item.page,
-                        match: item.matches[0]?.name ?? "",
-                      })}</li>
-                    )}
+                        match: match()?.name ?? "",
+                      });
+                      return (
+                        <li>
+                          <Show when={match()?.kind === "page"} fallback={label()}>
+                            <button
+                              type="button"
+                              class="markdown-import-duplicate-pair"
+                              title={t("import-progress-merge-duplicate-pair", {
+                                page: item.page,
+                                match: match()?.name ?? "",
+                              })}
+                              onClick={() => {
+                                const existing = match();
+                                if (existing) openSimilarOverviewMerge(existing, { name: item.page, kind: "page" });
+                              }}
+                            >{label()}</button>
+                          </Show>
+                        </li>
+                      );
+                    }}
                   </For>
                 </ul>
               </div>

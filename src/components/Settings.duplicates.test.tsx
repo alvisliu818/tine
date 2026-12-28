@@ -318,6 +318,20 @@ it("filters duplicate groups by file name and cleanup availability", async () =>
   } finally { dispose(); }
 });
 
+it("filters duplicate groups by referring page name", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, UNREFERENCED_GROUP, FULLY_REFERENCED_GROUP]);
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "other";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).toContain("ref-one.png");
+    expect(root.textContent).toContain("ref-two.png");
+    expect(root.textContent).not.toContain("photo-copy.png");
+  } finally { dispose(); }
+});
+
 it("opens a referring page and closes Settings", async () => {
   const { root, dispose } = mount();
   try {

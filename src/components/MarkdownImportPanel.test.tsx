@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { MarkdownImportPanel, MarkdownImportTab } from "./MarkdownImportPanel";
 import { dismissMarkdownImportView, setMarkdownImportViewForTests } from "../importMarkdown";
 import { setToasts } from "../toasts";
-import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
+import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
 
 const openPage = vi.hoisted(() => vi.fn());
 const openPageInNewTab = vi.hoisted(() => vi.fn());
@@ -130,6 +130,15 @@ it("shows duplicate documents and resources found by the import with review link
   expect(document.body.textContent).toContain("Imported pages with duplicate documents: 1.");
   expect(document.body.textContent).toContain("Imported A ↔ Original A");
   expect(document.body.textContent).toContain("Imported content touches duplicate resource groups: 2.");
+  const pair = document.querySelector<HTMLButtonElement>(".markdown-import-duplicate-pair")!;
+  expect(pair.getAttribute("title")).toBe('Compare and merge “Imported A” with “Original A”, keeping “Original A” by default');
+  pair.click();
+  expect(similarOverviewOpen()).toBe(true);
+  expect(takeSimilarOverviewRequest()).toEqual({
+    pair: { a: { name: "Original A", kind: "page" }, b: { name: "Imported A", kind: "page" } },
+    mode: "merge",
+  });
+  closeSimilarOverview();
   const actions = [...document.querySelectorAll<HTMLButtonElement>(".markdown-import-duplicate-action")];
   expect(actions.map((button) => button.textContent)).toEqual([
     "View duplicate documents",

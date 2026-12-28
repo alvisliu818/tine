@@ -1401,6 +1401,7 @@ export interface MessageArgs {
   "import-progress-duplicate-pages": { "count": string | number };
   "import-progress-empty": {};
   "import-progress-manage-duplicates": {};
+  "import-progress-merge-duplicate-pair": { "match": string | number; "page": string | number };
   "import-progress-open": {};
   "import-progress-open-as-tab": {};
   "import-progress-open-tab": {};

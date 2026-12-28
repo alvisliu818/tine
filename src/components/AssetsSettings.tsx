@@ -315,7 +315,10 @@ export function AssetsTab(): JSX.Element {
     const needle = normalizedDupQuery();
     const filter = dupFilter();
     return duplicateGroups().filter((group) => {
-      if (needle && !group.copies.some((copy) => copy.name.toLowerCase().includes(needle))) return false;
+      if (needle && !group.copies.some((copy) =>
+        copy.name.toLowerCase().includes(needle)
+        || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
+      )) return false;
       if (filter === "cleanable") return duplicateCleanupNames(group).length > 0;
       if (filter === "referenced") return duplicateCleanupNames(group).length === 0;
       return true;

@@ -32,6 +32,7 @@ import-progress-empty = 还没有运行过 Markdown 导入。
 import-progress-summary = 完成：导入 { $imported } 个，跳过 { $skipped } 个，失败 { $failed } 个。
 import-progress-duplicate-pages = 发现重复文档：{ $count } 个导入页面与已有页面相似。
 import-progress-duplicate-page-row = { $page } ↔ { $match }
+import-progress-merge-duplicate-pair = 对比并合并「{ $page }」与「{ $match }」，默认保留「{ $match }」
 import-progress-duplicate-assets = 发现重复资源：导入内容涉及 { $count } 组重复资源。
 import-progress-review-duplicates = 查看重复文档
 import-progress-manage-duplicates = 管理重复资源
