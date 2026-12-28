@@ -187,6 +187,31 @@ function OverviewDialog(): JSX.Element {
     { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => matchedTopics().length },
     { id: "twin", i18nKey: "similar-overview-filter-twin", count: () => shownTwinGroups().length },
   ] as const;
+  const unloadedRelevantCount = () => {
+    const data = overview();
+    if (!data) return 0;
+    const relation = relationFilter();
+    if (relation === "twin") return 0;
+    if (relation === "topic") return data.more_topics;
+    if (relation === "exact" || relation === "near") return data.more_clusters;
+    return data.more_clusters + data.more_topics;
+  };
+  const canLoadMoreRelevant = () => {
+    const data = overview();
+    if (!data) return false;
+    const relation = relationFilter();
+    if (relation === "twin") return false;
+    if (relation === "topic") return data.more_topics > 0 && topicLimit() < MAX_OVERVIEW_LIMIT;
+    if (relation === "exact" || relation === "near") return data.more_clusters > 0 && clusterLimit() < MAX_OVERVIEW_LIMIT;
+    return (data.more_clusters > 0 && clusterLimit() < MAX_OVERVIEW_LIMIT)
+      || (data.more_topics > 0 && topicLimit() < MAX_OVERVIEW_LIMIT);
+  };
+  const clearFilters = () => {
+    setQuery("");
+    setRelationFilter("all");
+    setMergeableOnly(false);
+    setTwinLimit(TWIN_PAGE_SIZE);
+  };
   const visibleTwinGroups = () => shownTwinGroups().slice(0, twinLimit());
   const twinEquality = (group: TwinGroup): "same" | "different" | null => {
     const read = twinReads()[group.key];
@@ -1011,10 +1036,29 @@ function OverviewDialog(): JSX.Element {
                               {t("similar-overview-clean-shown", { count: cleanableCopyCount() })}
                             </button>
                           </Show>
+                          <Show when={filtering()}>
+                            <button
+                              type="button"
+                              class="similar-overview-clear-filters"
+                              data-similar-clear-filters
+                              onClick={clearFilters}
+                            >
+                              {t("similar-overview-clear-filters")}
+                            </button>
+                          </Show>
                         </div>
                       </Show>
-                      <Show when={relationFilter() !== "twin" && shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
-                        <p class="similar-overview-empty">{t("similar-overview-no-match")}</p>
+                      <Show when={filtering() && canLoadMoreRelevant()}>
+                        <p class="similar-overview-unloaded-hint" data-similar-unloaded-hint>
+                          {t("similar-overview-unloaded-hint", { count: unloadedRelevantCount() })}
+                        </p>
+                      </Show>
+                      <Show when={relationFilter() !== "twin" && shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0 || canLoadMoreRelevant())}>
+                        <p class="similar-overview-empty">
+                          {filtering() && canLoadMoreRelevant()
+                            ? t("similar-overview-filter-partial")
+                            : t("similar-overview-no-match")}
+                        </p>
                       </Show>
                       <Show when={relationFilter() === "twin"}>
                         <div class="similar-overview-twins" data-similar-twins>
@@ -1185,22 +1229,22 @@ function OverviewDialog(): JSX.Element {
                             </div>
                           )}
                         </For>
-                        <Show when={!filtering() && data().more_clusters > 0}>
-                          <div class="similar-overview-more-row">
-                            <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</span>
-                            <Show when={clusterLimit() < MAX_OVERVIEW_LIMIT}>
-                              <button
-                                type="button"
-                                class="similar-overview-more-btn"
-                                data-similar-more-clusters
-                                disabled={answer.loading}
-                                onClick={() => setClusterLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
-                              >
-                                {t("similar-overview-load-more")}
-                              </button>
-                            </Show>
-                          </div>
-                        </Show>
+                      </Show>
+                      <Show when={data().more_clusters > 0 && relationFilter() !== "topic" && relationFilter() !== "twin"}>
+                        <div class="similar-overview-more-row">
+                          <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</span>
+                          <Show when={clusterLimit() < MAX_OVERVIEW_LIMIT}>
+                            <button
+                              type="button"
+                              class="similar-overview-more-btn"
+                              data-similar-more-clusters
+                              disabled={answer.loading}
+                              onClick={() => setClusterLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
+                            >
+                              {t("similar-overview-load-more")}
+                            </button>
+                          </Show>
+                        </div>
                       </Show>
                       <Show when={shownTopics().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
@@ -1226,22 +1270,22 @@ function OverviewDialog(): JSX.Element {
                             </div>
                           )}
                         </For>
-                        <Show when={!filtering() && data().more_topics > 0}>
-                          <div class="similar-overview-more-row">
-                            <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</span>
-                            <Show when={topicLimit() < MAX_OVERVIEW_LIMIT}>
-                              <button
-                                type="button"
-                                class="similar-overview-more-btn"
-                                data-similar-more-topics
-                                disabled={answer.loading}
-                                onClick={() => setTopicLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
-                              >
-                                {t("similar-overview-load-more")}
-                              </button>
-                            </Show>
-                          </div>
-                        </Show>
+                      </Show>
+                      <Show when={data().more_topics > 0 && (relationFilter() === "all" || relationFilter() === "topic")}>
+                        <div class="similar-overview-more-row">
+                          <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</span>
+                          <Show when={topicLimit() < MAX_OVERVIEW_LIMIT}>
+                            <button
+                              type="button"
+                              class="similar-overview-more-btn"
+                              data-similar-more-topics
+                              disabled={answer.loading}
+                              onClick={() => setTopicLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
+                            >
+                              {t("similar-overview-load-more")}
+                            </button>
+                          </Show>
+                        </div>
                       </Show>
                       <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
                       <Show when={ignored().length > 0}>

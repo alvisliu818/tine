@@ -403,7 +403,14 @@ export function AssetsTab(): JSX.Element {
   const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
   const renderedDuplicateGroups = () => shownDuplicateGroups().slice(0, dupGroupLimit());
   const dupGroupsRemaining = () => Math.max(0, shownDuplicateGroups().length - renderedDuplicateGroups().length);
-  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all" || dupGroupScope() !== null;
+  const dupFiltersActive = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all";
+  const dupScopeFiltered = () => dupFiltersActive() || dupGroupScope() !== null;
+  const clearDupFilters = () => {
+    setDupQuery("");
+    setDupFilter("all");
+    setDupKind("all");
+    setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
+  };
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => matchedDuplicateGroups().length },
     { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
@@ -931,6 +938,14 @@ export function AssetsTab(): JSX.Element {
               <option value="copies">{t("settings-ui-sort-copies")}</option>
               <option value="name">{t("settings-ui-sort-name")}</option>
             </select>
+            <Show when={dupFiltersActive()}>
+              <button
+                type="button"
+                class="settings-btn"
+                data-dup-clear-filters
+                onClick={clearDupFilters}
+              >{t("settings-ui-clear-dup-filters")}</button>
+            </Show>
           </div>
           <Show when={shownDuplicateGroups().length === 0}>
             <div class="settings-hint settings-block">{t("settings-ui-no-duplicate-groups-match")}</div>

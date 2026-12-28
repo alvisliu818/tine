@@ -470,6 +470,20 @@ it("filters duplicate groups by file type", async () => {
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(4));
     expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(4)");
     expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
+
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "voice";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await choose("audio");
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.querySelector("[data-dup-clear-filters]")).toBeTruthy();
+    (root.querySelector("[data-dup-clear-filters]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(4));
+    expect(search.value).toBe("");
+    expect(select.value).toBe("all");
+    expect(root.querySelector("[data-dup-filter='all']")?.getAttribute("aria-pressed")).toBe("true");
+    expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
+    expect(root.querySelector("[data-dup-clear-filters]")).toBeNull();
   } finally { dispose(); }
 });
 

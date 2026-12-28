@@ -3158,6 +3158,7 @@ export interface MessageArgs {
   "settings-ui-carry-over-keeps-context": {};
   "settings-ui-clean-all-duplicate-copies": { "count": string | number };
   "settings-ui-clean-duplicate-copies": {};
+  "settings-ui-clear-dup-filters": {};
   "settings-ui-click-a-block-reference-to-zoom-in": {};
   "settings-ui-collapse-guide-line-always-fold": {};
   "settings-ui-collapse-guide-line-always-fold-hint": {};
@@ -3660,6 +3661,7 @@ export interface MessageArgs {
   "similar-overview-clean-single-confirm": { "count": string | number; "keep": string | number };
   "similar-overview-clean-skipped": { "count": string | number };
   "similar-overview-clean-title": {};
+  "similar-overview-clear-filters": {};
   "similar-overview-close": {};
   "similar-overview-clusters": {};
   "similar-overview-compare": {};
@@ -3669,6 +3671,7 @@ export interface MessageArgs {
   "similar-overview-filter-all": {};
   "similar-overview-filter-exact": {};
   "similar-overview-filter-near": {};
+  "similar-overview-filter-partial": {};
   "similar-overview-filter-topic": {};
   "similar-overview-filter-twin": {};
   "similar-overview-hint": {};
@@ -3732,6 +3735,7 @@ export interface MessageArgs {
   "similar-overview-unignore": {};
   "similar-overview-unignore-all": { "count": string | number };
   "similar-overview-unignore-filtered": { "count": string | number };
+  "similar-overview-unloaded-hint": { "count": string | number };
   "smooth-scroll-could-not-load-smooth-scrolling-preference": {};
   "source-page-is-no-longer-there": { "not_done": string | number; "page": string | number };
   "sticky-parents-load-error": {};

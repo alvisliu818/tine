@@ -168,7 +168,8 @@
 }
 .similar-overview-ignore-filtered,
 .similar-overview-merge-shown,
-.similar-overview-clean-shown {
+.similar-overview-clean-shown,
+.similar-overview-clear-filters {
   border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
   background: transparent;
   color: var(--text-secondary);
@@ -183,7 +184,9 @@
 .similar-overview-merge-shown:hover,
 .similar-overview-merge-shown:focus-visible,
 .similar-overview-clean-shown:hover,
-.similar-overview-clean-shown:focus-visible {
+.similar-overview-clean-shown:focus-visible,
+.similar-overview-clear-filters:hover,
+.similar-overview-clear-filters:focus-visible {
   color: var(--link-color);
   border-color: var(--link-color);
 }
@@ -349,6 +352,11 @@
   font-size: 11.5px;
   color: var(--text-muted);
   margin: 8px 0 0;
+}
+.similar-overview-unloaded-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: 6px 0 2px;
 }
 .similar-overview-more-row {
   display: flex;

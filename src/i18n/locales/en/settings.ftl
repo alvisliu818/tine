@@ -637,6 +637,7 @@ settings-ui-dup-filter-all = All
 settings-ui-dup-filter-cleanable = Cleanable
 settings-ui-dup-filter-referenced = All referenced
 settings-ui-no-duplicate-groups-match = No duplicate groups match this filter.
+settings-ui-clear-dup-filters = Clear filters
 settings-ui-keep-duplicate-copy = Keep
 settings-ui-duplicate-merge-keeper-badge = Merge keeper
 settings-ui-referenced-asset = Referenced

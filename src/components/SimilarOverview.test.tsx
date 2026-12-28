@@ -255,6 +255,45 @@ it("loads more duplicate clusters and topic pairs when requested", async () => {
   } finally { dispose(); }
 });
 
+it("keeps load more available while filtering and finds matches loaded later", async () => {
+  const baseCluster = (name: string, other: string) => ({
+    relation: "exact" as const,
+    score: 1,
+    pages: [{ name, kind: "page" as const }, { name: other, kind: "page" as const }],
+  });
+  const first: Overview = {
+    clusters: [baseCluster("Origin", "Copy")],
+    more_clusters: 1,
+    topics: [],
+    more_topics: 0,
+  };
+  const second: Overview = {
+    clusters: [baseCluster("Origin", "Copy"), baseCluster("Hidden", "Twin")],
+    more_clusters: 0,
+    topics: [],
+    more_topics: 0,
+  };
+  const overview = vi.spyOn(backend(), "similarOverview" as never)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-search")!;
+    search.value = "hidden";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("No matches in the loaded rows."));
+    expect(host.querySelector("[data-similar-unloaded-hint]")?.textContent).toContain("1 more result(s) are not loaded yet");
+    expect(host.querySelector("[data-similar-more-clusters]")).toBeTruthy();
+    (host.querySelector("[data-similar-more-clusters]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(overview.mock.calls[1]).toEqual([{ maxClusters: 100, maxTopics: 50, ignoreBlank: true }]);
+    expect(host.textContent).toContain("Hidden");
+    expect(host.querySelector("[data-similar-unloaded-hint]")).toBeNull();
+  } finally { dispose(); }
+});
+
 it("ignores only the rows shown by the active filter with one undo", async () => {
   const answer: Overview = {
     clusters: [
@@ -518,13 +557,16 @@ it("filters rows by relation and page name and says when nothing matches", async
     await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
     expect(host.querySelector("[data-similar-cluster='exact']")).toBeTruthy();
     expect(host.querySelector("[data-similar-topic]")).toBeNull();
-    expect(host.textContent).not.toContain("2 more not shown");
+    expect(host.textContent).toContain("2 more not shown");
+    expect(host.querySelector("[data-similar-more-clusters]")).toBeTruthy();
     expect(host.querySelector("[data-similar-filter='exact']")?.getAttribute("aria-pressed")).toBe("true");
 
     const search = host.querySelector<HTMLInputElement>(".similar-overview-search")!;
     search.value = "zzz";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.waitFor(() => expect(host.textContent).toContain("No rows match this filter."));
+    await vi.waitFor(() => expect(host.textContent).toContain("No matches in the loaded rows."));
+    expect(host.textContent).not.toContain("No rows match this filter.");
+    expect(host.textContent).toContain("Search and filters cover loaded rows only; 2 more result(s) are not loaded yet.");
     expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(0);
 
     search.value = "origin";
@@ -543,6 +585,14 @@ it("filters rows by relation and page name and says when nothing matches", async
     search.value = "missing";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(host.textContent).toContain("No rows match this filter."));
+    expect(host.querySelector("[data-similar-more-clusters]")).toBeNull();
+
+    (host.querySelector("[data-similar-clear-filters]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(1);
+    expect(search.value).toBe("");
+    expect(host.querySelector("[data-similar-filter='all']")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector("[data-similar-clear-filters]")).toBeNull();
   } finally { dispose(); }
 });
 
