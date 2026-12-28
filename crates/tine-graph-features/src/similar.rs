@@ -36,9 +36,10 @@ pub const MAX_OVERVIEW_LIMIT: usize = 1000;
 pub const MIN_RUN_BLOCKS: usize = 2;
 pub const MIN_RUN_CHARS: usize = 16;
 /// A contiguous run only promotes a pair to "near" when it covers at least
-/// this share of the shorter page's block text. Shared boilerplate (a summary
-/// checklist, a template footer) must not mark two mostly unrelated pages as
-/// near duplicates.
+/// this share of block text on both sides (checked against the shorter and
+/// the longer page). Shared boilerplate (a summary checklist, a template
+/// footer, or a copied section inside a much larger page) must not mark two
+/// mostly unrelated pages as near duplicates.
 pub const MIN_RUN_COVERAGE: f32 = 0.20;
 
 /// The block property, also defined in `tine_core::tine_keys`, read here to
@@ -559,8 +560,10 @@ fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
         return base;
     }
     let shorter = a.total_block_chars.min(b.total_block_chars).max(1) as f32;
+    let longer = a.total_block_chars.max(b.total_block_chars).max(1) as f32;
     let coverage = (run_chars as f32 / shorter).min(1.0);
-    if coverage < MIN_RUN_COVERAGE {
+    let longer_coverage = (run_chars as f32 / longer).min(1.0);
+    if coverage < MIN_RUN_COVERAGE || longer_coverage < MIN_RUN_COVERAGE {
         return base;
     }
     base.max(NEAR_THRESHOLD + (1.0 - NEAR_THRESHOLD) * coverage)
@@ -1425,6 +1428,31 @@ mod tests {
         assert!(
             items.iter().all(|item| item.relation != "near"),
             "a tiny shared run must not trigger near duplicate: {items:?}"
+        );
+        let overview = similar_overview_wire(&index);
+        assert!(overview.clusters.is_empty(), "{overview:?}");
+    }
+
+    #[test]
+    fn shared_run_covering_the_short_page_but_tiny_in_the_long_page_is_not_near() {
+        // Reproduces the outline-vs-detail shape: the shared run is ~20%+ of
+        // the short checklist page but ~1.5% of a long page containing a large
+        // code block plus the same checklist, so the pair is not a near duplicate.
+        let shared = shared_run_page();
+        let short = format!("{}\n{}", shared, unrelated_blocks_with("short", 8));
+        let long = format!(
+            "- code sample\n```python\n{}\n```\n{}",
+            (0..240)
+                .map(|i| format!("line_{i} = compute_value({i}, 'unrelated-code-marker')"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            shared,
+        );
+        let index = build_index(&[("Rerank notes", &long), ("Summary 2", &short)]);
+        let items = index.similar_to("Rerank notes", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            items.iter().all(|item| item.relation != "near"),
+            "a run tiny relative to the longer page must not trigger near duplicate: {items:?}"
         );
         let overview = similar_overview_wire(&index);
         assert!(overview.clusters.is_empty(), "{overview:?}");
