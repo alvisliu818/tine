@@ -681,6 +681,7 @@ fn import_candidates(
         imported: 0,
         reused: 0,
         known_assets: None,
+        known_by_size: None,
     };
     let imported_at = import_timestamp();
     let total = candidates.len();
@@ -2470,6 +2471,10 @@ struct AssetImporter<'a> {
     /// Existing top-level asset names (folded to lowercase) mapped to their
     /// actual on-disk spelling, loaded once when the first image is imported.
     known_assets: Option<HashMap<String, String>>,
+    /// Existing asset names grouped by byte length (sorted by name), loaded
+    /// together with `known_assets` so an imported resource with a different
+    /// filename can reuse identical bytes already in the graph.
+    known_by_size: Option<HashMap<u64, Vec<String>>>,
 }
 
 impl AssetImporter<'_> {
@@ -2477,15 +2482,44 @@ impl AssetImporter<'_> {
         if self.known_assets.is_some() {
             return;
         }
-        let names = match self.store.scan_area(Area::Assets, None) {
-            Ok(listing) => listing
-                .files
-                .into_iter()
-                .map(|entry| (entry.rel.to_lowercase(), entry.rel))
-                .collect(),
-            Err(_) => HashMap::new(),
-        };
+        let mut names = HashMap::new();
+        let mut by_size: HashMap<u64, Vec<String>> = HashMap::new();
+        if let Ok(listing) = self.store.scan_area(Area::Assets, None) {
+            for entry in listing.files {
+                if let Some(meta) = entry.meta {
+                    by_size.entry(meta.len).or_default().push(entry.rel.clone());
+                }
+                names.insert(entry.rel.to_lowercase(), entry.rel);
+            }
+        }
+        for bucket in by_size.values_mut() {
+            bucket.sort_by(|a, b| {
+                a.to_lowercase()
+                    .cmp(&b.to_lowercase())
+                    .then_with(|| a.cmp(b))
+            });
+        }
         self.known_assets = Some(names);
+        self.known_by_size = Some(by_size);
+    }
+
+    /// Find any already imported asset with the same byte length whose bytes
+    /// match `bytes` exactly. Candidates are visited in name order, and only
+    /// assets of the same length are opened.
+    fn identical_known_asset(&self, bytes: &[u8]) -> Option<String> {
+        let candidates = self.known_by_size.as_ref()?.get(&(bytes.len() as u64))?;
+        for actual in candidates {
+            let Ok(id) = self.store.file_id(Area::Assets, actual) else {
+                continue;
+            };
+            let Ok((mut file, len)) = self.store.open_read(&id) else {
+                continue;
+            };
+            if len == bytes.len() as u64 && asset_bytes_equal(&mut file, bytes).unwrap_or(false) {
+                return Some(actual.clone());
+            }
+        }
+        None
     }
 
     fn asset_for(&mut self, source: &Path) -> io::Result<String> {
@@ -2545,10 +2579,25 @@ impl AssetImporter<'_> {
                 break;
             }
         }
+        // No same-named candidate matched. Before storing a new copy, reuse
+        // any existing asset in the graph holding identical bytes under a
+        // different filename and point the imported page at it.
+        self.ensure_known_assets();
+        if let Some(actual) = self.identical_known_asset(&bytes) {
+            self.reused += 1;
+            self.by_source.insert(source.to_path_buf(), actual.clone());
+            return Ok(actual);
+        }
         let stored = crate::assets::save_asset(self.store, &name, &bytes)?;
         self.imported += 1;
         if let Some(names) = self.known_assets.as_mut() {
             names.insert(stored.to_lowercase(), stored.clone());
+        }
+        if let Some(sizes) = self.known_by_size.as_mut() {
+            sizes
+                .entry(bytes.len() as u64)
+                .or_default()
+                .push(stored.clone());
         }
         self.by_source.insert(source.to_path_buf(), stored.clone());
         Ok(stored)
@@ -3972,6 +4021,63 @@ mod tests {
         assert_eq!(
             fs::read(fixture.graph_root.join("assets/image.png")).unwrap(),
             b"existing"
+        );
+    }
+
+    #[test]
+    fn import_reuses_identical_asset_under_a_different_existing_name() {
+        let fixture = fixture();
+        fs::write(fixture.graph_root.join("assets/logo.png"), b"shared-pixels").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("diagram.png"), b"shared-pixels").unwrap();
+        fs::write(source.join("note.md"), "![d](diagram.png)\n").unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 0, "{result:?}");
+        assert_eq!(result.assets_reused, 1, "{result:?}");
+        assert_eq!(asset_names(&fixture), ["logo.png"]);
+        let page = page_text(&fixture, "note");
+        assert!(page.contains("../assets/logo.png"), "{page}");
+        assert!(!page.contains("diagram.png"), "{page}");
+    }
+
+    #[test]
+    fn different_name_same_size_but_different_asset_bytes_are_not_reused() {
+        let fixture = fixture();
+        fs::write(fixture.graph_root.join("assets/logo.png"), b"AAAAAAAA").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("diagram.png"), b"BBBBBBBB").unwrap();
+        fs::write(source.join("note.md"), "![d](diagram.png)\n").unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 1, "{result:?}");
+        assert_eq!(result.assets_reused, 0, "{result:?}");
+        assert_eq!(asset_names(&fixture), ["diagram.png", "logo.png"]);
+        let page = page_text(&fixture, "note");
+        assert!(page.contains("../assets/diagram.png"), "{page}");
+        assert_eq!(
+            fs::read(fixture.graph_root.join("assets/logo.png")).unwrap(),
+            b"AAAAAAAA"
         );
     }
 
