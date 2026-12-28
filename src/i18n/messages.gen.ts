@@ -1120,6 +1120,7 @@ export interface MessageArgs {
   "git-history-only-changes": {};
   "git-history-same": {};
   "git-history-select-hint": {};
+  "git-history-split-panels": {};
   "git-history-stats": { "added": string | number; "removed": string | number };
   "git-history-title": { "name": string | number };
   "git-history-toggle-version": { "version": string | number };

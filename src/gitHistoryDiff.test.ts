@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffLines, splitVersionLines } from "./gitHistoryDiff";
+import { diffLines, splitDiffRows, splitVersionLines } from "./gitHistoryDiff";
 
 describe("git history line diff", () => {
   it("treats CRLF, LF and a final newline as formatting only", () => {
@@ -51,5 +51,24 @@ describe("git history line diff", () => {
     expect(result.same).toBe(0);
     expect(result.rows[0]).toEqual({ kind: "removed", oldLine: 1, newLine: null, text: "old 0" });
     expect(result.rows[2100]).toEqual({ kind: "added", oldLine: null, newLine: 1, text: "new 0" });
+  });
+
+  it("pairs changed lines into aligned left/right split rows with placeholders", () => {
+    const result = diffLines("one\ntwo\nthree\n", "one\nTWO\nthree\nfour\n");
+    const pairs = splitDiffRows(result.rows);
+    expect(pairs.map((pair) => [pair.left?.text ?? null, pair.right?.text ?? null])).toEqual([
+      ["one", "one"],
+      ["two", "TWO"],
+      ["three", "three"],
+      [null, "four"],
+    ]);
+    expect(pairs.map((pair) => pair.left?.kind ?? null)).toEqual(["same", "removed", "same", null]);
+    expect(pairs.map((pair) => pair.right?.kind ?? null)).toEqual(["same", "added", "same", "added"]);
+
+    const removed = splitDiffRows(diffLines("alpha\nbeta\n", "").rows);
+    expect(removed.map((pair) => [pair.left?.text ?? null, pair.right])).toEqual([
+      ["alpha", null],
+      ["beta", null],
+    ]);
   });
 });

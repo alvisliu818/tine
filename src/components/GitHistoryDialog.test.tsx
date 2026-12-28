@@ -96,6 +96,53 @@ it("lets the user check any two versions to compare them", async () => {
   }
 });
 
+it("lets the user view the two versions in separate side-by-side split panels", async () => {
+  mockHistory();
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(4));
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("line2 second"));
+
+    const toggle = host.querySelector<HTMLButtonElement>("[data-git-history-split-toggle]")!;
+    expect(toggle.textContent).toContain("Split panels");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector("[data-git-history-split]")).toBeNull();
+
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-panel]")).toHaveLength(2));
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".git-history")?.classList.contains("split-view")).toBe(true);
+    expect(host.querySelector(".git-history-diff")).toBeNull();
+    expect(host.querySelectorAll(".git-history-split-scroll")).toHaveLength(2);
+
+    const older = host.querySelector<HTMLElement>("[data-git-history-panel='older']")!;
+    const newer = host.querySelector<HTMLElement>("[data-git-history-panel='newer']")!;
+    expect(older.textContent).toContain("line1");
+    expect(older.textContent).toContain("line2 second");
+    expect(older.textContent).not.toContain("line2 third");
+    expect(newer.textContent).toContain("line1");
+    expect(newer.textContent).toContain("line2 third");
+    expect(newer.textContent).not.toContain("line2 second");
+    expect(older.querySelectorAll("[data-diff-kind='removed']")).toHaveLength(1);
+    expect(older.querySelectorAll("[data-diff-kind='added']")).toHaveLength(0);
+    expect(newer.querySelectorAll("[data-diff-kind='added']")).toHaveLength(1);
+    expect(newer.querySelectorAll("[data-diff-kind='removed']")).toHaveLength(0);
+
+    host.querySelector<HTMLButtonElement>(".git-history-only")!.click();
+    await vi.waitFor(() => expect(older.querySelectorAll("[data-diff-kind='same']")).toHaveLength(0));
+    expect(newer.querySelectorAll("[data-diff-kind='same']")).toHaveLength(0);
+    expect(older.textContent).not.toContain("line1");
+    expect(newer.textContent).not.toContain("line1");
+
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-git-history-split]")).toBeNull());
+    expect(host.querySelector(".git-history-diff")).not.toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
 it("reports an unavailable graph and loading failures, and closes from its header button", async () => {
   mockHistory({ available: false, reason: "not-repository", versions: [], truncated: false });
   const { host, dispose } = mount();

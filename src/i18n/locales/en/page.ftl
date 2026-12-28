@@ -252,6 +252,7 @@ git-history-truncated = Only the most recent versions are shown.
 git-history-no-pair = Select two versions to compare their differences.
 git-history-stats = +{ $added } added, -{ $removed } removed
 git-history-only-changes = Only differences
+git-history-split-panels = Split panels
 git-history-loading-version = Loading the selected versions…
 git-history-version-error = Couldn't load this version: { $error }
 git-history-same = No differences between these two versions.

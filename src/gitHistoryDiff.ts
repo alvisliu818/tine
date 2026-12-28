@@ -24,6 +24,42 @@ export interface GitDiffResult {
   same: number;
 }
 
+/** One aligned row of the side-by-side split view: the earlier version on
+ * the left and the later version on the right. A `null` side is a placeholder
+ * opposite a removed/added line so both panels keep the same line heights. */
+export interface GitSplitRow {
+  left: GitDiffRow | null;
+  right: GitDiffRow | null;
+}
+
+/** Split unified diff rows into paired left/right rows. Consecutive changed
+ * lines pair removed old lines with added new lines in order; the shorter side
+ * is padded with `null` placeholders. */
+export function splitDiffRows(rows: readonly GitDiffRow[]): GitSplitRow[] {
+  const paired: GitSplitRow[] = [];
+  let index = 0;
+  while (index < rows.length) {
+    const row = rows[index];
+    if (row.kind === "same") {
+      paired.push({ left: row, right: row });
+      index++;
+      continue;
+    }
+    const removed: GitDiffRow[] = [];
+    const added: GitDiffRow[] = [];
+    while (index < rows.length && rows[index].kind !== "same") {
+      const current = rows[index++];
+      if (current.kind === "removed") removed.push(current);
+      else added.push(current);
+    }
+    const count = Math.max(removed.length, added.length);
+    for (let offset = 0; offset < count; offset++) {
+      paired.push({ left: removed[offset] ?? null, right: added[offset] ?? null });
+    }
+  }
+  return paired;
+}
+
 /** Guard the LCS table at ~16 MB; past it the changed window is replaced. */
 const MAX_DP_CELLS = 4_000_000;
 

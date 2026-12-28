@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { backend } from "../backend";
 import type { GitHistoryVersion, PageGitFileContent } from "../backendTypes";
-import { diffLines, type GitDiffResult } from "../gitHistoryDiff";
+import { diffLines, splitDiffRows, type GitDiffResult, type GitDiffRow } from "../gitHistoryDiff";
 import { closeGitHistory, gitHistoryTarget, type GitHistoryTarget } from "../gitHistoryState";
 import { graphOwner, readOwned } from "../owned";
 import { registerTransientLayer } from "../transientLayers";
@@ -53,6 +53,30 @@ function versionMeta(version: GitHistoryVersion): string {
   return parts.join(" · ");
 }
 
+/** One line inside a split-diff panel. Missing sides render a muted
+ * placeholder row so the two panels stay aligned line for line. */
+function SplitLine(props: { row: GitDiffRow | null; side: "older" | "newer" }): JSX.Element {
+  const lineNumber = () => (props.side === "older" ? props.row?.oldLine : props.row?.newLine);
+  const mark = () => {
+    if (props.row?.kind === "removed") return "-";
+    if (props.row?.kind === "added") return "+";
+    return " ";
+  };
+  return (
+    <tr
+      class={props.row ? `git-history-diff-row ${props.row.kind}` : "git-history-split-placeholder"}
+      data-diff-kind={props.row?.kind}
+      data-git-history-side-row={props.row ? props.side : undefined}
+      data-git-history-placeholder={props.row ? undefined : props.side}
+      aria-hidden={props.row ? undefined : "true"}
+    >
+      <td class="git-history-line-no">{lineNumber() ?? ""}</td>
+      <td class="git-history-mark">{mark()}</td>
+      <td class="git-history-line-text">{props.row ? props.row.text || "\u00a0" : "\u00a0"}</td>
+    </tr>
+  );
+}
+
 export function GitHistoryDialog(): JSX.Element {
   return <Show when={gitHistoryTarget()} keyed>{(target) => <Dialog target={target} />}</Show>;
 }
@@ -64,9 +88,13 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string[]>([]);
   const [onlyChanges, setOnlyChanges] = createSignal(false);
+  const [splitPanels, setSplitPanels] = createSignal(false);
   const [compareState, setCompareState] = createSignal<CompareState | null>(null);
   const contentCache = new Map<string, PageGitFileContent>();
   let root: HTMLDivElement | undefined;
+  let splitOlderScroll: HTMLDivElement | undefined;
+  let splitNewerScroll: HTMLDivElement | undefined;
+  let syncingSplitScroll = false;
   let loadSerial = 0;
   let compareSerial = 0;
 
@@ -190,6 +218,26 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     return onlyChanges() ? diff.rows.filter((row) => row.kind !== "same") : diff.rows;
   };
 
+  const splitRows = createMemo(() => {
+    const diff = compareState()?.diff;
+    if (!diff) return [];
+    const pairs = splitDiffRows(diff.rows);
+    return onlyChanges()
+      ? pairs.filter((pair) => pair.left?.kind !== "same" || pair.right?.kind !== "same")
+      : pairs;
+  });
+
+  const syncSplitScroll = (
+    source: HTMLDivElement | undefined,
+    target: HTMLDivElement | undefined,
+  ) => {
+    if (syncingSplitScroll || !source || !target) return;
+    syncingSplitScroll = true;
+    if (target.scrollTop !== source.scrollTop) target.scrollTop = source.scrollTop;
+    if (target.scrollLeft !== source.scrollLeft) target.scrollLeft = source.scrollLeft;
+    syncingSplitScroll = false;
+  };
+
   const sideLabel = (version: GitHistoryVersion) =>
     `${versionTitle(version)} (${versionShort(version)})${version.exists ? "" : ` ${t("git-history-deleted")}`}`;
 
@@ -198,6 +246,7 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
       <div
         ref={root}
         class="export-modal git-history"
+        classList={{ "split-view": splitPanels() }}
         role="dialog"
         aria-modal="true"
         aria-label={t("git-history-title", { name: props.target.name })}
@@ -290,6 +339,16 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                             >
                               {t("git-history-only-changes")}
                             </button>
+                            <button
+                              type="button"
+                              class="git-history-split-toggle"
+                              classList={{ active: splitPanels() }}
+                              data-git-history-split-toggle
+                              aria-pressed={splitPanels()}
+                              onClick={() => setSplitPanels((value) => !value)}
+                            >
+                              {t("git-history-split-panels")}
+                            </button>
                           </Show>
                         </>
                       )}</Show>
@@ -305,20 +364,72 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                         when={diff().added + diff().removed > 0}
                         fallback={<p class="git-history-note git-history-same">{t("git-history-same")}</p>}
                       >
-                        <div class="git-history-diff" role="region" aria-label={t("git-history-compare-title")}>
-                          <table class="git-history-diff-table">
-                            <tbody>
-                              <For each={diffRows()}>{(row) => (
-                                <tr class={`git-history-diff-row ${row.kind}`} data-diff-kind={row.kind}>
-                                  <td class="git-history-line-no">{row.oldLine ?? ""}</td>
-                                  <td class="git-history-line-no">{row.newLine ?? ""}</td>
-                                  <td class="git-history-mark">{row.kind === "added" ? "+" : row.kind === "removed" ? "-" : " "}</td>
-                                  <td class="git-history-line-text">{row.text || "\u00a0"}</td>
-                                </tr>
-                              )}</For>
-                            </tbody>
-                          </table>
-                        </div>
+                        <Show
+                          when={splitPanels()}
+                          fallback={(
+                            <div class="git-history-diff" role="region" aria-label={t("git-history-compare-title")}>
+                              <table class="git-history-diff-table">
+                                <tbody>
+                                  <For each={diffRows()}>{(row) => (
+                                    <tr class={`git-history-diff-row ${row.kind}`} data-diff-kind={row.kind}>
+                                      <td class="git-history-line-no">{row.oldLine ?? ""}</td>
+                                      <td class="git-history-line-no">{row.newLine ?? ""}</td>
+                                      <td class="git-history-mark">{row.kind === "added" ? "+" : row.kind === "removed" ? "-" : " "}</td>
+                                      <td class="git-history-line-text">{row.text || "\u00a0"}</td>
+                                    </tr>
+                                  )}</For>
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        >
+                          <div class="git-history-split" data-git-history-split role="region" aria-label={t("git-history-compare-title")}>
+                            <section
+                              class="git-history-split-panel older"
+                              data-git-history-panel="older"
+                              aria-label={sideLabel(state().older)}
+                            >
+                              <div class="git-history-split-head">
+                                <span class="git-history-side-label">{sideLabel(state().older)}</span>
+                              </div>
+                              <div
+                                class="git-history-split-scroll"
+                                ref={(element) => { splitOlderScroll = element; }}
+                                onScroll={() => syncSplitScroll(splitOlderScroll, splitNewerScroll)}
+                              >
+                                <table class="git-history-diff-table git-history-split-table">
+                                  <tbody>
+                                    <For each={splitRows()}>{(pair) => (
+                                      <SplitLine row={pair.left} side="older" />
+                                    )}</For>
+                                  </tbody>
+                                </table>
+                              </div>
+                            </section>
+                            <section
+                              class="git-history-split-panel newer"
+                              data-git-history-panel="newer"
+                              aria-label={sideLabel(state().newer)}
+                            >
+                              <div class="git-history-split-head">
+                                <span class="git-history-side-label">{sideLabel(state().newer)}</span>
+                              </div>
+                              <div
+                                class="git-history-split-scroll"
+                                ref={(element) => { splitNewerScroll = element; }}
+                                onScroll={() => syncSplitScroll(splitNewerScroll, splitOlderScroll)}
+                              >
+                                <table class="git-history-diff-table git-history-split-table">
+                                  <tbody>
+                                    <For each={splitRows()}>{(pair) => (
+                                      <SplitLine row={pair.right} side="newer" />
+                                    )}</For>
+                                  </tbody>
+                                </table>
+                              </div>
+                            </section>
+                          </div>
+                        </Show>
                       </Show>
                     )}</Show>
                   </>

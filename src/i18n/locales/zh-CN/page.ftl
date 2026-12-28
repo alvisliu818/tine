@@ -281,6 +281,7 @@ git-history-truncated = 仅显示最近的版本。
 git-history-no-pair = 请选择两个版本查看差异。
 git-history-stats = 新增 { $added } 行，删除 { $removed } 行
 git-history-only-changes = 仅显示差异
+git-history-split-panels = 分离面板
 git-history-loading-version = 正在读取所选版本…
 git-history-version-error = 读取该版本失败：{ $error }
 git-history-same = 这两个版本内容相同。
