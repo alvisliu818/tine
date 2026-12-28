@@ -662,3 +662,37 @@ it("ignores and restores a duplicate group, and says when every group is ignored
     expect(root.textContent).not.toContain("Ignored duplicate groups");
   } finally { dispose(); }
 });
+
+it("marks referenced and unreferenced copies in the merge keeper selector", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const labels = [...root.querySelectorAll<HTMLSelectElement>(".settings-dup-merge-select option")]
+      .map((option) => option.textContent);
+    expect(labels).toContain("photo.png · Referenced");
+    expect(labels).toContain("photo-copy.png · Unreferenced");
+  } finally { dispose(); }
+});
+
+it("saves pending edits before trashing a single duplicate copy or a clean batch", async () => {
+  const trashAsset = vi.spyOn(backend(), "trashAsset").mockResolvedValue("trashed");
+  const trashMany = vi.spyOn(backend(), "trashOrphanAssets").mockResolvedValue({
+    moved: 1, kept: 0, failed: 0, processed: 1,
+  });
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    flush.mockResolvedValue(false);
+    const copyRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("photo-copy.png"))!;
+    copyRow.querySelector<HTMLButtonElement>("button.settings-btn")!.click();
+    await vi.waitFor(() => expect(toasts().some((toast) =>
+      toast.kind === "error" && toast.message.includes("Some pages couldn't be saved"))).toBe(true));
+    expect(trashAsset).not.toHaveBeenCalled();
+    const cleanAll = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent?.includes("Clean redundant copies (1)"))!;
+    cleanAll.click();
+    await vi.waitFor(() => expect(flush.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(trashMany).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});

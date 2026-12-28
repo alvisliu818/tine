@@ -57,6 +57,7 @@
 }
 .similar-overview-compare,
 .similar-overview-merge,
+.similar-overview-clean,
 .similar-overview-ignore {
   flex: none;
   border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
@@ -70,6 +71,7 @@
 }
 .similar-overview-compare:hover,
 .similar-overview-merge:hover,
+.similar-overview-clean:hover,
 .similar-overview-ignore:hover {
   color: var(--link-color);
   border-color: var(--link-color);
@@ -136,7 +138,8 @@
   background: color-mix(in srgb, var(--link-color) 10%, transparent);
 }
 .similar-overview-ignore-filtered,
-.similar-overview-merge-shown {
+.similar-overview-merge-shown,
+.similar-overview-clean-shown {
   border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
   background: transparent;
   color: var(--text-secondary);
@@ -149,11 +152,16 @@
 .similar-overview-ignore-filtered:hover,
 .similar-overview-ignore-filtered:focus-visible,
 .similar-overview-merge-shown:hover,
-.similar-overview-merge-shown:focus-visible {
+.similar-overview-merge-shown:focus-visible,
+.similar-overview-clean-shown:hover,
+.similar-overview-clean-shown:focus-visible {
   color: var(--link-color);
   border-color: var(--link-color);
 }
-.similar-overview-merge-shown:disabled {
+.similar-overview-merge-shown:disabled,
+.similar-overview-clean-shown:disabled,
+.similar-overview-merge:disabled,
+.similar-overview-clean:disabled {
   opacity: 0.5;
   cursor: default;
 }

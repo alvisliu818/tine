@@ -1,5 +1,5 @@
 import { Show, For, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { render, t } from "../i18n";
+import { msg, render, t } from "../i18n";
 import { backend, isTauri } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
@@ -7,6 +7,7 @@ import { bindingCurrent, captureBinding } from "../binding";
 import { bindingOwner, graphOwner, latestOwner, readOwned, type Owner } from "../owned";
 import { readOr } from "../resourceRead";
 import { openPage } from "../router";
+import { deletePage, flushAll } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
 import { pushToast } from "../toasts";
 import type { SimilarPageRef } from "../types";
@@ -147,12 +148,26 @@ function OverviewDialog(): JSX.Element {
   const [mergeProgress, setMergeProgress] = createSignal<SimilarMergeProgress | null>(null);
   const [batchMerging, setBatchMerging] = createSignal(false);
   const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const mergingBusy = () => merging() || batchMerging();
+  const [cleaning, setCleaning] = createSignal(false);
+  const [cleanProgress, setCleanProgress] = createSignal<SimilarMergeProgress | null>(null);
+  const mergingBusy = () => merging() || batchMerging() || cleaning();
   const mergeableShownClusters = () => {
     if (!isTauri()) return [];
     return shownClusters().filter((cluster) =>
       cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page"));
   };
+  /** Exact clusters of ordinary pages whose extra copies could be cleaned
+   * directly (still guarded per copy by page backlinks and the guarded delete). */
+  const cleanableShownClusters = () => {
+    if (!isTauri()) return [];
+    return shownClusters()
+      .filter((cluster) =>
+        cluster.relation === "exact"
+        && cluster.pages.length >= 2
+        && cluster.pages.every((page) => page.kind === "page"))
+      .map((cluster) => ({ keep: cluster.pages[0], sources: cluster.pages.slice(1) }));
+  };
+  const cleanableCopyCount = () => cleanableShownClusters().reduce((sum, group) => sum + group.sources.length, 0);
   const compareCluster = (pages: SimilarPageRef[]) => {
     if (pages.length < 2) return;
     setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
@@ -396,6 +411,131 @@ function OverviewDialog(): JSX.Element {
     }
   };
 
+  /** Move exact duplicate copies straight to the recoverable trash while keeping
+   * each group's first page — no body blocks are appended. Only copies with no
+   * page backlinks are eligible: a referenced copy needs merge/rewrite instead,
+   * so it is skipped and reported rather than leaving broken links behind. */
+  const cleanExactClusters = async (rawGroups: { keep: SimilarPageRef; sources: SimilarPageRef[] }[]) => {
+    if (mergingBusy()) return;
+    const groups = rawGroups.filter((group) =>
+      group.sources.length > 0 && group.keep.kind === "page"
+      && group.sources.every((source) => source.kind === "page"));
+    const candidateCount = groups.reduce((sum, group) => sum + group.sources.length, 0);
+    if (candidateCount === 0) return;
+    const binding = captureBinding();
+    let owner: Owner = bindingOwner();
+    if (!owner) return;
+    setCleaning(true);
+    try {
+      if (!(await flushAll())) {
+        if (bindingCurrent(binding)) {
+          pushToast(t("similar-overview-clean-flush-failed"), "error");
+        }
+        return;
+      }
+      if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
+      const countsRead = await readOwned(owner, backend().pageBacklinkCounts());
+      if (countsRead.kind === "stale" || !owner) return;
+      const backlinks = new Map(countsRead.value[0]);
+      type Eligible = { source: SimilarPageRef; path: string; keep: SimilarPageRef };
+      const eligible: Eligible[] = [];
+      let skipped = 0;
+      for (const group of groups) {
+        for (const source of group.sources) {
+          if (!bindingCurrent(binding) || !owner) return;
+          try {
+            const read = await readOwned(owner, backend().getPage(source.name, source.kind));
+            if (read.kind === "stale" || !owner) return;
+            if (!read.value) {
+              skipped++;
+              continue;
+            }
+            if ((backlinks.get(read.value.id) ?? 0) > 0) {
+              skipped++;
+              continue;
+            }
+            eligible.push({ source, path: read.value.id, keep: group.keep });
+          } catch {
+            skipped++;
+          }
+        }
+      }
+      if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
+      if (eligible.length === 0) {
+        pushToast(t("similar-overview-clean-none"), "info");
+        return;
+      }
+      const single = groups.length === 1 && groups[0].sources.length === 1;
+      const confirmText = single
+        ? t("similar-overview-clean-single-confirm", { keep: groups[0].keep.name, count: eligible.length.toString() })
+        : t("similar-overview-clean-confirm", { count: eligible.length.toString() });
+      const skippedNote = skipped > 0
+        ? `\n${t("similar-overview-clean-confirm-skipped", { count: skipped.toString() })}`
+        : "";
+      const confirmed = await readOwned(owner, backend().confirm(
+        `${confirmText}${skippedNote}`,
+        { okLabel: t("similar-overview-clean-ok"), cancelLabel: t("confirm-cancel") },
+      ));
+      if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding)) return;
+      let cleaned = 0;
+      let failureSource = "";
+      let failureReason = "";
+      for (let index = 0; index < eligible.length; index++) {
+        if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) break;
+        const item = eligible[index];
+        setCleanProgress({ done: index, total: eligible.length, current: item.source.name });
+        let reason = "";
+        let ok = false;
+        try {
+          ok = await deletePage(
+            item.source.name,
+            item.source.kind,
+            item.path,
+            undefined,
+            (failure) => { reason = render(failure); },
+          );
+        } catch (error) {
+          reason = String(error);
+        }
+        if (!ok) {
+          if (!failureSource) {
+            failureSource = item.source.name;
+            failureReason = reason || render(msg("delete-reason-refused"));
+          }
+          continue;
+        }
+        forgetSimilarPage(item.source);
+        cleaned++;
+        setCleanProgress({ done: index + 1, total: eligible.length, current: item.source.name });
+      }
+      if (!bindingCurrent(binding) || !owner) return;
+      if (cleaned > 0) {
+        void refetch();
+        pushToast(t("similar-overview-clean-done", { count: cleaned.toString() }), "success");
+      }
+      if (skipped > 0) {
+        pushToast(t("similar-overview-clean-skipped", { count: skipped.toString() }), "info");
+      }
+      if (failureSource) {
+        pushToast(t("similar-overview-clean-failed", { source: failureSource, error: failureReason }), "error");
+      }
+    } catch (error) {
+      if (bindingCurrent(binding)) {
+        pushToast(t("similar-overview-clean-failed", { source: "", error: String(error) }), "error");
+      }
+    } finally {
+      setCleaning(false);
+      setCleanProgress(null);
+    }
+  };
+  const cleanCluster = (cluster: { pages: SimilarPageRef[] }) => {
+    if (cluster.pages.length < 2) return;
+    void cleanExactClusters([{ keep: cluster.pages[0], sources: cluster.pages.slice(1) }]);
+  };
+  const cleanShownClusters = () => {
+    void cleanExactClusters(cleanableShownClusters());
+  };
+
   onMount(() => {
     const requested = takeSimilarOverviewRequest();
     if (requested) {
@@ -441,6 +581,17 @@ function OverviewDialog(): JSX.Element {
                   {(progress) => (
                     <p class="similar-overview-batch-progress" role="status" data-similar-merge-progress>
                       {t("similar-merge-all-progress", {
+                        current: progress().current,
+                        done: String(progress().done),
+                        total: String(progress().total),
+                      })}
+                    </p>
+                  )}
+                </Show>
+                <Show when={cleanProgress()}>
+                  {(progress) => (
+                    <p class="similar-overview-batch-progress" role="status" data-similar-clean-progress>
+                      {t("similar-overview-clean-progress", {
                         current: progress().current,
                         done: String(progress().done),
                         total: String(progress().total),
@@ -503,6 +654,18 @@ function OverviewDialog(): JSX.Element {
                               {t("similar-overview-merge-shown", { count: mergeableShownClusters().length })}
                             </button>
                           </Show>
+                          <Show when={filtering() && cleanableCopyCount() > 0}>
+                            <button
+                              type="button"
+                              class="similar-overview-clean-shown"
+                              data-similar-clean-shown
+                              title={t("similar-overview-clean-title")}
+                              disabled={mergingBusy()}
+                              onClick={cleanShownClusters}
+                            >
+                              {t("similar-overview-clean-shown", { count: cleanableCopyCount() })}
+                            </button>
+                          </Show>
                         </div>
                       </Show>
                       <Show when={shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
@@ -531,6 +694,18 @@ function OverviewDialog(): JSX.Element {
                               <Show when={isTauri() && cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page")}>
                                 <button type="button" class="similar-overview-merge" disabled={mergingBusy()} onClick={() => openMerge(cluster.pages)}>
                                   {t("similar-overview-merge")}
+                                </button>
+                              </Show>
+                              <Show when={isTauri() && cluster.relation === "exact" && cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page")}>
+                                <button
+                                  type="button"
+                                  class="similar-overview-clean"
+                                  data-similar-clean
+                                  title={t("similar-overview-clean-title")}
+                                  disabled={mergingBusy()}
+                                  onClick={() => cleanCluster(cluster)}
+                                >
+                                  {t("similar-overview-clean")}
                                 </button>
                               </Show>
                               <button type="button" class="similar-overview-ignore" title={t("similar-overview-ignore-cluster")}

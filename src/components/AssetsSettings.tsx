@@ -246,6 +246,11 @@ async function trashDuplicateCopies(groups: DuplicateAssetGroup[]): Promise<void
   const binding = captureBinding();
   const owner = bindingOwner();
   if (!owner()) return refuseStaleWrite("Moving those assets to the trash");
+  if (!(await flushAll())) {
+    if (bindingCurrent(binding)) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
+    return;
+  }
+  if (!bindingCurrent(binding)) return;
   const operationId = `asset-dedupe-${binding.backendGeneration}-${Date.now()}-${++dedupeJobSeq}`;
   const total = names.length;
   setDedupeJob({ operationId, total, processed: 0, moved: 0, kept: 0, failed: 0 });
@@ -588,6 +593,12 @@ export function AssetsTab(): JSX.Element {
     const binding = captureBinding();
     const owner = bindingOwner();
     try {
+      // Save pending edits first so a just-typed reference protects this copy.
+      if (!(await flushAll())) {
+        if (alive) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
+        return;
+      }
+      if (!bindingCurrent(binding)) return;
       const result = await writeOwned(owner, backend().trashAsset(copy.name, binding.backendGeneration));
       if (result.kind === "stale") return;
       if (result.value === "referenced") {
@@ -850,7 +861,13 @@ export function AssetsTab(): JSX.Element {
                       onChange={(event) => setMergeKeeper(event.currentTarget.value)}
                     >
                       <For each={copies()}>
-                        {(copy) => <option value={copy.name}>{copy.name}</option>}
+                        {(copy) => (
+                          <option value={copy.name}>
+                            {copy.name} · {copy.referenced
+                              ? t("settings-ui-referenced-asset")
+                              : t("settings-ui-unreferenced-asset")}
+                          </option>
+                        )}
                       </For>
                     </select>
                     <button
