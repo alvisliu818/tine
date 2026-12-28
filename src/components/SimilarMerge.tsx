@@ -1,4 +1,4 @@
-import { For, Show, createMemo, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { backend } from "../backend";
 import { changed } from "../changeKeys";
@@ -66,6 +66,13 @@ export function SimilarMerge(props: {
     if (!data?.keep || !data?.source) return undefined;
     return mergeBlockPreview(data.keep.blocks, data.source.blocks);
   });
+  const [sourceOnly, setSourceOnly] = createSignal(false);
+  createEffect(on(orderKey, () => setSourceOnly(false), { defer: true }));
+  const visibleBlocks = () => {
+    const value = preview();
+    if (!value) return [];
+    return sourceOnly() ? value.blocks.filter((item) => item.from === "source") : value.blocks;
+  };
   const pick = (side: "keep" | "source", key: string) => {
     const picked = props.candidates.find((candidate) => refKey(candidate) === key);
     if (!picked) return;
@@ -161,12 +168,27 @@ export function SimilarMerge(props: {
               <li>{t("similar-merge-effect-refs", { source: props.choice.source.name, keep: props.choice.keep.name })}</li>
               <li>{t("similar-merge-effect-trash", { source: props.choice.source.name })}</li>
             </ul>
-            <h4 class="similar-merge-preview-title">{t("similar-merge-preview-title")}</h4>
+            <div class="similar-merge-preview-head">
+              <h4 class="similar-merge-preview-title">{t("similar-merge-preview-title")}</h4>
+              <button
+                type="button"
+                class="similar-merge-source-only"
+                classList={{ active: sourceOnly() }}
+                data-merge-source-only
+                aria-pressed={sourceOnly()}
+                title={t("similar-merge-source-only-title")}
+                onClick={() => setSourceOnly((current) => !current)}
+              >
+                {t("similar-merge-source-only")}
+              </button>
+            </div>
             <div class="similar-merge-preview" data-merge-preview>
-              <Show when={value().blocks.length === 0}>
-                <p class="similar-overview-empty">{t("similar-compare-empty")}</p>
+              <Show when={visibleBlocks().length === 0}>
+                <p class="similar-overview-empty">
+                  {sourceOnly() ? t("similar-merge-source-empty") : t("similar-compare-empty")}
+                </p>
               </Show>
-              <For each={value().blocks}>
+              <For each={visibleBlocks()}>
                 {(item) => (
                   <div
                     class="similar-merge-block"

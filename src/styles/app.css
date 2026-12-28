@@ -3989,7 +3989,8 @@ html[data-system-insets="native-viewport"] {
   cursor: default;
 }
 .block-duplicate-assets-process,
-.block-duplicate-assets-manage {
+.block-duplicate-assets-manage,
+.block-duplicate-assets-more {
   border: none;
   background: none;
   padding: 0 2px;
@@ -4004,7 +4005,9 @@ html[data-system-insets="native-viewport"] {
 .block-duplicate-assets-process:hover,
 .block-duplicate-assets-process:focus-visible,
 .block-duplicate-assets-manage:hover,
-.block-duplicate-assets-manage:focus-visible {
+.block-duplicate-assets-manage:focus-visible,
+.block-duplicate-assets-more:hover,
+.block-duplicate-assets-more:focus-visible {
   color: var(--text-primary);
 }
 .block-duplicate-assets-process:disabled {

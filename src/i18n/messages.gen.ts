@@ -98,9 +98,11 @@ export interface MessageArgs {
   "block-duplicate-assets-ignored-toast": { "source": string | number };
   "block-duplicate-assets-item-title": { "name": string | number; "source": string | number };
   "block-duplicate-assets-label": {};
+  "block-duplicate-assets-less": {};
   "block-duplicate-assets-manage": {};
   "block-duplicate-assets-manage-title": {};
   "block-duplicate-assets-merge-title": { "name": string | number; "source": string | number };
+  "block-duplicate-assets-more": { "count": string | number };
   "block-duplicate-assets-process-all": {};
   "block-duplicate-assets-process-all-title": {};
   "block-duplicate-assets-process-done": { "count": string | number; "links": string | number; "pages": string | number };
@@ -3584,6 +3586,9 @@ export interface MessageArgs {
   "similar-merge-preview-hint": {};
   "similar-merge-preview-title": {};
   "similar-merge-source": {};
+  "similar-merge-source-empty": {};
+  "similar-merge-source-only": {};
+  "similar-merge-source-only-title": {};
   "similar-merge-summary": { "blocks": string | number; "keep": string | number; "source": string | number };
   "similar-merge-title": {};
   "similar-overview-all-ignored": {};

@@ -229,6 +229,40 @@ it("handles all duplicate copies under a block in one action", async () => {
   } finally { dispose(); }
 });
 
+it("shows the first 8 duplicate resources under a block and expands or collapses the rest", async () => {
+  const group: DuplicateAssetGroup = {
+    hash: "ee".repeat(32),
+    size: 10,
+    wasted_bytes: 90,
+    copies: [
+      { name: "many-source.png", size: 10, modified: null, referenced: true, referenced_by: [{ name: "P", kind: "page" }] },
+      ...Array.from({ length: 9 }, (_, index) => ({
+        name: `many-copy-${index + 1}.png`, size: 10, modified: null, referenced: false, referenced_by: [],
+      })),
+    ],
+  };
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([group]);
+  const { host, dispose } = mountBlock("![many](../assets/many-source.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toHaveLength(8));
+    expect(chipNames(host)).toEqual(Array.from({ length: 8 }, (_, index) => `many-copy-${index + 1}.png`));
+    const toggle = host.querySelector<HTMLButtonElement>("[data-duplicate-assets-toggle]")!;
+    expect(toggle.textContent).toBe("Show 1 more");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await vi.waitFor(() => expect(chipNames(host)).toHaveLength(9));
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    await vi.waitFor(() => expect(chipNames(host)).toHaveLength(8));
+    expect(toggle.textContent).toBe("Show 1 more");
+    // "Handle all" still covers every copy, not only the visible eight.
+    const trash = vi.spyOn(backend(), "trashAsset").mockResolvedValue("trashed" as const);
+    host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")!.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(9));
+  } finally { dispose(); }
+});
+
 it("hides duplicate groups ignored in Settings", async () => {
   vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
   ignoreDuplicateGroup(["photo.png", "photo-copy.png", "nested/photo-2.png"]);

@@ -68,6 +68,17 @@ it("previews kept then appended blocks, flags duplicates and confirms with file 
     expect(host.querySelectorAll(".similar-merge-block[data-merge-from='source']")).toHaveLength(2);
     expect(host.querySelectorAll(".similar-merge-block.duplicate")).toHaveLength(1);
     expect(host.querySelector(".similar-merge-block.duplicate")?.textContent).toContain("Duplicate");
+    const previewToggle = host.querySelector<HTMLButtonElement>("[data-merge-source-only]")!;
+    expect(previewToggle.textContent).toBe("Only source blocks");
+    expect(previewToggle.getAttribute("aria-pressed")).toBe("false");
+    previewToggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(2));
+    expect(host.querySelectorAll(".similar-merge-block[data-merge-from='keep']")).toHaveLength(0);
+    expect(host.querySelectorAll(".similar-merge-block[data-merge-from='source']")).toHaveLength(2);
+    expect(host.querySelectorAll(".similar-merge-block.duplicate")).toHaveLength(1);
+    expect(previewToggle.getAttribute("aria-pressed")).toBe("true");
+    previewToggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(4));
     expect(host.textContent).toContain("Aliases and references to Source will point to Keep instead.");
     expect(host.textContent).toContain("Source will be moved to the recoverable trash.");
     const button = host.querySelector<HTMLButtonElement>(".similar-merge-confirm")!;
@@ -85,8 +96,13 @@ it("swaps keep and source and reloads the preview", async () => {
   const { host, dispose } = mount();
   try {
     await vi.waitFor(() => expect(host.querySelector("[data-merge-preview]")).toBeTruthy());
+    const previewToggle = host.querySelector<HTMLButtonElement>("[data-merge-source-only]")!;
+    previewToggle.click();
+    await vi.waitFor(() => expect(previewToggle.getAttribute("aria-pressed")).toBe("true"));
     (host.querySelector(".similar-compare-swap") as HTMLElement).click();
     await vi.waitFor(() => expect(host.textContent).toContain("Keep will have its 2 body blocks appended after Source."));
+    expect(previewToggle.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(4);
     const selects = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select");
     expect(selects[0].value).toBe("page\0Source");
     expect(selects[1].value).toBe("page\0Keep");

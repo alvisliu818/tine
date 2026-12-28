@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { bindingOwner, graphOwner, readOwned, writeOwned } from "../owned";
 import { bindingCurrent, captureBinding } from "../binding";
@@ -16,6 +16,8 @@ import { duplicateGroupKey, ignoreDuplicateGroup, unignoreDuplicateGroup } from 
 import { reportLinkOpenFailure } from "./ExternalLink";
 import { openDuplicateAssetSettings } from "../ui";
 
+const BLOCK_DUPLICATE_ASSET_LIMIT = 8;
+
 /** Duplicate resources shown directly under a block that references a resource
  *  with content-identical copies. Clicking a name opens that asset; an
  *  unreferenced copy whose group keeps a referenced copy can be moved to the
@@ -27,6 +29,9 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
   const [trashing, setTrashing] = createSignal<string | null>(null);
   const [merging, setMerging] = createSignal<string | null>(null);
   const [processing, setProcessing] = createSignal(false);
+  const [expanded, setExpanded] = createSignal(false);
+  createEffect(on(() => props.raw, () => setExpanded(false), { defer: true }));
+  const visibleDuplicates = () => expanded() ? duplicates() : duplicates().slice(0, BLOCK_DUPLICATE_ASSET_LIMIT);
   const busy = () => trashing() !== null || merging() !== null || processing();
   const open = (asset: BlockDuplicateAsset) => {
     void readOwned(graphOwner(), backend().openAsset(asset.name, backend().graphBindingGeneration()))
@@ -181,7 +186,7 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
         onDblClick={stop}
       >
         <span class="block-duplicate-assets-label">{t("block-duplicate-assets-label")}</span>
-        <For each={duplicates()}>
+        <For each={visibleDuplicates()}>
           {(item) => (
             <span class="block-duplicate-asset-item">
               <button
@@ -241,6 +246,20 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
             </span>
           )}
         </For>
+        <Show when={duplicates().length > BLOCK_DUPLICATE_ASSET_LIMIT}>
+          <button
+            type="button"
+            class="block-duplicate-assets-more"
+            data-duplicate-assets-toggle
+            aria-expanded={expanded()}
+            onClick={(event) => {
+              event.stopPropagation();
+              setExpanded((current) => !current);
+            }}
+          >{expanded()
+              ? t("block-duplicate-assets-less")
+              : t("block-duplicate-assets-more", { count: duplicates().length - BLOCK_DUPLICATE_ASSET_LIMIT })}</button>
+        </Show>
         <Show when={duplicates().length > 1}>
           <button
             type="button"
