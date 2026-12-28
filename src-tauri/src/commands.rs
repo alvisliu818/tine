@@ -20,8 +20,8 @@ use tine_graph_features::inventory_wire::{
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
 use tine_graph_features::similar::{
-    block_sequence_matches, similar_overview_wire_with_caps, similar_pages_wire,
-    SimilarBlockMatchWire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
+    block_sequence_matches, similar_overview_wire_with_caps, similar_pages_batch_wire,
+    similar_pages_wire, SimilarBlockMatchWire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
 };
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
@@ -365,6 +365,46 @@ pub(crate) async fn similar_pages(
         };
         drop(cached);
         Ok(similar_pages_wire(&index, &name))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Batch variant of [`similar_pages`] used right after a Markdown import:
+/// resolves every imported page name against one cached index in a single
+/// blocking task instead of paying one IPC and cache lookup per page.
+#[tauri::command]
+pub(crate) async fn similar_pages_batch(
+    names: Vec<String>,
+    ignore_blank: Option<bool>,
+    state: GraphContext<'_>,
+) -> Result<Vec<SimilarPagesWire>, String> {
+    let ignore_blank = ignore_blank.unwrap_or(true);
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let view = slot
+            .store
+            .whole_graph()
+            .map_err(|e| format!("graph load failed: {e:?}"))?;
+        let rev = view.rev();
+        let mut cached = slot.similar_pages.lock().unwrap();
+        let index = match cached.as_ref() {
+            Some((cached_rev, cached_ignore_blank, index))
+                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
+            {
+                Arc::clone(index)
+            }
+            _ => {
+                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
+                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
+                built
+            }
+        };
+        drop(cached);
+        Ok(similar_pages_batch_wire(&index, &names))
     })
     .await
     .map_err(|error| error.to_string())?

@@ -190,20 +190,21 @@ it("checks imported pages and resources for duplicates and reports them", async 
     pages_failed: 0,
     assets_imported: 1,
     assets_reused: 0,
+    assets_touched: ["photo.png"],
     images_missing: 0,
     warnings: [],
     conflicts: [],
     pages: [{ relative: "Note.md", page_name: "Imported" }],
   } as never);
-  const similar = vi.spyOn(backend(), "similarPages" as never) as unknown as Mock;
-  similar.mockResolvedValue({
-    name: "Imported",
+  const similar = vi.spyOn(backend(), "similarPagesBatch" as never) as unknown as Mock;
+  similar.mockImplementation(async (names: string[]) => names.map((name) => ({
+    name,
     items: [
       { name: "Existing", kind: "page", relation: "near", score: 0.82 },
       { name: "Related Topic", kind: "page", relation: "topic", score: 0.4 },
     ],
-  });
-  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([
+  })));
+  const assets = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([
     {
       hash: "e".repeat(64),
       size: 10,
@@ -228,7 +229,8 @@ it("checks imported pages and resources for duplicates and reports them", async 
 
   await importMarkdownFileFromPicker();
 
-  expect(similar).toHaveBeenCalledWith("Imported", true);
+  expect(similar).toHaveBeenCalledWith(["Imported"], true);
+  expect(assets).toHaveBeenCalledWith(["photo.png"]);
   expect(markdownImportView()?.duplicates).toEqual({
     pages: [{ page: "Imported", matches: [{ name: "Existing", kind: "page" }] }],
     assetGroups: 1,

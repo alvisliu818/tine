@@ -354,6 +354,9 @@ class TauriBackend implements Backend {
   similarPages(name: string, ignoreBlank = true) {
     return this.call<import("./types").SimilarPages>("similar_pages", { name, ignoreBlank });
   }
+  similarPagesBatch(names: string[], ignoreBlank = true) {
+    return this.call<import("./types").SimilarPages[]>("similar_pages_batch", { names, ignoreBlank });
+  }
   similarOverview(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }) {
     return this.call<import("./types").SimilarOverview>("similar_overview", {
       maxClusters: options?.maxClusters ?? null,

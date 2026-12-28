@@ -7,7 +7,7 @@ import { duplicateGroupKeyForCopies, ignoredDuplicateGroups } from "./duplicateA
 import { isSimilarPairIgnored } from "./similarIgnored";
 import { ignoreBlankDuplicates } from "./similarSettings";
 import { openSimilarOverview } from "./similarOverviewState";
-import type { DuplicateAssetGroup, PageKind, SimilarBlockMatch, SimilarPageRef } from "./types";
+import type { DuplicateAssetGroup, PageKind, SimilarBlockMatch, SimilarPageRef, SimilarPages } from "./types";
 
 const foldPageName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
 const foldAssetName = (name: string) => name.trim().replace(/^assets\//, "").toLowerCase();
@@ -68,26 +68,50 @@ function duplicateAssetGroupsFor(
 export async function checkImportedDuplicates(
   owner: Owner,
   importedPages: readonly string[],
+  touchedAssets?: readonly string[],
 ): Promise<MarkdownImportDuplicates | null> {
   if (!owner()) return null;
   const pages: ImportedDuplicatePage[] = [];
+  const cleanNames: string[] = [];
   const seen = new Set<string>();
-  const similarPages = backend().similarPages;
-  if (typeof similarPages === "function") {
-    for (const raw of importedPages) {
-      const name = raw.trim();
-      const key = foldPageName(name);
-      if (!name || seen.has(key)) continue;
-      seen.add(key);
+  for (const raw of importedPages) {
+    const name = raw.trim();
+    const key = foldPageName(name);
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    cleanNames.push(name);
+  }
+  const collectMatches = (name: string, listed: SimilarPages) => {
+    const matches = (listed.items ?? [])
+      .filter((item) => item.relation !== "topic")
+      .filter((item) => !isSimilarPairIgnored(pageRef(name, "page"), pageRef(item.name, item.kind)))
+      .map((item) => pageRef(item.name, item.kind));
+    if (matches.length > 0) pages.push({ page: name, matches });
+  };
+  const ignoreBlank = ignoreBlankDuplicates();
+  const batchLookup = backend().similarPagesBatch;
+  const singleLookup = backend().similarPages;
+  let batchDone = false;
+  if (cleanNames.length > 0 && typeof batchLookup === "function") {
+    try {
+      const listed = await readOwned(owner, batchLookup.call(backend(), cleanNames, ignoreBlank));
+      if (listed.kind === "stale") return null;
+      // Results are aligned with `cleanNames`; fall back to the entry name if a
+      // host returns fewer entries than requested.
+      listed.value.forEach((entry, index) => collectMatches(cleanNames[index] ?? entry.name, entry));
+      batchDone = true;
+    } catch {
+      // Older hosts may expose the method but reject the command; fall back to
+      // one lookup per page below.
+    }
+  }
+  if (!batchDone && typeof singleLookup === "function") {
+    for (const name of cleanNames) {
       if (!owner()) return null;
       try {
-        const listed = await readOwned(owner, similarPages.call(backend(), name, ignoreBlankDuplicates()));
+        const listed = await readOwned(owner, singleLookup.call(backend(), name, ignoreBlank));
         if (listed.kind === "stale") return null;
-        const matches = (listed.value.items ?? [])
-          .filter((item) => item.relation !== "topic")
-          .filter((item) => !isSimilarPairIgnored(pageRef(name, "page"), pageRef(item.name, item.kind)))
-          .map((item) => pageRef(item.name, item.kind));
-        if (matches.length > 0) pages.push({ page: name, matches });
+        collectMatches(name, listed.value);
       } catch {
         // Duplicate detection is a best-effort check after a successful import.
       }
@@ -97,16 +121,25 @@ export async function checkImportedDuplicates(
   const listDuplicateAssets = backend().listDuplicateAssets;
   if (importedPages.length > 0 && typeof listDuplicateAssets === "function") {
     const importedKeys = new Set(importedPages.map(foldPageName).filter(Boolean));
-    try {
-      const listed = await readOwned(owner, listDuplicateAssets.call(backend()));
-      if (listed.kind === "stale") return null;
-      assetGroups = duplicateAssetGroupsFor(listed.value, (group) =>
-        group.copies.some((copy) =>
-          copy.referenced_by.some((ref) => ref.kind === "page" && importedKeys.has(foldPageName(ref.name))),
-        ),
-      ).length;
-    } catch {
-      // Best-effort: import already succeeded.
+    // A host that reports the assets touched by this import can restrict the
+    // scan to those names; an older host reports no list and gets the full scan.
+    const assetsArg = touchedAssets === undefined
+      ? undefined
+      : [...new Set(touchedAssets.map((name) => name.trim().replace(/^assets\//, "")).filter(Boolean))];
+    if (assetsArg === undefined || assetsArg.length > 0) {
+      try {
+        const listed = assetsArg === undefined
+          ? await readOwned(owner, listDuplicateAssets.call(backend()))
+          : await readOwned(owner, listDuplicateAssets.call(backend(), assetsArg));
+        if (listed.kind === "stale") return null;
+        assetGroups = duplicateAssetGroupsFor(listed.value, (group) =>
+          group.copies.some((copy) =>
+            copy.referenced_by.some((ref) => ref.kind === "page" && importedKeys.has(foldPageName(ref.name))),
+          ),
+        ).length;
+      } catch {
+        // Best-effort: import already succeeded.
+      }
     }
   }
   if (!owner()) return null;

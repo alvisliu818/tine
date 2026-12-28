@@ -272,15 +272,35 @@ function lineTokens(text: string): CompareToken[] {
   return tokens;
 }
 
-/** Shared text fragments (meaningful, at least 4 letters/digits/CJK chars) between
- *  two differing blocks. Token-level LCS keeps Chinese text and code identifiers
- *  intact; very large blocks fall back to line-level matching to stay bounded. */
-export function commonTextSpans(leftRaw: string, rightRaw: string): SharedSpans {
-  let leftTokens = tokenizeText(leftRaw);
-  let rightTokens = tokenizeText(rightRaw);
+interface TokenCaches {
+  tokens: Map<string, CompareToken[]>;
+  lineTokens: Map<string, CompareToken[]>;
+}
+
+function tokenizeCached(text: string, caches: TokenCaches): CompareToken[] {
+  let tokens = caches.tokens.get(text);
+  if (!tokens) {
+    tokens = tokenizeText(text);
+    caches.tokens.set(text, tokens);
+  }
+  return tokens;
+}
+
+function lineTokensCached(text: string, caches: TokenCaches): CompareToken[] {
+  let tokens = caches.lineTokens.get(text);
+  if (!tokens) {
+    tokens = lineTokens(text);
+    caches.lineTokens.set(text, tokens);
+  }
+  return tokens;
+}
+
+function sharedTextSpans(leftRaw: string, rightRaw: string, caches: TokenCaches): SharedSpans {
+  let leftTokens = tokenizeCached(leftRaw, caches);
+  let rightTokens = tokenizeCached(rightRaw, caches);
   if (leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
-    leftTokens = lineTokens(leftRaw);
-    rightTokens = lineTokens(rightRaw);
+    leftTokens = lineTokensCached(leftRaw, caches);
+    rightTokens = lineTokensCached(rightRaw, caches);
   }
   if (!leftTokens.length || !rightTokens.length || leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
     return { left: [], right: [] };
@@ -341,26 +361,46 @@ export function commonTextSpans(leftRaw: string, rightRaw: string): SharedSpans 
   return { left, right };
 }
 
+/** Shared text fragments (meaningful, at least 4 letters/digits/CJK chars) between
+ *  two differing blocks. Token-level LCS keeps Chinese text and code identifiers
+ *  intact; very large blocks fall back to line-level matching to stay bounded. */
+export function commonTextSpans(leftRaw: string, rightRaw: string): SharedSpans {
+  return sharedTextSpans(leftRaw, rightRaw, { tokens: new Map(), lineTokens: new Map() });
+}
+
 /** Mark which compared blocks and text fragments are recognized as duplicates:
  *  whole blocks that occur on the other page (including moved blocks), plus
  *  shared meaningful fragments inside differing blocks. */
 export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidence {
+  // A changed row often reuses whole unchanged blocks' raw text; hash each
+  // distinct raw once and share tokenization across rows instead of redoing
+  // both for every compared pair.
+  const signatureCache = new Map<string, string>();
+  const caches: TokenCaches = { tokens: new Map(), lineTokens: new Map() };
+  const signatureOf = (raw: string): string => {
+    let signature = signatureCache.get(raw);
+    if (signature === undefined) {
+      signature = compareSignature(raw);
+      signatureCache.set(raw, signature);
+    }
+    return signature;
+  };
   const leftSignatures = new Set<string>();
   const rightSignatures = new Set<string>();
   for (const row of rows) {
-    if (row.left) leftSignatures.add(compareSignature(row.left.raw));
-    if (row.right) rightSignatures.add(compareSignature(row.right.raw));
+    if (row.left) leftSignatures.add(signatureOf(row.left.raw));
+    if (row.right) rightSignatures.add(signatureOf(row.right.raw));
   }
   const byRow = new Map<CompareRow, DuplicateRowMark>();
   let blocks = 0;
   let partial = 0;
   for (const row of rows) {
-    const leftWhole = !!row.left && rightSignatures.has(compareSignature(row.left.raw));
-    const rightWhole = !!row.right && leftSignatures.has(compareSignature(row.right.raw));
+    const leftWhole = !!row.left && rightSignatures.has(signatureOf(row.left.raw));
+    const rightWhole = !!row.right && leftSignatures.has(signatureOf(row.right.raw));
     let leftMark: DuplicateSideMark | undefined = leftWhole ? { whole: true, spans: [] } : undefined;
     let rightMark: DuplicateSideMark | undefined = rightWhole ? { whole: true, spans: [] } : undefined;
     if (row.left && row.right && !(leftWhole && rightWhole)) {
-      const shared = commonTextSpans(row.left.raw, row.right.raw);
+      const shared = sharedTextSpans(row.left.raw, row.right.raw, caches);
       if (!leftWhole && shared.left.length) leftMark = { whole: false, spans: shared.left };
       if (!rightWhole && shared.right.length) rightMark = { whole: false, spans: shared.right };
     }

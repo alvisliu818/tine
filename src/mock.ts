@@ -90,6 +90,13 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async similarPages(name: string, ignoreBlank = true) {
       return mockSimilarPages(reads, name, ignoreBlank);
     },
+    async similarPagesBatch(names: string[], ignoreBlank = true) {
+      const single = explicit.similarPages;
+      if (typeof single === "function") {
+        return Promise.all(names.map((name) => single.call(explicit, name, ignoreBlank)));
+      }
+      return Promise.all(names.map((name) => mockSimilarPages(reads, name, ignoreBlank)));
+    },
     async similarOverview(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }) {
       return mockSimilarOverview(reads, options?.maxClusters, options?.maxTopics, options?.ignoreBlank ?? true);
     },

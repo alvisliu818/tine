@@ -54,16 +54,17 @@ describe("import duplicate checks", () => {
     await seedGraph();
     ignoreSimilarPair({ name: "Imported A", kind: "page" }, { name: "Ignored X", kind: "page" });
     ignoreDuplicateGroup(["skip-a.png", "skip-b.png"]);
-    const similar = mockOf(vi.spyOn(backend(), "similarPages" as never)).mockImplementation((async (name: string) => ({
-      name,
-      items: name === "Imported A"
-        ? [
-            { name: "Existing", kind: "page", relation: "exact", score: 1 },
-            { name: "Ignored X", kind: "page", relation: "near", score: 0.8 },
-            { name: "Topic Only", kind: "page", relation: "topic", score: 0.4 },
-          ]
-        : [{ name: "Imported A", kind: "page", relation: "near", score: 0.9 }],
-    })));
+    const similar = mockOf(vi.spyOn(backend(), "similarPagesBatch" as never)).mockImplementation((async (names: string[]) =>
+      names.map((name) => ({
+        name,
+        items: name === "Imported A"
+          ? [
+              { name: "Existing", kind: "page", relation: "exact", score: 1 },
+              { name: "Ignored X", kind: "page", relation: "near", score: 0.8 },
+              { name: "Topic Only", kind: "page", relation: "topic", score: 0.4 },
+            ]
+          : [{ name: "Imported A", kind: "page", relation: "near", score: 0.9 }],
+      }))));
     const assets = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([
       group("a", [copy("photo.png", [{ name: "Imported A", kind: "page" }]), copy("photo-2.png")]),
       group("b", [copy("skip-a.png", [{ name: "Imported A", kind: "page" }]), copy("skip-b.png")]),
@@ -79,18 +80,63 @@ describe("import duplicate checks", () => {
       ],
       assetGroups: 1,
     });
-    expect(similar).toHaveBeenCalledTimes(2);
-    expect(similar).toHaveBeenCalledWith("Imported A", true);
-    expect(similar).toHaveBeenCalledWith("Imported B", true);
+    expect(similar).toHaveBeenCalledTimes(1);
+    expect(similar).toHaveBeenCalledWith(["Imported A", "Imported B"], true);
     expect(assets).toHaveBeenCalled();
+  });
+
+  it("uses one batched similar lookup and scans only assets touched by the import", async () => {
+    await seedGraph();
+    const batch = vi.spyOn(backend(), "similarPagesBatch" as never).mockResolvedValue([
+      { name: "Imported A", items: [{ name: "Existing", kind: "page", relation: "near", score: 0.8 }] },
+      { name: "Imported B", items: [] },
+    ] as never);
+    const single = vi.spyOn(backend(), "similarPages" as never);
+    const assets = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([
+      group("a", [copy("photo.png", [{ name: "Imported A", kind: "page" }]), copy("photo-copy.png")]),
+    ]);
+
+    const result = await checkImportedDuplicates(
+      () => true,
+      ["Imported A", " imported a ", "Imported B"],
+      ["photo.png", "assets/photo.png", " "],
+    );
+
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith(["Imported A", "Imported B"], true);
+    expect(single).not.toHaveBeenCalled();
+    expect(assets).toHaveBeenCalledWith(["photo.png"]);
+    expect(result).toEqual({
+      pages: [{ page: "Imported A", matches: [{ name: "Existing", kind: "page" }] }],
+      assetGroups: 1,
+    });
+  });
+
+  it("falls back to per-page similar lookups when the batch command is unavailable", async () => {
+    await seedGraph();
+    vi.spyOn(backend(), "similarPagesBatch" as never).mockRejectedValue(new Error("unknown command"));
+    const single = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({
+      name: "Imported",
+      items: [{ name: "Existing", kind: "page", relation: "exact", score: 1 }],
+    } as never);
+    const assets = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([]);
+
+    expect(await checkImportedDuplicates(() => true, ["Imported"], [])).toEqual({
+      pages: [{ page: "Imported", matches: [{ name: "Existing", kind: "page" }] }],
+      assetGroups: 0,
+    });
+    expect(single).toHaveBeenCalledWith("Imported", true);
+    // An explicit empty touched list needs no whole-graph asset scan.
+    expect(assets).not.toHaveBeenCalled();
   });
 
   it("returns null for a stale owner and tolerates backend failures", async () => {
     await seedGraph();
-    const similar = mockOf(vi.spyOn(backend(), "similarPages" as never));
+    const batch = mockOf(vi.spyOn(backend(), "similarPagesBatch" as never));
     expect(await checkImportedDuplicates(() => false, ["Imported"])).toBeNull();
-    expect(similar).not.toHaveBeenCalled();
-    similar.mockRejectedValue(new Error("offline"));
+    expect(batch).not.toHaveBeenCalled();
+    batch.mockRejectedValue(new Error("offline"));
+    vi.spyOn(backend(), "similarPages" as never).mockRejectedValue(new Error("offline"));
     vi.spyOn(backend(), "listDuplicateAssets").mockRejectedValue(new Error("offline"));
     expect(await checkImportedDuplicates(() => true, ["Imported"])).toEqual({ pages: [], assetGroups: 0 });
   });

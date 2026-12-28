@@ -145,6 +145,10 @@ export interface Backend {
    *  caches one index per graph revision, so only the first call after a
    *  publication pays the O(P) build. */
   similarPages?(name: string, ignoreBlank?: boolean): Promise<import("./types").SimilarPages>;
+  /** Batch form for import duplicate checks: one IPC resolves every imported
+   *  page name against the same cached index. Optional on published/older
+   *  backends, which fall back to one `similarPages` call per page. */
+  similarPagesBatch?(names: string[], ignoreBlank?: boolean): Promise<import("./types").SimilarPages[]>;
   /** Whole-graph overview of duplicate clusters and topic pairs. Optional caps
    *  let the dialog load more than the default first page. */
   similarOverview?(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }): Promise<import("./types").SimilarOverview>;

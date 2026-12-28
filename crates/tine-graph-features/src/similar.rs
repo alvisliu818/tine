@@ -452,6 +452,15 @@ pub fn similar_pages_wire(index: &SimilarIndex, name: &str) -> SimilarPagesWire 
     }
 }
 
+/// Batch form for import duplicate checks: resolves many page names against
+/// one cached index so a large import does not rebuild/lock it per page.
+pub fn similar_pages_batch_wire(index: &SimilarIndex, names: &[String]) -> Vec<SimilarPagesWire> {
+    names
+        .iter()
+        .map(|name| similar_pages_wire(index, name))
+        .collect()
+}
+
 impl PageProfile {
     fn build(page: &tine_core::CorpusPage, ignore_blank: bool) -> Option<Self> {
         let mut blocks_text = Vec::new();
@@ -1056,6 +1065,26 @@ mod tests {
                 score: 1.0,
             }]
         );
+    }
+
+    #[test]
+    fn batch_wire_matches_individual_lookups_in_input_order() {
+        let index = build_index(&[
+            (
+                "Alpha",
+                "- The release checklist covers sync\n- verify every workspace\n- run the full test suite\n",
+            ),
+            (
+                "Beta",
+                "- The release checklist covers sync\n- verify every workspace\n- run the full test suite\n",
+            ),
+            ("Gamma", "- cooking tomato soup\n- simmer onions and garlic\n"),
+        ]);
+        let names = vec!["Gamma".to_string(), "Missing".to_string(), "Alpha".to_string()];
+        let expected: Vec<SimilarPagesWire> =
+            names.iter().map(|name| similar_pages_wire(&index, name)).collect();
+        assert_eq!(similar_pages_batch_wire(&index, &names), expected);
+        assert!(similar_pages_batch_wire(&index, &[]).is_empty());
     }
 
     #[test]

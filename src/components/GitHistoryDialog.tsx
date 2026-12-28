@@ -91,6 +91,9 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   const [splitPanels, setSplitPanels] = createSignal(false);
   const [compareState, setCompareState] = createSignal<CompareState | null>(null);
   const contentCache = new Map<string, PageGitFileContent>();
+  // Re-selecting a previously inspected version pair reuses its diff instead
+  // of rebuilding the line LCS table from the cached file contents.
+  const diffCache = new Map<string, GitDiffResult>();
   let root: HTMLDivElement | undefined;
   let splitOlderScroll: HTMLDivElement | undefined;
   let splitNewerScroll: HTMLDivElement | undefined;
@@ -168,16 +171,24 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
       return;
     }
     setCompareState({ loading: true, older: pair.older, newer: pair.newer, diff: null, error: null });
+    const diffKey = `${versionKey(pair.older)}\u0000${versionKey(pair.newer)}`;
+    const cachedDiff = diffCache.get(diffKey);
+    if (cachedDiff) {
+      setCompareState({ loading: false, older: pair.older, newer: pair.newer, diff: cachedDiff, error: null });
+      return;
+    }
     void Promise.all([
       readOwned(owner, loadVersion(pair.older)),
       readOwned(owner, loadVersion(pair.newer)),
     ]).then(([oldAnswer, newAnswer]) => {
       if (token !== compareSerial || oldAnswer.kind === "stale" || newAnswer.kind === "stale") return;
+      const diff = diffLines(oldAnswer.value.text, newAnswer.value.text);
+      diffCache.set(diffKey, diff);
       setCompareState({
         loading: false,
         older: pair.older,
         newer: pair.newer,
-        diff: diffLines(oldAnswer.value.text, newAnswer.value.text),
+        diff,
         error: null,
       });
     }, (error) => {

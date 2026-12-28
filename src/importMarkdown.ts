@@ -321,7 +321,7 @@ async function runImport(
           const importedNames = (imported.pages ?? []).length > 0
             ? (imported.pages ?? []).map((page) => page.page_name).filter(Boolean)
             : rows.map((row) => row.pageName);
-          const checked = await checkImportedDuplicates(owner, importedNames);
+          const checked = await checkImportedDuplicates(owner, importedNames, imported.assets_touched);
           if (owner() && checked) {
             duplicateResults = checked;
             notifyImportDuplicates(checked);

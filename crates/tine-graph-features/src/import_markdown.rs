@@ -67,6 +67,10 @@ pub struct ImportMarkdownResult {
     pub assets_imported: usize,
     /// Image references that reused an identical asset already present.
     pub assets_reused: usize,
+    /// Bare `assets/`-relative names read, reused or copied during this import,
+    /// sorted and deduplicated. The post-import duplicate-resource check scans
+    /// only groups containing these names instead of hashing the whole graph.
+    pub assets_touched: Vec<String>,
     /// Local image references that could not be resolved or copied.
     pub images_missing: usize,
     /// Bounded human-readable notes about skipped/failed inputs.
@@ -694,6 +698,7 @@ fn import_candidates(
         by_source: HashMap::new(),
         imported: 0,
         reused: 0,
+        touched: HashSet::new(),
         known_assets: None,
         known_by_size: None,
     };
@@ -780,6 +785,8 @@ fn import_candidates(
 
     result.assets_imported = assets.imported;
     result.assets_reused = assets.reused;
+    result.assets_touched = assets.touched.into_iter().collect();
+    result.assets_touched.sort();
     Ok(result)
 }
 
@@ -899,6 +906,7 @@ fn import_candidate(
         );
         let (_, body) = split_import_header(&rewritten);
         let body = normalize_graph_asset_links(body, existing.as_str());
+        assets.record_graph_asset_references(&body);
         let outcome = match merge_journal_page(store, host, &existing, &body) {
             Ok(JournalMergeOutcome::Duplicate) => CandidateOutcome::Duplicate,
             Ok(JournalMergeOutcome::Merged) => CandidateOutcome::Merged,
@@ -948,6 +956,7 @@ fn import_candidate(
         content
     };
     let content = apply_page_template(&content, template_blocks, page_name);
+    assets.record_graph_asset_references(&content);
     let outcome = match create_page_if_absent(store, host, &id, content.into_bytes()) {
         Ok(CreateOutcome::Created) => {
             if journal_day.is_some() {
@@ -3000,6 +3009,9 @@ struct AssetImporter<'a> {
     by_source: HashMap<PathBuf, String>,
     imported: usize,
     reused: usize,
+    /// Every asset name an imported page ended up pointing at, including
+    /// same-content existing copies reused under another filename.
+    touched: HashSet<String>,
     /// Existing top-level asset names (folded to lowercase) mapped to their
     /// actual on-disk spelling, loaded once when the first image is imported.
     known_assets: Option<HashMap<String, String>>,
@@ -3054,9 +3066,31 @@ impl AssetImporter<'_> {
         None
     }
 
+    /// Remember every graph-relative `assets/<name>` path a final page text points
+    /// at, even when the source copy was already missing and left as written. The
+    /// duplicate-resource check receives this list and filters returned groups by
+    /// real page referrers, so names collected from code or dead links are harmless.
+    fn record_graph_asset_references(&mut self, markdown: &str) {
+        let mut rest = markdown;
+        while let Some(start) = rest.find("assets/") {
+            let after = &rest[start + "assets/".len()..];
+            let end = after
+                .find(|ch: char| {
+                    ch.is_whitespace()
+                        || matches!(ch, ')' | '"' | '\'' | '<' | '>' | '|' | ']' | '#' | '?')
+                })
+                .unwrap_or(after.len());
+            if end > 0 {
+                self.touched.insert(after[..end].to_owned());
+            }
+            rest = &after[end..];
+        }
+    }
+
     fn asset_for(&mut self, source: &Path) -> io::Result<String> {
-        if let Some(name) = self.by_source.get(source) {
-            return Ok(name.clone());
+        if let Some(name) = self.by_source.get(source).cloned() {
+            self.touched.insert(name.clone());
+            return Ok(name);
         }
         let metadata = fs::metadata(source)?;
         if !metadata.is_file() {
@@ -3101,6 +3135,7 @@ impl AssetImporter<'_> {
                         && asset_bytes_equal(&mut file, &bytes).unwrap_or(false)
                     {
                         self.reused += 1;
+                        self.touched.insert(actual.clone());
                         self.by_source.insert(source.to_path_buf(), actual.clone());
                         return Ok(actual);
                     }
@@ -3117,11 +3152,13 @@ impl AssetImporter<'_> {
         self.ensure_known_assets();
         if let Some(actual) = self.identical_known_asset(&bytes) {
             self.reused += 1;
+            self.touched.insert(actual.clone());
             self.by_source.insert(source.to_path_buf(), actual.clone());
             return Ok(actual);
         }
         let stored = crate::assets::save_asset(self.store, &name, &bytes)?;
         self.imported += 1;
+        self.touched.insert(stored.clone());
         if let Some(names) = self.known_assets.as_mut() {
             names.insert(stored.to_lowercase(), stored.clone());
         }
@@ -4596,6 +4633,7 @@ mod tests {
         .unwrap();
         assert_eq!(first.pages_imported, 1, "{first:?}");
         assert_eq!(first.assets_imported, 1);
+        assert_eq!(first.assets_touched, ["image_1.png"]);
         assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
         assert!(page_text(&fixture, "one").contains("../assets/image_1.png"));
 
@@ -4614,6 +4652,7 @@ mod tests {
         assert_eq!(second.pages_skipped, 1);
         assert_eq!(second.assets_imported, 0, "{second:?}");
         assert_eq!(second.assets_reused, 1, "{second:?}");
+        assert_eq!(second.assets_touched, ["image_1.png"]);
         assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
         assert!(page_text(&fixture, "two").contains("../assets/image_1.png"));
         assert_eq!(
@@ -4643,10 +4682,34 @@ mod tests {
         assert_eq!(result.pages_imported, 1, "{result:?}");
         assert_eq!(result.assets_imported, 0, "{result:?}");
         assert_eq!(result.assets_reused, 1, "{result:?}");
+        assert_eq!(result.assets_touched, ["logo.png"]);
         assert_eq!(asset_names(&fixture), ["logo.png"]);
         let page = page_text(&fixture, "note");
         assert!(page.contains("../assets/logo.png"), "{page}");
         assert!(!page.contains("diagram.png"), "{page}");
+    }
+
+    #[test]
+    fn import_reports_existing_graph_asset_links_left_in_place() {
+        let fixture = fixture();
+        fs::write(fixture.graph_root.join("assets/shared.png"), b"graph-image").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("note.md"), "![shared](../assets/shared.png)\n").unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.assets_imported, 0, "{result:?}");
+        assert_eq!(result.assets_touched, ["shared.png"]);
+        assert!(page_text(&fixture, "note").contains("../assets/shared.png"));
     }
 
     #[test]
@@ -4670,6 +4733,7 @@ mod tests {
         assert_eq!(result.pages_imported, 1, "{result:?}");
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.assets_reused, 0, "{result:?}");
+        assert_eq!(result.assets_touched, ["diagram.png"]);
         assert_eq!(asset_names(&fixture), ["diagram.png", "logo.png"]);
         let page = page_text(&fixture, "note");
         assert!(page.contains("../assets/diagram.png"), "{page}");

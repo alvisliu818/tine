@@ -305,6 +305,9 @@ export interface ImportMarkdownResult {
   pages_failed: number;
   assets_imported: number;
   assets_reused: number;
+  /** Bare `assets/`-relative names read, reused or copied by this import —
+   *  lets the post-import duplicate check scan only those resource groups. */
+  assets_touched?: string[];
   images_missing: number;
   warnings: string[];
   conflicts: MarkdownImportConflict[];
