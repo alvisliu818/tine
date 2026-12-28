@@ -22,6 +22,10 @@ pub const COMMENT_QUOTE_SUFFIX: &str = "tine.quote-suffix";
 pub const AUTHOR: &str = "tine.author";
 /// A folder export definition's destination (was the Beta-only `export::`).
 pub const EXPORT: &str = "tine.export";
+/// A block (and its subtree) carrying this property is left out of duplicate
+/// detection: document similarity profiles and paste-time duplicate lookup.
+/// Templates put it on the generated root query block.
+pub const IGNORE_DUPLICATES: &str = "tine.ignore-duplicates";
 
 /// The Favorites arrangement page's marker (stable wrote `tine/favorites`).
 pub const FAVORITES_MARKER: &str = "tine.favorites";

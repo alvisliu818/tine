@@ -35,6 +35,10 @@ pub const MAX_OVERVIEW_LIMIT: usize = 1000;
 pub const MIN_RUN_BLOCKS: usize = 2;
 pub const MIN_RUN_CHARS: usize = 16;
 
+/// The block property, also defined in `tine_core::tine_keys`, read here to
+/// keep the duplicate-detection contract next to its collector.
+const IGNORE_DUPLICATES_PROPERTY: &str = tine_core::tine_keys::IGNORE_DUPLICATES;
+
 const MINHASH_K: usize = 16;
 const MAX_SHINGLES: usize = 512;
 const MAX_TOKENS: usize = 4096;
@@ -733,14 +737,14 @@ fn cosine(a: &[(u64, f32)], b: &[(u64, f32)]) -> (f32, usize) {
 fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
     let mut stack: Vec<&DocBlock> = roots.iter().rev().collect();
     while let Some(block) = stack.pop() {
-        let visible = block.visible_text();
-        // Dynamic query macros are executable/render-time template text, not
-        // authored content. Every page with the built-in "查询" template would
-        // otherwise share the same long run of blocks and look near-duplicate.
-        if is_dynamic_query_block(visible) {
+        // A block marked `tine.ignore-duplicates:: true` and everything nested
+        // under it are scaffolding (for example the template's root "查询"
+        // block with its generated query macros), not authored duplicate
+        // content. Unmarked blocks at any depth, query macros included, count.
+        if ignores_duplicates(block) {
             continue;
         }
-        let text = normalize(visible);
+        let text = normalize(block.visible_text());
         if !text.is_empty() {
             out.push(text);
         }
@@ -750,11 +754,14 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
     }
 }
 
-fn is_dynamic_query_block(text: &str) -> bool {
-    let lower = text.trim_start().to_ascii_lowercase();
-    lower.starts_with("{{tine-query")
-        || lower.starts_with("{{query")
-        || lower.starts_with("#+begin_query")
+fn ignores_duplicates(block: &DocBlock) -> bool {
+    block.properties().iter().any(|(key, value)| {
+        tine_core::doc::property_key_norm(key) == IGNORE_DUPLICATES_PROPERTY
+            && !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "false" | "no" | "0" | "off"
+            )
+    })
 }
 
 /// Lowercase + collapse whitespace runs to one space + trim. Punctuation and
@@ -1006,20 +1013,46 @@ mod tests {
     }
 
     #[test]
-    fn generated_query_blocks_do_not_make_pages_near_duplicates() {
-        let query = "- 查询\n  collapsed:: true\n\t- {{tine-query @page and namespace = <% current page %> {:title \"当前页面的直接子页面（命名空间）\"}}}\n\t- {{tine-query @page and prop('tags') = <% current page %> and not name = <% current page %> {:title \"所有 tags 引用了当前页面的页面\"}}}\n\t- {{tine-query @block and page.name = <% current page %> and any(direct_refs, true) {:title \"🔀 出链\"}}}\n";
-        let journal = format!(
-            "{query}- 后台服务所有快捷键默认关闭，外部存储路径默认是工作空间根目录下的子文件夹，局域网同步数据放在对应子目录。\n"
-        );
-        let page = format!(
-            "{query}- 参考\n\t- `typing.NotRequired` 是 Python 3.11 引入的类型注解构造，用于 TypedDict，显式标记某个键可以不存在。\n\t- Optional 表示键必须存在但值可以为 None，两者含义不同。\n"
-        );
-        let index = build_index(&[("2026-12-25", &journal), ("NotRequired", &page)]);
-        let items = index.similar_to("2026-12-25", MAX_NEAR, MAX_TOPIC);
+    fn ignore_duplicates_property_excludes_block_and_subtree_from_duplicate_detection() {
+        let query_body = "  collapsed:: true\n\t- {{tine-query @page and namespace = <% current page %> {:title \"当前页面的直接子页面（命名空间）\"}}}\n\t- {{tine-query @page and prop('tags') = <% current page %> and not name = <% current page %> {:title \"所有 tags 引用了当前页面的页面\"}}}\n\t- {{tine-query @block and page.name = <% current page %> and any(direct_refs, true) {:title \"🔀 出链\"}}}\n";
+        let journal_body = "- 后台服务所有快捷键默认关闭，外部存储路径默认是工作空间根目录下的子文件夹，局域网同步数据放在对应子目录。\n";
+        let page_body = "- 参考\n\t- `typing.NotRequired` 是 Python 3.11 引入的类型注解构造，用于 TypedDict，显式标记某个键可以不存在。\n\t- Optional 表示键必须存在但值可以为 None，两者含义不同。\n";
+
+        // Marked query block: the block and its generated query children are ignored.
+        let marked_journal = format!("- 查询\n  tine.ignore-duplicates:: true\n{query_body}{journal_body}");
+        let marked_page = format!("- 查询\n  tine.ignore-duplicates:: true\n{query_body}{page_body}");
+        let index = build_index(&[("DayNote", &marked_journal), ("NotRequired", &marked_page)]);
+        let items = index.similar_to("DayNote", MAX_NEAR, MAX_TOPIC);
         assert!(
             !items.iter().any(|item| item.name == "NotRequired"
                 && matches!(item.relation, "exact" | "near")),
             "{items:?}"
+        );
+
+        // Without the property the same shared query blocks count as duplicates.
+        let journal = format!("- 查询\n{query_body}{journal_body}");
+        let page = format!("- 查询\n{query_body}{page_body}");
+        let counted = build_index(&[("DayNote", &journal), ("NotRequired", &page)]);
+        let counted_items = counted.similar_to("DayNote", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            counted_items
+                .iter()
+                .any(|item| item.name == "NotRequired" && item.relation == "near"),
+            "{counted_items:?}"
+        );
+
+        // An explicit false value turns the exclusion off for that block.
+        let disabled_journal =
+            format!("- 查询\n  tine.ignore-duplicates:: false\n{query_body}{journal_body}");
+        let disabled_page =
+            format!("- 查询\n  tine.ignore-duplicates:: false\n{query_body}{page_body}");
+        let disabled = build_index(&[("DayNote", &disabled_journal), ("NotRequired", &disabled_page)]);
+        let disabled_items = disabled.similar_to("DayNote", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            disabled_items
+                .iter()
+                .any(|item| item.name == "NotRequired" && item.relation == "near"),
+            "{disabled_items:?}"
         );
     }
 
