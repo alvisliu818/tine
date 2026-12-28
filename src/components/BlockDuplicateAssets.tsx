@@ -8,9 +8,11 @@ import { pushToast } from "../toasts";
 import {
   duplicatesForBlockRaw,
   ensureBlockDuplicateAssetIndex,
+  foldAssetName,
   refreshDuplicateAssetIndex,
   type BlockDuplicateAsset,
 } from "../duplicateAssetIndex";
+import { duplicateGroupKey, ignoreDuplicateGroup, unignoreDuplicateGroup } from "../duplicateAssetsIgnored";
 import { reportLinkOpenFailure } from "./ExternalLink";
 import { openDuplicateAssetSettings } from "../ui";
 
@@ -29,6 +31,20 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
   const open = (asset: BlockDuplicateAsset) => {
     void readOwned(graphOwner(), backend().openAsset(asset.name, backend().graphBindingGeneration()))
       .catch((error) => reportLinkOpenFailure(asset.name, error));
+  };
+  const isFirstOfGroup = (asset: BlockDuplicateAsset) => {
+    const key = foldAssetName(asset.source);
+    return duplicates().find((item) => foldAssetName(item.source) === key)?.name === asset.name;
+  };
+  const ignoreGroup = (asset: BlockDuplicateAsset) => {
+    const sourceKey = foldAssetName(asset.source);
+    const sources = duplicates().filter((item) => foldAssetName(item.source) === sourceKey).map((item) => item.name);
+    const names = [asset.source, ...sources];
+    if (!ignoreDuplicateGroup(names)) return;
+    const key = duplicateGroupKey(names);
+    pushToast(t("block-duplicate-assets-ignored-toast", { source: asset.source }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreDuplicateGroup(key) },
+    });
   };
   const trash = async (asset: BlockDuplicateAsset) => {
     if (busy()) return;
@@ -180,6 +196,20 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
               >
                 {item.name}
               </button>
+              <Show when={isFirstOfGroup(item)}>
+                <button
+                  type="button"
+                  class="block-duplicate-assets-ignore"
+                  data-duplicate-assets-ignore={item.source}
+                  title={t("block-duplicate-assets-ignore-title", { source: item.source })}
+                  aria-label={t("block-duplicate-assets-ignore-title", { source: item.source })}
+                  disabled={busy()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    ignoreGroup(item);
+                  }}
+                >⊘</button>
+              </Show>
               <Show when={item.trashable}>
                 <button
                   type="button"

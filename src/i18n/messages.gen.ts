@@ -94,6 +94,8 @@ export interface MessageArgs {
   "begin-query-unsupported": { "reason": string | number };
   "binding-some-state-of-the-previous-graph-could-not": { "failures": string | number };
   "binding-was-not-saved-it-was-opened-in-a": { "what": string | number };
+  "block-duplicate-assets-ignore-title": { "source": string | number };
+  "block-duplicate-assets-ignored-toast": { "source": string | number };
   "block-duplicate-assets-item-title": { "name": string | number; "source": string | number };
   "block-duplicate-assets-label": {};
   "block-duplicate-assets-manage": {};
@@ -3597,6 +3599,10 @@ export interface MessageArgs {
   "similar-overview-load-more": {};
   "similar-overview-loading": {};
   "similar-overview-merge": {};
+  "similar-overview-merge-shown": { "count": string | number };
+  "similar-overview-merge-shown-confirm": { "groups": string | number; "pages": string | number };
+  "similar-overview-merge-shown-done": { "count": number };
+  "similar-overview-merge-shown-ok": {};
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
   "similar-overview-no-match": {};

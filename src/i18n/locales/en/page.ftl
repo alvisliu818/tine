@@ -92,6 +92,8 @@ block-duplicate-assets-processing = Handling…
 block-duplicate-assets-process-done = Handled { $count } duplicate copies; rewrote { $links } links in { $pages } pages.
 block-duplicate-assets-trash-title = Move the unreferenced duplicate { $name } to the recoverable trash.
 block-duplicate-assets-merge-title = Merge { $name } into { $source }: rewrite all page links to { $source } and move { $name } to the recoverable trash.
+block-duplicate-assets-ignore-title = Ignore the duplicate group for { $source } (hide it here and in Settings).
+block-duplicate-assets-ignored-toast = Ignored the duplicate group for { $source }.
 similar-overview-title = Similar pages
 similar-overview-close = Close
 similar-overview-loading = Scanning this graph…
@@ -104,6 +106,13 @@ similar-overview-filter-near = Near
 similar-overview-filter-topic = Topic
 similar-overview-no-match = No rows match this filter.
 similar-overview-ignore-filtered = Ignore shown ({ $count })
+similar-overview-merge-shown = Merge shown groups ({ $count })
+similar-overview-merge-shown-confirm = Merge the { $groups } shown duplicate groups? The first page in each group is kept; the other { $pages } pages are merged into it, links are rewritten, and merged pages move to the recoverable trash.
+similar-overview-merge-shown-ok = Merge shown
+similar-overview-merge-shown-done = { $count ->
+    [one] Merged 1 page into the kept pages of the shown duplicate groups.
+   *[other] Merged { NUMBER($count, useGrouping: 0) } pages into the kept pages of the shown duplicate groups.
+}
 similar-overview-clusters = Duplicate groups
 similar-overview-topics = Related topics
 similar-overview-exact = Identical

@@ -3,6 +3,7 @@ import { render, t } from "../i18n";
 import { backend, isTauri } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
+import { bindingCurrent, captureBinding } from "../binding";
 import { bindingOwner, graphOwner, latestOwner, readOwned, type Owner } from "../owned";
 import { readOr } from "../resourceRead";
 import { openPage } from "../router";
@@ -134,19 +135,27 @@ function OverviewDialog(): JSX.Element {
   const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
   const [mergeProgress, setMergeProgress] = createSignal<SimilarMergeProgress | null>(null);
+  const [batchMerging, setBatchMerging] = createSignal(false);
+  const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
+  const mergingBusy = () => merging() || batchMerging();
+  const mergeableShownClusters = () => {
+    if (!isTauri()) return [];
+    return shownClusters().filter((cluster) =>
+      cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page"));
+  };
   const compareCluster = (pages: SimilarPageRef[]) => {
     if (pages.length < 2) return;
     setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
   };
   const openMerge = (pages: SimilarPageRef[]) => {
-    if (pages.length < 2) return;
+    if (pages.length < 2 || mergingBusy()) return;
     setMergeError(null);
     setMerging(false);
     setMergeProgress(null);
     setMerge({ choice: { keep: pages[0], source: pages[1] }, candidates: pages });
   };
   const backToOverview = () => {
-    if (merging()) return;
+    if (mergingBusy()) return;
     setCompare(null);
     setMerge(null);
     setMergeError(null);
@@ -154,7 +163,7 @@ function OverviewDialog(): JSX.Element {
   };
   let root!: HTMLDivElement;
   const dismiss = () => {
-    if (!merging()) closeSimilarOverview();
+    if (!mergingBusy()) closeSimilarOverview();
   };
   const open = (page: SimilarPageRef) => {
     closeSimilarOverview();
@@ -287,6 +296,96 @@ function OverviewDialog(): JSX.Element {
     }
   };
 
+  const mergeShownClusters = async () => {
+    if (mergingBusy()) return;
+    const groups = mergeableShownClusters().map((cluster) => ({
+      keep: cluster.pages[0],
+      sources: cluster.pages.slice(1),
+    }));
+    const total = groups.reduce((sum, group) => sum + group.sources.length, 0);
+    if (total === 0) return;
+    const binding = captureBinding();
+    const firstOwner = bindingOwner();
+    if (!firstOwner) return;
+    const confirmed = await readOwned(firstOwner, backend().confirm(
+      t("similar-overview-merge-shown-confirm", { groups: groups.length, pages: total }),
+      { okLabel: t("similar-overview-merge-shown-ok"), cancelLabel: t("confirm-cancel") },
+    ));
+    if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding) || !similarOverviewOpen()) return;
+    let owner: Owner = bindingOwner();
+    if (!owner) return;
+    setBatchMerging(true);
+    setBatchProgress({ done: 0, total, current: groups[0].sources[0].name });
+    let merged = 0;
+    let failureSource = "";
+    let failureReason = "";
+    const fail = (source: SimilarPageRef, reason: string) => {
+      if (failureReason) return;
+      failureSource = source.name;
+      failureReason = reason;
+    };
+    try {
+      outer: for (const group of groups) {
+        for (const source of group.sources) {
+          if (!owner || !bindingCurrent(binding)) return;
+          setBatchProgress({ done: merged, total, current: source.name });
+          let sourcePath: string;
+          try {
+            const read = await readOwned(owner, backend().getPage(source.name, source.kind));
+            if (read.kind === "stale" || !owner) return;
+            if (!read.value) {
+              fail(source, t("similar-merge-missing"));
+              continue;
+            }
+            sourcePath = read.value.id;
+          } catch (error) {
+            fail(source, String(error));
+            continue;
+          }
+          let outcome: Awaited<ReturnType<typeof renameOrMergePage>>;
+          let refreshed: Owner | null = null;
+          try {
+            outcome = await renameOrMergePage(
+              source.name,
+              group.keep.name,
+              { name: source.name, pageKind: source.kind, path: sourcePath },
+              (nextOwner) => { refreshed = nextOwner; },
+              undefined,
+              true,
+            );
+          } catch (error) {
+            if (refreshed) owner = refreshed;
+            fail(source, String(error));
+            continue;
+          }
+          if (refreshed) owner = refreshed;
+          if (outcome === "cancelled") {
+            break outer;
+          }
+          const message = renameOutcomeMessage(outcome, source.name, group.keep.name);
+          if (message) {
+            fail(source, render(message));
+            continue;
+          }
+          if (outcome !== "merged" && outcome !== "renamed") continue;
+          forgetSimilarPage(source);
+          merged++;
+          setBatchProgress({ done: merged, total, current: source.name });
+        }
+      }
+      if (!owner || !bindingCurrent(binding)) return;
+      if (merged > 0) {
+        pushToast(t("similar-overview-merge-shown-done", { count: merged }), "success");
+      }
+      if (failureReason) {
+        pushToast(t("similar-merge-all-failed", { source: failureSource, error: failureReason }), "error");
+      }
+    } finally {
+      setBatchMerging(false);
+      setBatchProgress(null);
+    }
+  };
+
   onMount(() => {
     const requested = takeSimilarOverviewRequest();
     if (requested) {
@@ -310,7 +409,7 @@ function OverviewDialog(): JSX.Element {
             fallback={<span>{t("similar-overview-title")}</span>}
           >
             <span class="similar-overview-head-left">
-              <button type="button" class="similar-overview-back" disabled={merging()} onClick={backToOverview}>
+              <button type="button" class="similar-overview-back" disabled={mergingBusy()} onClick={backToOverview}>
                 ← {t("similar-overview-back")}
               </button>
               <span class="similar-overview-head-title">
@@ -318,7 +417,7 @@ function OverviewDialog(): JSX.Element {
               </span>
             </span>
           </Show>
-          <button type="button" class="similar-overview-close" aria-label={t("similar-overview-close")} disabled={merging()} onClick={dismiss}>×</button>
+          <button type="button" class="similar-overview-close" aria-label={t("similar-overview-close")} disabled={mergingBusy()} onClick={dismiss}>×</button>
         </div>
         <div class="similar-overview-body">
           <Show when={compare()} fallback={
@@ -328,6 +427,17 @@ function OverviewDialog(): JSX.Element {
                   <p class="similar-overview-note">{t("similar-overview-loading")}</p>
                 </Show>
                 <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
+                <Show when={batchProgress()}>
+                  {(progress) => (
+                    <p class="similar-overview-batch-progress" role="status" data-similar-merge-progress>
+                      {t("similar-merge-all-progress", {
+                        current: progress().current,
+                        done: String(progress().done),
+                        total: String(progress().total),
+                      })}
+                    </p>
+                  )}
+                </Show>
                 <Show when={overview()}>
                   {(data) => (
                     <>
@@ -372,6 +482,17 @@ function OverviewDialog(): JSX.Element {
                               {t("similar-overview-ignore-filtered", { count: shownClusters().length + shownTopics().length })}
                             </button>
                           </Show>
+                          <Show when={filtering() && mergeableShownClusters().length > 0}>
+                            <button
+                              type="button"
+                              class="similar-overview-merge-shown"
+                              data-similar-merge-shown
+                              disabled={mergingBusy()}
+                              onClick={() => void mergeShownClusters()}
+                            >
+                              {t("similar-overview-merge-shown", { count: mergeableShownClusters().length })}
+                            </button>
+                          </Show>
                         </div>
                       </Show>
                       <Show when={shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
@@ -398,7 +519,7 @@ function OverviewDialog(): JSX.Element {
                                 </button>
                               </Show>
                               <Show when={isTauri() && cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page")}>
-                                <button type="button" class="similar-overview-merge" onClick={() => openMerge(cluster.pages)}>
+                                <button type="button" class="similar-overview-merge" disabled={mergingBusy()} onClick={() => openMerge(cluster.pages)}>
                                   {t("similar-overview-merge")}
                                 </button>
                               </Show>
@@ -439,7 +560,7 @@ function OverviewDialog(): JSX.Element {
                                 {t("similar-overview-compare")}
                               </button>
                               <Show when={isTauri() && pair.a.kind === "page" && pair.b.kind === "page"}>
-                                <button type="button" class="similar-overview-merge" onClick={() => openMerge([pair.a, pair.b])}>
+                                <button type="button" class="similar-overview-merge" disabled={mergingBusy()} onClick={() => openMerge([pair.a, pair.b])}>
                                   {t("similar-overview-merge")}
                                 </button>
                               </Show>

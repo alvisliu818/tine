@@ -3926,6 +3926,7 @@ html[data-system-insets="native-viewport"] {
   border-color: var(--link-color);
   color: var(--link-color);
 }
+.block-duplicate-assets-ignore,
 .block-duplicate-asset-remove,
 .block-duplicate-asset-merge {
   border: none;
@@ -3940,17 +3941,21 @@ html[data-system-insets="native-viewport"] {
   cursor: pointer;
   opacity: 0.55;
 }
+.block-duplicate-asset-item:hover .block-duplicate-assets-ignore,
+.block-duplicate-assets-ignore:focus-visible,
 .block-duplicate-asset-item:hover .block-duplicate-asset-remove,
 .block-duplicate-asset-remove:focus-visible,
 .block-duplicate-asset-item:hover .block-duplicate-asset-merge,
 .block-duplicate-asset-merge:focus-visible {
   opacity: 1;
 }
+.block-duplicate-assets-ignore:hover,
 .block-duplicate-asset-remove:hover,
 .block-duplicate-asset-merge:hover {
   color: var(--text-primary);
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
 }
+.block-duplicate-assets-ignore:disabled,
 .block-duplicate-asset-remove:disabled,
 .block-duplicate-asset-merge:disabled {
   opacity: 0.3;

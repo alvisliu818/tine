@@ -6,7 +6,7 @@ import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { editingId } from "../editorController";
 import { refreshDuplicateAssetIndex, resetBlockDuplicateAssetIndexForTest } from "../duplicateAssetIndex";
-import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import { ignoreDuplicateGroup, ignoredDuplicateGroups, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import type { DuplicateAssetGroup } from "../types";
 import { closeSettings, settingsOpen, settingsTabRequest, takeDuplicateAssetScanRequest } from "../ui";
 import { Block } from "./Block";
@@ -105,6 +105,25 @@ it("refreshes the displayed copies after asset changes", async () => {
     refreshDuplicateAssetIndex();
     await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
     expect(scan).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
+});
+
+it("ignores the duplicate group from the block row with undo", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    expect(host.querySelectorAll("[data-duplicate-assets-ignore]")).toHaveLength(1);
+    const ignore = host.querySelector<HTMLButtonElement>('[data-duplicate-assets-ignore="photo.png"]')!;
+    expect(ignore.getAttribute("aria-label")).toBe("Ignore the duplicate group for photo.png (hide it here and in Settings).");
+    ignore.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
+    expect(ignoredDuplicateGroups().map((group) => group.names))
+      .toEqual([["nested/photo-2.png", "photo-copy.png", "photo.png"]]);
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Ignored the duplicate group for photo.png.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
   } finally { dispose(); }
 });
 

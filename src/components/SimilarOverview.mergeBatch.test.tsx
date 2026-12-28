@@ -83,6 +83,51 @@ it("merges every remaining page in a cluster into the kept page", async () => {
   } finally { dispose(); }
 });
 
+it("merges every page in the displayed filtered duplicate groups after confirmation", async () => {
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  renameOrMergePage.mockResolvedValue("merged");
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelector(".similar-overview-merge")).toBeTruthy());
+    expect(host.querySelector("[data-similar-merge-shown]")).toBeNull();
+    (host.querySelector("[data-similar-filter='exact']") as HTMLButtonElement).click();
+    const mergeShown = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>("[data-similar-merge-shown]");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    expect(mergeShown.textContent).toBe("Merge shown groups (1)");
+    mergeShown.click();
+    await vi.waitFor(() => expect(renameOrMergePage).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Merge the 1 shown duplicate groups"),
+      expect.objectContaining({ okLabel: "Merge shown" }),
+    );
+    expect(renameOrMergePage.mock.calls).toEqual([
+      ["Source", "Keep", { name: "Source", pageKind: "page", path: "pages/Source.md" }, expect.any(Function), undefined, true],
+      ["Third", "Keep", { name: "Third", pageKind: "page", path: "pages/Third.md" }, expect.any(Function), undefined, true],
+    ]);
+    await vi.waitFor(() => expect(toasts().some((toast) =>
+      toast.kind === "success"
+      && toast.message === "Merged 2 pages into the kept pages of the shown duplicate groups.")).toBe(true));
+  } finally { dispose(); }
+});
+
+it("does not merge displayed groups when the confirmation is cancelled", async () => {
+  vi.spyOn(backend(), "confirm").mockResolvedValue(false);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelector(".similar-overview-merge")).toBeTruthy());
+    (host.querySelector("[data-similar-filter='exact']") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-merge-shown]")).toBeTruthy());
+    (host.querySelector("[data-similar-merge-shown]") as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(renameOrMergePage).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
 it("keeps completed merges, navigates to the kept page and reports a later failure", async () => {
   const rename = renameOrMergePage as Mock;
   rename.mockResolvedValueOnce("merged").mockRejectedValueOnce(new Error("disk busy"));
