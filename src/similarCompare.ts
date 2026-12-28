@@ -125,79 +125,176 @@ function collapseRuns(ops: Op[]): CompareRow[] {
   return rows;
 }
 
-/** Compare two pages' blocks. The prefix and suffix of identical blocks are
- *  matched without touching the DP table, so near duplicates stay O(changed²). */
+function pushPositionalOps(
+  left: CompareBlock[],
+  right: CompareBlock[],
+  sigLeft: string[],
+  sigRight: string[],
+  l0: number,
+  l1: number,
+  r0: number,
+  r1: number,
+  ops: Op[],
+): void {
+  const n = l1 - l0;
+  const m = r1 - r0;
+  const paired = Math.min(n, m);
+  for (let i = 0; i < paired; i++) {
+    if (sigLeft[l0 + i] === sigRight[r0 + i]) {
+      ops.push({ kind: "same", left: left[l0 + i], right: right[r0 + i] });
+    } else {
+      ops.push({ kind: "removed", left: left[l0 + i] });
+      ops.push({ kind: "added", right: right[r0 + i] });
+    }
+  }
+  for (let i = paired; i < n; i++) ops.push({ kind: "removed", left: left[l0 + i] });
+  for (let i = paired; i < m; i++) ops.push({ kind: "added", right: right[r0 + i] });
+}
+
+/** Unique block signatures that appear once on each side, ordered by a LIS
+ *  over their right-side positions. Large near-duplicate pages often exceed
+ *  the DP cell budget; anchoring on these blocks keeps one inserted heading
+ *  from shifting every following block into a false "changed" row. */
+function uniqueAnchors(
+  sigLeft: string[],
+  sigRight: string[],
+  l0: number,
+  l1: number,
+  r0: number,
+  r1: number,
+): [number, number][] {
+  const rightIndex = new Map<string, number>();
+  const rightDuplicate = new Set<string>();
+  for (let j = r0; j < r1; j++) {
+    const key = sigRight[j];
+    if (rightIndex.has(key)) rightDuplicate.add(key);
+    else rightIndex.set(key, j);
+  }
+  const leftCounts = new Map<string, number>();
+  for (let i = l0; i < l1; i++) {
+    const key = sigLeft[i];
+    leftCounts.set(key, (leftCounts.get(key) ?? 0) + 1);
+  }
+  const pairs: { l: number; r: number }[] = [];
+  for (let i = l0; i < l1; i++) {
+    const key = sigLeft[i];
+    if (leftCounts.get(key) !== 1 || rightDuplicate.has(key)) continue;
+    const j = rightIndex.get(key);
+    if (j !== undefined) pairs.push({ l: i, r: j });
+  }
+  if (!pairs.length) return [];
+  const tails: number[] = [];
+  const previous = new Int32Array(pairs.length).fill(-1);
+  for (let p = 0; p < pairs.length; p++) {
+    const r = pairs[p].r;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]].r < r) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) previous[p] = tails[lo - 1];
+    tails[lo] = p;
+  }
+  const anchors: [number, number][] = [];
+  let cursor = tails[tails.length - 1];
+  while (cursor >= 0) {
+    anchors.push([pairs[cursor].l, pairs[cursor].r]);
+    cursor = previous[cursor];
+  }
+  anchors.reverse();
+  return anchors;
+}
+
+function diffRange(
+  left: CompareBlock[],
+  right: CompareBlock[],
+  sigLeft: string[],
+  sigRight: string[],
+  l0: number,
+  l1: number,
+  r0: number,
+  r1: number,
+  ops: Op[],
+  depth: number,
+): void {
+  while (l0 < l1 && r0 < r1 && sigLeft[l0] === sigRight[r0]) {
+    ops.push({ kind: "same", left: left[l0], right: right[r0] });
+    l0++;
+    r0++;
+  }
+  let sl = l1;
+  let sr = r1;
+  while (sl > l0 && sr > r0 && sigLeft[sl - 1] === sigRight[sr - 1]) {
+    sl--;
+    sr--;
+  }
+  const n = sl - l0;
+  const m = sr - r0;
+  if (n === 0) {
+    for (let j = r0; j < sr; j++) ops.push({ kind: "added", right: right[j] });
+  } else if (m === 0) {
+    for (let i = l0; i < sl; i++) ops.push({ kind: "removed", left: left[i] });
+  } else if (n * m <= MAX_DP_CELLS) {
+    const width = m + 1;
+    const table = new Uint32Array((n + 1) * width);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        const at = i * width + j;
+        table[at] = sigLeft[l0 + i] === sigRight[r0 + j]
+          ? table[(i + 1) * width + j + 1] + 1
+          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && sigLeft[l0 + i] === sigRight[r0 + j]) {
+        ops.push({ kind: "same", left: left[l0 + i], right: right[r0 + j] });
+        i++;
+        j++;
+      } else if (j < m && (i === n || table[i * width + j + 1] >= table[(i + 1) * width + j])) {
+        ops.push({ kind: "added", right: right[r0 + j] });
+        j++;
+      } else {
+        ops.push({ kind: "removed", left: left[l0 + i] });
+        i++;
+      }
+    }
+  } else {
+    const anchors = depth < 32 ? uniqueAnchors(sigLeft, sigRight, l0, sl, r0, sr) : [];
+    if (anchors.length) {
+      let cursorLeft = l0;
+      let cursorRight = r0;
+      for (const [anchorLeft, anchorRight] of anchors) {
+        diffRange(left, right, sigLeft, sigRight, cursorLeft, anchorLeft, cursorRight, anchorRight, ops, depth + 1);
+        ops.push({ kind: "same", left: left[anchorLeft], right: right[anchorRight] });
+        cursorLeft = anchorLeft + 1;
+        cursorRight = anchorRight + 1;
+      }
+      diffRange(left, right, sigLeft, sigRight, cursorLeft, sl, cursorRight, sr, ops, depth + 1);
+    } else {
+      pushPositionalOps(left, right, sigLeft, sigRight, l0, sl, r0, sr, ops);
+    }
+  }
+  for (let k = 0; k < l1 - sl; k++) {
+    ops.push({ kind: "same", left: left[sl + k], right: right[sr + k] });
+  }
+}
+
+/** Compare two pages' blocks. Identical prefix/suffix blocks are matched
+ *  without touching a DP table, so near duplicates stay cheap; oversized
+ *  middle sections align on unique blocks before falling back to positional
+ *  pairing, keeping large near-duplicate diffs fast and readable. */
 export function compareBlocks(leftBlocks: BlockDto[], rightBlocks: BlockDto[]): CompareResult {
   const left = flattenBlocks(leftBlocks);
   const right = flattenBlocks(rightBlocks);
   const sigLeft = left.map((block) => compareSignature(block.raw));
   const sigRight = right.map((block) => compareSignature(block.raw));
-  const rows: CompareRow[] = [];
-
-  let prefix = 0;
-  while (prefix < left.length && prefix < right.length && sigLeft[prefix] === sigRight[prefix]) {
-    rows.push({ kind: "same", left: left[prefix], right: right[prefix] });
-    prefix++;
-  }
-  let endLeft = left.length;
-  let endRight = right.length;
-  while (endLeft > prefix && endRight > prefix && sigLeft[endLeft - 1] === sigRight[endRight - 1]) {
-    endLeft--;
-    endRight--;
-  }
-
-  const midLeft = left.slice(prefix, endLeft);
-  const midRight = right.slice(prefix, endRight);
-  const sigMidLeft = sigLeft.slice(prefix, endLeft);
-  const sigMidRight = sigRight.slice(prefix, endRight);
-  const n = midLeft.length;
-  const m = midRight.length;
-  if (n > 0 || m > 0) {
-    if (n > 0 && m > 0 && n * m <= MAX_DP_CELLS) {
-      const width = m + 1;
-      const table = new Uint32Array((n + 1) * width);
-      for (let i = n - 1; i >= 0; i--) {
-        for (let j = m - 1; j >= 0; j--) {
-          const at = i * width + j;
-          table[at] = sigMidLeft[i] === sigMidRight[j]
-            ? table[(i + 1) * width + j + 1] + 1
-            : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-        }
-      }
-      const ops: Op[] = [];
-      let i = 0;
-      let j = 0;
-      while (i < n || j < m) {
-        if (i < n && j < m && sigMidLeft[i] === sigMidRight[j]) {
-          ops.push({ kind: "same", left: midLeft[i], right: midRight[j] });
-          i++;
-          j++;
-        } else if (j < m && (i === n || table[i * width + j + 1] >= table[(i + 1) * width + j])) {
-          ops.push({ kind: "added", right: midRight[j] });
-          j++;
-        } else {
-          ops.push({ kind: "removed", left: midLeft[i] });
-          i++;
-        }
-      }
-      rows.push(...collapseRuns(ops));
-    } else {
-      const paired = Math.min(n, m);
-      for (let i = 0; i < paired; i++) {
-        rows.push({
-          kind: sigMidLeft[i] === sigMidRight[i] ? "same" : "changed",
-          left: midLeft[i],
-          right: midRight[i],
-        });
-      }
-      for (let i = paired; i < n; i++) rows.push({ kind: "removed", left: midLeft[i] });
-      for (let i = paired; i < m; i++) rows.push({ kind: "added", right: midRight[i] });
-    }
-  }
-  for (let i = 0; i < left.length - endLeft; i++) {
-    rows.push({ kind: "same", left: left[endLeft + i], right: right[endRight + i] });
-  }
-
+  const ops: Op[] = [];
+  diffRange(left, right, sigLeft, sigRight, 0, left.length, 0, right.length, ops, 0);
+  const rows = collapseRuns(ops);
   let same = 0;
   for (const row of rows) if (row.kind === "same") same++;
   return { rows, same, diff: rows.length - same };
@@ -222,6 +319,9 @@ export function compareSegments(rows: CompareRow[]): CompareSegment[] {
 
 const MIN_DUPLICATE_FRAGMENT_CHARS = 4;
 const MAX_PARTIAL_DIFF_CELLS = 500_000;
+/** Whole-comparison budget for token-level partial-fragment LCS tables, so a
+ *  huge page with many differing rows cannot spend seconds highlighting spans. */
+const MAX_PARTIAL_TOTAL_CELLS = 2_000_000;
 const TOKEN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[A-Za-z0-9_]+|[ \t\r\n\f]+|[^\s]/gu;
 const MEANINGFUL_RE = /[\p{L}\p{N}]/gu;
 
@@ -295,16 +395,26 @@ function lineTokensCached(text: string, caches: TokenCaches): CompareToken[] {
   return tokens;
 }
 
-function sharedTextSpans(leftRaw: string, rightRaw: string, caches: TokenCaches): SharedSpans {
+function sharedTextSpans(
+  leftRaw: string,
+  rightRaw: string,
+  caches: TokenCaches,
+  budget?: { remaining: number },
+): SharedSpans {
   let leftTokens = tokenizeCached(leftRaw, caches);
   let rightTokens = tokenizeCached(rightRaw, caches);
-  if (leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
+  const exceedsBudget = (cells: number) => budget !== undefined && cells > budget.remaining;
+  if (leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS
+    || exceedsBudget(leftTokens.length * rightTokens.length)) {
     leftTokens = lineTokensCached(leftRaw, caches);
     rightTokens = lineTokensCached(rightRaw, caches);
   }
-  if (!leftTokens.length || !rightTokens.length || leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
+  const cells = leftTokens.length * rightTokens.length;
+  if (!leftTokens.length || !rightTokens.length
+    || cells > MAX_PARTIAL_DIFF_CELLS || exceedsBudget(cells)) {
     return { left: [], right: [] };
   }
+  if (budget) budget.remaining -= cells;
   const n = leftTokens.length;
   const m = rightTokens.length;
   const width = m + 1;
@@ -377,6 +487,7 @@ export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidenc
   // both for every compared pair.
   const signatureCache = new Map<string, string>();
   const caches: TokenCaches = { tokens: new Map(), lineTokens: new Map() };
+  const partialBudget = { remaining: MAX_PARTIAL_TOTAL_CELLS };
   const signatureOf = (raw: string): string => {
     let signature = signatureCache.get(raw);
     if (signature === undefined) {
@@ -400,7 +511,7 @@ export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidenc
     let leftMark: DuplicateSideMark | undefined = leftWhole ? { whole: true, spans: [] } : undefined;
     let rightMark: DuplicateSideMark | undefined = rightWhole ? { whole: true, spans: [] } : undefined;
     if (row.left && row.right && !(leftWhole && rightWhole)) {
-      const shared = sharedTextSpans(row.left.raw, row.right.raw, caches);
+      const shared = sharedTextSpans(row.left.raw, row.right.raw, caches, partialBudget);
       if (!leftWhole && shared.left.length) leftMark = { whole: false, spans: shared.left };
       if (!rightWhole && shared.right.length) rightMark = { whole: false, spans: shared.right };
     }

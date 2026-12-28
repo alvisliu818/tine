@@ -25,6 +25,8 @@ export interface SimilarComparePair {
 }
 
 const refKey = (ref: SimilarPageRef) => `${ref.kind}\0${ref.name}`;
+const COMPARE_PAGE_SIZE = 100;
+const COMPARE_PAGE_STEP = 200;
 
 /** Read-only side-by-side block comparison of two pages in a similar cluster
  *  or topic pair. Identical runs fold into one row; changed/added/removed
@@ -68,6 +70,7 @@ export function SimilarCompare(props: {
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [diffOnly, setDiffOnly] = createSignal(false);
   const [activeDiff, setActiveDiff] = createSignal<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = createSignal(COMPARE_PAGE_SIZE);
   let container: HTMLDivElement | undefined;
   createEffect(on(pairKey, () => {
     setExpanded(new Set<string>());
@@ -76,6 +79,11 @@ export function SimilarCompare(props: {
   }, { defer: true }));
   const visibleSegments = createMemo(() =>
     diffOnly() ? segments().filter((segment) => segment.kind === "diff") : segments());
+  createEffect(on([segments, diffOnly], () => {
+    setVisibleLimit(COMPARE_PAGE_SIZE);
+  }, { defer: true }));
+  const shownSegments = createMemo(() => visibleSegments().slice(0, visibleLimit()));
+  const hiddenSegmentCount = createMemo(() => Math.max(0, visibleSegments().length - shownSegments().length));
   const diffKeys = createMemo(() =>
     segments().filter((segment) => segment.kind === "diff").map((segment) => segment.key));
   const activeDiffPosition = () => {
@@ -93,9 +101,16 @@ export function SimilarCompare(props: {
       : (currentIndex + delta + keys.length) % keys.length;
     const key = keys[nextIndex]!;
     setActiveDiff(key);
-    container
+    const scrollToRow = () => container
       ?.querySelector<HTMLElement>(`[data-compare-key="${key}"]`)
       ?.scrollIntoView?.({ block: "center" });
+    const segmentIndex = visibleSegments().findIndex((segment) => segment.key === key);
+    if (segmentIndex >= visibleLimit()) {
+      setVisibleLimit(segmentIndex + 1);
+      queueMicrotask(scrollToRow);
+    } else {
+      scrollToRow();
+    }
   };
 
   const toggle = (key: string) => {
@@ -231,7 +246,7 @@ export function SimilarCompare(props: {
               <p class="similar-overview-empty">{t("similar-compare-empty")}</p>
             </Show>
             <div class="similar-compare-rows">
-              <For each={visibleSegments()}>
+              <For each={shownSegments()}>
                 {(segment) => (
                   <Show
                     when={segment.kind === "same"}
@@ -271,6 +286,16 @@ export function SimilarCompare(props: {
                   </Show>
                 )}
               </For>
+              <Show when={hiddenSegmentCount() > 0}>
+                <button
+                  type="button"
+                  class="similar-compare-show-more"
+                  data-compare-show-more
+                  onClick={() => setVisibleLimit((current) => current + COMPARE_PAGE_STEP)}
+                >
+                  {t("similar-compare-show-more", { count: String(hiddenSegmentCount()) })}
+                </button>
+              </Show>
             </div>
           </>
         )}

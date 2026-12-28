@@ -85,10 +85,14 @@ export function SimilarOverview(): JSX.Element {
 
 function OverviewDialog(): JSX.Element {
   const owners = {};
+  const initialQuery = takeSimilarOverviewInitialQuery();
+  const requestedPair = takeSimilarOverviewRequest();
+  const [skipOverview, setSkipOverview] = createSignal(!!requestedPair);
   const [clusterLimit, setClusterLimit] = createSignal(OVERVIEW_PAGE_SIZE);
   const [topicLimit, setTopicLimit] = createSignal(OVERVIEW_PAGE_SIZE);
   const [answer, { refetch }] = createGraphResource(
     () => !!backend().similarOverview
+      && !skipOverview()
       && `${changed("publication")}\0${clusterLimit()}\0${topicLimit()}\0${ignoreBlankDuplicates() ? 1 : 0}`,
     async () => {
       const client = backend();
@@ -111,7 +115,7 @@ function OverviewDialog(): JSX.Element {
   const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic" | "twin">("all");
   const [mergeableOnly, setMergeableOnly] = createSignal(false);
   const [sortOrder, setSortOrder] = createSignal<"default" | "score" | "pages" | "name">("default");
-  const [query, setQuery] = createSignal("");
+  const [query, setQuery] = createSignal(initialQuery ?? "");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
   const [ignoredQuery, setIgnoredQuery] = createSignal("");
   const [expandedClusterPages, setExpandedClusterPages] = createSignal<Record<string, boolean>>({});
@@ -367,6 +371,7 @@ function OverviewDialog(): JSX.Element {
     setMerge(null);
     setMergeError(null);
     setMergeProgress(null);
+    setSkipOverview(false);
   };
   let root!: HTMLDivElement;
   const dismiss = () => {
@@ -867,12 +872,10 @@ function OverviewDialog(): JSX.Element {
   };
 
   onMount(() => {
-    const initialQuery = takeSimilarOverviewInitialQuery();
     if (initialQuery) setQuery(initialQuery);
-    const requested = takeSimilarOverviewRequest();
-    if (requested) {
-      const { a, b } = requested.pair;
-      if (requested.mode === "merge" && a.kind === "page" && b.kind === "page") openMerge([a, b]);
+    if (requestedPair) {
+      const { a, b } = requestedPair.pair;
+      if (requestedPair.mode === "merge" && a.kind === "page" && b.kind === "page") openMerge([a, b]);
       else compareCluster([a, b]);
     }
     onCleanup(registerTransientLayer({

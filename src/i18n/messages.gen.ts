@@ -3655,6 +3655,7 @@ export interface MessageArgs {
   "similar-compare-removed": {};
   "similar-compare-right": {};
   "similar-compare-same-folded": { "count": string | number };
+  "similar-compare-show-more": { "count": string | number };
   "similar-compare-stats": { "diff": string | number; "same": string | number };
   "similar-compare-swap": {};
   "similar-compare-title": {};

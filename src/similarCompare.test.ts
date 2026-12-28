@@ -90,6 +90,25 @@ it("handles empty and identical pages", () => {
   expect(same.rows.every((row) => row.kind === "same")).toBe(true);
 });
 
+it("aligns large near-duplicate pages beyond the DP cell budget", () => {
+  const total = 2200;
+  const left = Array.from({ length: total }, (_, i) =>
+    block(`l${i}`, `section ${i} explains step ${i} of the workflow`));
+  const right = left.map((item, i) => block(`r${i}`, item.raw));
+  right[0] = block("r0", "opening section rewritten differently");
+  right.splice(1100, 0, block("inserted", "a new inserted section between existing steps"));
+  right[total] = block(`r${total}`, "closing section rewritten differently");
+  const result = compareBlocks(left, right);
+  expect(result.diff).toBe(3);
+  expect(result.rows.filter((row) => row.kind === "added").map((row) => row.right?.raw))
+    .toEqual(["a new inserted section between existing steps"]);
+  expect(result.rows.filter((row) => row.kind === "changed").map((row) => row.right?.raw)).toEqual([
+    "opening section rewritten differently",
+    "closing section rewritten differently",
+  ]);
+  expect(result.same).toBe(total - 2);
+});
+
 it("marks whole duplicate rows and moved blocks across pages", () => {
   const left = [block("a", "shared one"), block("b", "moved block content"), block("c", "unique alpha")];
   const right = [block("a", "shared one"), block("c", "unique alpha"), block("b", "moved block content")];

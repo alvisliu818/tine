@@ -764,3 +764,27 @@ it("opens directly on the pair requested from a page-header compare action", asy
     expect(selects[1].value).toBe("page\0Close");
   } finally { dispose(); }
 });
+
+it("renders large comparisons progressively and skips the overview scan when opened directly", async () => {
+  const overviewSpy = vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [], more_clusters: 0, topics: [], more_topics: 0,
+  });
+  const leftLines = Array.from({ length: 150 }, (_, i) => `old line ${i} keeps its own wording`);
+  const rightLines = Array.from({ length: 150 }, (_, i) => `new line ${i} uses other wording`);
+  const pages: Record<string, PageRead> = {
+    Origin: pageRead("Origin", leftLines),
+    Close: pageRead("Close", rightLines),
+  };
+  vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name] ?? null);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverviewPair({ name: "Origin", kind: "page" }, { name: "Close", kind: "page" });
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='changed']")).toHaveLength(100));
+    expect(overviewSpy).not.toHaveBeenCalled();
+    const more = host.querySelector<HTMLButtonElement>("[data-compare-show-more]");
+    expect(more?.textContent).toContain("50");
+    more!.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='changed']")).toHaveLength(150));
+    expect(host.querySelector("[data-compare-show-more]")).toBeNull();
+  } finally { dispose(); }
+});

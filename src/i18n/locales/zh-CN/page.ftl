@@ -241,6 +241,7 @@ similar-compare-empty = 两篇文档都没有正文块。
 similar-compare-stats = 差异块 { $diff } · 相同块 { $same }
 similar-compare-no-diff = 两篇文档内容完全相同。
 similar-compare-diff-only = 仅显示差异
+similar-compare-show-more = 显示其余 { $count } 项
 similar-compare-prev-diff = 上一个差异
 similar-compare-next-diff = 下一个差异
 similar-compare-diff-position = { $current } / { $total }

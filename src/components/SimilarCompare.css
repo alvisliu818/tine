@@ -237,6 +237,21 @@
   font-size: 11.5px;
   color: var(--link-color);
 }
+.similar-compare-show-more {
+  border: none;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.14));
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.06));
+  color: var(--link-color);
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 10px;
+  cursor: pointer;
+  text-align: center;
+}
+.similar-compare-show-more:hover,
+.similar-compare-show-more:focus-visible {
+  background: rgba(127, 127, 127, 0.14);
+}
 /* Two side-by-side columns need room; below phone width they stack. */
 .similar-overview.comparing {
   width: min(1040px, calc(100vw - 32px));

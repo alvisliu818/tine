@@ -224,6 +224,7 @@ similar-compare-empty = Both pages have no body blocks.
 similar-compare-stats = { $diff } differing blocks · { $same } identical blocks
 similar-compare-no-diff = The page contents are identical.
 similar-compare-diff-only = Differences only
+similar-compare-show-more = Show { $count } more
 similar-compare-prev-diff = Previous difference
 similar-compare-next-diff = Next difference
 similar-compare-diff-position = { $current } / { $total }
