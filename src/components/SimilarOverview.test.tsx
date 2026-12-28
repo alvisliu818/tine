@@ -213,6 +213,22 @@ it("shows 20 ignored pairs at first and restores all with undo", async () => {
     toggle.click();
     await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(20));
 
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-ignored-search")!;
+    expect(search.placeholder).toBe("Search ignored pairs");
+    search.value = "Copy 20";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(1));
+    expect(host.querySelector(".similar-overview-ignored-row")?.textContent).toContain("Page 20");
+    expect(host.querySelector("[data-similar-ignored-toggle]")).toBeNull();
+    search.value = "missing";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(0));
+    expect(host.textContent).toContain("No ignored pairs match this search.");
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(20));
+    expect(host.querySelector("[data-similar-ignored-toggle]")?.textContent).toBe("Show remaining 1");
+
     (host.querySelector(".similar-overview-unignore-all") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")).toBeNull());
     const toast = toasts().find((entry) => entry.action)!;

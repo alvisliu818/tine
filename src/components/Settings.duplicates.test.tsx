@@ -48,6 +48,19 @@ const FULLY_REFERENCED_GROUP: DuplicateAssetGroup = {
   ],
 };
 
+const MANY_REFS_GROUP: DuplicateAssetGroup = {
+  hash: "dd".repeat(32),
+  size: 10,
+  wasted_bytes: 10,
+  copies: [
+    {
+      name: "many.png", size: 10, modified: null, referenced: true,
+      referenced_by: Array.from({ length: 12 }, (_, index) => ({ name: `Page ${index + 1}`, kind: "page" as const })),
+    },
+    { name: "many-copy.png", size: 10, modified: null, referenced: false, referenced_by: [] },
+  ],
+};
+
 afterEach(() => {
   closeSettings();
   unignoreAllDuplicateGroups();
@@ -382,6 +395,21 @@ it("shows 20 ignored duplicate groups at first and restores all with undo", asyn
     expect(toast.message).toBe("Restored 21 ignored duplicate groups.");
     toast.action!.run();
     await vi.waitFor(() => expect(root.textContent).toContain("Ignored duplicate groups (21)"));
+  } finally { dispose(); }
+});
+
+it("shows the first 8 referring pages of a duplicate copy and expands the rest", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [MANY_REFS_GROUP]);
+    expect(root.querySelectorAll(".settings-dup-page-link")).toHaveLength(8);
+    const toggle = root.querySelector<HTMLButtonElement>("[data-dup-ref-toggle]")!;
+    expect(toggle.textContent).toBe("Show 4 more pages");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-dup-page-link")).toHaveLength(12));
+    expect(toggle.textContent).toBe("Show less");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-dup-page-link")).toHaveLength(8));
   } finally { dispose(); }
 });
 

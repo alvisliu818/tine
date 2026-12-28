@@ -26,6 +26,8 @@ const EMPTY_TRASH: TrashStats = { count: 0, bytes: 0, pages: 0, journals: 0, con
 const ORPHAN_PAGE_ROWS = 200;
 /** The ignored duplicate-group list starts with this many rows. */
 const IGNORED_DUP_PAGE_ROWS = 20;
+/** Each referenced copy starts with this many referring-page links. */
+const DUP_REFERRER_LIMIT = 8;
 
 /** One graph's orphan scan (I-20): null once its binding is stale, so Trash cannot carry an old graph's name into the new one. */
 const [orphanScan, setOrphanScan] = graphScopedSignal<AssetInfo[]>();
@@ -842,6 +844,10 @@ export function AssetsTab(): JSX.Element {
                   <For each={copies()}>
                     {(copy) => {
                       const kept = () => keeper() === copy.name;
+                      const [refsExpanded, setRefsExpanded] = createSignal(false);
+                      const shownReferrers = () => refsExpanded()
+                        ? copy.referenced_by
+                        : copy.referenced_by.slice(0, DUP_REFERRER_LIMIT);
                       return (
                         <div class="settings-asset-row settings-duplicate-row">
                           <button type="button" class="settings-asset-name mono" title={t("settings-ui-open-in-the-default-app")} onClick={() => void open(copy)}>
@@ -869,7 +875,7 @@ export function AssetsTab(): JSX.Element {
                               }
                             >
                               <span class="settings-dup-badge settings-dup-referenced">{t("settings-ui-referenced-asset")}</span>
-                              <For each={copy.referenced_by}>
+                              <For each={shownReferrers()}>
                                 {(ref) => (
                                   <button
                                     type="button"
@@ -879,6 +885,19 @@ export function AssetsTab(): JSX.Element {
                                   >{ref.name}</button>
                                 )}
                               </For>
+                              <Show when={copy.referenced_by.length > DUP_REFERRER_LIMIT}>
+                                <button
+                                  type="button"
+                                  class="settings-dup-ref-toggle"
+                                  data-dup-ref-toggle
+                                  aria-expanded={refsExpanded()}
+                                  onClick={() => setRefsExpanded((expanded) => !expanded)}
+                                >
+                                  {refsExpanded()
+                                    ? t("settings-ui-dup-ref-less")
+                                    : t("settings-ui-dup-ref-more", { count: copy.referenced_by.length - DUP_REFERRER_LIMIT })}
+                                </button>
+                              </Show>
                             </Show>
                             <Show when={!copy.referenced && !kept()}>
                               <button type="button" class="settings-btn" disabled={actionBusy()} onClick={() => void trashCopy(group, copy)}>

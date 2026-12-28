@@ -2811,6 +2811,20 @@ html[data-system-insets="native-viewport"] {
   background: var(--bg-secondary);
   border-color: var(--border-color);
 }
+.settings-dup-ref-toggle {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.settings-dup-ref-toggle:hover,
+.settings-dup-ref-toggle:focus-visible {
+  color: var(--link-color, #4a7);
+  text-decoration: underline;
+}
 .settings-dup-page-link {
   max-width: 160px;
   overflow: hidden;

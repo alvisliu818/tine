@@ -66,7 +66,16 @@ function OverviewDialog(): JSX.Element {
   const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic">("all");
   const [query, setQuery] = createSignal("");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
+  const [ignoredQuery, setIgnoredQuery] = createSignal("");
   const normalizedQuery = createMemo(() => query().trim().toLowerCase());
+  const normalizedIgnoredQuery = createMemo(() => ignoredQuery().trim().toLowerCase());
+  const filteredIgnored = createMemo(() => {
+    const needle = normalizedIgnoredQuery();
+    if (!needle) return ignored();
+    return ignored().filter((pair) =>
+      pair.a.name.toLowerCase().includes(needle) || pair.b.name.toLowerCase().includes(needle));
+  });
+  const shownIgnored = () => ignoredExpanded() ? filteredIgnored() : filteredIgnored().slice(0, IGNORED_ROW_LIMIT);
   const filtering = () => relationFilter() !== "all" || normalizedQuery().length > 0;
   const filterOptions = [
     { id: "all", i18nKey: "similar-overview-filter-all", count: () => clusters().length + topics().length },
@@ -127,6 +136,7 @@ function OverviewDialog(): JSX.Element {
     const count = snapshot.length;
     unignoreAllSimilarPairs();
     setIgnoredExpanded(false);
+    setIgnoredQuery("");
     pushToast(t("similar-overview-restored-all-toast", { count }), "info", {
       action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
     });
@@ -601,7 +611,23 @@ function OverviewDialog(): JSX.Element {
                             </button>
                           </div>
                           <p class="similar-overview-ignored-hint">{t("similar-overview-ignored-hint")}</p>
-                          <For each={ignoredExpanded() ? ignored() : ignored().slice(0, IGNORED_ROW_LIMIT)}>
+                          <Show when={ignored().length > IGNORED_ROW_LIMIT}>
+                            <input
+                              type="search"
+                              class="similar-overview-ignored-search"
+                              value={ignoredQuery()}
+                              placeholder={t("similar-overview-ignored-search")}
+                              aria-label={t("similar-overview-ignored-search")}
+                              onInput={(event) => {
+                                setIgnoredQuery(event.currentTarget.value);
+                                setIgnoredExpanded(false);
+                              }}
+                            />
+                          </Show>
+                          <Show when={filteredIgnored().length === 0}>
+                            <p class="similar-overview-ignored-empty">{t("similar-overview-ignored-no-match")}</p>
+                          </Show>
+                          <For each={shownIgnored()}>
                             {(pair) => (
                               <div class="similar-overview-ignored-row" data-ignored-pair={pair.key}>
                                 <span class="similar-overview-ignored-name">{pair.a.name}</span>
@@ -617,7 +643,7 @@ function OverviewDialog(): JSX.Element {
                               </div>
                             )}
                           </For>
-                          <Show when={ignored().length > IGNORED_ROW_LIMIT}>
+                          <Show when={filteredIgnored().length > IGNORED_ROW_LIMIT}>
                             <button
                               type="button"
                               class="similar-overview-ignored-toggle"
@@ -627,7 +653,7 @@ function OverviewDialog(): JSX.Element {
                             >
                               {ignoredExpanded()
                                 ? t("similar-overview-ignored-less")
-                                : t("similar-overview-ignored-more", { count: ignored().length - IGNORED_ROW_LIMIT })}
+                                : t("similar-overview-ignored-more", { count: filteredIgnored().length - IGNORED_ROW_LIMIT })}
                             </button>
                           </Show>
                         </div>
