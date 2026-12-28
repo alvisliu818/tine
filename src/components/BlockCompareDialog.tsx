@@ -6,8 +6,12 @@ import { blockWritable, formatForBlock, node as docNode, setRaw, withUndoUnit } 
 import { BUILTIN_HIDE, joinProps, splitProps } from "../editor/properties";
 import { diffLines } from "../gitHistoryDiff";
 import { msg, t } from "../i18n";
+import { openInNewTab, type BlockCompareRoute, type PaneRouter } from "../router";
+import { compareSignature } from "../similarCompare";
 import { pushToast } from "../toasts";
 import { registerTransientLayer } from "../transientLayers";
+import { isFloatingWorkspaceWindow, openRouteInFloatingWindow, workspaceWindowsSupported } from "../workspaceWindows";
+import { useWindowId } from "../windowRealm";
 import { DialogActions } from "./DialogActions";
 import "./BlockCompareDialog.css";
 
@@ -16,6 +20,16 @@ interface SubtreeBlock {
   depth: number;
   original: string;
 }
+
+type RowChange = "same" | "changed" | "removed" | "added";
+
+interface AlignedRow {
+  key: string;
+  left?: SubtreeBlock;
+  right?: SubtreeBlock;
+}
+
+type SurfaceMode = "modal" | "tab" | "window";
 
 function visibleText(id: string): string {
   const node = docNode(id);
@@ -44,7 +58,7 @@ function draftMap(rows: readonly SubtreeBlock[]): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [row.id, row.original]));
 }
 
-/** Indented outline form of a side's draft, used for the line diff. */
+/** Indented outline form of a side's draft, used for the line-diff stats. */
 function outlineText(rows: readonly SubtreeBlock[], drafts: Record<string, string>): string {
   const lines: string[] = [];
   for (const row of rows) {
@@ -57,17 +71,155 @@ function outlineText(rows: readonly SubtreeBlock[], drafts: Record<string, strin
   return lines.join("\n");
 }
 
-/** Side-by-side editor for two blocks and their descendants, with a live line
- *  diff underneath. Every visible block in either subtree is editable when its
- *  page allows it; saving writes through setRaw as one undo unit covering all
- *  changed pages. */
-export function BlockCompareDialog(): JSX.Element {
-  return <Show when={blockCompareTarget()} keyed>{(pair) => <Dialog pair={pair} />}</Show>;
+const MAX_ALIGN_CELLS = 4_000_000;
+
+/** Align two flattened subtrees by depth + normalized text. Equal prefix and
+ *  suffix bypass the LCS table; a changed hunk pairs removals and additions in
+ *  order so both split panels keep corresponding rows aligned. */
+function alignSubtreeRows(left: readonly SubtreeBlock[], right: readonly SubtreeBlock[]): AlignedRow[] {
+  const sig = (row: SubtreeBlock) => `${row.depth}\u0000${compareSignature(row.original)}`;
+  const sigLeft = left.map(sig);
+  const sigRight = right.map(sig);
+  const rows: AlignedRow[] = [];
+  let serial = 0;
+  const pushSame = (l: SubtreeBlock, r: SubtreeBlock) => {
+    rows.push({ key: `s${serial++}`, left: l, right: r });
+  };
+  const pushHunk = (removed: SubtreeBlock[], added: SubtreeBlock[]) => {
+    const paired = Math.min(removed.length, added.length);
+    for (let i = 0; i < paired; i++) {
+      rows.push({ key: `c${serial++}`, left: removed[i]!, right: added[i]! });
+    }
+    for (let i = paired; i < removed.length; i++) rows.push({ key: `l${serial++}`, left: removed[i]! });
+    for (let i = paired; i < added.length; i++) rows.push({ key: `r${serial++}`, right: added[i]! });
+  };
+
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && sigLeft[prefix] === sigRight[prefix]) {
+    pushSame(left[prefix]!, right[prefix]!);
+    prefix++;
+  }
+  let endLeft = left.length;
+  let endRight = right.length;
+  while (endLeft > prefix && endRight > prefix && sigLeft[endLeft - 1] === sigRight[endRight - 1]) {
+    endLeft--;
+    endRight--;
+  }
+  const midLeft = left.slice(prefix, endLeft);
+  const midRight = right.slice(prefix, endRight);
+  const sigMidLeft = sigLeft.slice(prefix, endLeft);
+  const sigMidRight = sigRight.slice(prefix, endRight);
+  const n = midLeft.length;
+  const m = midRight.length;
+  if (n > 0 || m > 0) {
+    if (n > 0 && m > 0 && n * m <= MAX_ALIGN_CELLS) {
+      const width = m + 1;
+      const table = new Uint32Array((n + 1) * width);
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+          const at = i * width + j;
+          table[at] = sigMidLeft[i] === sigMidRight[j]
+            ? table[(i + 1) * width + j + 1] + 1
+            : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+        }
+      }
+      let removed: SubtreeBlock[] = [];
+      let added: SubtreeBlock[] = [];
+      const flush = () => {
+        if (removed.length || added.length) {
+          pushHunk(removed, added);
+          removed = [];
+          added = [];
+        }
+      };
+      let i = 0;
+      let j = 0;
+      while (i < n || j < m) {
+        if (i < n && j < m && sigMidLeft[i] === sigMidRight[j]) {
+          flush();
+          pushSame(midLeft[i]!, midRight[j]!);
+          i++;
+          j++;
+        } else if (j < m && (i === n || table[i * width + j + 1] >= table[(i + 1) * width + j])) {
+          added.push(midRight[j]!);
+          j++;
+        } else {
+          removed.push(midLeft[i]!);
+          i++;
+        }
+      }
+      flush();
+    } else {
+      const paired = Math.min(n, m);
+      for (let i = 0; i < paired; i++) {
+        if (sigMidLeft[i] === sigMidRight[i]) pushSame(midLeft[i]!, midRight[i]!);
+        else pushHunk([midLeft[i]!], [midRight[i]!]);
+      }
+      for (let i = paired; i < n; i++) pushHunk([midLeft[i]!], []);
+      for (let i = paired; i < m; i++) pushHunk([], [midRight[i]!]);
+    }
+  }
+  for (let i = 0; i < left.length - endLeft; i++) {
+    pushSame(left[endLeft + i]!, right[endRight + i]!);
+  }
+  return rows;
 }
 
-function Dialog(props: { pair: BlockComparePair }): JSX.Element {
+function pairChange(pair: AlignedRow, leftDrafts: Record<string, string>, rightDrafts: Record<string, string>): RowChange {
+  if (!pair.left) return "added";
+  if (!pair.right) return "removed";
+  const leftText = leftDrafts[pair.left.id] ?? pair.left.original;
+  const rightText = rightDrafts[pair.right.id] ?? pair.right.original;
+  if (pair.left.depth === pair.right.depth
+    && (leftText === rightText || compareSignature(leftText) === compareSignature(rightText))) {
+    return "same";
+  }
+  return "changed";
+}
+
+function pairDirty(pair: AlignedRow, leftDrafts: Record<string, string>, rightDrafts: Record<string, string>): boolean {
+  if (pair.left && leftDrafts[pair.left.id] !== pair.left.original) return true;
+  if (pair.right && rightDrafts[pair.right.id] !== pair.right.original) return true;
+  return false;
+}
+
+/** Side-by-side editor for two blocks and their descendants. Differences live
+ *  inside the split panels (highlighted rows, with an optional only-differences
+ *  filter that scrolls to the first changed row). Every visible block in either
+ *  subtree is editable when its page allows it; saving writes through setRaw as
+ *  one undo unit covering all changed pages. */
+export function BlockCompareDialog(): JSX.Element {
+  return <Show when={blockCompareTarget()} keyed>{(pair) => (
+    <BlockCompareEditor pair={pair} mode="modal" onClose={closeBlockCompare} />
+  )}</Show>;
+}
+
+/** The same comparison editor as a tab (or inside a floating window). */
+export function BlockCompareTab(props: { route: BlockCompareRoute; router: PaneRouter }): JSX.Element {
+  const windowId = useWindowId();
+  return (
+    <Show when={props.route} keyed>
+      {(route) => (
+        <BlockCompareEditor
+          pair={{ left: route.left, right: route.right }}
+          mode={isFloatingWorkspaceWindow(windowId) ? "window" : "tab"}
+          onClose={() => { props.router.closeActiveTab(); }}
+        />
+      )}
+    </Show>
+  );
+}
+
+function BlockCompareEditor(props: {
+  pair: BlockComparePair;
+  mode: SurfaceMode;
+  onClose: () => void;
+}): JSX.Element {
   const leftRows = untrack(() => collectSubtree(props.pair.left));
   const rightRows = untrack(() => collectSubtree(props.pair.right));
+  const alignedRows = untrack(() => alignSubtreeRows(leftRows, rightRows));
+  const leftIndex = new Map(leftRows.map((row, index) => [row.id, index + 1]));
+  const rightIndex = new Map(rightRows.map((row, index) => [row.id, index + 1]));
   const [leftDrafts, setLeftDrafts] = createSignal(draftMap(leftRows));
   const [rightDrafts, setRightDrafts] = createSignal(draftMap(rightRows));
   const [onlyChanges, setOnlyChanges] = createSignal(false);
@@ -96,11 +248,33 @@ function Dialog(props: { pair: BlockComparePair }): JSX.Element {
   const leftOutline = createMemo(() => outlineText(leftRows, leftDrafts()));
   const rightOutline = createMemo(() => outlineText(rightRows, rightDrafts()));
   const diff = createMemo(() => diffLines(leftOutline(), rightOutline()));
-  const diffRows = () => onlyChanges()
-    ? diff().rows.filter((row) => row.kind !== "same")
-    : diff().rows;
+  const diffCount = () => diff().added + diff().removed;
+
+  const visiblePairs = createMemo(() => {
+    if (!onlyChanges()) return alignedRows;
+    const left = leftDrafts();
+    const right = rightDrafts();
+    return alignedRows.filter((pair) => pairChange(pair, left, right) !== "same" || pairDirty(pair, left, right));
+  });
+
+  const scrollToFirstDifference = () => {
+    queueMicrotask(() => {
+      for (const side of ["left", "right"] as const) {
+        const container = root?.querySelector<HTMLElement>(`[data-block-compare-editor="${side}"]`);
+        const target = container?.querySelector<HTMLElement>('[data-block-compare-changed="true"]');
+        target?.scrollIntoView?.({ block: "start" });
+      }
+    });
+  };
+
+  const toggleOnlyChanges = () => {
+    const next = !onlyChanges();
+    setOnlyChanges(next);
+    if (next) scrollToFirstDifference();
+  };
 
   const reset = () => {
+    setOnlyChanges(false);
     setLeftDrafts(draftMap(leftRows));
     setRightDrafts(draftMap(rightRows));
   };
@@ -115,7 +289,7 @@ function Dialog(props: { pair: BlockComparePair }): JSX.Element {
   };
 
   const save = () => {
-    if (blockCompareTarget() !== props.pair) return refuseStaleWrite(t("block-compare-title"));
+    if (props.mode === "modal" && blockCompareTarget() !== props.pair) return refuseStaleWrite(t("block-compare-title"));
     if (!canSave()) return;
     if (!structureUnchanged(props.pair.left, leftRows) || !structureUnchanged(props.pair.right, rightRows)) {
       pushToast(msg("block-compare-content-changed"), "warn");
@@ -135,7 +309,7 @@ function Dialog(props: { pair: BlockComparePair }): JSX.Element {
       if (raw !== node.raw) changes.push({ id: item.id, page: item.page, raw });
     }
     if (!changes.length) {
-      closeBlockCompare();
+      props.onClose();
       return;
     }
     const pages = [...new Set(changes.map((change) => change.page))];
@@ -145,118 +319,169 @@ function Dialog(props: { pair: BlockComparePair }): JSX.Element {
       });
     });
     pushToast(msg("block-compare-saved"), "success");
-    closeBlockCompare();
+    props.onClose();
+  };
+
+  const compareRoute = (): BlockCompareRoute => ({
+    kind: "block-compare",
+    left: props.pair.left,
+    right: props.pair.right,
+  });
+  const openCompareTab = () => {
+    openInNewTab(compareRoute(), true);
+    props.onClose();
+  };
+  const openCompareWindow = () => {
+    const id = openRouteInFloatingWindow(compareRoute());
+    if (id && props.mode === "modal") props.onClose();
   };
 
   onMount(() => {
+    if (props.mode !== "modal") return;
     onCleanup(registerTransientLayer({
       id: "block-compare",
       root: () => root ?? null,
-      dismiss: () => { closeBlockCompare(); return true; },
+      dismiss: () => { props.onClose(); return true; },
     }));
   });
 
-  return (
-    <div class="modal-overlay graph-name-overlay" onClick={closeBlockCompare}>
-      <div
-        ref={root}
-        class="export-modal block-compare"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("block-compare-title")}
-        data-block-compare-dialog
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div class="export-head block-compare-head">
-          <span class="block-compare-heading">{t("block-compare-title")}</span>
-          <button
-            type="button"
-            class="similar-overview-close"
-            aria-label={t("block-compare-close")}
-            onClick={closeBlockCompare}
-          >×</button>
-        </div>
-
-        <div class="block-compare-panels">
-          <ComparePanel
-            rootId={props.pair.left}
-            side="left"
-            label={t("block-compare-left")}
-            rows={leftRows}
-            drafts={leftDrafts()}
-            dirty={leftDirty()}
-            setDraft={(id, value) => setLeftDrafts((current) => ({ ...current, [id]: value }))}
-            onSave={save}
-          />
-          <ComparePanel
-            rootId={props.pair.right}
-            side="right"
-            label={t("block-compare-right")}
-            rows={rightRows}
-            drafts={rightDrafts()}
-            dirty={rightDirty()}
-            setDraft={(id, value) => setRightDrafts((current) => ({ ...current, [id]: value }))}
-            onSave={save}
-          />
-        </div>
-
-        <section class="block-compare-diff" aria-label={t("block-compare-diff")}>
-          <div class="block-compare-diff-head">
-            <span class="block-compare-stats" aria-label={t("block-compare-stats", {
-              added: diff().added,
-              removed: diff().removed,
-            })}>
-              <span class="added">+{diff().added}</span>
-              <span class="removed">-{diff().removed}</span>
-            </span>
-            <Show when={diff().added + diff().removed > 0}>
+  const content = (
+    <>
+      <div class="export-head block-compare-head">
+        <span class="block-compare-heading">{t("block-compare-title")}</span>
+        <div class="block-compare-head-actions">
+          <span class="block-compare-stats" aria-label={t("block-compare-stats", {
+            added: diff().added,
+            removed: diff().removed,
+          })}>
+            <span class="added">+{diff().added}</span>
+            <span class="removed">-{diff().removed}</span>
+          </span>
+          <Show when={diffCount() === 0}>
+            <span class="block-compare-same-inline">{t("block-compare-same")}</span>
+          </Show>
+          <Show when={diffCount() > 0}>
+            <button
+              type="button"
+              class="block-compare-text-btn block-compare-only"
+              classList={{ active: onlyChanges() }}
+              aria-pressed={onlyChanges()}
+              onClick={toggleOnlyChanges}
+            >{t("block-compare-only-changes")}</button>
+          </Show>
+          <Show when={props.mode === "modal"}>
+            <button
+              type="button"
+              class="block-compare-text-btn"
+              data-block-compare-open-tab
+              onClick={openCompareTab}
+            >{t("block-compare-open-tab")}</button>
+            <Show when={workspaceWindowsSupported()}>
               <button
                 type="button"
-                class="block-compare-only"
-                classList={{ active: onlyChanges() }}
-                aria-pressed={onlyChanges()}
-                onClick={() => setOnlyChanges((value) => !value)}
-              >{t("block-compare-only-changes")}</button>
+                class="block-compare-text-btn"
+                data-block-compare-open-window
+                onClick={openCompareWindow}
+              >{t("block-compare-open-window")}</button>
             </Show>
-          </div>
-          <Show
-            when={diff().added + diff().removed > 0}
-            fallback={<p class="block-compare-same">{t("block-compare-same")}</p>}
-          >
-            <div class="block-compare-diff-scroll" role="region" aria-label={t("block-compare-diff")}>
-              <table class="block-compare-diff-table">
-                <tbody>
-                  <For each={diffRows()}>{(row) => (
-                    <tr class={`block-compare-diff-row ${row.kind}`} data-diff-kind={row.kind}>
-                      <td class="block-compare-line-no">{row.oldLine ?? ""}</td>
-                      <td class="block-compare-line-no">{row.newLine ?? ""}</td>
-                      <td class="block-compare-mark">{row.kind === "added" ? "+" : row.kind === "removed" ? "-" : " "}</td>
-                      <td class="block-compare-line-text">{row.text || "\u00a0"}</td>
-                    </tr>
-                  )}</For>
-                </tbody>
-              </table>
-            </div>
           </Show>
-        </section>
+          <Show when={props.mode === "tab" && workspaceWindowsSupported()}>
+            <button
+              type="button"
+              class="block-compare-text-btn"
+              data-block-compare-open-window
+              onClick={openCompareWindow}
+            >{t("block-compare-open-window")}</button>
+          </Show>
+          <Show when={props.mode === "modal"}>
+            <button
+              type="button"
+              class="similar-overview-close"
+              aria-label={t("block-compare-close")}
+              onClick={props.onClose}
+            >×</button>
+          </Show>
+        </div>
+      </div>
 
-        <DialogActions
-          aux={(
-            <Show when={anyDirty()}>
-              <button type="button" class="export-btn-secondary" onClick={reset}>
-                {t("block-compare-reset")}
-              </button>
-            </Show>
-          )}
-          cancel={<button type="button" class="export-btn-secondary" onClick={closeBlockCompare}>{t("block-compare-cancel")}</button>}
-          primary={(
-            <button type="button" class="export-btn-primary" disabled={!canSave()} onClick={save}>
-              {t("block-compare-save")}
-            </button>
-          )}
+      <div class="block-compare-panels">
+        <ComparePanel
+          rootId={props.pair.left}
+          side="left"
+          label={t("block-compare-left")}
+          pairs={visiblePairs()}
+          leftDrafts={leftDrafts()}
+          rightDrafts={rightDrafts()}
+          dirty={leftDirty()}
+          descendants={leftRows.filter((row) => row.depth > 0).length}
+          indexById={leftIndex}
+          setDraft={(id, value) => setLeftDrafts((current) => ({ ...current, [id]: value }))}
+          onSave={save}
+        />
+        <ComparePanel
+          rootId={props.pair.right}
+          side="right"
+          label={t("block-compare-right")}
+          pairs={visiblePairs()}
+          leftDrafts={leftDrafts()}
+          rightDrafts={rightDrafts()}
+          dirty={rightDirty()}
+          descendants={rightRows.filter((row) => row.depth > 0).length}
+          indexById={rightIndex}
+          setDraft={(id, value) => setRightDrafts((current) => ({ ...current, [id]: value }))}
+          onSave={save}
         />
       </div>
-    </div>
+
+      <DialogActions
+        aux={(
+          <Show when={anyDirty()}>
+            <button type="button" class="export-btn-secondary" onClick={reset}>
+              {t("block-compare-reset")}
+            </button>
+          </Show>
+        )}
+        cancel={<button type="button" class="export-btn-secondary" onClick={props.onClose}>{t("block-compare-cancel")}</button>}
+        primary={(
+          <button type="button" class="export-btn-primary" disabled={!canSave()} onClick={save}>
+            {t("block-compare-save")}
+          </button>
+        )}
+      />
+    </>
+  );
+
+  return (
+    <Show
+      when={props.mode === "modal"}
+      fallback={(
+        <div class="block-compare-route" data-block-compare-route>
+          <div
+            ref={root}
+            class="block-compare block-compare-embedded"
+            role="region"
+            aria-label={t("block-compare-title")}
+            data-block-compare-dialog
+          >
+            {content}
+          </div>
+        </div>
+      )}
+    >
+      <div class="modal-overlay graph-name-overlay" onClick={props.onClose}>
+        <div
+          ref={root}
+          class="export-modal block-compare"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("block-compare-title")}
+          data-block-compare-dialog
+          onClick={(event) => event.stopPropagation()}
+        >
+          {content}
+        </div>
+      </div>
+    </Show>
   );
 }
 
@@ -264,14 +489,19 @@ function ComparePanel(props: {
   rootId: string;
   side: "left" | "right";
   label: string;
-  rows: readonly SubtreeBlock[];
-  drafts: Record<string, string>;
+  pairs: readonly AlignedRow[];
+  leftDrafts: Record<string, string>;
+  rightDrafts: Record<string, string>;
   dirty: boolean;
+  descendants: number;
+  indexById: ReadonlyMap<string, number>;
   setDraft: (id: string, value: string) => void;
   onSave: () => void;
 }): JSX.Element {
   const node = () => docNode(props.rootId);
-  const descendants = () => props.rows.filter((row) => row.depth > 0).length;
+  const draftOf = (row: SubtreeBlock) =>
+    props.side === "left" ? props.leftDrafts[row.id] ?? row.original : props.rightDrafts[row.id] ?? row.original;
+  const sideDirty = (row: SubtreeBlock) => draftOf(row) !== row.original;
   return (
     <section
       class="block-compare-panel"
@@ -283,9 +513,9 @@ function ComparePanel(props: {
         <Show when={node()}>
           {(present) => <span class="block-compare-page">{present().page}</span>}
         </Show>
-        <Show when={descendants() > 0}>
+        <Show when={props.descendants > 0}>
           <span class="block-compare-count">
-            {t("block-compare-descendant-count", { count: descendants() })}
+            {t("block-compare-descendant-count", { count: props.descendants })}
           </span>
         </Show>
         <Show when={props.dirty}>
@@ -303,19 +533,50 @@ function ComparePanel(props: {
           class="block-compare-subtree"
           data-block-compare-editor={props.side}
         >
-          <For each={props.rows}>{(row, index) => (
-            <SubtreeEditorRow
-              row={row}
-              index={index() + 1}
-              side={props.side}
-              label={props.label}
-              text={props.drafts[row.id] ?? row.original}
-              editable={() => blockWritable(row.id)}
-              dirty={props.drafts[row.id] !== row.original}
-              setText={(value) => props.setDraft(row.id, value)}
-              onSave={props.onSave}
-            />
-          )}</For>
+          <Show
+            when={props.pairs.length > 0}
+            fallback={<p class="block-compare-same">{t("block-compare-same")}</p>}
+          >
+            <For each={props.pairs}>{(pair) => {
+              const row = () => (props.side === "left" ? pair.left : pair.right);
+              const kind = () => pairChange(pair, props.leftDrafts, props.rightDrafts);
+              return (
+                <Show
+                  when={row()}
+                  fallback={(
+                    <div
+                      class="block-compare-block-row placeholder"
+                      style={{
+                        "padding-left": `${(props.side === "left" ? pair.right?.depth ?? 0 : pair.left?.depth ?? 0) * 14}px`,
+                        "--compare-indent": `${(props.side === "left" ? pair.right?.depth ?? 0 : pair.left?.depth ?? 0) * 14}px`,
+                      }}
+                      data-block-compare-changed="true"
+                      data-block-compare-placeholder="true"
+                      aria-label={t("block-compare-missing-counterpart")}
+                    >
+                      <span class="block-compare-block-bullet" aria-hidden="true">•</span>
+                      <div class="block-compare-placeholder-box">{t("block-compare-missing-counterpart")}</div>
+                    </div>
+                  )}
+                >
+                  {(present) => (
+                    <SubtreeEditorRow
+                      row={present()}
+                      index={props.indexById.get(present().id) ?? 1}
+                      side={props.side}
+                      label={props.label}
+                      text={draftOf(present())}
+                      editable={() => blockWritable(present().id)}
+                      dirty={sideDirty(present())}
+                      changeKind={kind()}
+                      setText={(value) => props.setDraft(present().id, value)}
+                      onSave={props.onSave}
+                    />
+                  )}
+                </Show>
+              );
+            }}</For>
+          </Show>
         </div>
       </Show>
     </section>
@@ -330,6 +591,7 @@ function SubtreeEditorRow(props: {
   text: string;
   editable: () => boolean;
   dirty: boolean;
+  changeKind: RowChange;
   setText: (value: string) => void;
   onSave: () => void;
 }): JSX.Element {
@@ -337,13 +599,21 @@ function SubtreeEditorRow(props: {
   return (
     <div
       class="block-compare-block-row"
-      classList={{ dirty: props.dirty, nested: props.row.depth > 0 }}
+      classList={{
+        dirty: props.dirty,
+        nested: props.row.depth > 0,
+        changed: props.changeKind !== "same",
+        removed: props.changeKind === "removed",
+        added: props.changeKind === "added",
+      }}
       style={{
         "padding-left": `${props.row.depth * 14}px`,
         "--compare-indent": `${props.row.depth * 14}px`,
       }}
       data-block-compare-block={props.row.id}
       data-block-compare-depth={props.row.depth}
+      data-block-compare-changed={props.changeKind !== "same" ? "true" : undefined}
+      data-block-compare-kind={props.changeKind}
     >
       <span class="block-compare-block-bullet" aria-hidden="true">•</span>
       <textarea

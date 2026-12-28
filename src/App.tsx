@@ -38,6 +38,7 @@ import { subscribeAssetChanges } from "./assetRefresh";
 import { initConflictPolicy } from "./conflictPolicy";
 import { RightSidebar } from "./components/RightSidebar";
 import { MarkdownImportPanel, MarkdownImportTab } from "./components/MarkdownImportPanel";
+import { BlockCompareTab } from "./components/BlockCompareDialog";
 import { MobileKeyboardToolbar } from "./components/MobileKeyboardToolbar";
 import { RenderedSelectionToolbar } from "./components/RenderedSelectionToolbar";
 import {
@@ -57,7 +58,7 @@ import { scheduleAutomaticUpdateCheck, setUpdateExitGuard } from "./update";
 import { flushCssEditor } from "./cssEditor";
 import { WelcomeLayer } from "./components/Welcome";
 import { FailureBoundary } from "./components/FailureBoundary";
-import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
+import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type BlockCompareRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
 import { openJournalsFromClick } from "./journalsNavigation";
 import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
 import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
@@ -448,6 +449,12 @@ function PaneContent(props: { router: PaneRouter }): JSX.Element {
       </Match>
       <Match when={props.router.route().kind === "import"}>
         <MarkdownImportTab />
+      </Match>
+      <Match when={props.router.route().kind === "block-compare"}>
+        <BlockCompareTab
+          route={props.router.route() as BlockCompareRoute}
+          router={props.router}
+        />
       </Match>
     </Switch>
   );

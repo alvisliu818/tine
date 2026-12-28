@@ -31,7 +31,7 @@ import {
   moveTabOutOfGroup as treeMoveOutOfGroup, moveTabSubtree, removeTabPromoting,
   rootSlot, setTabCollapsed as treeSetCollapsed, settleTabTree, subtreeEnd,
 } from "./tabTree";
-export type { PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
+export type { BlockCompareRoute, PageFollower, PageTarget, Route, QueryPresentation, QueryRoute, PdfRoute } from "./routeTypes";
 export { sameRoute } from "./routeTypes";
 export { normalizeQueryPresentation, applyQueryRoutePatch, type QueryRoutePatch } from "./queryRoutePatch";
 
@@ -255,6 +255,7 @@ export function routeTitle(r: Route): string {
   if (r.kind === "namespaces") return translate("sidebar-namespaces-title");
   if (r.kind === "all-graphs") return translate("command-go-all-graphs");
   if (r.kind === "import") return translate("import-progress-tab-title");
+  if (r.kind === "block-compare") return translate("block-compare-title");
   if (r.kind === "pdf") return r.label.trim() || r.filename;
   if (r.kind === "invalid") return r.title;
   if (r.kind === "query") {

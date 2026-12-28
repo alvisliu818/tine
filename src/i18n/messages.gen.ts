@@ -99,11 +99,13 @@ export interface MessageArgs {
   "block-compare-close": {};
   "block-compare-content-changed": {};
   "block-compare-descendant-count": { "count": string | number };
-  "block-compare-diff": {};
   "block-compare-left": {};
   "block-compare-missing": {};
+  "block-compare-missing-counterpart": {};
   "block-compare-modified": {};
   "block-compare-only-changes": {};
+  "block-compare-open-tab": {};
+  "block-compare-open-window": {};
   "block-compare-readonly": {};
   "block-compare-reset": {};
   "block-compare-right": {};

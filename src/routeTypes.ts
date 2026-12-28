@@ -51,6 +51,14 @@ export interface InvalidRoute {
   message: string;
 }
 
+/** Side-by-side block comparison as a persistent tab: both block ids are
+ *  graph keys, resolved against the live document when the tab renders. */
+export interface BlockCompareRoute {
+  kind: "block-compare";
+  left: string;
+  right: string;
+}
+
 export type Route =
   | { kind: "journals" }
   /** The Concord overview: a view of the derived conflict queue, never a file. */
@@ -63,6 +71,7 @@ export type Route =
   /** The Markdown import panel as a tab: the same live progress/result view,
    *  never a file. */
   | { kind: "import" }
+  | BlockCompareRoute
   | QueryRoute
   | PdfRoute
   | InvalidRoute
@@ -90,6 +99,10 @@ export function sameRoute(a: Route, b: Route): boolean {
   if (a.kind === "journals" || a.kind === "conflicts" || a.kind === "all-pages" || a.kind === "namespaces" || a.kind === "all-graphs" || a.kind === "import") return true;
   if (a.kind === "query") return a.id === (b as QueryRoute).id;
   if (a.kind === "pdf") return a.viewId === (b as PdfRoute).viewId;
+  if (a.kind === "block-compare") {
+    const bb = b as BlockCompareRoute;
+    return a.left === bb.left && a.right === bb.right;
+  }
   if (a.kind === "invalid") return a === b;
   const bb = b as typeof a;
   return (

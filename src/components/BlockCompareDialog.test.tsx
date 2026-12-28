@@ -1,11 +1,23 @@
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
-import { BlockCompareDialog } from "./BlockCompareDialog";
+import { BlockCompareDialog, BlockCompareTab } from "./BlockCompareDialog";
 import { initParser } from "../render/parse";
 import { doc, setDoc } from "../document/model";
 import { resetStore, setRaw, undo } from "../document";
 import { blockCompareTarget, closeBlockCompare, openBlockCompare } from "../blockCompareState";
 import { clearTransientLayersForTest } from "../transientLayers";
+
+const openTabMock = vi.hoisted(() => vi.fn());
+const openWindowMock = vi.hoisted(() => vi.fn(() => "ws-1"));
+const supportedMock = vi.hoisted(() => vi.fn(() => true));
+const floatingMock = vi.hoisted(() => vi.fn(() => false));
+
+vi.mock("../router", () => ({ openInNewTab: openTabMock }));
+vi.mock("../workspaceWindows", () => ({
+  workspaceWindowsSupported: supportedMock,
+  openRouteInFloatingWindow: openWindowMock,
+  isFloatingWorkspaceWindow: floatingMock,
+}));
 
 beforeAll(async () => {
   await initParser();
@@ -16,6 +28,10 @@ afterEach(() => {
   clearTransientLayersForTest();
   resetStore();
   document.body.innerHTML = "";
+  openTabMock.mockClear();
+  openWindowMock.mockClear();
+  supportedMock.mockReturnValue(true);
+  floatingMock.mockReturnValue(false);
 });
 
 const page = (name: string, roots: string[], readOnly = false) => ({
@@ -71,7 +87,7 @@ function button(host: ParentNode, label: string): HTMLButtonElement {
     .find((candidate) => candidate.textContent?.trim() === label)!;
 }
 
-it("shows the visible block text, updates the line diff while editing, and saves both blocks with properties preserved", () => {
+it("shows the visible block text, highlights changed rows, updates stats, and saves both blocks with properties preserved", () => {
   load();
   openBlockCompare("a", "b");
   const { host, dispose } = mount();
@@ -82,15 +98,14 @@ it("shows the visible block text, updates the line diff while editing, and saves
     expect(host.querySelector("[data-block-compare-editor='right']")).not.toBeNull();
     expect(left.value).toBe("Alpha\nsame line");
     expect(right.value).toBe("Alpha\nsame line");
-    expect(host.querySelector("[data-diff-kind]")).toBeNull();
+    expect(host.querySelector("[data-block-compare-changed]")).toBeNull();
+    expect(host.querySelector(".block-compare-diff-table")).toBeNull();
     expect(host.textContent).toContain("No differences between these two blocks.");
     expect(button(host, "Save changes").disabled).toBe(true);
 
     edit(right, "Alpha\nchanged line");
-    expect(host.querySelectorAll("[data-diff-kind='removed']")).toHaveLength(1);
-    expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("same line");
-    expect(host.querySelectorAll("[data-diff-kind='added']")).toHaveLength(1);
-    expect(host.querySelector("[data-diff-kind='added']")?.textContent).toContain("changed line");
+    expect(host.querySelector('[data-block-compare-block="a"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(host.querySelector('[data-block-compare-block="b"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
     expect(host.textContent).toContain("+1");
     expect(host.textContent).toContain("-1");
     expect(button(host, "Save changes").disabled).toBe(false);
@@ -108,22 +123,63 @@ it("shows the visible block text, updates the line diff while editing, and saves
   }
 });
 
-it("filters the diff to changed lines and resets drafts", () => {
+it("filters differences inside the split panels, scrolls to the first difference, and resets drafts", async () => {
+  load();
+  openBlockCompare("p1", "p2");
+  const { host, dispose } = mount();
+  const scrollIntoView = vi.fn();
+  const proto = HTMLElement.prototype as unknown as { scrollIntoView?: unknown };
+  const previousScroll = proto.scrollIntoView;
+  proto.scrollIntoView = scrollIntoView;
+  try {
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(4);
+    expect(host.querySelectorAll('[data-block-compare-side="right"] [data-block-compare-block]')).toHaveLength(4);
+    expect(host.textContent).toContain("+1");
+    expect(host.textContent).toContain("-1");
+    const only = button(host, "Only differences");
+    only.click();
+    await Promise.resolve();
+
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-block-compare-side="right"] [data-block-compare-block]')).toHaveLength(1);
+    expect(blockEditor(host, "c1").value).toBe("Child one");
+    expect(blockEditor(host, "d1").value).toBe("Child changed");
+    expect(host.querySelector('[data-block-compare-block="c1"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(host.querySelector('[data-block-compare-block="d1"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+
+    only.click();
+    await Promise.resolve();
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(4);
+
+    edit(blockEditor(host, "c2"), "Child two updated");
+    button(host, "Reset").click();
+    expect(blockEditor(host, "c2").value).toBe("Child two");
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(4);
+  } finally {
+    proto.scrollIntoView = previousScroll;
+    dispose();
+  }
+});
+
+it("hides the only-differences toggle when both sides match and reset restores the full tree", () => {
   load();
   openBlockCompare("a", "b");
   const { host, dispose } = mount();
   try {
-    const right = blockEditor(host, "b");
-    edit(right, "Alpha\nsame line\nnew tail");
-    expect(host.querySelectorAll("[data-diff-kind='same']")).toHaveLength(2);
-    const only = button(host, "Only differences");
-    only.click();
-    expect(host.querySelectorAll("[data-diff-kind='same']")).toHaveLength(0);
-    expect(host.querySelectorAll("[data-diff-kind='added']")).toHaveLength(1);
-
+    edit(blockEditor(host, "b"), "Alpha\nsame line\nnew tail");
+    expect(button(host, "Only differences")).toBeTruthy();
+    button(host, "Only differences").click();
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(1);
+    edit(blockEditor(host, "a"), "Alpha\nsame line\nnew tail");
+    expect(host.textContent).not.toContain("+1");
+    edit(blockEditor(host, "b"), "Alpha\nsame line\nnew tail");
     button(host, "Reset").click();
-    expect(right.value).toBe("Alpha\nsame line");
-    expect(host.querySelector("[data-diff-kind]")).toBeNull();
+    expect(blockEditor(host, "a").value).toBe("Alpha\nsame line");
+    expect(blockEditor(host, "b").value).toBe("Alpha\nsame line");
+    expect(host.textContent).toContain("No differences between these two blocks.");
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(1);
   } finally {
     dispose();
   }
@@ -162,7 +218,7 @@ it("reports a block that disappeared while the dialog was open", () => {
   }
 });
 
-it("includes every descendant block in the comparison, diff, and save", () => {
+it("includes every descendant block in the comparison, change markers, and save", () => {
   load();
   openBlockCompare("p1", "p2");
   const { host, dispose } = mount();
@@ -178,8 +234,12 @@ it("includes every descendant block in the comparison, diff, and save", () => {
     expect(host.querySelector('[data-block-compare-block="g1"]')?.getAttribute("data-block-compare-depth")).toBe("2");
     expect(host.querySelectorAll('[data-block-compare-side="left"] .block-compare-count')[0]?.textContent).toContain("3");
 
-    expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("Child one");
-    expect(host.querySelector("[data-diff-kind='added']")?.textContent).toContain("Child changed");
+    expect(host.querySelector('[data-block-compare-block="p1"]')?.getAttribute("data-block-compare-kind")).toBe("same");
+    expect(host.querySelector('[data-block-compare-block="c1"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(host.querySelector('[data-block-compare-block="d1"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(host.querySelector('[data-block-compare-block="g1"]')?.getAttribute("data-block-compare-kind")).toBe("same");
+    expect(host.textContent).toContain("+1");
+    expect(host.textContent).toContain("-1");
     expect(button(host, "Save changes").disabled).toBe(true);
 
     edit(blockEditor(host, "c2"), "Child two updated");
@@ -196,6 +256,23 @@ it("includes every descendant block in the comparison, diff, and save", () => {
     undo();
     expect(doc.byId.c2.raw).toBe("Child two\nid:: keep-c2");
     expect(doc.byId.d2.raw).toBe("Child two");
+  } finally {
+    dispose();
+  }
+});
+
+it("shows placeholders for blocks that exist on only one side", () => {
+  load();
+  openBlockCompare("p1", "a");
+  const { host, dispose } = mount();
+  try {
+    expect(blockEditor(host, "p1").value).toBe("Parent");
+    expect(blockEditor(host, "a").value).toBe("Alpha\nsame line");
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-placeholder]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-block-compare-side="right"] [data-block-compare-placeholder]')).toHaveLength(3);
+    expect(host.querySelector('[data-block-compare-block="p1"]')?.getAttribute("data-block-compare-kind")).toBe("changed");
+    expect(host.querySelector('[data-block-compare-block="c1"]')?.getAttribute("data-block-compare-kind")).toBe("removed");
+    expect(host.querySelector('[data-block-compare-editor="right"] [data-block-compare-placeholder]')?.getAttribute("aria-label")).toBe("No matching block");
   } finally {
     dispose();
   }
@@ -238,7 +315,83 @@ it("skips blank descendant rows but still compares their children", () => {
     expect(host.querySelector('[data-block-compare-block="bl"]')).toBeNull();
     expect(blockEditor(host, "deep").value).toBe("Deep content");
     expect(host.querySelector('[data-block-compare-block="deep"]')?.getAttribute("data-block-compare-depth")).toBe("1");
-    expect(host.querySelector("[data-diff-kind]")).toBeNull();
+    expect(host.querySelector("[data-block-compare-changed]")).toBeNull();
+    expect(host.textContent).toContain("No differences between these two blocks.");
+  } finally {
+    dispose();
+  }
+});
+
+it("opens the comparison in a tab or floating window from the top-right text buttons", () => {
+  load();
+  openBlockCompare("a", "b");
+  const { host, dispose } = mount();
+  try {
+    const tabButton = host.querySelector<HTMLButtonElement>("[data-block-compare-open-tab]")!;
+    const windowButton = host.querySelector<HTMLButtonElement>("[data-block-compare-open-window]")!;
+    expect(tabButton.textContent?.trim()).toBe("Open in tab");
+    expect(windowButton.textContent?.trim()).toBe("Open in window");
+    expect(tabButton.className).toContain("block-compare-text-btn");
+    expect(windowButton.className).toContain("block-compare-text-btn");
+
+    tabButton.click();
+    expect(openTabMock).toHaveBeenCalledWith({ kind: "block-compare", left: "a", right: "b" }, true);
+    expect(blockCompareTarget()).toBeNull();
+  } finally {
+    dispose();
+  }
+  openBlockCompare("p1", "p2");
+  const second = mount();
+  try {
+    second.host.querySelector<HTMLButtonElement>("[data-block-compare-open-window]")!.click();
+    expect(openWindowMock).toHaveBeenCalledWith({ kind: "block-compare", left: "p1", right: "p2" });
+    expect(blockCompareTarget()).toBeNull();
+  } finally {
+    second.dispose();
+  }
+});
+
+it("renders as a tab with the same editor, window action, and save closing the tab", () => {
+  load();
+  const closeActiveTab = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => (
+    <BlockCompareTab
+      route={{ kind: "block-compare", left: "p1", right: "p2" }}
+      router={{ closeActiveTab } as unknown as Parameters<typeof BlockCompareTab>[0]["router"]}
+    />
+  ), host);
+  try {
+    expect(host.querySelector("[data-block-compare-route]")).not.toBeNull();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector("[data-block-compare-open-tab]")).toBeNull();
+    expect(host.querySelector("[data-block-compare-open-window]")).not.toBeNull();
+    expect(blockEditor(host, "c1").value).toBe("Child one");
+    edit(blockEditor(host, "c1"), "Child edited in tab");
+    button(host, "Save changes").click();
+    expect(doc.byId.c1.raw).toBe("Child edited in tab");
+    expect(closeActiveTab).toHaveBeenCalledTimes(1);
+  } finally {
+    dispose();
+  }
+});
+
+it("hides the window action in a floating window view", () => {
+  load();
+  floatingMock.mockReturnValue(true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => (
+    <BlockCompareTab
+      route={{ kind: "block-compare", left: "a", right: "b" }}
+      router={{ closeActiveTab: vi.fn() } as unknown as Parameters<typeof BlockCompareTab>[0]["router"]}
+    />
+  ), host);
+  try {
+    expect(host.querySelector("[data-block-compare-route]")).not.toBeNull();
+    expect(host.querySelector("[data-block-compare-open-window]")).toBeNull();
+    expect(host.querySelector("[data-block-compare-open-tab]")).toBeNull();
   } finally {
     dispose();
   }
