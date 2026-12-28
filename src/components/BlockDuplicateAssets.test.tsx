@@ -8,10 +8,13 @@ import { editingId } from "../editorController";
 import { refreshDuplicateAssetIndex, resetBlockDuplicateAssetIndexForTest } from "../duplicateAssetIndex";
 import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import type { DuplicateAssetGroup } from "../types";
+import { closeSettings, settingsOpen, settingsTabRequest, takeDuplicateAssetScanRequest } from "../ui";
 import { Block } from "./Block";
 
 beforeAll(initParser);
 afterEach(() => {
+  closeSettings();
+  takeDuplicateAssetScanRequest();
   resetBlockDuplicateAssetIndexForTest();
   unignoreAllDuplicateGroups();
   resetStore();
@@ -61,6 +64,13 @@ it("shows the other copies of a block's resource directly under the block and op
 
     row.querySelector<HTMLButtonElement>('[data-duplicate-asset="photo-copy.png"]')!.click();
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith("photo-copy.png", expect.anything()));
+
+    const manage = row.querySelector<HTMLButtonElement>("[data-duplicate-assets-manage]")!;
+    expect(manage.textContent).toBe("Manage");
+    manage.click();
+    expect(settingsOpen()).toBe(true);
+    expect(settingsTabRequest()).toBe("files");
+    expect(takeDuplicateAssetScanRequest()).toBe(true);
   } finally { dispose(); }
 });
 

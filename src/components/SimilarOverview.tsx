@@ -13,7 +13,7 @@ import { ResourceFailure } from "./ResourceFailure";
 import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
 import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
 import { registerTransientLayer } from "../transientLayers";
-import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
+import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewPair } from "../similarOverviewState";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs, pairKey,
   unignoreAllSimilarPairs, unignoreSimilarPair, unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
@@ -168,6 +168,8 @@ function OverviewDialog(): JSX.Element {
     }
   };
   onMount(() => {
+    const requestedPair = takeSimilarOverviewPair();
+    if (requestedPair) compareCluster([requestedPair.a, requestedPair.b]);
     onCleanup(registerTransientLayer({
       id: "similar-overview",
       root: () => root,

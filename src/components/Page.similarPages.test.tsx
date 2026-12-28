@@ -12,6 +12,7 @@ import { mainPaneRouter, resetTabsToJournals, route } from "../router";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, SimilarPages } from "../types";
 import { unignoreAllSimilarPairs } from "../similarIgnored";
+import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewPair } from "../similarOverviewState";
 import { setToasts, toasts } from "../toasts";
 
 vi.mock("./LinkedReferences", () => ({ LinkedReferences: () => <div class="linked-references">Linked References</div> }));
@@ -20,6 +21,7 @@ vi.mock("./TaggedPages", () => ({ TaggedPages: () => null }));
 beforeAll(initParser);
 afterEach(() => {
   applySidebarSession({ right: false, items: [] });
+  closeSimilarOverview();
   unignoreAllSimilarPairs();
   resetStore();
   resetTabsToJournals();
@@ -83,6 +85,27 @@ it("shows exact, nearly-identical and related-topic rows under the page title an
     expect(similar).toHaveBeenCalledWith("Target");
     ([...host.querySelectorAll<HTMLElement>("[data-similar-pages='near'] a.page-ref")].find((el) => el.textContent === "Close")!).click();
     expect(route()).toMatchObject({ kind: "page", name: "Close" });
+  } finally { dispose(); }
+});
+
+it("opens the overview directly on the pair chosen from a page-header chip", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [{ name: "Close", kind: "page", relation: "near", score: 0.82 }],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    const compare = host.querySelector<HTMLButtonElement>("[data-similar-pages='near'] .similar-chip-compare")!;
+    expect(compare).toBeTruthy();
+    compare.click();
+    expect(similarOverviewOpen()).toBe(true);
+    expect(takeSimilarOverviewPair()).toEqual({
+      a: { name: "Target", kind: "page" },
+      b: { name: "Close", kind: "page" },
+    });
   } finally { dispose(); }
 });
 

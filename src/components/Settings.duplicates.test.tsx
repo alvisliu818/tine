@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { backend } from "../backend";
-import { closeSettings, openSettings } from "../ui";
+import { closeSettings, openDuplicateAssetSettings, openSettings } from "../ui";
 import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { resetTabsToJournals, route } from "../router";
 import { setToasts, toasts } from "../toasts";
@@ -79,6 +79,18 @@ async function scanGroups(root: HTMLElement, groups: DuplicateAssetGroup[]) {
   scanButton(root)!.click();
   await vi.waitFor(() => expect(root.textContent).toContain(groups[0].copies[0].name));
 }
+
+it("scans duplicate assets automatically when opened from a block duplicate row", async () => {
+  flush.mockResolvedValue(true);
+  const scan = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const { root, dispose } = mount();
+  try {
+    openDuplicateAssetSettings();
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(root.textContent).toContain("photo-copy.png"));
+  } finally { dispose(); }
+});
 
 it("does not scan duplicate assets when pending edits fail to flush", async () => {
   flush.mockResolvedValue(false);

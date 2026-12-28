@@ -3760,7 +3760,8 @@ html[data-system-insets="native-viewport"] {
   border-color: var(--link-color);
   color: var(--link-color);
 }
-.similar-chip-ignore {
+.similar-chip-ignore,
+.similar-chip-compare {
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -3774,10 +3775,13 @@ html[data-system-insets="native-viewport"] {
   opacity: 0.55;
 }
 .similar-chip:hover .similar-chip-ignore,
-.similar-chip-ignore:focus-visible {
+.similar-chip:hover .similar-chip-compare,
+.similar-chip-ignore:focus-visible,
+.similar-chip-compare:focus-visible {
   opacity: 1;
 }
-.similar-chip-ignore:hover {
+.similar-chip-ignore:hover,
+.similar-chip-compare:hover {
   color: var(--text-primary);
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
 }
@@ -3864,6 +3868,22 @@ html[data-system-insets="native-viewport"] {
 .block-duplicate-asset-remove:disabled {
   opacity: 0.3;
   cursor: default;
+}
+.block-duplicate-assets-manage {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  margin-left: 2px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--link-color);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.block-duplicate-assets-manage:hover,
+.block-duplicate-assets-manage:focus-visible {
+  color: var(--text-primary);
 }
 
 .prop-row {

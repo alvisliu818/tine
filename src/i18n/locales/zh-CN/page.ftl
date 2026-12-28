@@ -106,12 +106,15 @@ page-ui-similar-topic-title = 与当前页面主题词汇相近的文件。
 page-ui-similar-topic = 主题相近
 page-ui-similar-open-overview = 全部相似文档
 page-ui-similar-ignore = 忽略此关联
+page-ui-similar-compare = 并排对比这两个文件
 page-ui-similar-ignore-toast = 已忽略与 { $name } 的相似关联。
 page-ui-similar-ignore-cluster-toast = 已忽略 { $count } 条相似文档关联。
 # 引用资源的块内容下方的重复资源提示。
 block-duplicate-assets-label = 重复资源
 block-duplicate-assets-title = 与这个块中引用的资源内容完全相同的其他资源，点击可打开。
 block-duplicate-assets-item-title = { $name } 与 { $source } 内容完全相同；点击打开此资源。
+block-duplicate-assets-manage = 管理
+block-duplicate-assets-manage-title = 打开「设置 › 文件」并扫描重复资源。
 block-duplicate-assets-trash-title = 将未被引用的重复副本 { $name } 移入回收站（可恢复）。
 similar-overview-title = 相似文档
 similar-overview-close = 关闭

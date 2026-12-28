@@ -96,6 +96,8 @@ export interface MessageArgs {
   "binding-was-not-saved-it-was-opened-in-a": { "what": string | number };
   "block-duplicate-assets-item-title": { "name": string | number; "source": string | number };
   "block-duplicate-assets-label": {};
+  "block-duplicate-assets-manage": {};
+  "block-duplicate-assets-manage-title": {};
   "block-duplicate-assets-title": {};
   "block-duplicate-assets-trash-title": { "name": string | number };
   "block-last-changed-date": { "date": string | number };
@@ -1688,6 +1690,7 @@ export interface MessageArgs {
   "page-ui-read-only-this-org-file-uses-a-structure-tine": {};
   "page-ui-rename-failed": { "value1": string | number };
   "page-ui-show-tagged-blocks-as-a-table": {};
+  "page-ui-similar-compare": {};
   "page-ui-similar-exact": {};
   "page-ui-similar-exact-title": {};
   "page-ui-similar-ignore": {};

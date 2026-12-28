@@ -1506,6 +1506,19 @@ export function clearSettingsTabRequest() {
   setSettingsTabRequest(null);
 }
 
+// A block's duplicate-resource row can jump straight to Settings → Files and
+// ask the panel to scan once, so the user does not have to find and press Scan.
+let duplicateAssetScanRequested = false;
+export function openDuplicateAssetSettings(): void {
+  duplicateAssetScanRequested = true;
+  openSettings("files");
+}
+export function takeDuplicateAssetScanRequest(): boolean {
+  const pending = duplicateAssetScanRequested;
+  duplicateAssetScanRequested = false;
+  return pending;
+}
+
 export const [helpPopupOpen, setHelpPopupOpen] = createSignal(false);
 export function toggleHelpPopup() {
   setHelpPopupOpen((open) => !open);

@@ -6,7 +6,7 @@ import { createGraphResource } from "../graphResource";
 import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
-import { openSimilarOverview } from "../similarOverviewState";
+import { openSimilarOverview, openSimilarOverviewPair } from "../similarOverviewState";
 import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
@@ -44,6 +44,10 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
   });
   const hasIgnored = createMemo(() => ignoredSimilarPairs()
     .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
+  const compare = (item: SimilarPage) => {
+    const page = current();
+    openSimilarOverviewPair({ name: page.name, kind: page.kind }, { name: item.name, kind: item.kind });
+  };
   const ignore = (item: SimilarPage) => {
     const key = pairKey(current(), item);
     if (!ignoreSimilarPair(current(), item)) return;
@@ -60,6 +64,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
                 <PageRef name={item.name} alias={item.name} />
+                <button
+                  type="button"
+                  class="similar-chip-compare"
+                  title={t("page-ui-similar-compare")}
+                  aria-label={t("page-ui-similar-compare")}
+                  onClick={() => compare(item)}
+                >⇄</button>
                 <button
                   type="button"
                   class="similar-chip-ignore"
@@ -81,6 +92,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                 <PageRef name={item.name} alias={item.name} />
                 <button
                   type="button"
+                  class="similar-chip-compare"
+                  title={t("page-ui-similar-compare")}
+                  aria-label={t("page-ui-similar-compare")}
+                  onClick={() => compare(item)}
+                >⇄</button>
+                <button
+                  type="button"
                   class="similar-chip-ignore"
                   title={t("page-ui-similar-ignore")}
                   aria-label={t("page-ui-similar-ignore")}
@@ -98,6 +116,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation="topic">
                 <PageRef name={item.name} alias={item.name} />
+                <button
+                  type="button"
+                  class="similar-chip-compare"
+                  title={t("page-ui-similar-compare")}
+                  aria-label={t("page-ui-similar-compare")}
+                  onClick={() => compare(item)}
+                >⇄</button>
                 <button
                   type="button"
                   class="similar-chip-ignore"

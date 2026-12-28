@@ -71,12 +71,15 @@ page-ui-similar-topic-title = Pages that share the main topic words of this page
 page-ui-similar-topic = Related topic
 page-ui-similar-open-overview = All similar pages
 page-ui-similar-ignore = Ignore this pair
+page-ui-similar-compare = Compare this pair side by side
 page-ui-similar-ignore-toast = Ignored similarity with { $name }.
 page-ui-similar-ignore-cluster-toast = Ignored { $count } similar-page links.
 # Duplicate-resource hints under a block that references an asset.
 block-duplicate-assets-label = Duplicate resources
 block-duplicate-assets-title = Other resources whose content is identical to a resource referenced by this block. Click one to open it.
 block-duplicate-assets-item-title = { $name } has the same content as { $source }. Click to open this resource.
+block-duplicate-assets-manage = Manage
+block-duplicate-assets-manage-title = Open Settings › Files and scan duplicate resources.
 block-duplicate-assets-trash-title = Move the unreferenced duplicate { $name } to the recoverable trash.
 similar-overview-title = Similar pages
 similar-overview-close = Close

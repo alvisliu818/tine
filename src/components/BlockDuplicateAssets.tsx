@@ -11,6 +11,7 @@ import {
   type BlockDuplicateAsset,
 } from "../duplicateAssetIndex";
 import { reportLinkOpenFailure } from "./ExternalLink";
+import { openDuplicateAssetSettings } from "../ui";
 
 /** Duplicate resources shown directly under a block that references a resource
  *  with content-identical copies. Clicking a name opens that asset; an
@@ -89,6 +90,16 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
             </span>
           )}
         </For>
+        <button
+          type="button"
+          class="block-duplicate-assets-manage"
+          data-duplicate-assets-manage
+          title={t("block-duplicate-assets-manage-title")}
+          onClick={(event) => {
+            event.stopPropagation();
+            openDuplicateAssetSettings();
+          }}
+        >{t("block-duplicate-assets-manage")}</button>
       </div>
     </Show>
   );

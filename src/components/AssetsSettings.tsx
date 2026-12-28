@@ -9,7 +9,7 @@ import { bindingCurrent, captureBinding, graphScopedSignal, refuseStaleWrite } f
 import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned } from "../owned";
 import { reportUiFailure } from "../uiFailure";
 import { pushToast } from "../toasts";
-import { closeSettings } from "../ui";
+import { closeSettings, takeDuplicateAssetScanRequest } from "../ui";
 import { openPage } from "../router";
 import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
@@ -255,7 +255,6 @@ export function AssetsTab(): JSX.Element {
     });
   };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
-  onMount(() => { void refreshTrashStats(); });
 
   const fmtSize = (n: number) => t("settings-prose-file-size", n >= 1 << 20 ? { value: (n / (1 << 20)).toFixed(1), unit: "MB" } : n >= 1024 ? { value: String(Math.round(n / 1024)), unit: "KB" } : { value: String(n), unit: "B" });
   const fmtDate = (secs: number | null) => secs == null ? "" : new Date(secs * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -310,6 +309,11 @@ export function AssetsTab(): JSX.Element {
       if (owner()) setDupBusy(false);
     }
   };
+
+  onMount(() => {
+    void refreshTrashStats();
+    if (takeDuplicateAssetScanRequest()) void refreshDuplicates();
+  });
 
   const open = async (a: AssetInfo) => {
     const binding = captureBinding();
