@@ -7,7 +7,7 @@ import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
-import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair } from "../similarIgnored";
+import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
@@ -42,6 +42,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
       topic: items.filter((item) => item.relation === "topic"),
     };
   });
+  const allItems = createMemo(() => [...groups().exact, ...groups().near, ...groups().topic]);
   const hasIgnored = createMemo(() => ignoredSimilarPairs()
     .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
   const compare = (item: SimilarPage) => {
@@ -58,6 +59,17 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     if (!ignoreSimilarPair(current(), item)) return;
     pushToast(t("page-ui-similar-ignore-toast", { name: item.name }), "info", {
       action: { label: t("toasts-undo"), run: () => unignoreSimilarPair(key) },
+    });
+  };
+  const ignoreAll = () => {
+    const page = current();
+    const keys: string[] = [];
+    for (const item of allItems()) {
+      if (ignoreSimilarPair(page, item)) keys.push(pairKey(page, item));
+    }
+    if (keys.length === 0) return;
+    pushToast(t("page-ui-similar-ignore-cluster-toast", { count: keys.length }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreSimilarPairs(keys) },
     });
   };
   return (
@@ -169,6 +181,11 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
       </Show>
       <Show when={(groups().exact.length > 0 || groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>
         <div class="page-similar-footer">
+          <Show when={allItems().length > 0}>
+            <button type="button" class="similar-ignore-all" onClick={ignoreAll}>
+              {t("page-ui-similar-ignore-all", { count: allItems().length })}
+            </button>
+          </Show>
           <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
             {t("page-ui-similar-open-overview")}
           </button>

@@ -598,6 +598,7 @@ settings-ui-duplicate-merge-all-error = Couldn't merge all duplicate groups.
 settings-ui-ignore-duplicate-group = Ignore group
 settings-ui-duplicate-group-ignored-toast = Ignored a duplicate group of { $count } files.
 settings-ui-filter-duplicate-files = Filter by file name or referring page
+settings-ui-duplicate-filtered-scope-hint = Bulk actions apply to the { $count } duplicate groups shown by the current search and filter.
 settings-ui-filter-duplicate-groups = Filter duplicate groups
 settings-ui-dup-filter-all = All
 settings-ui-dup-filter-cleanable = Cleanable

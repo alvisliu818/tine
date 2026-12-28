@@ -324,6 +324,8 @@ export function AssetsTab(): JSX.Element {
       return true;
     });
   };
+  const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
+  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all";
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
     { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
@@ -448,8 +450,7 @@ export function AssetsTab(): JSX.Element {
       if (alive) setMergeBusy(false);
     }
   };
-  const mergeAllGroups = async () => {
-    const groups = duplicateGroups();
+  const mergeAllGroups = async (groups: DuplicateAssetGroup[] = duplicateGroups()) => {
     if (!groups.length || actionBusy()) return;
     if (duplicateScan() === null) return refuseStaleWrite("Merging duplicate assets");
     const binding = captureBinding();
@@ -629,22 +630,22 @@ export function AssetsTab(): JSX.Element {
         <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={actionBusy()} onClick={() => void refreshDuplicates()}>
           {dupBusy() ? t("settings-scanning") : dupScanned() ? t("settings-rescan") : t("settings-scan-for-duplicates")}
         </button>
-        <Show when={duplicateCleanupCount() > 0}>
+        <Show when={visibleCleanupCount() > 0}>
           <button
             class="settings-btn"
             style={{ "margin-left": "8px" }}
             disabled={actionBusy()}
-            onClick={() => void trashDuplicateCopies(duplicateGroups())}
-          >{deduping() ? t("settings-trashing-assets") : t("settings-ui-clean-all-duplicate-copies", { count: duplicateCleanupCount() })}</button>
+            onClick={() => void trashDuplicateCopies(shownDuplicateGroups())}
+          >{deduping() ? t("settings-trashing-assets") : t("settings-ui-clean-all-duplicate-copies", { count: visibleCleanupCount() })}</button>
         </Show>
-        <Show when={duplicateGroups().length > 0}>
+        <Show when={shownDuplicateGroups().length > 0}>
           <button
             class="settings-btn"
             style={{ "margin-left": "8px" }}
             disabled={actionBusy()}
             title={t("settings-ui-duplicate-merge-all-title")}
-            onClick={() => void mergeAllGroups()}
-          >{mergingAll() ? t("settings-ui-duplicate-merge-busy") : t("settings-ui-duplicate-merge-all", { count: duplicateGroups().length })}</button>
+            onClick={() => void mergeAllGroups(shownDuplicateGroups())}
+          >{mergingAll() ? t("settings-ui-duplicate-merge-busy") : t("settings-ui-duplicate-merge-all", { count: shownDuplicateGroups().length })}</button>
         </Show>
       </div>
       <Show when={mergeAllJob()}>
@@ -680,6 +681,11 @@ export function AssetsTab(): JSX.Element {
               size: fmtSize(duplicateWasted()),
             })}
           </div>
+          <Show when={dupScopeFiltered()}>
+            <div class="settings-hint settings-block" data-dup-scope-hint>
+              {t("settings-ui-duplicate-filtered-scope-hint", { count: shownDuplicateGroups().length })}
+            </div>
+          </Show>
           <div class="settings-dup-controls">
             <input
               type="search"

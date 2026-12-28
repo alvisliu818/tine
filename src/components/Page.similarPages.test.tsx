@@ -133,6 +133,33 @@ it("opens the merge preview directly from a page-header chip", async () => {
   } finally { dispose(); }
 });
 
+it("ignores all page-header similar rows at once with one undo", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(3));
+    const ignoreAll = host.querySelector<HTMLButtonElement>(".similar-ignore-all")!;
+    expect(ignoreAll.textContent).toBe("Ignore all (3)");
+    ignoreAll.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(0));
+    expect(host.querySelector(".similar-ignore-all")).toBeNull();
+    const undoToast = toasts().find((toast) => toast.action)!;
+    expect(undoToast.message).toBe("Ignored 3 similar-page links.");
+    undoToast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(3));
+    expect(host.querySelector(".similar-ignore-all")?.textContent).toBe("Ignore all (3)");
+  } finally { dispose(); }
+});
+
 it("hides both rows when a page has no similar pages", async () => {
   await pagesGraph();
   const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({ name: "Target", items: [] });

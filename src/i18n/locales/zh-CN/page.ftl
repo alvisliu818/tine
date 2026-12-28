@@ -106,6 +106,7 @@ page-ui-similar-topic-title = 与当前页面主题词汇相近的文件。
 page-ui-similar-topic = 主题相近
 page-ui-similar-open-overview = 全部相似文档
 page-ui-similar-ignore = 忽略此关联
+page-ui-similar-ignore-all = 全部忽略（{ $count }）
 page-ui-similar-compare = 并排对比这两个文件
 page-ui-similar-merge = 将这篇文档合并到当前文档…
 page-ui-similar-ignore-toast = 已忽略与 { $name } 的相似关联。

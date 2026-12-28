@@ -857,6 +857,7 @@ settings-ui-duplicate-merge-all-error = 无法合并全部重复组。
 settings-ui-ignore-duplicate-group = 忽略此组
 settings-ui-duplicate-group-ignored-toast = 已忽略包含 { $count } 个文件的重复分组。
 settings-ui-filter-duplicate-files = 按文件名或引用页面筛选
+settings-ui-duplicate-filtered-scope-hint = 批量操作仅作用于当前搜索与筛选显示的 { $count } 个重复组。
 settings-ui-filter-duplicate-groups = 筛选重复分组
 settings-ui-dup-filter-all = 全部
 settings-ui-dup-filter-cleanable = 可清理

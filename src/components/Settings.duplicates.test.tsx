@@ -332,6 +332,29 @@ it("filters duplicate groups by referring page name", async () => {
   } finally { dispose(); }
 });
 
+it("scopes bulk duplicate actions to the groups shown by the current search and filter", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, UNREFERENCED_GROUP, FULLY_REFERENCED_GROUP]);
+    vi.spyOn(backend(), "onAssetTrashProgress").mockResolvedValue(() => {});
+    const trash = vi.spyOn(backend(), "trashOrphanAssets").mockResolvedValue({
+      moved: 1, kept: 0, failed: 0, processed: 1,
+    });
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "photo";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.querySelector("[data-dup-scope-hint]")?.textContent)
+      .toBe("Bulk actions apply to the 1 duplicate groups shown by the current search and filter.");
+    const buttons = () => [...root.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons().find((button) => button.textContent === "Merge all groups (1)")).toBeTruthy();
+    const clean = buttons().find((button) => button.textContent === "Clean redundant copies (1)")!;
+    clean.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
+    expect(trash.mock.calls[0][0]).toEqual(["photo-copy.png"]);
+  } finally { dispose(); }
+});
+
 it("opens a referring page and closes Settings", async () => {
   const { root, dispose } = mount();
   try {

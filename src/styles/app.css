@@ -3815,16 +3815,23 @@ html[data-system-insets="native-viewport"] {
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
 }
 .page-similar-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
   margin: -4px 0 8px;
 }
+.similar-ignore-all,
 .similar-overview-open {
   border: none;
   background: none;
   padding: 0;
+  font: inherit;
   font-size: 11.5px;
   color: var(--text-muted);
   cursor: pointer;
 }
+.similar-ignore-all:hover,
 .similar-overview-open:hover {
   color: var(--link-color);
   text-decoration: underline;

@@ -1712,6 +1712,7 @@ export interface MessageArgs {
   "page-ui-similar-exact": {};
   "page-ui-similar-exact-title": {};
   "page-ui-similar-ignore": {};
+  "page-ui-similar-ignore-all": { "count": string | number };
   "page-ui-similar-ignore-cluster-toast": { "count": string | number };
   "page-ui-similar-ignore-toast": { "name": string | number };
   "page-ui-similar-merge": {};
@@ -3156,6 +3157,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-assets-hint": {};
   "settings-ui-duplicate-assets-moved": { "count": number };
   "settings-ui-duplicate-assets-summary": { "copies": number; "groups": number; "size": string | number };
+  "settings-ui-duplicate-filtered-scope-hint": { "count": string | number };
   "settings-ui-duplicate-group-ignored-toast": { "count": string | number };
   "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
   "settings-ui-duplicate-journal-days": {};
