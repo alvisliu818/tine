@@ -3222,12 +3222,15 @@ export interface MessageArgs {
   "settings-ui-duplicate-merge-all-progress": { "done": string | number; "total": string | number };
   "settings-ui-duplicate-merge-all-title": {};
   "settings-ui-duplicate-merge-busy": {};
+  "settings-ui-duplicate-merge-confirm": { "count": number; "keeper": string | number; "pages": number };
+  "settings-ui-duplicate-merge-confirm-trash": { "count": number; "keeper": string | number };
   "settings-ui-duplicate-merge-done": { "count": string | number; "keeper": string | number; "links": string | number; "pages": string | number };
   "settings-ui-duplicate-merge-error": { "value1": string | number };
   "settings-ui-duplicate-merge-failed": { "count": string | number };
   "settings-ui-duplicate-merge-keeper": {};
   "settings-ui-duplicate-merge-keeper-badge": {};
   "settings-ui-duplicate-merge-kept": { "count": string | number };
+  "settings-ui-duplicate-merge-ok": {};
   "settings-ui-duplicate-merge-title": {};
   "settings-ui-duplicate-pages": {};
   "settings-ui-edit": {};
@@ -3269,6 +3272,7 @@ export interface MessageArgs {
   "settings-ui-ignored-duplicate-restore": {};
   "settings-ui-ignored-duplicate-restore-all": {};
   "settings-ui-ignored-duplicate-restore-filtered": { "count": string | number };
+  "settings-ui-ignored-duplicate-restored-one-toast": { "name": string | number };
   "settings-ui-ignored-duplicate-search": {};
   "settings-ui-in-the-quick-capture-window-on-enter-files-the": {};
   "settings-ui-interface-size": {};
@@ -3679,6 +3683,7 @@ export interface MessageArgs {
   "similar-overview-pages-less": {};
   "similar-overview-pages-more": { "count": string | number };
   "similar-overview-restored-all-toast": { "count": string | number };
+  "similar-overview-restored-one-toast": { "a": string | number; "b": string | number };
   "similar-overview-search": {};
   "similar-overview-sort-default": {};
   "similar-overview-sort-label": {};

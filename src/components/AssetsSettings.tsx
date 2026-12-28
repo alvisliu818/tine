@@ -16,6 +16,7 @@ import {
   duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
   restoreIgnoredDuplicateGroups, snapshotIgnoredDuplicateGroups,
   unignoreAllDuplicateGroups, unignoreDuplicateGroup, unignoreDuplicateGroups,
+  type IgnoredDuplicateGroup,
 } from "../duplicateAssetsIgnored";
 import type {
   AssetInfo, AssetReferrer, DuplicateAssetCopy, DuplicateAssetGroup, TrashStats,
@@ -423,6 +424,13 @@ export function AssetsTab(): JSX.Element {
       action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
     });
   };
+  const restoreIgnoredGroup = (entry: IgnoredDuplicateGroup) => {
+    const snapshot = [{ key: entry.key, names: [...entry.names], at: entry.at }];
+    unignoreDuplicateGroup(entry.key);
+    pushToast(msg("settings-ui-ignored-duplicate-restored-one-toast", { name: entry.names.join(" · ") }), "info", {
+      action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
+    });
+  };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
 
   const fmtSize = (n: number) => t("settings-prose-file-size", n >= 1 << 20 ? { value: (n / (1 << 20)).toFixed(1), unit: "MB" } : n >= 1024 ? { value: String(Math.round(n / 1024)), unit: "KB" } : { value: String(n), unit: "B" });
@@ -493,6 +501,27 @@ export function AssetsTab(): JSX.Element {
     if (!keeper || !group.copies.some((copy) => copy.name === keeper) || others.length === 0) return;
     const binding = captureBinding();
     const owner = bindingOwner();
+    if (!owner()) return refuseStaleWrite("Merging duplicate assets");
+    const referrerPages = new Set<string>();
+    for (const copy of group.copies) {
+      if (copy.name === keeper) continue;
+      for (const ref of copy.referenced_by) referrerPages.add(`${ref.kind}\0${ref.name}`);
+    }
+    const confirmed = await readOwned(owner, backend().confirm(
+      referrerPages.size > 0
+        ? t("settings-ui-duplicate-merge-confirm", {
+            count: others.length,
+            keeper,
+            pages: referrerPages.size,
+          })
+        : t("settings-ui-duplicate-merge-confirm-trash", {
+            count: others.length,
+            keeper,
+          }),
+      { okLabel: t("settings-ui-duplicate-merge-ok"), cancelLabel: t("confirm-cancel") },
+    ));
+    if (confirmed.kind === "stale" || !confirmed.value) return;
+    if (!bindingCurrent(binding)) return;
     setMergeBusy(true);
     try {
       if (!(await flushAll())) {
@@ -1049,7 +1078,7 @@ export function AssetsTab(): JSX.Element {
                   {(entry) => (
                     <div class="settings-duplicate-ignored-row">
                       <span class="mono">{entry.names.join(" · ")}</span>
-                      <button type="button" class="settings-btn" onClick={() => unignoreDuplicateGroup(entry.key)}>
+                      <button type="button" class="settings-btn" onClick={() => restoreIgnoredGroup(entry)}>
                         {t("settings-ui-ignored-duplicate-restore")}
                       </button>
                     </div>

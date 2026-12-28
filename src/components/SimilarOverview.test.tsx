@@ -273,6 +273,25 @@ it("ignores clusters and topic pairs, shows the ignored list and restores them",
   } finally { dispose(); }
 });
 
+it("offers one-click undo after restoring a single ignored pair", async () => {
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [], more_clusters: 0, topics: [], more_topics: 0,
+  });
+  ignoreSimilarPair({ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" });
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(1));
+    (host.querySelector(".similar-overview-unignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")).toBeNull());
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored ignored pair: Origin ↔ Copy");
+    toast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(1));
+    expect(host.querySelector(".similar-overview-ignored-row")?.textContent).toContain("Origin");
+  } finally { dispose(); }
+});
+
 it("shows 20 ignored pairs at first and restores all with undo", async () => {
   vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
     clusters: [], more_clusters: 0, topics: [], more_topics: 0,

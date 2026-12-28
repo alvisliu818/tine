@@ -217,6 +217,7 @@ similar-overview-ignored-less = 收起
 similar-overview-ignored-search = 搜索已忽略的关联
 similar-overview-ignored-no-match = 没有符合搜索条件的已忽略关联。
 similar-overview-restored-all-toast = 已恢复 { $count } 条忽略的关联。
+similar-overview-restored-one-toast = 已恢复忽略的关联：{ $a } ↔ { $b }。
 similar-overview-compare = 比对
 similar-overview-back = 返回相似文档
 similar-compare-title = 内容比对

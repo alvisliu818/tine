@@ -583,6 +583,20 @@ settings-ui-duplicate-group-summary = { $count } identical files · { $size } ea
 settings-ui-clean-duplicate-copies = Clean redundant copies
 settings-ui-duplicate-merge-keeper = Keep
 settings-ui-duplicate-merge-action = Merge & rewrite links
+settings-ui-duplicate-merge-ok = Merge
+settings-ui-duplicate-merge-confirm =
+    Merge { $count ->
+        [one] 1 duplicate copy
+       *[other] { $count } duplicate copies
+    } into “{ $keeper }” and rewrite links in { $pages ->
+        [one] 1 page
+       *[other] { $pages } pages
+    }?
+settings-ui-duplicate-merge-confirm-trash =
+    Move { $count ->
+        [one] 1 duplicate copy
+       *[other] { $count } duplicate copies
+    } to trash and keep “{ $keeper }”?
 settings-ui-duplicate-merge-busy = Merging…
 settings-ui-duplicate-merge-title = Move the other copies to the recoverable trash and rewrite every page link to the kept copy.
 settings-ui-duplicate-merge-done = Kept { $keeper }: moved { $count } copies to trash and rewrote { $links } links in { $pages } pages.
@@ -630,6 +644,7 @@ settings-ui-ignored-duplicate-less = Show less
 settings-ui-ignored-duplicate-search = Search ignored duplicate groups by file name
 settings-ui-ignored-duplicate-no-match = No ignored duplicate groups match this search.
 settings-ui-duplicate-groups-restored-toast = Restored { $count } ignored duplicate groups.
+settings-ui-ignored-duplicate-restored-one-toast = Restored ignored duplicate group: { $name }
 settings-ui-dup-ref-more = Show { $count } more pages
 settings-ui-dup-ref-less = Show less
 settings-ui-dup-copies-more = Show { $count } more copies

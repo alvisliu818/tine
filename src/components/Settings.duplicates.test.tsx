@@ -100,6 +100,7 @@ it("merges a duplicate group into the chosen keeper with link rewriting", async 
     .mockResolvedValueOnce([FULLY_REFERENCED_GROUP])
     .mockResolvedValue([]);
   vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
   const merge = vi.spyOn(backend(), "mergeDuplicateAssets").mockResolvedValue({
     keeper: "ref-two.png",
     rewrittenPages: 1,
@@ -129,10 +130,44 @@ it("merges a duplicate group into the chosen keeper with link rewriting", async 
     const button = root.querySelector<HTMLButtonElement>(".settings-dup-merge-btn")!;
     expect(button.textContent).toBe("Merge & rewrite links");
     button.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const message = confirm.mock.calls[0][0];
+    expect(message).toBe("Merge 1 duplicate copy into “ref-two.png” and rewrite links in 1 page?");
+    expect(confirm.mock.calls[0][1]).toMatchObject({ okLabel: "Merge", cancelLabel: "Cancel" });
     await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("ref-two.png", ["ref-one.png"], expect.any(Number)));
     await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(toasts().some((toast) => toast.message.includes("Kept ref-two.png"))).toBe(true));
     await vi.waitFor(() => expect(root.textContent).toContain("No duplicate media"));
+  } finally { dispose(); }
+});
+
+it("does not merge a single duplicate group when confirmation is cancelled", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(false);
+    const merge = vi.spyOn(backend(), "mergeDuplicateAssets");
+    root.querySelector<HTMLButtonElement>(".settings-dup-merge-btn")!.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toContain("1 duplicate copy");
+    expect(confirm.mock.calls[0][0]).toContain("photo.png");
+    await Promise.resolve();
+    expect(merge).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it("uses trash wording when a single merge group has no referring pages", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [UNREFERENCED_GROUP]);
+    const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+    const merge = vi.spyOn(backend(), "mergeDuplicateAssets").mockResolvedValue({
+      keeper: "a.png", rewrittenPages: 0, rewrittenLinks: 0, trashed: ["b.png", "c.png"], kept: [], failed: [],
+    });
+    root.querySelector<HTMLButtonElement>(".settings-dup-merge-btn")!.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toBe("Move 2 duplicate copies to trash and keep “a.png”?");
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("a.png", ["b.png", "c.png"], expect.any(Number)));
   } finally { dispose(); }
 });
 
@@ -753,6 +788,25 @@ it("ignores and restores a duplicate group, and says when every group is ignored
     restore.click();
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
     expect(root.textContent).not.toContain("Ignored duplicate groups");
+  } finally { dispose(); }
+});
+
+it("offers one-click undo after restoring a single ignored duplicate group", async () => {
+  ignoreDuplicateGroup(["a.png", "b.png"]);
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const openIgnored = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Ignored duplicate groups (1)")!;
+    openIgnored.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(1));
+    root.querySelector<HTMLButtonElement>(".settings-duplicate-ignored-row button")!.click();
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Ignored duplicate groups"));
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored ignored duplicate group: a.png · b.png");
+    toast.action!.run();
+    await vi.waitFor(() => expect(root.textContent).toContain("Ignored duplicate groups (1)"));
+    await vi.waitFor(() => expect(root.querySelector(".settings-duplicate-ignored-row")?.textContent).toContain("a.png"));
   } finally { dispose(); }
 });
 

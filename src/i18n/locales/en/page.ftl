@@ -185,6 +185,7 @@ similar-overview-ignored-less = Show less
 similar-overview-ignored-search = Search ignored pairs
 similar-overview-ignored-no-match = No ignored pairs match this search.
 similar-overview-restored-all-toast = Restored { $count } ignored pairs.
+similar-overview-restored-one-toast = Restored ignored pair: { $a } ↔ { $b }
 similar-overview-compare = Compare
 similar-overview-back = Back to similar pages
 similar-compare-title = Compare pages

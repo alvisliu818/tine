@@ -21,7 +21,7 @@ import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs, pairKey,
-  restoreIgnoredSimilarPairs, snapshotIgnoredSimilarPairs,
+  restoreIgnoredSimilarPairs, snapshotIgnoredSimilarPairs, type SimilarIgnoredPair,
   unignoreAllSimilarPairs, unignoreSimilarPair, unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
 } from "../similarIgnored";
 import "./SimilarOverview.css";
@@ -279,6 +279,13 @@ function OverviewDialog(): JSX.Element {
     setIgnoredExpanded(false);
     setIgnoredQuery("");
     pushToast(t("similar-overview-restored-all-toast", { count }), "info", {
+      action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
+    });
+  };
+  const restoreIgnoredOne = (pair: SimilarIgnoredPair) => {
+    const snapshot = [{ key: pair.key, a: { ...pair.a }, b: { ...pair.b }, at: pair.at }];
+    unignoreSimilarPair(pair.key);
+    pushToast(t("similar-overview-restored-one-toast", { a: pair.a.name, b: pair.b.name }), "info", {
       action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
     });
   };
@@ -1266,7 +1273,7 @@ function OverviewDialog(): JSX.Element {
                                 <button
                                   type="button"
                                   class="similar-overview-unignore"
-                                  onClick={() => unignoreSimilarPair(pair.key)}
+                                  onClick={() => restoreIgnoredOne(pair)}
                                 >
                                   {t("similar-overview-unignore")}
                                 </button>
