@@ -1257,7 +1257,7 @@ function OverviewDialog(): JSX.Element {
                                 </button>
                               </Show>
                               <button type="button" class="similar-overview-unignore-all" onClick={restoreAllIgnored}>
-                                {t("similar-overview-unignore-all")}
+                                {t("similar-overview-unignore-all", { count: ignored().length })}
                               </button>
                             </span>
                           </div>

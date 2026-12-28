@@ -101,22 +101,34 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
     if (busy()) return;
     const items = duplicates();
     if (items.length === 0) return;
-    setProcessing(true);
     const binding = captureBinding();
     const owner = bindingOwner();
+    if (!owner) return;
+    const trashable = items.filter((item) => item.trashable);
+    const mergeItems = items.filter((item) => !item.trashable);
+    const message = trashable.length > 0 && mergeItems.length > 0
+      ? t("block-duplicate-assets-process-confirm", { trash: trashable.length, merge: mergeItems.length })
+      : trashable.length > 0
+        ? t("block-duplicate-assets-process-confirm-trash", { count: trashable.length })
+        : t("block-duplicate-assets-process-confirm-merge", { count: mergeItems.length });
+    const confirmed = await readOwned(owner, backend().confirm(message, {
+      okLabel: t("block-duplicate-assets-process-ok"),
+      cancelLabel: t("confirm-cancel"),
+    }));
+    if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding)) return;
+    setProcessing(true);
     let removed = 0;
     let pages = 0;
     let links = 0;
     let kept = 0;
     let failed = 0;
     try {
-      const mergeItems = items.filter((item) => !item.trashable);
       if (mergeItems.length > 0 && !(await flushAll())) {
         if (bindingCurrent(binding)) pushToast(t("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
         return;
       }
       if (!bindingCurrent(binding)) return;
-      for (const asset of items.filter((item) => item.trashable)) {
+      for (const asset of trashable) {
         if (!bindingCurrent(binding)) return;
         try {
           const result = await writeOwned(owner, backend().trashAsset(asset.name, binding.backendGeneration));

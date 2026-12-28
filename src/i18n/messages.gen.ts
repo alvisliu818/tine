@@ -105,7 +105,11 @@ export interface MessageArgs {
   "block-duplicate-assets-more": { "count": string | number };
   "block-duplicate-assets-process-all": {};
   "block-duplicate-assets-process-all-title": {};
+  "block-duplicate-assets-process-confirm": { "merge": number; "trash": number };
+  "block-duplicate-assets-process-confirm-merge": { "count": number };
+  "block-duplicate-assets-process-confirm-trash": { "count": number };
   "block-duplicate-assets-process-done": { "count": string | number; "links": string | number; "pages": string | number };
+  "block-duplicate-assets-process-ok": {};
   "block-duplicate-assets-processing": {};
   "block-duplicate-assets-title": {};
   "block-duplicate-assets-trash-title": { "name": string | number };
@@ -3277,7 +3281,7 @@ export interface MessageArgs {
   "settings-ui-ignored-duplicate-more": { "count": string | number };
   "settings-ui-ignored-duplicate-no-match": {};
   "settings-ui-ignored-duplicate-restore": {};
-  "settings-ui-ignored-duplicate-restore-all": {};
+  "settings-ui-ignored-duplicate-restore-all": { "count": string | number };
   "settings-ui-ignored-duplicate-restore-filtered": { "count": string | number };
   "settings-ui-ignored-duplicate-restored-one-toast": { "name": string | number };
   "settings-ui-ignored-duplicate-search": {};
@@ -3726,7 +3730,7 @@ export interface MessageArgs {
   "similar-overview-twins-section": { "count": string | number };
   "similar-overview-twins-unsupported": {};
   "similar-overview-unignore": {};
-  "similar-overview-unignore-all": {};
+  "similar-overview-unignore-all": { "count": string | number };
   "similar-overview-unignore-filtered": { "count": string | number };
   "smooth-scroll-could-not-load-smooth-scrolling-preference": {};
   "source-page-is-no-longer-there": { "not_done": string | number; "page": string | number };

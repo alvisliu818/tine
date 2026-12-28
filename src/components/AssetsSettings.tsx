@@ -1155,7 +1155,7 @@ export function AssetsTab(): JSX.Element {
                 </button>
               </Show>
               <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={restoreAllIgnoredGroups}>
-                {t("settings-ui-ignored-duplicate-restore-all")}
+                {t("settings-ui-ignored-duplicate-restore-all", { count: ignoredDuplicateGroups().length })}
               </button>
             </Show>
           </div>

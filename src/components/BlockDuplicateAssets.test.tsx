@@ -225,6 +225,7 @@ it("handles all duplicate copies under a block in one action", async () => {
       : copy),
   }));
   vi.spyOn(backend(), "listDuplicateAssets").mockImplementation(async () => groups);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
   const trash = vi.spyOn(backend(), "trashAsset").mockImplementation(async (name: string) => {
     groups = groups.map((group) => ({
       ...group,
@@ -252,12 +253,35 @@ it("handles all duplicate copies under a block in one action", async () => {
     const all = host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")!;
     expect(all.textContent).toBe("Handle all");
     all.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toBe(
+      "Handle all 1 unreferenced copy and merge 1 referenced copy? Removed copies move to the recoverable trash and links in all pages are rewritten.",
+    );
+    expect(confirm.mock.calls[0][1]).toMatchObject({ okLabel: "Handle all", cancelLabel: "Cancel" });
     await vi.waitFor(() => expect(trash).toHaveBeenCalledWith("nested/photo-2.png", expect.anything()));
     await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("photo.png", ["photo-copy.png"], expect.any(Number)));
     await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
     expect(toasts().some((toast) =>
       toast.kind === "success" && toast.message.includes("Handled 2 duplicate copies")
     )).toBe(true);
+  } finally { dispose(); }
+});
+
+it("does not handle duplicate copies when the block confirmation is cancelled", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(false);
+  const trash = vi.spyOn(backend(), "trashAsset");
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets");
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")!.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toBe("Move 2 unreferenced duplicate copies to the recoverable trash?");
+    await Promise.resolve();
+    expect(trash).not.toHaveBeenCalled();
+    expect(merge).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")?.textContent).toBe("Handle all");
   } finally { dispose(); }
 });
 
@@ -289,8 +313,10 @@ it("shows the first 8 duplicate resources under a block and expands or collapses
     await vi.waitFor(() => expect(chipNames(host)).toHaveLength(8));
     expect(toggle.textContent).toBe("Show 1 more");
     // "Handle all" still covers every copy, not only the visible eight.
+    const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
     const trash = vi.spyOn(backend(), "trashAsset").mockResolvedValue("trashed" as const);
     host.querySelector<HTMLButtonElement>("[data-duplicate-assets-process-all]")!.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(9));
   } finally { dispose(); }
 });

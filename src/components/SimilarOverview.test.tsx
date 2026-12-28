@@ -362,6 +362,7 @@ it("shows 20 ignored pairs at first and restores all with undo", async () => {
     await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(20));
     expect(host.querySelector("[data-similar-ignored-toggle]")?.textContent).toBe("Show remaining 1");
 
+    expect(host.querySelector(".similar-overview-unignore-all")?.textContent).toBe("Restore all (21)");
     (host.querySelector(".similar-overview-unignore-all") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")).toBeNull());
     const toast = toasts().find((entry) => entry.action)!;
@@ -393,6 +394,7 @@ it("restores only ignored pairs matching the search and supports undo", async ()
     await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(3));
     const restoreShown = host.querySelector<HTMLButtonElement>("[data-similar-unignore-shown]")!;
     expect(restoreShown.textContent).toBe("Restore shown (3)");
+    expect(host.querySelector("[data-similar-unignore-shown] + .similar-overview-unignore-all")?.textContent).toBe("Restore all (21)");
     restoreShown.click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")?.textContent).toContain("Ignored pairs (18)"));
     expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(18);

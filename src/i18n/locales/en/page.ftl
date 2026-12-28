@@ -93,6 +93,25 @@ block-duplicate-assets-manage-title = Open Settings › Files and scan duplicate
 block-duplicate-assets-view-title = Open Settings › Files filtered to the duplicate group for { $source }.
 block-duplicate-assets-process-all = Handle all
 block-duplicate-assets-process-all-title = Move unreferenced duplicate copies to the recoverable trash and merge still-referenced copies into this block's resource, rewriting all page links.
+block-duplicate-assets-process-ok = Handle all
+block-duplicate-assets-process-confirm =
+    Handle all { $trash ->
+        [one] 1 unreferenced copy
+       *[other] { $trash } unreferenced copies
+    } and merge { $merge ->
+        [one] 1 referenced copy
+       *[other] { $merge } referenced copies
+    }? Removed copies move to the recoverable trash and links in all pages are rewritten.
+block-duplicate-assets-process-confirm-trash =
+    Move { $count ->
+        [one] 1 unreferenced duplicate copy
+       *[other] { $count } unreferenced duplicate copies
+    } to the recoverable trash?
+block-duplicate-assets-process-confirm-merge =
+    Merge { $count ->
+        [one] 1 referenced duplicate copy
+       *[other] { $count } referenced duplicate copies
+    } into the block's resources and rewrite links in all pages?
 block-duplicate-assets-processing = Handling…
 block-duplicate-assets-process-done = Handled { $count } duplicate copies; rewrote { $links } links in { $pages } pages.
 block-duplicate-assets-trash-title = Move the unreferenced duplicate { $name } to the recoverable trash.
@@ -180,7 +199,7 @@ similar-overview-all-ignored = All found similarities are currently ignored.
 similar-overview-ignored-section = Ignored pairs ({ $count })
 similar-overview-ignored-hint = Ignored pairs stay hidden in the page header and in this overview on this device until you restore them.
 similar-overview-unignore = Restore
-similar-overview-unignore-all = Restore all
+similar-overview-unignore-all = Restore all ({ $count })
 similar-overview-unignore-filtered = Restore shown ({ $count })
 similar-overview-ignored-more = Show remaining { $count }
 similar-overview-ignored-less = Show less

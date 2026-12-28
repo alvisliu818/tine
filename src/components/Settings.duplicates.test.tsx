@@ -505,8 +505,10 @@ it("shows 20 ignored duplicate groups at first and restores all with undo", asyn
     toggle.click();
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(20));
 
+    expect(root.textContent).toContain("Ignored duplicate groups (21)");
     const restoreAll = [...root.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Restore all")!;
+      .find((button) => button.textContent === "Restore all (21)")!;
+    expect(restoreAll).toBeTruthy();
     restoreAll.click();
     await vi.waitFor(() => expect(root.textContent).not.toContain("Ignored duplicate groups"));
     const toast = toasts().find((entry) => entry.action)!;
