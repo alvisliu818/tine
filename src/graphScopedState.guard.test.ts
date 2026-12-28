@@ -321,6 +321,8 @@ const CLASSIFIED_CONSUMERS: Record<string, string> = {
   "src/components/RightSidebar.tsx#rightSidebarFocusRequest": "scrolls and focuses the mounted card only; no graph write. The queued callback rechecks request identity, and graphScopedSignal clears the request on a graph switch",
   "src/components/CommentParts.tsx#replyFocusRequest": "focuses the mounted reply draft after editor teardown and consumes the request; no graph write. The graphScopedSignal reads null after binding invalidation, and the composer checks its own thread id, surface, request identity and connected input before focusing",
   "src/components/CommentResolutionScope.tsx#replyFocusRequest": "reveals resolved cards only in the mounted page that owns the requested root; no graph write. The graphScopedSignal reads null on binding invalidation, and this component's state dies with its page",
+  "src/components/Block.tsx#blockCompareSelection": "highlights the block chosen for comparison only; graphScopedSignal clears the selection at a graph switch, and this read never writes graph content",
+  "src/components/ContextMenu.tsx#blockCompareSelection": "reads the chosen comparison block to build synchronous menu actions; graphScopedSignal clears it on a graph switch, and the actions only change graph-scoped selection or open the read/edit dialog without writing graph files directly",
   "src/components/ContextMenu.tsx#contextMenu": "menu actions run synchronously on a click while the menu is mounted, and it is mounted only "
     + "while its target is bound (reads null after a switch). Every action that awaits before writing captures bindingOwner() first "
     + "and applies nothing when stale (make template, rename, delete, open file, copy as Markdown)",
@@ -377,6 +379,7 @@ describe("graph-scoped UI state (I-20)", () => {
       "src/commentActions.ts#paletteSelection",
       "src/components/AssetsSettings.tsx#duplicateScan",
       "src/components/AssetsSettings.tsx#orphanScan",
+      "src/components/BlockCompareDialog.tsx#blockCompareTarget",
       "src/components/CommentNamePrompt.tsx#commentNameRequest",
       "src/components/DatePicker.tsx#datePicker",
       "src/components/FormulaEditor.tsx#formulaEditor",

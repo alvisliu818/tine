@@ -310,3 +310,22 @@ git-history-loading-version = 正在读取所选版本…
 git-history-version-error = 读取该版本失败：{ $error }
 git-history-same = 这两个版本内容相同。
 git-history-compare-title = 版本对比
+
+# 块右键 → 比较两个块
+block-compare-title = 比较块
+block-compare-close = 关闭
+block-compare-left = 已选块
+block-compare-right = 对比块
+block-compare-modified = 已修改
+block-compare-readonly = 此块所在页面只读，无法在此修改内容。
+block-compare-missing = 此块已不存在。
+block-compare-stats = 新增 { $added } 行，删除 { $removed } 行
+block-compare-only-changes = 仅显示差异
+block-compare-diff = 行差异
+block-compare-same = 这两个块内容相同。
+block-compare-reset = 重置
+block-compare-cancel = 取消
+block-compare-save = 保存修改
+block-compare-saved = 已保存块修改。
+block-compare-content-changed = 比较期间块内容已在其他位置被修改，请关闭后重新打开比较。
+block-compare-selected-toast = 已选择该块用于比较，右键其他块即可比较。

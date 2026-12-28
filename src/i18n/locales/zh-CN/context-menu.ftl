@@ -229,3 +229,11 @@ context-menu-ui-convert-block-to-page-failed = 无法将块转为页面：{ $err
 context-menu-ui-flatten-children = 子块大纲拉平
 
 context-menu-ui-unflatten-children = 取消子块大纲拉平
+
+context-menu-compare-select = 选择以进行比较
+
+context-menu-compare-with-selected = 与已选块进行比较
+
+context-menu-compare-reselect = 改选此块以进行比较
+
+context-menu-compare-cancel = 取消选择以进行比较

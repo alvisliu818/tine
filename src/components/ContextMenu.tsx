@@ -13,6 +13,7 @@ import { contextMenu, closeContextMenu, zoomInto, openBlockInSidebar, openPageIn
 import { openInSidebarMenuLabel, sidebarOpenMode } from "../sidebarOpenMode";
 import { openShareDialog } from "../shareState";
 import { openGitHistory } from "../gitHistoryState";
+import { blockCompareSelection, clearBlockCompareSelection, openBlockCompare, selectBlockForCompare } from "../blockCompareState";
 import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
 import { pushToast } from "../toasts";
@@ -1358,6 +1359,39 @@ function favoriteAction(id: string): MenuAction {
     : { label: msg("favorites-block-action"), run: () => void favoriteBlock(id) };
 }
 
+function blockCompareActions(id: string): MenuAction[] {
+  const selected = blockCompareSelection()?.id;
+  const active = selected && docNode(selected) ? selected : null;
+  if (!active) {
+    return [{
+      label: msg("context-menu-compare-select"),
+      run: () => {
+        selectBlockForCompare(id);
+        pushToast(msg("block-compare-selected-toast"), "success");
+      },
+    }];
+  }
+  if (active === id) {
+    return [{
+      label: msg("context-menu-compare-cancel"),
+      run: () => clearBlockCompareSelection(),
+    }];
+  }
+  return [
+    {
+      label: msg("context-menu-compare-with-selected"),
+      run: () => openBlockCompare(active, id),
+    },
+    {
+      label: msg("context-menu-compare-reselect"),
+      run: () => {
+        selectBlockForCompare(id);
+        pushToast(msg("block-compare-selected-toast"), "success");
+      },
+    },
+  ];
+}
+
 function blockActions(id: string, x: number, y: number, commentSelection: ReturnType<typeof renderedSelectionIn> = null, row?: Element): MenuAction[] {
   const selected = selectedIds();
   const multi = selected.length > 1 && selected.includes(id);
@@ -1386,6 +1420,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
       ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
+      ...blockCompareActions(id),
       { label: msg("context-menu-ui-copy", { count: ids.length }), run: copy },
       {
         label: msg("context-menu-ui-copy-export-as"),
@@ -1400,6 +1435,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
+    ...blockCompareActions(id),
     // Margin dialogue (vision §3.7): comment on the words selected in this block.
     ...(!multi && docNode(commentParent)?.children.some(child => threadRootOf(child) === child) ? [{ label: msg("comment-collapse-all"), run: () => collapseComments(commentParent) }] : []),
     ...(commentSelection && !multi

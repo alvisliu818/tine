@@ -149,3 +149,7 @@ context-menu-ui-converted-block-to-page = Converted the block to page “{ $name
 context-menu-ui-convert-block-to-page-failed = Couldn't convert the block to a page: { $error }
 context-menu-ui-flatten-children = Flatten child outline
 context-menu-ui-unflatten-children = Unflatten child outline
+context-menu-compare-select = Select for comparison
+context-menu-compare-with-selected = Compare with selected block
+context-menu-compare-reselect = Use this block for comparison instead
+context-menu-compare-cancel = Clear comparison selection

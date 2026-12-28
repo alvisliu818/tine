@@ -296,3 +296,22 @@ git-history-loading-version = Loading the selected versions…
 git-history-version-error = Couldn't load this version: { $error }
 git-history-same = No differences between these two versions.
 git-history-compare-title = Version comparison
+
+# Block context menu → compare two blocks.
+block-compare-title = Compare blocks
+block-compare-close = Close
+block-compare-left = Selected block
+block-compare-right = Compared block
+block-compare-modified = Modified
+block-compare-readonly = This block's page is read-only; its content can't be edited here.
+block-compare-missing = This block no longer exists.
+block-compare-stats = +{ $added } added, -{ $removed } removed
+block-compare-only-changes = Only differences
+block-compare-diff = Line differences
+block-compare-same = No differences between these two blocks.
+block-compare-reset = Reset
+block-compare-cancel = Cancel
+block-compare-save = Save changes
+block-compare-saved = Block changes saved.
+block-compare-content-changed = A block changed elsewhere while this dialog was open. Close the dialog and compare again.
+block-compare-selected-toast = Block selected for comparison. Right-click another block to compare.

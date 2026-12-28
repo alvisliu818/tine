@@ -11,6 +11,7 @@ import { doc, setDoc } from "../document/model";
 import { closeContextMenu, closeExportModal, closePageProps, exportModal, openContextMenu, openPageContextMenu, pagePropsPanel } from "../ui";
 import { closeShareDialog, shareTarget } from "../shareState";
 import { closeGitHistory, gitHistoryTarget } from "../gitHistoryState";
+import { blockCompareSelection, blockCompareTarget, clearBlockCompareSelection, closeBlockCompare } from "../blockCompareState";
 import { clearTransientLayersForTest, dismissTopTransient } from "../transientLayers";
 import { backend } from "../backend";
 import { clearClipboardPayload, peekClipboardPayload } from "../clipboard";
@@ -163,6 +164,43 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       expect(menuLabels()).not.toContain("Split block content");
       expect(menuLabels()).not.toContain("Convert to page");
     } finally { dispose(); }
+  });
+
+  it("selects a block for comparison and offers comparing another block with it, including on read-only blocks", () => {
+    load();
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "leaf");
+      expect(menuLabels()).toContain("Select for comparison");
+      const select = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Select for comparison")!;
+      select.click();
+      expect(blockCompareSelection()?.id).toBe("leaf");
+
+      openContextMenu(10, 10, "child");
+      expect(menuLabels()).toContain("Compare with selected block");
+      expect(menuLabels()).toContain("Use this block for comparison instead");
+      const compare = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Compare with selected block")!;
+      compare.click();
+      expect(blockCompareTarget()).toEqual({ left: "leaf", right: "child" });
+      closeBlockCompare();
+
+      openContextMenu(10, 10, "leaf");
+      expect(menuLabels()).toContain("Clear comparison selection");
+      [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Clear comparison selection")!.click();
+      expect(blockCompareSelection()).toBeNull();
+
+      load(true);
+      openContextMenu(10, 10, "leaf");
+      expect(menuLabels()).toContain("Select for comparison");
+    } finally {
+      dispose();
+      clearBlockCompareSelection();
+      closeBlockCompare();
+      closeContextMenu();
+    }
   });
 
   it("toggles the flatten-children property from a block with children", () => {

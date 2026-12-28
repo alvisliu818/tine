@@ -83,6 +83,7 @@ import { pushToast } from "../toasts";
 import { copyBlockLink } from "./blockLinkCopy";
 import { editorAssets } from "../editor/editorAssets";
 import { notifyPastedBlockDuplicates, outlineBlockTexts } from "../duplicateChecks";
+import { blockCompareSelection } from "../blockCompareState";
 import { clipboardEventFlavors } from "../editor/clipboardFlavors";
 import { captureBinding, bindingCurrent } from "../binding";
 import { bindingOwner, graphOwner, readOwned } from "../owned";
@@ -381,6 +382,7 @@ export function Block(props: { id: string; hideRefCount?: boolean; forceExpanded
           "drop-child": dropInd()?.id === props.id && dropInd()?.position === "child",
           dragging: dragId() === props.id,
           selected: isSelected(props.id),
+          "compare-selected": blockCompareSelection()?.id === props.id,
           // Marks the row being edited; drives dim-mode's active-block spotlight.
           editing: editing(),
           "seen-changed": seenRow.changed(),
