@@ -104,6 +104,39 @@ it("loads more duplicate clusters and topic pairs when requested", async () => {
   } finally { dispose(); }
 });
 
+it("ignores only the rows shown by the active filter with one undo", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }] },
+      { relation: "near", score: 0.82, pages: [{ name: "A", kind: "page" }, { name: "B", kind: "page" }] },
+    ],
+    more_clusters: 0,
+    topics: [{ a: { name: "Ownership", kind: "page" }, b: { name: "Borrowing", kind: "page" }, score: 0.45 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelector("[data-similar-ignore-filtered]")).toBeNull();
+    (host.querySelector("[data-similar-filter='near']") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(0);
+    const ignoreShown = host.querySelector<HTMLButtonElement>("[data-similar-ignore-filtered]")!;
+    expect(ignoreShown.textContent).toBe("Ignore shown (1)");
+    ignoreShown.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(0));
+    expect(host.textContent).toContain("No rows match this filter.");
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Ignored 1 similar-page links.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(host.textContent).toContain("A");
+    expect(host.textContent).toContain("B");
+  } finally { dispose(); }
+});
+
 it("shows an empty state when the graph has no similar pages", async () => {
   vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
     clusters: [], more_clusters: 0, topics: [], more_topics: 0,

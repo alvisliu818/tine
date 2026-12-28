@@ -355,6 +355,30 @@ it("scopes bulk duplicate actions to the groups shown by the current search and 
   } finally { dispose(); }
 });
 
+it("sorts duplicate groups by file size, copy count or name", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, UNREFERENCED_GROUP, FULLY_REFERENCED_GROUP]);
+    const sort = root.querySelector<HTMLSelectElement>(".settings-dup-sort")!;
+    expect(sort.getAttribute("aria-label")).toBe("Sort duplicate groups");
+    const firstGroup = () => root.querySelector(".settings-duplicate-group")!.textContent ?? "";
+    sort.value = "size";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(firstGroup()).toContain("photo.png"));
+    sort.value = "copies";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(firstGroup()).toContain("a.png"));
+    sort.value = "name";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(firstGroup()).toContain("a.png"));
+    expect([...root.querySelectorAll(".settings-duplicate-group")].map((group) => group.textContent).join("\n"))
+      .toMatch(/a\.png[\s\S]*photo\.png[\s\S]*ref-one\.png/);
+    sort.value = "default";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(firstGroup()).toContain("photo.png"));
+  } finally { dispose(); }
+});
+
 it("ignores the duplicate groups shown by the filter with one undo", async () => {
   const { root, dispose } = mount();
   try {

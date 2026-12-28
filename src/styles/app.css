@@ -2846,6 +2846,19 @@ html[data-system-insets="native-viewport"] {
   outline: none;
   border-color: var(--link-color, #4a7);
 }
+.settings-dup-sort {
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+}
+.settings-dup-sort:focus {
+  outline: none;
+  border-color: var(--link-color, #4a7);
+}
 .settings-dup-filters {
   display: flex;
   flex-wrap: wrap;

@@ -103,6 +103,20 @@ function OverviewDialog(): JSX.Element {
       action: { label: t("toasts-undo"), run: () => unignoreSimilarPairs(keys) },
     });
   };
+  const ignoreFiltered = () => {
+    const shownClustersSnapshot = shownClusters();
+    const shownTopicsSnapshot = shownTopics();
+    const keys: string[] = [];
+    for (const cluster of shownClustersSnapshot) keys.push(...ignoreSimilarPairs(cluster.pages));
+    for (const pair of shownTopicsSnapshot) {
+      if (ignoreSimilarPair(pair.a, pair.b)) keys.push(pairKey(pair.a, pair.b));
+    }
+    const unique = [...new Set(keys)];
+    if (unique.length === 0) return;
+    pushToast(t("page-ui-similar-ignore-cluster-toast", { count: unique.length }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreSimilarPairs(unique) },
+    });
+  };
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
@@ -335,6 +349,16 @@ function OverviewDialog(): JSX.Element {
                               )}
                             </For>
                           </div>
+                          <Show when={filtering() && shownClusters().length + shownTopics().length > 0}>
+                            <button
+                              type="button"
+                              class="similar-overview-ignore-filtered"
+                              data-similar-ignore-filtered
+                              onClick={ignoreFiltered}
+                            >
+                              {t("similar-overview-ignore-filtered", { count: shownClusters().length + shownTopics().length })}
+                            </button>
+                          </Show>
                         </div>
                       </Show>
                       <Show when={shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>

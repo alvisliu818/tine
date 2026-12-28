@@ -101,6 +101,7 @@ similar-overview-filter-exact = Exact
 similar-overview-filter-near = Near
 similar-overview-filter-topic = Topic
 similar-overview-no-match = No rows match this filter.
+similar-overview-ignore-filtered = Ignore shown ({ $count })
 similar-overview-clusters = Duplicate groups
 similar-overview-topics = Related topics
 similar-overview-exact = Identical

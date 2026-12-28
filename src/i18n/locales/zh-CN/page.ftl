@@ -136,6 +136,7 @@ similar-overview-filter-exact = 完全重复
 similar-overview-filter-near = 几乎重复
 similar-overview-filter-topic = 主题相近
 similar-overview-no-match = 没有符合筛选条件的条目。
+similar-overview-ignore-filtered = 忽略显示的项（{ $count }）
 similar-overview-clusters = 重复文档
 similar-overview-topics = 主题相近
 similar-overview-exact = 完全相同

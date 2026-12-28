@@ -310,11 +310,12 @@ export function AssetsTab(): JSX.Element {
   const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
   const [dupQuery, setDupQuery] = createSignal("");
   const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
+  const [dupSort, setDupSort] = createSignal<"default" | "size" | "copies" | "name">("default");
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
   const shownDuplicateGroups = () => {
     const needle = normalizedDupQuery();
     const filter = dupFilter();
-    return duplicateGroups().filter((group) => {
+    const groups = duplicateGroups().filter((group) => {
       if (needle && !group.copies.some((copy) =>
         copy.name.toLowerCase().includes(needle)
         || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
@@ -322,6 +323,21 @@ export function AssetsTab(): JSX.Element {
       if (filter === "cleanable") return duplicateCleanupNames(group).length > 0;
       if (filter === "referenced") return duplicateCleanupNames(group).length === 0;
       return true;
+    });
+    const sort = dupSort();
+    if (sort === "default") return groups;
+    return [...groups].sort((left, right) => {
+      if (sort === "size") {
+        return right.size - left.size
+          || right.wasted_bytes - left.wasted_bytes
+          || left.copies[0]!.name.localeCompare(right.copies[0]!.name);
+      }
+      if (sort === "copies") {
+        return right.copies.length - left.copies.length
+          || right.wasted_bytes - left.wasted_bytes
+          || left.copies[0]!.name.localeCompare(right.copies[0]!.name);
+      }
+      return left.copies[0]!.name.localeCompare(right.copies[0]!.name);
     });
   };
   const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
@@ -731,6 +747,17 @@ export function AssetsTab(): JSX.Element {
                 )}
               </For>
             </div>
+            <select
+              class="settings-dup-sort"
+              aria-label={t("settings-ui-sort-duplicate-groups")}
+              value={dupSort()}
+              onChange={(event) => setDupSort(event.currentTarget.value as "default" | "size" | "copies" | "name")}
+            >
+              <option value="default">{t("settings-ui-sort-default")}</option>
+              <option value="size">{t("settings-ui-sort-size")}</option>
+              <option value="copies">{t("settings-ui-sort-copies")}</option>
+              <option value="name">{t("settings-ui-sort-name")}</option>
+            </select>
           </div>
           <Show when={shownDuplicateGroups().length === 0}>
             <div class="settings-hint settings-block">{t("settings-ui-no-duplicate-groups-match")}</div>

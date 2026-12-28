@@ -3309,6 +3309,11 @@ export interface MessageArgs {
   "settings-ui-smooth-scrolling-experimental": {};
   "settings-ui-snapshots-to-keep": {};
   "settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before": {};
+  "settings-ui-sort-copies": {};
+  "settings-ui-sort-default": {};
+  "settings-ui-sort-duplicate-groups": {};
+  "settings-ui-sort-name": {};
+  "settings-ui-sort-size": {};
   "settings-ui-space-after-inserting-a-reference": {};
   "settings-ui-spell-checker": {};
   "settings-ui-spellcheck-languages": {};
@@ -3577,6 +3582,7 @@ export interface MessageArgs {
   "similar-overview-hint": {};
   "similar-overview-ignore": {};
   "similar-overview-ignore-cluster": {};
+  "similar-overview-ignore-filtered": { "count": string | number };
   "similar-overview-ignored-hint": {};
   "similar-overview-ignored-section": { "count": string | number };
   "similar-overview-load-more": {};
