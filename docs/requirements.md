@@ -21,7 +21,8 @@
 | TPL | 页面模板与查询模板 | Logseq 查询改写为 Tine TQL 的 `Pages` / `Insert` 模板（7 条查询）；新建页面自动套用默认模板；查询引擎支持 `contains()` 与别名匹配、查询宏保留 `<% current page %>` 随页面改名跟随、查询脚手架从自身结果排除 |
 | LINK | 外部文件链接 | 斜杠命令“链接外部文件”打开系统多选文件对话框并插入 `file://` 链接（记忆上次目录、位于录音命令前）；裸/空标签 `file://` 链接显示解码后的文件名 |
 | ZOOM | 聚焦滚动记忆与快捷键 | 未聚焦页面与每个聚焦层级各自把滚动位置写进页面/块属性 `tine.scroll`，进入/退出逐层恢复且不标脏；`Alt+↓` 逐层聚焦、`Alt+↑` 逐层退出 |
-| ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度，关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；未引用媒体按保守规则判定（宁可多保留、不误报），移入前在写锁内按最新已发布图谱复核引用；包含资源的块下方显示同组重复资源，支持清理、合并并改写引用、忽略与撤销；重复资源分组支持搜索、文件类型/可用性筛选、排序、分页折叠与批量操作；新保存/导入资源按最终扩展名放入 `assets/<扩展名>/` 类型子目录（如 `assets/pdf/`、`assets/jpg/`） |
+| DEV | 开发启动器（Tine Dev Fast） | 双击 `Tine Dev Fast.cmd` 只出现启动器一个黑窗（Tine 调试进程复用该控制台，不再弹第二个黑窗）；正常关闭 Tine 桌面窗口后启动器黑窗自动关闭，仅启动失败/非 0 退出码时暂停显示错误码；关闭启动器黑窗同时结束 Tine 与 Vite |
+| ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度，关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；未引用媒体按保守规则判定（宁可多保留、不误报），移入前在写锁内按最新已发布图谱复核引用；包含资源的块下方显示同组重复资源，支持清理、合并并改写引用、忽略与撤销；重复资源分组支持搜索、文件类型/可用性筛选、排序、分页折叠与批量操作；新保存/导入资源按最终扩展名放入 `assets/<扩展名>/` 类型子目录（如 `assets/pdf/`、`assets/jpg/`）；PDF 批注旁路文件统一存放在 `assets/edn/` |
 | SIMILAR | 重复文档处理 | 页面标题下区分完全重复、几乎重复与主题相近并支持展开/收起和快捷入口；总览支持搜索与关系/同名文件筛选、加载更多、排序、块级比对（仅显示差异、差异跳转、重复块标识）、合并预览与批量合并、忽略与恢复、同名文件/完全重复副本清理；“空白不算重复”与 `tine.ignore-duplicates` 排除规则 |
 | IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录 |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动 |
@@ -299,7 +300,7 @@
 - 未引用媒体列表与“全部移入回收站”的引用判定采用**保守并集**（宁可多保留，不误报未引用）：同时收集 Markdown/Org 链接与嵌入、`{{img}}` / `{{video}}` 等宏、HTML 标签属性（含实体转义后的视图）、Hiccup 字符串、`hls__` 页面的 `file-path` 指向的 PDF，以及宽松的纯文本 `assets/...` 提及；并对相对路径、大小写 `ASSETS`、反斜杠、百分号编码（含 `%5C`）、`?query` / `#fragment` 与 `..` 路径解析做归一匹配。
 - 文件名按折叠规则（大小写、Unicode 等价拼写视作同一文件）匹配，宁可多保留；引用嵌套路径（如 `assets/sub/a.png`）时按完整资源相对路径保护，不误伤同目录其他文件。
 - 正文、代码块、注释或失效链接/文字中出现 `assets/...` 也会视为被引用，因此某些实际未被界面使用的文件可能仍被保留、不出现在未引用列表；删除相关文字或引用后重新扫描即可重新判定。
-- 页面或 `assets/` 目录存在不可读/无法分析条目时，扫描必须直接报错，不得基于不完整的引用集合返回列表；隐藏文件、`.edn` 旁路文件以及 PDF 批注区域图片目录（以顶层 `.edn` 旁路文件名命名的目录）不列入未引用媒体，也不会被“全部移入回收站”清理。
+- 页面或 `assets/` 目录存在不可读/无法分析条目时，扫描必须直接报错，不得基于不完整的引用集合返回列表；隐藏文件、`.edn` 旁路文件以及 PDF 批注区域图片目录（以 `assets/edn/` 旁路文件名命名的目录）不列入未引用媒体，也不会被“全部移入回收站”清理。
 - 执行移入回收站时，每个文件必须在写锁内按最新已发布图谱重新校验引用（`TrashIf::UnreferencedAsset`）；扫描后被页面引用的文件保留在 `assets/` 并计入 `kept`。
 - 判定仅覆盖图谱已发布页面（含 set-aside 重复日文件），不解析 PDF 内部资源、导出 HTML 或插件私有数据；外部编辑器/同步刚写入引用但 Store 尚未发布的极短竞态窗口内可能暂时视为未引用，被移入的文件仍可从可恢复回收站（`logseq/.tine-trash/assets`）恢复。
 - 实现：`crates/tine-core/src/asset_refs.rs`、`crates/tine-store/src/store/asset_inventory.rs`、`crates/tine-store/src/model/asset_ref_index.rs`、`crates/tine-graph-features/src/assets.rs`、`crates/tine-graph-features/src/assets_tests.rs`；判定实现提交 `db120b8`，后台批量移入回收站见 REQ-ASSET-01（`5d16765`）。
@@ -310,7 +311,8 @@
 - 无扩展名或扩展名含非字母数字字符（除 `-`、`_`）的资源保持 `assets/` 顶层存放；类型目录名统一小写，文件名保留原大小写；同目录同名冲突继续使用 `_1`、`_2` 编号且不改写已存在文件。
 - 页面/日志引用、Markdown 导入、同内容资源复用、未引用媒体扫描、重复资源扫描与合并改写引用均按完整资源相对路径（含类型子目录）处理；同日日志合并规范化本地资源链接时保留图谱相对路径中的类型子目录，不回退为顶层文件名。
 - 仅影响之后新保存的资源；图谱中已有的顶层或自定义子目录资源保持原位，不自动迁移或改写引用。
-- 实现：`crates/tine-graph-features/src/assets.rs`、`crates/tine-graph-features/src/import_markdown.rs`、`crates/tine-store/src/transaction/preflight.rs`、`crates/tine-store/src/atomic_file.rs`。
+- PDF 批注旁路文件（`.edn`）统一存放在 `assets/edn/<key>.edn`，后端读写、旧键迁移、区域图片回滚与保护文件夹提取均使用 `edn/` 目录；已有 PDF 资源可位于 `assets/pdf/` 等嵌套目录，旧键冲突检测按 PDF 文件名而非整条路径计算。
+- 实现：`crates/tine-core/src/pdf.rs`、`crates/tine-graph-features/src/pdf.rs`、`crates/tine-graph-features/src/assets.rs`、`crates/tine-graph-features/src/import_markdown.rs`、`crates/tine-store/src/transaction/preflight.rs`、`crates/tine-store/src/atomic_file.rs`。
 
 ### REQ-SIMILAR-01 重复文档（相似文档）展示与总览处理
 
@@ -477,7 +479,19 @@
 
 ---
 
-## 15. 交付与打包
+## 15. 开发启动器（Tine Dev Fast）
+
+### REQ-DEV-01 启动器只保留一个黑窗，关闭 Tine 后黑窗随之关闭
+
+- 双击 `Tine Dev Fast.cmd` 启动开发模式时，全程只允许出现启动器自身一个控制台（黑）窗口；Tine 调试进程是控制台子系统程序（debug 构建保留控制台输出），不得为其再额外弹出一个黑窗，其日志直接输出在启动器窗口内。
+- 关闭 Tine 桌面端窗口（正常退出）后，启动器黑窗必须自动关闭，不等待按键；只有启动失败或异常退出（退出码非 0）时才保留窗口、显示退出码并 `pause` 等待按键，便于查看错误。
+- 关闭启动器黑窗（或 Ctrl+C）时，Tine 与 Vite 开发服务器必须一并结束，不留孤儿进程；反之关闭 Tine 窗口时 Vite 也随之结束。实现上启动器把 Vite 与 Tine 放进同一个 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object。
+- 历史实现：预编译 debug 二进制的监督脚本（`scripts/tine-dev-fast-supervise.ps1`）以 `-NoNewWindow` 启动 `target\debug\tine.exe`（`eb2a2ff`），并在启动器末尾仅在退出码非 0 时 `pause`（`84f7dde`）。当前实现（`95dc341` 起）改用 `node_modules\.bin\tauri.cmd dev --config src-tauri\tauri.dev.conf.json`（Vite 端口 5181、Rust debug 构建与文件监听），监督脚本已移除；上述“单黑窗、正常关闭 Tine 后黑窗自动关闭、仅异常暂停”的要求继续有效。
+- 实现提交：`955adab`、`eb2a2ff`、`84f7dde`、`95dc341`（`Tine Dev Fast.cmd`、`scripts/tine-dev-fast-supervise.ps1`）。
+
+---
+
+## 16. 交付与打包
 
 ### REQ-DELIVERY-01 Windows 免安装便携版
 
@@ -509,7 +523,7 @@
 
 ---
 
-## 16. 实现提交索引
+## 17. 实现提交索引
 
 | 提交 | 对应需求 |
 | --- | --- |
@@ -546,10 +560,14 @@
 | `7bd19e7`、`2db9a2d`、`1f67859` | REQ-GIT-01 页面 Git 历史、分离面板对比与滚动回声修复 |
 | `7e88e67` | REQ-UI-01 首段面包屑与页面标题/属性区左对齐 |
 | `d8a32b2` | REQ-UI-02 “图片最大宽度为编辑器宽度”设置开关 |
+| `955adab` | REQ-DEV-01 启动器与 Vite/Tine 同 Job Object 联动结束（关闭黑窗即结束 Tine 与 Vite，关闭 Tine 即结束 Vite） |
+| `eb2a2ff` | REQ-DEV-01 Tine 调试进程复用启动器控制台（`-NoNewWindow`），不再弹第二个黑窗 |
+| `84f7dde` | REQ-DEV-01 Tine 正常退出后启动器黑窗自动关闭，仅非 0 退出码暂停 |
+| `95dc341` | REQ-DEV-01 启动器改为 `tauri dev`（Vite 5181 + Rust debug + 文件监听），移除预编译二进制监督脚本，保留单黑窗与异常才暂停 |
 
 ---
 
-## 17. 变更记录
+## 18. 变更记录
 
 - 2026-12-27：创建需求文档，汇总本轮界面交互、设置项与打包交付需求。
 - 2026-12-27：新增 REQ-TAB-02，标签页右键菜单增加“折叠所有”。
@@ -619,3 +637,5 @@
 - 2026-12-28：补录早期侧栏、模板与外部链接需求：新增 REQ-FAV-01/02（收藏树 namespace + `tags::` 父子树、`fixed::` 排序、折叠箭头在左、Alt+点击整树、无子项不显示箭头、展开态按图谱持久化、横向滚动、长文件名悬停完整提示）；新增 REQ-TPL-01/02（Pages/Insert 查询模板 7 条 TQL 查询、`contains()` 与别名双向匹配、查询宏保留 `<% current page %>` 随改名跟随、查询脚手架自我排除、新建页面自动套用默认模板与失败提示）；新增 REQ-LINK-01/02（`/external-file` 多选外部文件 `file://` 链接、记忆上次目录、位于录音命令前，裸/空标签链接显示解码后的文件名）。
 - 2026-12-28：补录聚焦滚动位置记忆与逐层聚焦快捷键：新增 REQ-ZOOM-01（未聚焦页面与每个聚焦层级分别把滚动位置写入页面属性/聚焦块属性 `tine.scroll`，进入/退出逐层恢复，`tine.*` 隐藏，不标脏不撤销，视图状态下一次自动保存边界写入、不搭用户未保存编辑，Obsidian 嵌入与浮动窗口豁免，跳块导航优先）；新增 REQ-ZOOM-02（`editor/zoom-in` 绑定 `Alt+↓`、`editor/zoom-out` 绑定 `Alt+↑`，全局作用域、可配置、逐层进入/退出并恢复对应层位置）。
 - 2026-12-28：需求总览新增 CRUMB、FAV、TPL、LINK、ZOOM 行并更新 NAV 行；实现提交索引补记 `ea83447`（早期已确认需求快照）、`8a3475c`、`87c25bc`；后续章节顺延为“15. 交付与打包”“16. 实现提交索引”“17. 变更记录”。
+- 2026-12-28：PDF 批注旁路文件（`.edn`）随资源类型目录迁移到 `assets/edn/<key>.edn`，后端读写、旧键迁移、PDF 区域图片回滚、未引用媒体/重复资源的 PDF 区域文件夹保护均改按 `edn/` 路径解析，旧键冲突检测支持嵌套 PDF 目录（如 `assets/pdf/`）；主图谱中剩余顶层 `.edn` 文件同步迁入 `assets/edn/`。
+- 2026-12-28：根据历史对话（2026-12-10～12-11 Tine Dev Fast 启动器问题）新增 REQ-DEV-01（第 15 章“开发启动器（Tine Dev Fast）”）：双击启动器只保留启动器自身一个黑窗，Tine 调试进程复用该控制台不再弹第二个黑窗（`eb2a2ff`）；正常关闭 Tine 桌面窗口后启动器黑窗自动关闭，仅启动失败/非 0 退出码才暂停显示错误码（`84f7dde`）；关闭启动器黑窗同时结束 Tine 与 Vite（`955adab`）。同步记录 `95dc341` 起启动器改用 `tauri dev`、移除监督脚本，保留单黑窗与异常才暂停；需求总览新增 DEV 行，实现提交索引补记 `955adab`、`eb2a2ff`、`84f7dde`、`95dc341`，原“交付与打包”“实现提交索引”“变更记录”顺延为第 16、17、18 章。
