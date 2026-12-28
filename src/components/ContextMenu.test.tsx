@@ -10,6 +10,7 @@ import type { RenameDone } from "../types";
 import { doc, setDoc } from "../document/model";
 import { closeContextMenu, closeExportModal, closePageProps, exportModal, openContextMenu, openPageContextMenu, pagePropsPanel } from "../ui";
 import { closeShareDialog, shareTarget } from "../shareState";
+import { closeGitHistory, gitHistoryTarget } from "../gitHistoryState";
 import { clearTransientLayersForTest, dismissTopTransient } from "../transientLayers";
 import { backend } from "../backend";
 import { clearClipboardPayload, peekClipboardPayload } from "../clipboard";
@@ -955,6 +956,23 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       "carry-unfinished", "delete-journal",
     ]);
     dispose();
+  });
+
+  it("offers Git history for a page file and opens the history target", () => {
+    load();
+    setDoc("pages", 0, "id", "pages/P.md");
+    setDoc("pages", 0, "readOnly", true);
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openPageContextMenu(10, 10, "P", "page", true);
+      const item = document.querySelector<HTMLButtonElement>('[data-page-action-id="git-history"]');
+      expect(item?.textContent).toBe("Git history");
+      item!.click();
+      expect(gitHistoryTarget()).toEqual({ name: "P", path: "pages/P.md" });
+    } finally {
+      closeGitHistory();
+      dispose();
+    }
   });
 
   it("offers Mark page seen only where a git read answered and the page has a file (ADR 0079)", async () => {

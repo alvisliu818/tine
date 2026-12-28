@@ -1,0 +1,333 @@
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { backend } from "../backend";
+import type { GitHistoryVersion, PageGitFileContent } from "../backendTypes";
+import { diffLines, type GitDiffResult } from "../gitHistoryDiff";
+import { closeGitHistory, gitHistoryTarget, type GitHistoryTarget } from "../gitHistoryState";
+import { graphOwner, readOwned } from "../owned";
+import { registerTransientLayer } from "../transientLayers";
+import { t } from "../i18n";
+import "./GitHistoryDialog.css";
+
+const WORKTREE_KEY = "\u0000worktree";
+
+interface CompareState {
+  loading: boolean;
+  older: GitHistoryVersion;
+  newer: GitHistoryVersion;
+  diff: GitDiffResult | null;
+  error: string | null;
+}
+
+function versionKey(version: GitHistoryVersion): string {
+  return version.rev ?? WORKTREE_KEY;
+}
+
+/** The first pair to compare: the newest commit against its parent, because
+ * clicking a history entry shows that entry's change. The working tree joins
+ * the comparison when it is newer than the only listed commit. */
+function defaultSelection(versions: readonly GitHistoryVersion[]): string[] {
+  if (versions.length <= 1) return versions.map(versionKey);
+  const firstCommit = versions.findIndex((version) => version.rev !== null);
+  if (firstCommit >= 0 && firstCommit + 1 < versions.length) {
+    return [versionKey(versions[firstCommit]), versionKey(versions[firstCommit + 1])];
+  }
+  return [versionKey(versions[0]), versionKey(versions[1])];
+}
+
+function versionTitle(version: GitHistoryVersion): string {
+  if (version.rev === null) return t("git-history-worktree");
+  return version.summary?.trim() || version.short_rev || version.rev.slice(0, 7);
+}
+
+function versionShort(version: GitHistoryVersion): string {
+  if (version.rev === null) return t("git-history-worktree-short");
+  return version.short_rev || version.rev.slice(0, 7);
+}
+
+function versionMeta(version: GitHistoryVersion): string {
+  if (version.rev === null) return t("git-history-worktree-meta");
+  const parts: string[] = [];
+  if (version.short_rev) parts.push(version.short_rev);
+  if (version.author) parts.push(version.author);
+  if (version.time != null) parts.push(new Date(version.time * 1000).toLocaleString());
+  return parts.join(" · ");
+}
+
+export function GitHistoryDialog(): JSX.Element {
+  return <Show when={gitHistoryTarget()} keyed>{(target) => <Dialog target={target} />}</Show>;
+}
+
+function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
+  const owner = graphOwner();
+  const [history, setHistory] = createSignal<import("../backendTypes").PageGitHistory | null>(null);
+  const [loading, setLoading] = createSignal(true);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
+  const [selected, setSelected] = createSignal<string[]>([]);
+  const [onlyChanges, setOnlyChanges] = createSignal(false);
+  const [compareState, setCompareState] = createSignal<CompareState | null>(null);
+  const contentCache = new Map<string, PageGitFileContent>();
+  let root: HTMLDivElement | undefined;
+  let loadSerial = 0;
+  let compareSerial = 0;
+
+  const versions = () => history()?.versions ?? [];
+
+  const loadVersion = (version: GitHistoryVersion): Promise<PageGitFileContent> => {
+    const key = versionKey(version);
+    const cached = contentCache.get(key);
+    if (cached) return Promise.resolve(cached);
+    const readVersion = backend().pageGitVersion;
+    if (typeof readVersion !== "function") {
+      return Promise.reject(new Error(t("git-history-unsupported")));
+    }
+    return readVersion.call(backend(), props.target.path, version.rev).then((content) => {
+      contentCache.set(key, content);
+      return content;
+    });
+  };
+
+  const toggleSelected = (key: string) => {
+    const current = selected();
+    if (current.includes(key)) {
+      setSelected(current.filter((entry) => entry !== key));
+    } else if (current.length >= 2) {
+      setSelected([current[1], key]);
+    } else {
+      setSelected([...current, key]);
+    }
+  };
+
+  // Clicking a history entry shows the change it introduced: that entry
+  // against its immediately older neighbor (or against the newer neighbor when
+  // it is the oldest listed version).
+  const showChangeFor = (index: number) => {
+    const list = versions();
+    if (index < 0 || index >= list.length) return;
+    const key = versionKey(list[index]);
+    if (list.length === 1) {
+      setSelected([key]);
+      return;
+    }
+    const other = index + 1 < list.length ? index + 1 : index - 1;
+    setSelected([key, versionKey(list[other])]);
+  };
+
+  const selectedPair = createMemo<{ older: GitHistoryVersion; newer: GitHistoryVersion } | null>(() => {
+    const list = versions();
+    const picked = selected()
+      .map((key) => ({ key, index: list.findIndex((version) => versionKey(version) === key) }))
+      .filter((entry) => entry.index >= 0)
+      .sort((a, b) => a.index - b.index);
+    if (picked.length !== 2) return null;
+    // Smaller history index = newer version.
+    return { newer: list[picked[0].index], older: list[picked[1].index] };
+  });
+
+  createEffect(() => {
+    const pair = selectedPair();
+    const token = ++compareSerial;
+    setOnlyChanges(false);
+    if (!pair) {
+      setCompareState(null);
+      return;
+    }
+    setCompareState({ loading: true, older: pair.older, newer: pair.newer, diff: null, error: null });
+    void Promise.all([
+      readOwned(owner, loadVersion(pair.older)),
+      readOwned(owner, loadVersion(pair.newer)),
+    ]).then(([oldAnswer, newAnswer]) => {
+      if (token !== compareSerial || oldAnswer.kind === "stale" || newAnswer.kind === "stale") return;
+      setCompareState({
+        loading: false,
+        older: pair.older,
+        newer: pair.newer,
+        diff: diffLines(oldAnswer.value.text, newAnswer.value.text),
+        error: null,
+      });
+    }, (error) => {
+      if (token !== compareSerial || !owner()) return;
+      setCompareState({
+        loading: false,
+        older: pair.older,
+        newer: pair.newer,
+        diff: null,
+        error: String(error),
+      });
+    });
+  });
+
+  onCleanup(() => { loadSerial++; compareSerial++; });
+
+  onMount(() => {
+    onCleanup(registerTransientLayer({
+      id: "git-history",
+      root: () => root ?? null,
+      dismiss: () => { closeGitHistory(); return true; },
+    }));
+    const readHistory = backend().pageGitHistory;
+    if (typeof readHistory !== "function") {
+      setLoading(false);
+      setLoadError(t("git-history-unsupported"));
+      return;
+    }
+    const token = ++loadSerial;
+    void readOwned(owner, readHistory.call(backend(), props.target.path)).then((answer) => {
+      if (token !== loadSerial || answer.kind === "stale") return;
+      const result = answer.value;
+      setHistory(result);
+      setLoading(false);
+      if (result.available) setSelected(defaultSelection(result.versions));
+    }, (error) => {
+      if (token !== loadSerial || !owner()) return;
+      setLoading(false);
+      setLoadError(String(error));
+    });
+  });
+
+  const diffRows = () => {
+    const diff = compareState()?.diff;
+    if (!diff) return [];
+    return onlyChanges() ? diff.rows.filter((row) => row.kind !== "same") : diff.rows;
+  };
+
+  const sideLabel = (version: GitHistoryVersion) =>
+    `${versionTitle(version)} (${versionShort(version)})${version.exists ? "" : ` ${t("git-history-deleted")}`}`;
+
+  return (
+    <div class="modal-overlay graph-name-overlay" onClick={closeGitHistory}>
+      <div
+        ref={root}
+        class="export-modal git-history"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("git-history-title", { name: props.target.name })}
+        data-git-history-dialog
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div class="export-head git-history-head">
+          <div class="git-history-heading">
+            <span class="git-history-title">{t("git-history-title", { name: props.target.name })}</span>
+            <span class="git-history-path">{props.target.path}</span>
+          </div>
+          <button type="button" class="similar-overview-close" aria-label={t("git-history-close")} onClick={closeGitHistory}>×</button>
+        </div>
+
+        <Show when={loading()}>
+          <p class="git-history-note">{t("git-history-loading")}</p>
+        </Show>
+        <Show when={loadError()}>
+          {(error) => <p class="git-history-error" role="alert">{t("git-history-load-error", { error: error() })}</p>}
+        </Show>
+        <Show when={!loading() && !loadError() && history() && !history()!.available}>
+          <p class="git-history-note">{t("git-history-unavailable")}</p>
+        </Show>
+        <Show when={!loading() && !loadError() && history()?.available && versions().length === 0}>
+          <p class="git-history-note">{t("git-history-empty")}</p>
+        </Show>
+
+        <Show when={!loading() && !loadError() && history()?.available && versions().length > 0}>
+          <div class="git-history-body">
+            <div class="git-history-sidebar" data-git-history-versions role="list" aria-label={t("git-history-versions")}>
+              <p class="git-history-hint">{t("git-history-select-hint")}</p>
+              <For each={versions()}>{(version, index) => {
+                const key = () => versionKey(version);
+                const checked = () => selected().includes(key());
+                return (
+                  <div class="git-history-item" classList={{ active: checked() }} role="listitem" data-git-history-version={key()}>
+                    <input
+                      type="checkbox"
+                      class="git-history-check"
+                      checked={checked()}
+                      aria-label={t("git-history-toggle-version", { version: versionTitle(version) })}
+                      onChange={() => toggleSelected(key())}
+                    />
+                    <button
+                      type="button"
+                      class="git-history-item-main"
+                      onClick={() => showChangeFor(index())}
+                    >
+                      <span class="git-history-summary">{versionTitle(version)}</span>
+                      <span class="git-history-meta">
+                        {versionMeta(version)}
+                        <Show when={!version.exists}> · {t("git-history-deleted")}</Show>
+                      </span>
+                    </button>
+                  </div>
+                );
+              }}</For>
+              <Show when={history()?.truncated}>
+                <p class="git-history-truncated">{t("git-history-truncated")}</p>
+              </Show>
+            </div>
+
+            <div class="git-history-main" data-git-history-compare>
+              <Show
+                when={compareState()}
+                fallback={<p class="git-history-note">{t("git-history-no-pair")}</p>}
+              >
+                {(state) => (
+                  <>
+                    <div class="git-history-compare-head">
+                      <span class="git-history-side-label" data-git-history-side="older">{sideLabel(state().older)}</span>
+                      <span class="git-history-arrow" aria-hidden="true">→</span>
+                      <span class="git-history-side-label" data-git-history-side="newer">{sideLabel(state().newer)}</span>
+                      <Show when={state().diff}>{(diff) => (
+                        <>
+                          <span class="git-history-stats" aria-label={t("git-history-stats", {
+                            added: diff().added,
+                            removed: diff().removed,
+                          })}>
+                            <span class="added">+{diff().added}</span>
+                            <span class="removed">-{diff().removed}</span>
+                          </span>
+                          <Show when={diff().added + diff().removed > 0}>
+                            <button
+                              type="button"
+                              class="git-history-only"
+                              classList={{ active: onlyChanges() }}
+                              aria-pressed={onlyChanges()}
+                              onClick={() => setOnlyChanges((value) => !value)}
+                            >
+                              {t("git-history-only-changes")}
+                            </button>
+                          </Show>
+                        </>
+                      )}</Show>
+                    </div>
+                    <Show when={state().loading}>
+                      <p class="git-history-note">{t("git-history-loading-version")}</p>
+                    </Show>
+                    <Show when={state().error}>
+                      {(error) => <p class="git-history-error" role="alert">{t("git-history-version-error", { error: error() })}</p>}
+                    </Show>
+                    <Show when={state().diff}>{(diff) => (
+                      <Show
+                        when={diff().added + diff().removed > 0}
+                        fallback={<p class="git-history-note git-history-same">{t("git-history-same")}</p>}
+                      >
+                        <div class="git-history-diff" role="region" aria-label={t("git-history-compare-title")}>
+                          <table class="git-history-diff-table">
+                            <tbody>
+                              <For each={diffRows()}>{(row) => (
+                                <tr class={`git-history-diff-row ${row.kind}`} data-diff-kind={row.kind}>
+                                  <td class="git-history-line-no">{row.oldLine ?? ""}</td>
+                                  <td class="git-history-line-no">{row.newLine ?? ""}</td>
+                                  <td class="git-history-mark">{row.kind === "added" ? "+" : row.kind === "removed" ? "-" : " "}</td>
+                                  <td class="git-history-line-text">{row.text || "\u00a0"}</td>
+                                </tr>
+                              )}</For>
+                            </tbody>
+                          </table>
+                        </div>
+                      </Show>
+                    )}</Show>
+                  </>
+                )}
+              </Show>
+            </div>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

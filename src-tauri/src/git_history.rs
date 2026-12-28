@@ -1,0 +1,292 @@
+//! Read-only Git history for one page file (page right-click → Git history).
+//!
+//! Every command here only reads the repository: it never commits, stages,
+//! checks out or locks anything. A page's version list is its current working
+//! tree file (when it exists) followed by each commit reachable from HEAD whose
+//! blob at that path differs from its first parent's. That is the history a
+//! user expects from `git log -- <page>` on Tine's linear autocommit history,
+//! and it also surfaces merges that change the page. `git_page_version` reads
+//! the UTF-8 contents of one listed version on demand so the UI can diff any
+//! two versions without transferring the whole history at once.
+
+use std::path::{Component, Path, PathBuf};
+
+use git2::{ErrorCode, Oid, Repository, Sort};
+use serde::Serialize;
+
+const DEFAULT_LIMIT: usize = 200;
+const MAX_LIMIT: usize = 500;
+/// Bound the repository walk so a very large, unrelated history cannot make
+/// opening one page's history unbounded work; hitting it reports `truncated`.
+const WALK_LIMIT: usize = 20_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GitHistoryVersion {
+    /// `None` is the current working tree file; `Some(oid)` is a commit.
+    pub rev: Option<String>,
+    pub short_rev: Option<String>,
+    /// Commit time in Unix seconds.
+    pub time: Option<i64>,
+    pub author: Option<String>,
+    pub summary: Option<String>,
+    /// Whether the page exists as a regular file at this version.
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PageGitHistory {
+    pub available: bool,
+    pub reason: Option<String>,
+    pub versions: Vec<GitHistoryVersion>,
+    /// There are older touching commits (or the walk bound was hit) that are
+    /// not listed.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PageGitFileContent {
+    pub exists: bool,
+    pub text: String,
+}
+
+fn relative_page_path(path: &str) -> Result<PathBuf, String> {
+    if path.is_empty() || path.contains('\\') || path.contains('\0') {
+        return Err("Git history needs a graph-relative page path".into());
+    }
+    let candidate = Path::new(path);
+    if !candidate
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("Git history needs a graph-relative page path".into());
+    }
+    Ok(candidate.to_path_buf())
+}
+
+/// `Ok(None)` means "this graph has no usable work tree history to show";
+/// unexpected repository failures stay errors.
+fn open_graph(root: &Path) -> Result<Option<(Repository, PathBuf)>, String> {
+    let repo = match crate::owner::git_run::discover(root) {
+        Ok(repo) => repo,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(error.message().to_string()),
+    };
+    if repo.workdir().is_none() {
+        return Ok(None);
+    }
+    let prefix = crate::owner::git_run::graph_prefix(&repo, root)?;
+    Ok(Some((repo, prefix)))
+}
+
+fn tree_blob(tree: &git2::Tree, repo_path: &Path) -> Result<Option<Oid>, String> {
+    match tree.get_path(repo_path) {
+        Ok(entry) if entry.kind() == Some(git2::ObjectType::Blob) => Ok(Some(entry.id())),
+        Ok(_) => Err("page path is not a regular file in git".into()),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error.message().to_string()),
+    }
+}
+
+fn worktree_file_exists(root: &Path, relative: &Path) -> Result<bool, String> {
+    match std::fs::metadata(root.join(relative)) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => Err("page path is not a regular file in the working tree".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub(crate) fn page_history(
+    root: &Path,
+    path: &str,
+    limit: Option<u32>,
+) -> Result<PageGitHistory, String> {
+    let relative = relative_page_path(path)?;
+    let limit = limit
+        .map(|value| value as usize)
+        .unwrap_or(DEFAULT_LIMIT)
+        .clamp(1, MAX_LIMIT);
+    let Some((repo, prefix)) = open_graph(root)? else {
+        return Ok(PageGitHistory {
+            available: false,
+            reason: Some("not-repository".into()),
+            versions: Vec::new(),
+            truncated: false,
+        });
+    };
+    let repo_path = prefix.join(&relative);
+    let mut versions = Vec::new();
+    if worktree_file_exists(root, &relative)? {
+        versions.push(GitHistoryVersion {
+            rev: None,
+            short_rev: None,
+            time: None,
+            author: None,
+            summary: None,
+            exists: true,
+        });
+    }
+
+    let head = match repo.head() {
+        Ok(head) => head
+            .peel_to_commit()
+            .map(|commit| commit.id())
+            .map_err(|error| error.message().to_string())?,
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+            return Ok(PageGitHistory {
+                available: true,
+                reason: None,
+                versions,
+                truncated: false,
+            });
+        }
+        Err(error) => return Err(error.message().to_string()),
+    };
+    let mut walk = repo.revwalk().map_err(|error| error.message().to_string())?;
+    walk.push(head).map_err(|error| error.message().to_string())?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| error.message().to_string())?;
+
+    let mut visited = 0usize;
+    let mut touches = 0usize;
+    let mut truncated = false;
+    for next in walk {
+        let oid = next.map_err(|error| error.message().to_string())?;
+        if visited >= WALK_LIMIT {
+            truncated = true;
+            break;
+        }
+        visited += 1;
+        let commit = repo
+            .find_commit(oid)
+            .map_err(|error| error.message().to_string())?;
+        let tree = commit
+            .tree()
+            .map_err(|error| error.message().to_string())?;
+        let blob = tree_blob(&tree, &repo_path)?;
+        let parent_blob = if commit.parent_count() > 0 {
+            let parent = commit
+                .parent(0)
+                .map_err(|error| error.message().to_string())?;
+            let parent_tree = parent
+                .tree()
+                .map_err(|error| error.message().to_string())?;
+            tree_blob(&parent_tree, &repo_path)?
+        } else {
+            None
+        };
+        if blob == parent_blob {
+            continue;
+        }
+        if touches >= limit {
+            truncated = true;
+            break;
+        }
+        touches += 1;
+        let full = oid.to_string();
+        versions.push(GitHistoryVersion {
+            rev: Some(full.clone()),
+            short_rev: Some(full[..7].to_string()),
+            time: Some(commit.time().seconds()),
+            author: commit.author().name().ok().map(str::to_string),
+            summary: commit
+                .summary()
+                .ok()
+                .flatten()
+                .map(str::to_string)
+                .filter(|summary| !summary.is_empty()),
+            exists: blob.is_some(),
+        });
+    }
+    Ok(PageGitHistory {
+        available: true,
+        reason: None,
+        versions,
+        truncated,
+    })
+}
+
+pub(crate) fn page_version(
+    root: &Path,
+    path: &str,
+    rev: Option<&str>,
+) -> Result<PageGitFileContent, String> {
+    let relative = relative_page_path(path)?;
+    let Some((repo, prefix)) = open_graph(root)? else {
+        return Err("The graph is not in a git repository.".into());
+    };
+    let repo_path = prefix.join(&relative);
+    let bytes = match rev {
+        None => {
+            let full = root.join(&relative);
+            match std::fs::metadata(&full) {
+                Ok(metadata) if metadata.is_file() => {
+                    std::fs::read(&full).map_err(|error| error.to_string())?
+                }
+                Ok(_) => return Err("page path is not a regular file in the working tree".into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(PageGitFileContent {
+                        exists: false,
+                        text: String::new(),
+                    });
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Some(rev) => {
+            let oid = Oid::from_str(rev).map_err(|_| "invalid commit id".to_string())?;
+            let commit = repo
+                .find_commit(oid)
+                .map_err(|error| error.message().to_string())?;
+            let tree = commit
+                .tree()
+                .map_err(|error| error.message().to_string())?;
+            match tree.get_path(&repo_path) {
+                Ok(entry) if entry.kind() == Some(git2::ObjectType::Blob) => {
+                    let blob = repo
+                        .find_blob(entry.id())
+                        .map_err(|error| error.message().to_string())?;
+                    blob.content().to_vec()
+                }
+                Ok(_) => return Err("page path is not a regular file in git".into()),
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    return Ok(PageGitFileContent {
+                        exists: false,
+                        text: String::new(),
+                    });
+                }
+                Err(error) => return Err(error.message().to_string()),
+            }
+        }
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| "page content is not valid UTF-8".to_string())?;
+    Ok(PageGitFileContent {
+        exists: true,
+        text,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn git_page_history(
+    path: String,
+    limit: Option<u32>,
+    state: crate::state::GraphContext<'_>,
+) -> Result<PageGitHistory, String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    crate::state::off_ui(move || page_history(&slot.root_key, &path, limit)).await
+}
+
+#[tauri::command]
+pub(crate) async fn git_page_version(
+    path: String,
+    rev: Option<String>,
+    state: crate::state::GraphContext<'_>,
+) -> Result<PageGitFileContent, String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    crate::state::off_ui(move || page_version(&slot.root_key, &path, rev.as_deref())).await
+}
+
+#[cfg(test)]
+#[path = "git_history_tests.rs"]
+mod tests;

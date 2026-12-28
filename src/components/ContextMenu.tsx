@@ -12,6 +12,7 @@ import { For, Show, Switch, Match, createEffect, createSignal, onCleanup, type J
 import { contextMenu, closeContextMenu, zoomInto, openBlockInSidebar, openPageInSidebar, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
 import { openInSidebarMenuLabel, sidebarOpenMode } from "../sidebarOpenMode";
 import { openShareDialog } from "../shareState";
+import { openGitHistory } from "../gitHistoryState";
 import { isMobilePlatform } from "../nativeChrome";
 import { touchPrimary } from "../inputCapability";
 import { pushToast } from "../toasts";
@@ -906,6 +907,23 @@ function PageMenu(props: {
       pushToast(message, "error");
     }
   };
+  const openGitHistoryForPage = async () => {
+    const owner = graphOwner();
+    const name = props.name;
+    const captured = target();
+    const filePath = captured.path ?? pageByName(name)?.id;
+    if (!filePath) return;
+    const page = pageByName(name);
+    if (page && pageTargetMatchesLoaded(captured, page)) {
+      const conflicted = isConflicted(name);
+      if (!conflicted && !pageReadOnly(page) && !(await flushPage(name))) {
+        if (owner()) pushToast(msg("context-menu-ui-couldn-t-save-its-on-disk-file-was-not", { name }), "error");
+        return;
+      }
+      if (!owner()) return;
+    }
+    openGitHistory({ name, path: filePath });
+  };
   const remove = async () => {
     const owner = bindingOwner();
     // Snapshot props BEFORE any await/close: the menu's <Show> disposes this
@@ -981,6 +999,10 @@ function PageMenu(props: {
     },
     ...(!pageByName(props.name)?.guide ? [{ id: "share", label: msg("context-menu-ui-share"), run: () => openShareDialog({ page: props.name }) }] : []),
     ...(!isMobilePlatform ? [{ id: "export-pdf", label: msg("context-menu-ui-export-to-pdf"), run: () => openPdfExport(props.name) }] : []),
+    ...(path && !pageByName(props.name)?.guide && !isGuidePageName(props.name)
+      && typeof backend().pageGitHistory === "function"
+      ? [{ id: "git-history", label: msg("page-git-history"), run: () => void openGitHistoryForPage() }]
+      : []),
     ...(props.fileActions && !pageByName(props.name)?.guide
       ? [
           { id: "show-in-folder", label: msg("context-menu-ui-show-in-folder"), run: () => void runFileAction(true) },

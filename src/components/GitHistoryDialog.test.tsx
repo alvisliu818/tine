@@ -1,0 +1,119 @@
+import { afterEach, expect, it, vi, type Mock } from "vitest";
+import { render } from "solid-js/web";
+import type { GitHistoryVersion, PageGitFileContent, PageGitHistory } from "../backendTypes";
+import { backend } from "../backend";
+import { GitHistoryDialog } from "./GitHistoryDialog";
+import { closeGitHistory, openGitHistory } from "../gitHistoryState";
+
+const page = { name: "Notes", path: "pages/Notes.md" };
+
+const versions: GitHistoryVersion[] = [
+  { rev: null, short_rev: null, time: null, author: null, summary: null, exists: true },
+  { rev: "a".repeat(40), short_rev: "aaaaaaa", time: 1700000300, author: "Me", summary: "third edit", exists: true },
+  { rev: "b".repeat(40), short_rev: "bbbbbbb", time: 1700000200, author: "Me", summary: "second edit", exists: true },
+  { rev: "c".repeat(40), short_rev: "ccccccc", time: 1700000100, author: "Me", summary: "create page", exists: true },
+];
+
+const history: PageGitHistory = { available: true, reason: null, versions, truncated: false };
+
+const contents: Record<string, PageGitFileContent> = {
+  worktree: { exists: true, text: "line1\nline2 current\nline3\n" },
+  ["a".repeat(40)]: { exists: true, text: "line1\nline2 third\nline3\n" },
+  ["b".repeat(40)]: { exists: true, text: "line1\nline2 second\nline3\n" },
+  ["c".repeat(40)]: { exists: true, text: "line1\n" },
+};
+
+function mockHistory(answer: PageGitHistory = history) {
+  vi.spyOn(backend(), "pageGitHistory" as never).mockResolvedValue(answer);
+  const readVersion = vi.spyOn(backend(), "pageGitVersion" as never) as unknown as Mock;
+  readVersion.mockImplementation(async (_path: string, rev: string | null) =>
+    contents[rev ?? "worktree"] ?? { exists: false, text: "" });
+}
+
+function mount() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <GitHistoryDialog />, host);
+  return { host, dispose };
+}
+
+afterEach(() => {
+  closeGitHistory();
+  vi.restoreAllMocks();
+  document.body.replaceChildren();
+});
+
+it("shows the latest change by default, and clicking a version compares it with its neighbor", async () => {
+  mockHistory();
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(4));
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("line2 second"));
+    expect(host.textContent).toContain("Git history — Notes");
+    expect(host.querySelector("[data-git-history-side='older']")?.textContent).toContain("second edit");
+    expect(host.querySelector("[data-git-history-side='newer']")?.textContent).toContain("third edit");
+    expect(host.querySelector("[data-diff-kind='added']")?.textContent).toContain("line2 third");
+    expect(host.textContent).toContain("+1");
+    expect(host.textContent).toContain("-1");
+
+    const createButton = [...host.querySelectorAll<HTMLButtonElement>(".git-history-item-main")]
+      .find((button) => button.textContent?.includes("create page"))!;
+    createButton.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-git-history-side='older']")?.textContent).toContain("create page"));
+    expect(host.querySelector("[data-git-history-side='newer']")?.textContent).toContain("second edit");
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-diff-kind='added']")).toHaveLength(2));
+    expect(host.textContent).toContain("+2");
+
+    const only = host.querySelector<HTMLButtonElement>(".git-history-only")!;
+    only.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-diff-kind='same']")).toHaveLength(0));
+    expect(host.querySelectorAll("[data-diff-kind='added']")).toHaveLength(2);
+  } finally {
+    dispose();
+  }
+});
+
+it("lets the user check any two versions to compare them", async () => {
+  mockHistory();
+  const version = vi.spyOn(backend(), "pageGitVersion" as never);
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(4));
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>(".git-history-check")];
+    checkboxes[0].click(); // working tree
+    checkboxes[3].click(); // create page
+    await vi.waitFor(() => expect(host.querySelector("[data-git-history-side='older']")?.textContent).toContain("create page"));
+    expect(host.querySelector("[data-git-history-side='newer']")?.textContent).toContain("Working tree (current)");
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='added']")?.textContent).toContain("line2 current"));
+    expect(version).toHaveBeenCalledWith("pages/Notes.md", null);
+    expect(version).toHaveBeenCalledWith("pages/Notes.md", "c".repeat(40));
+    expect(host.querySelectorAll("[data-diff-kind='removed']")).toHaveLength(0);
+    expect(host.textContent).toContain("+2");
+  } finally {
+    dispose();
+  }
+});
+
+it("reports an unavailable graph and loading failures, and closes from its header button", async () => {
+  mockHistory({ available: false, reason: "not-repository", versions: [], truncated: false });
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.textContent).toContain("This graph is not in a Git repository"));
+    host.querySelector<HTMLButtonElement>(".similar-overview-close")!.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-git-history-dialog]")).toBeNull());
+  } finally {
+    dispose();
+  }
+
+  vi.spyOn(backend(), "pageGitHistory" as never).mockRejectedValue(new Error("disk exploded"));
+  const second = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(second.host.textContent).toContain("Couldn't load Git history: Error: disk exploded"));
+  } finally {
+    second.dispose();
+  }
+});

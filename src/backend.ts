@@ -1011,6 +1011,12 @@ class TauriBackend implements Backend {
   getPageLastChanged(path: string, currentText: string) {
     return this.call<import("./backendTypes").PageBlockLastChanged[]>("get_page_last_changed", { path, currentText });
   }
+  pageGitHistory(path: string, limit = 200) {
+    return this.call<import("./backendTypes").PageGitHistory>("git_page_history", { path, limit });
+  }
+  pageGitVersion(path: string, rev: string | null) {
+    return this.call<import("./backendTypes").PageGitFileContent>("git_page_version", { path, rev });
+  }
   markPageSeen(pageKey: string, path: string) {
     return this.call<void>("mark_page_seen", { pageKey, path });
   }

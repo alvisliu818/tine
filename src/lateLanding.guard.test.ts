@@ -168,6 +168,8 @@ const DURABLE_BACKEND_METHODS = new Set([
 const NON_DURABLE_BACKEND_METHODS = new Set([
   "getPageLastChanged",
   "getPageChanges",
+  "pageGitHistory",
+  "pageGitVersion",
   "ownerProtectionStatus",
   "onOwnerPageRenamed",
   "createGraphVerification", "cancelGraphVerification", "onGraphVerificationProgress",

@@ -37,6 +37,7 @@ mod external_pdf;
 mod file_lock;
 mod flight;
 mod flight_store;
+mod git_history;
 mod git_settings;
 mod git_setup;
 mod graph;
@@ -1310,6 +1311,8 @@ pub fn run() {
             tray::tray_apply,
             tray::request_app_quit,
             git_settings::git_autocommit_status,
+            git_history::git_page_history,
+            git_history::git_page_version,
             git_setup::git_clone_graph,
             git_setup::git_init_graph,
             git_setup::git_finish_setup,

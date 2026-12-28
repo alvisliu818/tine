@@ -1,0 +1,125 @@
+/** Line-level diff for the page Git-history dialog.
+ *
+ * Old text is the left/earlier version and new text is the right/later one.
+ * Identical prefix/suffix lines bypass the LCS table; the remaining window is
+ * aligned with an LCS over exact lines (ignoring CRLF/LF and a final newline)
+ * and falls back to a whole-block remove + add when the DP table would grow
+ * past its memory bound. */
+
+export type GitDiffKind = "same" | "added" | "removed";
+
+export interface GitDiffRow {
+  kind: GitDiffKind;
+  /** 1-based line number in the old version; null on added rows. */
+  oldLine: number | null;
+  /** 1-based line number in the new version; null on removed rows. */
+  newLine: number | null;
+  text: string;
+}
+
+export interface GitDiffResult {
+  rows: GitDiffRow[];
+  added: number;
+  removed: number;
+  same: number;
+}
+
+/** Guard the LCS table at ~16 MB; past it the changed window is replaced. */
+const MAX_DP_CELLS = 4_000_000;
+
+export function splitVersionLines(text: string): string[] {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  if (normalized === "") return [];
+  const lines = normalized.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+type MiddleOp =
+  | { kind: "same"; text: string }
+  | { kind: "removed"; text: string }
+  | { kind: "added"; text: string };
+
+function middleOps(oldLines: string[], newLines: string[]): MiddleOp[] {
+  const n = oldLines.length;
+  const m = newLines.length;
+  const ops: MiddleOp[] = [];
+  if (n === 0) {
+    for (const text of newLines) ops.push({ kind: "added", text });
+    return ops;
+  }
+  if (m === 0) {
+    for (const text of oldLines) ops.push({ kind: "removed", text });
+    return ops;
+  }
+  if (n * m > MAX_DP_CELLS) {
+    for (const text of oldLines) ops.push({ kind: "removed", text });
+    for (const text of newLines) ops.push({ kind: "added", text });
+    return ops;
+  }
+  const width = m + 1;
+  const table = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const at = i * width + j;
+      table[at] = oldLines[i] === newLines[j]
+        ? table[(i + 1) * width + j + 1] + 1
+        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && oldLines[i] === newLines[j]) {
+      ops.push({ kind: "same", text: oldLines[i] });
+      i++;
+      j++;
+    } else if (i < n && (j === m || table[(i + 1) * width + j] >= table[i * width + j + 1])) {
+      // Removals first on a tie, so a replaced line reads "- old" then "+ new".
+      ops.push({ kind: "removed", text: oldLines[i] });
+      i++;
+    } else {
+      ops.push({ kind: "added", text: newLines[j] });
+      j++;
+    }
+  }
+  return ops;
+}
+
+export function diffLines(oldText: string, newText: string): GitDiffResult {
+  const oldLines = splitVersionLines(oldText);
+  const newLines = splitVersionLines(newText);
+  const rows: GitDiffRow[] = [];
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let endOld = oldLines.length;
+  let endNew = newLines.length;
+  while (endOld > prefix && endNew > prefix && oldLines[endOld - 1] === newLines[endNew - 1]) {
+    endOld--;
+    endNew--;
+  }
+  let oldLine = 1;
+  let newLine = 1;
+  for (let i = 0; i < prefix; i++) {
+    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
+  }
+  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
+    if (op.kind === "same") rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: op.text });
+    else if (op.kind === "removed") rows.push({ kind: "removed", oldLine: oldLine++, newLine: null, text: op.text });
+    else rows.push({ kind: "added", oldLine: null, newLine: newLine++, text: op.text });
+  }
+  for (let i = endOld; i < oldLines.length; i++) {
+    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
+  }
+  let added = 0;
+  let removed = 0;
+  let same = 0;
+  for (const row of rows) {
+    if (row.kind === "added") added++;
+    else if (row.kind === "removed") removed++;
+    else same++;
+  }
+  return { rows, added, removed, same };
+}

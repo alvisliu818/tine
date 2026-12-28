@@ -177,6 +177,32 @@ export interface SeenPageChanges {
 }
 export type GitCloneResult = { kind: "cloned"; root: string } | { kind: "auth-required" };
 
+/** One entry in a page's Git history: the working-tree file (`rev: null`) or a
+ * commit reachable from HEAD whose page blob differs from its first parent's. */
+export interface GitHistoryVersion {
+  rev: string | null;
+  short_rev: string | null;
+  /** Commit time in Unix seconds; null for the working tree. */
+  time: number | null;
+  author: string | null;
+  summary: string | null;
+  /** False when the page is deleted at this version. */
+  exists: boolean;
+}
+
+export interface PageGitHistory {
+  available: boolean;
+  reason: string | null;
+  versions: GitHistoryVersion[];
+  /** Older touching commits were omitted (limit or walk bound). */
+  truncated: boolean;
+}
+
+export interface PageGitFileContent {
+  exists: boolean;
+  text: string;
+}
+
 export interface GitAutocommitStatus {
   available: boolean;
   /** The graph is inside a git work tree. */

@@ -754,6 +754,10 @@ export interface Backend {
    * page snapshot. One IPC; cached by page and HEAD, bounded to 500 commits.
    * Unknown outside git; failures reject. See block-last-changed contract. */
   getPageLastChanged(path: string, currentText: string): Promise<import("./backendTypes").PageBlockLastChanged[]>;
+  /** Read-only page history for the page right-click "Git history" dialog. */
+  pageGitHistory?(path: string, limit?: number): Promise<import("./backendTypes").PageGitHistory>;
+  /** Read the text of one listed history version (`rev: null` = working tree). */
+  pageGitVersion?(path: string, rev: string | null): Promise<import("./backendTypes").PageGitFileContent>;
   /** Call on leave, or explicitly from Mark page seen; never per edit. */
   markPageSeen(pageKey: string, path: string): Promise<void>;
   markGraphSeen(): Promise<void>;
