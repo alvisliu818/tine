@@ -733,7 +733,14 @@ fn cosine(a: &[(u64, f32)], b: &[(u64, f32)]) -> (f32, usize) {
 fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
     let mut stack: Vec<&DocBlock> = roots.iter().rev().collect();
     while let Some(block) = stack.pop() {
-        let text = normalize(block.visible_text());
+        let visible = block.visible_text();
+        // Dynamic query macros are executable/render-time template text, not
+        // authored content. Every page with the built-in "查询" template would
+        // otherwise share the same long run of blocks and look near-duplicate.
+        if is_dynamic_query_block(visible) {
+            continue;
+        }
+        let text = normalize(visible);
         if !text.is_empty() {
             out.push(text);
         }
@@ -741,6 +748,13 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
             stack.push(child);
         }
     }
+}
+
+fn is_dynamic_query_block(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    lower.starts_with("{{tine-query")
+        || lower.starts_with("{{query")
+        || lower.starts_with("#+begin_query")
 }
 
 /// Lowercase + collapse whitespace runs to one space + trim. Punctuation and
@@ -988,6 +1002,24 @@ mod tests {
                 relation: "exact",
                 score: 1.0,
             }]
+        );
+    }
+
+    #[test]
+    fn generated_query_blocks_do_not_make_pages_near_duplicates() {
+        let query = "- 查询\n  collapsed:: true\n\t- {{tine-query @page and namespace = <% current page %> {:title \"当前页面的直接子页面（命名空间）\"}}}\n\t- {{tine-query @page and prop('tags') = <% current page %> and not name = <% current page %> {:title \"所有 tags 引用了当前页面的页面\"}}}\n\t- {{tine-query @block and page.name = <% current page %> and any(direct_refs, true) {:title \"🔀 出链\"}}}\n";
+        let journal = format!(
+            "{query}- 后台服务所有快捷键默认关闭，外部存储路径默认是工作空间根目录下的子文件夹，局域网同步数据放在对应子目录。\n"
+        );
+        let page = format!(
+            "{query}- 参考\n\t- `typing.NotRequired` 是 Python 3.11 引入的类型注解构造，用于 TypedDict，显式标记某个键可以不存在。\n\t- Optional 表示键必须存在但值可以为 None，两者含义不同。\n"
+        );
+        let index = build_index(&[("2026-12-25", &journal), ("NotRequired", &page)]);
+        let items = index.similar_to("2026-12-25", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            !items.iter().any(|item| item.name == "NotRequired"
+                && matches!(item.relation, "exact" | "near")),
+            "{items:?}"
         );
     }
 
