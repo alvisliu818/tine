@@ -40,21 +40,25 @@ describe("collectBlockAssetRefs", () => {
 });
 
 describe("duplicatesForBlock", () => {
+  const photoNames = ["photo.png", "photo-copy.png", "nested/photo-2.png"];
+  const photoGroup = { groupKey: duplicateGroupKey(photoNames), groupNames: photoNames };
+  const abcNames = ["a.png", "b.png", "c.png"];
+  const abcGroup = { groupKey: duplicateGroupKey(abcNames), groupNames: abcNames };
   const index = buildDuplicateAssetIndex([
-    group("a".repeat(64), ["photo.png", "photo-copy.png", "nested/photo-2.png"], ["photo.png"]),
-    group("b".repeat(64), ["a.png", "b.png", "c.png"], ["a.png"]),
+    group("a".repeat(64), photoNames, ["photo.png"]),
+    group("b".repeat(64), abcNames, ["a.png"]),
   ]);
 
   it("returns the other copies of the referenced resource, not the referenced one", () => {
     expect(duplicatesForBlock(index, "![photo](../assets/photo.png)")).toEqual([
-      { name: "photo-copy.png", source: "photo.png", trashable: true },
-      { name: "nested/photo-2.png", source: "photo.png", trashable: true },
+      { name: "photo-copy.png", source: "photo.png", ...photoGroup, trashable: true },
+      { name: "nested/photo-2.png", source: "photo.png", ...photoGroup, trashable: true },
     ]);
   });
 
   it("omits copies the block already references itself", () => {
     expect(duplicatesForBlock(index, "![a](../assets/a.png) ![b](../assets/b.png)")).toEqual([
-      { name: "c.png", source: "a.png", trashable: true },
+      { name: "c.png", source: "a.png", ...abcGroup, trashable: true },
     ]);
     expect(duplicatesForBlock(index, "![a](../assets/a.png) ![b](../assets/b.png) ![c](../assets/c.png)")).toEqual([]);
   });
@@ -62,8 +66,8 @@ describe("duplicatesForBlock", () => {
   it("matches case-insensitively and deduplicates across multiple references", () => {
     expect(foldAssetName(" Photo.PNG ")).toBe("photo.png");
     expect(duplicatesForBlock(index, "![one](../assets/photo.png) ![two](../assets/PHOTO.PNG)")).toEqual([
-      { name: "photo-copy.png", source: "photo.png", trashable: true },
-      { name: "nested/photo-2.png", source: "photo.png", trashable: true },
+      { name: "photo-copy.png", source: "photo.png", ...photoGroup, trashable: true },
+      { name: "nested/photo-2.png", source: "photo.png", ...photoGroup, trashable: true },
     ]);
   });
 
@@ -71,15 +75,22 @@ describe("duplicatesForBlock", () => {
     const ignored = new Set([duplicateGroupKey(["photo.png", "photo-copy.png", "nested/photo-2.png"])]);
     expect(duplicatesForBlock(index, "![photo](../assets/photo.png)", ignored)).toEqual([]);
     expect(duplicatesForBlock(index, "![a](../assets/a.png)", ignored)).toEqual([
-      { name: "b.png", source: "a.png", trashable: true },
-      { name: "c.png", source: "a.png", trashable: true },
+      { name: "b.png", source: "a.png", ...abcGroup, trashable: true },
+      { name: "c.png", source: "a.png", ...abcGroup, trashable: true },
     ]);
   });
 
   it("marks copies as not trashable when no copy in the group is referenced", () => {
-    const unreferenced = buildDuplicateAssetIndex([group("c".repeat(64), ["one.png", "two.png"])]);
+    const names = ["one.png", "two.png"];
+    const unreferenced = buildDuplicateAssetIndex([group("c".repeat(64), names)]);
     expect(duplicatesForBlock(unreferenced, "![one](../assets/one.png)")).toEqual([
-      { name: "two.png", source: "one.png", trashable: false },
+      {
+        name: "two.png",
+        source: "one.png",
+        groupKey: duplicateGroupKey(names),
+        groupNames: names,
+        trashable: false,
+      },
     ]);
   });
 

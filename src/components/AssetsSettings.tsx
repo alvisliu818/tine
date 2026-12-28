@@ -9,7 +9,7 @@ import { bindingCurrent, captureBinding, graphScopedSignal, refuseStaleWrite } f
 import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned } from "../owned";
 import { reportUiFailure } from "../uiFailure";
 import { pushToast } from "../toasts";
-import { closeSettings, takeDuplicateAssetScanRequest } from "../ui";
+import { closeSettings, takeDuplicateAssetGroupKeysRequest, takeDuplicateAssetScanRequest } from "../ui";
 import { openPage } from "../router";
 import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
@@ -331,12 +331,15 @@ export function AssetsTab(): JSX.Element {
   const [dupQuery, setDupQuery] = createSignal("");
   const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
   const [dupSort, setDupSort] = createSignal<"default" | "size" | "copies" | "name">("default");
+  const [dupGroupScope, setDupGroupScope] = createSignal<ReadonlySet<string> | null>(null);
   const [dupGroupsExpanded, setDupGroupsExpanded] = createSignal(false);
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
   const shownDuplicateGroups = () => {
     const needle = normalizedDupQuery();
     const filter = dupFilter();
+    const scope = dupGroupScope();
     const groups = duplicateGroups().filter((group) => {
+      if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
       if (needle && !group.copies.some((copy) =>
         copy.name.toLowerCase().includes(needle)
         || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
@@ -365,7 +368,7 @@ export function AssetsTab(): JSX.Element {
   const renderedDuplicateGroups = () => dupGroupsExpanded()
     ? shownDuplicateGroups()
     : shownDuplicateGroups().slice(0, DUP_GROUP_PAGE_ROWS);
-  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all";
+  const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupGroupScope() !== null;
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
     { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
@@ -460,6 +463,8 @@ export function AssetsTab(): JSX.Element {
   };
 
   onMount(() => {
+    const requestedGroupKeys = takeDuplicateAssetGroupKeysRequest();
+    if (requestedGroupKeys && requestedGroupKeys.length > 0) setDupGroupScope(new Set(requestedGroupKeys));
     void refreshTrashStats();
     if (takeDuplicateAssetScanRequest()) void refreshDuplicates();
   });
@@ -767,7 +772,21 @@ export function AssetsTab(): JSX.Element {
               size: fmtSize(duplicateWasted()),
             })}
           </div>
-          <Show when={dupScopeFiltered()}>
+          <Show when={dupGroupScope()}>
+            <div class="settings-hint settings-block settings-dup-scope" data-dup-group-scope>
+              <span>{t("settings-ui-duplicate-group-scope-hint")}</span>
+              <button
+                type="button"
+                class="settings-btn"
+                data-dup-group-scope-clear
+                onClick={() => {
+                  setDupGroupScope(null);
+                  setDupGroupsExpanded(false);
+                }}
+              >{t("settings-ui-duplicate-group-scope-clear")}</button>
+            </div>
+          </Show>
+          <Show when={dupScopeFiltered() && !dupGroupScope()}>
             <div class="settings-hint settings-block" data-dup-scope-hint>
               {t("settings-ui-duplicate-filtered-scope-hint", { count: shownDuplicateGroups().length })}
             </div>

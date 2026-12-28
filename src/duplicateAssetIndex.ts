@@ -32,6 +32,10 @@ export interface DuplicateAssetIndex {
 export interface BlockDuplicateAsset {
   readonly name: string;
   readonly source: string;
+  /** Canonical key of the whole content-identical group in `assets/`. */
+  readonly groupKey: string;
+  /** Every member of that group, including copies the block itself references. */
+  readonly groupNames: readonly string[];
   /** True when this copy is unreferenced and the group keeps a referenced copy,
    *  so moving this copy to the recoverable trash is safe. */
   readonly trashable: boolean;
@@ -203,7 +207,13 @@ export function duplicatesForBlock(
       for (const copy of group.copies) {
         if (referenced.has(copy.key) || seen.has(copy.name)) continue;
         seen.add(copy.name);
-        out.push({ name: copy.name, source: ref, trashable: group.hasReferenced && !copy.referenced });
+        out.push({
+          name: copy.name,
+          source: ref,
+          groupKey: group.key,
+          groupNames: group.copies.map((member) => member.name),
+          trashable: group.hasReferenced && !copy.referenced,
+        });
       }
     }
   }

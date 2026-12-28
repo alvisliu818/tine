@@ -2851,6 +2851,12 @@ html[data-system-insets="native-viewport"] {
   cursor: pointer;
   text-decoration: underline;
 }
+.settings-dup-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .settings-dup-controls {
   display: flex;
   align-items: center;
@@ -3985,6 +3991,7 @@ html[data-system-insets="native-viewport"] {
   border-color: var(--link-color);
   color: var(--link-color);
 }
+.block-duplicate-assets-view,
 .block-duplicate-assets-ignore,
 .block-duplicate-asset-remove,
 .block-duplicate-asset-merge {
@@ -4000,6 +4007,8 @@ html[data-system-insets="native-viewport"] {
   cursor: pointer;
   opacity: 0.55;
 }
+.block-duplicate-asset-item:hover .block-duplicate-assets-view,
+.block-duplicate-assets-view:focus-visible,
 .block-duplicate-asset-item:hover .block-duplicate-assets-ignore,
 .block-duplicate-assets-ignore:focus-visible,
 .block-duplicate-asset-item:hover .block-duplicate-asset-remove,
@@ -4008,6 +4017,7 @@ html[data-system-insets="native-viewport"] {
 .block-duplicate-asset-merge:focus-visible {
   opacity: 1;
 }
+.block-duplicate-assets-view:hover,
 .block-duplicate-assets-ignore:hover,
 .block-duplicate-asset-remove:hover,
 .block-duplicate-asset-merge:hover {

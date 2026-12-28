@@ -1507,15 +1507,25 @@ export function clearSettingsTabRequest() {
 }
 
 // A block's duplicate-resource row can jump straight to Settings → Files and
-// ask the panel to scan once, so the user does not have to find and press Scan.
+// ask the panel to scan once (optionally narrowing the list to the duplicate
+// groups referenced by that block), so the user does not have to find the
+// group or press Scan manually.
 let duplicateAssetScanRequested = false;
-export function openDuplicateAssetSettings(): void {
+let duplicateAssetGroupKeysRequest: readonly string[] | null = null;
+export function openDuplicateAssetSettings(options?: { groupKeys?: readonly string[] }): void {
   duplicateAssetScanRequested = true;
+  const keys = options?.groupKeys?.filter((key) => key.length > 0) ?? [];
+  duplicateAssetGroupKeysRequest = keys.length > 0 ? [...new Set(keys)] : null;
   openSettings("files");
 }
 export function takeDuplicateAssetScanRequest(): boolean {
   const pending = duplicateAssetScanRequested;
   duplicateAssetScanRequested = false;
+  return pending;
+}
+export function takeDuplicateAssetGroupKeysRequest(): readonly string[] | null {
+  const pending = duplicateAssetGroupKeysRequest;
+  duplicateAssetGroupKeysRequest = null;
   return pending;
 }
 

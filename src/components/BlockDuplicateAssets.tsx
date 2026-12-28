@@ -8,11 +8,10 @@ import { pushToast } from "../toasts";
 import {
   duplicatesForBlockRaw,
   ensureBlockDuplicateAssetIndex,
-  foldAssetName,
   refreshDuplicateAssetIndex,
   type BlockDuplicateAsset,
 } from "../duplicateAssetIndex";
-import { duplicateGroupKey, ignoreDuplicateGroup, unignoreDuplicateGroup } from "../duplicateAssetsIgnored";
+import { ignoreDuplicateGroup, unignoreDuplicateGroup } from "../duplicateAssetsIgnored";
 import { reportLinkOpenFailure } from "./ExternalLink";
 import { openDuplicateAssetSettings } from "../ui";
 
@@ -37,18 +36,13 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
     void readOwned(graphOwner(), backend().openAsset(asset.name, backend().graphBindingGeneration()))
       .catch((error) => reportLinkOpenFailure(asset.name, error));
   };
-  const isFirstOfGroup = (asset: BlockDuplicateAsset) => {
-    const key = foldAssetName(asset.source);
-    return duplicates().find((item) => foldAssetName(item.source) === key)?.name === asset.name;
-  };
+  const isFirstOfGroup = (asset: BlockDuplicateAsset) =>
+    duplicates().find((item) => item.groupKey === asset.groupKey)?.name === asset.name;
   const ignoreGroup = (asset: BlockDuplicateAsset) => {
-    const sourceKey = foldAssetName(asset.source);
-    const sources = duplicates().filter((item) => foldAssetName(item.source) === sourceKey).map((item) => item.name);
-    const names = [asset.source, ...sources];
+    const names = [...asset.groupNames];
     if (!ignoreDuplicateGroup(names)) return;
-    const key = duplicateGroupKey(names);
     pushToast(t("block-duplicate-assets-ignored-toast", { source: asset.source }), "info", {
-      action: { label: t("toasts-undo"), run: () => unignoreDuplicateGroup(key) },
+      action: { label: t("toasts-undo"), run: () => unignoreDuplicateGroup(asset.groupKey) },
     });
   };
   const trash = async (asset: BlockDuplicateAsset) => {
@@ -202,6 +196,17 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
                 {item.name}
               </button>
               <Show when={isFirstOfGroup(item)}>
+                <button
+                  type="button"
+                  class="block-duplicate-assets-view"
+                  data-duplicate-assets-view={item.source}
+                  title={t("block-duplicate-assets-view-title", { source: item.source })}
+                  aria-label={t("block-duplicate-assets-view-title", { source: item.source })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openDuplicateAssetSettings({ groupKeys: [item.groupKey] });
+                  }}
+                >⚙</button>
                 <button
                   type="button"
                   class="block-duplicate-assets-ignore"

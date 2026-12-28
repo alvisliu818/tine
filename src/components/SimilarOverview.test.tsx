@@ -56,6 +56,61 @@ it("lists duplicate clusters and topic pairs, and opens the clicked page", async
   } finally { dispose(); }
 });
 
+it("sorts duplicate clusters and topic pairs without changing the active filter", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "near", score: 0.75, pages: [{ name: "Zeta", kind: "page" }, { name: "Zeta 2", kind: "page" }, { name: "Zeta 3", kind: "page" }] },
+      { relation: "exact", score: 1, pages: [{ name: "Middle", kind: "page" }, { name: "Middle Copy", kind: "page" }] },
+      { relation: "near", score: 0.9, pages: [{ name: "Alpha", kind: "page" }, { name: "Alpha Copy", kind: "page" }] },
+    ],
+    more_clusters: 0,
+    topics: [
+      { a: { name: "Zed", kind: "page" }, b: { name: "Zed Two", kind: "page" }, score: 0.4 },
+      { a: { name: "Beta", kind: "page" }, b: { name: "Beta Two", kind: "page" }, score: 0.8 },
+    ],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(3));
+    const sort = host.querySelector<HTMLSelectElement>("[data-similar-sort]")!;
+    expect(sort.getAttribute("aria-label")).toBe("Sort similar pages");
+    const clusterNames = () => [...host.querySelectorAll("[data-similar-cluster] .similar-overview-pages")]
+      .map((pages) => pages.textContent);
+    const topicNames = () => [...host.querySelectorAll("[data-similar-topic]")]
+      .map((row) => row.querySelectorAll(".similar-overview-link")[0]?.textContent);
+    const choose = async (value: string) => {
+      sort.value = value;
+      sort.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+    };
+
+    expect(clusterNames()).toEqual(["ZetaZeta 2Zeta 3", "MiddleMiddle Copy", "AlphaAlpha Copy"]);
+    expect(topicNames()).toEqual(["Zed", "Beta"]);
+
+    await choose("score");
+    await vi.waitFor(() => expect(clusterNames()).toEqual(["MiddleMiddle Copy", "AlphaAlpha Copy", "ZetaZeta 2Zeta 3"]));
+    expect(topicNames()).toEqual(["Beta", "Zed"]);
+
+    await choose("pages");
+    await vi.waitFor(() => expect(clusterNames()).toEqual(["ZetaZeta 2Zeta 3", "MiddleMiddle Copy", "AlphaAlpha Copy"]));
+    expect(topicNames()).toEqual(["Zed", "Beta"]);
+
+    await choose("name");
+    await vi.waitFor(() => expect(clusterNames()).toEqual(["AlphaAlpha Copy", "MiddleMiddle Copy", "ZetaZeta 2Zeta 3"]));
+    expect(topicNames()).toEqual(["Beta", "Zed"]);
+
+    await choose("default");
+    await vi.waitFor(() => expect(clusterNames()).toEqual(["ZetaZeta 2Zeta 3", "MiddleMiddle Copy", "AlphaAlpha Copy"]));
+    expect(topicNames()).toEqual(["Zed", "Beta"]);
+
+    (host.querySelector("[data-similar-filter='twin']") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-sort]")).toBeNull());
+  } finally { dispose(); }
+});
+
 it("loads more duplicate clusters and topic pairs when requested", async () => {
   const baseCluster = (name: string, other: string) => ({
     relation: "exact" as const,

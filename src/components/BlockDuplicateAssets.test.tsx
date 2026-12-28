@@ -6,9 +6,9 @@ import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { editingId } from "../editorController";
 import { refreshDuplicateAssetIndex, resetBlockDuplicateAssetIndexForTest } from "../duplicateAssetIndex";
-import { ignoreDuplicateGroup, ignoredDuplicateGroups, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import { duplicateGroupKey, ignoreDuplicateGroup, ignoredDuplicateGroups, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import type { DuplicateAssetGroup } from "../types";
-import { closeSettings, settingsOpen, settingsTabRequest, takeDuplicateAssetScanRequest } from "../ui";
+import { closeSettings, settingsOpen, settingsTabRequest, takeDuplicateAssetGroupKeysRequest, takeDuplicateAssetScanRequest } from "../ui";
 import { Block } from "./Block";
 import { setToasts, toasts } from "../toasts";
 
@@ -16,6 +16,7 @@ beforeAll(initParser);
 afterEach(() => {
   closeSettings();
   takeDuplicateAssetScanRequest();
+  takeDuplicateAssetGroupKeysRequest();
   resetBlockDuplicateAssetIndexForTest();
   unignoreAllDuplicateGroups();
   resetStore();
@@ -76,6 +77,23 @@ it("shows the other copies of a block's resource directly under the block and op
   } finally { dispose(); }
 });
 
+it("opens Settings scoped to the duplicate group from the block row", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    const view = host.querySelector<HTMLButtonElement>('[data-duplicate-assets-view="photo.png"]')!;
+    expect(view.getAttribute("aria-label"))
+      .toBe("Open Settings › Files filtered to the duplicate group for photo.png.");
+    view.click();
+    expect(settingsOpen()).toBe(true);
+    expect(settingsTabRequest()).toBe("files");
+    expect(takeDuplicateAssetScanRequest()).toBe(true);
+    expect(takeDuplicateAssetGroupKeysRequest())
+      .toEqual([duplicateGroupKey(["photo.png", "photo-copy.png", "nested/photo-2.png"])]);
+  } finally { dispose(); }
+});
+
 it("hides copies the block already references and shows nothing when no resource is duplicated", async () => {
   vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
   const both = mountBlock("![a](../assets/photo.png) ![b](../assets/photo-copy.png) ![c](../assets/nested/photo-2.png)");
@@ -93,6 +111,20 @@ it("hides copies the block already references and shows nothing when no resource
     await Promise.resolve();
     expect(other.host.querySelector("[data-block-duplicate-assets]")).toBeNull();
   } finally { other.dispose(); }
+});
+
+it("ignores the whole duplicate group even when the block references more than one copy", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png) ![copy](../assets/photo-copy.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["nested/photo-2.png"]));
+    host.querySelector<HTMLButtonElement>('[data-duplicate-assets-ignore="photo.png"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
+    expect(ignoredDuplicateGroups()[0]?.names)
+      .toEqual(["nested/photo-2.png", "photo-copy.png", "photo.png"]);
+    expect(ignoredDuplicateGroups()[0]?.key)
+      .toBe(duplicateGroupKey(["photo.png", "photo-copy.png", "nested/photo-2.png"]));
+  } finally { dispose(); }
 });
 
 it("refreshes the displayed copies after asset changes", async () => {

@@ -5,7 +5,7 @@ import { closeSettings, openDuplicateAssetSettings, openSettings } from "../ui";
 import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { resetTabsToJournals, route } from "../router";
 import { setToasts, toasts } from "../toasts";
-import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import { duplicateGroupKeyForCopies, ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import { ignoreBlankDuplicates, resetSimilarSettingsForTests } from "../similarSettings";
 import type { DuplicateAssetGroup } from "../types";
 
@@ -265,6 +265,31 @@ it("scans duplicate assets automatically when opened from a block duplicate row"
     openDuplicateAssetSettings();
     await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(root.textContent).toContain("photo-copy.png"));
+  } finally { dispose(); }
+});
+
+it("shows only the duplicate group requested from a block until the user shows all groups", async () => {
+  flush.mockResolvedValue(true);
+  const scan = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP, UNREFERENCED_GROUP]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const { root, dispose } = mount();
+  try {
+    openDuplicateAssetSettings({ groupKeys: [duplicateGroupKeyForCopies(REFERENCED_GROUP.copies)] });
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).toContain("photo.png");
+    expect(root.textContent).not.toContain("a.png");
+    expect(root.querySelector("[data-dup-group-scope]")?.textContent)
+      .toContain("Showing only the duplicate group opened from the block row");
+    expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
+    const buttons = () => [...root.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons().find((button) => button.textContent === "Merge all groups (1)")).toBeTruthy();
+    const clear = root.querySelector<HTMLButtonElement>("[data-dup-group-scope-clear]")!;
+    expect(clear.textContent).toBe("Show all duplicate groups");
+    clear.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
+    expect(root.querySelector("[data-dup-group-scope]")).toBeNull();
+    expect(buttons().find((button) => button.textContent === "Merge all groups (2)")).toBeTruthy();
   } finally { dispose(); }
 });
 

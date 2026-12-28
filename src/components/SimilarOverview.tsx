@@ -104,6 +104,7 @@ function OverviewDialog(): JSX.Element {
   const clusters = createMemo(() => visibleSimilarClusters(overview()?.clusters ?? [], ignoredKeys()));
   const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
   const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic" | "twin">("all");
+  const [sortOrder, setSortOrder] = createSignal<"default" | "score" | "pages" | "name">("default");
   const [query, setQuery] = createSignal("");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
   const [ignoredQuery, setIgnoredQuery] = createSignal("");
@@ -172,19 +173,48 @@ function OverviewDialog(): JSX.Element {
     const relation = relationFilter();
     if (relation === "topic" || relation === "twin") return [];
     const needle = normalizedQuery();
-    return clusters().filter((cluster) => (
+    const matched = clusters().filter((cluster) => (
       (relation === "all" || cluster.relation === relation)
       && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
     ));
+    const sort = sortOrder();
+    if (sort === "default") return matched;
+    const sortKey = (cluster: typeof matched[number]) => cluster.pages[0]?.name ?? "";
+    return [...matched].sort((left, right) => {
+      if (sort === "score") {
+        return right.score - left.score
+          || right.pages.length - left.pages.length
+          || sortKey(left).localeCompare(sortKey(right));
+      }
+      if (sort === "pages") {
+        return right.pages.length - left.pages.length
+          || right.score - left.score
+          || sortKey(left).localeCompare(sortKey(right));
+      }
+      return sortKey(left).localeCompare(sortKey(right)) || right.score - left.score;
+    });
   });
   const shownTopics = createMemo(() => {
     if (relationFilter() === "exact" || relationFilter() === "near" || relationFilter() === "twin") return [];
     const needle = normalizedQuery();
-    return topics().filter((pair) => (
+    const matched = topics().filter((pair) => (
       !needle
       || pair.a.name.toLowerCase().includes(needle)
       || pair.b.name.toLowerCase().includes(needle)
     ));
+    const sort = sortOrder();
+    if (sort === "default" || sort === "pages") return matched;
+    const sortKey = (pair: typeof matched[number]) => pair.a.name;
+    return [...matched].sort((left, right) => {
+      if (sort === "score") {
+        return right.score - left.score
+          || sortKey(left).localeCompare(sortKey(right))
+          || left.b.name.localeCompare(right.b.name);
+      }
+      return sortKey(left).localeCompare(sortKey(right))
+        || left.b.name.localeCompare(right.b.name)
+        || right.score - left.score;
+    });
   });
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
   const ignorePair = (a: SimilarPageRef, b: SimilarPageRef) => {
@@ -882,6 +912,20 @@ function OverviewDialog(): JSX.Element {
                               )}
                             </For>
                           </div>
+                          <Show when={relationFilter() !== "twin"}>
+                            <select
+                              class="similar-overview-sort"
+                              data-similar-sort
+                              aria-label={t("similar-overview-sort-label")}
+                              value={sortOrder()}
+                              onChange={(event) => setSortOrder(event.currentTarget.value as "default" | "score" | "pages" | "name")}
+                            >
+                              <option value="default">{t("similar-overview-sort-default")}</option>
+                              <option value="score">{t("similar-overview-sort-score")}</option>
+                              <option value="pages">{t("similar-overview-sort-pages")}</option>
+                              <option value="name">{t("similar-overview-sort-name")}</option>
+                            </select>
+                          </Show>
                           <Show when={filtering() && shownClusters().length + shownTopics().length > 0}>
                             <button
                               type="button"
