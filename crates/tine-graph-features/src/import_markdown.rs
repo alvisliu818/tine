@@ -4735,6 +4735,74 @@ mod tests {
     }
 
     #[test]
+    fn unmatched_inline_backtick_does_not_hide_images_in_later_paragraphs() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(source.join("pics")).unwrap();
+        fs::write(source.join("pics/photo.png"), b"png-bytes").unwrap();
+        fs::write(
+            source.join("page.md"),
+            "说明里有单个`（飘号）字符。\n\n![](pics/photo.png)\n\n下一段还有`（飘号）字符，\n\n![again](pics/photo.png)\n",
+        )
+        .unwrap();
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let text = page_text(&fixture, "page");
+        assert_eq!(
+            text.matches("../assets/png/photo.png").count(),
+            2,
+            "{text}"
+        );
+        assert!(text.contains("![](../assets/png/photo.png)"), "{text}");
+        assert!(text.contains("![again](../assets/png/photo.png)"), "{text}");
+        assert!(text.contains("单个`（飘号）字符"), "{text}");
+    }
+
+    #[test]
+    fn reused_assets_with_spaces_are_written_as_angle_bracket_destinations() {
+        let fixture = fixture();
+        fs::create_dir_all(fixture.graph_root.join("assets/png")).unwrap();
+        fs::create_dir_all(fixture.graph_root.join("assets/pdf")).unwrap();
+        fs::write(fixture.graph_root.join("assets/png/slide (2).png"), b"existing-image").unwrap();
+        fs::write(fixture.graph_root.join("assets/pdf/sheet (2).pdf"), b"existing-pdf").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("pic.png"), b"existing-image").unwrap();
+        fs::write(source.join("sheet.pdf"), b"existing-pdf").unwrap();
+        fs::write(
+            source.join("doc.md"),
+            "![x](pic.png)\n\n[raw](sheet.pdf)\n",
+        )
+        .unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let text = page_text(&fixture, "doc");
+        assert!(text.contains("![x](<../assets/png/slide (2).png>)"), "{text}");
+        assert!(text.contains("[raw](<../assets/pdf/sheet (2).pdf>)"), "{text}");
+        assert_eq!(
+            asset_names(&fixture),
+            ["pdf/sheet (2).pdf", "png/slide (2).png"]
+        );
+    }
+
+    #[test]
     fn import_reuses_identical_asset_under_a_different_existing_name() {
         let fixture = fixture();
         fs::write(fixture.graph_root.join("assets/logo.png"), b"shared-pixels").unwrap();

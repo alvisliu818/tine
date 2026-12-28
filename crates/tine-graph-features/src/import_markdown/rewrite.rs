@@ -15,6 +15,32 @@ enum TargetOutcome {
     Ignored,
 }
 
+/// A Markdown link/image destination. Reused graph assets can carry spaces or
+/// parentheses (`slide (2).png`), so angle-bracket those destinations exactly
+/// like `imported-from`; raw `<img src>` attributes keep the bare path.
+fn markdown_destination(target: &str) -> String {
+    if target.contains(|ch: char| ch.is_whitespace() || ch == '(' || ch == ')') {
+        format!("<{target}>")
+    } else {
+        target.to_owned()
+    }
+}
+
+/// Replace a parsed destination span, including surrounding `<...>` when the
+/// source wrote one, so a rewritten Markdown target stays one valid destination.
+fn destination_edit(markdown: &str, parsed: &ParsedImage, target: &str) -> (usize, usize, String) {
+    let bytes = markdown.as_bytes();
+    let bracketed = parsed.dest_start > 0
+        && bytes.get(parsed.dest_start - 1) == Some(&b'<')
+        && bytes.get(parsed.dest_end) == Some(&b'>');
+    let (start, end) = if bracketed {
+        (parsed.dest_start - 1, parsed.dest_end + 1)
+    } else {
+        (parsed.dest_start, parsed.dest_end)
+    };
+    (start, end, markdown_destination(target))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rewrite_target(
     raw: &str,
@@ -235,7 +261,7 @@ pub(super) fn rewrite_markdown(
                             contained,
                         ) {
                             TargetOutcome::Rewritten(new_target) => {
-                                edits.push((i, end, format!("![]({new_target})")));
+                                edits.push((i, end, format!("![]({})", markdown_destination(&new_target))));
                             }
                             TargetOutcome::Missing => missing += 1,
                             TargetOutcome::Ignored => {}
@@ -258,7 +284,7 @@ pub(super) fn rewrite_markdown(
                     contained,
                 ) {
                     TargetOutcome::Rewritten(new_target) => {
-                        edits.push((parsed.dest_start, parsed.dest_end, new_target));
+                        edits.push(destination_edit(markdown, &parsed, &new_target));
                     }
                     TargetOutcome::Missing => missing += 1,
                     TargetOutcome::Ignored => {
@@ -273,7 +299,7 @@ pub(super) fn rewrite_markdown(
                             page_id,
                             contained,
                         ) {
-                            edits.push((parsed.dest_start, parsed.dest_end, new_target));
+                            edits.push(destination_edit(markdown, &parsed, &new_target));
                         }
                     }
                 }
@@ -291,7 +317,7 @@ pub(super) fn rewrite_markdown(
                 if let Some(new_target) =
                     rewrite_attachment(raw, note_dir, source_root, assets, page_id, contained)
                 {
-                    edits.push((parsed.dest_start, parsed.dest_end, new_target));
+                    edits.push(destination_edit(markdown, &parsed, &new_target));
                 }
                 i = parsed.end;
                 line_start = i > 0 && bytes[i - 1] == b'\n';
@@ -356,6 +382,17 @@ fn find_backtick_close(markdown: &str, from: usize, run: usize) -> Option<usize>
     let bytes = markdown.as_bytes();
     let mut i = from;
     while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            // An inline code span cannot cross a paragraph break: an unmatched
+            // backtick in prose must not hide the images of later paragraphs.
+            let mut next = i + 1;
+            while next < bytes.len() && matches!(bytes[next], b' ' | b'\t' | b'\r') {
+                next += 1;
+            }
+            if next >= bytes.len() || bytes[next] == b'\n' {
+                return None;
+            }
+        }
         if bytes[i] == b'`' {
             let mut count = 0;
             while i + count < bytes.len() && bytes[i + count] == b'`' {
