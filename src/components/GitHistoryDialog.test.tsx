@@ -143,6 +143,42 @@ it("lets the user view the two versions in separate side-by-side split panels", 
   }
 });
 
+it("ignores delayed scroll echoes so quick upward scroll steps are not undone", async () => {
+  mockHistory();
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(4));
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("line2 second"));
+    host.querySelector<HTMLButtonElement>("[data-git-history-split-toggle]")!.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".git-history-split-scroll")).toHaveLength(2));
+    const [older, newer] = [...host.querySelectorAll<HTMLDivElement>(".git-history-split-scroll")];
+
+    older.scrollTop = 400;
+    older.dispatchEvent(new Event("scroll"));
+    expect(newer.scrollTop).toBe(400);
+
+    // The user scrolls up again before the target's queued scroll event fires;
+    // that delayed echo must not write the target's older position back.
+    older.scrollTop = 300;
+    newer.dispatchEvent(new Event("scroll"));
+    expect(older.scrollTop).toBe(300);
+    older.dispatchEvent(new Event("scroll"));
+    expect(newer.scrollTop).toBe(300);
+
+    older.scrollLeft = 120;
+    older.dispatchEvent(new Event("scroll"));
+    expect(newer.scrollLeft).toBe(120);
+    older.scrollLeft = 60;
+    newer.dispatchEvent(new Event("scroll"));
+    expect(older.scrollLeft).toBe(60);
+    older.dispatchEvent(new Event("scroll"));
+    expect(newer.scrollLeft).toBe(60);
+  } finally {
+    dispose();
+  }
+});
+
 it("reports an unavailable graph and loading failures, and closes from its header button", async () => {
   mockHistory({ available: false, reason: "not-repository", versions: [], truncated: false });
   const { host, dispose } = mount();

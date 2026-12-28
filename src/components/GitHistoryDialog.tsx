@@ -94,7 +94,15 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   let root: HTMLDivElement | undefined;
   let splitOlderScroll: HTMLDivElement | undefined;
   let splitNewerScroll: HTMLDivElement | undefined;
-  let syncingSplitScroll = false;
+  // A scrollTop/scrollLeft write queues a scroll event for the other pane. By
+  // the next frame the user may already have scrolled the source again, so a
+  // plain "currently syncing" boolean is not enough: the delayed echo on the
+  // target would write its stale position back and undo half of the wheel
+  // steps (most noticeable when scrolling up). Remember the exact value we
+  // wrote to the target and ignore that echo until the user moves it.
+  let splitScrollEchoTarget: HTMLDivElement | null = null;
+  let splitScrollEchoTop = 0;
+  let splitScrollEchoLeft = 0;
   let loadSerial = 0;
   let compareSerial = 0;
 
@@ -231,11 +239,21 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     source: HTMLDivElement | undefined,
     target: HTMLDivElement | undefined,
   ) => {
-    if (syncingSplitScroll || !source || !target) return;
-    syncingSplitScroll = true;
-    if (target.scrollTop !== source.scrollTop) target.scrollTop = source.scrollTop;
-    if (target.scrollLeft !== source.scrollLeft) target.scrollLeft = source.scrollLeft;
-    syncingSplitScroll = false;
+    if (!source || !target) return;
+    const sourceTop = source.scrollTop;
+    const sourceLeft = source.scrollLeft;
+    if (splitScrollEchoTarget === source
+      && Math.abs(sourceTop - splitScrollEchoTop) <= 0.5
+      && Math.abs(sourceLeft - splitScrollEchoLeft) <= 0.5) {
+      splitScrollEchoTarget = null;
+      return;
+    }
+    splitScrollEchoTarget = null;
+    if (Math.abs(target.scrollTop - sourceTop) > 0.5) target.scrollTop = sourceTop;
+    if (Math.abs(target.scrollLeft - sourceLeft) > 0.5) target.scrollLeft = sourceLeft;
+    splitScrollEchoTarget = target;
+    splitScrollEchoTop = target.scrollTop;
+    splitScrollEchoLeft = target.scrollLeft;
   };
 
   const sideLabel = (version: GitHistoryVersion) =>
