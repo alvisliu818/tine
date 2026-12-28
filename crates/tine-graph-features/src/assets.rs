@@ -7,10 +7,12 @@
 //! use transactions. Imports still take top-level names; explicit trash accepts
 //! nested assets-relative names.
 
-use std::collections::HashSet;
-use std::io;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Read};
 use std::time::UNIX_EPOCH;
-use tine_core::model::{AssetInfo, TrashStats};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tine_core::model::{AssetInfo, AssetReferrer, TrashStats};
 use tine_store::{
     Area, Content, FileId, FileRev, Refusal, StepResult, Store, StoreError, TrashIf, TrashKind,
     TxOutcome, Why,
@@ -296,6 +298,167 @@ pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
             })
         })
         .collect())
+}
+
+/// One file belonging to a content-identical asset group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateAssetCopy {
+    pub name: String,
+    pub size: u64,
+    pub modified: Option<u64>,
+    /// Whether any published page or set-aside page file still uses it.
+    pub referenced: bool,
+    /// Openable pages that reference it (set-aside files have no page entry).
+    pub referenced_by: Vec<AssetReferrer>,
+}
+
+/// A group of two or more `assets/` files with identical bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateAssetGroup {
+    /// SHA-256 of the shared file bytes.
+    pub hash: String,
+    pub size: u64,
+    /// Bytes recoverable by keeping one copy and trashing every redundant one.
+    pub wasted_bytes: u64,
+    pub copies: Vec<DuplicateAssetCopy>,
+}
+
+fn sha256_file(file: &mut std::fs::File, name: &str, expected_len: u64) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let read = file
+            .read(&mut buf)
+            .map_err(|error| io::Error::new(error.kind(), format!("assets/{name}: {error}")))?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        hasher.update(&buf[..read]);
+    }
+    if total != expected_len {
+        return Err(io::Error::other(format!(
+            "assets/{name}: file changed while scanning duplicates"
+        )));
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(out)
+}
+
+/// Find content-identical media in `assets/` (SHA-256). Hidden entries,
+/// `.edn` sidecars, and PDF area-image folders stay out, like the orphan
+/// inventory; empty files are ignored. Copies carry their current reference
+/// state and openable referring pages so cleanup can prefer a referenced copy
+/// and never offer one. Any failed inventory, graph read, or file open fails
+/// the scan instead of returning a partial duplicate list. No writes.
+/// Cost O(asset bytes + P + scanned text bytes).
+pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
+    let listing = store.scan_area(Area::Assets, None).map_err(store_error)?;
+    if let Some((name, error)) = listing.unreadable.into_iter().next() {
+        return Err(io::Error::new(
+            error.kind,
+            format!("assets/{name}: {}", error.message),
+        ));
+    }
+    let pdf_area_folders: HashSet<String> = listing
+        .files
+        .iter()
+        .filter_map(|entry| {
+            (!entry.rel.contains('/'))
+                .then(|| entry.rel.strip_suffix(".edn"))
+                .flatten()
+                .map(tine_core::asset_refs::live_key)
+                .filter(|key| !key.is_empty())
+        })
+        .collect();
+    let mut seen_once: HashMap<u64, Vec<(String, u64, Option<u64>)>> = HashMap::new();
+    for entry in listing.files {
+        let name = entry.rel;
+        if name.starts_with('.')
+            || name.ends_with(".edn")
+            || name.split_once('/').is_some_and(|(folder, _)| {
+                pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
+            })
+        {
+            continue;
+        }
+        let Some(meta) = entry.meta else { continue };
+        if meta.len == 0 {
+            continue;
+        }
+        let modified = meta
+            .mtime
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs());
+        seen_once
+            .entry(meta.len)
+            .or_default()
+            .push((name, meta.len, modified));
+    }
+    let referenced = store.referenced_assets()?;
+    let referrers = store.asset_referrers()?;
+    let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
+    for (size, files) in seen_once {
+        if files.len() < 2 {
+            continue;
+        }
+        for (name, size, modified) in files {
+            let id = store.file_id(Area::Assets, &name).map_err(store_error)?;
+            let (mut file, len) = store.open_read(&id).map_err(store_error)?;
+            if len != size {
+                return Err(io::Error::other(format!(
+                    "assets/{name}: file changed while scanning duplicates"
+                )));
+            }
+            let hash = sha256_file(&mut file, &name, size)?;
+            let is_referenced =
+                tine_core::asset_refs::is_live(&name, |name| referenced.contains(name));
+            let key = tine_core::asset_refs::live_key(&name);
+            let lookup = if key.is_empty() { name.clone() } else { key };
+            let referenced_by = referrers.get(&lookup).cloned().unwrap_or_default();
+            by_hash
+                .entry((size, hash))
+                .or_default()
+                .push(DuplicateAssetCopy {
+                    name,
+                    size,
+                    modified,
+                    referenced: is_referenced,
+                    referenced_by,
+                });
+        }
+    }
+    let mut groups: Vec<DuplicateAssetGroup> = by_hash
+        .into_iter()
+        .filter_map(|((size, hash), mut copies)| {
+            if copies.len() < 2 {
+                return None;
+            }
+            copies.sort_by(|left, right| left.name.cmp(&right.name));
+            let wasted_bytes = size.saturating_mul(copies.len().saturating_sub(1) as u64);
+            Some(DuplicateAssetGroup {
+                hash,
+                size,
+                wasted_bytes,
+                copies,
+            })
+        })
+        .collect();
+    groups.sort_by(|left, right| {
+        right
+            .wasted_bytes
+            .cmp(&left.wasted_bytes)
+            .then_with(|| left.copies[0].name.cmp(&right.copies[0].name))
+            .then_with(|| left.hash.cmp(&right.hash))
+    });
+    Ok(groups)
 }
 
 /// Commit one already-revised trash attempt. `Ok(None)` is a writer conflict

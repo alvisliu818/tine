@@ -1,0 +1,226 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { backend } from "../backend";
+import { closeSettings, openSettings } from "../ui";
+import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
+import { resetTabsToJournals, route } from "../router";
+import { setToasts, toasts } from "../toasts";
+import { unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import type { DuplicateAssetGroup } from "../types";
+
+const flush = vi.hoisted(() => vi.fn());
+vi.mock("../document", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../document")>(), flushAll: flush,
+}));
+
+import { Settings } from "./Settings";
+
+const EMPTY_TRASH = { count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 };
+
+const REFERENCED_GROUP: DuplicateAssetGroup = {
+  hash: "aa".repeat(32),
+  size: 100,
+  wasted_bytes: 100,
+  copies: [
+    { name: "photo.png", size: 100, modified: 1_700_000_000, referenced: true, referenced_by: [{ name: "Notes", kind: "page" }] },
+    { name: "photo-copy.png", size: 100, modified: null, referenced: false, referenced_by: [] },
+  ],
+};
+
+const UNREFERENCED_GROUP: DuplicateAssetGroup = {
+  hash: "bb".repeat(32),
+  size: 50,
+  wasted_bytes: 100,
+  copies: [
+    { name: "a.png", size: 50, modified: null, referenced: false, referenced_by: [] },
+    { name: "b.png", size: 50, modified: null, referenced: false, referenced_by: [] },
+    { name: "c.png", size: 50, modified: null, referenced: false, referenced_by: [] },
+  ],
+};
+
+afterEach(() => {
+  closeSettings();
+  unignoreAllDuplicateGroups();
+  setGraphMeta(null);
+  resetTabsToJournals();
+  setToasts([]);
+  vi.restoreAllMocks();
+  localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+function mount() {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Settings />, root);
+  return { root, dispose };
+}
+
+function scanButton(root: HTMLElement) {
+  return root.querySelector<HTMLButtonElement>('[data-setting-id="settings-duplicate-assets"] button');
+}
+
+async function scanGroups(root: HTMLElement, groups: DuplicateAssetGroup[]) {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue(groups);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  openSettings("files");
+  await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+  scanButton(root)!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain(groups[0].copies[0].name));
+}
+
+it("does not scan duplicate assets when pending edits fail to flush", async () => {
+  flush.mockResolvedValue(false);
+  const scan = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([]);
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(flush).toHaveBeenCalled());
+    expect(scan).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it("lists duplicate groups with reference badges, referring page links and safe cleanup actions", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, UNREFERENCED_GROUP]);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2);
+    expect(root.textContent).toContain("3 cleanable copies");
+    const referencedRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("photo.png"))!;
+    expect(referencedRow.textContent).toContain("Referenced");
+    expect(referencedRow.textContent).toContain("Notes");
+    expect(referencedRow.querySelector(".settings-dup-page-link")).toBeTruthy();
+    expect(referencedRow.querySelector("button.settings-btn")).toBeNull();
+
+    const copyRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("photo-copy.png"))!;
+    expect(copyRow.textContent).toContain("Unreferenced");
+    expect(copyRow.querySelector<HTMLButtonElement>("button.settings-btn")?.textContent).toBe("Trash");
+
+    const keepRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("a.png"))!;
+    expect(keepRow.textContent).toContain("Keep");
+    expect(keepRow.querySelector("button.settings-btn")).toBeNull();
+    const bRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("b.png"))!;
+    expect(bRow.querySelector<HTMLButtonElement>("button.settings-btn")?.textContent).toBe("Trash");
+  } finally { dispose(); }
+});
+
+it("opens a referring page and closes Settings", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    root.querySelector<HTMLButtonElement>(".settings-dup-page-link")!.click();
+    await vi.waitFor(() => expect(route()).toMatchObject({ kind: "page", name: "Notes" }));
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Duplicate assets"));
+  } finally { dispose(); }
+});
+
+it("trashes one unreferenced copy and removes a group that drops below two copies", async () => {
+  const trash = vi.spyOn(backend(), "trashAsset").mockResolvedValue("trashed");
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const copyRow = [...root.querySelectorAll(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes("photo-copy.png"))!;
+    copyRow.querySelector<HTMLButtonElement>("button.settings-btn")!.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledWith("photo-copy.png", expect.anything()));
+    await vi.waitFor(() => expect(root.textContent).not.toContain("photo-copy.png"));
+    expect(root.textContent).not.toContain("photo.png");
+    expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Moved photo-copy.png to trash"))).toBe(true);
+  } finally { dispose(); }
+});
+
+it("cleans only safe redundant copies in one background job and rescans both inventories", async () => {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([REFERENCED_GROUP, UNREFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  vi.spyOn(backend(), "onAssetTrashProgress").mockResolvedValue(() => {});
+  const trash = vi.spyOn(backend(), "trashOrphanAssets").mockImplementation(async (names) => ({
+    moved: names.length, kept: 0, failed: 0, processed: names.length,
+  }));
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("photo-copy.png"));
+    const cleanAll = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent?.includes("Clean redundant copies (3)"))!;
+    expect(cleanAll).toBeDefined();
+    cleanAll.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
+    expect(trash.mock.calls[0].slice(0, 1)).toEqual([["photo-copy.png", "b.png", "c.png"]]);
+    expect(typeof trash.mock.calls[0][1]).toBe("string");
+    await vi.waitFor(() => expect(root.textContent).toContain("No duplicate media"));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Moved 3 duplicate copies"))).toBe(true));
+  } finally { dispose(); }
+});
+
+it("shows duplicate cleanup progress and completes after Settings closes", async () => {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([UNREFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  let report: ((progress: { operationId: string; processed: number; total: number; moved: number; kept: number; failed: number }) => void) | undefined;
+  vi.spyOn(backend(), "onAssetTrashProgress").mockImplementation(async (cb) => { report = cb; return () => {}; });
+  let finish!: (value: { moved: number; kept: number; failed: number; processed: number }) => void;
+  const trash = vi.spyOn(backend(), "trashOrphanAssets").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("b.png"));
+    const cleanGroup = [...root.querySelectorAll<HTMLButtonElement>(".settings-duplicate-group button")]
+      .find((node) => node.textContent === "Clean redundant copies")!;
+    cleanGroup.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
+    const operationId = trash.mock.calls[0][1];
+    report!({ operationId, processed: 1, total: 2, moved: 1, kept: 0, failed: 0 });
+    await vi.waitFor(() => expect(root.textContent).toContain("Moving to trash… 1 / 2"));
+    closeSettings();
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Clean redundant copies"));
+    report!({ operationId, processed: 2, total: 2, moved: 2, kept: 0, failed: 0 });
+    finish({ moved: 2, kept: 0, failed: 0, processed: 2 });
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Moved 2 duplicate copies"))).toBe(true));
+  } finally { dispose(); }
+});
+
+it("hides a duplicate scan once its graph is gone (I-20)", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    bumpGraphEpoch();
+    await vi.waitFor(() => expect(root.textContent).not.toContain("photo-copy.png"));
+  } finally { dispose(); }
+});
+
+it("ignores and restores a duplicate group, and says when every group is ignored", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const ignore = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Ignore group")!;
+    ignore.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("All detected duplicate groups are ignored."));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0);
+    const ignoredToggle = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Ignored duplicate groups (1)")!;
+    ignoredToggle.click();
+    await vi.waitFor(() => expect(root.querySelector(".settings-duplicate-ignored-row")?.textContent).toContain("photo-copy.png"));
+    const restore = [...root.querySelectorAll<HTMLButtonElement>(".settings-duplicate-ignored-row button")]
+      .find((node) => node.textContent === "Restore")!;
+    restore.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).not.toContain("Ignored duplicate groups");
+  } finally { dispose(); }
+});

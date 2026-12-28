@@ -513,6 +513,29 @@ export interface AssetInfo {
   modified: number | null;
 }
 
+/** A page file that references an asset. */
+export interface AssetReferrer {
+  name: string;
+  kind: PageKind;
+}
+
+/** One file in a content-identical asset group. */
+export interface DuplicateAssetCopy extends AssetInfo {
+  /** Whether any published page or set-aside page file still uses it. */
+  referenced: boolean;
+  /** Openable pages that reference it (set-aside files have no page entry). */
+  referenced_by: AssetReferrer[];
+}
+
+/** A group of two or more `assets/` files with identical bytes. */
+export interface DuplicateAssetGroup {
+  hash: string;
+  size: number;
+  /** Bytes recoverable by keeping one copy and trashing every redundant one. */
+  wasted_bytes: number;
+  copies: DuplicateAssetCopy[];
+}
+
 /** Asset trash totals plus protected non-asset recovery entries in logseq/.tine-trash. */
 export interface TrashStats {
   count: number;

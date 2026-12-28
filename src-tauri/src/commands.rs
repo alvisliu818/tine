@@ -2067,6 +2067,19 @@ pub(crate) async fn list_orphan_assets(state: GraphContext<'_>) -> Result<Vec<As
     .map_err(|error| error.to_string())?
 }
 
+/// Content-identical `assets/` files grouped by SHA-256, with reference state.
+#[tauri::command]
+pub(crate) async fn list_duplicate_assets(
+    state: GraphContext<'_>,
+) -> Result<Vec<tine_graph_features::assets::DuplicateAssetGroup>, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        tine_graph_features::assets::duplicate_assets(&slot.store).map_err(sync_conflict_error)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Result of [`trash_asset`]: `referenced` means the published graph still uses
 /// the file, so it was kept (GH #623). A normal outcome, not an error.
 #[derive(Serialize)]

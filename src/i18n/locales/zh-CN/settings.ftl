@@ -320,6 +320,7 @@ settings-detecting = 正在检测…
 settings-autodetect = 自动检测
 
 settings-orphaned-media = 未引用的媒体
+settings-duplicate-assets = 重复资源
 
 settings-scanning = 正在扫描…
 
@@ -330,6 +331,7 @@ settings-trashing-assets-progress = 正在移入回收站… { $processed } / { 
 settings-rescan = 重新扫描
 
 settings-scan-for-orphans = 扫描未引用文件
+settings-scan-for-duplicates = 扫描重复资源
 
 settings-ui-appearance = 外观
 settings-back-to-list = 返回设置
@@ -829,6 +831,24 @@ settings-trash-protected-other = { $other ->
 settings-ui-files-in-assets-that-no-block-links-to-deleting = <code>assets/</code> 中没有块链接到的文件。删除块不会删除其媒体（安全保障），未使用文件可能逐渐累积。可在此检查并移入回收站，文件将移到 <code>logseq/.tine-trash</code>（可恢复）；点击名称可用默认应用打开。
 
 settings-ui-no-orphaned-media-every-asset-is-referenced = 没有未引用的媒体，所有附件均被引用。🎉
+settings-ui-duplicate-assets-hint = <code>assets/</code> 中内容完全相同的文件。被页面引用的副本会保留；未被引用的副本可移入 <code>logseq/.tine-trash</code>（可恢复）。一组副本都未被引用时会保留首个文件。点击名称可用默认应用打开，点击页面链接可跳转到引用页。
+settings-ui-no-duplicate-assets = 没有重复的媒体，所有附件内容均唯一。🎉
+settings-ui-all-duplicate-groups-ignored = 检测到的重复资源已全部忽略。
+settings-ui-duplicate-assets-summary = { $groups } 组重复资源 · { $copies } 个可清理副本 · 可释放 { $size }
+settings-ui-duplicate-group-summary = { $count } 个相同文件 · 每个 { $size }
+settings-ui-clean-duplicate-copies = 清理冗余副本
+settings-ui-clean-all-duplicate-copies = 清理全部冗余副本（{ $count }）
+settings-ui-ignore-duplicate-group = 忽略此组
+settings-ui-keep-duplicate-copy = 保留
+settings-ui-referenced-asset = 被引用
+settings-ui-unreferenced-asset = 未引用
+settings-ui-all-copies-referenced = 所有副本都被页面引用，没有可安全清理的副本。
+settings-ui-ignored-duplicate-groups = 已忽略的重复组（{ $count }）
+settings-ui-ignored-duplicate-restore = 恢复
+settings-ui-ignored-duplicate-restore-all = 全部恢复
+settings-ui-open-referring-page = 打开引用页面：{ $name }
+settings-ui-duplicate-assets-moved = 已将 { $count } 个重复副本移入回收站
+settings-ui-duplicate-assets-failed = 有 { $count } 个重复副本无法移入回收站
 
 settings-orphaned-assets-summary = { $count ->
     [one] { $count } 个未引用文件 · 可回收 { $size }

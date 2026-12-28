@@ -241,11 +241,13 @@ settings-journal-file-renamed = Renamed { $name } → { $next }
 settings-detecting = Detecting…
 settings-autodetect = Autodetect
 settings-orphaned-media = Orphaned media
+settings-duplicate-assets = Duplicate assets
 settings-scanning = Scanning…
 settings-trashing-assets = Moving to trash…
 settings-trashing-assets-progress = Moving to trash… { $processed } / { $total }
 settings-rescan = Rescan
 settings-scan-for-orphans = Scan for orphans
+settings-scan-for-duplicates = Scan for duplicates
 settings-ui-appearance = Appearance
 settings-back-to-list = Back to Settings
 settings-close = Close Settings
@@ -564,6 +566,36 @@ settings-trash-protected-other =
     }
 settings-ui-files-in-assets-that-no-block-links-to-deleting = Files in <code>assets/</code> that no block links to. Deleting a block never deletes its media (a safety net), so unused files can accumulate — review and trash them here. Trashed files move to <code>logseq/.tine-trash</code> (recoverable); click a name to open it in your default app.
 settings-ui-no-orphaned-media-every-asset-is-referenced = No orphaned media — every asset is referenced. 🎉
+settings-ui-duplicate-assets-hint = Files in <code>assets/</code> whose contents are identical. Copies still used by pages are kept; unreferenced copies can move to <code>logseq/.tine-trash</code> (recoverable). A group with no referenced copy keeps its first file. Click a name to open it, or a page link to open that page.
+settings-ui-no-duplicate-assets = No duplicate media — every asset has unique contents. 🎉
+settings-ui-all-duplicate-groups-ignored = All detected duplicate groups are ignored.
+settings-ui-duplicate-assets-summary = { $groups } duplicate { $groups ->
+    [one] group
+   *[other] groups
+} · { $copies } cleanable { $copies ->
+    [one] copy
+   *[other] copies
+} · { $size } reclaimable
+settings-ui-duplicate-group-summary = { $count } identical files · { $size } each
+settings-ui-clean-duplicate-copies = Clean redundant copies
+settings-ui-clean-all-duplicate-copies = Clean redundant copies ({ $count })
+settings-ui-ignore-duplicate-group = Ignore group
+settings-ui-keep-duplicate-copy = Keep
+settings-ui-referenced-asset = Referenced
+settings-ui-unreferenced-asset = Unreferenced
+settings-ui-all-copies-referenced = Every copy is referenced by a page; nothing safe to trash.
+settings-ui-ignored-duplicate-groups = Ignored duplicate groups ({ $count })
+settings-ui-ignored-duplicate-restore = Restore
+settings-ui-ignored-duplicate-restore-all = Restore all
+settings-ui-open-referring-page = Open referring page: { $name }
+settings-ui-duplicate-assets-moved = Moved { $count } duplicate { $count ->
+    [one] copy
+   *[other] copies
+} to trash
+settings-ui-duplicate-assets-failed = Couldn't move { $count } duplicate { $count ->
+    [one] copy
+   *[other] copies
+} to trash
 settings-orphaned-assets-summary =
     { $count ->
         [one] { $count } orphan · { $size } reclaimable

@@ -370,6 +370,65 @@ fn the_second_reviews_in_use_files_are_never_offered_for_trash() {
     store.close();
 }
 
+/// Content-identical assets group by SHA-256 and keep reference state and
+/// openable referring pages; hidden files, empty files, sidecars, and PDF
+/// area stores stay out of the duplicate inventory.
+#[test]
+fn duplicate_assets_groups_identical_media_and_reports_referring_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets/ppt", "assets/paper"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("pages/a.md"), "- ![u](../assets/used.png)\n").unwrap();
+    std::fs::write(root.join("pages/b.md"), "- ![u](../assets/used.png)\n").unwrap();
+    for (name, bytes) in [
+        ("used.png", b"used".as_slice()),
+        ("used-copy.png", b"used".as_slice()),
+        ("a.png", b"same".as_slice()),
+        ("copy.png", b"same".as_slice()),
+        ("ppt/nested.png", b"same".as_slice()),
+        (".hidden.png", b"same".as_slice()),
+        ("paper/area_1.png", b"same".as_slice()),
+        ("empty1.png", b"".as_slice()),
+        ("empty2.png", b"".as_slice()),
+    ] {
+        std::fs::write(root.join("assets").join(name), bytes).unwrap();
+    }
+    std::fs::write(root.join("assets/paper.edn"), "{:highlights []}").unwrap();
+    std::fs::write(root.join("assets/notes.edn"), b"same").unwrap();
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let groups = duplicate_assets(&store).unwrap();
+    assert_eq!(groups.len(), 2, "{groups:?}");
+
+    let same = &groups[0];
+    assert_eq!(same.size, 4);
+    assert_eq!(same.wasted_bytes, 8);
+    let same_names: Vec<&str> = same.copies.iter().map(|copy| copy.name.as_str()).collect();
+    assert_eq!(same_names, ["a.png", "copy.png", "ppt/nested.png"]);
+    assert!(same.copies.iter().all(|copy| !copy.referenced));
+
+    let used = &groups[1];
+    assert_eq!(used.size, 4);
+    assert_eq!(used.wasted_bytes, 4);
+    let used_names: Vec<&str> = used.copies.iter().map(|copy| copy.name.as_str()).collect();
+    assert_eq!(used_names, ["used-copy.png", "used.png"]);
+    assert!(!used.copies[0].referenced);
+    assert!(used.copies[0].referenced_by.is_empty());
+    assert!(used.copies[1].referenced);
+    assert_eq!(
+        used.copies[1].referenced_by,
+        ["a", "b"]
+            .into_iter()
+            .map(|name| AssetReferrer {
+                name: name.to_owned(),
+                kind: tine_core::model::PageKind::Page,
+            })
+            .collect::<Vec<_>>()
+    );
+    store.close();
+}
+
 #[test]
 fn file_rev_streams_the_same_revision_as_read() {
     let dir = tempfile::tempdir().unwrap();

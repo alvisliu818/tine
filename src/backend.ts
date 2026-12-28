@@ -622,6 +622,9 @@ class TauriBackend implements Backend {
   listOrphanAssets() {
     return this.call<AssetInfo[]>("list_orphan_assets");
   }
+  listDuplicateAssets() {
+    return this.call<import("./types").DuplicateAssetGroup[]>("list_duplicate_assets");
+  }
   trashAsset(name: string, bindingGeneration: number) {
     return this.assetCall<TrashAssetOutcome>("trash_asset", { name }, bindingGeneration);
   }

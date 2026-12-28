@@ -386,6 +386,9 @@ export function publishedBackend(load: () => Promise<{ name: string; read: Graph
     async listOrphanAssets() {
       return [];
     },
+    async listDuplicateAssets() {
+      return [];
+    },
     async assetTrashStats() {
       return { count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 };
     },

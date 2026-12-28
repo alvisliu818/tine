@@ -9,7 +9,15 @@ import { bindingCurrent, captureBinding, graphScopedSignal, refuseStaleWrite } f
 import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned } from "../owned";
 import { reportUiFailure } from "../uiFailure";
 import { pushToast } from "../toasts";
-import type { AssetInfo, TrashStats } from "../types";
+import { closeSettings } from "../ui";
+import { openPage } from "../router";
+import {
+  duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
+  unignoreAllDuplicateGroups, unignoreDuplicateGroup,
+} from "../duplicateAssetsIgnored";
+import type {
+  AssetInfo, AssetReferrer, DuplicateAssetCopy, DuplicateAssetGroup, TrashStats,
+} from "../types";
 
 const EMPTY_TRASH: TrashStats = { count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 };
 /** The orphan list renders this many rows at first; "Show more" reveals more. */
@@ -17,6 +25,8 @@ const ORPHAN_PAGE_ROWS = 200;
 
 /** One graph's orphan scan (I-20): null once its binding is stale, so Trash cannot carry an old graph's name into the new one. */
 const [orphanScan, setOrphanScan] = graphScopedSignal<AssetInfo[]>();
+/** One graph's duplicate-asset scan (I-20), cleared with the same stale rule. */
+const [duplicateScan, setDuplicateScan] = graphScopedSignal<DuplicateAssetGroup[]>();
 /** Recoverable asset-trash totals for this graph; kept across Settings closing. */
 const [trashInventory, setTrashInventory] = graphScopedSignal<TrashStats>("binding");
 
@@ -32,7 +42,48 @@ interface TrashAllJob {
   failed: number;
 }
 const [trashJob, setTrashJob] = graphScopedSignal<TrashAllJob>("binding");
+const [dedupeJob, setDedupeJob] = graphScopedSignal<TrashAllJob>("binding");
 let trashJobSeq = 0;
+let dedupeJobSeq = 0;
+
+const orderedCopies = (group: DuplicateAssetGroup) =>
+  [...group.copies].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+
+/** Copies safe to trash in one group: never referenced copies, and when no
+ * copy at all is referenced, keep the first file so cleanup never empties a
+ * group by itself. */
+function duplicateCleanupNames(group: DuplicateAssetGroup): string[] {
+  if (group.copies.some((copy) => copy.referenced)) {
+    return group.copies.filter((copy) => !copy.referenced).map((copy) => copy.name);
+  }
+  return orderedCopies(group).slice(1).map((copy) => copy.name);
+}
+
+function duplicateKeeperName(group: DuplicateAssetGroup): string | null {
+  return group.copies.some((copy) => copy.referenced) ? null : orderedCopies(group)[0]?.name ?? null;
+}
+
+function removeDuplicateCopy(name: string): void {
+  const current = duplicateScan();
+  if (!current) return;
+  const next = current.flatMap((group) => {
+    const copies = group.copies.filter((copy) => copy.name !== name);
+    if (copies.length < 2) return [];
+    return [{ ...group, copies, wasted_bytes: group.size * (copies.length - 1) }];
+  });
+  setDuplicateScan(next);
+}
+
+function markDuplicateCopyReferenced(name: string): void {
+  const current = duplicateScan();
+  if (!current) return;
+  const next = current.map((group) => ({
+    ...group,
+    copies: group.copies.map((copy) => copy.name === name ? { ...copy, referenced: true } : copy),
+  }));
+  setDuplicateScan(next);
+}
+
 
 async function refreshTrashStats(): Promise<void> {
   const owner = bindingOwner();
@@ -47,7 +98,7 @@ async function refreshTrashStats(): Promise<void> {
  * totals are toasted while the same graph binding is still shown, and the
  * orphan list is rescanned after the job. */
 async function trashAllOrphans(items: AssetInfo[]): Promise<void> {
-  if (trashJob() !== null || items.length === 0) return;
+  if (trashJob() !== null || dedupeJob() !== null || items.length === 0) return;
   const binding = captureBinding();
   const owner = bindingOwner();
   if (!owner()) return refuseStaleWrite("Moving those assets to the trash");
@@ -78,6 +129,12 @@ async function trashAllOrphans(items: AssetInfo[]): Promise<void> {
       const rescanned = await readOwned(owner, backend().listOrphanAssets());
       if (rescanned.kind === "current") setOrphanScan(rescanned.value);
     } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    if (duplicateScan() !== null) {
+      try {
+        const rescanned = await readOwned(owner, backend().listDuplicateAssets());
+        if (rescanned.kind === "current") setDuplicateScan(rescanned.value);
+      } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    }
     await refreshTrashStats();
     if (moved > 0) pushToast(msg("settings-ui-moved-all-to-trash", { count: moved }), "success");
     if (kept > 0) pushToast(msg("settings-ui-trash-all-kept", { count: kept }), "info");
@@ -92,15 +149,82 @@ async function trashAllOrphans(items: AssetInfo[]): Promise<void> {
   }
 }
 
+/** Move the selected unreferenced duplicate copies in one background backend
+ * job. Lives at module scope so it survives closing Settings or switching
+ * tabs; both inventories are rescanned afterward so the page stays truthful. */
+async function trashDuplicateCopies(groups: DuplicateAssetGroup[]): Promise<void> {
+  if (dedupeJob() !== null || trashJob() !== null || duplicateScan() === null || groups.length === 0) return;
+  const names = [...new Set(groups.flatMap(duplicateCleanupNames))];
+  if (names.length === 0) return;
+  const binding = captureBinding();
+  const owner = bindingOwner();
+  if (!owner()) return refuseStaleWrite("Moving those assets to the trash");
+  const operationId = `asset-dedupe-${binding.backendGeneration}-${Date.now()}-${++dedupeJobSeq}`;
+  const total = names.length;
+  setDedupeJob({ operationId, total, processed: 0, moved: 0, kept: 0, failed: 0 });
+  let stopListening: (() => void) | undefined;
+  try {
+    const subscribed = await readOwned(owner, backend().onAssetTrashProgress((progress) => {
+      if (progress.operationId !== operationId || !bindingCurrent(binding)) return;
+      setDedupeJob({
+        operationId,
+        total: progress.total,
+        processed: progress.processed,
+        moved: progress.moved,
+        kept: progress.kept,
+        failed: progress.failed,
+      });
+    }));
+    if (subscribed.kind === "stale") return;
+    stopListening = subscribed.value;
+    const result = await writeOwned(owner, backend().trashOrphanAssets(names, operationId, binding.backendGeneration));
+    if (result.kind === "stale") return;
+    const { moved, kept, failed, processed } = result.value;
+    setDedupeJob(null);
+    try {
+      const rescanned = await readOwned(owner, backend().listDuplicateAssets());
+      if (rescanned.kind === "current") setDuplicateScan(rescanned.value);
+    } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    if (orphanScan() !== null) {
+      try {
+        const rescanned = await readOwned(owner, backend().listOrphanAssets());
+        if (rescanned.kind === "current") setOrphanScan(rescanned.value);
+      } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    }
+    await refreshTrashStats();
+    if (moved > 0) pushToast(msg("settings-ui-duplicate-assets-moved", { count: moved }), "success");
+    if (kept > 0) pushToast(msg("settings-ui-trash-all-kept", { count: kept }), "info");
+    const failedTotal = failed + Math.max(0, total - processed);
+    if (failedTotal > 0) pushToast(msg("settings-ui-duplicate-assets-failed", { count: failedTotal }), "error");
+  } catch {
+    if (!bindingCurrent(binding)) return;
+    setDedupeJob(null);
+    pushToast(msg("settings-ui-duplicate-assets-failed", { count: total }), "error");
+  } finally {
+    stopListening?.();
+  }
+}
+
 export function AssetsTab(): JSX.Element {
-  let alive = true; onCleanup(() => { alive = false; setOrphanScan(null); });
+  let alive = true; onCleanup(() => { alive = false; setOrphanScan(null); setDuplicateScan(null); });
   const requests = {}; const list = () => orphanScan() ?? [];
   const [busy, setBusy] = createSignal(false);
+  const [dupBusy, setDupBusy] = createSignal(false);
   const trashingAll = () => trashJob() !== null;
+  const deduping = () => dedupeJob() !== null;
+  const actionBusy = () => busy() || dupBusy() || trashingAll() || deduping();
   const scanned = () => orphanScan() !== null;
+  const dupScanned = () => duplicateScan() !== null;
   const [visibleRows, setVisibleRows] = createSignal(ORPHAN_PAGE_ROWS);
+  const [ignoredOpen, setIgnoredOpen] = createSignal(false);
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
+  const allDuplicateGroups = () => duplicateScan() ?? [];
+  const ignoredDuplicateKeys = () => new Set(ignoredDuplicateGroups().map((group) => group.key));
+  const duplicateGroups = () => allDuplicateGroups().filter((group) =>
+    !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies)));
+  const duplicateCleanupCount = () => duplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
+  const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
   onMount(() => { void refreshTrashStats(); });
 
@@ -115,6 +239,7 @@ export function AssetsTab(): JSX.Element {
   };
 
   const refresh = async () => {
+    if (dupBusy() || deduping()) return;
     const owner = latestOwner(requests, "scan", graphOwner(() => alive));
     setBusy(true);
     try {
@@ -136,6 +261,27 @@ export function AssetsTab(): JSX.Element {
     }
   };
 
+  const refreshDuplicates = async () => {
+    if (busy() || trashingAll() || deduping()) return;
+    const owner = latestOwner(requests, "duplicates", graphOwner(() => alive));
+    setDupBusy(true);
+    try {
+      // Save pending edits first so reference badges match what the user sees.
+      if (!(await flushAll())) {
+        if (!owner()) return;
+        pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
+        return;
+      }
+      const groups = await readOwned(owner, backend().listDuplicateAssets());
+      if (groups.kind === "stale") return;
+      setDuplicateScan(groups.value);
+    } catch (e) {
+      if (owner()) reportUiFailure("asset-inventory", e);
+    } finally {
+      if (owner()) setDupBusy(false);
+    }
+  };
+
   const open = async (a: AssetInfo) => {
     const binding = captureBinding();
     const owner = graphOwner();
@@ -145,8 +291,12 @@ export function AssetsTab(): JSX.Element {
       pushToast(msg("settings-ui-couldn-t-open", { name: a.name, value1: String(e) }), "error");
     }
   };
+  const openReferrer = (ref: AssetReferrer) => {
+    openPage(ref.name, ref.kind);
+    closeSettings();
+  };
   const trash = async (a: AssetInfo) => {
-    if (busy() || trashingAll()) return;
+    if (actionBusy()) return;
     if (orphanScan() === null) return refuseStaleWrite("Moving that asset to the trash");
     const binding = captureBinding();
     const owner = bindingOwner();
@@ -156,11 +306,17 @@ export function AssetsTab(): JSX.Element {
       if (result.kind === "stale") return;
       if (result.value === "referenced") {
         // A page started using the file after the scan (typed outcome, GH #623): keep it.
-        if (alive) setOrphanScan(list().filter((x) => x.name !== a.name));
+        if (alive) {
+          setOrphanScan(list().filter((x) => x.name !== a.name));
+          markDuplicateCopyReferenced(a.name);
+        }
         pushToast(msg("settings-ui-is-used-by-a-page-now-so-it-was", { name: a.name }), "info");
         return;
       }
-      if (alive) setOrphanScan(list().filter((x) => x.name !== a.name));
+      if (alive) {
+        setOrphanScan(list().filter((x) => x.name !== a.name));
+        removeDuplicateCopy(a.name);
+      }
       pushToast(msg("settings-ui-moved-to-trash", { name: a.name }), "success");
       await refreshTrashStats();
     } catch (e) {
@@ -169,9 +325,36 @@ export function AssetsTab(): JSX.Element {
   };
   const trashAll = () => {
     const items = list();
-    if (!items.length || busy() || trashingAll()) return;
+    if (!items.length || actionBusy()) return;
     if (orphanScan() === null) return refuseStaleWrite("Moving those assets to the trash");
     void trashAllOrphans(items);
+  };
+  const trashCopy = async (group: DuplicateAssetGroup, copy: DuplicateAssetCopy) => {
+    if (actionBusy()) return;
+    if (duplicateScan() === null) return refuseStaleWrite("Moving that asset to the trash");
+    if (!duplicateCleanupNames(group).includes(copy.name)) return;
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    try {
+      const result = await writeOwned(owner, backend().trashAsset(copy.name, binding.backendGeneration));
+      if (result.kind === "stale") return;
+      if (result.value === "referenced") {
+        if (alive) {
+          markDuplicateCopyReferenced(copy.name);
+          if (orphanScan() !== null) setOrphanScan(list().filter((x) => x.name !== copy.name));
+        }
+        pushToast(msg("settings-ui-is-used-by-a-page-now-so-it-was", { name: copy.name }), "info");
+        return;
+      }
+      if (alive) {
+        removeDuplicateCopy(copy.name);
+        if (orphanScan() !== null) setOrphanScan(list().filter((x) => x.name !== copy.name));
+      }
+      pushToast(msg("settings-ui-moved-to-trash", { name: copy.name }), "success");
+      await refreshTrashStats();
+    } catch (e) {
+      pushToast(msg("settings-ui-couldn-t-trash", { value1: String(e) }), "error");
+    }
   };
   const emptyTrash = async () => {
     const binding = captureBinding();
@@ -197,14 +380,14 @@ export function AssetsTab(): JSX.Element {
     <>
       <div class="settings-section" {...settingAttributes(settings["settings-orphaned-media"])}>
         {settingLabel(settings["settings-orphaned-media"])}
-        <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={busy() || trashingAll()} onClick={() => void refresh()}>
+        <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={actionBusy()} onClick={() => void refresh()}>
           {busy() ? t("settings-scanning") : scanned() ? t("settings-rescan") : t("settings-scan-for-orphans")}
         </button>
         <Show when={list().length > 0}>
           <button
             class="settings-btn"
             style={{ "margin-left": "8px" }}
-            disabled={busy() || trashingAll()}
+            disabled={actionBusy()}
             onClick={() => trashAll()}
           >{trashingAll() ? t("settings-trashing-assets") : t("settings-ui-trash-all")}</button>
         </Show>
@@ -212,7 +395,7 @@ export function AssetsTab(): JSX.Element {
           <button
             class="settings-btn settings-btn-danger"
             style={{ "margin-left": "8px" }}
-            disabled={trashingAll()}
+            disabled={actionBusy()}
             onClick={() => void emptyTrash()}
             title={t("settings-ui-permanently-delete-asset-files-in-logseq-tine-trash")}
           >{t("settings-ui-empty-asset-trash", { count: info().count })}</button>
@@ -244,7 +427,7 @@ export function AssetsTab(): JSX.Element {
                   </button>
                   <span class="settings-asset-date">{fmtDate(a.modified)}</span>
                   <span class="settings-backup-files mono">{fmtSize(a.size)}</span>
-                  <button class="settings-btn" disabled={busy() || trashingAll()} onClick={() => void trash(a)}>{t("settings-ui-trash")}</button>
+                  <button class="settings-btn" disabled={actionBusy()} onClick={() => void trash(a)}>{t("settings-ui-trash")}</button>
                 </div>
               )}
             </For>
@@ -254,6 +437,150 @@ export function AssetsTab(): JSX.Element {
               {t("settings-orphan-list-show-more", { count: Math.min(ORPHAN_PAGE_ROWS, list().length - visibleRows()) })}
             </button>
           </Show>
+        </Show>
+      </Show>
+
+      <div class="settings-section" style={{ "margin-top": "18px" }} {...settingAttributes(settings["settings-duplicate-assets"])}>
+        {settingLabel(settings["settings-duplicate-assets"])}
+        <button class="settings-btn" style={{ "margin-left": "10px" }} disabled={actionBusy()} onClick={() => void refreshDuplicates()}>
+          {dupBusy() ? t("settings-scanning") : dupScanned() ? t("settings-rescan") : t("settings-scan-for-duplicates")}
+        </button>
+        <Show when={duplicateCleanupCount() > 0}>
+          <button
+            class="settings-btn"
+            style={{ "margin-left": "8px" }}
+            disabled={actionBusy()}
+            onClick={() => void trashDuplicateCopies(duplicateGroups())}
+          >{deduping() ? t("settings-trashing-assets") : t("settings-ui-clean-all-duplicate-copies", { count: duplicateCleanupCount() })}</button>
+        </Show>
+      </div>
+      <Show when={dedupeJob()}>
+        {(job) => (
+          <div class="settings-hint settings-block" role="status">
+            {t("settings-trashing-assets-progress", { processed: job().processed, total: job().total })}
+          </div>
+        )}
+      </Show>
+      <div class="settings-hint settings-block"><Rich message={settingHint(settings["settings-duplicate-assets"])} /></div>
+      <Show when={dupScanned()}>
+        <Show
+          when={duplicateGroups().length}
+          fallback={
+            <div class="settings-hint settings-block">
+              {allDuplicateGroups().length > 0
+                ? t("settings-ui-all-duplicate-groups-ignored")
+                : t("settings-ui-no-duplicate-assets")}
+            </div>
+          }
+        >
+          <div class="settings-hint settings-block">
+            {t("settings-ui-duplicate-assets-summary", {
+              groups: duplicateGroups().length,
+              copies: duplicateCleanupCount(),
+              size: fmtSize(duplicateWasted()),
+            })}
+          </div>
+          <For each={duplicateGroups()}>
+            {(group) => {
+              const copies = () => orderedCopies(group);
+              const keeper = () => duplicateKeeperName(group);
+              const cleanup = () => duplicateCleanupNames(group);
+              const allReferenced = () => group.copies.every((copy) => copy.referenced);
+              return (
+                <div class="settings-duplicate-group">
+                  <div class="settings-duplicate-group-head">
+                    <span class="settings-duplicate-group-title">
+                      {t("settings-ui-duplicate-group-summary", { count: group.copies.length, size: fmtSize(group.size) })}
+                    </span>
+                    <span class="settings-duplicate-group-actions">
+                      <Show when={cleanup().length > 0}>
+                        <button type="button" class="settings-btn" disabled={actionBusy()} onClick={() => void trashDuplicateCopies([group])}>
+                          {t("settings-ui-clean-duplicate-copies")}
+                        </button>
+                      </Show>
+                      <button
+                        type="button"
+                        class="settings-btn"
+                        disabled={actionBusy()}
+                        onClick={() => ignoreDuplicateGroup(group.copies.map((copy) => copy.name))}
+                      >{t("settings-ui-ignore-duplicate-group")}</button>
+                    </span>
+                  </div>
+                  <Show when={allReferenced()}>
+                    <div class="settings-hint settings-duplicate-group-note">{t("settings-ui-all-copies-referenced")}</div>
+                  </Show>
+                  <For each={copies()}>
+                    {(copy) => {
+                      const kept = () => keeper() === copy.name;
+                      return (
+                        <div class="settings-asset-row settings-duplicate-row">
+                          <button type="button" class="settings-asset-name mono" title={t("settings-ui-open-in-the-default-app")} onClick={() => void open(copy)}>
+                            {copy.name}
+                          </button>
+                          <span class="settings-asset-date">{fmtDate(copy.modified)}</span>
+                          <span class="settings-backup-files mono">{fmtSize(copy.size)}</span>
+                          <span class="settings-duplicate-meta">
+                            <Show
+                              when={copy.referenced}
+                              fallback={
+                                <Show
+                                  when={kept()}
+                                  fallback={<span class="settings-dup-badge settings-dup-unreferenced">{t("settings-ui-unreferenced-asset")}</span>}
+                                >
+                                  <span class="settings-dup-badge settings-dup-keep">{t("settings-ui-keep-duplicate-copy")}</span>
+                                </Show>
+                              }
+                            >
+                              <span class="settings-dup-badge settings-dup-referenced">{t("settings-ui-referenced-asset")}</span>
+                              <For each={copy.referenced_by}>
+                                {(ref) => (
+                                  <button
+                                    type="button"
+                                    class="settings-dup-page-link"
+                                    title={t("settings-ui-open-referring-page", { name: ref.name })}
+                                    onClick={() => openReferrer(ref)}
+                                  >{ref.name}</button>
+                                )}
+                              </For>
+                            </Show>
+                            <Show when={!copy.referenced && !kept()}>
+                              <button type="button" class="settings-btn" disabled={actionBusy()} onClick={() => void trashCopy(group, copy)}>
+                                {t("settings-ui-trash")}
+                              </button>
+                            </Show>
+                          </span>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              );
+            }}
+          </For>
+        </Show>
+        <Show when={ignoredDuplicateGroups().length > 0}>
+          <div class="settings-block settings-duplicate-ignored">
+            <button type="button" class="settings-btn" onClick={() => setIgnoredOpen((open) => !open)}>
+              {t("settings-ui-ignored-duplicate-groups", { count: ignoredDuplicateGroups().length })}
+            </button>
+            <Show when={ignoredOpen()}>
+              <div class="settings-backups">
+                <For each={ignoredDuplicateGroups()}>
+                  {(entry) => (
+                    <div class="settings-duplicate-ignored-row">
+                      <span class="mono">{entry.names.join(" · ")}</span>
+                      <button type="button" class="settings-btn" onClick={() => unignoreDuplicateGroup(entry.key)}>
+                        {t("settings-ui-ignored-duplicate-restore")}
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+              <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={() => unignoreAllDuplicateGroups()}>
+                {t("settings-ui-ignored-duplicate-restore-all")}
+              </button>
+            </Show>
+          </div>
         </Show>
       </Show>
     </>

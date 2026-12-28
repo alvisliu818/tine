@@ -2864,6 +2864,7 @@ export interface MessageArgs {
   "settings-detecting": {};
   "settings-dimmed-link-color": {};
   "settings-dotted-underline": {};
+  "settings-duplicate-assets": {};
   "settings-embed-breadcrumbs": {};
   "settings-embed-breadcrumbs-hint": {};
   "settings-embedded-blocks": {};
@@ -2947,6 +2948,7 @@ export interface MessageArgs {
   "settings-result-destination-new-tab": {};
   "settings-result-destination-this-tab": {};
   "settings-same-as-other-links": {};
+  "settings-scan-for-duplicates": {};
   "settings-scan-for-orphans": {};
   "settings-scanning": {};
   "settings-scheduled": {};
@@ -3061,6 +3063,8 @@ export interface MessageArgs {
   "settings-ui-after-you-deliberately-open-the-same-result-more-than": {};
   "settings-ui-after-you-pick-a-page-from-or-a-block": {};
   "settings-ui-agenda-window": {};
+  "settings-ui-all-copies-referenced": {};
+  "settings-ui-all-duplicate-groups-ignored": {};
   "settings-ui-animate-the-journal-feed-s-scrolling-to-smooth-out": {};
   "settings-ui-appearance": {};
   "settings-ui-asset-names": {};
@@ -3078,6 +3082,8 @@ export interface MessageArgs {
   "settings-ui-carry-last-n-days": {};
   "settings-ui-carry-over-header": {};
   "settings-ui-carry-over-keeps-context": {};
+  "settings-ui-clean-all-duplicate-copies": { "count": string | number };
+  "settings-ui-clean-duplicate-copies": {};
   "settings-ui-click-a-block-reference-to-zoom-in": {};
   "settings-ui-collapse-guide-line-always-fold": {};
   "settings-ui-collapse-guide-line-always-fold-hint": {};
@@ -3114,6 +3120,11 @@ export interface MessageArgs {
   "settings-ui-document-mode-enter-creates-a-new-block": {};
   "settings-ui-drag-holiday-photo-jpg": { "value1": string | number };
   "settings-ui-drops-the-reading-width-cap": {};
+  "settings-ui-duplicate-assets-failed": { "count": number };
+  "settings-ui-duplicate-assets-hint": {};
+  "settings-ui-duplicate-assets-moved": { "count": number };
+  "settings-ui-duplicate-assets-summary": { "copies": number; "groups": number; "size": string | number };
+  "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
   "settings-ui-duplicate-journal-days": {};
   "settings-ui-edit": {};
   "settings-ui-edit-diagram-assets-in-your-own-installed-app-a": {};
@@ -3143,11 +3154,16 @@ export interface MessageArgs {
   "settings-ui-how-files-are-named-when-you-paste-drag-or": {};
   "settings-ui-how-journal-dates-are-displayed-and-how-new-date": {};
   "settings-ui-how-tine-notices-changes-made-outside-it-og-logseq": {};
+  "settings-ui-ignore-duplicate-group": {};
+  "settings-ui-ignored-duplicate-groups": { "count": string | number };
+  "settings-ui-ignored-duplicate-restore": {};
+  "settings-ui-ignored-duplicate-restore-all": {};
   "settings-ui-in-the-quick-capture-window-on-enter-files-the": {};
   "settings-ui-interface-size": {};
   "settings-ui-is-used-by-a-page-now-so-it-was": { "name": string | number };
   "settings-ui-journal-date-format": {};
   "settings-ui-journals": {};
+  "settings-ui-keep-duplicate-copy": {};
   "settings-ui-keep-the-normal-enter-new-block-and-shift-enter": {};
   "settings-ui-keyboard-shortcuts": {};
   "settings-ui-larger-ctrl": {};
@@ -3176,6 +3192,7 @@ export interface MessageArgs {
   "settings-ui-new-asset-filename": {};
   "settings-ui-new-journal-template": {};
   "settings-ui-no-dictionaries-found-install-one-e-g-hunspell-en": {};
+  "settings-ui-no-duplicate-assets": {};
   "settings-ui-no-matching-settings": {};
   "settings-ui-no-orphaned-media-every-asset-is-referenced": {};
   "settings-ui-no-snapshots-yet": {};
@@ -3189,6 +3206,7 @@ export interface MessageArgs {
   "settings-ui-on-while-typing": {};
   "settings-ui-open-conflicts": {};
   "settings-ui-open-in-the-default-app": {};
+  "settings-ui-open-referring-page": { "name": string | number };
   "settings-ui-org": {};
   "settings-ui-original-name": {};
   "settings-ui-pane-snap-px": {};
@@ -3202,6 +3220,7 @@ export interface MessageArgs {
   "settings-ui-prefer-exactly-what-i-typed": {};
   "settings-ui-prefer-existing": {};
   "settings-ui-quick-capture-enter-key": {};
+  "settings-ui-referenced-asset": {};
   "settings-ui-refresh": {};
   "settings-ui-rescan": {};
   "settings-ui-reset": {};
@@ -3269,6 +3288,7 @@ export interface MessageArgs {
   "settings-ui-typing-quot-inserts-the-matching-closer-with-the-caret": {};
   "settings-ui-typographic-replacements": {};
   "settings-ui-underline-misspelled-words-while-editing-with-right-click-suggestions": {};
+  "settings-ui-unreferenced-asset": {};
   "settings-ui-use-your-os-s-native-window-frame-title-bar": {};
   "settings-ui-watch-for-external-edits": {};
   "settings-ui-wednesday": {};

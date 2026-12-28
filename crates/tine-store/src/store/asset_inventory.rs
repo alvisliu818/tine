@@ -1,6 +1,9 @@
 //! Orphan-asset safety inventory: parsed pages plus set-aside duplicate-day files (audit L8-03).
 use super::*;
+use crate::model::collect_document_asset_refs;
+use std::collections::HashMap;
 use std::io;
+use tine_core::model::AssetReferrer;
 
 impl Snapshot {
     /// Carry the previous generation's set-aside files by the paths this
@@ -92,6 +95,55 @@ impl Store {
         let mut names = self.set_aside_asset_refs(&view)?;
         names.extend(view.graph.asset_refs().names().cloned());
         Ok(Arc::new(names))
+    }
+
+    /// Which published pages reference each asset, keyed by
+    /// [`tine_core::asset_refs::live_key`] (or by the literal name when that
+    /// key is empty). Set-aside duplicate-day files are not page-openable, so
+    /// they are omitted here; callers pair this with [`Self::referenced_assets`]
+    /// for the complete liveness answer. No writes and nothing persisted.
+    /// Cost O(P + scanned text bytes) after the generation's asset index is
+    /// built once.
+    pub fn asset_referrers(
+        &self,
+    ) -> io::Result<Arc<HashMap<String, Vec<AssetReferrer>>>> {
+        let view = self.whole_graph_reconciled().map_err(|error| match error {
+            LoadError::Closed => io::Error::new(io::ErrorKind::BrokenPipe, "store closed"),
+            LoadError::Failed { reason } => io::Error::other(reason),
+        })?;
+        let mut referrers: HashMap<String, Vec<AssetReferrer>> = HashMap::new();
+        for (entry, doc) in view.graph.physical_pages.iter() {
+            let mut names = HashSet::new();
+            collect_document_asset_refs(doc, &mut names);
+            if names.is_empty() {
+                continue;
+            }
+            let referrer = AssetReferrer {
+                name: entry.name.clone(),
+                kind: entry.kind,
+            };
+            for name in names {
+                let key = tine_core::asset_refs::live_key(&name);
+                let lookup = if key.is_empty() { name } else { key };
+                let list = referrers.entry(lookup).or_default();
+                if !list.contains(&referrer) {
+                    list.push(referrer.clone());
+                }
+            }
+        }
+        for list in referrers.values_mut() {
+            list.sort_by(|a, b| {
+                a.name
+                    .to_lowercase()
+                    .cmp(&b.name.to_lowercase())
+                    .then_with(|| a.name.cmp(&b.name))
+                    .then_with(|| {
+                        matches!(a.kind, PageKind::Journal)
+                            .cmp(&matches!(b.kind, PageKind::Journal))
+                    })
+            });
+        }
+        Ok(Arc::new(referrers))
     }
 
     /// Build the latest view's asset index and set-aside file set if it

@@ -774,6 +774,16 @@ pub struct AssetInfo {
     pub modified: Option<u64>,
 }
 
+/// A page file that references an asset. Page names are decoded display names;
+/// `kind` tells a journal from an ordinary page so the UI can open it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AssetReferrer {
+    /// Decoded page name or journal title.
+    pub name: String,
+    /// Journal or ordinary page.
+    pub kind: PageKind,
+}
+
 /// Count + total bytes of recoverable asset trash. `count`/`bytes` are asset
 /// entries only; the other counters are protected non-asset recovery files that
 /// share `logseq/.tine-trash` for backward compatibility.

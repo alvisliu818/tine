@@ -130,6 +130,7 @@ export const PUBLISHED_CONSTANT_METHODS = [
   "conflictInventory",
   "listJournalConflicts",
   "listOrphanAssets",
+  "listDuplicateAssets",
   "assetTrashStats",
   "clipboardFiles",
   "detectMediaEditor",

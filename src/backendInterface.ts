@@ -394,6 +394,10 @@ export interface Backend {
   detectMediaEditor(id: string): Promise<string>;
   /** Top-level `assets/` files no block references (orphans), for cleanup. */
   listOrphanAssets(): Promise<AssetInfo[]>;
+  /** Content-identical `assets/` files grouped by SHA-256, with reference state
+   * and openable referring pages. Hidden files, sidecars, and PDF area-image
+   * folders are excluded. Cost O(asset bytes + references); no writes. */
+  listDuplicateAssets(): Promise<import("./types").DuplicateAssetGroup[]>;
   /** Move one top-level asset to the recoverable trash unless the published
    * graph still references it: that resolves `"referenced"` with the file kept
    * (GH #623; the caller reports it, never matching error text). Reads the whole
