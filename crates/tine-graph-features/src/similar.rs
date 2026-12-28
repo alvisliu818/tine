@@ -35,6 +35,11 @@ pub const MAX_OVERVIEW_LIMIT: usize = 1000;
 /// of the pages differs ("a series of identical blocks").
 pub const MIN_RUN_BLOCKS: usize = 2;
 pub const MIN_RUN_CHARS: usize = 16;
+/// A contiguous run only promotes a pair to "near" when it covers at least
+/// this share of the shorter page's block text. Shared boilerplate (a summary
+/// checklist, a template footer) must not mark two mostly unrelated pages as
+/// near duplicates.
+pub const MIN_RUN_COVERAGE: f32 = 0.20;
 
 /// The block property, also defined in `tine_core::tine_keys`, read here to
 /// keep the duplicate-detection contract next to its collector.
@@ -546,6 +551,9 @@ fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
     }
     let shorter = a.total_block_chars.min(b.total_block_chars).max(1) as f32;
     let coverage = (run_chars as f32 / shorter).min(1.0);
+    if coverage < MIN_RUN_COVERAGE {
+        return base;
+    }
     base.max(NEAR_THRESHOLD + (1.0 - NEAR_THRESHOLD) * coverage)
 }
 
@@ -1352,7 +1360,11 @@ mod tests {
     }
 
     fn unrelated_blocks(topic: &str) -> String {
-        (0..24)
+        unrelated_blocks_with(topic, 24)
+    }
+
+    fn unrelated_blocks_with(topic: &str, count: usize) -> String {
+        (0..count)
             .map(|i| format!("- {topic} segment {i} covers distinct material number {i}"))
             .collect::<Vec<_>>()
             .join("\n")
@@ -1360,8 +1372,8 @@ mod tests {
 
     #[test]
     fn consecutive_identical_blocks_are_detected_as_near_duplicates() {
-        let origin = format!("{}\n{}", shared_run_page(), unrelated_blocks("alpha"));
-        let copy = format!("{}\n{}", shared_run_page(), unrelated_blocks("zebra"));
+        let origin = format!("{}\n{}", shared_run_page(), unrelated_blocks_with("alpha", 3));
+        let copy = format!("{}\n{}", shared_run_page(), unrelated_blocks_with("zebra", 3));
         let index = build_index(&[("Origin", &origin), ("Copy", &copy)]);
         let items = index.similar_to("Origin", MAX_NEAR, MAX_TOPIC);
         assert_eq!(items.len(), 1, "{items:?}");
@@ -1371,6 +1383,22 @@ mod tests {
         let overview = similar_overview_wire(&index);
         assert_eq!(overview.clusters.len(), 1, "{overview:?}");
         assert_eq!(overview.clusters[0].pages.len(), 2);
+    }
+
+    #[test]
+    fn tiny_shared_checklist_does_not_make_mostly_different_pages_near_duplicates() {
+        // The shared run is ~1.6% of each page: shared boilerplate/summary list
+        // must require enough coverage before the contiguous-block rule fires.
+        let origin = format!("{}\n{}", shared_run_page(), unrelated_blocks_with("alpha", 160));
+        let copy = format!("{}\n{}", shared_run_page(), unrelated_blocks_with("zebra", 160));
+        let index = build_index(&[("Rerank notes", &origin), ("Zhi Zhang智库", &copy)]);
+        let items = index.similar_to("Rerank notes", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            items.iter().all(|item| item.relation != "near"),
+            "a tiny shared run must not trigger near duplicate: {items:?}"
+        );
+        let overview = similar_overview_wire(&index);
+        assert!(overview.clusters.is_empty(), "{overview:?}");
     }
 
     #[test]

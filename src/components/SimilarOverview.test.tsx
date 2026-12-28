@@ -651,6 +651,13 @@ it("compares blocks with identical runs folded, highlights differences and switc
     await vi.waitFor(() => expect(host.querySelector("[data-compare-row='changed']")).toBeTruthy());
     expect(host.textContent).toContain("Compare pages");
     expect(host.textContent).toContain("1 differing blocks · 2 identical blocks");
+    expect(host.querySelector("[data-compare-duplicate-summary]")?.textContent)
+      .toContain("Recognized duplicates: 2 duplicate blocks");
+    expect(host.querySelector("[data-compare-duplicate-summary]")?.textContent)
+      .toContain("1 blocks contain duplicated content");
+    expect(host.querySelectorAll("[data-compare-duplicate-fragment]").length).toBe(2);
+    expect(host.querySelectorAll("[data-compare-duplicate-kind='partial']").length).toBe(2);
+    expect(host.querySelectorAll("[data-compare-duplicate-kind='block']").length).toBe(2);
     expect(host.querySelectorAll("[data-compare-row='changed']")).toHaveLength(1);
     expect(host.querySelector("[data-compare-row='changed']")?.textContent).toContain("old line");
     expect(host.querySelector("[data-compare-row='changed']")?.textContent).toContain("new line");

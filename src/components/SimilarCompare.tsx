@@ -9,9 +9,12 @@ import type { SimilarPageRef } from "../types";
 import {
   compareBlocks,
   compareSegments,
+  duplicateEvidence,
   type CompareBlock,
   type CompareRow,
   type CompareRowKind,
+  type DuplicateSideMark,
+  type DuplicateTextSpan,
 } from "../similarCompare";
 import { ResourceFailure } from "./ResourceFailure";
 import "./SimilarCompare.css";
@@ -57,6 +60,10 @@ export function SimilarCompare(props: {
   const segments = createMemo(() => {
     const value = result();
     return value ? compareSegments(value.rows) : [];
+  });
+  const duplicates = createMemo(() => {
+    const value = result();
+    return value ? duplicateEvidence(value.rows) : undefined;
   });
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [diffOnly, setDiffOnly] = createSignal(false);
@@ -166,6 +173,17 @@ export function SimilarCompare(props: {
           <>
             <div class="similar-compare-summary">
               <span>{t("similar-compare-stats", { diff: String(value().diff), same: String(value().same) })}</span>
+              <Show when={(duplicates()?.blocks ?? 0) > 0 || (duplicates()?.partial ?? 0) > 0}>
+                <span class="similar-compare-duplicate-summary" data-compare-duplicate-summary>
+                  <Show when={(duplicates()?.blocks ?? 0) > 0}>
+                    {t("similar-compare-duplicate-summary", { blocks: String(duplicates()!.blocks) })}
+                  </Show>
+                  <Show when={(duplicates()?.blocks ?? 0) > 0 && (duplicates()?.partial ?? 0) > 0}>{" · "}</Show>
+                  <Show when={(duplicates()?.partial ?? 0) > 0}>
+                    {t("similar-compare-duplicate-summary-partial", { partial: String(duplicates()!.partial) })}
+                  </Show>
+                </span>
+              </Show>
               <Show when={value().diff === 0 && value().same > 0}>
                 <span class="similar-compare-identical">{t("similar-compare-no-diff")}</span>
               </Show>
@@ -223,6 +241,7 @@ export function SimilarCompare(props: {
                         kindLabel={kindLabel((segment as Extract<typeof segment, { kind: "diff" }>).row.kind)}
                         rowKey={segment.key}
                         active={activeDiff() === segment.key}
+                        mark={duplicates()?.byRow.get((segment as Extract<typeof segment, { kind: "diff" }>).row)}
                       />
                     }
                   >
@@ -234,6 +253,9 @@ export function SimilarCompare(props: {
                         onClick={() => toggle(segment.key)}
                       >
                         <span class="similar-compare-fold-count">
+                          <span class="similar-compare-duplicate-kind" data-compare-duplicate-kind="block">
+                            {t("similar-compare-duplicate-block")}
+                          </span>
                           {t("similar-compare-same-folded", { count: String((segment as Extract<typeof segment, { kind: "same" }>).rows.length) })}
                         </span>
                         <span class="similar-compare-fold-action">
@@ -242,7 +264,7 @@ export function SimilarCompare(props: {
                       </button>
                       <Show when={expanded().has(segment.key)}>
                         <For each={(segment as Extract<typeof segment, { kind: "same" }>).rows}>
-                          {(row) => <CompareRowView row={row} kindLabel="" />}
+                          {(row) => <CompareRowView row={row} kindLabel="" mark={duplicates()?.byRow.get(row)} />}
                         </For>
                       </Show>
                     </div>
@@ -257,15 +279,60 @@ export function SimilarCompare(props: {
   );
 }
 
-function CompareRowView(props: { row: CompareRow; kindLabel: string; rowKey?: string; active?: boolean }): JSX.Element {
+function renderSpans(raw: string, spans: readonly DuplicateTextSpan[] = []): JSX.Element {
+  if (!spans.length) return raw;
+  const parts: JSX.Element[] = [];
+  let at = 0;
+  for (const span of spans) {
+    const start = Math.max(at, Math.min(span.start, raw.length));
+    const end = Math.max(start, Math.min(span.end, raw.length));
+    if (end <= start) continue;
+    if (start > at) parts.push(raw.slice(at, start));
+    parts.push(
+      <mark
+        class="similar-compare-duplicate-fragment"
+        data-compare-duplicate-fragment
+        title={t("similar-compare-duplicate-fragment")}
+      >
+        {raw.slice(start, end)}
+      </mark>,
+    );
+    at = end;
+  }
+  if (at < raw.length) parts.push(raw.slice(at));
+  return <>{parts}</>;
+}
+
+function CompareRowView(props: {
+  row: CompareRow;
+  kindLabel: string;
+  rowKey?: string;
+  active?: boolean;
+  mark?: { left?: DuplicateSideMark; right?: DuplicateSideMark };
+}): JSX.Element {
   const row = () => props.row;
-  const text = (block: CompareBlock | undefined) => (
+  const sideMark = (side: "left" | "right") => props.mark?.[side];
+  const duplicateLabel = (side: "left" | "right") => {
+    const mark = sideMark(side);
+    if (mark?.whole) return t("similar-compare-duplicate-block");
+    if (mark?.spans.length) return t("similar-compare-duplicate-partial");
+    return undefined;
+  };
+  const text = (block: CompareBlock | undefined, side: "left" | "right") => (
     <Show when={block} fallback={<span class="similar-compare-absent">—</span>}>
       {(present) => (
-        <span class="similar-compare-text" style={{ "padding-left": `${present().depth * 14}px` }}>{present().raw}</span>
+        <span class="similar-compare-text" style={{ "padding-left": `${present().depth * 14}px` }}>
+          {renderSpans(present().raw, sideMark(side)?.spans)}
+        </span>
       )}
     </Show>
   );
+  const hasWhole = (side: "left" | "right") => !!sideMark(side)?.whole;
+  const hasPartial = (side: "left" | "right") => {
+    const mark = sideMark(side);
+    return !!mark && !mark.whole && mark.spans.length > 0;
+  };
+  const duplicateKind = (side: "left" | "right") => (hasWhole(side) ? "block" : hasPartial(side) ? "partial" : undefined);
   return (
     <div
       class="similar-compare-row"
@@ -274,17 +341,47 @@ function CompareRowView(props: { row: CompareRow; kindLabel: string; rowKey?: st
       data-compare-key={props.rowKey}
       data-compare-active={props.active ? "true" : undefined}
     >
-      <div class="similar-compare-cell left" classList={{ diff: row().kind === "changed" || row().kind === "removed", absent: !row().left }}>
+      <div
+        class="similar-compare-cell left"
+        classList={{
+          diff: row().kind === "changed" || row().kind === "removed",
+          absent: !row().left,
+          duplicate: hasWhole("left"),
+          "duplicate-partial": hasPartial("left"),
+        }}
+      >
         <Show when={props.kindLabel && row().kind !== "added"}>
           <span class="similar-compare-kind" data-kind={row().kind}>{props.kindLabel}</span>
         </Show>
-        {text(row().left)}
+        <Show when={duplicateLabel("left")}>
+          {(label) => (
+            <span class="similar-compare-duplicate-kind" data-compare-duplicate-kind={duplicateKind("left")}>
+              {label()}
+            </span>
+          )}
+        </Show>
+        {text(row().left, "left")}
       </div>
-      <div class="similar-compare-cell right" classList={{ diff: row().kind === "changed" || row().kind === "added", absent: !row().right }}>
+      <div
+        class="similar-compare-cell right"
+        classList={{
+          diff: row().kind === "changed" || row().kind === "added",
+          absent: !row().right,
+          duplicate: hasWhole("right"),
+          "duplicate-partial": hasPartial("right"),
+        }}
+      >
         <Show when={props.kindLabel && row().kind === "added"}>
           <span class="similar-compare-kind" data-kind={row().kind}>{props.kindLabel}</span>
         </Show>
-        {text(row().right)}
+        <Show when={duplicateLabel("right")}>
+          {(label) => (
+            <span class="similar-compare-duplicate-kind" data-compare-duplicate-kind={duplicateKind("right")}>
+              {label()}
+            </span>
+          )}
+        </Show>
+        {text(row().right, "right")}
       </div>
     </div>
   );

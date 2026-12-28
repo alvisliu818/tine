@@ -22,6 +22,31 @@ export interface CompareRow {
   right?: CompareBlock;
 }
 
+export interface DuplicateTextSpan {
+  start: number;
+  end: number;
+}
+
+export interface DuplicateSideMark {
+  /** The whole block text occurs on the other page. */
+  whole: boolean;
+  /** Shared text fragments inside a block that is not itself an exact copy. */
+  spans: readonly DuplicateTextSpan[];
+}
+
+export interface DuplicateRowMark {
+  left?: DuplicateSideMark;
+  right?: DuplicateSideMark;
+}
+
+export interface DuplicateEvidence {
+  byRow: ReadonlyMap<CompareRow, DuplicateRowMark>;
+  /** Compare rows containing at least one whole duplicate block. */
+  blocks: number;
+  /** Compare rows whose differing block contains shared text fragments. */
+  partial: number;
+}
+
 export interface CompareResult {
   rows: CompareRow[];
   same: number;
@@ -193,4 +218,156 @@ export function compareSegments(rows: CompareRow[]): CompareSegment[] {
     segments.push({ kind: "same", key: `s${start}`, rows: rows.slice(start, i) });
   }
   return segments;
+}
+
+const MIN_DUPLICATE_FRAGMENT_CHARS = 4;
+const MAX_PARTIAL_DIFF_CELLS = 500_000;
+const TOKEN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[A-Za-z0-9_]+|[ \t\r\n\f]+|[^\s]/gu;
+const MEANINGFUL_RE = /[\p{L}\p{N}]/gu;
+
+interface CompareToken {
+  start: number;
+  end: number;
+  key: string;
+}
+
+interface SharedSpans {
+  left: DuplicateTextSpan[];
+  right: DuplicateTextSpan[];
+}
+
+function meaningfulCount(text: string): number {
+  return text.match(MEANINGFUL_RE)?.length ?? 0;
+}
+
+function tokenizeText(text: string): CompareToken[] {
+  const tokens: CompareToken[] = [];
+  const re = new RegExp(TOKEN_RE.source, TOKEN_RE.flags);
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    const value = match[0];
+    tokens.push({
+      start: match.index,
+      end: match.index + value.length,
+      key: /^\s+$/.test(value) ? " " : value.toLowerCase(),
+    });
+  }
+  return tokens;
+}
+
+function lineTokens(text: string): CompareToken[] {
+  const tokens: CompareToken[] = [];
+  let start = 0;
+  while (start < text.length) {
+    const newline = text.indexOf("\n", start);
+    const rawEnd = newline === -1 ? text.length : newline;
+    const end = rawEnd > start && text[rawEnd - 1] === "\r" ? rawEnd - 1 : rawEnd;
+    const raw = text.slice(start, end);
+    const trimmed = raw.trim();
+    if (trimmed) {
+      tokens.push({ start: start + raw.indexOf(trimmed), end: start + raw.lastIndexOf(trimmed) + trimmed.length, key: trimmed.replace(/\s+/g, " ").toLowerCase() });
+    }
+    start = newline === -1 ? text.length : newline + 1;
+  }
+  return tokens;
+}
+
+/** Shared text fragments (meaningful, at least 4 letters/digits/CJK chars) between
+ *  two differing blocks. Token-level LCS keeps Chinese text and code identifiers
+ *  intact; very large blocks fall back to line-level matching to stay bounded. */
+export function commonTextSpans(leftRaw: string, rightRaw: string): SharedSpans {
+  let leftTokens = tokenizeText(leftRaw);
+  let rightTokens = tokenizeText(rightRaw);
+  if (leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
+    leftTokens = lineTokens(leftRaw);
+    rightTokens = lineTokens(rightRaw);
+  }
+  if (!leftTokens.length || !rightTokens.length || leftTokens.length * rightTokens.length > MAX_PARTIAL_DIFF_CELLS) {
+    return { left: [], right: [] };
+  }
+  const n = leftTokens.length;
+  const m = rightTokens.length;
+  const width = m + 1;
+  const table = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const at = i * width + j;
+      table[at] = leftTokens[i].key === rightTokens[j].key
+        ? table[(i + 1) * width + j + 1] + 1
+        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  const matches: { left: number; right: number }[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (leftTokens[i].key === rightTokens[j].key) {
+      matches.push({ left: i, right: j });
+      i++;
+      j++;
+    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  const left: DuplicateTextSpan[] = [];
+  const right: DuplicateTextSpan[] = [];
+  let start = 0;
+  const flush = (end: number) => {
+    const first = matches[start];
+    const last = matches[end - 1];
+    if (!first || !last) return;
+    const leftSpan = {
+      start: leftTokens[first.left].start,
+      end: leftTokens[last.left].end,
+    };
+    const rightSpan = {
+      start: rightTokens[first.right].start,
+      end: rightTokens[last.right].end,
+    };
+    if (meaningfulCount(leftRaw.slice(leftSpan.start, leftSpan.end)) < MIN_DUPLICATE_FRAGMENT_CHARS) return;
+    left.push(leftSpan);
+    right.push(rightSpan);
+  };
+  for (let k = 1; k <= matches.length; k++) {
+    const previous = matches[k - 1];
+    const next = matches[k];
+    if (!next || next.left !== previous.left + 1 || next.right !== previous.right + 1) {
+      flush(k);
+      start = k;
+    }
+  }
+  return { left, right };
+}
+
+/** Mark which compared blocks and text fragments are recognized as duplicates:
+ *  whole blocks that occur on the other page (including moved blocks), plus
+ *  shared meaningful fragments inside differing blocks. */
+export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidence {
+  const leftSignatures = new Set<string>();
+  const rightSignatures = new Set<string>();
+  for (const row of rows) {
+    if (row.left) leftSignatures.add(compareSignature(row.left.raw));
+    if (row.right) rightSignatures.add(compareSignature(row.right.raw));
+  }
+  const byRow = new Map<CompareRow, DuplicateRowMark>();
+  let blocks = 0;
+  let partial = 0;
+  for (const row of rows) {
+    const leftWhole = !!row.left && rightSignatures.has(compareSignature(row.left.raw));
+    const rightWhole = !!row.right && leftSignatures.has(compareSignature(row.right.raw));
+    let leftMark: DuplicateSideMark | undefined = leftWhole ? { whole: true, spans: [] } : undefined;
+    let rightMark: DuplicateSideMark | undefined = rightWhole ? { whole: true, spans: [] } : undefined;
+    if (row.left && row.right && !(leftWhole && rightWhole)) {
+      const shared = commonTextSpans(row.left.raw, row.right.raw);
+      if (!leftWhole && shared.left.length) leftMark = { whole: false, spans: shared.left };
+      if (!rightWhole && shared.right.length) rightMark = { whole: false, spans: shared.right };
+    }
+    if (!leftMark && !rightMark) continue;
+    byRow.set(row, { left: leftMark, right: rightMark });
+    if (leftWhole || rightWhole) blocks++;
+    if ((leftMark && !leftMark.whole) || (rightMark && !rightMark.whole)) partial++;
+  }
+  return { byRow, blocks, partial };
 }

@@ -2,7 +2,14 @@
 // open by default; close/suffix trimming aligns near duplicates and pairs a
 // changed block into one "changed" row.
 import { expect, it } from "vitest";
-import { compareBlocks, compareSegments, compareSignature, flattenBlocks } from "./similarCompare";
+import {
+  commonTextSpans,
+  compareBlocks,
+  compareSegments,
+  compareSignature,
+  duplicateEvidence,
+  flattenBlocks,
+} from "./similarCompare";
 import type { BlockDto } from "./types";
 
 const block = (id: string, raw: string, children: BlockDto[] = []): BlockDto => ({
@@ -81,4 +88,44 @@ it("handles empty and identical pages", () => {
   expect(same.same).toBe(2);
   expect(same.diff).toBe(0);
   expect(same.rows.every((row) => row.kind === "same")).toBe(true);
+});
+
+it("marks whole duplicate rows and moved blocks across pages", () => {
+  const left = [block("a", "shared one"), block("b", "moved block content"), block("c", "unique alpha")];
+  const right = [block("a", "shared one"), block("c", "unique alpha"), block("b", "moved block content")];
+  const result = compareBlocks(left, right);
+  const evidence = duplicateEvidence(result.rows);
+  const mark = (i: number) => evidence.byRow.get(result.rows[i]);
+  expect(result.rows.map((row) => row.kind)).toEqual(["same", "added", "same", "removed"]);
+  expect(mark(0)?.left?.whole && mark(0)?.right?.whole).toBe(true);
+  expect(mark(1)?.right?.whole).toBe(true);
+  expect(mark(1)?.left).toBeUndefined();
+  expect(mark(3)?.left?.whole).toBe(true);
+  expect(mark(3)?.right).toBeUndefined();
+  expect(evidence.blocks).toBe(4);
+});
+
+it("highlights shared fragments inside changed blocks, including Chinese text", () => {
+  const left = "the release checklist includes deploy verify and rollback steps";
+  const right = "the release checklist includes deploy verify and monitoring steps";
+  const result = compareBlocks([block("a", left)], [block("b", right)]);
+  const mark = duplicateEvidence(result.rows).byRow.get(result.rows[0]);
+  expect(mark?.left?.whole).toBe(false);
+  expect(mark?.right?.whole).toBe(false);
+  const leftText = (mark?.left?.spans ?? []).map((span) => left.slice(span.start, span.end)).join("");
+  expect(leftText).toContain("release checklist includes deploy verify and");
+  expect(leftText).toContain("steps");
+  expect((mark?.right?.spans ?? []).map((span) => right.slice(span.start, span.end)).join(""))
+    .toContain("release checklist includes deploy verify and");
+  const evidence = duplicateEvidence(result.rows);
+  expect(evidence.partial).toBe(1);
+
+  const chineseLeft = "第一步准备模型并校验配置";
+  const chineseRight = "第一步准备模型并启动服务";
+  const spans = commonTextSpans(chineseLeft, chineseRight);
+  expect(spans.left.map((span) => chineseLeft.slice(span.start, span.end)).join("")).toContain("第一步准备模型并");
+});
+
+it("ignores short accidental overlaps when marking partial duplicates", () => {
+  expect(commonTextSpans("int x = 1", "int y = 2")).toEqual({ left: [], right: [] });
 });

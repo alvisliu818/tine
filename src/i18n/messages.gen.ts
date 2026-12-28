@@ -3610,6 +3610,11 @@ export interface MessageArgs {
   "similar-compare-collapse": {};
   "similar-compare-diff-only": {};
   "similar-compare-diff-position": { "current": string | number; "total": string | number };
+  "similar-compare-duplicate-block": {};
+  "similar-compare-duplicate-fragment": {};
+  "similar-compare-duplicate-partial": {};
+  "similar-compare-duplicate-summary": { "blocks": string | number };
+  "similar-compare-duplicate-summary-partial": { "partial": string | number };
   "similar-compare-empty": {};
   "similar-compare-expand": {};
   "similar-compare-left": {};
