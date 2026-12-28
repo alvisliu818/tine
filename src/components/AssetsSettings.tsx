@@ -360,7 +360,7 @@ export function AssetsTab(): JSX.Element {
   const [dupKind, setDupKind] = createSignal<DuplicateAssetKind>("all");
   const [dupSort, setDupSort] = createSignal<"default" | "size" | "copies" | "name">("default");
   const [dupGroupScope, setDupGroupScope] = createSignal<ReadonlySet<string> | null>(null);
-  const [dupGroupsExpanded, setDupGroupsExpanded] = createSignal(false);
+  const [dupGroupLimit, setDupGroupLimit] = createSignal(DUP_GROUP_PAGE_ROWS);
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
   const matchedDuplicateGroups = createMemo(() => {
     const needle = normalizedDupQuery();
@@ -401,9 +401,8 @@ export function AssetsTab(): JSX.Element {
     });
   };
   const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
-  const renderedDuplicateGroups = () => dupGroupsExpanded()
-    ? shownDuplicateGroups()
-    : shownDuplicateGroups().slice(0, DUP_GROUP_PAGE_ROWS);
+  const renderedDuplicateGroups = () => shownDuplicateGroups().slice(0, dupGroupLimit());
+  const dupGroupsRemaining = () => Math.max(0, shownDuplicateGroups().length - renderedDuplicateGroups().length);
   const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all" || dupGroupScope() !== null;
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => matchedDuplicateGroups().length },
@@ -863,7 +862,7 @@ export function AssetsTab(): JSX.Element {
                 data-dup-group-scope-clear
                 onClick={() => {
                   setDupGroupScope(null);
-                  setDupGroupsExpanded(false);
+                  setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
                 }}
               >{t("settings-ui-duplicate-group-scope-clear")}</button>
             </div>
@@ -882,7 +881,7 @@ export function AssetsTab(): JSX.Element {
               aria-label={t("settings-ui-filter-duplicate-files")}
               onInput={(event) => {
                 setDupQuery(event.currentTarget.value);
-                setDupGroupsExpanded(false);
+                setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
               }}
             />
             <div class="settings-dup-filters" role="group" aria-label={t("settings-ui-filter-duplicate-groups")}>
@@ -896,7 +895,7 @@ export function AssetsTab(): JSX.Element {
                     aria-pressed={dupFilter() === option.id}
                     onClick={() => {
                       setDupFilter(option.id);
-                      setDupGroupsExpanded(false);
+                      setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
                     }}
                   >
                     {t(option.i18nKey)} ({option.count()})
@@ -911,7 +910,7 @@ export function AssetsTab(): JSX.Element {
               value={dupKind()}
               onChange={(event) => {
                 setDupKind(event.currentTarget.value as DuplicateAssetKind);
-                setDupGroupsExpanded(false);
+                setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
               }}
             >
               <For each={DUP_KIND_OPTIONS}>
@@ -924,7 +923,7 @@ export function AssetsTab(): JSX.Element {
               value={dupSort()}
               onChange={(event) => {
                 setDupSort(event.currentTarget.value as "default" | "size" | "copies" | "name");
-                setDupGroupsExpanded(false);
+                setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
               }}
             >
               <option value="default">{t("settings-ui-sort-default")}</option>
@@ -1086,17 +1085,20 @@ export function AssetsTab(): JSX.Element {
               );
             }}
           </For>
-          <Show when={shownDuplicateGroups().length > DUP_GROUP_PAGE_ROWS}>
+          <Show when={dupGroupsRemaining() > 0 || dupGroupLimit() > DUP_GROUP_PAGE_ROWS}>
             <button
               type="button"
               class="settings-btn settings-dup-groups-toggle"
               data-dup-groups-toggle
-              aria-expanded={dupGroupsExpanded()}
-              onClick={() => setDupGroupsExpanded((expanded) => !expanded)}
+              aria-expanded={dupGroupsRemaining() === 0}
+              onClick={() => {
+                if (dupGroupsRemaining() > 0) setDupGroupLimit((limit) => limit + DUP_GROUP_PAGE_ROWS);
+                else setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
+              }}
             >
-              {dupGroupsExpanded()
-                ? t("settings-ui-dup-groups-less")
-                : t("settings-ui-dup-groups-more", { count: shownDuplicateGroups().length - DUP_GROUP_PAGE_ROWS })}
+              {dupGroupsRemaining() > 0
+                ? t("settings-ui-dup-groups-more", { count: Math.min(DUP_GROUP_PAGE_ROWS, dupGroupsRemaining()) })
+                : t("settings-ui-dup-groups-less")}
             </button>
           </Show>
         </Show>

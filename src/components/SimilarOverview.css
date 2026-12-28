@@ -441,6 +441,20 @@
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
+.similar-overview-ignored-open {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.similar-overview-ignored-open:hover {
+  color: var(--link-color);
+  text-decoration: underline;
+}
 .similar-overview-unignore,
 .similar-overview-unignore-all,
 .similar-overview-ignored-toggle {

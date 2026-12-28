@@ -629,6 +629,37 @@ it("shows 50 duplicate groups at first and expands or collapses the rest", async
   } finally { dispose(); }
 });
 
+it("reveals large duplicate group lists in batches of 50 before collapsing", async () => {
+  const groups: DuplicateAssetGroup[] = Array.from({ length: 130 }, (_, index) => ({
+    hash: index.toString(16).padStart(64, "0"),
+    size: 10,
+    wasted_bytes: 10,
+    copies: [
+      { name: `batch-${index}-a.png`, size: 10, modified: null, referenced: false, referenced_by: [] },
+      { name: `batch-${index}-b.png`, size: 10, modified: null, referenced: false, referenced_by: [] },
+    ],
+  }));
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, groups);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(50);
+    const toggle = root.querySelector<HTMLButtonElement>("[data-dup-groups-toggle]")!;
+    expect(toggle.textContent).toBe("Show 50 more duplicate groups");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(100));
+    expect(toggle.textContent).toBe("Show 30 more duplicate groups");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(130));
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(50));
+    expect(toggle.textContent).toBe("Show 50 more duplicate groups");
+  } finally { dispose(); }
+});
+
 it("shows the first 8 copies of a duplicate group and expands the rest", async () => {
   const copies = Array.from({ length: 12 }, (_, index) => ({
     name: `copy-${index + 1}.png`, size: 10, modified: null, referenced: false, referenced_by: [],

@@ -363,6 +363,21 @@ it("offers one-click undo after restoring a single ignored pair", async () => {
   } finally { dispose(); }
 });
 
+it("opens a page by clicking its name in the ignored pairs list", async () => {
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [], more_clusters: 0, topics: [], more_topics: 0,
+  });
+  ignoreSimilarPair({ name: "Ignored Origin", kind: "page" }, { name: "Ignored Copy", kind: "page" });
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(1));
+    (host.querySelector(".similar-overview-ignored-open") as HTMLButtonElement).click();
+    expect(route()).toMatchObject({ kind: "page", name: "Ignored Origin" });
+    await vi.waitFor(() => expect(host.querySelector("[role='dialog']")).toBeNull());
+  } finally { dispose(); }
+});
+
 it("shows 20 ignored pairs at first and restores all with undo", async () => {
   vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
     clusters: [], more_clusters: 0, topics: [], more_topics: 0,

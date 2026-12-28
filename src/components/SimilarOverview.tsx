@@ -1286,9 +1286,21 @@ function OverviewDialog(): JSX.Element {
                           <For each={shownIgnored()}>
                             {(pair) => (
                               <div class="similar-overview-ignored-row" data-ignored-pair={pair.key}>
-                                <span class="similar-overview-ignored-name">{pair.a.name}</span>
+                                <span class="similar-overview-ignored-name">
+                                  <button
+                                    type="button"
+                                    class="similar-overview-ignored-open"
+                                    onClick={() => open(pair.a)}
+                                  >{pair.a.name}</button>
+                                </span>
                                 <span class="similar-overview-arrow" aria-hidden="true">↔</span>
-                                <span class="similar-overview-ignored-name">{pair.b.name}</span>
+                                <span class="similar-overview-ignored-name">
+                                  <button
+                                    type="button"
+                                    class="similar-overview-ignored-open"
+                                    onClick={() => open(pair.b)}
+                                  >{pair.b.name}</button>
+                                </span>
                                 <button
                                   type="button"
                                   class="similar-overview-unignore"
