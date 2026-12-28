@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use tine_core::doc::DocBlock;
 use tine_core::editor_text::{is_js_whitespace, js_blank, js_trim};
 use tine_core::model::PageKind;
@@ -123,6 +124,65 @@ pub struct SimilarBlockMatchWire {
 /// documents and no file paths beyond the page id used to skip the query page.
 pub struct SimilarIndex {
     pages: Vec<PageProfile>,
+    overview_cache: OnceLock<CachedOverview>,
+}
+
+struct CachedCluster {
+    members: Vec<usize>,
+    exact: bool,
+    score: f32,
+}
+
+struct CachedOverview {
+    clusters: Vec<CachedCluster>,
+    topics: Vec<(f32, usize, usize)>,
+}
+
+/// Dense triangular bitset / scalar accumulator indexed by an unordered pair
+/// `i < j` of page indices. For the page counts Tine graphs hold this is far
+/// smaller and faster than a hash map keyed by pairs.
+struct PairBits {
+    n: usize,
+    words: Vec<u64>,
+}
+
+impl PairBits {
+    fn new(n: usize) -> Self {
+        let pairs = n.saturating_mul(n.saturating_sub(1)) / 2;
+        Self {
+            n,
+            words: vec![0; pairs.div_ceil(64)],
+        }
+    }
+
+    #[inline]
+    fn pair_index(&self, i: usize, j: usize) -> usize {
+        debug_assert!(i < j && j < self.n);
+        i * self.n - i * (i + 1) / 2 + (j - i - 1)
+    }
+
+    /// Returns true when this pair was not set before.
+    fn set(&mut self, i: usize, j: usize) -> bool {
+        let (i, j) = if i < j { (i, j) } else { (j, i) };
+        let index = self.pair_index(i, j);
+        let mask = 1u64 << (index & 63);
+        let word = &mut self.words[index >> 6];
+        if (*word & mask) != 0 {
+            return false;
+        }
+        *word |= mask;
+        true
+    }
+
+    #[inline]
+    fn has(&self, i: usize, j: usize) -> bool {
+        if i == j {
+            return false;
+        }
+        let (i, j) = if i < j { (i, j) } else { (j, i) };
+        let index = self.pair_index(i, j);
+        (self.words[index >> 6] & (1u64 << (index & 63))) != 0
+    }
 }
 
 struct PageProfile {
@@ -139,6 +199,8 @@ struct PageProfile {
     positions: HashMap<u64, Vec<u32>>,
     /// Sum of every block's normalized length, including repeated blocks.
     total_block_chars: u32,
+    /// Most occurrences of any single block hash in `seq`.
+    max_repeat: u32,
     minhash: Option<Box<[u64; MINHASH_K]>>,
     terms: Vec<(u64, u32)>,
     vector: Vec<(u64, f32)>,
@@ -186,7 +248,10 @@ impl SimilarIndex {
             }
             page.vector = vector;
         }
-        Self { pages }
+        Self {
+            pages,
+            overview_cache: OnceLock::new(),
+        }
     }
 
     /// Similar pages of `name`, exact/near first (score desc), then topic
@@ -270,38 +335,246 @@ impl SimilarIndex {
     }
 
     /// Whole-graph duplicate clusters (exact/near connected components) and
-    /// topic-only pairs, capped for display. O(P²) pairwise over the stored
-    /// profiles; the dialog calls this on demand, never per keystroke.
+    /// topic-only pairs, capped for display. The expensive scan is computed
+    /// once per index and cached; later cap changes ("Show more") only slice
+    /// the cached lists. Near candidates come from block postings and MinHash
+    /// matches, topic pairs from an inverted term index, so unrelated page
+    /// pairs never pay for block intersection or contiguous-run searches.
     pub fn overview(&self, max_clusters: usize, max_topics: usize) -> SimilarOverviewWire {
+        let cached = self.overview_cache.get_or_init(|| self.compute_overview());
+        let total_clusters = cached.clusters.len();
+        let clusters = cached
+            .clusters
+            .iter()
+            .take(max_clusters)
+            .map(|cluster| SimilarClusterWire {
+                relation: if cluster.exact { "exact" } else { "near" },
+                score: cluster.score,
+                pages: cluster
+                    .members
+                    .iter()
+                    .map(|&i| page_ref(&self.pages[i]))
+                    .collect(),
+            })
+            .collect();
+        let total_topics = cached.topics.len();
+        let topics = cached
+            .topics
+            .iter()
+            .take(max_topics)
+            .map(|&(score, i, j)| SimilarTopicPairWire {
+                a: page_ref(&self.pages[i]),
+                b: page_ref(&self.pages[j]),
+                score: round3(score),
+            })
+            .collect();
+        SimilarOverviewWire {
+            clusters,
+            more_clusters: total_clusters.saturating_sub(max_clusters),
+            topics,
+            more_topics: total_topics.saturating_sub(max_topics),
+        }
+    }
+
+    fn compute_overview(&self) -> CachedOverview {
         let count = self.pages.len();
         let mut parent: Vec<usize> = (0..count).collect();
-        let mut topics: Vec<(f32, usize, usize)> = Vec::new();
-        for i in 0..count {
-            for j in (i + 1)..count {
-                let a = &self.pages[i];
-                let b = &self.pages[j];
-                if a.key == b.key {
-                    continue;
+        let mut near_pairs = PairBits::new(count);
+
+        // Exact copies: one linear grouping instead of checking every pair.
+        let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            exact_groups
+                .entry((page.exact_hash, page.body_chars))
+                .or_default()
+                .push(index as u32);
+        }
+        for members in exact_groups.values() {
+            if members.len() < 2 {
+                continue;
+            }
+            for x in 0..members.len() {
+                let i = members[x] as usize;
+                for y in (x + 1)..members.len() {
+                    let j = members[y] as usize;
+                    if self.pages[i].key == self.pages[j].key {
+                        continue;
+                    }
+                    union(&mut parent, i, j);
+                    near_pairs.set(i, j);
                 }
-                if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
-                    union(&mut parent, i, j);
-                } else if near_score(a, b) >= NEAR_THRESHOLD {
-                    union(&mut parent, i, j);
-                } else {
-                    let (cosine, shared_terms) = cosine(&a.vector, &b.vector);
-                    if shared_terms >= TOPIC_MIN_SHARED_TERMS && cosine >= TOPIC_THRESHOLD {
-                        topics.push((cosine, i, j));
+            }
+        }
+        drop(exact_groups);
+
+        // Near candidates: any pair that shares a block hash, or whose MinHash
+        // signatures already reach the near threshold. This is complete for
+        // `near_score`: block Dice and contiguous runs need a shared block,
+        // and a MinHash match alone clears the threshold.
+        let mut candidate_bits = PairBits::new(count);
+        let mut candidates: Vec<(u32, u32)> = Vec::new();
+        let mut block_postings: HashMap<u64, Vec<u32>> = HashMap::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            for &block in page.blocks.keys() {
+                block_postings.entry(block).or_default().push(index as u32);
+            }
+        }
+        for postings in block_postings.values() {
+            if postings.len() < 2 {
+                continue;
+            }
+            for x in 0..postings.len() {
+                let i = postings[x] as usize;
+                for y in (x + 1)..postings.len() {
+                    let j = postings[y] as usize;
+                    if self.pages[i].key == self.pages[j].key {
+                        continue;
+                    }
+                    if candidate_bits.set(i, j) {
+                        candidates.push((i as u32, j as u32));
                     }
                 }
             }
         }
+        drop(block_postings);
+
+        for i in 0..count {
+            let Some(a) = &self.pages[i].minhash else {
+                continue;
+            };
+            for j in (i + 1)..count {
+                let b = &self.pages[j];
+                let Some(other) = &b.minhash else {
+                    continue;
+                };
+                if self.pages[i].key == b.key {
+                    continue;
+                }
+                if self.pages[i].exact_hash == b.exact_hash
+                    && self.pages[i].body_chars == b.body_chars
+                {
+                    continue;
+                }
+                let equal = a
+                    .iter()
+                    .zip(other.iter())
+                    .filter(|(left, right)| left == right)
+                    .count();
+                if (equal as f32 / MINHASH_K as f32) >= NEAR_THRESHOLD
+                    && candidate_bits.set(i, j)
+                {
+                    candidates.push((i as u32, j as u32));
+                }
+            }
+        }
+
+        for &(left, right) in &candidates {
+            let i = left as usize;
+            let j = right as usize;
+            let a = &self.pages[i];
+            let b = &self.pages[j];
+            if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
+                continue;
+            }
+            if near_score(a, b) >= NEAR_THRESHOLD {
+                union(&mut parent, i, j);
+                near_pairs.set(i, j);
+            }
+        }
+        drop(candidate_bits);
+        drop(candidates);
+
+        // Topic pairs: exact sparse cosine via an inverted term index. Terms
+        // are visited in ascending order so the accumulated dot product keeps
+        // the same summation order as `cosine`.
+        let mut term_postings: HashMap<u64, Vec<(u32, f32)>> = HashMap::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            for &(term, weight) in &page.vector {
+                term_postings
+                    .entry(term)
+                    .or_default()
+                    .push((index as u32, weight));
+            }
+        }
+        let mut term_keys: Vec<u64> = term_postings.keys().copied().collect();
+        term_keys.sort_unstable();
+        let mut topics: Vec<(f32, usize, usize)> = Vec::new();
+        let pair_count = count.saturating_mul(count.saturating_sub(1)) / 2;
+        if pair_count <= 20_000_000 {
+            let mut dots = vec![0.0f32; pair_count];
+            let mut shared = vec![0u16; pair_count];
+            for key in &term_keys {
+                let postings = &term_postings[key];
+                if postings.len() < 2 {
+                    continue;
+                }
+                for x in 0..postings.len() {
+                    let (iu, wi) = postings[x];
+                    let i = iu as usize;
+                    let base = i * count - i * (i + 1) / 2;
+                    for y in (x + 1)..postings.len() {
+                        let (ju, wj) = postings[y];
+                        let j = ju as usize;
+                        let index = base + (j - i - 1);
+                        dots[index] += wi * wj;
+                        shared[index] += 1;
+                    }
+                }
+            }
+            for i in 0..count {
+                let base = i * count - i * (i + 1) / 2;
+                for j in (i + 1)..count {
+                    let index = base + (j - i - 1);
+                    if shared[index] >= TOPIC_MIN_SHARED_TERMS as u16
+                        && dots[index] >= TOPIC_THRESHOLD
+                        && self.pages[i].key != self.pages[j].key
+                        && !near_pairs.has(i, j)
+                    {
+                        topics.push((dots[index], i, j));
+                    }
+                }
+            }
+        } else {
+            let mut accum: HashMap<u64, (f32, u16)> = HashMap::new();
+            for key in &term_keys {
+                let postings = &term_postings[key];
+                if postings.len() < 2 {
+                    continue;
+                }
+                for x in 0..postings.len() {
+                    let (iu, wi) = postings[x];
+                    let i = iu as u64;
+                    for y in (x + 1)..postings.len() {
+                        let (ju, wj) = postings[y];
+                        let pair_key = (i << 32) | ju as u64;
+                        let entry = accum.entry(pair_key).or_insert((0.0, 0));
+                        entry.0 += wi * wj;
+                        entry.1 += 1;
+                    }
+                }
+            }
+            for (pair_key, (dot, shared_terms)) in accum {
+                let i = (pair_key >> 32) as usize;
+                let j = (pair_key & 0xffff_ffff) as usize;
+                if shared_terms >= TOPIC_MIN_SHARED_TERMS as u16
+                    && dot >= TOPIC_THRESHOLD
+                    && self.pages[i].key != self.pages[j].key
+                    && !near_pairs.has(i, j)
+                {
+                    topics.push((dot, i, j));
+                }
+            }
+        }
+        drop(term_postings);
+        drop(term_keys);
+        drop(near_pairs);
 
         let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
         for i in 0..count {
             let root = find(&mut parent, i);
             groups.entry(root).or_default().push(i);
         }
-        let mut clusters: Vec<SimilarClusterWire> = Vec::new();
+        let mut clusters: Vec<CachedCluster> = Vec::new();
         for mut members in groups.into_values() {
             if members.len() < 2 {
                 continue;
@@ -319,41 +592,56 @@ impl SimilarIndex {
                 let page = &self.pages[i];
                 page.exact_hash == first.exact_hash && page.body_chars == first.body_chars
             });
-            let mut sum = 0.0f32;
-            let mut pairs = 0usize;
-            for x in 0..members.len() {
-                for y in (x + 1)..members.len() {
-                    let a = &self.pages[members[x]];
-                    let b = &self.pages[members[y]];
-                    if a.key == b.key {
-                        continue;
+            let score = if exact {
+                1.0
+            } else {
+                let mut sum = 0.0f32;
+                let mut pairs = 0usize;
+                for x in 0..members.len() {
+                    for y in (x + 1)..members.len() {
+                        let a = &self.pages[members[x]];
+                        let b = &self.pages[members[y]];
+                        if a.key == b.key {
+                            continue;
+                        }
+                        let pair_score =
+                            if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
+                                1.0
+                            } else {
+                                near_score(a, b)
+                            };
+                        sum += pair_score;
+                        pairs += 1;
                     }
-                    let score = if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
-                        1.0
-                    } else {
-                        near_score(a, b)
-                    };
-                    sum += score;
-                    pairs += 1;
                 }
-            }
-            let score = if pairs > 0 { sum / pairs as f32 } else { 1.0 };
-            clusters.push(SimilarClusterWire {
-                relation: if exact { "exact" } else { "near" },
+                if pairs > 0 {
+                    sum / pairs as f32
+                } else {
+                    1.0
+                }
+            };
+            clusters.push(CachedCluster {
+                members,
+                exact,
                 score: round3(score),
-                pages: members.iter().map(|&i| page_ref(&self.pages[i])).collect(),
             });
         }
         clusters.sort_by(|a, b| {
-            b.pages
+            b.members
                 .len()
-                .cmp(&a.pages.len())
-                .then_with(|| (b.relation == "exact").cmp(&(a.relation == "exact")))
-                .then_with(|| a.pages[0].name.cmp(&b.pages[0].name))
-                .then_with(|| a.pages[0].kind.cmp(b.pages[0].kind))
+                .cmp(&a.members.len())
+                .then_with(|| b.exact.cmp(&a.exact))
+                .then_with(|| {
+                    self.pages[a.members[0]]
+                        .name
+                        .cmp(&self.pages[b.members[0]].name)
+                })
+                .then_with(|| {
+                    self.pages[a.members[0]]
+                        .kind
+                        .cmp(self.pages[b.members[0]].kind)
+                })
         });
-        let total_clusters = clusters.len();
-        clusters.truncate(max_clusters);
 
         topics.sort_by(|a, b| {
             b.0.total_cmp(&a.0)
@@ -362,22 +650,7 @@ impl SimilarIndex {
                 .then_with(|| self.pages[a.2].name.cmp(&self.pages[b.2].name))
                 .then_with(|| self.pages[a.2].kind.cmp(self.pages[b.2].kind))
         });
-        let total_topics = topics.len();
-        let topics = topics
-            .iter()
-            .take(max_topics)
-            .map(|&(score, i, j)| SimilarTopicPairWire {
-                a: page_ref(&self.pages[i]),
-                b: page_ref(&self.pages[j]),
-                score: round3(score),
-            })
-            .collect();
-        SimilarOverviewWire {
-            clusters,
-            more_clusters: total_clusters.saturating_sub(max_clusters),
-            topics,
-            more_topics: total_topics.saturating_sub(max_topics),
-        }
+        CachedOverview { clusters, topics }
     }
 }
 
@@ -491,6 +764,7 @@ impl PageProfile {
         }
         let block_chars: u32 = blocks.values().sum();
         let positions = block_positions(&seq);
+        let max_repeat = positions.values().map(|list| list.len()).max().unwrap_or(1) as u32;
         let tokens_full = tokenize(&body);
         let tokens = &tokens_full[..tokens_full.len().min(MAX_TOKENS)];
         let minhash = minhash_signature(tokens).map(Box::new);
@@ -515,6 +789,7 @@ impl PageProfile {
             seq,
             positions,
             total_block_chars,
+            max_repeat,
             minhash,
             terms,
             vector: Vec::new(),
@@ -531,9 +806,11 @@ fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
         (&b.blocks, &a.blocks)
     };
     let mut common = 0u32;
+    let mut shared_blocks = 0usize;
     for (hash, len) in small {
         if large.contains_key(hash) {
             common += *len;
+            shared_blocks += 1;
         }
     }
     let total = a.block_chars + b.block_chars;
@@ -553,14 +830,28 @@ fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
     if base >= NEAR_THRESHOLD {
         return base;
     }
+    // A contiguous run needs at least two shared blocks (one shared block
+    // repeated at least twice in both pages can also form a run).
+    if shared_blocks == 0
+        || (shared_blocks == 1 && a.max_repeat.min(b.max_repeat) < MIN_RUN_BLOCKS as u32)
+    {
+        return base;
+    }
+    let shorter = a.total_block_chars.min(b.total_block_chars).max(1) as f32;
+    let longer = a.total_block_chars.max(b.total_block_chars).max(1) as f32;
+    let repeat_bound = common.saturating_mul(a.max_repeat.min(b.max_repeat));
+    if repeat_bound < MIN_RUN_CHARS as u32
+        || (repeat_bound as f32) / shorter < MIN_RUN_COVERAGE
+        || (repeat_bound as f32) / longer < MIN_RUN_COVERAGE
+    {
+        return base;
+    }
     // A contiguous run of identical blocks counts on its own, even when the
     // rest of the pages is unrelated and the global overlap stays low.
     let (run_blocks, run_chars) = longest_common_block_run(&a.seq, &b.positions);
     if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
         return base;
     }
-    let shorter = a.total_block_chars.min(b.total_block_chars).max(1) as f32;
-    let longer = a.total_block_chars.max(b.total_block_chars).max(1) as f32;
     let coverage = (run_chars as f32 / shorter).min(1.0);
     let longer_coverage = (run_chars as f32 / longer).min(1.0);
     if coverage < MIN_RUN_COVERAGE || longer_coverage < MIN_RUN_COVERAGE {
@@ -603,25 +894,38 @@ fn longest_common_block_run(
 ) -> (usize, u32) {
     let mut best_blocks = 0usize;
     let mut best_chars = 0u32;
-    let mut previous: HashMap<u32, (usize, u32)> = HashMap::new();
+    // Both `previous` and `matches` are sorted by position, so a linear merge
+    // finds the predecessor occurrence without allocating a hash map per block.
+    let mut previous: Vec<(u32, usize, u32)> = Vec::new();
+    let mut current: Vec<(u32, usize, u32)> = Vec::new();
     for &(hash, len) in seq {
         let Some(matches) = other_positions.get(&hash) else {
             previous.clear();
             continue;
         };
-        let mut current: HashMap<u32, (usize, u32)> = HashMap::with_capacity(matches.len());
+        current.clear();
+        let mut prev_index = 0usize;
         for &index in matches {
-            let (blocks, chars) = index
-                .checked_sub(1)
-                .and_then(|before| previous.get(&before))
-                .map_or((1usize, len), |&(blocks, chars)| (blocks + 1, chars + len));
+            let (mut blocks, mut chars) = (1usize, len);
+            if index > 0 {
+                let wanted = index - 1;
+                while prev_index < previous.len() && previous[prev_index].0 < wanted {
+                    prev_index += 1;
+                }
+                if let Some(&(position, prev_blocks, prev_chars)) = previous.get(prev_index) {
+                    if position == wanted {
+                        blocks = prev_blocks + 1;
+                        chars = prev_chars + len;
+                    }
+                }
+            }
             if chars > best_chars || (chars == best_chars && blocks > best_blocks) {
                 best_chars = chars;
                 best_blocks = blocks;
             }
-            current.insert(index, (blocks, chars));
+            current.push((index, blocks, chars));
         }
-        previous = current;
+        std::mem::swap(&mut previous, &mut current);
     }
     (best_blocks, best_chars)
 }
@@ -1415,6 +1719,24 @@ mod tests {
         let overview = similar_overview_wire(&index);
         assert_eq!(overview.clusters.len(), 1, "{overview:?}");
         assert_eq!(overview.clusters[0].pages.len(), 2);
+    }
+
+    #[test]
+    fn repeated_single_shared_block_can_form_a_contiguous_run() {
+        let repeated = "- repeated shared checklist verifies workspace sync and file hashes across every device";
+        let origin = format!(
+            "{repeated}\n{repeated}\n{}",
+            unrelated_blocks_with("alpha", 2)
+        );
+        let copy = format!(
+            "{repeated}\n{repeated}\n{}",
+            unrelated_blocks_with("zebra", 2)
+        );
+        let index = build_index(&[("Origin", &origin), ("Copy", &copy)]);
+        let items = index.similar_to("Origin", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].name, "Copy");
+        assert_eq!(items[0].relation, "near");
     }
 
     #[test]
