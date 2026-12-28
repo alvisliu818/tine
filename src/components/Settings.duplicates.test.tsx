@@ -5,7 +5,7 @@ import { closeSettings, openDuplicateAssetSettings, openSettings } from "../ui";
 import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { resetTabsToJournals, route } from "../router";
 import { setToasts, toasts } from "../toasts";
-import { unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import type { DuplicateAssetGroup } from "../types";
 
 const flush = vi.hoisted(() => vi.fn());
@@ -352,6 +352,36 @@ it("scopes bulk duplicate actions to the groups shown by the current search and 
     clean.click();
     await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
     expect(trash.mock.calls[0][0]).toEqual(["photo-copy.png"]);
+  } finally { dispose(); }
+});
+
+it("shows 20 ignored duplicate groups at first and restores all with undo", async () => {
+  for (let i = 0; i < 21; i++) {
+    ignoreDuplicateGroup([`dup-${i}-a.png`, `dup-${i}-b.png`]);
+  }
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const openIgnored = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Ignored duplicate groups (21)")!;
+    openIgnored.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(20));
+    const toggle = root.querySelector<HTMLButtonElement>("[data-dup-ignored-toggle]")!;
+    expect(toggle.textContent).toBe("Show remaining 1");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(21));
+    expect(toggle.textContent).toBe("Show less");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(20));
+
+    const restoreAll = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Restore all")!;
+    restoreAll.click();
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Ignored duplicate groups"));
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored 21 ignored duplicate groups.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(root.textContent).toContain("Ignored duplicate groups (21)"));
   } finally { dispose(); }
 });
 

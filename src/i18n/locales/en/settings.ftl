@@ -618,6 +618,9 @@ settings-ui-all-copies-referenced = Every copy is referenced by a page; nothing 
 settings-ui-ignored-duplicate-groups = Ignored duplicate groups ({ $count })
 settings-ui-ignored-duplicate-restore = Restore
 settings-ui-ignored-duplicate-restore-all = Restore all
+settings-ui-ignored-duplicate-more = Show remaining { $count }
+settings-ui-ignored-duplicate-less = Show less
+settings-ui-duplicate-groups-restored-toast = Restored { $count } ignored duplicate groups.
 settings-ui-open-referring-page = Open referring page: { $name }
 settings-ui-duplicate-assets-moved = Moved { $count } duplicate { $count ->
     [one] copy

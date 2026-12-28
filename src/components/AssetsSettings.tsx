@@ -14,6 +14,7 @@ import { openPage } from "../router";
 import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
   duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
+  restoreIgnoredDuplicateGroups, snapshotIgnoredDuplicateGroups,
   unignoreAllDuplicateGroups, unignoreDuplicateGroup, unignoreDuplicateGroups,
 } from "../duplicateAssetsIgnored";
 import type {
@@ -23,6 +24,8 @@ import type {
 const EMPTY_TRASH: TrashStats = { count: 0, bytes: 0, pages: 0, journals: 0, conflicts: 0, other: 0 };
 /** The orphan list renders this many rows at first; "Show more" reveals more. */
 const ORPHAN_PAGE_ROWS = 200;
+/** The ignored duplicate-group list starts with this many rows. */
+const IGNORED_DUP_PAGE_ROWS = 20;
 
 /** One graph's orphan scan (I-20): null once its binding is stale, so Trash cannot carry an old graph's name into the new one. */
 const [orphanScan, setOrphanScan] = graphScopedSignal<AssetInfo[]>();
@@ -300,6 +303,7 @@ export function AssetsTab(): JSX.Element {
   const dupScanned = () => duplicateScan() !== null;
   const [visibleRows, setVisibleRows] = createSignal(ORPHAN_PAGE_ROWS);
   const [ignoredOpen, setIgnoredOpen] = createSignal(false);
+  const [ignoredDupExpanded, setIgnoredDupExpanded] = createSignal(false);
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
   const allDuplicateGroups = () => duplicateScan() ?? [];
@@ -366,6 +370,16 @@ export function AssetsTab(): JSX.Element {
     if (keys.length === 0) return;
     pushToast(msg("settings-ui-duplicate-groups-ignored-toast", { count: keys.length }), "info", {
       action: { label: msg("toasts-undo"), run: () => unignoreDuplicateGroups(keys) },
+    });
+  };
+  const restoreAllIgnoredGroups = () => {
+    const snapshot = snapshotIgnoredDuplicateGroups();
+    if (snapshot.length === 0) return;
+    const count = snapshot.length;
+    unignoreAllDuplicateGroups();
+    setIgnoredDupExpanded(false);
+    pushToast(msg("settings-ui-duplicate-groups-restored-toast", { count }), "info", {
+      action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
     });
   };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
@@ -888,7 +902,7 @@ export function AssetsTab(): JSX.Element {
             </button>
             <Show when={ignoredOpen()}>
               <div class="settings-backups">
-                <For each={ignoredDuplicateGroups()}>
+                <For each={ignoredDupExpanded() ? ignoredDuplicateGroups() : ignoredDuplicateGroups().slice(0, IGNORED_DUP_PAGE_ROWS)}>
                   {(entry) => (
                     <div class="settings-duplicate-ignored-row">
                       <span class="mono">{entry.names.join(" · ")}</span>
@@ -899,7 +913,21 @@ export function AssetsTab(): JSX.Element {
                   )}
                 </For>
               </div>
-              <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={() => unignoreAllDuplicateGroups()}>
+              <Show when={ignoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS}>
+                <button
+                  type="button"
+                  class="settings-btn"
+                  style={{ "margin-top": "8px", "margin-right": "8px" }}
+                  data-dup-ignored-toggle
+                  aria-expanded={ignoredDupExpanded()}
+                  onClick={() => setIgnoredDupExpanded((expanded) => !expanded)}
+                >
+                  {ignoredDupExpanded()
+                    ? t("settings-ui-ignored-duplicate-less")
+                    : t("settings-ui-ignored-duplicate-more", { count: ignoredDuplicateGroups().length - IGNORED_DUP_PAGE_ROWS })}
+                </button>
+              </Show>
+              <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={restoreAllIgnoredGroups}>
                 {t("settings-ui-ignored-duplicate-restore-all")}
               </button>
             </Show>

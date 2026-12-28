@@ -183,6 +183,35 @@ it("ignores all page-header similar rows at once with one undo", async () => {
   } finally { dispose(); }
 });
 
+it("restores ignored pairs from the page footer with undo", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(3));
+    expect(host.querySelector("[data-similar-restore-ignored]")).toBeNull();
+    (host.querySelector(".similar-ignore-all") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(0));
+    const restore = host.querySelector<HTMLButtonElement>("[data-similar-restore-ignored]")!;
+    expect(restore.textContent).toBe("Restore ignored (3)");
+    restore.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(3));
+    const toast = [...toasts()].reverse().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored 3 ignored similar-page links.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(0));
+    expect(host.querySelector("[data-similar-restore-ignored]")?.textContent).toBe("Restore ignored (3)");
+  } finally { dispose(); }
+});
+
 it("hides both rows when a page has no similar pages", async () => {
   await pagesGraph();
   const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({ name: "Target", items: [] });

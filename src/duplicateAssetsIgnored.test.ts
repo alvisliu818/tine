@@ -4,7 +4,8 @@
 import { afterEach, expect, it } from "vitest";
 import {
   duplicateGroupKey, duplicateGroupKeyForCopies, ignoreDuplicateGroup,
-  ignoredDuplicateGroups, unignoreAllDuplicateGroups, unignoreDuplicateGroup,
+  ignoredDuplicateGroups, restoreIgnoredDuplicateGroups, snapshotIgnoredDuplicateGroups,
+  unignoreAllDuplicateGroups, unignoreDuplicateGroup,
 } from "./duplicateAssetsIgnored";
 import { setGraphMeta } from "./graphSession";
 
@@ -38,4 +39,18 @@ it("ignores, persists and restores duplicate groups per graph root", () => {
   unignoreDuplicateGroup(duplicateGroupKey(["copy.png", "origin.png"]));
   expect(ignoredDuplicateGroups()).toEqual([]);
   expect(localStorage.getItem("tine.duplicateAssetsIgnored")).toBeNull();
+});
+
+it("snapshots ignored groups and restores them without duplicates", () => {
+  setGraphMeta({ root: "/graphs/a" } as never);
+  ignoreDuplicateGroup(["a.png", "b.png"]);
+  ignoreDuplicateGroup(["a.png", "c.png"]);
+  const snapshot = snapshotIgnoredDuplicateGroups();
+  unignoreAllDuplicateGroups();
+  expect(ignoredDuplicateGroups()).toEqual([]);
+  ignoreDuplicateGroup(["b.png", "c.png"]);
+  restoreIgnoredDuplicateGroups(snapshot);
+  expect(ignoredDuplicateGroups()).toHaveLength(3);
+  restoreIgnoredDuplicateGroups(snapshot);
+  expect(ignoredDuplicateGroups()).toHaveLength(3);
 });

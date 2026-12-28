@@ -3851,6 +3851,7 @@ html[data-system-insets="native-viewport"] {
   margin: -4px 0 8px;
 }
 .similar-ignore-all,
+.similar-restore-ignored,
 .similar-overview-open {
   border: none;
   background: none;
@@ -3861,6 +3862,7 @@ html[data-system-insets="native-viewport"] {
   cursor: pointer;
 }
 .similar-ignore-all:hover,
+.similar-restore-ignored:hover,
 .similar-overview-open:hover {
   color: var(--link-color);
   text-decoration: underline;

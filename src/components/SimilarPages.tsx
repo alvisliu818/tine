@@ -7,7 +7,7 @@ import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
-import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs } from "../similarIgnored";
+import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
@@ -57,8 +57,20 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
   const hasMore = (relation: SimilarRelation) => groups()[relation].length > SIMILAR_ROW_LIMIT;
   const toggleExpanded = (relation: SimilarRelation) =>
     setExpanded((current) => ({ ...current, [relation]: !current[relation] }));
-  const hasIgnored = createMemo(() => ignoredSimilarPairs()
-    .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
+  const ignoredForPage = createMemo(() => {
+    const page = current();
+    return ignoredSimilarPairs().filter((pair) => sameSimilarPage(pair.a, page) || sameSimilarPage(pair.b, page));
+  });
+  const hasIgnored = createMemo(() => ignoredForPage().length > 0);
+  const restoreIgnored = () => {
+    const snapshot = ignoredForPage();
+    if (snapshot.length === 0) return;
+    const keys = snapshot.map((pair) => pair.key);
+    unignoreSimilarPairs(keys);
+    pushToast(t("page-ui-similar-restore-ignored-toast", { count: keys.length }), "info", {
+      action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
+    });
+  };
   const compare = (item: SimilarPage) => {
     const page = current();
     openSimilarOverviewPair({ name: page.name, kind: page.kind }, { name: item.name, kind: item.kind });
@@ -219,6 +231,11 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
           <Show when={allItems().length > 0}>
             <button type="button" class="similar-ignore-all" onClick={ignoreAll}>
               {t("page-ui-similar-ignore-all", { count: allItems().length })}
+            </button>
+          </Show>
+          <Show when={hasIgnored()}>
+            <button type="button" class="similar-restore-ignored" data-similar-restore-ignored onClick={restoreIgnored}>
+              {t("page-ui-similar-restore-ignored", { count: ignoredForPage().length })}
             </button>
           </Show>
           <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>

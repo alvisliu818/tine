@@ -116,3 +116,28 @@ export function unignoreAllDuplicateGroups(): void {
   const root = currentRoot();
   if ((store()[root] ?? []).length) updateRoot(root, []);
 }
+
+/** Copy the current graph's ignored groups so a destructive restore-all can be undone. */
+export function snapshotIgnoredDuplicateGroups(): IgnoredDuplicateGroup[] {
+  return ignoredDuplicateGroups().map((group) => ({
+    key: group.key,
+    names: [...group.names],
+    at: group.at,
+  }));
+}
+
+/** Put back previously ignored groups without duplicating any still-ignored group. */
+export function restoreIgnoredDuplicateGroups(groups: readonly IgnoredDuplicateGroup[]): void {
+  if (!groups.length) return;
+  const root = currentRoot();
+  const current = store()[root] ?? [];
+  const seen = new Set(current.map((group) => group.key));
+  const merged = [...current];
+  for (const group of groups) {
+    if (seen.has(group.key)) continue;
+    seen.add(group.key);
+    merged.push({ key: group.key, names: cleanNames(group.names), at: group.at });
+  }
+  merged.sort((left, right) => left.at - right.at);
+  updateRoot(root, merged.slice(-MAX_GROUPS_PER_GRAPH));
+}
