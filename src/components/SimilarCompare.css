@@ -45,7 +45,6 @@
   color: var(--link-color);
 }
 .similar-compare-diff-only {
-  margin-left: auto;
   border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
   background: transparent;
   color: var(--text-secondary);
@@ -67,6 +66,37 @@
 .similar-compare-diff-only:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.similar-compare-nav {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.similar-compare-nav-btn {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.similar-compare-nav-btn:hover,
+.similar-compare-nav-btn:focus-visible {
+  color: var(--link-color);
+  border-color: var(--link-color);
+}
+.similar-compare-diff-position {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.similar-compare-row.active {
+  outline: 1.5px solid var(--link-color);
+  outline-offset: -1.5px;
 }
 .similar-compare-rows {
   display: flex;

@@ -3225,8 +3225,10 @@ export interface MessageArgs {
   "settings-ui-ignored-duplicate-groups": { "count": string | number };
   "settings-ui-ignored-duplicate-less": {};
   "settings-ui-ignored-duplicate-more": { "count": string | number };
+  "settings-ui-ignored-duplicate-no-match": {};
   "settings-ui-ignored-duplicate-restore": {};
   "settings-ui-ignored-duplicate-restore-all": {};
+  "settings-ui-ignored-duplicate-search": {};
   "settings-ui-in-the-quick-capture-window-on-enter-files-the": {};
   "settings-ui-interface-size": {};
   "settings-ui-is-used-by-a-page-now-so-it-was": { "name": string | number };
@@ -3547,12 +3549,15 @@ export interface MessageArgs {
   "similar-compare-changed": {};
   "similar-compare-collapse": {};
   "similar-compare-diff-only": {};
+  "similar-compare-diff-position": { "current": string | number; "total": string | number };
   "similar-compare-empty": {};
   "similar-compare-expand": {};
   "similar-compare-left": {};
   "similar-compare-loading": {};
   "similar-compare-missing": {};
+  "similar-compare-next-diff": {};
   "similar-compare-no-diff": {};
+  "similar-compare-prev-diff": {};
   "similar-compare-removed": {};
   "similar-compare-right": {};
   "similar-compare-same-folded": { "count": string | number };

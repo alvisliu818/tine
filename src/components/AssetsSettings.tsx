@@ -308,6 +308,13 @@ export function AssetsTab(): JSX.Element {
   const [visibleRows, setVisibleRows] = createSignal(ORPHAN_PAGE_ROWS);
   const [ignoredOpen, setIgnoredOpen] = createSignal(false);
   const [ignoredDupExpanded, setIgnoredDupExpanded] = createSignal(false);
+  const [ignoredDupQuery, setIgnoredDupQuery] = createSignal("");
+  const filteredIgnoredDuplicateGroups = () => {
+    const needle = ignoredDupQuery().trim().toLowerCase();
+    if (!needle) return ignoredDuplicateGroups();
+    return ignoredDuplicateGroups().filter((entry) =>
+      entry.names.some((name) => name.toLowerCase().includes(needle)));
+  };
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
   const allDuplicateGroups = () => duplicateScan() ?? [];
@@ -386,6 +393,7 @@ export function AssetsTab(): JSX.Element {
     const count = snapshot.length;
     unignoreAllDuplicateGroups();
     setIgnoredDupExpanded(false);
+    setIgnoredDupQuery("");
     pushToast(msg("settings-ui-duplicate-groups-restored-toast", { count }), "info", {
       action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
     });
@@ -948,8 +956,25 @@ export function AssetsTab(): JSX.Element {
               {t("settings-ui-ignored-duplicate-groups", { count: ignoredDuplicateGroups().length })}
             </button>
             <Show when={ignoredOpen()}>
+              <Show when={ignoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS}>
+                <input
+                  type="search"
+                  class="settings-dup-search settings-dup-ignored-search"
+                  value={ignoredDupQuery()}
+                  placeholder={t("settings-ui-ignored-duplicate-search")}
+                  aria-label={t("settings-ui-ignored-duplicate-search")}
+                  data-dup-ignored-search
+                  onInput={(event) => {
+                    setIgnoredDupQuery(event.currentTarget.value);
+                    setIgnoredDupExpanded(false);
+                  }}
+                />
+              </Show>
+              <Show when={filteredIgnoredDuplicateGroups().length === 0}>
+                <p class="settings-dup-ignored-empty">{t("settings-ui-ignored-duplicate-no-match")}</p>
+              </Show>
               <div class="settings-backups">
-                <For each={ignoredDupExpanded() ? ignoredDuplicateGroups() : ignoredDuplicateGroups().slice(0, IGNORED_DUP_PAGE_ROWS)}>
+                <For each={ignoredDupExpanded() ? filteredIgnoredDuplicateGroups() : filteredIgnoredDuplicateGroups().slice(0, IGNORED_DUP_PAGE_ROWS)}>
                   {(entry) => (
                     <div class="settings-duplicate-ignored-row">
                       <span class="mono">{entry.names.join(" · ")}</span>
@@ -960,7 +985,7 @@ export function AssetsTab(): JSX.Element {
                   )}
                 </For>
               </div>
-              <Show when={ignoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS}>
+              <Show when={filteredIgnoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS}>
                 <button
                   type="button"
                   class="settings-btn"
@@ -971,7 +996,7 @@ export function AssetsTab(): JSX.Element {
                 >
                   {ignoredDupExpanded()
                     ? t("settings-ui-ignored-duplicate-less")
-                    : t("settings-ui-ignored-duplicate-more", { count: ignoredDuplicateGroups().length - IGNORED_DUP_PAGE_ROWS })}
+                    : t("settings-ui-ignored-duplicate-more", { count: filteredIgnoredDuplicateGroups().length - IGNORED_DUP_PAGE_ROWS })}
                 </button>
               </Show>
               <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={restoreAllIgnoredGroups}>

@@ -372,6 +372,15 @@ it("compares blocks with identical runs folded, highlights differences and switc
     diffOnly.click();
     await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0));
     expect(diffOnly.getAttribute("aria-pressed")).toBe("true");
+    // Step through differences; the current row is highlighted and counted.
+    const nextDiff = host.querySelector<HTMLButtonElement>("[data-compare-next-diff]")!;
+    const prevDiff = host.querySelector<HTMLButtonElement>("[data-compare-prev-diff]")!;
+    expect(host.querySelector("[data-compare-diff-position]")).toBeNull();
+    nextDiff.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='changed']")?.getAttribute("data-compare-active")).toBe("true"));
+    expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("1 / 1");
+    prevDiff.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("1 / 1"));
     // Pick another page on the right from the cluster candidate list.
     const right = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select")[1];
     right.value = "page\0Close";
@@ -384,6 +393,23 @@ it("compares blocks with identical runs folded, highlights differences and switc
     expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0);
     expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(2);
     expect(host.querySelector("[data-compare-diff-only]")?.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector("[data-compare-active]")).toBeNull();
+    expect(host.querySelector("[data-compare-diff-position]")).toBeNull();
+    const nextTwo = host.querySelector<HTMLButtonElement>("[data-compare-next-diff]")!;
+    const prevTwo = host.querySelector<HTMLButtonElement>("[data-compare-prev-diff]")!;
+    nextTwo.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='changed']")?.getAttribute("data-compare-active")).toBe("true"));
+    expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("1 / 2");
+    nextTwo.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='added']")?.getAttribute("data-compare-active")).toBe("true"));
+    expect(host.querySelector("[data-compare-row='changed']")?.getAttribute("data-compare-active")).toBeNull();
+    expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("2 / 2");
+    nextTwo.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='changed']")?.getAttribute("data-compare-active")).toBe("true"));
+    expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("1 / 2");
+    prevTwo.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-compare-row='added']")?.getAttribute("data-compare-active")).toBe("true"));
+    expect(host.querySelector("[data-compare-diff-position]")?.textContent).toBe("2 / 2");
     (host.querySelector(".similar-overview-back") as HTMLElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster]")).toBeTruthy());
     expect(host.querySelector("[data-compare-row]")).toBeNull();

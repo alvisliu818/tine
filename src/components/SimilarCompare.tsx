@@ -60,12 +60,36 @@ export function SimilarCompare(props: {
   });
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [diffOnly, setDiffOnly] = createSignal(false);
+  const [activeDiff, setActiveDiff] = createSignal<string | null>(null);
+  let container: HTMLDivElement | undefined;
   createEffect(on(pairKey, () => {
     setExpanded(new Set<string>());
     setDiffOnly(false);
+    setActiveDiff(null);
   }, { defer: true }));
   const visibleSegments = createMemo(() =>
     diffOnly() ? segments().filter((segment) => segment.kind === "diff") : segments());
+  const diffKeys = createMemo(() =>
+    segments().filter((segment) => segment.kind === "diff").map((segment) => segment.key));
+  const activeDiffPosition = () => {
+    const key = activeDiff();
+    const index = key ? diffKeys().indexOf(key) : -1;
+    return index >= 0 ? index + 1 : 0;
+  };
+  const stepDiff = (delta: number) => {
+    const keys = diffKeys();
+    if (!keys.length) return;
+    const current = activeDiff();
+    const currentIndex = current ? keys.indexOf(current) : -1;
+    const nextIndex = currentIndex < 0
+      ? (delta > 0 ? 0 : keys.length - 1)
+      : (currentIndex + delta + keys.length) % keys.length;
+    const key = keys[nextIndex]!;
+    setActiveDiff(key);
+    container
+      ?.querySelector<HTMLElement>(`[data-compare-key="${key}"]`)
+      ?.scrollIntoView?.({ block: "center" });
+  };
 
   const toggle = (key: string) => {
     setExpanded((current) => {
@@ -89,7 +113,7 @@ export function SimilarCompare(props: {
   };
 
   return (
-    <div class="similar-compare">
+    <div class="similar-compare" ref={(element) => { container = element; }}>
       <div class="similar-compare-pickers">
         <select
           class="similar-compare-select"
@@ -145,6 +169,34 @@ export function SimilarCompare(props: {
               <Show when={value().diff === 0 && value().same > 0}>
                 <span class="similar-compare-identical">{t("similar-compare-no-diff")}</span>
               </Show>
+              <Show when={value().diff > 0}>
+                <span class="similar-compare-nav">
+                  <button
+                    type="button"
+                    class="similar-compare-nav-btn"
+                    data-compare-prev-diff
+                    title={t("similar-compare-prev-diff")}
+                    aria-label={t("similar-compare-prev-diff")}
+                    onClick={() => stepDiff(-1)}
+                  >↑</button>
+                  <Show when={activeDiffPosition() > 0}>
+                    <span class="similar-compare-diff-position" data-compare-diff-position>
+                      {t("similar-compare-diff-position", {
+                        current: String(activeDiffPosition()),
+                        total: String(value().diff),
+                      })}
+                    </span>
+                  </Show>
+                  <button
+                    type="button"
+                    class="similar-compare-nav-btn"
+                    data-compare-next-diff
+                    title={t("similar-compare-next-diff")}
+                    aria-label={t("similar-compare-next-diff")}
+                    onClick={() => stepDiff(1)}
+                  >↓</button>
+                </span>
+              </Show>
               <button
                 type="button"
                 class="similar-compare-diff-only"
@@ -169,6 +221,8 @@ export function SimilarCompare(props: {
                       <CompareRowView
                         row={(segment as Extract<typeof segment, { kind: "diff" }>).row}
                         kindLabel={kindLabel((segment as Extract<typeof segment, { kind: "diff" }>).row.kind)}
+                        rowKey={segment.key}
+                        active={activeDiff() === segment.key}
                       />
                     }
                   >
@@ -203,7 +257,7 @@ export function SimilarCompare(props: {
   );
 }
 
-function CompareRowView(props: { row: CompareRow; kindLabel: string }): JSX.Element {
+function CompareRowView(props: { row: CompareRow; kindLabel: string; rowKey?: string; active?: boolean }): JSX.Element {
   const row = () => props.row;
   const text = (block: CompareBlock | undefined) => (
     <Show when={block} fallback={<span class="similar-compare-absent">—</span>}>
@@ -213,7 +267,13 @@ function CompareRowView(props: { row: CompareRow; kindLabel: string }): JSX.Elem
     </Show>
   );
   return (
-    <div class="similar-compare-row" data-compare-row={row().kind}>
+    <div
+      class="similar-compare-row"
+      classList={{ active: !!props.active }}
+      data-compare-row={row().kind}
+      data-compare-key={props.rowKey}
+      data-compare-active={props.active ? "true" : undefined}
+    >
       <div class="similar-compare-cell left" classList={{ diff: row().kind === "changed" || row().kind === "removed", absent: !row().left }}>
         <Show when={props.kindLabel && row().kind !== "added"}>
           <span class="similar-compare-kind" data-kind={row().kind}>{props.kindLabel}</span>
