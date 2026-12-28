@@ -241,12 +241,14 @@ pub fn import_markdown_folder_with_progress_options(
 
     let scanned = scan_source(&source, &graph)?;
     let journal_format = store.config().journal_format();
+    let graph_layout = is_logseq_graph_root(&source);
     let candidates: Vec<MarkdownCandidate> = scanned
         .markdown
         .into_iter()
         .map(|(relative, path)| {
             // Strip the Markdown extension case-insensitively (.md, .MD, .markdown).
-            let page_name = markdown_candidate_page_name(&relative, &journal_format);
+            let name_relative = graph_layout_page_relative(&relative, graph_layout);
+            let page_name = markdown_candidate_page_name(&name_relative, &journal_format);
             MarkdownCandidate {
                 relative,
                 path,
@@ -575,6 +577,39 @@ fn vault_root_for(file: &Path) -> PathBuf {
         current = dir.parent();
     }
     parent.to_path_buf()
+}
+
+/// Whether `root` is a Logseq/Tine graph folder (as opposed to a generic
+/// Markdown vault). Pointing the folder importer at a graph root must not turn
+/// its `pages/` and `journals/` folders into page-name spaces of their own.
+fn is_logseq_graph_root(root: &Path) -> bool {
+    let logseq = root.join("logseq");
+    logseq.is_dir()
+        && (logseq.join("config.edn").is_file()
+            || root.join("pages").is_dir()
+            || root.join("journals").is_dir())
+}
+
+/// The path a folder-import candidate contributes to its page name. Inside a
+/// graph root the reserved `pages/` and `journals/` container folders are not
+/// part of the name: `pages/Alpha.md` is page `Alpha`, not `pages/Alpha`.
+fn graph_layout_page_relative(relative: &str, graph_layout: bool) -> String {
+    if graph_layout {
+        if let Some((first, rest)) = relative.split_once('/') {
+            if first.eq_ignore_ascii_case("pages") || first.eq_ignore_ascii_case("journals") {
+                return rest.to_owned();
+            }
+        }
+    }
+    relative.to_owned()
+}
+
+/// Markdown files under attachment trees are assets, not pages, even when a
+/// graph folder is imported wholesale.
+fn is_graph_attachment_relative(relative: &str) -> bool {
+    relative.split('/').next().is_some_and(|first| {
+        first.eq_ignore_ascii_case("assets") || first.eq_ignore_ascii_case("storages")
+    })
 }
 
 /// A folder-import candidate's proposed page name. A file whose own stem is a
@@ -2280,6 +2315,7 @@ fn walk_source(
 ) -> io::Result<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>)> {
     let mut markdown = Vec::new();
     let mut image_files = Vec::new();
+    let graph_layout = is_logseq_graph_root(root);
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = fs::read_dir(&dir)?;
@@ -2297,7 +2333,9 @@ fn walk_source(
             }
             let path = entry.path();
             if file_type.is_dir() {
-                if name.eq_ignore_ascii_case("node_modules") {
+                if name.eq_ignore_ascii_case("node_modules")
+                    || (graph_layout && name.eq_ignore_ascii_case("logseq"))
+                {
                     continue;
                 }
                 if fs::canonicalize(&path).is_ok_and(|resolved| resolved == graph_root) {
@@ -2319,7 +2357,10 @@ fn walk_source(
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if collect_markdown && (extension == "md" || extension == "markdown") {
+            if collect_markdown
+                && (extension == "md" || extension == "markdown")
+                && !(graph_layout && is_graph_attachment_relative(&relative))
+            {
                 markdown.push((relative, path));
             } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
                 image_files.push((relative, path));
@@ -2764,6 +2805,53 @@ mod tests {
         assert_eq!(again.assets_imported, 0);
         assert_eq!(asset_names(&fixture), ["My_Shot.png"]);
         assert_eq!(fs::read_to_string(&daily_path).unwrap(), daily);
+    }
+
+    #[test]
+    fn imports_a_logseq_graph_root_without_pages_namespace_duplicates() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("graph");
+        fs::create_dir_all(source.join("logseq")).unwrap();
+        fs::create_dir_all(source.join("pages")).unwrap();
+        fs::create_dir_all(source.join("journals")).unwrap();
+        fs::create_dir_all(source.join("assets/Alpha")).unwrap();
+        fs::write(source.join("logseq/config.edn"), "{}").unwrap();
+        fs::write(
+            source.join("pages/Alpha.md"),
+            "- alpha\n![shot](assets/Alpha/pic.png)\n",
+        )
+        .unwrap();
+        fs::write(source.join("assets/Alpha/pic.png"), b"\x89PNG\r\n\x1a\npic").unwrap();
+        fs::write(source.join("assets/notes.md"), "- not a page\n").unwrap();
+        fs::write(source.join("journals/2026_12_18.md"), "# Day\n").unwrap();
+        fs::write(source.join("root.md"), "# Root\n").unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 3, "{result:?}");
+        assert_eq!(result.pages_failed, 0);
+        assert_eq!(result.images_missing, 0);
+        let alpha = page_text(&fixture, "Alpha");
+        assert!(alpha.contains("![shot](../assets/pic.png)"), "{alpha}");
+        assert!(alpha.contains("imported-from: '"), "{alpha}");
+        // The graph's `pages/` container is not a page namespace, and the
+        // document lives directly under the graph's own pages area.
+        assert!(!fixture.graph_root.join("pages/pages").exists());
+        assert!(!fixture.graph_root.join("pages/pages___Alpha.md").exists());
+        assert!(!fixture.graph_root.join("pages/pages%2FAlpha.md").exists());
+        // Markdown inside `assets/` is an attachment, never an imported page.
+        assert!(!fixture.graph_root.join("pages/notes.md").exists());
+        assert!(!fixture.graph_root.join("pages/assets").exists());
+        assert!(fixture.graph_root.join("journals/2026_12_18.md").is_file());
+        assert!(page_text(&fixture, "root").contains("# Root\n"));
+        assert!(asset_names(&fixture).iter().any(|name| name == "pic.png"));
     }
 
     #[test]
