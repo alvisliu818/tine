@@ -193,3 +193,38 @@ fn a_twin_outside_the_pages_folder_is_deleted_by_its_path() {
         assert_eq!(name_conflicts(&store), 0, "{outside}");
     }
 }
+
+#[test]
+fn an_unloaded_twin_file_deletes_only_at_its_read_revision() {
+    let _integration_guard = crate::integration_lock();
+    let (root, store) = twins();
+    let kept_rev = rev_of(&root, WINNER);
+    let base = rev_of(&root, SUBFOLDER);
+    // Changed after the caller read it: refused, nothing written.
+    fs::write(
+        root.path().join(SUBFOLDER),
+        "tags:: 笔记\n\n- edited later\n",
+    )
+    .unwrap();
+    let error = with_session(&store, |host, _session| {
+        pages::delete_page_file_unloaded(&store, host, SUBFOLDER, &base)
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert!(root.path().join(SUBFOLDER).exists());
+    // At the current revision, the unloaded twin deletes through the guarded host.
+    let fresh = rev_of(&root, SUBFOLDER);
+    let outcome = with_session(&store, |host, _session| {
+        pages::delete_page_file_unloaded(&store, host, SUBFOLDER, &fresh)
+    })
+    .unwrap();
+    assert_eq!(outcome, PageOperation::Applied);
+    assert!(!root.path().join(SUBFOLDER).exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join(WINNER)).unwrap(),
+        WINNER_BYTES
+    );
+    assert_eq!(rev_of(&root, WINNER), kept_rev);
+    assert_eq!(claimants(&store), [WINNER]);
+    assert_eq!(name_conflicts(&store), 0);
+}

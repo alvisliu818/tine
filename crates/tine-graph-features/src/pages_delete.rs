@@ -91,6 +91,30 @@ pub fn delete_page_file(
     path: &str,
     base_rev: &str,
 ) -> io::Result<PageOperation> {
+    delete_page_file_with_session(store, host, Some(session), path, base_rev)
+}
+
+/// Delete exactly the page file at graph-relative `path` without opening it in
+/// a window session (duplicate-file cleanup): the file must still be at the
+/// revision the caller read (`base_rev`), and the page host captures the
+/// current binding session for the guarded deletion. The remaining claimants
+/// keep their bytes, exactly like [`delete_page_file`].
+pub fn delete_page_file_unloaded(
+    store: &Store,
+    host: &PageHost,
+    path: &str,
+    base_rev: &str,
+) -> io::Result<PageOperation> {
+    delete_page_file_with_session(store, host, None, path, base_rev)
+}
+
+fn delete_page_file_with_session(
+    store: &Store,
+    host: &PageHost,
+    session: Option<u64>,
+    path: &str,
+    base_rev: &str,
+) -> io::Result<PageOperation> {
     // Any graph text file can claim a page, not only files under the configured pages and journals folders.
     let file = store
         .file_id(Area::Graph, path)

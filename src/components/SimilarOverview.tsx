@@ -1,16 +1,18 @@
-import { Show, For, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { msg, render, t } from "../i18n";
 import { backend, isTauri } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
 import { bindingCurrent, captureBinding } from "../binding";
-import { bindingOwner, graphOwner, latestOwner, readOwned, type Owner } from "../owned";
+import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned, type Owner } from "../owned";
 import { readOr } from "../resourceRead";
-import { openPage } from "../router";
-import { deletePage, flushAll } from "../document";
+import { openPage, openPageTarget } from "../router";
+import { deletePage, flushAll, pageByName } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
+import { allPages, refreshPageIndex } from "../pageIndex";
+import { pageIdentityKey } from "../pageIdentity";
 import { pushToast } from "../toasts";
-import type { SimilarPageRef } from "../types";
+import type { BlockDto, PageEntry, PageRead, SimilarPageRef } from "../types";
 import { ResourceFailure } from "./ResourceFailure";
 import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
 import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeProgress, type SimilarMergeTarget } from "./SimilarMerge";
@@ -26,7 +28,42 @@ import "./SimilarOverview.css";
 const OVERVIEW_PAGE_SIZE = 50;
 const MAX_OVERVIEW_LIMIT = 1000;
 const IGNORED_ROW_LIMIT = 20;
+const TWIN_PAGE_SIZE = 30;
 const sameRef = (a: SimilarPageRef, b: SimilarPageRef) => a.kind === b.kind && a.name === b.name;
+
+interface TwinGroup {
+  key: string;
+  name: string;
+  files: PageEntry[];
+}
+
+interface TwinRead {
+  loading: boolean;
+  error: string | null;
+  pages: Record<string, PageRead | null>;
+}
+
+function pageBlockCount(blocks: readonly BlockDto[]): number {
+  return blocks.reduce((total, block) => total + 1 + pageBlockCount(block.children), 0);
+}
+
+function pageTextSignature(page: PageRead): string {
+  const lines: string[] = [];
+  const walk = (blocks: readonly BlockDto[]) => {
+    for (const block of blocks) {
+      const raw = block.raw.trim();
+      if (raw) lines.push(raw);
+      walk(block.children);
+    }
+  };
+  walk(page.blocks);
+  return lines.join("\n");
+}
+
+function pageSnippet(page: PageRead): string {
+  const lines = pageTextSignature(page).split("\n").filter(Boolean);
+  return lines.slice(0, 2).join(" / ").slice(0, 160);
+}
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
  *  and topic-only pairs. Every row can open a page; clusters and pairs can open
@@ -64,7 +101,7 @@ function OverviewDialog(): JSX.Element {
   const ignoredKeys = createMemo(() => new Set(ignored().map((pair) => pair.key)));
   const clusters = createMemo(() => visibleSimilarClusters(overview()?.clusters ?? [], ignoredKeys()));
   const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
-  const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic">("all");
+  const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic" | "twin">("all");
   const [query, setQuery] = createSignal("");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
   const [ignoredQuery, setIgnoredQuery] = createSignal("");
@@ -78,15 +115,60 @@ function OverviewDialog(): JSX.Element {
   });
   const shownIgnored = () => ignoredExpanded() ? filteredIgnored() : filteredIgnored().slice(0, IGNORED_ROW_LIMIT);
   const filtering = () => relationFilter() !== "all" || normalizedQuery().length > 0;
+  const twinGroups = createMemo<TwinGroup[]>(() => {
+    const pages = allPages();
+    if (!pages) return [];
+    const byKey = new Map<string, PageEntry[]>();
+    const seenPaths = new Set<string>();
+    for (const page of pages) {
+      if (page.kind !== "page" || !page.path || seenPaths.has(page.path)) continue;
+      seenPaths.add(page.path);
+      const key = pageIdentityKey(page.name);
+      const bucket = byKey.get(key);
+      if (bucket) bucket.push(page);
+      else byKey.set(key, [page]);
+    }
+    return [...byKey.entries()]
+      .filter(([, files]) => files.length > 1)
+      .map(([key, files]) => ({
+        key,
+        name: files[0].name,
+        files: [...files].sort((a, b) => a.path.localeCompare(b.path)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
   const filterOptions = [
     { id: "all", i18nKey: "similar-overview-filter-all", count: () => clusters().length + topics().length },
     { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => clusters().filter((cluster) => cluster.relation === "exact").length },
     { id: "near", i18nKey: "similar-overview-filter-near", count: () => clusters().filter((cluster) => cluster.relation === "near").length },
     { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => topics().length },
+    { id: "twin", i18nKey: "similar-overview-filter-twin", count: () => twinGroups().length },
   ] as const;
+  const [twinLimit, setTwinLimit] = createSignal(TWIN_PAGE_SIZE);
+  const [twinExpanded, setTwinExpanded] = createSignal<string | null>(null);
+  const [twinReads, setTwinReads] = createSignal<Record<string, TwinRead>>({});
+  const [twinProgress, setTwinProgress] = createSignal<SimilarMergeProgress | null>(null);
+  const shownTwinGroups = createMemo(() => {
+    const needle = normalizedQuery();
+    if (!needle) return twinGroups();
+    return twinGroups().filter((group) =>
+      group.name.toLowerCase().includes(needle)
+      || group.files.some((file) => file.path.toLowerCase().includes(needle)));
+  });
+  const visibleTwinGroups = () => shownTwinGroups().slice(0, twinLimit());
+  const twinEquality = (group: TwinGroup): "same" | "different" | null => {
+    const read = twinReads()[group.key];
+    if (!read || read.loading) return null;
+    const signatures = group.files.map((file) => {
+      const page = read.pages[file.path];
+      return page ? pageTextSignature(page) : null;
+    });
+    if (signatures.some((signature) => signature === null)) return null;
+    return signatures.every((signature) => signature === signatures[0]) ? "same" : "different";
+  };
   const shownClusters = createMemo(() => {
     const relation = relationFilter();
-    if (relation === "topic") return [];
+    if (relation === "topic" || relation === "twin") return [];
     const needle = normalizedQuery();
     return clusters().filter((cluster) => (
       (relation === "all" || cluster.relation === relation)
@@ -94,7 +176,7 @@ function OverviewDialog(): JSX.Element {
     ));
   });
   const shownTopics = createMemo(() => {
-    if (relationFilter() === "exact" || relationFilter() === "near") return [];
+    if (relationFilter() === "exact" || relationFilter() === "near" || relationFilter() === "twin") return [];
     const needle = normalizedQuery();
     return topics().filter((pair) => (
       !needle
@@ -150,7 +232,7 @@ function OverviewDialog(): JSX.Element {
   const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
   const [cleaning, setCleaning] = createSignal(false);
   const [cleanProgress, setCleanProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const mergingBusy = () => merging() || batchMerging() || cleaning();
+  const mergingBusy = () => merging() || batchMerging() || cleaning() || twinProgress() !== null;
   const mergeableShownClusters = () => {
     if (!isTauri()) return [];
     return shownClusters().filter((cluster) =>
@@ -193,6 +275,154 @@ function OverviewDialog(): JSX.Element {
   const open = (page: SimilarPageRef) => {
     closeSimilarOverview();
     openPage(page.name, page.kind);
+  };
+  const openTwinFile = (file: PageEntry) => {
+    closeSimilarOverview();
+    openPageTarget({ name: file.name, pageKind: file.kind, path: file.path });
+  };
+  const loadTwinReads = async (key: string, files: PageEntry[]) => {
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    if (!owner) return;
+    setTwinReads((previous) => ({
+      ...previous,
+      [key]: { loading: true, error: null, pages: previous[key]?.pages ?? {} },
+    }));
+    const pages: Record<string, PageRead | null> = {};
+    let error: string | null = null;
+    for (const file of files) {
+      if (!bindingCurrent(binding)) return;
+      try {
+        const read = await readOwned(owner, backend().getPageByPath(file.path));
+        if (read.kind === "stale") return;
+        pages[file.path] = read.value;
+      } catch (failure) {
+        error = String(failure);
+        pages[file.path] = null;
+      }
+    }
+    if (!bindingCurrent(binding)) return;
+    setTwinReads((previous) => ({ ...previous, [key]: { loading: false, error, pages } }));
+  };
+  const toggleTwinPreview = (group: TwinGroup) => {
+    if (twinExpanded() === group.key) {
+      setTwinExpanded(null);
+      return;
+    }
+    setTwinExpanded(group.key);
+    if (!twinReads()[group.key] || twinReads()[group.key].error) void loadTwinReads(group.key, group.files);
+  };
+  /** Keep one file of a same-name group and move the other twins to the
+   * recoverable trash. Reads every file at its current revision first, warns in
+   * the confirmation when contents differ, and deletes each twin through the
+   * guarded exact-file path at the revision the user just saw. */
+  const keepTwinFile = async (group: TwinGroup, keep: PageEntry) => {
+    if (mergingBusy()) return;
+    if (!backend().pageDeleteUnloadedFile) {
+      pushToast(t("similar-overview-twins-unsupported"), "error");
+      return;
+    }
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    if (!owner) return;
+    setTwinProgress({ done: 0, total: Math.max(0, group.files.length - 1), current: keep.name });
+    try {
+      if (!(await flushAll())) {
+        if (bindingCurrent(binding)) pushToast(t("similar-overview-twins-flush-failed"), "error");
+        return;
+      }
+      if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
+      const fresh = new Map<string, PageRead>();
+      for (const file of group.files) {
+        if (!bindingCurrent(binding)) return;
+        try {
+          const read = await readOwned(owner, backend().getPageByPath(file.path));
+          if (read.kind === "stale" || !owner) return;
+          if (read.value) fresh.set(file.path, read.value);
+        } catch {
+          // A vanished or unreadable twin cannot be deleted by revision; skip it.
+        }
+      }
+      if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
+      const keptPage = fresh.get(keep.path);
+      if (!keptPage) {
+        pushToast(t("similar-overview-twins-missing", { path: keep.path }), "error");
+        return;
+      }
+      const targets = group.files
+        .filter((file) => file.path !== keep.path && fresh.has(file.path))
+        .map((file) => ({ file, page: fresh.get(file.path)! }));
+      if (targets.length === 0) {
+        pushToast(t("similar-overview-twins-none"), "info");
+        return;
+      }
+      const keptSignature = pageTextSignature(keptPage);
+      const allSame = targets.every((target) => pageTextSignature(target.page) === keptSignature);
+      const confirmed = await readOwned(owner, backend().confirm(
+        t(allSame ? "similar-overview-twins-keep-confirm-same" : "similar-overview-twins-keep-confirm-different", {
+          keep: keep.path,
+          count: String(targets.length),
+        }),
+        { okLabel: t("similar-overview-twins-keep-ok"), cancelLabel: t("confirm-cancel") },
+      ));
+      if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding)) return;
+      let deleted = 0;
+      let failed: { path: string; reason: string } | null = null;
+      for (let index = 0; index < targets.length; index++) {
+        if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) break;
+        const target = targets[index];
+        setTwinProgress({ done: index, total: targets.length, current: target.file.path });
+        let ok = false;
+        let reason = "";
+        try {
+          const loaded = pageByName(target.file.name);
+          if (loaded?.id === target.file.path) {
+            ok = await deletePage(
+              target.file.name,
+              target.file.kind,
+              target.file.path,
+              undefined,
+              (failure) => { reason = render(failure); },
+              true,
+            );
+          } else {
+            const rev = target.page.rev ?? "";
+            if (!rev) {
+              reason = render(msg("delete-reason-refused"));
+            } else {
+              const result = await writeOwned(owner, backend().pageDeleteUnloadedFile!(target.file.path, rev));
+              if (result.kind === "stale") return;
+              ok = result.value === "applied";
+              if (!ok) reason = result.value;
+            }
+          }
+        } catch (failure) {
+          reason = String(failure);
+        }
+        if (!ok) {
+          failed = { path: target.file.path, reason: reason || render(msg("delete-reason-refused")) };
+          break;
+        }
+        deleted++;
+      }
+      await refreshPageIndex();
+      if (deleted > 0) {
+        setTwinExpanded(null);
+        setTwinReads((previous) => {
+          const next = { ...previous };
+          delete next[group.key];
+          return next;
+        });
+        pushToast(t("similar-overview-twins-done", { count: String(deleted), keep: keep.path }), "success");
+      }
+      if (failed) {
+        pushToast(t("similar-overview-twins-failed", { path: failed.path, reason: failed.reason }), "error");
+      } else if (deleted === 0 && bindingCurrent(binding)) {
+        pushToast(t("similar-overview-twins-none"), "info");
+      }
+    } finally {
+      setTwinProgress(null);
+    }
   };
   const performMerge = async (target: SimilarMergeTarget) => {
     const keep = target.choice.keep;
@@ -490,7 +720,7 @@ function OverviewDialog(): JSX.Element {
           ok = await deletePage(
             item.source.name,
             item.source.kind,
-            item.path,
+            undefined,
             undefined,
             (failure) => { reason = render(failure); },
           );
@@ -599,15 +829,26 @@ function OverviewDialog(): JSX.Element {
                     </p>
                   )}
                 </Show>
+                <Show when={twinProgress()}>
+                  {(progress) => (
+                    <p class="similar-overview-batch-progress" role="status" data-similar-twin-progress>
+                      {t("similar-overview-twins-progress", {
+                        current: progress().current,
+                        done: String(progress().done),
+                        total: String(progress().total),
+                      })}
+                    </p>
+                  )}
+                </Show>
                 <Show when={overview()}>
                   {(data) => (
                     <>
-                      <Show when={clusters().length === 0 && topics().length === 0}>
+                      <Show when={clusters().length === 0 && topics().length === 0 && twinGroups().length === 0}>
                         <p class="similar-overview-empty">
                           {ignored().length > 0 ? t("similar-overview-all-ignored") : t("similar-overview-empty")}
                         </p>
                       </Show>
-                      <Show when={clusters().length + topics().length > 0}>
+                      <Show when={clusters().length + topics().length > 0 || twinGroups().length > 0}>
                         <div class="similar-overview-controls">
                           <input
                             type="search"
@@ -615,7 +856,10 @@ function OverviewDialog(): JSX.Element {
                             value={query()}
                             placeholder={t("similar-overview-search")}
                             aria-label={t("similar-overview-search")}
-                            onInput={(event) => setQuery(event.currentTarget.value)}
+                            onInput={(event) => {
+                              setQuery(event.currentTarget.value);
+                              setTwinLimit(TWIN_PAGE_SIZE);
+                            }}
                           />
                           <div class="similar-overview-filters" role="group" aria-label={t("similar-overview-filter")}>
                             <For each={filterOptions}>
@@ -626,7 +870,10 @@ function OverviewDialog(): JSX.Element {
                                   classList={{ active: relationFilter() === option.id }}
                                   data-similar-filter={option.id}
                                   aria-pressed={relationFilter() === option.id}
-                                  onClick={() => setRelationFilter(option.id)}
+                                  onClick={() => {
+                                    setRelationFilter(option.id);
+                                    setTwinLimit(TWIN_PAGE_SIZE);
+                                  }}
                                 >
                                   {t(option.i18nKey)} ({option.count()})
                                 </button>
@@ -668,8 +915,119 @@ function OverviewDialog(): JSX.Element {
                           </Show>
                         </div>
                       </Show>
-                      <Show when={shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
+                      <Show when={relationFilter() !== "twin" && shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
                         <p class="similar-overview-empty">{t("similar-overview-no-match")}</p>
+                      </Show>
+                      <Show when={relationFilter() === "twin"}>
+                        <div class="similar-overview-twins" data-similar-twins>
+                          <h3 class="similar-overview-section">
+                            {t("similar-overview-twins-section", { count: String(shownTwinGroups().length) })}
+                          </h3>
+                          <p class="similar-overview-hint">{t("similar-overview-twins-hint")}</p>
+                          <Show when={shownTwinGroups().length === 0}>
+                            <p class="similar-overview-empty">{t("similar-overview-twins-no-match")}</p>
+                          </Show>
+                          <For each={visibleTwinGroups()}>
+                            {(group) => (
+                              <div class="similar-overview-twin-group" data-twin-group={group.key}>
+                                <div class="similar-overview-cluster similar-overview-twin">
+                                  <span class="similar-overview-badge" data-relation="twin">
+                                    {t("similar-overview-twins-badge", { count: String(group.files.length) })}
+                                  </span>
+                                  <span class="similar-overview-pages">
+                                    <span class="similar-overview-twin-name">{group.name}</span>
+                                  </span>
+                                  <Show when={twinEquality(group)}>
+                                    {(equality) => (
+                                      <span class="similar-overview-twin-eq" data-twin-equality={equality()}>
+                                        {t(equality() === "same" ? "similar-overview-twins-same" : "similar-overview-twins-different")}
+                                      </span>
+                                    )}
+                                  </Show>
+                                  <button
+                                    type="button"
+                                    class="similar-overview-compare"
+                                    data-twin-preview
+                                    aria-expanded={twinExpanded() === group.key}
+                                    onClick={() => toggleTwinPreview(group)}
+                                  >
+                                    {twinExpanded() === group.key ? t("similar-overview-twins-collapse") : t("similar-overview-twins-preview")}
+                                  </button>
+                                </div>
+                                <Show when={twinExpanded() === group.key}>
+                                  <div class="similar-overview-twin-files" data-twin-files={group.key}>
+                                    <Show when={twinReads()[group.key]?.loading}>
+                                      <p class="similar-overview-note">{t("similar-overview-twins-loading")}</p>
+                                    </Show>
+                                    <Show when={twinReads()[group.key]?.error}>
+                                      <p class="similar-overview-twin-error">
+                                        {t("similar-overview-twins-read-error", { error: twinReads()[group.key]!.error! })}
+                                      </p>
+                                    </Show>
+                                    <For each={group.files}>
+                                      {(file) => {
+                                        const page = () => twinReads()[group.key]?.pages[file.path] ?? null;
+                                        return (
+                                          <div class="similar-overview-twin-file" data-twin-file={file.path}>
+                                            <div class="similar-overview-twin-file-head">
+                                              <span class="similar-overview-twin-path mono">{file.path}</span>
+                                              <Show when={page()}>
+                                                {(loaded) => (
+                                                  <span class="similar-overview-twin-meta">
+                                                    {t("similar-overview-twins-block-count", { count: String(pageBlockCount(loaded().blocks)) })}
+                                                  </span>
+                                                )}
+                                              </Show>
+                                              <button
+                                                type="button"
+                                                class="similar-overview-link"
+                                                data-twin-open
+                                                onClick={() => openTwinFile(file)}
+                                              >
+                                                {t("similar-overview-twins-open")}
+                                              </button>
+                                              <Show when={isTauri() && !!backend().pageDeleteUnloadedFile}>
+                                                <button
+                                                  type="button"
+                                                  class="similar-overview-clean"
+                                                  data-twin-keep
+                                                  disabled={mergingBusy()}
+                                                  onClick={() => void keepTwinFile(group, file)}
+                                                >
+                                                  {t("similar-overview-twins-keep")}
+                                                </button>
+                                              </Show>
+                                            </div>
+                                            <Show when={page()}>
+                                              {(loaded) => <p class="similar-overview-twin-snippet">{pageSnippet(loaded())}</p>}
+                                            </Show>
+                                          </div>
+                                        );
+                                      }}
+                                    </For>
+                                  </div>
+                                </Show>
+                              </div>
+                            )}
+                          </For>
+                          <Show when={shownTwinGroups().length > TWIN_PAGE_SIZE}>
+                            <div class="similar-overview-more-row">
+                              <span class="similar-overview-more">
+                                {t("similar-overview-twins-more", { count: String(shownTwinGroups().length - visibleTwinGroups().length) })}
+                              </span>
+                              <Show when={visibleTwinGroups().length < shownTwinGroups().length}>
+                                <button
+                                  type="button"
+                                  class="similar-overview-more-btn"
+                                  data-similar-more-twins
+                                  onClick={() => setTwinLimit((limit) => limit + TWIN_PAGE_SIZE)}
+                                >
+                                  {t("similar-overview-load-more")}
+                                </button>
+                              </Show>
+                            </div>
+                          </Show>
+                        </div>
                       </Show>
                       <Show when={shownClusters().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>

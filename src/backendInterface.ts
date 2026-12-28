@@ -179,6 +179,11 @@ export interface Backend {
    * changed revision or a path that is not a page file rejects; the other files
    * are not written. */
   pageDeleteFile(session: number, path: string, baseRev: string): Promise<PageOperation>;
+  /** Delete exactly the page file `path`, read at `baseRev`, without opening it
+   * in this window's page session (duplicate-file cleanup). The page host
+   * captures the current binding session; other files claiming the name keep
+   * their bytes. Desktop only. */
+  pageDeleteUnloadedFile?(path: string, baseRev: string): Promise<PageOperation>;
   /** One bounded wait (≤ 5 s) for these needs to publish; null at the bound. */
   pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number, departure: boolean): Promise<PublishedRevision[] | PublicationRefused | false | null>;
   pageSaveNow(session: number, keys: readonly string[]): Promise<void>;

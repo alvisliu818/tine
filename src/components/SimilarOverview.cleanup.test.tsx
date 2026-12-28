@@ -81,7 +81,7 @@ it("cleans unreferenced exact copies and skips copies with page backlinks", asyn
     expect(text).toContain("1 more copies are still referenced");
     await vi.waitFor(() => expect(deletePage).toHaveBeenCalledTimes(1));
     expect(deletePage.mock.calls[0]).toEqual([
-      "Source", "page", "pages/Source.md", undefined, expect.any(Function),
+      "Source", "page", undefined, undefined, expect.any(Function),
     ]);
     await vi.waitFor(() => expect(toasts().some((toast) =>
       toast.kind === "success" && toast.message === "Moved 1 identical copies to the recoverable trash.")).toBe(true));

@@ -99,6 +99,10 @@ export const OPTIONAL_METHODS = new Set([
   "importMarkdownFolder",
   "importMarkdownFolderEntry",
   "importMarkdownFile",
+  // Deleting an unloaded same-name page file is a native graph write.
+  "pageDeleteUnloadedFile",
+  // Revealing a file in the OS file manager needs a native desktop shell.
+  "revealAsset",
 ]);
 
 /** Build the browser publication backend. Its graph is opened once for all reads. */

@@ -245,6 +245,43 @@ pub(crate) async fn page_delete_file(
     .await
 }
 
+/// Delete exactly the page file `path`, read at `base_rev`, without opening it
+/// in a window session (duplicate-file cleanup). The page host captures the
+/// current binding session; the remaining files claiming the name keep their
+/// bytes. A changed revision or an invalid page path rejects.
+#[tauri::command]
+pub(crate) async fn page_delete_file_unloaded(
+    path: String,
+    base_rev: String,
+    app: tauri::AppHandle,
+    ctx: GraphContext<'_>,
+) -> Result<PageOperation, String> {
+    let slot = slot_for_context(&ctx)?;
+    off_ui(move || {
+        crate::git_settings::around(
+            &slot.root_key,
+            || format!("Delete file \"{path}\""),
+            || {
+                with_host(&slot, |host| {
+                    tine_graph_features::pages::delete_page_file_unloaded(
+                        &slot.store,
+                        host,
+                        &path,
+                        &base_rev,
+                    )
+                    .map_err(|error| error.to_string())
+                })?
+            },
+        )
+        .inspect(|operation| {
+            if !matches!(operation, PageOperation::Refused | PageOperation::Waiting) {
+                crate::seen::page_gone(&app, &slot, None, &[path.as_str()]);
+            }
+        })
+    })
+    .await
+}
+
 /// One `page_wait` entry (`protocol.ts` `PublishedNeed`).
 #[derive(serde::Deserialize)]
 pub(crate) struct PublishedNeed {

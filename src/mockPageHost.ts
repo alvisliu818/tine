@@ -93,6 +93,11 @@ export function mockPageHost(graph: PageHostGraph, refusal: () => string) {
       return request("refused" as const, async (s) =>
         Number(session) === s.session ? deleted(await s.deleteFile(path, Number(version))) : "refused");
     },
+    async pageDeleteUnloadedFile(path: string, baseRev: string) {
+      const [, session, version] = /^preview-(\d+)-(\d+)$/.exec(baseRev) ?? [];
+      return request("refused" as const, async (s) =>
+        Number(session) === s.session ? deleted(await s.deleteFile(path, Number(version))) : "refused");
+    },
     async pageWait(_session: number, needs: readonly PublishedNeed[]) {
       return request<PublishedRevision[] | false>(false, async (s) => {
         const published: PublishedRevision[] = [];

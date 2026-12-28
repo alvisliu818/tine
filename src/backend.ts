@@ -409,6 +409,10 @@ class TauriBackend implements Backend {
     dropDisplayedFor({ path }); // the name lives on in its other files
     return this.call<PageOperation>("page_delete_file", { session, path, baseRev });
   }
+  pageDeleteUnloadedFile(path: string, baseRev: string) {
+    dropDisplayedFor({ path }); // the name lives on in its other files
+    return this.call<PageOperation>("page_delete_file_unloaded", { path, baseRev });
+  }
   pageWait(session: number, needs: readonly PublishedNeed[], boundMs: number, departure: boolean) {
     return this.call<PublishedRevision[] | PublicationRefused | false | null>("page_wait", { session, needs, boundMs, departure });
   }
