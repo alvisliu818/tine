@@ -57,6 +57,13 @@
   white-space: nowrap;
 }
 
+/* The leading crumb's padding would inset its text to the right of the page
+ * title and page properties, which share this left edge. Keep the hover box
+ * only to the right of the first glyph so the three left edges line up. */
+.page-breadcrumb > .crumb:first-child {
+  padding-inline-start: 0;
+}
+
 .page-breadcrumb .crumb:hover {
   color: var(--text-primary);
   background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
