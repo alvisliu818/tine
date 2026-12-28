@@ -14,7 +14,7 @@ import { openPage } from "../router";
 import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
   duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
-  unignoreAllDuplicateGroups, unignoreDuplicateGroup,
+  unignoreAllDuplicateGroups, unignoreDuplicateGroup, unignoreDuplicateGroups,
 } from "../duplicateAssetsIgnored";
 import type {
   AssetInfo, AssetReferrer, DuplicateAssetCopy, DuplicateAssetGroup, TrashStats,
@@ -339,6 +339,19 @@ export function AssetsTab(): JSX.Element {
       action: { label: msg("toasts-undo"), run: () => unignoreDuplicateGroup(key) },
     });
   };
+  const ignoreShownGroups = () => {
+    const groups = shownDuplicateGroups();
+    const keys: string[] = [];
+    for (const group of groups) {
+      if (ignoreDuplicateGroup(group.copies.map((copy) => copy.name))) {
+        keys.push(duplicateGroupKeyForCopies(group.copies));
+      }
+    }
+    if (keys.length === 0) return;
+    pushToast(msg("settings-ui-duplicate-groups-ignored-toast", { count: keys.length }), "info", {
+      action: { label: msg("toasts-undo"), run: () => unignoreDuplicateGroups(keys) },
+    });
+  };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
 
   const fmtSize = (n: number) => t("settings-prose-file-size", n >= 1 << 20 ? { value: (n / (1 << 20)).toFixed(1), unit: "MB" } : n >= 1024 ? { value: String(Math.round(n / 1024)), unit: "KB" } : { value: String(n), unit: "B" });
@@ -646,6 +659,13 @@ export function AssetsTab(): JSX.Element {
             title={t("settings-ui-duplicate-merge-all-title")}
             onClick={() => void mergeAllGroups(shownDuplicateGroups())}
           >{mergingAll() ? t("settings-ui-duplicate-merge-busy") : t("settings-ui-duplicate-merge-all", { count: shownDuplicateGroups().length })}</button>
+        </Show>
+        <Show when={dupScopeFiltered() && shownDuplicateGroups().length > 0}>
+          <button
+            class="settings-btn"
+            style={{ "margin-left": "8px" }}
+            onClick={ignoreShownGroups}
+          >{t("settings-ui-ignore-shown-duplicate-groups", { count: shownDuplicateGroups().length })}</button>
         </Show>
       </div>
       <Show when={mergeAllJob()}>

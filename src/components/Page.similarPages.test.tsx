@@ -36,8 +36,8 @@ const existing = (name: string): PageInventoryEntry => ({
   target: { kind: "existing", id: `pages/${name}.md`, others: [] },
 });
 
-async function pagesGraph() {
-  const names = ["Target", "Copy", "Close", "Topic"];
+async function pagesGraph(extra: string[] = []) {
+  const names = ["Target", "Copy", "Close", "Topic", ...extra];
   vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: names.map(existing) });
   await refreshPageIndex();
   const page = (name: string) => ({ id: `pages/${name}.md`, name, title: name, kind: "page" as const, pre_block: null, blocks: [] });
@@ -130,6 +130,29 @@ it("opens the merge preview directly from a page-header chip", async () => {
         b: { name: "Close", kind: "page" },
       },
     });
+  } finally { dispose(); }
+});
+
+it("collapses long similar rows with a per-row show more toggle", async () => {
+  const extras = Array.from({ length: 7 }, (_, index) => `Dup ${index + 1}`);
+  await pagesGraph(extras);
+  const answer: SimilarPages = {
+    name: "Target",
+    items: extras.map((name) => ({ name, kind: "page" as const, relation: "exact" as const, score: 1 })),
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toHaveLength(5));
+    expect(names(host, "[data-similar-pages='exact']")).toEqual(["Dup 1", "Dup 2", "Dup 3", "Dup 4", "Dup 5"]);
+    expect(host.querySelector(".similar-ignore-all")?.textContent).toBe("Ignore all (7)");
+    const more = host.querySelector<HTMLButtonElement>("[data-similar-more='exact']")!;
+    expect(more.textContent).toBe("Show 2 more");
+    more.click();
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toHaveLength(7));
+    expect(host.querySelector("[data-similar-more='exact']")?.textContent).toBe("Show less");
+    (host.querySelector("[data-similar-more='exact']") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toHaveLength(5));
   } finally { dispose(); }
 });
 

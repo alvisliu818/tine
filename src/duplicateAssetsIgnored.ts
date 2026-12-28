@@ -102,6 +102,16 @@ export function unignoreDuplicateGroup(key: string): void {
   if (kept.length !== list.length) updateRoot(root, kept);
 }
 
+/** Restore several ignored groups in one update (used by bulk-ignore undo). */
+export function unignoreDuplicateGroups(keys: readonly string[]): void {
+  if (!keys.length) return;
+  const drop = new Set(keys);
+  const root = currentRoot();
+  const list = store()[root] ?? [];
+  const kept = list.filter((group) => !drop.has(group.key));
+  if (kept.length !== list.length) updateRoot(root, kept);
+}
+
 export function unignoreAllDuplicateGroups(): void {
   const root = currentRoot();
   if ((store()[root] ?? []).length) updateRoot(root, []);

@@ -355,6 +355,26 @@ it("scopes bulk duplicate actions to the groups shown by the current search and 
   } finally { dispose(); }
 });
 
+it("ignores the duplicate groups shown by the filter with one undo", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, FULLY_REFERENCED_GROUP, UNREFERENCED_GROUP]);
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "notes";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
+    const ignore = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Ignore shown (2)")!;
+    ignore.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0));
+    expect(root.textContent).toContain("Ignored duplicate groups (2)");
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Ignored 2 duplicate groups.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
+  } finally { dispose(); }
+});
+
 it("opens a referring page and closes Settings", async () => {
   const { root, dispose } = mount();
   try {

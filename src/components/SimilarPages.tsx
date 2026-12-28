@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { For, Show, createMemo, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { changed } from "../changeKeys";
 import { createGraphResource } from "../graphResource";
@@ -10,6 +10,12 @@ import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair 
 import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
+
+// Each page-header similar row initially shows this many chips; "show more"
+// expands just that relation row. Footer "ignore all" always counts every
+// visible relation, expanded or not.
+const SIMILAR_ROW_LIMIT = 5;
+type SimilarRelation = "exact" | "near" | "topic";
 
 /** The page header's similar-pages rows, rendered directly under the page
  *  name: exact copies ("Exact duplicates"), near duplicates ("Nearly
@@ -43,6 +49,14 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     };
   });
   const allItems = createMemo(() => [...groups().exact, ...groups().near, ...groups().topic]);
+  const [expanded, setExpanded] = createSignal<Record<SimilarRelation, boolean>>({
+    exact: false, near: false, topic: false,
+  });
+  const shown = (relation: SimilarRelation) =>
+    expanded()[relation] ? groups()[relation] : groups()[relation].slice(0, SIMILAR_ROW_LIMIT);
+  const hasMore = (relation: SimilarRelation) => groups()[relation].length > SIMILAR_ROW_LIMIT;
+  const toggleExpanded = (relation: SimilarRelation) =>
+    setExpanded((current) => ({ ...current, [relation]: !current[relation] }));
   const hasIgnored = createMemo(() => ignoredSimilarPairs()
     .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
   const compare = (item: SimilarPage) => {
@@ -77,7 +91,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
       <Show when={groups().exact.length}>
         <div class="page-aliases page-similar" data-similar-pages="exact" title={t("page-ui-similar-exact-title")}>
           <span class="page-aliases-label">{t("page-ui-similar-exact")}</span>
-          <For each={groups().exact}>
+          <For each={shown("exact")}>
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
                 <PageRef name={item.name} alias={item.name} />
@@ -107,12 +121,19 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
               </span>
             )}
           </For>
+          <Show when={hasMore("exact")}>
+            <button type="button" class="similar-show-more" data-similar-more="exact" onClick={() => toggleExpanded("exact")}>
+              {expanded().exact
+                ? t("page-ui-similar-show-less")
+                : t("page-ui-similar-show-more", { count: groups().exact.length - SIMILAR_ROW_LIMIT })}
+            </button>
+          </Show>
         </div>
       </Show>
       <Show when={groups().near.length}>
         <div class="page-aliases page-similar" data-similar-pages="near" title={t("page-ui-similar-pages-title")}>
           <span class="page-aliases-label">{t("page-ui-similar-near")}</span>
-          <For each={groups().near}>
+          <For each={shown("near")}>
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
                 <PageRef name={item.name} alias={item.name} />
@@ -142,12 +163,19 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
               </span>
             )}
           </For>
+          <Show when={hasMore("near")}>
+            <button type="button" class="similar-show-more" data-similar-more="near" onClick={() => toggleExpanded("near")}>
+              {expanded().near
+                ? t("page-ui-similar-show-less")
+                : t("page-ui-similar-show-more", { count: groups().near.length - SIMILAR_ROW_LIMIT })}
+            </button>
+          </Show>
         </div>
       </Show>
       <Show when={groups().topic.length}>
         <div class="page-aliases page-similar" data-similar-pages="topic" title={t("page-ui-similar-topic-title")}>
           <span class="page-aliases-label">{t("page-ui-similar-topic")}</span>
-          <For each={groups().topic}>
+          <For each={shown("topic")}>
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation="topic">
                 <PageRef name={item.name} alias={item.name} />
@@ -177,6 +205,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
               </span>
             )}
           </For>
+          <Show when={hasMore("topic")}>
+            <button type="button" class="similar-show-more" data-similar-more="topic" onClick={() => toggleExpanded("topic")}>
+              {expanded().topic
+                ? t("page-ui-similar-show-less")
+                : t("page-ui-similar-show-more", { count: groups().topic.length - SIMILAR_ROW_LIMIT })}
+            </button>
+          </Show>
         </div>
       </Show>
       <Show when={(groups().exact.length > 0 || groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>

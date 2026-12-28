@@ -1719,6 +1719,8 @@ export interface MessageArgs {
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
+  "page-ui-similar-show-less": {};
+  "page-ui-similar-show-more": { "count": string | number };
   "page-ui-similar-topic": {};
   "page-ui-similar-topic-title": {};
   "page-ui-table": {};
@@ -3160,6 +3162,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-filtered-scope-hint": { "count": string | number };
   "settings-ui-duplicate-group-ignored-toast": { "count": string | number };
   "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
+  "settings-ui-duplicate-groups-ignored-toast": { "count": string | number };
   "settings-ui-duplicate-journal-days": {};
   "settings-ui-duplicate-merge-action": {};
   "settings-ui-duplicate-merge-all": { "count": string | number };
@@ -3208,6 +3211,7 @@ export interface MessageArgs {
   "settings-ui-how-journal-dates-are-displayed-and-how-new-date": {};
   "settings-ui-how-tine-notices-changes-made-outside-it-og-logseq": {};
   "settings-ui-ignore-duplicate-group": {};
+  "settings-ui-ignore-shown-duplicate-groups": { "count": string | number };
   "settings-ui-ignored-duplicate-groups": { "count": string | number };
   "settings-ui-ignored-duplicate-restore": {};
   "settings-ui-ignored-duplicate-restore-all": {};
