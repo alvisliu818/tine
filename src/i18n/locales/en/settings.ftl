@@ -624,6 +624,7 @@ settings-ui-all-copies-referenced = Every copy is referenced by a page; nothing 
 settings-ui-ignored-duplicate-groups = Ignored duplicate groups ({ $count })
 settings-ui-ignored-duplicate-restore = Restore
 settings-ui-ignored-duplicate-restore-all = Restore all
+settings-ui-ignored-duplicate-restore-filtered = Restore shown ({ $count })
 settings-ui-ignored-duplicate-more = Show remaining { $count }
 settings-ui-ignored-duplicate-less = Show less
 settings-ui-ignored-duplicate-search = Search ignored duplicate groups by file name

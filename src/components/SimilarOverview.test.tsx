@@ -294,6 +294,44 @@ it("shows 20 ignored pairs at first and restores all with undo", async () => {
   } finally { dispose(); }
 });
 
+it("restores only ignored pairs matching the search and supports undo", async () => {
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [], more_clusters: 0, topics: [], more_topics: 0,
+  });
+  for (let i = 0; i < 3; i++) {
+    ignoreSimilarPair({ name: `Match ${i}`, kind: "page" }, { name: `Other ${i}`, kind: "page" });
+  }
+  for (let i = 0; i < 18; i++) {
+    ignoreSimilarPair({ name: `Keep ${i}`, kind: "page" }, { name: `Other ${i}`, kind: "page" });
+  }
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(20));
+    expect(host.querySelector("[data-similar-unignore-shown]")).toBeNull();
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-ignored-search")!;
+    search.value = "Match";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(3));
+    const restoreShown = host.querySelector<HTMLButtonElement>("[data-similar-unignore-shown]")!;
+    expect(restoreShown.textContent).toBe("Restore shown (3)");
+    restoreShown.click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")?.textContent).toContain("Ignored pairs (18)"));
+    expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(18);
+    expect(host.querySelector("[data-similar-unignore-shown]")).toBeNull();
+    const saved = JSON.parse(localStorage.getItem("tine.similarIgnored")!);
+    const rows = Object.values(saved)[0] as { a: { name: string }; b: { name: string } }[];
+    expect(rows).toHaveLength(18);
+    expect(rows.some((row) => row.a.name.startsWith("Match") || row.b.name.startsWith("Match"))).toBe(false);
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored 3 ignored pairs.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")?.textContent).toContain("Ignored pairs (21)"));
+    expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(20);
+    expect(host.querySelector<HTMLInputElement>(".similar-overview-ignored-search")?.value).toBe("");
+  } finally { dispose(); }
+});
+
 it("offers one-click undo after ignoring a cluster or a topic pair", async () => {
   const answer: Overview = {
     clusters: [{

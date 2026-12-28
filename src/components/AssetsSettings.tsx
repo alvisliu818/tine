@@ -406,6 +406,21 @@ export function AssetsTab(): JSX.Element {
       action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
     });
   };
+  const restoreShownIgnoredGroups = () => {
+    const snapshot = filteredIgnoredDuplicateGroups().map((group) => ({
+      key: group.key,
+      names: [...group.names],
+      at: group.at,
+    }));
+    if (snapshot.length === 0) return;
+    const count = snapshot.length;
+    unignoreDuplicateGroups(snapshot.map((group) => group.key));
+    setIgnoredDupExpanded(false);
+    setIgnoredDupQuery("");
+    pushToast(msg("settings-ui-duplicate-groups-restored-toast", { count }), "info", {
+      action: { label: msg("toasts-undo"), run: () => restoreIgnoredDuplicateGroups(snapshot) },
+    });
+  };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
 
   const fmtSize = (n: number) => t("settings-prose-file-size", n >= 1 << 20 ? { value: (n / (1 << 20)).toFixed(1), unit: "MB" } : n >= 1024 ? { value: String(Math.round(n / 1024)), unit: "KB" } : { value: String(n), unit: "B" });
@@ -995,7 +1010,7 @@ export function AssetsTab(): JSX.Element {
               {t("settings-ui-ignored-duplicate-groups", { count: ignoredDuplicateGroups().length })}
             </button>
             <Show when={ignoredOpen()}>
-              <Show when={ignoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS}>
+              <Show when={ignoredDuplicateGroups().length > IGNORED_DUP_PAGE_ROWS || ignoredDupQuery().trim().length > 0}>
                 <input
                   type="search"
                   class="settings-dup-search settings-dup-ignored-search"
@@ -1036,6 +1051,17 @@ export function AssetsTab(): JSX.Element {
                   {ignoredDupExpanded()
                     ? t("settings-ui-ignored-duplicate-less")
                     : t("settings-ui-ignored-duplicate-more", { count: filteredIgnoredDuplicateGroups().length - IGNORED_DUP_PAGE_ROWS })}
+                </button>
+              </Show>
+              <Show when={ignoredDupQuery().trim().length > 0 && filteredIgnoredDuplicateGroups().length > 0}>
+                <button
+                  type="button"
+                  class="settings-btn"
+                  style={{ "margin-top": "8px", "margin-right": "8px" }}
+                  data-dup-ignored-restore-shown
+                  onClick={restoreShownIgnoredGroups}
+                >
+                  {t("settings-ui-ignored-duplicate-restore-filtered", { count: filteredIgnoredDuplicateGroups().length })}
                 </button>
               </Show>
               <button type="button" class="settings-btn" style={{ "margin-top": "8px" }} onClick={restoreAllIgnoredGroups}>

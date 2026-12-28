@@ -465,6 +465,45 @@ it("searches ignored duplicate groups by file name and shows an empty state", as
   } finally { dispose(); }
 });
 
+it("restores only ignored duplicate groups matching the search and supports undo", async () => {
+  for (let i = 0; i < 3; i++) {
+    ignoreDuplicateGroup([`match-${i}-a.png`, `match-${i}-b.png`]);
+  }
+  for (let i = 0; i < 18; i++) {
+    ignoreDuplicateGroup([`keep-${i}-a.png`, `keep-${i}-b.png`]);
+  }
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP]);
+    const openIgnored = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Ignored duplicate groups (21)")!;
+    openIgnored.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(20));
+    expect(root.querySelector("[data-dup-ignored-restore-shown]")).toBeNull();
+    const search = root.querySelector<HTMLInputElement>("[data-dup-ignored-search]")!;
+    search.value = "match";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(3));
+    const restoreShown = root.querySelector<HTMLButtonElement>("[data-dup-ignored-restore-shown]")!;
+    expect(restoreShown.textContent).toBe("Restore shown (3)");
+    restoreShown.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Ignored duplicate groups (18)"));
+    expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(18);
+    expect(root.querySelector("[data-dup-ignored-restore-shown]")).toBeNull();
+    expect(root.querySelector("[data-dup-ignored-search]")).toBeNull();
+    const saved = JSON.parse(localStorage.getItem("tine.duplicateAssetsIgnored")!);
+    const rows = Object.values(saved)[0] as { names: string[] }[];
+    expect(rows).toHaveLength(18);
+    expect(rows.some((row) => row.names.some((name) => name.startsWith("match-")))).toBe(false);
+    const toast = toasts().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored 3 ignored duplicate groups.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(root.textContent).toContain("Ignored duplicate groups (21)"));
+    expect(root.querySelectorAll(".settings-duplicate-ignored-row")).toHaveLength(20);
+    expect(root.querySelector<HTMLInputElement>("[data-dup-ignored-search]")?.value).toBe("");
+  } finally { dispose(); }
+});
+
 it("shows 50 duplicate groups at first and expands or collapses the rest", async () => {
   const groups: DuplicateAssetGroup[] = Array.from({ length: 51 }, (_, index) => ({
     hash: index.toString(16).padStart(64, "0"),

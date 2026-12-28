@@ -256,6 +256,22 @@ function OverviewDialog(): JSX.Element {
       action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
     });
   };
+  const restoreShownIgnored = () => {
+    const snapshot = filteredIgnored().map((pair) => ({
+      key: pair.key,
+      a: { ...pair.a },
+      b: { ...pair.b },
+      at: pair.at,
+    }));
+    if (snapshot.length === 0) return;
+    const count = snapshot.length;
+    unignoreSimilarPairs(snapshot.map((pair) => pair.key));
+    setIgnoredExpanded(false);
+    setIgnoredQuery("");
+    pushToast(t("similar-overview-restored-all-toast", { count }), "info", {
+      action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
+    });
+  };
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
@@ -1185,12 +1201,24 @@ function OverviewDialog(): JSX.Element {
                             <h3 class="similar-overview-section">
                               {t("similar-overview-ignored-section", { count: String(ignored().length) })}
                             </h3>
-                            <button type="button" class="similar-overview-unignore-all" onClick={restoreAllIgnored}>
-                              {t("similar-overview-unignore-all")}
-                            </button>
+                            <span class="similar-overview-ignored-head-actions">
+                              <Show when={normalizedIgnoredQuery().length > 0 && filteredIgnored().length > 0}>
+                                <button
+                                  type="button"
+                                  class="similar-overview-unignore-all"
+                                  data-similar-unignore-shown
+                                  onClick={restoreShownIgnored}
+                                >
+                                  {t("similar-overview-unignore-filtered", { count: filteredIgnored().length })}
+                                </button>
+                              </Show>
+                              <button type="button" class="similar-overview-unignore-all" onClick={restoreAllIgnored}>
+                                {t("similar-overview-unignore-all")}
+                              </button>
+                            </span>
                           </div>
                           <p class="similar-overview-ignored-hint">{t("similar-overview-ignored-hint")}</p>
-                          <Show when={ignored().length > IGNORED_ROW_LIMIT}>
+                          <Show when={ignored().length > IGNORED_ROW_LIMIT || ignoredQuery().trim().length > 0}>
                             <input
                               type="search"
                               class="similar-overview-ignored-search"

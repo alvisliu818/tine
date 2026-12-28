@@ -883,6 +883,7 @@ settings-ui-all-copies-referenced = 所有副本都被页面引用，没有可�
 settings-ui-ignored-duplicate-groups = 已忽略的重复组（{ $count }）
 settings-ui-ignored-duplicate-restore = 恢复
 settings-ui-ignored-duplicate-restore-all = 全部恢复
+settings-ui-ignored-duplicate-restore-filtered = 恢复显示的项（{ $count }）
 settings-ui-ignored-duplicate-more = 显示其余 { $count } 项
 settings-ui-ignored-duplicate-less = 收起
 settings-ui-ignored-duplicate-search = 按文件名搜索已忽略的重复组

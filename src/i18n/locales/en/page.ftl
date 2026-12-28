@@ -177,6 +177,7 @@ similar-overview-ignored-section = Ignored pairs ({ $count })
 similar-overview-ignored-hint = Ignored pairs stay hidden in the page header and in this overview on this device until you restore them.
 similar-overview-unignore = Restore
 similar-overview-unignore-all = Restore all
+similar-overview-unignore-filtered = Restore shown ({ $count })
 similar-overview-ignored-more = Show remaining { $count }
 similar-overview-ignored-less = Show less
 similar-overview-ignored-search = Search ignored pairs

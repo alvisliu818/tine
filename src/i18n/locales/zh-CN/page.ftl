@@ -209,6 +209,7 @@ similar-overview-ignored-section = 已忽略的关联（{ $count }）
 similar-overview-ignored-hint = 已忽略的关联在此设备上不会显示在页面标题下方和总览中，恢复后会重新出现。
 similar-overview-unignore = 恢复
 similar-overview-unignore-all = 全部恢复
+similar-overview-unignore-filtered = 恢复显示的项（{ $count }）
 similar-overview-ignored-more = 显示其余 { $count } 项
 similar-overview-ignored-less = 收起
 similar-overview-ignored-search = 搜索已忽略的关联

@@ -3266,6 +3266,7 @@ export interface MessageArgs {
   "settings-ui-ignored-duplicate-no-match": {};
   "settings-ui-ignored-duplicate-restore": {};
   "settings-ui-ignored-duplicate-restore-all": {};
+  "settings-ui-ignored-duplicate-restore-filtered": { "count": string | number };
   "settings-ui-ignored-duplicate-search": {};
   "settings-ui-in-the-quick-capture-window-on-enter-files-the": {};
   "settings-ui-interface-size": {};
@@ -3708,6 +3709,7 @@ export interface MessageArgs {
   "similar-overview-twins-unsupported": {};
   "similar-overview-unignore": {};
   "similar-overview-unignore-all": {};
+  "similar-overview-unignore-filtered": { "count": string | number };
   "smooth-scroll-could-not-load-smooth-scrolling-preference": {};
   "source-page-is-no-longer-there": { "not_done": string | number; "page": string | number };
   "sticky-parents-load-error": {};
