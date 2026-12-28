@@ -7,7 +7,8 @@ import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview } from "../similarOverviewState";
-import type { SimilarPage } from "../types";
+import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, sameSimilarPage } from "../similarIgnored";
+import type { PageKind, SimilarPage } from "../types";
 
 /** The page header's similar-pages rows, rendered directly under the page
  *  name: exact copies and near duplicates ("Nearly identical") and topic
@@ -17,8 +18,9 @@ import type { SimilarPage } from "../types";
  *  on each publication (debounced by changeKeys); the host caches the index
  *  per graph revision, so only the first read after a change pays the O(P)
  *  rebuild. */
-export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): JSX.Element {
+export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGraph: boolean }): JSX.Element {
   const owners = {};
+  const current = createMemo(() => ({ name: props.name, kind: props.kind ?? "page" as const }));
   const [answer] = createGraphResource(
     () => props.inGraph && !!backend().similarPages && `${props.name}\0${changed("publication")}`,
     async () => {
@@ -31,12 +33,15 @@ export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): J
     },
   );
   const groups = createMemo(() => {
-    const items: SimilarPage[] = readOr(answer, undefined, "similar pages")?.items ?? [];
+    const items: SimilarPage[] = (readOr(answer, undefined, "similar pages")?.items ?? [])
+      .filter((item) => !isSimilarPairIgnored(current(), item));
     return {
       near: items.filter((item) => item.relation !== "topic"),
       topic: items.filter((item) => item.relation === "topic"),
     };
   });
+  const hasIgnored = createMemo(() => ignoredSimilarPairs()
+    .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
   return (
     <>
       <Show when={groups().near.length}>
@@ -47,6 +52,13 @@ export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): J
               <span class="alias-chip similar-chip" data-similar-relation={item.relation}
                 title={item.relation === "exact" ? t("page-ui-similar-exact-title") : undefined}>
                 <PageRef name={item.name} alias={item.name} />
+                <button
+                  type="button"
+                  class="similar-chip-ignore"
+                  title={t("page-ui-similar-ignore")}
+                  aria-label={t("page-ui-similar-ignore")}
+                  onClick={() => ignoreSimilarPair(current(), item)}
+                >×</button>
               </span>
             )}
           </For>
@@ -59,12 +71,19 @@ export function SimilarPagesHeader(props: { name: string; inGraph: boolean }): J
             {(item) => (
               <span class="alias-chip similar-chip" data-similar-relation="topic">
                 <PageRef name={item.name} alias={item.name} />
+                <button
+                  type="button"
+                  class="similar-chip-ignore"
+                  title={t("page-ui-similar-ignore")}
+                  aria-label={t("page-ui-similar-ignore")}
+                  onClick={() => ignoreSimilarPair(current(), item)}
+                >×</button>
               </span>
             )}
           </For>
         </div>
       </Show>
-      <Show when={(groups().near.length > 0 || groups().topic.length > 0) && !!backend().similarOverview}>
+      <Show when={(groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>
         <div class="page-similar-footer">
           <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
             {t("page-ui-similar-open-overview")}

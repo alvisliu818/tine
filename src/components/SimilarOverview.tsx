@@ -14,6 +14,10 @@ import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
 import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "./SimilarMerge";
 import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
+import {
+  forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs,
+  unignoreAllSimilarPairs, unignoreSimilarPair, visibleSimilarClusters, visibleSimilarTopics,
+} from "../similarIgnored";
 import "./SimilarOverview.css";
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
@@ -42,6 +46,10 @@ function OverviewDialog(): JSX.Element {
     },
   );
   const overview = createMemo(() => readOr(answer, undefined, "similar overview"));
+  const ignored = createMemo(() => ignoredSimilarPairs());
+  const ignoredKeys = createMemo(() => new Set(ignored().map((pair) => pair.key)));
+  const clusters = createMemo(() => visibleSimilarClusters(overview()?.clusters ?? [], ignoredKeys()));
+  const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
@@ -101,6 +109,7 @@ function OverviewDialog(): JSX.Element {
         return;
       }
       if (outcome === "merged" || outcome === "renamed") {
+        forgetSimilarPage(source);
         if (!navigated) {
           closeSimilarOverview();
           openPage(keep.name, keep.kind);
@@ -154,12 +163,14 @@ function OverviewDialog(): JSX.Element {
                 <Show when={overview()}>
                   {(data) => (
                     <>
-                      <Show when={data().clusters.length === 0 && data().topics.length === 0}>
-                        <p class="similar-overview-empty">{t("similar-overview-empty")}</p>
+                      <Show when={clusters().length === 0 && topics().length === 0}>
+                        <p class="similar-overview-empty">
+                          {ignored().length > 0 ? t("similar-overview-all-ignored") : t("similar-overview-empty")}
+                        </p>
                       </Show>
-                      <Show when={data().clusters.length > 0}>
+                      <Show when={clusters().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
-                        <For each={data().clusters}>
+                        <For each={clusters()}>
                           {(cluster) => (
                             <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
                               <span class="similar-overview-badge" data-relation={cluster.relation}>
@@ -182,6 +193,10 @@ function OverviewDialog(): JSX.Element {
                                   {t("similar-overview-merge")}
                                 </button>
                               </Show>
+                              <button type="button" class="similar-overview-ignore" title={t("similar-overview-ignore-cluster")}
+                                onClick={() => ignoreSimilarPairs(cluster.pages)}>
+                                {t("similar-overview-ignore")}
+                              </button>
                               <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
                             </div>
                           )}
@@ -190,9 +205,9 @@ function OverviewDialog(): JSX.Element {
                           <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
                         </Show>
                       </Show>
-                      <Show when={data().topics.length > 0}>
+                      <Show when={topics().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
-                        <For each={data().topics}>
+                        <For each={topics()}>
                           {(pair) => (
                             <div class="similar-overview-topic" data-similar-topic>
                               <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
@@ -206,6 +221,10 @@ function OverviewDialog(): JSX.Element {
                                   {t("similar-overview-merge")}
                                 </button>
                               </Show>
+                              <button type="button" class="similar-overview-ignore" title={t("similar-overview-ignore-cluster")}
+                                onClick={() => ignoreSimilarPair(pair.a, pair.b)}>
+                                {t("similar-overview-ignore")}
+                              </button>
                               <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>
                             </div>
                           )}
@@ -215,6 +234,35 @@ function OverviewDialog(): JSX.Element {
                         </Show>
                       </Show>
                       <p class="similar-overview-hint">{t("similar-overview-hint")}</p>
+                      <Show when={ignored().length > 0}>
+                        <div class="similar-overview-ignored" data-similar-ignored>
+                          <div class="similar-overview-ignored-head">
+                            <h3 class="similar-overview-section">
+                              {t("similar-overview-ignored-section", { count: String(ignored().length) })}
+                            </h3>
+                            <button type="button" class="similar-overview-unignore-all" onClick={() => unignoreAllSimilarPairs()}>
+                              {t("similar-overview-unignore-all")}
+                            </button>
+                          </div>
+                          <p class="similar-overview-ignored-hint">{t("similar-overview-ignored-hint")}</p>
+                          <For each={ignored()}>
+                            {(pair) => (
+                              <div class="similar-overview-ignored-row" data-ignored-pair={pair.key}>
+                                <span class="similar-overview-ignored-name">{pair.a.name}</span>
+                                <span class="similar-overview-arrow" aria-hidden="true">↔</span>
+                                <span class="similar-overview-ignored-name">{pair.b.name}</span>
+                                <button
+                                  type="button"
+                                  class="similar-overview-unignore"
+                                  onClick={() => unignoreSimilarPair(pair.key)}
+                                >
+                                  {t("similar-overview-unignore")}
+                                </button>
+                              </div>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
                     </>
                   )}
                 </Show>

@@ -1608,7 +1608,7 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
         </div>
       </div>
       <Show when={!props.folded}>
-        <SimilarPagesHeader name={props.page.name} inGraph={!props.page.guide} />
+        <SimilarPagesHeader name={props.page.name} kind={props.page.kind} inGraph={!props.page.guide} />
       </Show>
       <Show when={!isPublishedExport() && !props.page.guide}>
         <PageBreadcrumbRow toggle={props.breadcrumbToggle} folded={props.folded}>

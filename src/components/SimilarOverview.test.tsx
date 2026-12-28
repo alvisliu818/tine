@@ -7,9 +7,11 @@ import { closeSimilarOverview, openSimilarOverview } from "../similarOverviewSta
 import { backend } from "../backend";
 import { resetTabsToJournals, route } from "../router";
 import type { PageRead, SimilarOverview as Overview } from "../types";
+import { unignoreAllSimilarPairs } from "../similarIgnored";
 
 afterEach(() => {
   closeSimilarOverview();
+  unignoreAllSimilarPairs();
   resetTabsToJournals();
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -60,6 +62,51 @@ it("shows an empty state when the graph has no similar pages", async () => {
   try {
     openSimilarOverview();
     await vi.waitFor(() => expect(host.textContent).toContain("No similar pages found in this graph."));
+  } finally { dispose(); }
+});
+
+it("ignores clusters and topic pairs, shows the ignored list and restores them", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }] },
+      { relation: "near", score: 0.82, pages: [{ name: "A", kind: "page" }, { name: "B", kind: "page" }] },
+    ],
+    more_clusters: 0,
+    topics: [{ a: { name: "Ownership", kind: "page" }, b: { name: "Borrowing", kind: "page" }, score: 0.45 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelector("[data-similar-ignored]")).toBeNull();
+    (host.querySelector("[data-similar-cluster='exact'] .similar-overview-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster='exact']")).toBeNull());
+    expect(host.querySelector("[data-similar-cluster='near']")).toBeTruthy();
+    expect(host.querySelector("[data-similar-topic]")).toBeTruthy();
+    expect(host.querySelector("[data-similar-ignored]")?.textContent).toContain("Ignored pairs (1)");
+    expect(host.querySelector(".similar-overview-ignored-row")?.textContent).toContain("Origin");
+    expect(host.querySelector(".similar-overview-ignored-row")?.textContent).toContain("Copy");
+
+    (host.querySelector("[data-similar-topic] .similar-overview-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-topic]")).toBeNull());
+    (host.querySelector("[data-similar-cluster='near'] .similar-overview-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(0));
+    expect(host.textContent).toContain("All found similarities are currently ignored.");
+    expect(host.querySelector("[data-similar-ignored]")?.textContent).toContain("Ignored pairs (3)");
+    const saved = JSON.parse(localStorage.getItem("tine.similarIgnored")!);
+    expect(Object.values(saved)[0]).toHaveLength(3);
+
+    const originRow = [...host.querySelectorAll(".similar-overview-ignored-row")]
+      .find((row) => row.textContent?.includes("Origin"))!;
+    (originRow.querySelector(".similar-overview-unignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster='exact']")).toBeTruthy());
+    expect(host.querySelectorAll(".similar-overview-ignored-row")).toHaveLength(2);
+    (host.querySelector(".similar-overview-unignore-all") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")).toBeNull());
+    expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2);
+    expect(host.querySelector("[data-similar-topic]")).toBeTruthy();
   } finally { dispose(); }
 });
 

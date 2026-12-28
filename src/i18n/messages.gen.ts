@@ -1685,6 +1685,7 @@ export interface MessageArgs {
   "page-ui-rename-failed": { "value1": string | number };
   "page-ui-show-tagged-blocks-as-a-table": {};
   "page-ui-similar-exact-title": {};
+  "page-ui-similar-ignore": {};
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
@@ -3477,6 +3478,7 @@ export interface MessageArgs {
   "similar-merge-source": {};
   "similar-merge-summary": { "blocks": string | number; "keep": string | number; "source": string | number };
   "similar-merge-title": {};
+  "similar-overview-all-ignored": {};
   "similar-overview-back": {};
   "similar-overview-close": {};
   "similar-overview-clusters": {};
@@ -3484,12 +3486,18 @@ export interface MessageArgs {
   "similar-overview-empty": {};
   "similar-overview-exact": {};
   "similar-overview-hint": {};
+  "similar-overview-ignore": {};
+  "similar-overview-ignore-cluster": {};
+  "similar-overview-ignored-hint": {};
+  "similar-overview-ignored-section": { "count": string | number };
   "similar-overview-loading": {};
   "similar-overview-merge": {};
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
   "similar-overview-title": {};
   "similar-overview-topics": {};
+  "similar-overview-unignore": {};
+  "similar-overview-unignore-all": {};
   "smooth-scroll-could-not-load-smooth-scrolling-preference": {};
   "source-page-is-no-longer-there": { "not_done": string | number; "page": string | number };
   "sticky-parents-load-error": {};

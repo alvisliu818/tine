@@ -3623,6 +3623,27 @@ html[data-system-insets="native-viewport"] {
   border-color: var(--link-color);
   color: var(--link-color);
 }
+.similar-chip-ignore {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 2px;
+  margin-left: 2px;
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.similar-chip:hover .similar-chip-ignore,
+.similar-chip-ignore:focus-visible {
+  opacity: 1;
+}
+.similar-chip-ignore:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
+}
 .page-similar-footer {
   margin: -4px 0 8px;
 }

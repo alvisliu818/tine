@@ -11,6 +11,7 @@ import { resetStore } from "../document";
 import { mainPaneRouter, resetTabsToJournals, route } from "../router";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, SimilarPages } from "../types";
+import { unignoreAllSimilarPairs } from "../similarIgnored";
 
 vi.mock("./LinkedReferences", () => ({ LinkedReferences: () => <div class="linked-references">Linked References</div> }));
 vi.mock("./UnlinkedReferences", () => ({ UnlinkedReferences: () => <div>Unlinked References</div> }));
@@ -18,6 +19,7 @@ vi.mock("./TaggedPages", () => ({ TaggedPages: () => null }));
 beforeAll(initParser);
 afterEach(() => {
   applySidebarSession({ right: false, items: [] });
+  unignoreAllSimilarPairs();
   resetStore();
   resetTabsToJournals();
   resetPageIndex();
@@ -88,5 +90,37 @@ it("hides both rows when a page has no similar pages", async () => {
     await vi.waitFor(() => expect(similar).toHaveBeenCalledWith("Target"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.querySelector(".page-similar")).toBeNull();
+  } finally { dispose(); }
+});
+
+it("ignores a pair from its chip and keeps the overview reachable", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
+    expect(host.querySelectorAll("[data-similar-pages='near'] .similar-chip-ignore")).toHaveLength(2);
+    (host.querySelector("[data-similar-pages='near'] .similar-chip-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+    expect(localStorage.getItem("tine.similarIgnored")).toContain("Copy");
+    // The footer stays so the ignored pair can still be restored in the overview.
+    expect(host.querySelector(".similar-overview-open")).toBeTruthy();
+    (host.querySelector("[data-similar-pages='near'] .similar-chip-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-pages='near']")).toBeNull());
+    (host.querySelector("[data-similar-pages='topic'] .similar-chip-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector(".page-similar")).toBeNull());
+    expect(host.querySelector(".similar-overview-open")).toBeTruthy();
+    unignoreAllSimilarPairs();
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
+    expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
   } finally { dispose(); }
 });
