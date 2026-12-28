@@ -315,7 +315,7 @@ it("shows only the duplicate group requested from a block until the user shows a
     expect(root.textContent).toContain("photo.png");
     expect(root.textContent).not.toContain("a.png");
     expect(root.querySelector("[data-dup-group-scope]")?.textContent)
-      .toContain("Showing only the duplicate group opened from the block row");
+      .toContain("Showing only the specified duplicate group");
     expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
     const buttons = () => [...root.querySelectorAll<HTMLButtonElement>("button")];
     expect(buttons().find((button) => button.textContent === "Merge all groups (1)")).toBeTruthy();
@@ -325,6 +325,44 @@ it("shows only the duplicate group requested from a block until the user shows a
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
     expect(root.querySelector("[data-dup-group-scope]")).toBeNull();
     expect(buttons().find((button) => button.textContent === "Merge all groups (2)")).toBeTruthy();
+  } finally { dispose(); }
+});
+
+it("focuses a single duplicate group from its header and clears active filters", async () => {
+  flush.mockResolvedValue(true);
+  const secondGroup: DuplicateAssetGroup = {
+    hash: "ab".repeat(16),
+    size: 20,
+    wasted_bytes: 20,
+    copies: [
+      { name: "alpha.png", size: 20, modified: null, referenced: false, referenced_by: [] },
+      { name: "alpha-copy.png", size: 20, modified: null, referenced: false, referenced_by: [] },
+    ],
+  };
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP, secondGroup]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, secondGroup]);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2);
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "alpha";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    const focusButton = root.querySelector<HTMLButtonElement>("[data-dup-group-focus]")!;
+    expect(focusButton.textContent).toBe("Show only this group");
+    focusButton.click();
+    await vi.waitFor(() => expect(root.querySelector("[data-dup-group-scope]")).toBeTruthy());
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1);
+    expect(root.textContent).toContain("alpha.png");
+    expect(search.value).toBe("");
+    expect(root.querySelector("[data-dup-clear-filters]")).toBeNull();
+    expect(root.querySelector("[data-dup-group-focus]")).toBeNull();
+    expect(root.querySelector("[data-dup-group-scope]")?.textContent)
+      .toContain("Showing only the specified duplicate group");
+    (root.querySelector("[data-dup-group-scope-clear]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
+    expect(root.querySelector("[data-dup-group-scope]")).toBeNull();
   } finally { dispose(); }
 });
 

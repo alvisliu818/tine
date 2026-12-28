@@ -18,7 +18,7 @@ import { ResourceFailure } from "./ResourceFailure";
 import { SimilarCompare, type SimilarComparePair } from "./SimilarCompare";
 import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeProgress, type SimilarMergeTarget } from "./SimilarMerge";
 import { registerTransientLayer } from "../transientLayers";
-import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
+import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewInitialQuery, takeSimilarOverviewRequest } from "../similarOverviewState";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs, pairKey,
   restoreIgnoredSimilarPairs, snapshotIgnoredSimilarPairs, type SimilarIgnoredPair,
@@ -867,6 +867,8 @@ function OverviewDialog(): JSX.Element {
   };
 
   onMount(() => {
+    const initialQuery = takeSimilarOverviewInitialQuery();
+    if (initialQuery) setQuery(initialQuery);
     const requested = takeSimilarOverviewRequest();
     if (requested) {
       const { a, b } = requested.pair;

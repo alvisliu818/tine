@@ -260,7 +260,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
               {t("page-ui-similar-restore-ignored", { count: ignoredForPage().length })}
             </button>
           </Show>
-          <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
+          <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview(current().name)}>
             {t("page-ui-similar-open-overview")}
           </button>
         </div>

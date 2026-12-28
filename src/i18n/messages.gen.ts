@@ -3266,6 +3266,7 @@ export interface MessageArgs {
   "settings-ui-flatten-outline-hint": {};
   "settings-ui-flatten-outline-numbers": {};
   "settings-ui-flatten-outline-numbers-hint": {};
+  "settings-ui-focus-duplicate-group": {};
   "settings-ui-format-for-new-pages-and-journals-markdown-or-org": {};
   "settings-ui-found": { "command": string | number };
   "settings-ui-friday": {};

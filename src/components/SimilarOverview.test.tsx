@@ -596,6 +596,33 @@ it("filters rows by relation and page name and says when nothing matches", async
   } finally { dispose(); }
 });
 
+it("opens the overview prefilled with the current page name and can clear back to all rows", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }] },
+      { relation: "near", score: 0.82, pages: [{ name: "A", kind: "page" }, { name: "B", kind: "page" }] },
+    ],
+    more_clusters: 0,
+    topics: [{ a: { name: "Ownership", kind: "page" }, b: { name: "Borrowing", kind: "page" }, score: 0.45 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview("Origin");
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-search")!;
+    expect(search.value).toBe("Origin");
+    expect(host.textContent).toContain("Copy");
+    expect(host.textContent).not.toContain("Ownership");
+    expect(host.querySelector("[data-similar-clear-filters]")).toBeTruthy();
+    (host.querySelector("[data-similar-clear-filters]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(1);
+    expect(search.value).toBe("");
+  } finally { dispose(); }
+});
+
 const pageRead = (name: string, lines: string[]): PageRead => ({
   id: `pages/${name}.md`, name, title: name, kind: "page", pre_block: null,
   blocks: lines.map((raw, i) => ({ id: `${name}-${i}`, raw, collapsed: false, children: [] })),

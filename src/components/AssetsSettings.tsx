@@ -411,6 +411,10 @@ export function AssetsTab(): JSX.Element {
     setDupKind("all");
     setDupGroupLimit(DUP_GROUP_PAGE_ROWS);
   };
+  const focusDuplicateGroup = (group: DuplicateAssetGroup) => {
+    setDupGroupScope(new Set([duplicateGroupKeyForCopies(group.copies)]));
+    clearDupFilters();
+  };
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => matchedDuplicateGroups().length },
     { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
@@ -960,6 +964,10 @@ export function AssetsTab(): JSX.Element {
               const [mergeKeeper, setMergeKeeper] = createSignal(defaultKeeper());
               const [copiesExpanded, setCopiesExpanded] = createSignal(false);
               const shownCopies = () => copiesExpanded() ? copies() : copies().slice(0, DUP_COPY_PAGE_ROWS);
+              const focusedGroup = () => {
+                const scope = dupGroupScope();
+                return scope !== null && scope.size === 1 && scope.has(duplicateGroupKeyForCopies(group.copies));
+              };
               return (
                 <div class="settings-duplicate-group">
                   <div class="settings-duplicate-group-head">
@@ -967,6 +975,15 @@ export function AssetsTab(): JSX.Element {
                       {t("settings-ui-duplicate-group-summary", { count: group.copies.length, size: fmtSize(group.size) })}
                     </span>
                     <span class="settings-duplicate-group-actions">
+                      <Show when={!focusedGroup()}>
+                        <button
+                          type="button"
+                          class="settings-btn"
+                          data-dup-group-focus
+                          disabled={actionBusy()}
+                          onClick={() => focusDuplicateGroup(group)}
+                        >{t("settings-ui-focus-duplicate-group")}</button>
+                      </Show>
                       <Show when={cleanup().length > 0}>
                         <button type="button" class="settings-btn" disabled={actionBusy()} onClick={() => void trashDuplicateCopies([group])}>
                           {t("settings-ui-clean-duplicate-copies")}
