@@ -78,6 +78,9 @@ const CLASSIFIED: Record<string, string> = {
   "src/conflictQueue.ts#conflictInventory": "cleared by clearOnBindingInvalidated; its merge/discard/resolve writes capture bindingOwner at the click",
   "src/ui.ts#switcherMode": "Ctrl-K mode enum (matches only through the literal \"current-page\")",
   "src/workspaces.ts#workspaceList": "clearWorkspaces() on a switch; every workspace write captures bindingOwner",
+  "src/duplicateAssetsIgnored.ts#store": "device-local per-graph duplicate-asset ignore list (asset names, keyed by graph root in localStorage); never written into graph files and intentionally survives a graph switch",
+  "src/similarIgnored.ts#store": "device-local per-graph ignored similar-page pairs, keyed by graph root in localStorage; never written into graph files and intentionally survives a graph switch",
+  "src/splitOpenSetting.ts#defaultTab": "device-local split-open preference (pane id/index, resolved from the live pane layout on every open); never written into graph files and intentionally survives a graph switch",
 };
 
 // A type that can hold a block id, page name, uuid or a target object.
@@ -153,6 +156,10 @@ const BOUNDED_COLLECTIONS: Record<string, string> = {
   "src/inputCapability.ts#watched": "one entry per media-query string asked (pointer: coarse, any-pointer: coarse); app-lifetime, no graph state",
   "src/assetCache.ts#cache": "MAX_CACHE_ENTRIES=128 / MAX_CACHE_BYTES=128MiB retained LRU, plus pending mounted reads",
   "src/assetCache.ts#liveEntries": "active asset leases only; last release deletes the evicted entry; clearAssetBlobCache ends graph reuse",
+  "src/render/inline.tsx#linkUrlCache": "parsed URL cache for link destinations bounded to 256 entries (cleared at capacity); device-level parse result, no graph payload",
+  "src/mockSimilarPages.ts#STOP": "fixed English stop-word vocabulary split from one constant string, no additions",
+  "src/toolbarChoice.ts#navigationSet": "fixed toolbar navigation action vocabulary derived from the constant navigationIds array, no additions",
+  "src/toolbarChoice.ts#windowSet": "fixed toolbar window-control vocabulary derived from the constant windowIds array, no additions",
   "src/components/pdfDocumentShare.ts#entries": "one entry per PDF with a mounted view (keyed by ownership generation, so never reused across graphs); the last view's release deletes it and destroys the document",
   "src/components/pdfHighlightState.ts#sessions": "one entry per PDF with a mounted view or unresolved highlight work (keyed by ownership generation, so never reused across graphs); deleted once viewless and idle, and when the binding retires",
   "src/render/seededFacets.ts#seeded": "one reference-counted entry per loaded-node raw; resetStore releases owners and clears",
@@ -307,6 +314,7 @@ const CLASSIFIED_CONSUMERS: Record<string, string> = {
   "src/changeSummary.ts#latest": "read-only publication evidence; graphScopedSignal clears it at binding invalidation, the accessor checks graphEpoch, and it never writes graph content",
   "src/components/AssetsSettings.tsx#trashInventory": "recoverable asset-trash totals for the bound graph; graphScopedSignal clears on binding invalidation and every write follows readOwned/writeOwned with a bindingOwner() owner, never crossing an intent change",
   "src/components/AssetsSettings.tsx#trashJob": "progress of the bound graph's background Trash all; graphScopedSignal clears on binding invalidation, progress writes check bindingCurrent(binding) for the captured job binding, and the backend command carries the intent-time bindingGeneration",
+  "src/components/AssetsSettings.tsx#dedupeJob": "progress of the bound graph's background duplicate-copy cleanup; graphScopedSignal clears on binding invalidation, progress writes check bindingCurrent(binding) for the captured job binding, and the backend command carries the intent-time bindingGeneration",
   "src/queryResultDrafts.ts#drafts": "read-only result retention leases, not a popup writer; graphScopedSignal clears them at binding invalidation, release checks its captured binding, and captureResultDraft guards the actual cell write",
   "src/components/Page.tsx#upcomingFeed": "reads graph-bound feed metadata for rendering only; the owned feed restart publishes it after its graph/surface admission checks",
   "src/components/RightSidebar.tsx#rightSidebarFocusRequest": "scrolls and focuses the mounted card only; no graph write. The queued callback rechecks request identity, and graphScopedSignal clears the request on a graph switch",
@@ -366,6 +374,7 @@ describe("graph-scoped UI state (I-20)", () => {
     for (const key of Object.keys(CLASSIFIED_CONSUMERS)) expect(keys, `stale CLASSIFIED_CONSUMERS entry ${key}; remove it`).toContain(key);
     expect(consumers.filter((c) => c.proven).map((c) => c.key).sort(), "the proven writers").toEqual([
       "src/commentActions.ts#paletteSelection",
+      "src/components/AssetsSettings.tsx#duplicateScan",
       "src/components/AssetsSettings.tsx#orphanScan",
       "src/components/CommentNamePrompt.tsx#commentNameRequest",
       "src/components/DatePicker.tsx#datePicker",

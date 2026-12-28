@@ -28,6 +28,7 @@
 "src/components/Page.tsx\ttoast\tcommitRename\t{message}",
 {"site":"src/components/PropertyType.tsx\tui-flow\tdeclarationValue\tlist of {}","reason":"Property declaration grammar written to the graph, never translated."},
 "src/components/SheetTable.tsx\ttoast\tcommitFieldRename\t{result.error}",
+"src/components/SimilarOverview.tsx\ttoast\tperformMerge\t{message}",
 "src/defenderHint.ts\ttoast\trun\t{text}",
 "src/document/edits/blocks.ts\ttoast\tinsertEditorOutline\t{result.refused === \"too_deep\" ? opts.tooDeep : opts.refused}",
 "src/document/host/wiring.ts\ttoast\tdeletePageOnDisk\t{reason}",
