@@ -3788,10 +3788,40 @@ html[data-system-insets="native-viewport"] {
   white-space: nowrap;
   cursor: pointer;
 }
+.block-duplicate-asset-item {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
 .block-duplicate-asset:hover,
 .block-duplicate-asset:focus-visible {
   border-color: var(--link-color);
   color: var(--link-color);
+}
+.block-duplicate-asset-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 2px;
+  margin-left: 2px;
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.block-duplicate-asset-item:hover .block-duplicate-asset-remove,
+.block-duplicate-asset-remove:focus-visible {
+  opacity: 1;
+}
+.block-duplicate-asset-remove:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
+}
+.block-duplicate-asset-remove:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .prop-row {

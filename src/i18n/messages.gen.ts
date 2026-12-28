@@ -97,6 +97,7 @@ export interface MessageArgs {
   "block-duplicate-assets-item-title": { "name": string | number; "source": string | number };
   "block-duplicate-assets-label": {};
   "block-duplicate-assets-title": {};
+  "block-duplicate-assets-trash-title": { "name": string | number };
   "block-last-changed-date": { "date": string | number };
   "block-last-changed-limit": {};
   "block-last-changed-uncommitted": {};
@@ -1687,6 +1688,7 @@ export interface MessageArgs {
   "page-ui-read-only-this-org-file-uses-a-structure-tine": {};
   "page-ui-rename-failed": { "value1": string | number };
   "page-ui-show-tagged-blocks-as-a-table": {};
+  "page-ui-similar-exact": {};
   "page-ui-similar-exact-title": {};
   "page-ui-similar-ignore": {};
   "page-ui-similar-near": {};
@@ -3508,6 +3510,11 @@ export interface MessageArgs {
   "similar-overview-compare": {};
   "similar-overview-empty": {};
   "similar-overview-exact": {};
+  "similar-overview-filter": {};
+  "similar-overview-filter-all": {};
+  "similar-overview-filter-exact": {};
+  "similar-overview-filter-near": {};
+  "similar-overview-filter-topic": {};
   "similar-overview-hint": {};
   "similar-overview-ignore": {};
   "similar-overview-ignore-cluster": {};
@@ -3517,6 +3524,8 @@ export interface MessageArgs {
   "similar-overview-merge": {};
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
+  "similar-overview-no-match": {};
+  "similar-overview-search": {};
   "similar-overview-title": {};
   "similar-overview-topics": {};
   "similar-overview-unignore": {};

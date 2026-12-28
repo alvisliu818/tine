@@ -54,7 +54,7 @@ function mountMain(name: string) {
   return { host, dispose: render(() => <PageView />, host) };
 }
 
-it("shows nearly-identical and related-topic rows under the page title and opens the clicked page", async () => {
+it("shows exact, nearly-identical and related-topic rows under the page title and opens the clicked page", async () => {
   await pagesGraph();
   const answer: SimilarPages = {
     name: "Target",
@@ -67,11 +67,13 @@ it("shows nearly-identical and related-topic rows under the page title and opens
   const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
   const { host, dispose } = mountMain("Target");
   try {
-    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
     expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+    expect(host.querySelector("[data-similar-pages='exact']")?.textContent).toContain("Exact duplicates");
     expect(host.querySelector("[data-similar-pages='near']")?.textContent).toContain("Nearly identical");
     expect(host.querySelector("[data-similar-pages='topic']")?.textContent).toContain("Related topic");
-    expect(host.querySelector("[data-similar-relation='exact']")).toBeTruthy();
+    expect(host.querySelectorAll("[data-similar-relation='exact']")).toHaveLength(1);
     // Rows sit below the page title (DOM order).
     const title = host.querySelector("h1.page-title")!;
     const row = host.querySelector("[data-similar-pages='near']")!;
@@ -106,10 +108,13 @@ it("ignores a pair from its chip and keeps the overview reachable", async () => 
   vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
   const { host, dispose } = mountMain("Target");
   try {
-    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
-    expect(host.querySelectorAll("[data-similar-pages='near'] .similar-chip-ignore")).toHaveLength(2);
-    (host.querySelector("[data-similar-pages='near'] .similar-chip-ignore") as HTMLElement).click();
-    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
+    expect(host.querySelectorAll("[data-similar-pages='exact'] .similar-chip-ignore")).toHaveLength(1);
+    expect(host.querySelectorAll("[data-similar-pages='near'] .similar-chip-ignore")).toHaveLength(1);
+    (host.querySelector("[data-similar-pages='exact'] .similar-chip-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-pages='exact']")).toBeNull());
+    expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
     expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
     expect(localStorage.getItem("tine.similarIgnored")).toContain("Copy");
     // The footer stays so the ignored pair can still be restored in the overview.
@@ -120,7 +125,8 @@ it("ignores a pair from its chip and keeps the overview reachable", async () => 
     await vi.waitFor(() => expect(host.querySelector(".page-similar")).toBeNull());
     expect(host.querySelector(".similar-overview-open")).toBeTruthy();
     unignoreAllSimilarPairs();
-    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Copy", "Close"]));
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
     expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
   } finally { dispose(); }
 });

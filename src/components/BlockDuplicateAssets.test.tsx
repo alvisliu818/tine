@@ -6,12 +6,14 @@ import { resetStore } from "../document";
 import { loadSingle } from "../document/workingSet";
 import { editingId } from "../editorController";
 import { refreshDuplicateAssetIndex, resetBlockDuplicateAssetIndexForTest } from "../duplicateAssetIndex";
+import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
 import type { DuplicateAssetGroup } from "../types";
 import { Block } from "./Block";
 
 beforeAll(initParser);
 afterEach(() => {
   resetBlockDuplicateAssetIndexForTest();
+  unignoreAllDuplicateGroups();
   resetStore();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -91,5 +93,38 @@ it("refreshes the displayed copies after asset changes", async () => {
     refreshDuplicateAssetIndex();
     await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
     expect(scan).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
+});
+
+it("moves an unreferenced duplicate copy to the trash from the block row", async () => {
+  let groups = [duplicateGroup()];
+  vi.spyOn(backend(), "listDuplicateAssets").mockImplementation(async () => groups);
+  const trash = vi.spyOn(backend(), "trashAsset").mockImplementation(async (name: string) => {
+    groups = groups.map((group) => ({
+      ...group,
+      copies: group.copies.filter((copy) => copy.name !== name),
+    }));
+    return "trashed" as const;
+  });
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    expect(host.querySelector('[data-duplicate-asset-remove="photo.png"]')).toBeNull();
+    const remove = host.querySelector<HTMLButtonElement>('[data-duplicate-asset-remove="photo-copy.png"]')!;
+    expect(remove).toBeTruthy();
+    remove.click();
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledWith("photo-copy.png", expect.anything()));
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["nested/photo-2.png"]));
+  } finally { dispose(); }
+});
+
+it("hides duplicate groups ignored in Settings", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  ignoreDuplicateGroup(["photo.png", "photo-copy.png", "nested/photo-2.png"]);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(backend().listDuplicateAssets).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull();
   } finally { dispose(); }
 });

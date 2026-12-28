@@ -7,6 +7,7 @@
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { backend } from "./backend";
 import { clearOnBindingInvalidated } from "./binding";
+import { duplicateGroupKeyForCopies, ignoredDuplicateGroups } from "./duplicateAssetsIgnored";
 import { graphEpoch } from "./graphSession";
 import { graphOwner, latestOwner, readOwned } from "./owned";
 import type { DuplicateAssetGroup } from "./types";
@@ -14,16 +15,26 @@ import type { DuplicateAssetGroup } from "./types";
 interface IndexedCopy {
   readonly name: string;
   readonly key: string;
+  readonly referenced: boolean;
+}
+
+interface IndexedGroup {
+  readonly key: string;
+  readonly hasReferenced: boolean;
+  readonly copies: readonly IndexedCopy[];
 }
 
 export interface DuplicateAssetIndex {
-  readonly groups: readonly (readonly IndexedCopy[])[];
+  readonly groups: readonly IndexedGroup[];
   readonly byKey: ReadonlyMap<string, readonly number[]>;
 }
 
 export interface BlockDuplicateAsset {
   readonly name: string;
   readonly source: string;
+  /** True when this copy is unreferenced and the group keeps a referenced copy,
+   *  so moving this copy to the recoverable trash is safe. */
+  readonly trashable: boolean;
 }
 
 let current: DuplicateAssetIndex | null = null;
@@ -140,18 +151,22 @@ export function collectBlockAssetRefs(raw: string): string[] {
 }
 
 export function buildDuplicateAssetIndex(groups: readonly DuplicateAssetGroup[]): DuplicateAssetIndex {
-  const indexedGroups: IndexedCopy[][] = [];
+  const indexedGroups: IndexedGroup[] = [];
   const byKey = new Map<string, number[]>();
   for (const group of groups) {
     const copies: IndexedCopy[] = [];
     for (const copy of group.copies) {
       const key = foldAssetName(copy.name);
       if (!key) continue;
-      copies.push({ name: copy.name, key });
+      copies.push({ name: copy.name, key, referenced: copy.referenced });
     }
     if (copies.length < 2) continue;
     const groupIndex = indexedGroups.length;
-    indexedGroups.push(copies);
+    indexedGroups.push({
+      key: duplicateGroupKeyForCopies(group.copies),
+      hasReferenced: copies.some((copy) => copy.referenced),
+      copies,
+    });
     for (const copy of copies) {
       const list = byKey.get(copy.key);
       if (list) {
@@ -166,8 +181,14 @@ export function buildDuplicateAssetIndex(groups: readonly DuplicateAssetGroup[])
 
 /** Other copies in the duplicate groups of the resources this block references.
  * A copy the block already references itself is omitted, so a block showing
- * both copies of a pair does not repeat them below itself. */
-export function duplicatesForBlock(index: DuplicateAssetIndex, raw: string): BlockDuplicateAsset[] {
+ * both copies of a pair does not repeat them below itself. Ignored duplicate
+ * groups are skipped; only unreferenced copies of a group that keeps a
+ * referenced copy are marked as safe for inline cleanup. */
+export function duplicatesForBlock(
+  index: DuplicateAssetIndex,
+  raw: string,
+  ignoredKeys?: ReadonlySet<string>,
+): BlockDuplicateAsset[] {
   const refs = collectBlockAssetRefs(raw);
   if (refs.length === 0 || index.groups.length === 0) return [];
   const referenced = new Set(refs.map(foldAssetName));
@@ -177,10 +198,12 @@ export function duplicatesForBlock(index: DuplicateAssetIndex, raw: string): Blo
     const groupIds = index.byKey.get(foldAssetName(ref));
     if (!groupIds) continue;
     for (const groupId of groupIds) {
-      for (const copy of index.groups[groupId] ?? []) {
+      const group = index.groups[groupId];
+      if (!group || ignoredKeys?.has(group.key)) continue;
+      for (const copy of group.copies) {
         if (referenced.has(copy.key) || seen.has(copy.name)) continue;
         seen.add(copy.name);
-        out.push({ name: copy.name, source: ref });
+        out.push({ name: copy.name, source: ref, trashable: group.hasReferenced && !copy.referenced });
       }
     }
   }
@@ -189,7 +212,8 @@ export function duplicatesForBlock(index: DuplicateAssetIndex, raw: string): Blo
 
 export function duplicatesForBlockRaw(raw: string): BlockDuplicateAsset[] {
   version();
-  return current ? duplicatesForBlock(current, raw) : [];
+  const ignored = new Set(ignoredDuplicateGroups().map((group) => group.key));
+  return current ? duplicatesForBlock(current, raw, ignored) : [];
 }
 
 function loadDuplicateAssetIndex(): void {

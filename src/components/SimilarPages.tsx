@@ -11,13 +11,13 @@ import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, sameSimil
 import type { PageKind, SimilarPage } from "../types";
 
 /** The page header's similar-pages rows, rendered directly under the page
- *  name: exact copies and near duplicates ("Nearly identical") and topic
- *  neighbours ("Related topic"). Native-only (`similarPages` is absent in
- *  published exports, so the rows hide there); Guide pages are not in the
- *  graph and show nothing. The answer covers the whole graph and is refetched
- *  on each publication (debounced by changeKeys); the host caches the index
- *  per graph revision, so only the first read after a change pays the O(P)
- *  rebuild. */
+ *  name: exact copies ("Exact duplicates"), near duplicates ("Nearly
+ *  identical") and topic neighbours ("Related topic"). Native-only
+ *  (`similarPages` is absent in published exports, so the rows hide there);
+ *  Guide pages are not in the graph and show nothing. The answer covers the
+ *  whole graph and is refetched on each publication (debounced by changeKeys);
+ *  the host caches the index per graph revision, so only the first read after
+ *  a change pays the O(P) rebuild. */
 export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGraph: boolean }): JSX.Element {
   const owners = {};
   const current = createMemo(() => ({ name: props.name, kind: props.kind ?? "page" as const }));
@@ -36,7 +36,8 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     const items: SimilarPage[] = (readOr(answer, undefined, "similar pages")?.items ?? [])
       .filter((item) => !isSimilarPairIgnored(current(), item));
     return {
-      near: items.filter((item) => item.relation !== "topic"),
+      exact: items.filter((item) => item.relation === "exact"),
+      near: items.filter((item) => item.relation === "near"),
       topic: items.filter((item) => item.relation === "topic"),
     };
   });
@@ -44,13 +45,31 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
   return (
     <>
+      <Show when={groups().exact.length}>
+        <div class="page-aliases page-similar" data-similar-pages="exact" title={t("page-ui-similar-exact-title")}>
+          <span class="page-aliases-label">{t("page-ui-similar-exact")}</span>
+          <For each={groups().exact}>
+            {(item) => (
+              <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
+                <PageRef name={item.name} alias={item.name} />
+                <button
+                  type="button"
+                  class="similar-chip-ignore"
+                  title={t("page-ui-similar-ignore")}
+                  aria-label={t("page-ui-similar-ignore")}
+                  onClick={() => ignoreSimilarPair(current(), item)}
+                >×</button>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={groups().near.length}>
         <div class="page-aliases page-similar" data-similar-pages="near" title={t("page-ui-similar-pages-title")}>
           <span class="page-aliases-label">{t("page-ui-similar-near")}</span>
           <For each={groups().near}>
             {(item) => (
-              <span class="alias-chip similar-chip" data-similar-relation={item.relation}
-                title={item.relation === "exact" ? t("page-ui-similar-exact-title") : undefined}>
+              <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
                 <PageRef name={item.name} alias={item.name} />
                 <button
                   type="button"
@@ -83,7 +102,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
           </For>
         </div>
       </Show>
-      <Show when={(groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>
+      <Show when={(groups().exact.length > 0 || groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>
         <div class="page-similar-footer">
           <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
             {t("page-ui-similar-open-overview")}

@@ -50,6 +50,34 @@ function OverviewDialog(): JSX.Element {
   const ignoredKeys = createMemo(() => new Set(ignored().map((pair) => pair.key)));
   const clusters = createMemo(() => visibleSimilarClusters(overview()?.clusters ?? [], ignoredKeys()));
   const topics = createMemo(() => visibleSimilarTopics(overview()?.topics ?? [], ignoredKeys()));
+  const [relationFilter, setRelationFilter] = createSignal<"all" | "exact" | "near" | "topic">("all");
+  const [query, setQuery] = createSignal("");
+  const normalizedQuery = createMemo(() => query().trim().toLowerCase());
+  const filtering = () => relationFilter() !== "all" || normalizedQuery().length > 0;
+  const filterOptions = [
+    { id: "all", i18nKey: "similar-overview-filter-all", count: () => clusters().length + topics().length },
+    { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => clusters().filter((cluster) => cluster.relation === "exact").length },
+    { id: "near", i18nKey: "similar-overview-filter-near", count: () => clusters().filter((cluster) => cluster.relation === "near").length },
+    { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => topics().length },
+  ] as const;
+  const shownClusters = createMemo(() => {
+    const relation = relationFilter();
+    if (relation === "topic") return [];
+    const needle = normalizedQuery();
+    return clusters().filter((cluster) => (
+      (relation === "all" || cluster.relation === relation)
+      && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
+    ));
+  });
+  const shownTopics = createMemo(() => {
+    if (relationFilter() === "exact" || relationFilter() === "near") return [];
+    const needle = normalizedQuery();
+    return topics().filter((pair) => (
+      !needle
+      || pair.a.name.toLowerCase().includes(needle)
+      || pair.b.name.toLowerCase().includes(needle)
+    ));
+  });
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
@@ -168,9 +196,40 @@ function OverviewDialog(): JSX.Element {
                           {ignored().length > 0 ? t("similar-overview-all-ignored") : t("similar-overview-empty")}
                         </p>
                       </Show>
-                      <Show when={clusters().length > 0}>
+                      <Show when={clusters().length + topics().length > 0}>
+                        <div class="similar-overview-controls">
+                          <input
+                            type="search"
+                            class="similar-overview-search"
+                            value={query()}
+                            placeholder={t("similar-overview-search")}
+                            aria-label={t("similar-overview-search")}
+                            onInput={(event) => setQuery(event.currentTarget.value)}
+                          />
+                          <div class="similar-overview-filters" role="group" aria-label={t("similar-overview-filter")}>
+                            <For each={filterOptions}>
+                              {(option) => (
+                                <button
+                                  type="button"
+                                  class="similar-overview-filter"
+                                  classList={{ active: relationFilter() === option.id }}
+                                  data-similar-filter={option.id}
+                                  aria-pressed={relationFilter() === option.id}
+                                  onClick={() => setRelationFilter(option.id)}
+                                >
+                                  {t(option.i18nKey)} ({option.count()})
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </div>
+                      </Show>
+                      <Show when={shownClusters().length === 0 && shownTopics().length === 0 && (clusters().length > 0 || topics().length > 0)}>
+                        <p class="similar-overview-empty">{t("similar-overview-no-match")}</p>
+                      </Show>
+                      <Show when={shownClusters().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-clusters")}</h3>
-                        <For each={clusters()}>
+                        <For each={shownClusters()}>
                           {(cluster) => (
                             <div class="similar-overview-cluster" data-similar-cluster={cluster.relation}>
                               <span class="similar-overview-badge" data-relation={cluster.relation}>
@@ -201,13 +260,13 @@ function OverviewDialog(): JSX.Element {
                             </div>
                           )}
                         </For>
-                        <Show when={data().more_clusters > 0}>
+                        <Show when={!filtering() && data().more_clusters > 0}>
                           <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
                         </Show>
                       </Show>
-                      <Show when={topics().length > 0}>
+                      <Show when={shownTopics().length > 0}>
                         <h3 class="similar-overview-section">{t("similar-overview-topics")}</h3>
-                        <For each={topics()}>
+                        <For each={shownTopics()}>
                           {(pair) => (
                             <div class="similar-overview-topic" data-similar-topic>
                               <button type="button" class="similar-overview-link" onClick={() => open(pair.a)}>{pair.a.name}</button>
@@ -229,7 +288,7 @@ function OverviewDialog(): JSX.Element {
                             </div>
                           )}
                         </For>
-                        <Show when={data().more_topics > 0}>
+                        <Show when={!filtering() && data().more_topics > 0}>
                           <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
                         </Show>
                       </Show>

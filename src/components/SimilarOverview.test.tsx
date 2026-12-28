@@ -110,6 +110,57 @@ it("ignores clusters and topic pairs, shows the ignored list and restores them",
   } finally { dispose(); }
 });
 
+it("filters rows by relation and page name and says when nothing matches", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }] },
+      { relation: "near", score: 0.82, pages: [{ name: "A", kind: "page" }, { name: "B", kind: "page" }] },
+    ],
+    more_clusters: 2,
+    topics: [{ a: { name: "Ownership", kind: "page" }, b: { name: "Borrowing", kind: "page" }, score: 0.45 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(host.querySelector("[data-similar-filter='all']")?.textContent).toContain("(3)");
+    expect(host.querySelector("[data-similar-filter='exact']")?.textContent).toContain("(1)");
+    expect(host.querySelector("[data-similar-filter='topic']")?.textContent).toContain("(1)");
+
+    (host.querySelector("[data-similar-filter='exact']") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(host.querySelector("[data-similar-cluster='exact']")).toBeTruthy();
+    expect(host.querySelector("[data-similar-topic]")).toBeNull();
+    expect(host.textContent).not.toContain("2 more not shown");
+    expect(host.querySelector("[data-similar-filter='exact']")?.getAttribute("aria-pressed")).toBe("true");
+
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-search")!;
+    search.value = "zzz";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("No rows match this filter."));
+    expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(0);
+
+    search.value = "origin";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    (host.querySelector("[data-similar-filter='topic']") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(1));
+    expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(0);
+
+    search.value = "owner";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(1));
+    search.value = "missing";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("No rows match this filter."));
+  } finally { dispose(); }
+});
+
 const pageRead = (name: string, lines: string[]): PageRead => ({
   id: `pages/${name}.md`, name, title: name, kind: "page", pre_block: null,
   blocks: lines.map((raw, i) => ({ id: `${name}-${i}`, raw, collapsed: false, children: [] })),
