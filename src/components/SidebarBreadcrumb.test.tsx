@@ -297,13 +297,15 @@ it("corrects the landing after windowed layout drift before flashing", async () 
   const row = document.createElement("div");
   row.className = "block-main";
   row.getBoundingClientRect = () => ({ top: 500 + drift - scrollTop, left: 0, width: 800, height: 30 } as DOMRect);
-  scope.scrollTo = vi.fn((options?: ScrollToOptions) => {
+  const scrollTo = vi.fn((optionsOrX?: ScrollToOptions | number, y?: number) => {
+    const top = typeof optionsOrX === "number" ? (y ?? 0) : (optionsOrX?.top ?? 0);
     // The smooth scroll aimed with estimated heights: it stops short and the
     // lazy windows that mounted on the way push the heading further down.
-    scrollTop = Math.min(options?.top ?? 0, 300);
+    scrollTop = Math.min(top, 300);
     drift = 150;
     scope.dispatchEvent(new Event("scrollend"));
   });
+  scope.scrollTo = scrollTo as unknown as typeof scope.scrollTo;
   block.append(row);
   scope.append(block);
   const host = document.body.appendChild(document.createElement("div"));
@@ -312,7 +314,7 @@ it("corrects the landing after windowed layout drift before flashing", async () 
     const rootRow = [...host.querySelectorAll<HTMLButtonElement>(".sidebar-breadcrumb-main")]
       .find((r) => r.querySelector(".sidebar-breadcrumb-label")?.textContent?.trim() === "Root heading")!;
     rootRow.click();
-    expect(scope.scrollTo).toHaveBeenCalledWith({ top: 468, behavior: "smooth" });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 468, behavior: "smooth" });
     expect(block.classList.contains("block-flash")).toBe(false);
     // The heading starts at 500 and should rest at 30 + 2; after the drift it
     // sits at 350 until the corrected scrollTop (618) brings it back to 32.
