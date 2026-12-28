@@ -398,6 +398,35 @@ it("shows 20 ignored duplicate groups at first and restores all with undo", asyn
   } finally { dispose(); }
 });
 
+it("shows 50 duplicate groups at first and expands or collapses the rest", async () => {
+  const groups: DuplicateAssetGroup[] = Array.from({ length: 51 }, (_, index) => ({
+    hash: index.toString(16).padStart(64, "0"),
+    size: 10,
+    wasted_bytes: 10,
+    copies: [
+      { name: `group-${index}-a.png`, size: 10, modified: null, referenced: false, referenced_by: [] },
+      { name: `group-${index}-b.png`, size: 10, modified: null, referenced: false, referenced_by: [] },
+    ],
+  }));
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, groups);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(50);
+    const toggle = root.querySelector<HTMLButtonElement>("[data-dup-groups-toggle]")!;
+    expect(toggle.textContent).toBe("Show 1 more duplicate groups");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(51));
+    expect(toggle.textContent).toBe("Show less");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(50));
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(51));
+    (root.querySelector("[data-dup-filter='cleanable']") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(50));
+    expect(toggle.textContent).toBe("Show 1 more duplicate groups");
+  } finally { dispose(); }
+});
+
 it("shows the first 8 referring pages of a duplicate copy and expands the rest", async () => {
   const { root, dispose } = mount();
   try {

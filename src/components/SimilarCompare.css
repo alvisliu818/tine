@@ -44,6 +44,30 @@
 .similar-compare-identical {
   color: var(--link-color);
 }
+.similar-compare-diff-only {
+  margin-left: auto;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.similar-compare-diff-only:hover,
+.similar-compare-diff-only:focus-visible,
+.similar-compare-diff-only.active {
+  color: var(--link-color);
+  border-color: var(--link-color);
+}
+.similar-compare-diff-only.active {
+  background: color-mix(in srgb, var(--link-color) 10%, transparent);
+}
+.similar-compare-diff-only:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .similar-compare-rows {
   display: flex;
   flex-direction: column;

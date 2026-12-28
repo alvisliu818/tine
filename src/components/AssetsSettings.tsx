@@ -28,6 +28,8 @@ const ORPHAN_PAGE_ROWS = 200;
 const IGNORED_DUP_PAGE_ROWS = 20;
 /** Each referenced copy starts with this many referring-page links. */
 const DUP_REFERRER_LIMIT = 8;
+/** The duplicate-groups list starts with this many groups. */
+const DUP_GROUP_PAGE_ROWS = 50;
 
 /** One graph's orphan scan (I-20): null once its binding is stale, so Trash cannot carry an old graph's name into the new one. */
 const [orphanScan, setOrphanScan] = graphScopedSignal<AssetInfo[]>();
@@ -317,6 +319,7 @@ export function AssetsTab(): JSX.Element {
   const [dupQuery, setDupQuery] = createSignal("");
   const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
   const [dupSort, setDupSort] = createSignal<"default" | "size" | "copies" | "name">("default");
+  const [dupGroupsExpanded, setDupGroupsExpanded] = createSignal(false);
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
   const shownDuplicateGroups = () => {
     const needle = normalizedDupQuery();
@@ -347,6 +350,9 @@ export function AssetsTab(): JSX.Element {
     });
   };
   const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
+  const renderedDuplicateGroups = () => dupGroupsExpanded()
+    ? shownDuplicateGroups()
+    : shownDuplicateGroups().slice(0, DUP_GROUP_PAGE_ROWS);
   const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all";
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
@@ -754,7 +760,10 @@ export function AssetsTab(): JSX.Element {
               value={dupQuery()}
               placeholder={t("settings-ui-filter-duplicate-files")}
               aria-label={t("settings-ui-filter-duplicate-files")}
-              onInput={(event) => setDupQuery(event.currentTarget.value)}
+              onInput={(event) => {
+                setDupQuery(event.currentTarget.value);
+                setDupGroupsExpanded(false);
+              }}
             />
             <div class="settings-dup-filters" role="group" aria-label={t("settings-ui-filter-duplicate-groups")}>
               <For each={dupFilterOptions}>
@@ -765,7 +774,10 @@ export function AssetsTab(): JSX.Element {
                     classList={{ active: dupFilter() === option.id }}
                     data-dup-filter={option.id}
                     aria-pressed={dupFilter() === option.id}
-                    onClick={() => setDupFilter(option.id)}
+                    onClick={() => {
+                      setDupFilter(option.id);
+                      setDupGroupsExpanded(false);
+                    }}
                   >
                     {t(option.i18nKey)} ({option.count()})
                   </button>
@@ -776,7 +788,10 @@ export function AssetsTab(): JSX.Element {
               class="settings-dup-sort"
               aria-label={t("settings-ui-sort-duplicate-groups")}
               value={dupSort()}
-              onChange={(event) => setDupSort(event.currentTarget.value as "default" | "size" | "copies" | "name")}
+              onChange={(event) => {
+                setDupSort(event.currentTarget.value as "default" | "size" | "copies" | "name");
+                setDupGroupsExpanded(false);
+              }}
             >
               <option value="default">{t("settings-ui-sort-default")}</option>
               <option value="size">{t("settings-ui-sort-size")}</option>
@@ -787,7 +802,7 @@ export function AssetsTab(): JSX.Element {
           <Show when={shownDuplicateGroups().length === 0}>
             <div class="settings-hint settings-block">{t("settings-ui-no-duplicate-groups-match")}</div>
           </Show>
-          <For each={shownDuplicateGroups()}>
+          <For each={renderedDuplicateGroups()}>
             {(group) => {
               const copies = () => orderedCopies(group);
               const keeper = () => duplicateKeeperName(group);
@@ -913,6 +928,19 @@ export function AssetsTab(): JSX.Element {
               );
             }}
           </For>
+          <Show when={shownDuplicateGroups().length > DUP_GROUP_PAGE_ROWS}>
+            <button
+              type="button"
+              class="settings-btn settings-dup-groups-toggle"
+              data-dup-groups-toggle
+              aria-expanded={dupGroupsExpanded()}
+              onClick={() => setDupGroupsExpanded((expanded) => !expanded)}
+            >
+              {dupGroupsExpanded()
+                ? t("settings-ui-dup-groups-less")
+                : t("settings-ui-dup-groups-more", { count: shownDuplicateGroups().length - DUP_GROUP_PAGE_ROWS })}
+            </button>
+          </Show>
         </Show>
         <Show when={ignoredDuplicateGroups().length > 0}>
           <div class="settings-block settings-duplicate-ignored">

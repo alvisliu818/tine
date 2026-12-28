@@ -623,6 +623,8 @@ settings-ui-ignored-duplicate-less = Show less
 settings-ui-duplicate-groups-restored-toast = Restored { $count } ignored duplicate groups.
 settings-ui-dup-ref-more = Show { $count } more pages
 settings-ui-dup-ref-less = Show less
+settings-ui-dup-groups-more = Show { $count } more duplicate groups
+settings-ui-dup-groups-less = Show less
 settings-ui-open-referring-page = Open referring page: { $name }
 settings-ui-duplicate-assets-moved = Moved { $count } duplicate { $count ->
     [one] copy

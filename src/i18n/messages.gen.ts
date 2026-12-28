@@ -3160,6 +3160,8 @@ export interface MessageArgs {
   "settings-ui-dup-filter-all": {};
   "settings-ui-dup-filter-cleanable": {};
   "settings-ui-dup-filter-referenced": {};
+  "settings-ui-dup-groups-less": {};
+  "settings-ui-dup-groups-more": { "count": string | number };
   "settings-ui-dup-ref-less": {};
   "settings-ui-dup-ref-more": { "count": string | number };
   "settings-ui-duplicate-assets-failed": { "count": number };
@@ -3544,6 +3546,7 @@ export interface MessageArgs {
   "similar-compare-added": {};
   "similar-compare-changed": {};
   "similar-compare-collapse": {};
+  "similar-compare-diff-only": {};
   "similar-compare-empty": {};
   "similar-compare-expand": {};
   "similar-compare-left": {};

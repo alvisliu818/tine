@@ -175,6 +175,7 @@ similar-compare-missing = 无法读取其中一篇文档。
 similar-compare-empty = 两篇文档都没有正文块。
 similar-compare-stats = 差异块 { $diff } · 相同块 { $same }
 similar-compare-no-diff = 两篇文档内容完全相同。
+similar-compare-diff-only = 仅显示差异
 similar-compare-same-folded = { $count } 个相同块已折叠
 similar-compare-expand = 展开
 similar-compare-collapse = 收起

@@ -2825,6 +2825,9 @@ html[data-system-insets="native-viewport"] {
   color: var(--link-color, #4a7);
   text-decoration: underline;
 }
+.settings-dup-groups-toggle {
+  margin-top: 8px;
+}
 .settings-dup-page-link {
   max-width: 160px;
   overflow: hidden;

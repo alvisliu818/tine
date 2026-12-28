@@ -357,9 +357,21 @@ it("compares blocks with identical runs folded, highlights differences and switc
     expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0);
     expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(2);
     expect(host.querySelector("[data-compare-same]")?.textContent).toContain("1 identical blocks folded");
+    const diffOnly = host.querySelector<HTMLButtonElement>("[data-compare-diff-only]")!;
+    expect(diffOnly.textContent).toBe("Differences only");
+    expect(diffOnly.getAttribute("aria-pressed")).toBe("false");
+    diffOnly.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(0));
+    expect(diffOnly.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelectorAll("[data-compare-row='changed']")).toHaveLength(1);
+    diffOnly.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(2));
     (host.querySelector(".similar-compare-fold-toggle") as HTMLElement).click();
     await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(1));
     expect(host.querySelector("[data-compare-row='same']")?.textContent).toContain("shared one");
+    diffOnly.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0));
+    expect(diffOnly.getAttribute("aria-pressed")).toBe("true");
     // Pick another page on the right from the cluster candidate list.
     const right = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select")[1];
     right.value = "page\0Close";
@@ -368,8 +380,10 @@ it("compares blocks with identical runs folded, highlights differences and switc
     await vi.waitFor(() => expect(host.textContent).toContain("2 differing blocks · 2 identical blocks"));
     expect(host.querySelectorAll("[data-compare-row='added']")).toHaveLength(1);
     expect(host.querySelector("[data-compare-row='added']")?.textContent).toContain("extra");
-    // A new pair starts with identical runs folded again.
+    // A new pair starts with identical runs folded and differences-only off.
     expect(host.querySelectorAll("[data-compare-row='same']")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-compare-same]")).toHaveLength(2);
+    expect(host.querySelector("[data-compare-diff-only]")?.getAttribute("aria-pressed")).toBe("false");
     (host.querySelector(".similar-overview-back") as HTMLElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster]")).toBeTruthy());
     expect(host.querySelector("[data-compare-row]")).toBeNull();

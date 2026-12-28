@@ -59,7 +59,13 @@ export function SimilarCompare(props: {
     return value ? compareSegments(value.rows) : [];
   });
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
-  createEffect(on(pairKey, () => setExpanded(new Set<string>()), { defer: true }));
+  const [diffOnly, setDiffOnly] = createSignal(false);
+  createEffect(on(pairKey, () => {
+    setExpanded(new Set<string>());
+    setDiffOnly(false);
+  }, { defer: true }));
+  const visibleSegments = createMemo(() =>
+    diffOnly() ? segments().filter((segment) => segment.kind === "diff") : segments());
 
   const toggle = (key: string) => {
     setExpanded((current) => {
@@ -139,12 +145,23 @@ export function SimilarCompare(props: {
               <Show when={value().diff === 0 && value().same > 0}>
                 <span class="similar-compare-identical">{t("similar-compare-no-diff")}</span>
               </Show>
+              <button
+                type="button"
+                class="similar-compare-diff-only"
+                classList={{ active: diffOnly() }}
+                data-compare-diff-only
+                aria-pressed={diffOnly()}
+                disabled={value().diff === 0}
+                onClick={() => setDiffOnly((current) => !current)}
+              >
+                {t("similar-compare-diff-only")}
+              </button>
             </div>
             <Show when={value().rows.length === 0}>
               <p class="similar-overview-empty">{t("similar-compare-empty")}</p>
             </Show>
             <div class="similar-compare-rows">
-              <For each={segments()}>
+              <For each={visibleSegments()}>
                 {(segment) => (
                   <Show
                     when={segment.kind === "same"}

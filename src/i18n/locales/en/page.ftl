@@ -143,6 +143,7 @@ similar-compare-missing = Could not read one of these pages.
 similar-compare-empty = Both pages have no body blocks.
 similar-compare-stats = { $diff } differing blocks · { $same } identical blocks
 similar-compare-no-diff = The page contents are identical.
+similar-compare-diff-only = Differences only
 similar-compare-same-folded = { $count } identical blocks folded
 similar-compare-expand = Show
 similar-compare-collapse = Hide
