@@ -35,12 +35,11 @@ export function setPasteEntersEdit(on: boolean): void {
 
 /** Restore the device choices without overwriting a newer local change. */
 export function initPasteSettings(): Promise<void> {
-  return Promise.all([
-    loadPreference(enabled, setEnabled, () => backend().getAppBool(KEY, DEFAULT),
-      value => value, t("settings-auto-embed-video-links")),
-    loadPreference(entersEdit, setEntersEdit, () => backend().getAppBool(ENTER_EDIT_KEY, ENTER_EDIT_DEFAULT),
-      value => value, t("settings-paste-enter-edit")),
-  ]).then(() => undefined);
+  const loadEmbed = loadPreference(enabled, setEnabled, () => backend().getAppBool(KEY, DEFAULT),
+    value => value, t("settings-auto-embed-video-links"));
+  const loadEnterEdit = loadPreference(entersEdit, setEntersEdit, () => backend().getAppBool(ENTER_EDIT_KEY, ENTER_EDIT_DEFAULT),
+    value => value, t("settings-paste-enter-edit"));
+  return Promise.all([loadEmbed, loadEnterEdit]).then(() => undefined);
 }
 
 /** Test seam: set both choices without persisting. */
