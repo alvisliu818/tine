@@ -128,6 +128,42 @@ it("moves an unreferenced duplicate copy to the trash from the block row", async
   } finally { dispose(); }
 });
 
+it("merges a still-referenced duplicate into the block's resource with link rewriting", async () => {
+  let groups = [duplicateGroup()];
+  groups = groups.map((group) => ({
+    ...group,
+    copies: group.copies.map((copy) => copy.name === "photo-copy.png"
+      ? { ...copy, referenced: true, referenced_by: [{ name: "Other", kind: "page" as const }] }
+      : copy),
+  }));
+  vi.spyOn(backend(), "listDuplicateAssets").mockImplementation(async () => groups);
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets").mockImplementation(async (keeper, duplicates) => {
+    groups = groups.map((group) => ({
+      ...group,
+      copies: group.copies.filter((copy) => !duplicates.includes(copy.name)),
+    }));
+    return {
+      keeper,
+      rewrittenPages: 1,
+      rewrittenLinks: 2,
+      trashed: duplicates,
+      kept: [],
+      failed: [],
+    };
+  });
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    expect(host.querySelector('[data-duplicate-asset-remove="photo-copy.png"]')).toBeNull();
+    const button = host.querySelector<HTMLButtonElement>('[data-duplicate-asset-merge="photo-copy.png"]')!;
+    expect(button).toBeTruthy();
+    button.click();
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledWith("photo.png", ["photo-copy.png"], expect.any(Number)));
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["nested/photo-2.png"]));
+    expect(host.querySelector('[data-duplicate-asset-merge="photo-copy.png"]')).toBeNull();
+  } finally { dispose(); }
+});
+
 it("hides duplicate groups ignored in Settings", async () => {
   vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
   ignoreDuplicateGroup(["photo.png", "photo-copy.png", "nested/photo-2.png"]);

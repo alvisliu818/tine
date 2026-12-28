@@ -56,6 +56,54 @@ it("lists duplicate clusters and topic pairs, and opens the clicked page", async
   } finally { dispose(); }
 });
 
+it("loads more duplicate clusters and topic pairs when requested", async () => {
+  const baseCluster = (name: string, other: string) => ({
+    relation: "exact" as const,
+    score: 1,
+    pages: [{ name, kind: "page" as const }, { name: other, kind: "page" as const }],
+  });
+  const baseTopic = (a: string, b: string) => ({
+    a: { name: a, kind: "page" as const },
+    b: { name: b, kind: "page" as const },
+    score: 0.45,
+  });
+  const first: Overview = {
+    clusters: [baseCluster("Origin", "Copy")],
+    more_clusters: 1,
+    topics: [baseTopic("Ownership", "Borrowing")],
+    more_topics: 1,
+  };
+  const second: Overview = {
+    clusters: [baseCluster("Origin", "Copy"), baseCluster("A", "B")],
+    more_clusters: 0,
+    topics: first.topics,
+    more_topics: 1,
+  };
+  const third: Overview = {
+    clusters: second.clusters,
+    more_clusters: 0,
+    topics: [baseTopic("Ownership", "Borrowing"), baseTopic("Soup", "Stew")],
+    more_topics: 0,
+  };
+  const overview = vi.spyOn(backend(), "similarOverview" as never)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(third);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    expect(host.textContent).toContain("1 more not shown");
+    (host.querySelector("[data-similar-more-clusters]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
+    expect(overview.mock.calls[1]).toEqual([{ maxClusters: 100, maxTopics: 50 }]);
+    (host.querySelector("[data-similar-more-topics]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(2));
+    expect(overview.mock.calls[2]).toEqual([{ maxClusters: 100, maxTopics: 100 }]);
+    expect(host.textContent).not.toContain("more not shown");
+  } finally { dispose(); }
+});
+
 it("shows an empty state when the graph has no similar pages", async () => {
   vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
     clusters: [], more_clusters: 0, topics: [], more_topics: 0,

@@ -90,8 +90,8 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async similarPages(name: string) {
       return mockSimilarPages(reads, name);
     },
-    async similarOverview() {
-      return mockSimilarOverview(reads);
+    async similarOverview(options?: { maxClusters?: number; maxTopics?: number }) {
+      return mockSimilarOverview(reads, options?.maxClusters, options?.maxTopics);
     },
     async loadGraph() {
       const { meta, config_problem } = await graphIdentity(graph.read);

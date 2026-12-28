@@ -7,6 +7,7 @@ import type { PageInventory, PageKind, PageRead, SimilarCluster, SimilarOverview
 
 const MAX_CLUSTERS = 50;
 const MAX_TOPICS = 50;
+const MAX_LIMIT = 1000;
 
 type Reads = { pageInventory(): Promise<PageInventory>; getPage(name: string, kind: PageKind): Promise<PageRead | null> };
 
@@ -31,8 +32,19 @@ function union(parent: Map<string, string>, a: string, b: string): void {
   if (ra !== rb) parent.set(rb, ra);
 }
 
+const clampLimit = (value: number | null | undefined, fallback: number) => {
+  if (value == null || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(value)));
+};
+
 /** Build the overview from the mock graph's inventory + page reads. */
-export async function mockSimilarOverview(reads: Reads): Promise<SimilarOverview> {
+export async function mockSimilarOverview(
+  reads: Reads,
+  maxClusters?: number | null,
+  maxTopics?: number | null,
+): Promise<SimilarOverview> {
+  const clusterCap = clampLimit(maxClusters, MAX_CLUSTERS);
+  const topicCap = clampLimit(maxTopics, MAX_TOPICS);
   const inventory = await reads.pageInventory();
   const names = inventory.entries
     .filter((entry) => entry.target.kind === "existing" && !entry.namespace_parent && !entry.namespace_excluded)
@@ -110,7 +122,7 @@ export async function mockSimilarOverview(reads: Reads): Promise<SimilarOverview
     || Number(b.relation === "exact") - Number(a.relation === "exact")
     || a.pages[0].name.localeCompare(b.pages[0].name));
   const totalClusters = clusters.length;
-  const shownClusters = clusters.slice(0, MAX_CLUSTERS);
+  const shownClusters = clusters.slice(0, clusterCap);
 
   const topics = [...topicEdges.values()].sort((a, b) =>
     b.score - a.score
@@ -121,8 +133,8 @@ export async function mockSimilarOverview(reads: Reads): Promise<SimilarOverview
   const totalTopics = topics.length;
   return {
     clusters: shownClusters,
-    more_clusters: Math.max(0, totalClusters - MAX_CLUSTERS),
-    topics: topics.slice(0, MAX_TOPICS),
-    more_topics: Math.max(0, totalTopics - MAX_TOPICS),
+    more_clusters: Math.max(0, totalClusters - clusterCap),
+    topics: topics.slice(0, topicCap),
+    more_topics: Math.max(0, totalTopics - topicCap),
   };
 }

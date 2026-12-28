@@ -20,7 +20,8 @@ use tine_graph_features::inventory_wire::{
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
 use tine_graph_features::similar::{
-    similar_overview_wire, similar_pages_wire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
+    similar_overview_wire_with_caps, similar_pages_wire, SimilarIndex, SimilarOverviewWire,
+    SimilarPagesWire,
 };
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
@@ -369,6 +370,8 @@ pub(crate) async fn similar_pages(
 #[tauri::command]
 pub(crate) async fn similar_overview(
     state: GraphContext<'_>,
+    max_clusters: Option<usize>,
+    max_topics: Option<usize>,
 ) -> Result<SimilarOverviewWire, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -387,7 +390,11 @@ pub(crate) async fn similar_overview(
             }
         };
         drop(cached);
-        Ok(similar_overview_wire(&index))
+        Ok(similar_overview_wire_with_caps(
+            &index,
+            max_clusters,
+            max_topics,
+        ))
     })
     .await
     .map_err(|error| error.to_string())?

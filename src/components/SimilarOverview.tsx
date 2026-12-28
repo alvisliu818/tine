@@ -20,6 +20,9 @@ import {
 } from "../similarIgnored";
 import "./SimilarOverview.css";
 
+const OVERVIEW_PAGE_SIZE = 50;
+const MAX_OVERVIEW_LIMIT = 1000;
+
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
  *  and topic-only pairs. Every row can open a page; clusters and pairs can open
  *  the read-only block comparison, and on desktop the merge panel. Merge writes
@@ -34,14 +37,20 @@ export function SimilarOverview(): JSX.Element {
 
 function OverviewDialog(): JSX.Element {
   const owners = {};
+  const [clusterLimit, setClusterLimit] = createSignal(OVERVIEW_PAGE_SIZE);
+  const [topicLimit, setTopicLimit] = createSignal(OVERVIEW_PAGE_SIZE);
   const [answer, { refetch }] = createGraphResource(
-    () => !!backend().similarOverview && changed("publication"),
+    () => !!backend().similarOverview
+      && `${changed("publication")}\0${clusterLimit()}\0${topicLimit()}`,
     async () => {
       const client = backend();
       if (!client.similarOverview) return undefined;
       const owner = latestOwner(owners, "similar-overview", graphOwner());
       const fetchOverview = client.similarOverview.bind(client);
-      const result = await readOwned(owner, fetchOverview());
+      const result = await readOwned(owner, fetchOverview({
+        maxClusters: clusterLimit(),
+        maxTopics: topicLimit(),
+      }));
       return result.kind === "stale" ? undefined : result.value;
     },
   );
@@ -281,7 +290,20 @@ function OverviewDialog(): JSX.Element {
                           )}
                         </For>
                         <Show when={!filtering() && data().more_clusters > 0}>
-                          <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</p>
+                          <div class="similar-overview-more-row">
+                            <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_clusters })}</span>
+                            <Show when={clusterLimit() < MAX_OVERVIEW_LIMIT}>
+                              <button
+                                type="button"
+                                class="similar-overview-more-btn"
+                                data-similar-more-clusters
+                                disabled={answer.loading}
+                                onClick={() => setClusterLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
+                              >
+                                {t("similar-overview-load-more")}
+                              </button>
+                            </Show>
+                          </div>
                         </Show>
                       </Show>
                       <Show when={shownTopics().length > 0}>
@@ -309,7 +331,20 @@ function OverviewDialog(): JSX.Element {
                           )}
                         </For>
                         <Show when={!filtering() && data().more_topics > 0}>
-                          <p class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</p>
+                          <div class="similar-overview-more-row">
+                            <span class="similar-overview-more">{t("similar-overview-more", { count: data().more_topics })}</span>
+                            <Show when={topicLimit() < MAX_OVERVIEW_LIMIT}>
+                              <button
+                                type="button"
+                                class="similar-overview-more-btn"
+                                data-similar-more-topics
+                                disabled={answer.loading}
+                                onClick={() => setTopicLimit((limit) => Math.min(MAX_OVERVIEW_LIMIT, limit + OVERVIEW_PAGE_SIZE))}
+                              >
+                                {t("similar-overview-load-more")}
+                              </button>
+                            </Show>
+                          </div>
                         </Show>
                       </Show>
                       <p class="similar-overview-hint">{t("similar-overview-hint")}</p>

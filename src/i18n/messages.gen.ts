@@ -98,6 +98,7 @@ export interface MessageArgs {
   "block-duplicate-assets-label": {};
   "block-duplicate-assets-manage": {};
   "block-duplicate-assets-manage-title": {};
+  "block-duplicate-assets-merge-title": { "name": string | number; "source": string | number };
   "block-duplicate-assets-title": {};
   "block-duplicate-assets-trash-title": { "name": string | number };
   "block-last-changed-date": { "date": string | number };
@@ -3549,6 +3550,7 @@ export interface MessageArgs {
   "similar-overview-ignore-cluster": {};
   "similar-overview-ignored-hint": {};
   "similar-overview-ignored-section": { "count": string | number };
+  "similar-overview-load-more": {};
   "similar-overview-loading": {};
   "similar-overview-merge": {};
   "similar-overview-more": { "count": string | number };

@@ -27,6 +27,8 @@ pub const MAX_NEAR: usize = 8;
 pub const MAX_TOPIC: usize = 5;
 pub const MAX_OVERVIEW_CLUSTERS: usize = 50;
 pub const MAX_OVERVIEW_TOPICS: usize = 50;
+/// Safety ceiling for a caller asking the overview to show more entries.
+pub const MAX_OVERVIEW_LIMIT: usize = 1000;
 
 const MINHASH_K: usize = 16;
 const MAX_SHINGLES: usize = 512;
@@ -372,7 +374,24 @@ fn round3(score: f32) -> f32 {
 
 /// Wire form of `overview` with the default display caps.
 pub fn similar_overview_wire(index: &SimilarIndex) -> SimilarOverviewWire {
-    index.overview(MAX_OVERVIEW_CLUSTERS, MAX_OVERVIEW_TOPICS)
+    similar_overview_wire_with_caps(index, None, None)
+}
+
+/// Wire form of `overview` with optional caller-chosen caps ("Show more"),
+/// bounded by `MAX_OVERVIEW_LIMIT` so a malformed request cannot ask for an
+/// unbounded payload.
+pub fn similar_overview_wire_with_caps(
+    index: &SimilarIndex,
+    max_clusters: Option<usize>,
+    max_topics: Option<usize>,
+) -> SimilarOverviewWire {
+    let max_clusters = max_clusters
+        .unwrap_or(MAX_OVERVIEW_CLUSTERS)
+        .clamp(1, MAX_OVERVIEW_LIMIT);
+    let max_topics = max_topics
+        .unwrap_or(MAX_OVERVIEW_TOPICS)
+        .clamp(1, MAX_OVERVIEW_LIMIT);
+    index.overview(max_clusters, max_topics)
 }
 
 fn similar_wire(page: &PageProfile, relation: &'static str, score: f32) -> SimilarPageWire {
@@ -871,5 +890,11 @@ mod tests {
         let capped = index.overview(0, 0);
         assert!(capped.clusters.is_empty());
         assert_eq!(capped.more_clusters, 1);
+        let expanded = similar_overview_wire_with_caps(&index, Some(100), Some(100));
+        assert_eq!(expanded.clusters.len(), 1);
+        assert_eq!(expanded.more_clusters, 0);
+        let clamped = similar_overview_wire_with_caps(&index, Some(usize::MAX), Some(0));
+        assert_eq!(clamped.clusters.len(), 1);
+        assert_eq!(clamped.more_topics, 0);
     }
 }

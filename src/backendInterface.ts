@@ -145,8 +145,9 @@ export interface Backend {
    *  caches one index per graph revision, so only the first call after a
    *  publication pays the O(P) build. */
   similarPages?(name: string): Promise<import("./types").SimilarPages>;
-  /// Whole-graph overview of duplicate clusters and topic pairs.
-  similarOverview?(): Promise<import("./types").SimilarOverview>;
+  /** Whole-graph overview of duplicate clusters and topic pairs. Optional caps
+   *  let the dialog load more than the default first page. */
+  similarOverview?(options?: { maxClusters?: number; maxTopics?: number }): Promise<import("./types").SimilarOverview>;
   /** The page host (STEP3-DESIGN §3; `src-tauri/src/page_commands.rs`): the only
    * page persistence of a window. Only `src/document/host/wiring.ts` calls these
    * (I-1). Mutating commands carry the window's session and a request id and go

@@ -354,8 +354,11 @@ class TauriBackend implements Backend {
   similarPages(name: string) {
     return this.call<import("./types").SimilarPages>("similar_pages", { name });
   }
-  similarOverview() {
-    return this.call<import("./types").SimilarOverview>("similar_overview");
+  similarOverview(options?: { maxClusters?: number; maxTopics?: number }) {
+    return this.call<import("./types").SimilarOverview>("similar_overview", {
+      maxClusters: options?.maxClusters ?? null,
+      maxTopics: options?.maxTopics ?? null,
+    });
   }
   pageWindowReloaded() {
     return this.call<{ session: number; nextId: number }>("page_window_reloaded");
