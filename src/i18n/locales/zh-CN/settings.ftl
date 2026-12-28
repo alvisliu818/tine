@@ -323,7 +323,7 @@ settings-orphaned-media = 未引用的媒体
 settings-duplicate-assets = 重复资源
 settings-ui-duplicate-pages = 重复文档
 settings-similar-ignore-blank = 空白不算重复
-settings-similar-ignore-blank-hint = 开启时，正文为空白的文档（包括全部内容都被 tine.ignore-duplicates 块排除的文档）不参与重复文档检测和相似文档总览；关闭后空白文档会按完全重复参与分组。
+settings-similar-ignore-blank-hint = 开启时，最终用于查重的正文为空白的文档（包括只有空大纲块，或全部内容都被 tine.ignore-duplicates 块排除的文档）不参与重复文档检测和相似文档总览；关闭后空白文档会按完全重复参与分组。
 
 settings-scanning = 正在扫描…
 

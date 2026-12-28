@@ -9,6 +9,7 @@
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use tine_core::doc::DocBlock;
+use tine_core::editor_text::{is_js_whitespace, js_blank, js_trim};
 use tine_core::model::PageKind;
 use tine_core::refs::page_key;
 use tine_store::WholeGraph;
@@ -450,6 +451,10 @@ impl PageProfile {
     fn build(page: &tine_core::CorpusPage, ignore_blank: bool) -> Option<Self> {
         let mut blocks_text = Vec::new();
         collect_doc_blocks(&page.document.roots, &mut blocks_text);
+        // `blocks_text` only holds normalized, non-blank visible text from
+        // blocks that are not excluded, so a page containing only empty
+        // outline blocks (including blank bullets carrying properties, BOMs
+        // or other editor whitespace) is blank here too.
         let blank = blocks_text.is_empty();
         if blank && ignore_blank {
             return None;
@@ -671,9 +676,9 @@ pub fn block_sequence_matches(
 /// heading/list marker, then use the shared whitespace/case normalizer.
 fn normalize_pasted_block(raw: &str) -> String {
     let mut lines = Vec::new();
-    for (index, line) in raw.lines().map(str::trim).filter(|line| !line.is_empty()).enumerate() {
+    for (index, line) in raw.lines().map(js_trim).filter(|line| !line.is_empty()).enumerate() {
         if let Some((key, _)) = line.split_once("::") {
-            let key = key.trim();
+            let key = js_trim(key);
             if !key.is_empty()
                 && key
                     .chars()
@@ -682,13 +687,13 @@ fn normalize_pasted_block(raw: &str) -> String {
                 continue;
             }
         }
-        let line = line.trim_start_matches('>').trim_start();
+        let line = js_trim_start(line.trim_start_matches('>'));
         let text = if index == 0 {
             strip_block_marker(line)
         } else {
             line
         };
-        if !text.is_empty() {
+        if !js_blank(text) {
             lines.push(text);
         }
     }
@@ -696,34 +701,39 @@ fn normalize_pasted_block(raw: &str) -> String {
 }
 
 fn strip_block_marker(line: &str) -> &str {
-    let rest = line.trim_start();
+    let rest = js_trim_start(line);
     if let Some(after) = rest.strip_prefix('#') {
         let hashes = after.chars().take_while(|&ch| ch == '#').count();
         if hashes <= 5 {
             let tail = &after[hashes..];
-            if tail.is_empty()
-                || tail
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| ch.is_whitespace())
-            {
-                return tail.trim_start();
+            if tail.is_empty() || tail.chars().next().is_some_and(is_js_whitespace) {
+                return js_trim_start(tail);
             }
         }
     }
-    for marker in ["- ", "+ ", "* "] {
+    for marker in ["-", "+", "*"] {
         if let Some(tail) = rest.strip_prefix(marker) {
-            return tail.trim_start();
+            if tail.is_empty() || tail.chars().next().is_some_and(is_js_whitespace) {
+                return js_trim_start(tail);
+            }
         }
     }
     let digits = rest.chars().take_while(|ch| ch.is_ascii_digit()).count();
     if digits > 0 {
         let tail = &rest[digits..];
-        if let Some(tail) = tail.strip_prefix(". ").or_else(|| tail.strip_prefix(") ")) {
-            return tail.trim_start();
+        if let Some(tail) = tail
+            .strip_prefix('.')
+            .or_else(|| tail.strip_prefix(')'))
+            .filter(|tail| tail.is_empty() || tail.chars().next().is_some_and(is_js_whitespace))
+        {
+            return js_trim_start(tail);
         }
     }
     rest
+}
+
+fn js_trim_start(text: &str) -> &str {
+    text.trim_start_matches(is_js_whitespace)
 }
 
 fn cosine(a: &[(u64, f32)], b: &[(u64, f32)]) -> (f32, usize) {
@@ -753,14 +763,29 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
         if ignores_duplicates(block) {
             continue;
         }
-        let text = normalize(block.visible_text());
-        if !text.is_empty() {
-            out.push(text);
+        let visible = block.visible_text();
+        if !blank_block_text(visible) {
+            let text = normalize(visible);
+            if !text.is_empty() {
+                out.push(text);
+            }
         }
         for child in block.children.iter().rev() {
             stack.push(child);
         }
     }
+}
+
+/// Empty editor blocks can keep non-text markers in `visible_text`: headings
+/// such as `# ` / `## ` surface as just their hash markers. Treat those like
+/// empty outline bullets so an outline-only page is blank, not content.
+fn blank_block_text(text: &str) -> bool {
+    if js_blank(text) {
+        return true;
+    }
+    let trimmed = js_trim(text);
+    let hashes = trimmed.chars().take_while(|&ch| ch == '#').count();
+    (1..=6).contains(&hashes) && trimmed.len() == hashes
 }
 
 fn ignores_duplicates(block: &DocBlock) -> bool {
@@ -779,7 +804,7 @@ fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in text.chars() {
-        if ch.is_whitespace() {
+        if is_js_whitespace(ch) {
             pending_space = !out.is_empty();
         } else {
             if pending_space {
@@ -1162,6 +1187,77 @@ mod tests {
     }
 
     #[test]
+    fn pages_with_only_empty_outline_blocks_count_as_blank() {
+        let bom_bullets = "-\u{FEFF}\u{FEFF}\u{FEFF}\u{FEFF}\n".repeat(3);
+        let pages = [
+            ("Nested empty bullets", "- \n  - \n    - \n"),
+            ("Bare dashes", "-\n-\n  -\n"),
+            ("Whitespace bullets", "-    \n\t- \t\n"),
+            ("Empty headings", "# \n## \n"),
+            (
+                "Property-only blocks",
+                "- collapsed:: true\n- id:: 11111111-1111-4111-8111-111111111111\n",
+            ),
+            (
+                "Multiline property-only blocks",
+                "-\n  id:: 22222222-2222-4222-8222-222222222222\n  collapsed:: true\n",
+            ),
+            ("BOM bullets A", bom_bullets.as_str()),
+            ("BOM bullets B", bom_bullets.as_str()),
+            ("Ignored query", "- 查询\n  tine.ignore-duplicates:: true\n\t- generated query content\n"),
+            ("Real", "- a real page with enough content to index\n"),
+        ];
+        let blank_names = [
+            "Nested empty bullets",
+            "Bare dashes",
+            "Whitespace bullets",
+            "Empty headings",
+            "Property-only blocks",
+            "Multiline property-only blocks",
+            "BOM bullets A",
+            "BOM bullets B",
+            "Ignored query",
+        ];
+
+        let index = build_index(&pages);
+        for name in blank_names {
+            assert!(
+                index.similar_to(name, MAX_NEAR, MAX_TOPIC).is_empty(),
+                "expected blank outline-only page {name:?} to be excluded"
+            );
+        }
+        assert!(similar_overview_wire(&index).clusters.is_empty());
+        assert!(index.similar_to("Real", MAX_NEAR, MAX_TOPIC).is_empty());
+
+        // Turning the option off must classify all of them as blank exact duplicates,
+        // not let only the BOM bullets silently fall out of the blank group.
+        let counted = build_index_with(&pages, false);
+        let overview = similar_overview_wire(&counted);
+        assert_eq!(overview.clusters.len(), 1, "{overview:?}");
+        assert_eq!(overview.clusters[0].relation, "exact");
+        let mut cluster: Vec<&str> = overview.clusters[0]
+            .pages
+            .iter()
+            .map(|page| page.name.as_str())
+            .collect();
+        cluster.sort_unstable();
+        let mut expected = blank_names.to_vec();
+        expected.sort_unstable();
+        assert_eq!(cluster, expected);
+    }
+
+    #[test]
+    fn empty_outline_blocks_do_not_change_duplicate_identity() {
+        let with_blanks = "- \n  - \u{FEFF}\u{FEFF}\u{FEFF}\n- shared content for two pages that should match exactly\n-\n";
+        let without = "- shared content for two pages that should match exactly\n";
+        let index = build_index(&[("With blanks", with_blanks), ("Without", without)]);
+        let items = index.similar_to("With blanks", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].name, "Without");
+        assert_eq!(items[0].relation, "exact");
+    }
+
+    #[test]
     fn identical_content_matches_regardless_of_name_case() {
         let index = build_index(&[
             ("Daily Log 2026", "- planned the release and verified the sync run\n- noted follow ups for tomorrow\n"),
@@ -1342,5 +1438,12 @@ mod tests {
             normalize_pasted_block("- 1. First step with enough text"),
             "1. first step with enough text"
         );
+        assert_eq!(normalize_pasted_block("- \u{FEFF}"), "");
+        assert_eq!(
+            normalize_pasted_block("-\n  id:: 123\n  collapsed:: true"),
+            ""
+        );
+        assert_eq!(normalize_pasted_block("# \u{FEFF}"), "");
+        assert_eq!(normalize_pasted_block("1. \u{FEFF}"), "");
     }
 }
