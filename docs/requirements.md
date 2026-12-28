@@ -230,6 +230,13 @@
 - 开启后确认对话框文案同步说明自动编号；模板占位符（如 `<% current page %>`）使用最终编号后的页面名；进度事件与结果 `pages` 返回最终页面名。关闭时恢复原跳过/改名对话框路径。
 - 实现提交：`e96d7d9`（`crates/tine-graph-features/src/import_markdown.rs`、`src-tauri/src/commands/import_markdown.rs`、`src/importMarkdown.ts`、`src/importMarkdown.test.ts`、`src/keybindings.ts`、`src/App.tsx`、`src/backend.ts`、`src/backendInterface.ts`、`src/mock.ts`、`src/i18n/*`）。
 
+### REQ-IMPORT-02 日志文件名格式文件导入日志文件夹
+
+- 导入 Markdown 文件或文件夹时，文件名（去掉 `.md` / `.markdown` 扩展名）符合当前图谱日志文件名格式的文件，写入配置的日志文件夹（默认 `journals/`）并按该日期的规范日志文件名命名，而不是生成 `pages/` 普通页面。
+- 同时覆盖单文件导入、文件夹根目录文件与子文件夹内的日期文件；子文件夹内的日期文件按日志日期身份导入，不拼接文件夹命名空间。普通文件名与非法日期保持原有页面 / 命名空间规则。
+- 冲突改名后名称符合日志格式时同样按日志处理；已存在同一天日志时，默认跳过并进入冲突改名流程；开启同名自动编号时原日志保持不变，新内容按 `日期 2` 普通页面导入，不生成重复日志文件。前端同名检查同时识别已有日志日期，使单文件导入也能进入改名对话框。
+- 实现：`crates/tine-graph-features/src/import_markdown.rs`、`src/importMarkdown.ts`、`src/importMarkdown.test.ts`。
+
 ---
 
 ## 9. 交付与打包
@@ -294,3 +301,4 @@
 - 2026-12-27：按基线 `5aab86d` 重新打包桌面端便携 exe/ZIP 与 Android APK，更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
 - 2026-12-27：新增 REQ-ASSET-01，“全部移入回收站”改为后台批量任务（关闭设置不中断、进度、结束后重扫与 toast），小文件批量事务 + 大文件流式修订号、孤儿列表 200 行分页（`5d16765`）；按基线 `5d16765` 重新打包桌面端便携 exe/ZIP 与 Android APK，并更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
 - 2026-12-28：新增 REQ-IMPORT-01：新增命令 `ui/toggle-import-auto-number`（默认关闭，设备偏好 `import_markdown_auto_number`）切换导入 Markdown 文件/文件夹遇到同名页面时是否自动编号为 `名称 2`、`名称 3`…；关闭时保持原跳过/改名对话框行为（`e96d7d9`）。
+- 2026-12-28：新增 REQ-IMPORT-02：导入 Markdown 文件或文件夹时，文件名符合日志文件名格式的文件写入 `journals/` 日志文件夹，不再生成 `pages/` 普通页面。

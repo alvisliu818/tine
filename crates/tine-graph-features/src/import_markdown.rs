@@ -4,10 +4,15 @@
 //! by its path relative to that folder (`notes/daily/2026-12-18.md` → page
 //! `notes/daily/2026-12-18`), so folder structure is kept as page namespaces
 //! and same-named files in different folders do not collide. A single chosen
-//! file becomes a page named by its file stem. Existing pages are never
-//! overwritten: by default a name already in the graph is skipped, and with
-//! [`MarkdownImportOptions::auto_number`] the file is imported under the
-//! first free numbered name (`Name 2`, `Name 3`, …) instead.
+//! file becomes a page named by its file stem. A file whose own name matches
+//! the graph's journal filename format (`2026_12_18.md` or its equivalent in
+//! `:journal/file-name-format`) is imported as that day's journal in the
+//! graph's journals directory instead (at its canonical journal filename),
+//! whether it was chosen alone, at the top of a folder, or inside a subfolder.
+//! Existing pages are never overwritten: by default a name already in the
+//! graph is skipped, and with [`MarkdownImportOptions::auto_number`] the file
+//! is imported under the first free numbered name (`Name 2`, `Name 3`, …)
+//! instead.
 //!
 //! Local images referenced by the Markdown are copied into the graph's
 //! `assets/` directory and the references are rewritten to the stored asset
@@ -31,6 +36,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use tine_core::date::JournalFormat;
 use tine_core::model::BlockDto;
 use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
 
@@ -234,13 +240,13 @@ pub fn import_markdown_folder_with_progress_options(
     }
 
     let scanned = scan_source(&source, &graph)?;
+    let journal_format = store.config().journal_format();
     let candidates: Vec<MarkdownCandidate> = scanned
         .markdown
         .into_iter()
         .map(|(relative, path)| {
             // Strip the Markdown extension case-insensitively (.md, .MD, .markdown).
-            let stem = Path::new(&relative).with_extension("");
-            let page_name = stem.to_string_lossy().replace('\\', "/").trim().to_owned();
+            let page_name = markdown_candidate_page_name(&relative, &journal_format);
             MarkdownCandidate {
                 relative,
                 path,
@@ -571,6 +577,33 @@ fn vault_root_for(file: &Path) -> PathBuf {
     parent.to_path_buf()
 }
 
+/// A folder-import candidate's proposed page name. A file whose own stem is a
+/// journal date is named by that stem alone (dropping its folder path, since a
+/// day has one journal identity); any other file keeps its relative path as a
+/// page namespace.
+fn markdown_candidate_page_name(relative: &str, journal_format: &JournalFormat) -> String {
+    let path = Path::new(relative);
+    let file_stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if !file_stem.is_empty() && journal_format.parse(file_stem).is_some() {
+        return file_stem.to_owned();
+    }
+    let stem = path.with_extension("");
+    stem.to_string_lossy().replace('\\', "/").trim().to_owned()
+}
+
+/// The identity a candidate's page name claims in `view` and `created`: a
+/// journal date normalizes to its display title, an ordinary name to itself.
+fn import_identity_key(name: &str, journal_format: &JournalFormat) -> String {
+    match journal_format.parse(name) {
+        Some(day) => tine_core::refs::page_key(&journal_format.title(day)),
+        None => tine_core::refs::page_key(name),
+    }
+}
+
 /// What one candidate did, before the caller counts and reports it.
 enum CandidateOutcome {
     Imported,
@@ -605,6 +638,7 @@ fn import_candidates(
         .map_err(|error| io::Error::other(format!("{error:?}")))?;
     let config = store.config();
     let name_format = config.config.file_name_format;
+    let journal_format = config.journal_format();
     let mut created: HashSet<String> = HashSet::new();
     let mut assets = AssetImporter {
         store,
@@ -621,7 +655,7 @@ fn import_candidates(
         // numbered variant (`Name 2`, `Name 3`, …); existing pages stay
         // untouched. Off, the candidate keeps its name and is skipped below.
         let page_name = if options.auto_number && !candidate.page_name.is_empty() {
-            free_import_page_name(&candidate.page_name, &view, &created)
+            free_import_page_name(&candidate.page_name, &view, &created, &journal_format)
         } else {
             candidate.page_name.clone()
         };
@@ -647,6 +681,7 @@ fn import_candidates(
             &mut created,
             &imported_at,
             name_format,
+            &journal_format,
             template_blocks,
             trim,
         );
@@ -691,9 +726,10 @@ fn free_import_page_name(
     base: &str,
     view: &tine_store::WholeGraph,
     created: &HashSet<String>,
+    journal_format: &JournalFormat,
 ) -> String {
     let free = |name: &str| {
-        !created.contains(&tine_core::refs::page_key(name))
+        !created.contains(&import_identity_key(name, journal_format))
             && matches!(view.resolve(name, false), Resolved::Absent { .. })
     };
     if free(base) {
@@ -725,6 +761,7 @@ fn import_candidate(
     created: &mut HashSet<String>,
     imported_at: &str,
     name_format: tine_core::config::FileNameFormat,
+    journal_format: &JournalFormat,
     template_blocks: Option<&[BlockDto]>,
     trim: ImportTrimOptions,
 ) -> (CandidateOutcome, usize) {
@@ -735,7 +772,7 @@ fn import_candidate(
             0,
         );
     }
-    let key = tine_core::refs::page_key(page_name);
+    let key = import_identity_key(page_name, journal_format);
     if created.contains(&key) || !matches!(view.resolve(page_name, false), Resolved::Absent { .. })
     {
         return (CandidateOutcome::Skipped, 0);
@@ -770,11 +807,20 @@ fn import_candidate(
             )
         }
     };
-    let encoded = format!(
-        "{}.md",
-        tine_core::model::encode_page_name(page_name, name_format)
-    );
-    let id = match store.file_id(Area::Pages, &encoded) {
+    let (area, encoded) = match journal_format.parse(page_name) {
+        Some(day) => (
+            Area::Journals,
+            format!("{}.md", journal_format.file_stem(day)),
+        ),
+        None => (
+            Area::Pages,
+            format!(
+                "{}.md",
+                tine_core::model::encode_page_name(page_name, name_format)
+            ),
+        ),
+    };
+    let id = match store.file_id(area, &encoded) {
         Ok(id) => id,
         Err(error) => {
             return (
@@ -2596,12 +2642,16 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_with_config(CONFIG)
+    }
+
+    fn fixture_with_config(config: &str) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let graph_root = dir.path().join("graph");
         for area in ["pages", "journals", "logseq", "assets"] {
             fs::create_dir_all(graph_root.join(area)).unwrap();
         }
-        fs::write(graph_root.join("logseq/config.edn"), CONFIG).unwrap();
+        fs::write(graph_root.join("logseq/config.edn"), config).unwrap();
         let store = Arc::new(Store::open(&graph_root, Default::default()).unwrap().0);
         store.whole_graph().unwrap();
         let host = PageHost::start_for_tests(&store, &dir.path().join("app")).unwrap();
@@ -2678,10 +2728,24 @@ mod tests {
         assert!(root.contains("imported-at: '"), "{root}");
         assert!(root.contains("imported-from: '"), "{root}");
         assert!(root.contains("root.md](file:///"), "{root}");
-        let daily = page_text(&fixture, "daily/2026-12-18");
+        let daily_path = fixture.graph_root.join("journals/2026_12_18.md");
+        let daily = fs::read_to_string(&daily_path).unwrap();
         assert!(daily.contains("hello\n"), "{daily}");
         assert!(daily.contains("imported-from: '"), "{daily}");
         assert!(daily.contains("2026-12-18.md](file:///"), "{daily}");
+        assert!(!fixture.graph_root.join("pages/daily").exists());
+        // The nested date-named file is the day's journal, not a namespaced page.
+        let imported_day = result
+            .pages
+            .iter()
+            .find(|page| page.relative == "daily/2026-12-18.md")
+            .unwrap();
+        assert_eq!(imported_day.page_name, "2026-12-18");
+        let view = fixture.store.whole_graph().unwrap();
+        let tine_store::Resolved::Existing { id, .. } = view.resolve("2026-12-18", false) else {
+            panic!("the imported date is not a journal day");
+        };
+        assert_eq!(id.as_str(), "journals/2026_12_18.md");
         // The source folder is never modified.
         assert!(source.join("notes/img/My Shot.png").is_file());
         assert!(!source.join("assets").exists());
@@ -2699,6 +2763,158 @@ mod tests {
         assert_eq!(again.pages_skipped, 3);
         assert_eq!(again.assets_imported, 0);
         assert_eq!(asset_names(&fixture), ["My_Shot.png"]);
+        assert_eq!(fs::read_to_string(&daily_path).unwrap(), daily);
+    }
+
+    #[test]
+    fn imports_date_named_files_into_the_journals_folder() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(source.join("daily")).unwrap();
+        fs::create_dir_all(source.join("bad")).unwrap();
+        fs::write(source.join("2026_12_18.md"), "# Day 18\n").unwrap();
+        fs::write(source.join("daily/2026-12-19.md"), "# Day 19\n").unwrap();
+        fs::write(source.join("daily/2026-12-19-notes.md"), "# Notes\n").unwrap();
+        fs::write(source.join("bad/2026_13_40.md"), "# Invalid date\n").unwrap();
+        fs::write(source.join("2026_12_18-extra.md"), "# Extra\n").unwrap();
+
+        let result = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 5, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
+        assert_eq!(result.pages_failed, 0);
+
+        let day18 = fs::read_to_string(fixture.graph_root.join("journals/2026_12_18.md")).unwrap();
+        assert!(day18.contains("# Day 18\n"), "{day18}");
+        assert!(day18.contains("imported-from: '"), "{day18}");
+        // A hyphenated date-named file uses the configured (default) journal
+        // filename, and a nested date-named file is not a namespaced page.
+        let day19 = fs::read_to_string(fixture.graph_root.join("journals/2026_12_19.md")).unwrap();
+        assert!(day19.contains("# Day 19\n"), "{day19}");
+        assert!(day19.contains("imported-from: '"), "{day19}");
+        assert!(!fixture.graph_root.join("pages/2026_12_18.md").exists());
+        assert!(!fixture.graph_root.join("pages/daily").exists());
+
+        // Ordinary files and invalid dates keep the existing page behavior.
+        assert!(page_text(&fixture, "daily/2026-12-19-notes").contains("# Notes\n"));
+        assert!(page_text(&fixture, "bad/2026_13_40").contains("# Invalid date\n"));
+        assert!(page_text(&fixture, "2026_12_18-extra").contains("# Extra\n"));
+
+        let view = fixture.store.whole_graph().unwrap();
+        let tine_store::Resolved::Existing { id, .. } = view.resolve("2026-12-19", false) else {
+            panic!("the hyphenated date is not a journal day");
+        };
+        assert_eq!(id.as_str(), "journals/2026_12_19.md");
+    }
+
+    #[test]
+    fn imports_a_single_date_named_file_into_journals_with_the_configured_name() {
+        let fixture = fixture_with_config(
+            "{:file/name-format :triple-lowbar\n :journal/file-name-format \"dd-MM-yyyy\"}\n",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("18-12-2026.md");
+        fs::write(&source, "# Custom day\n").unwrap();
+
+        let result = import_markdown_file(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.pages[0].page_name, "18-12-2026");
+        let day = fs::read_to_string(fixture.graph_root.join("journals/18-12-2026.md")).unwrap();
+        assert!(day.contains("# Custom day\n"), "{day}");
+        assert!(!fixture.graph_root.join("pages/18-12-2026.md").exists());
+        let view = fixture.store.whole_graph().unwrap();
+        let tine_store::Resolved::Existing { id, .. } = view.resolve("18-12-2026", false) else {
+            panic!("the configured-format date is not a journal day");
+        };
+        assert_eq!(id.as_str(), "journals/18-12-2026.md");
+    }
+
+    #[test]
+    fn an_existing_journal_day_is_skipped_and_auto_number_keeps_it_intact() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("2026_12_18.md"), "# Duplicate day\n").unwrap();
+        let journal = fixture.graph_root.join("journals/2026_12_18.md");
+        fs::write(&journal, "- original\n").unwrap();
+
+        let skipped = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(skipped.pages_imported, 0, "{skipped:?}");
+        assert_eq!(skipped.pages_skipped, 1);
+        assert_eq!(
+            skipped.conflicts,
+            [MarkdownImportConflict {
+                relative: "2026_12_18.md".into(),
+                page_name: "2026_12_18".into(),
+            }]
+        );
+        assert_eq!(fs::read_to_string(&journal).unwrap(), "- original\n");
+
+        let numbered = import_markdown_folder_with_progress_options(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+            ImportTrimOptions::default(),
+            MarkdownImportOptions { auto_number: true },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(numbered.pages_imported, 1, "{numbered:?}");
+        assert_eq!(numbered.pages_skipped, 0);
+        assert_eq!(numbered.pages[0].page_name, "2026_12_18 2");
+        assert_eq!(fs::read_to_string(&journal).unwrap(), "- original\n");
+        assert!(page_text(&fixture, "2026_12_18 2").contains("# Duplicate day\n"));
+    }
+
+    #[test]
+    fn auto_numbers_a_second_spelling_of_the_same_journal_day_in_one_import() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(source.join("daily")).unwrap();
+        fs::write(source.join("2026_12_18.md"), "# First spelling\n").unwrap();
+        fs::write(source.join("daily/2026-12-18.md"), "# Second spelling\n").unwrap();
+
+        let result = import_markdown_folder_with_progress_options(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+            ImportTrimOptions::default(),
+            MarkdownImportOptions { auto_number: true },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 2, "{result:?}");
+        let day = fs::read_to_string(fixture.graph_root.join("journals/2026_12_18.md")).unwrap();
+        assert!(day.contains("# First spelling\n"), "{day}");
+        assert!(page_text(&fixture, "2026-12-18 2").contains("# Second spelling\n"));
+        assert!(!fixture.graph_root.join("journals/2026-12-18.md").exists());
     }
 
     #[test]

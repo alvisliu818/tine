@@ -8,6 +8,7 @@ import {
   importMarkdownFileWithName,
   importMarkdownFolderEntryWithName,
   importMarkdownFolderFromPicker,
+  importNameFree,
   initImportMarkdownAutoNumberSetting,
   markdownImportView,
   nextImportPageName,
@@ -17,6 +18,7 @@ import {
 import { runGlobalCommand } from "./keybindings";
 import { graphMeta, setGraphMeta } from "./graphSession";
 import { pageIdentityKey } from "./pageIdentity";
+import { journalTitle } from "./journal";
 import { refreshPageIndex, resetPageIndex } from "./pageIndex";
 import { setToasts, toasts } from "./toasts";
 import { resetBlockTrimForTests } from "./blockTrimSettings";
@@ -234,6 +236,28 @@ it("hands a duplicate default page name to the rename dialog instead of importin
   expect(confirm).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
   expect(toasts()).toEqual([]);
+});
+
+it("recognizes an existing journal day as a duplicate date-named import", async () => {
+  await seedGraph();
+  const day = journalTitle(new Date(2026, 11, 18));
+  vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: [{
+    key: pageIdentityKey(day), name: day, is_journal: true, day: 20261218,
+    target: { kind: "existing", id: "journals/2026_12_18.md", others: [] },
+  }] });
+  await refreshPageIndex();
+  expect(day).toBe("Dec 18th, 2026");
+  expect(importNameFree("2026-12-18")).toBe(false);
+  expect(importNameFree("2026_12_18")).toBe(false);
+  expect(importNameFree("2026-12-19")).toBe(true);
+
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:\\vault\\2026-12-18.md");
+  const duplicate = vi.fn();
+  await importMarkdownFileFromPicker(duplicate);
+  expect(duplicate).toHaveBeenCalledWith({
+    path: "C:\\vault\\2026-12-18.md",
+    originalName: "2026-12-18",
+  });
 });
 
 it("auto-numbers a duplicate single file when the switch is on instead of opening the rename dialog", async () => {

@@ -7,7 +7,7 @@ import { defaultPageTemplateBlocks } from "./document";
 import { pushToast } from "./toasts";
 import { bumpPageInventoryRev } from "./graphSession";
 import { blockTrimOptions } from "./blockTrimSettings";
-import { resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
+import { namespaceRow, resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
 import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
 import type { BlockDto } from "./types";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
@@ -192,8 +192,13 @@ function markdownFileStem(path: string): string {
  *  import itself still refuses a duplicate the inventory has not caught up
  *  with, so a stale answer costs a skipped file, never an overwritten page. */
 export function importNameFree(name: string): boolean {
-  const target = resolvedTarget(name);
-  return target === undefined || target.kind === "absent";
+  const page = resolvedTarget(name, "page");
+  const journal = resolvedTarget(name, "journal");
+  if ((page && page.kind !== "absent") || (journal && journal.kind !== "absent")) return false;
+  // Date-named imports resolve to the day's journal row, whose inventory key
+  // is its display title; `namespaceRow` also checks that canonical row.
+  const row = namespaceRow(name);
+  return !row || row.target.kind === "absent";
 }
 
 /** The page name an imported file gets when auto-numbering is on and `name`
