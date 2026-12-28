@@ -1423,7 +1423,7 @@ export interface MessageArgs {
   "import-markdown-file-title": {};
   "import-markdown-import": {};
   "import-markdown-importing": { "path": string | number };
-  "import-markdown-result": { "failed": string | number; "images": string | number; "missing": string | number; "pages": string | number; "skipped": string | number };
+  "import-markdown-result": { "failed": string | number; "images": string | number; "merged": string | number; "missing": string | number; "pages": string | number; "skipped": string | number };
   "import-markdown-title": {};
   "import-markdown-unavailable": {};
   "import-progress-close": {};
@@ -1441,11 +1441,13 @@ export interface MessageArgs {
   "import-progress-pending": { "count": string | number };
   "import-progress-review-duplicates": {};
   "import-progress-scanning": {};
+  "import-progress-status-duplicate": {};
   "import-progress-status-failed": {};
   "import-progress-status-imported": {};
   "import-progress-status-importing": {};
+  "import-progress-status-merged": {};
   "import-progress-status-skipped": {};
-  "import-progress-summary": { "failed": string | number; "imported": string | number; "skipped": string | number };
+  "import-progress-summary": { "failed": string | number; "imported": string | number; "merged": string | number; "skipped": string | number };
   "import-progress-tab-title": {};
   "import-progress-title": {};
   "import-rename-checking": {};

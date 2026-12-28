@@ -267,8 +267,8 @@
 
 - 导入 Markdown 文件或文件夹时，文件名（去掉 `.md` / `.markdown` 扩展名）符合当前图谱日志文件名格式的文件，写入配置的日志文件夹（默认 `journals/`）并按该日期的规范日志文件名命名，而不是生成 `pages/` 普通页面。
 - 同时覆盖单文件导入、文件夹根目录文件与子文件夹内的日期文件；子文件夹内的日期文件按日志日期身份导入，不拼接文件夹命名空间。普通文件名与非法日期保持原有页面 / 命名空间规则。
-- 冲突改名后名称符合日志格式时同样按日志处理；已存在同一天日志时，默认跳过并进入冲突改名流程；开启同名自动编号时原日志保持不变，新内容按 `日期 2` 普通页面导入，不生成重复日志文件。前端同名检查同时识别已有日志日期，使单文件导入也能进入改名对话框。
-- 实现：`crates/tine-graph-features/src/import_markdown.rs`、`src/importMarkdown.ts`、`src/importMarkdown.test.ts`。
+- 冲突改名后名称符合日志格式时同样按日志处理。同日期日志已存在时不再生成 `日期 2` 普通页面，也不参与自动编号：源日志内容与已有日志等价（忽略 YAML/Logseq 页头页属性、空大纲标记、块元数据、本地图片/页面链接写法差异）则跳过不导入；内容不同则把已有日志缺少的块/行追加合并进现有同日期日志（同一次导入中两个日期拼写如 `2026-12-18` 与 `2026_12_18` 也合并到同一日志），保留已有日志原文与 frontmatter；合并时追加内容中的本地资源引用规范改写为图谱 `assets/` 相对路径。结果包含 `pages_merged`，进度行区分“已合并到当日日志”与“当日日志内容重复”。前端同名检查同时识别已有日志日期，使单文件导入也能进入改名对话框；日志日期不参与同名自动编号。
+- 实现：`crates/tine-graph-features/src/import_markdown.rs`、`src/backendTypes.ts`、`src/importMarkdown.ts`、`src/components/MarkdownImportPanel.tsx`、`src/importMarkdown.test.ts`、`src/i18n/*`。
 
 ### REQ-IMPORT-04 导入 Logseq/Tine 图谱根目录时不把 pages/assets 当成嵌套页面
 

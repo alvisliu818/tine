@@ -8,7 +8,9 @@ import { openDuplicateAssetSettings } from "../ui";
 const STATUS_MESSAGE = {
   importing: "import-progress-status-importing",
   imported: "import-progress-status-imported",
+  merged: "import-progress-status-merged",
   skipped: "import-progress-status-skipped",
+  duplicate: "import-progress-status-duplicate",
   failed: "import-progress-status-failed",
 } as const;
 
@@ -69,6 +71,7 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
         <div class="markdown-import-summary">
           {t("import-progress-summary", {
             imported: current().counts.imported,
+            merged: current().merged ?? 0,
             skipped: current().counts.skipped,
             failed: current().counts.failed,
           })}

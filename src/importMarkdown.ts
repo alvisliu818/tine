@@ -82,6 +82,8 @@ export interface MarkdownImportView {
   running: boolean;
   items: MarkdownImportItem[];
   counts: { imported: number; skipped: number; failed: number };
+  /** Same-day journal files merged into an existing journal page. */
+  merged?: number;
   /** Duplicate documents/resources found right after this import finished. */
   duplicates?: MarkdownImportDuplicates | null;
 }
@@ -107,7 +109,7 @@ export function setMarkdownImportViewForTests(view: MarkdownImportView | null): 
 }
 
 function emptyImportView(source: string): MarkdownImportView {
-  return { source, total: 0, done: 0, running: true, items: [], counts: { imported: 0, skipped: 0, failed: 0 } };
+  return { source, total: 0, done: 0, running: true, items: [], counts: { imported: 0, skipped: 0, failed: 0 }, merged: 0 };
 }
 
 /** Fold one backend event into the panel. A page is keyed by its source file:
@@ -126,15 +128,17 @@ function applyImportProgress(source: string, progress: MarkdownImportProgress): 
   if (at >= 0) items[at] = item;
   else items.push(item);
   const counts = { imported: 0, skipped: 0, failed: 0 };
+  let merged = 0;
   let done = 0;
   for (const candidate of items) {
     if (candidate.status === "importing") continue;
     done += 1;
     if (candidate.status === "imported") counts.imported += 1;
-    else if (candidate.status === "skipped") counts.skipped += 1;
+    else if (candidate.status === "merged") merged += 1;
+    else if (candidate.status === "skipped" || candidate.status === "duplicate") counts.skipped += 1;
     else counts.failed += 1;
   }
-  setImportView({ ...view, total: progress.total, items, done, counts });
+  setImportView({ ...view, total: progress.total, items, done, counts, merged });
 }
 
 /** Stop the progress bar and let the result summary settle the counts. The
@@ -154,6 +158,7 @@ function finishImportView(
   const counts = result
     ? { imported: result.pages_imported, skipped: result.pages_skipped, failed: result.pages_failed }
     : view.counts;
+  const merged = result ? (result.pages_merged ?? 0) : (view.merged ?? 0);
   let items = view.items;
   if (result) {
     items = view.items.slice();
@@ -171,11 +176,12 @@ function finishImportView(
       for (const page of knownPages) addImported(page.relative, page.pageName);
     }
   }
-  const done = counts.imported + counts.skipped + counts.failed;
+  const done = counts.imported + merged + counts.skipped + counts.failed;
   setImportView({
     ...view,
     running: false,
     counts,
+    merged,
     items,
     done,
     total: Math.max(view.total, done),
@@ -254,6 +260,7 @@ function notifyImportResult(result: ImportMarkdownResult): void {
   const attention = result.pages_failed > 0 || result.images_missing > 0;
   pushToast(msg("import-markdown-result", {
     pages: result.pages_imported,
+    merged: result.pages_merged ?? 0,
     skipped: result.pages_skipped,
     failed: result.pages_failed,
     images: result.assets_imported + result.assets_reused,

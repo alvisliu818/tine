@@ -38,7 +38,7 @@ use std::path::{Component, Path, PathBuf};
 
 use tine_core::date::JournalFormat;
 use tine_core::model::BlockDto;
-use tine_store::{Area, Content, FileId, Input, PageHost, Resolved, Store, Why};
+use tine_store::{Area, Content, FileId, Input, PageHost, PageId, Resolved, Store, StoreError, Why};
 
 mod rewrite;
 use rewrite::rewrite_markdown;
@@ -56,7 +56,10 @@ const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg",
 pub struct ImportMarkdownResult {
     /// Pages created in the graph.
     pub pages_imported: usize,
-    /// Markdown files skipped because their page name already exists.
+    /// Same-day journal files merged into an existing journal page.
+    pub pages_merged: usize,
+    /// Markdown files skipped because their page name already exists or a
+    /// same-day journal already has the same content.
     pub pages_skipped: usize,
     /// Markdown files that could not be read or created.
     pub pages_failed: usize,
@@ -100,8 +103,12 @@ pub enum ImportMarkdownStatus {
     Importing,
     /// The page was created.
     Imported,
+    /// The file was merged into the existing same-day journal page.
+    Merged,
     /// The page name already exists (the file is a rename-and-import conflict).
     Skipped,
+    /// The same-day journal already contains this content.
+    Duplicate,
     /// The file could not be imported; `warning` says why.
     Failed,
 }
@@ -642,6 +649,9 @@ fn import_identity_key(name: &str, journal_format: &JournalFormat) -> String {
 /// What one candidate did, before the caller counts and reports it.
 enum CandidateOutcome {
     Imported,
+    Merged,
+    /// A same-day journal already held the same content; no rename conflict.
+    Duplicate,
     Skipped,
     Failed(String),
 }
@@ -675,6 +685,10 @@ fn import_candidates(
     let name_format = config.config.file_name_format;
     let journal_format = config.journal_format();
     let mut created: HashSet<String> = HashSet::new();
+    // Journals created earlier in this import are not in the `view` snapshot;
+    // track their actual page ids so a second spelling of the same day can
+    // still deduplicate or merge into that journal.
+    let mut created_journals: HashMap<String, PageId> = HashMap::new();
     let mut assets = AssetImporter {
         store,
         by_source: HashMap::new(),
@@ -690,7 +704,14 @@ fn import_candidates(
         // With auto-numbering on, a taken page name gets the first free
         // numbered variant (`Name 2`, `Name 3`, …); existing pages stay
         // untouched. Off, the candidate keeps its name and is skipped below.
-        let page_name = if options.auto_number && !candidate.page_name.is_empty() {
+        // A date-named file is a journal candidate: an existing same-day
+        // journal is deduplicated/merged instead, never auto-numbered into a
+        // second ordinary page.
+        let journal_candidate = journal_format.parse(&candidate.page_name).is_some();
+        let page_name = if options.auto_number
+            && !journal_candidate
+            && !candidate.page_name.is_empty()
+        {
             free_import_page_name(&candidate.page_name, &view, &created, &journal_format)
         } else {
             candidate.page_name.clone()
@@ -715,6 +736,7 @@ fn import_candidates(
             &images,
             &mut assets,
             &mut created,
+            &mut created_journals,
             &imported_at,
             name_format,
             &journal_format,
@@ -730,6 +752,14 @@ fn import_candidates(
                     page_name: page_name.clone(),
                 });
                 (ImportMarkdownStatus::Imported, None)
+            }
+            CandidateOutcome::Merged => {
+                result.pages_merged += 1;
+                (ImportMarkdownStatus::Merged, None)
+            }
+            CandidateOutcome::Duplicate => {
+                result.pages_skipped += 1;
+                (ImportMarkdownStatus::Duplicate, None)
             }
             CandidateOutcome::Skipped => {
                 result.pages_skipped += 1;
@@ -795,6 +825,7 @@ fn import_candidate(
     images: &ImageIndex,
     assets: &mut AssetImporter<'_>,
     created: &mut HashSet<String>,
+    created_journals: &mut HashMap<String, PageId>,
     imported_at: &str,
     name_format: tine_core::config::FileNameFormat,
     journal_format: &JournalFormat,
@@ -809,41 +840,73 @@ fn import_candidate(
         );
     }
     let key = import_identity_key(page_name, journal_format);
-    if created.contains(&key) || !matches!(view.resolve(page_name, false), Resolved::Absent { .. })
+    let journal_day = journal_format.parse(page_name);
+    let existing_journal = if journal_day.is_some() {
+        created_journals.get(&key).cloned().or_else(|| {
+            match view.resolve(page_name, false) {
+                Resolved::Existing { id, .. } => Some(id),
+                _ => None,
+            }
+        })
+    } else {
+        None
+    };
+    if journal_day.is_none()
+        && (created.contains(&key) || !matches!(view.resolve(page_name, false), Resolved::Absent { .. }))
     {
         return (CandidateOutcome::Skipped, 0);
     }
     let path = &candidate.path;
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) => return (CandidateOutcome::Failed(format!("{relative}: {error}")), 0),
-    };
-    if !metadata.is_file() {
-        return (
-            CandidateOutcome::Failed(format!("{relative}: not a regular file")),
-            0,
-        );
-    }
-    if metadata.len() > MAX_PAGE_BYTES {
-        return (
-            CandidateOutcome::Failed(format!("{relative}: file exceeds the 64 MiB page limit")),
-            0,
-        );
-    }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return (CandidateOutcome::Failed(format!("{relative}: {error}")), 0),
-    };
-    let text = match String::from_utf8(bytes) {
+    let text = match read_candidate_markdown(candidate) {
         Ok(text) => text,
-        Err(_) => {
-            return (
-                CandidateOutcome::Failed(format!("{relative}: not UTF-8 text")),
-                0,
-            )
-        }
+        Err(outcome) => return (outcome, 0),
     };
-    let (area, encoded) = match journal_format.parse(page_name) {
+    if let Some(existing) = existing_journal {
+        let (bytes, _) = match store.read(&existing.file(), None) {
+            Ok(read) => read,
+            Err(error) => {
+                return (
+                    CandidateOutcome::Failed(format!("{relative}: {error:?}")),
+                    0,
+                )
+            }
+        };
+        let existing_text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => {
+                return (
+                    CandidateOutcome::Failed(format!(
+                        "{relative}: existing journal {} is not UTF-8",
+                        existing.as_str()
+                    )),
+                    0,
+                )
+            }
+        };
+        // Compare the source as written first: equivalent image/link spelling
+        // and outline bullets must not turn an unchanged day into a merge.
+        if journal_content_equal(&existing_text, &text) {
+            return (CandidateOutcome::Duplicate, 0);
+        }
+        let (rewritten, _missing) = rewrite_markdown(
+            &text,
+            path,
+            source_root,
+            images,
+            assets,
+            existing.as_str(),
+            contained,
+        );
+        let (_, body) = split_import_header(&rewritten);
+        let body = normalize_graph_asset_links(body, existing.as_str());
+        let outcome = match merge_journal_page(store, host, &existing, &body) {
+            Ok(JournalMergeOutcome::Duplicate) => CandidateOutcome::Duplicate,
+            Ok(JournalMergeOutcome::Merged) => CandidateOutcome::Merged,
+            Err(error) => CandidateOutcome::Failed(format!("{relative}: {error}")),
+        };
+        return (outcome, 0);
+    }
+    let (area, encoded) = match journal_day {
         Some(day) => (
             Area::Journals,
             format!("{}.md", journal_format.file_stem(day)),
@@ -887,6 +950,11 @@ fn import_candidate(
     let content = apply_page_template(&content, template_blocks, page_name);
     let outcome = match create_page_if_absent(store, host, &id, content.into_bytes()) {
         Ok(CreateOutcome::Created) => {
+            if journal_day.is_some() {
+                if let Some(page) = store.as_page(&id) {
+                    created_journals.insert(key.clone(), page);
+                }
+            }
             created.insert(key);
             CandidateOutcome::Imported
         }
@@ -894,6 +962,470 @@ fn import_candidate(
         Err(error) => CandidateOutcome::Failed(format!("{relative}: {error}")),
     };
     (outcome, missing)
+}
+
+enum JournalMergeOutcome {
+    Duplicate,
+    Merged,
+}
+
+fn read_candidate_markdown(candidate: &MarkdownCandidate) -> Result<String, CandidateOutcome> {
+    let relative = &candidate.relative;
+    let metadata = fs::metadata(&candidate.path)
+        .map_err(|error| CandidateOutcome::Failed(format!("{relative}: {error}")))?;
+    if !metadata.is_file() {
+        return Err(CandidateOutcome::Failed(format!(
+            "{relative}: not a regular file"
+        )));
+    }
+    if metadata.len() > MAX_PAGE_BYTES {
+        return Err(CandidateOutcome::Failed(format!(
+            "{relative}: file exceeds the 64 MiB page limit"
+        )));
+    }
+    let bytes = fs::read(&candidate.path)
+        .map_err(|error| CandidateOutcome::Failed(format!("{relative}: {error}")))?;
+    String::from_utf8(bytes)
+        .map_err(|_| CandidateOutcome::Failed(format!("{relative}: not UTF-8 text")))
+}
+
+/// Same-day journal content comparison: canonical lines ignore outline
+/// markers, block metadata, image directory depth/link spelling and equivalent
+/// local page links, so migrated Logseq/Obsidian versions of one day count as
+/// the same content before any asset rewriting is attempted.
+fn journal_content_equal(existing: &str, source: &str) -> bool {
+    let mut left = journal_canonical_lines(existing);
+    let mut right = journal_canonical_lines(source);
+    left.sort();
+    right.sort();
+    left == right
+}
+
+fn journal_canonical_lines(content: &str) -> Vec<String> {
+    let (_, body) = split_import_header(content);
+    body.lines().filter_map(journal_canonical_line).collect()
+}
+
+fn journal_canonical_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed == "---" || is_journal_metadata_line(trimmed) {
+        return None;
+    }
+    let content = strip_journal_list_marker(trimmed).unwrap_or(trimmed).trim();
+    if content.is_empty() || content == "---" || is_journal_metadata_line(content) {
+        return None;
+    }
+    let normalized = normalize_journal_links(content).trim().to_owned();
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+/// Logseq block metadata and stray YAML frontmatter keys left in a body after
+/// a malformed or repeated Obsidian frontmatter block. They are page/block
+/// properties, not content, and should not force a merge.
+fn is_journal_metadata_line(line: &str) -> bool {
+    if is_logseq_block_metadata(line) {
+        return true;
+    }
+    let trimmed = line.trim();
+    let Some(colon) = trimmed.find(':') else {
+        return false;
+    };
+    let key = trimmed[..colon].trim();
+    matches!(
+        key,
+        "created" | "updated" | "tags" | "cssclass" | "source" | "parent" | "aliases"
+    )
+}
+
+fn strip_journal_list_marker(text: &str) -> Option<&str> {
+    let first = text.chars().next()?;
+    if matches!(first, '-' | '+' | '*') {
+        let rest = &text[first.len_utf8()..];
+        if rest.is_empty() {
+            return Some("");
+        }
+        if rest.starts_with([' ', '\t']) {
+            return Some(rest.trim_start());
+        }
+        return None;
+    }
+    if first.is_ascii_digit() {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        let rest = &text[digits..];
+        if let Some(delimiter) = rest.chars().next().filter(|c| matches!(c, '.' | ')')) {
+            let after = &rest[delimiter.len_utf8()..];
+            if after.is_empty() {
+                return Some("");
+            }
+            if after.starts_with([' ', '\t']) {
+                return Some(after.trim_start());
+            }
+        }
+    }
+    None
+}
+
+fn normalize_journal_links(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    while at < chars.len() {
+        if chars[at] == '!' && at + 2 < chars.len() && chars[at + 1] == '[' && chars[at + 2] == '[' {
+            if let Some(end) = find_chars(&chars, at + 3, &[']', ']']) {
+                let inner: String = chars[at + 3..end].iter().collect();
+                let target = inner.split('|').next().unwrap_or(&inner);
+                if !is_remote_journal_target(target) {
+                    out.push_str("![img](assets/");
+                    out.push_str(&journal_target_basename(target, false));
+                    out.push(')');
+                    at = end + 2;
+                    continue;
+                }
+            }
+        }
+        if chars[at] == '!' && at + 1 < chars.len() && chars[at + 1] == '[' {
+            if let Some(bracket) = find_chars(&chars, at + 2, &[']', '(']) {
+                if let Some(end) = find_chars(&chars, bracket + 2, &[')']) {
+                    let target: String = chars[bracket + 2..end].iter().collect();
+                    let target = journal_link_destination(&target);
+                    if !target.is_empty() && !is_remote_journal_target(&target) {
+                        out.push_str("![img](assets/");
+                        out.push_str(&journal_target_basename(&target, false));
+                        out.push(')');
+                        at = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        if chars[at] == '[' && at + 1 < chars.len() && chars[at + 1] == '[' {
+            if let Some(end) = find_chars(&chars, at + 2, &[']', ']']) {
+                let inner: String = chars[at + 2..end].iter().collect();
+                let target = inner.split('|').next().unwrap_or(&inner);
+                if !is_remote_journal_target(target) {
+                    out.push_str("[[L:");
+                    out.push_str(&journal_target_basename(target, true));
+                    out.push_str("]]");
+                    at = end + 2;
+                    continue;
+                }
+            }
+        }
+        if chars[at] == '[' && at + 1 < chars.len() && chars[at + 1] != '[' {
+            if let Some(bracket) = find_chars(&chars, at + 1, &[']', '(']) {
+                if let Some(end) = find_chars(&chars, bracket + 2, &[')']) {
+                    let target: String = chars[bracket + 2..end].iter().collect();
+                    let target = journal_link_destination(&target);
+                    if !target.is_empty() && !is_remote_journal_target(&target) {
+                        out.push_str("[[L:");
+                        out.push_str(&journal_target_basename(&target, true));
+                        out.push_str("]]");
+                        at = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[at]);
+        at += 1;
+    }
+    out
+}
+
+fn find_chars(chars: &[char], from: usize, pattern: &[char]) -> Option<usize> {
+    if pattern.is_empty() || chars.len() < pattern.len() {
+        return None;
+    }
+    (from..=chars.len() - pattern.len())
+        .find(|&index| chars[index..index + pattern.len()] == *pattern)
+}
+
+fn journal_link_destination(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let trimmed = trimmed
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(trimmed);
+    match trimmed.find(char::is_whitespace) {
+        Some(at) => {
+            let rest = trimmed[at..].trim();
+            // `path "optional title"` drops the title; an unescaped space in a
+            // bare local file name stays part of the path.
+            if rest.starts_with('"') || rest.starts_with('\'') || rest.starts_with('(') {
+                trimmed[..at].trim().to_owned()
+            } else {
+                trimmed.to_owned()
+            }
+        }
+        None => trimmed.to_owned(),
+    }
+}
+
+fn is_remote_journal_target(raw: &str) -> bool {
+    let target = raw.trim().trim_end_matches('\\');
+    target.is_empty()
+        || target.starts_with('#')
+        || target.starts_with('/')
+        || target.starts_with("http://")
+        || target.starts_with("https://")
+        || target.starts_with("mailto:")
+        || target.starts_with("data:")
+        || target.starts_with("file:")
+}
+
+fn journal_target_basename(raw: &str, strip_markdown_extension: bool) -> String {
+    let target = raw
+        .trim()
+        .trim_end_matches('\\')
+        .trim_matches('"')
+        .split(['#', '?'])
+        .next()
+        .unwrap_or("");
+    let decoded = percent_decode(target).replace('\\', "/");
+    let mut base = decoded.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if strip_markdown_extension {
+        if let Some(stripped) = base
+            .strip_suffix(".md")
+            .or_else(|| base.strip_suffix(".markdown"))
+            .or_else(|| base.strip_suffix(".MD"))
+        {
+            base = stripped;
+        }
+    }
+    base.to_owned()
+}
+
+fn looks_like_asset_target(target: &str) -> bool {
+    let base = journal_target_basename(target, false).to_ascii_lowercase();
+    let Some((_, extension)) = base.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        extension,
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "svg"
+            | "bmp"
+            | "avif"
+            | "ico"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "m4v"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "ogg"
+            | "flac"
+            | "pdf"
+    )
+}
+
+/// Journal imports merge into an existing page in `<graph>/journals`. Raw
+/// Markdown/Logseq asset paths from a source folder (for example
+/// `assets/2024-01-02/foo.png` or `![[foo.png]]`) are not valid from that
+/// location, so normalize every local media reference to the graph's
+/// `<graph>/assets/<basename>` layout. This keeps appended blocks renderable
+/// even when the source asset file was already missing during import.
+fn normalize_graph_asset_links(text: &str, page: &str) -> String {
+    let depth = page.matches('/').count();
+    let prefix = format!("{}assets/", "../".repeat(depth));
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    while at < chars.len() {
+        if chars[at] == '!' && at + 2 < chars.len() && chars[at + 1] == '[' && chars[at + 2] == '[' {
+            if let Some(end) = find_chars(&chars, at + 3, &[']', ']']) {
+                let inner: String = chars[at + 3..end].iter().collect();
+                let target = inner.split('|').next().unwrap_or(&inner);
+                if !is_remote_journal_target(target) && looks_like_asset_target(target) {
+                    let base = journal_target_basename(target, false);
+                    if !base.is_empty() {
+                        let alt = inner
+                            .split_once('|')
+                            .map(|(_, alt)| alt.trim())
+                            .filter(|alt| !alt.is_empty() && !alt.chars().all(|c| c.is_ascii_digit()))
+                            .unwrap_or(&base);
+                        out.push_str("![");
+                        out.push_str(alt);
+                        out.push_str("](");
+                        out.push_str(&prefix);
+                        out.push_str(&base);
+                        out.push(')');
+                        at = end + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        if chars[at] == '!' && at + 1 < chars.len() && chars[at + 1] == '[' {
+            if let Some(bracket) = find_chars(&chars, at + 2, &[']', '(']) {
+                if let Some(end) = find_chars(&chars, bracket + 2, &[')']) {
+                    let alt: String = chars[at + 2..bracket].iter().collect();
+                    let raw: String = chars[bracket + 2..end].iter().collect();
+                    let target = journal_link_destination(&raw);
+                    if !target.is_empty() && !is_remote_journal_target(&target) {
+                        let base = journal_target_basename(&target, false);
+                        if !base.is_empty() {
+                            out.push_str("![");
+                            out.push_str(&alt);
+                            out.push_str("](");
+                            out.push_str(&prefix);
+                            out.push_str(&base);
+                            out.push(')');
+                            at = end + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.push(chars[at]);
+        at += 1;
+    }
+    out
+}
+
+fn merged_journal_text(existing: &str, source_body: &str) -> Option<String> {
+    let existing_lines = journal_canonical_lines(existing);
+    let existing_set: HashSet<String> = existing_lines.into_iter().collect();
+    let source_lines = journal_canonical_lines(source_body);
+    if !source_lines
+        .iter()
+        .any(|line| !existing_set.contains(line))
+    {
+        return None;
+    }
+    let appended = if has_markdown_outline_markers(source_body) {
+        let indent = tine_core::doc::SerializeOpts::detect(Some(existing)).indent;
+        let blocks = import_body_blocks(source_body);
+        let mut seen = existing_set;
+        let mut lines = Vec::new();
+        collect_missing_journal_blocks(&blocks, &mut seen, &indent, &mut lines);
+        if lines.is_empty() {
+            return None;
+        }
+        lines.join("\n")
+    } else {
+        let mut seen = existing_set;
+        let mut lines = Vec::new();
+        for raw in source_body.lines() {
+            if let Some(canonical) = journal_canonical_line(raw) {
+                if seen.insert(canonical) {
+                    lines.push(raw.trim_end().to_owned());
+                }
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        lines.join("\n")
+    };
+    let eol = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut next = existing.trim_end_matches(['\r', '\n']).to_owned();
+    if !next.is_empty() {
+        next.push_str(eol);
+        next.push_str(eol);
+    }
+    next.push_str(&appended.replace('\n', eol));
+    next.push_str(eol);
+    Some(next)
+}
+
+fn collect_missing_journal_blocks(
+    blocks: &[BlockDto],
+    seen: &mut HashSet<String>,
+    indent: &str,
+    out: &mut Vec<String>,
+) {
+    for block in blocks {
+        let own = journal_canonical_lines(&block.raw);
+        if own.iter().any(|line| !seen.contains(line)) {
+            let clean = clean_journal_block(block);
+            let mut emitted = Vec::new();
+            emit_template_block(&clean, 0, indent, &mut emitted);
+            if !emitted.is_empty() {
+                out.extend(emitted);
+            }
+            mark_journal_block_lines(block, seen);
+        } else {
+            collect_missing_journal_blocks(&block.children, seen, indent, out);
+        }
+    }
+}
+
+fn mark_journal_block_lines(block: &BlockDto, seen: &mut HashSet<String>) {
+    for line in journal_canonical_lines(&block.raw) {
+        seen.insert(line);
+    }
+    for child in &block.children {
+        mark_journal_block_lines(child, seen);
+    }
+}
+
+fn clean_journal_block(block: &BlockDto) -> BlockDto {
+    let raw = block
+        .raw
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !is_journal_metadata_line(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    BlockDto {
+        raw,
+        children: block.children.iter().map(clean_journal_block).collect(),
+        ..block.clone()
+    }
+}
+
+fn merge_journal_page(
+    store: &Store,
+    host: &PageHost,
+    page: &PageId,
+    source_body: &str,
+) -> io::Result<JournalMergeOutcome> {
+    let mut outcome = JournalMergeOutcome::Merged;
+    crate::retained::operation(
+        host,
+        Input::Flush,
+        std::slice::from_ref(page),
+        "merging a journal import",
+        "the journal changed repeatedly during the import",
+        crate::retained::unsaved,
+        || {
+            outcome = JournalMergeOutcome::Merged;
+            let (bytes, rev) = match store.read(&page.file(), None) {
+                Ok(read) => read,
+                Err(StoreError::NotFound(_)) => {
+                    outcome = JournalMergeOutcome::Duplicate;
+                    return Ok(None);
+                }
+                Err(error) => return Err(crate::store_error(error)),
+            };
+            let existing = std::str::from_utf8(&bytes).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "journal page is not valid UTF-8")
+            })?;
+            if journal_content_equal(existing, source_body) {
+                outcome = JournalMergeOutcome::Duplicate;
+                return Ok(None);
+            }
+            let Some(next) = merged_journal_text(existing, source_body) else {
+                outcome = JournalMergeOutcome::Duplicate;
+                return Ok(None);
+            };
+            let mut tx = store.page_plan(Some(tine_store::EditKind::ReplacePage));
+            tx.replace_page_bytes(page, rev, next.into_bytes());
+            let op = crate::retained::plan(tx)?;
+            Ok(Some(op))
+        },
+    )?;
+    Ok(outcome)
 }
 
 /// Page property recording when this import ran (local wall-clock time,
@@ -2981,7 +3513,80 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_journal_day_is_skipped_and_auto_number_keeps_it_intact() {
+    fn same_day_journal_duplicate_content_is_skipped_and_different_content_is_merged() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("2026_12_18.md"), "- original\n- new line\n").unwrap();
+        let journal = fixture.graph_root.join("journals/2026_12_18.md");
+        fs::write(&journal, "- original\n").unwrap();
+
+        let merged = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(merged.pages_imported, 0, "{merged:?}");
+        assert_eq!(merged.pages_merged, 1);
+        assert_eq!(merged.pages_skipped, 0);
+        assert!(merged.conflicts.is_empty());
+        let after_merge = fs::read_to_string(&journal).unwrap();
+        assert!(after_merge.contains("- original"), "{after_merge}");
+        assert!(after_merge.contains("- new line"), "{after_merge}");
+        assert!(!fixture.graph_root.join("journals/2026-12-18.md").exists());
+
+        // Re-importing the same source now finds every incoming line already in
+        // the journal: skipped as duplicate, never listed as a rename conflict.
+        let duplicate = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(duplicate.pages_imported, 0, "{duplicate:?}");
+        assert_eq!(duplicate.pages_merged, 0);
+        assert_eq!(duplicate.pages_skipped, 1);
+        assert!(duplicate.conflicts.is_empty());
+        assert_eq!(fs::read_to_string(&journal).unwrap(), after_merge);
+    }
+
+    #[test]
+    fn merged_journal_normalizes_appended_local_asset_links_to_graph_assets() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("2026_12_18.md"),
+            "- ![pic](assets/2026-12-18/pic.png)\n- ![[other.png]]\n",
+        )
+        .unwrap();
+        let journal = fixture.graph_root.join("journals/2026_12_18.md");
+        fs::write(&journal, "- original\n").unwrap();
+
+        let merged = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(merged.pages_merged, 1, "{merged:?}");
+        let text = fs::read_to_string(&journal).unwrap();
+        assert!(text.contains("![pic](../assets/pic.png)"), "{text}");
+        assert!(text.contains("![other.png](../assets/other.png)"), "{text}");
+        assert!(!text.contains("assets/2026-12-18/pic.png"), "{text}");
+    }
+
+    #[test]
+    fn auto_number_does_not_split_an_existing_journal_day_into_a_numbered_page() {
         let fixture = fixture();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("vault");
@@ -2990,26 +3595,7 @@ mod tests {
         let journal = fixture.graph_root.join("journals/2026_12_18.md");
         fs::write(&journal, "- original\n").unwrap();
 
-        let skipped = import_markdown_folder(
-            &fixture.store,
-            &fixture.host,
-            &fixture.graph_root,
-            &source,
-            None,
-        )
-        .unwrap();
-        assert_eq!(skipped.pages_imported, 0, "{skipped:?}");
-        assert_eq!(skipped.pages_skipped, 1);
-        assert_eq!(
-            skipped.conflicts,
-            [MarkdownImportConflict {
-                relative: "2026_12_18.md".into(),
-                page_name: "2026_12_18".into(),
-            }]
-        );
-        assert_eq!(fs::read_to_string(&journal).unwrap(), "- original\n");
-
-        let numbered = import_markdown_folder_with_progress_options(
+        let merged = import_markdown_folder_with_progress_options(
             &fixture.store,
             &fixture.host,
             &fixture.graph_root,
@@ -3020,15 +3606,21 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(numbered.pages_imported, 1, "{numbered:?}");
-        assert_eq!(numbered.pages_skipped, 0);
-        assert_eq!(numbered.pages[0].page_name, "2026_12_18 2");
-        assert_eq!(fs::read_to_string(&journal).unwrap(), "- original\n");
-        assert!(page_text(&fixture, "2026_12_18 2").contains("# Duplicate day\n"));
+        assert_eq!(merged.pages_imported, 0, "{merged:?}");
+        assert_eq!(merged.pages_merged, 1);
+        assert_eq!(merged.pages_skipped, 0);
+        assert!(merged.conflicts.is_empty());
+        let text = fs::read_to_string(&journal).unwrap();
+        assert!(text.contains("original"), "{text}");
+        assert!(text.contains("Duplicate day"), "{text}");
+        assert!(matches!(
+            fixture.store.whole_graph().unwrap().resolve("2026_12_18 2", false),
+            Resolved::Absent { .. }
+        ));
     }
 
     #[test]
-    fn auto_numbers_a_second_spelling_of_the_same_journal_day_in_one_import() {
+    fn a_second_spelling_of_the_same_journal_day_is_merged_in_one_import() {
         let fixture = fixture();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("vault");
@@ -3047,11 +3639,17 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(result.pages_imported, 2, "{result:?}");
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.pages_merged, 1, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
         let day = fs::read_to_string(fixture.graph_root.join("journals/2026_12_18.md")).unwrap();
-        assert!(day.contains("# First spelling\n"), "{day}");
-        assert!(page_text(&fixture, "2026-12-18 2").contains("# Second spelling\n"));
+        assert!(day.contains("First spelling"), "{day}");
+        assert!(day.contains("Second spelling"), "{day}");
         assert!(!fixture.graph_root.join("journals/2026-12-18.md").exists());
+        assert!(matches!(
+            fixture.store.whole_graph().unwrap().resolve("2026-12-18 2", false),
+            Resolved::Absent { .. }
+        ));
     }
 
     #[test]

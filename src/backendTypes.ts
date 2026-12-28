@@ -299,6 +299,8 @@ export interface MarkdownImportConflict {
 /** Summary of a Markdown import (Tauri command `import_markdown_folder*`). */
 export interface ImportMarkdownResult {
   pages_imported: number;
+  /** Same-day journal files whose new content was merged into an existing journal page. */
+  pages_merged?: number;
   pages_skipped: number;
   pages_failed: number;
   assets_imported: number;
@@ -317,7 +319,7 @@ export interface MarkdownImportProgress {
   total: number;
   relative: string;
   page_name: string;
-  status: "importing" | "imported" | "skipped" | "failed";
+  status: "importing" | "imported" | "merged" | "skipped" | "duplicate" | "failed";
   warning: string | null;
 }
 

@@ -89,7 +89,7 @@ it("shows the summary when the import ends, and the close button dismisses the p
     counts: { imported: 1, skipped: 1, failed: 0 },
   });
   dispose = render(() => <MarkdownImportPanel />, document.body);
-  expect(document.body.textContent).toContain("Finished: 1 imported, 1 skipped, 0 failed.");
+  expect(document.body.textContent).toContain("Finished: 1 imported, 0 merged, 1 skipped, 0 failed.");
   document.querySelector<HTMLButtonElement>(".markdown-import-close")!.click();
   expect(document.querySelector(".markdown-import-panel")).toBeNull();
 });
