@@ -114,6 +114,126 @@ it("merges a duplicate group into the chosen keeper with link rewriting", async 
   } finally { dispose(); }
 });
 
+it("merges every duplicate group in sequence and rescans after confirmation", async () => {
+  flush.mockResolvedValue(true);
+  const scan = vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([REFERENCED_GROUP, FULLY_REFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets")
+    .mockResolvedValueOnce({
+      keeper: "photo.png", rewrittenPages: 1, rewrittenLinks: 1,
+      trashed: ["photo-copy.png"], kept: [], failed: [],
+    })
+    .mockResolvedValueOnce({
+      keeper: "ref-one.png", rewrittenPages: 1, rewrittenLinks: 1,
+      trashed: ["ref-two.png"], kept: [], failed: [],
+    });
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("ref-two.png"));
+    const mergeAll = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Merge all groups (2)")!;
+    expect(mergeAll).toBeDefined();
+    mergeAll.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toContain("2 duplicate groups");
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledTimes(2));
+    expect(merge.mock.calls[0]).toEqual(["photo.png", ["photo-copy.png"], expect.any(Number)]);
+    expect(merge.mock.calls[1]).toEqual(["ref-one.png", ["ref-two.png"], expect.any(Number)]);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(root.textContent).toContain("No duplicate media"));
+    expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Merged 2 duplicate groups"))).toBe(true);
+  } finally { dispose(); }
+});
+
+it("keeps merging remaining duplicate groups when one group fails", async () => {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([REFERENCED_GROUP, FULLY_REFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets")
+    .mockRejectedValueOnce(new Error("disk busy"))
+    .mockResolvedValueOnce({
+      keeper: "ref-one.png", rewrittenPages: 0, rewrittenLinks: 0,
+      trashed: ["ref-two.png"], kept: [], failed: [],
+    });
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("ref-two.png"));
+    ([...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Merge all groups (2)")!).click();
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "error" && toast.message.includes("Couldn't merge 1 duplicate copies"))).toBe(true));
+  } finally { dispose(); }
+});
+
+it("shows merge-all progress and finishes after Settings closes", async () => {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([REFERENCED_GROUP, FULLY_REFERENCED_GROUP])
+    .mockResolvedValue([]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  let finishFirst!: (value: {
+    keeper: string; rewrittenPages: number; rewrittenLinks: number;
+    trashed: string[]; kept: string[]; failed: string[];
+  }) => void;
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets")
+    .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+    .mockResolvedValueOnce({
+      keeper: "ref-one.png", rewrittenPages: 0, rewrittenLinks: 0,
+      trashed: ["ref-two.png"], kept: [], failed: [],
+    });
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("ref-two.png"));
+    ([...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Merge all groups (2)")!).click();
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(root.textContent).toContain("Merging duplicate groups… 0 / 2"));
+    closeSettings();
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Merge all groups"));
+    finishFirst({
+      keeper: "photo.png", rewrittenPages: 1, rewrittenLinks: 1,
+      trashed: ["photo-copy.png"], kept: [], failed: [],
+    });
+    await vi.waitFor(() => expect(merge).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Merged 2 duplicate groups"))).toBe(true));
+  } finally { dispose(); }
+});
+
+it("does not merge duplicate groups when the confirmation is cancelled", async () => {
+  flush.mockResolvedValue(true);
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP]);
+  vi.spyOn(backend(), "assetTrashStats").mockResolvedValue(EMPTY_TRASH);
+  const confirm = vi.spyOn(backend(), "confirm").mockResolvedValue(false);
+  const merge = vi.spyOn(backend(), "mergeDuplicateAssets");
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    await vi.waitFor(() => expect(scanButton(root)).toBeDefined());
+    scanButton(root)!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("photo-copy.png"));
+    ([...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Merge all groups (1)")!).click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(merge).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
 it("scans duplicate assets automatically when opened from a block duplicate row", async () => {
   flush.mockResolvedValue(true);
   const scan = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([REFERENCED_GROUP]);

@@ -72,6 +72,7 @@ page-ui-similar-topic = Related topic
 page-ui-similar-open-overview = All similar pages
 page-ui-similar-ignore = Ignore this pair
 page-ui-similar-compare = Compare this pair side by side
+page-ui-similar-merge = Merge this page into the current page…
 page-ui-similar-ignore-toast = Ignored similarity with { $name }.
 page-ui-similar-ignore-cluster-toast = Ignored { $count } similar-page links.
 # Duplicate-resource hints under a block that references an asset.

@@ -107,6 +107,7 @@ page-ui-similar-topic = 主题相近
 page-ui-similar-open-overview = 全部相似文档
 page-ui-similar-ignore = 忽略此关联
 page-ui-similar-compare = 并排对比这两个文件
+page-ui-similar-merge = 将这篇文档合并到当前文档…
 page-ui-similar-ignore-toast = 已忽略与 { $name } 的相似关联。
 page-ui-similar-ignore-cluster-toast = 已忽略 { $count } 条相似文档关联。
 # 引用资源的块内容下方的重复资源提示。

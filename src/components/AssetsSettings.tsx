@@ -44,6 +44,7 @@ interface TrashAllJob {
 }
 const [trashJob, setTrashJob] = graphScopedSignal<TrashAllJob>("binding");
 const [dedupeJob, setDedupeJob] = graphScopedSignal<TrashAllJob>("binding");
+const [mergeAllJob, setMergeAllJob] = graphScopedSignal<{ total: number; done: number }>("binding");
 let trashJobSeq = 0;
 let dedupeJobSeq = 0;
 
@@ -62,6 +63,83 @@ function duplicateCleanupNames(group: DuplicateAssetGroup): string[] {
 
 function duplicateKeeperName(group: DuplicateAssetGroup): string | null {
   return group.copies.some((copy) => copy.referenced) ? null : orderedCopies(group)[0]?.name ?? null;
+}
+
+function defaultMergeKeeperName(group: DuplicateAssetGroup): string {
+  const ordered = orderedCopies(group);
+  return (ordered.find((copy) => copy.referenced) ?? ordered[0])?.name ?? "";
+}
+
+/** Merge every shown duplicate group in sequence, keeping the first referenced
+ *  copy (otherwise the first file) and rewriting links through the guarded
+ *  backend. Runs at module scope so closing Settings does not interrupt it;
+ *  one failed group is reported and the rest still run. */
+async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<void> {
+  if (mergeAllJob() !== null || trashJob() !== null || dedupeJob() !== null || groups.length === 0) return;
+  const binding = captureBinding();
+  const owner = bindingOwner();
+  if (!owner()) return refuseStaleWrite("Merging duplicate assets");
+  const total = groups.length;
+  const totals = { groups: 0, copies: 0, pages: 0, links: 0, kept: 0, failed: 0 };
+  setMergeAllJob({ total, done: 0 });
+  try {
+    if (!(await flushAll())) {
+      if (bindingCurrent(binding)) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
+      return;
+    }
+    for (let index = 0; index < groups.length; index++) {
+      if (!bindingCurrent(binding)) return;
+      const group = groups[index];
+      const keeper = defaultMergeKeeperName(group);
+      const others = group.copies.map((copy) => copy.name).filter((name) => name !== keeper);
+      if (!keeper || others.length === 0) {
+        if (bindingCurrent(binding)) setMergeAllJob({ total, done: index + 1 });
+        continue;
+      }
+      try {
+        const result = await writeOwned(owner, backend().mergeDuplicateAssets(keeper, others, binding.backendGeneration));
+        if (result.kind === "stale") return;
+        const outcome = result.value;
+        if (outcome.trashed.length > 0 || outcome.rewrittenPages > 0) totals.groups++;
+        totals.copies += outcome.trashed.length;
+        totals.pages += outcome.rewrittenPages;
+        totals.links += outcome.rewrittenLinks;
+        totals.kept += outcome.kept.length;
+        totals.failed += outcome.failed.length;
+      } catch {
+        totals.failed += others.length;
+      }
+      if (bindingCurrent(binding)) setMergeAllJob({ total, done: index + 1 });
+    }
+    refreshDuplicateAssetIndex();
+    try {
+      const rescanned = await readOwned(owner, backend().listDuplicateAssets());
+      if (rescanned.kind === "current") setDuplicateScan(rescanned.value);
+    } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    if (orphanScan() !== null) {
+      try {
+        const rescanned = await readOwned(owner, backend().listOrphanAssets());
+        if (rescanned.kind === "current") setOrphanScan(rescanned.value);
+      } catch (error) { if (bindingCurrent(binding)) reportUiFailure("asset-inventory", error); }
+    }
+    await refreshTrashStats();
+    if (bindingCurrent(binding)) {
+      if (totals.groups > 0 || totals.copies > 0 || totals.pages > 0) {
+        pushToast(msg("settings-ui-duplicate-merge-all-done", {
+          groups: totals.groups,
+          copies: totals.copies,
+          pages: totals.pages,
+          links: totals.links,
+        }), "success");
+      }
+      if (totals.kept > 0) pushToast(msg("settings-ui-duplicate-merge-kept", { count: totals.kept }), "info");
+      if (totals.failed > 0) pushToast(msg("settings-ui-duplicate-merge-all-failed", { count: totals.failed }), "error");
+    }
+  } catch {
+    if (bindingCurrent(binding)) pushToast(msg("settings-ui-duplicate-merge-all-error"), "error");
+  } finally {
+    if (bindingCurrent(binding)) setMergeAllJob(null);
+  }
 }
 
 function removeDuplicateCopy(name: string): void {
@@ -216,7 +294,8 @@ export function AssetsTab(): JSX.Element {
   const [mergeBusy, setMergeBusy] = createSignal(false);
   const trashingAll = () => trashJob() !== null;
   const deduping = () => dedupeJob() !== null;
-  const actionBusy = () => busy() || dupBusy() || trashingAll() || deduping() || mergeBusy();
+  const mergingAll = () => mergeAllJob() !== null;
+  const actionBusy = () => busy() || dupBusy() || trashingAll() || deduping() || mergingAll() || mergeBusy();
   const scanned = () => orphanScan() !== null;
   const dupScanned = () => duplicateScan() !== null;
   const [visibleRows, setVisibleRows] = createSignal(ORPHAN_PAGE_ROWS);
@@ -268,7 +347,7 @@ export function AssetsTab(): JSX.Element {
   };
 
   const refresh = async () => {
-    if (dupBusy() || deduping() || mergeBusy()) return;
+    if (dupBusy() || deduping() || mergingAll() || mergeBusy()) return;
     const owner = latestOwner(requests, "scan", graphOwner(() => alive));
     setBusy(true);
     try {
@@ -291,7 +370,7 @@ export function AssetsTab(): JSX.Element {
   };
 
   const refreshDuplicates = async () => {
-    if (busy() || trashingAll() || deduping() || mergeBusy()) return;
+    if (busy() || trashingAll() || deduping() || mergingAll() || mergeBusy()) return;
     const owner = latestOwner(requests, "duplicates", graphOwner(() => alive));
     setDupBusy(true);
     try {
@@ -366,6 +445,22 @@ export function AssetsTab(): JSX.Element {
       if (alive) setMergeBusy(false);
     }
   };
+  const mergeAllGroups = async () => {
+    const groups = duplicateGroups();
+    if (!groups.length || actionBusy()) return;
+    if (duplicateScan() === null) return refuseStaleWrite("Merging duplicate assets");
+    const binding = captureBinding();
+    const owner = bindingOwner();
+    if (!owner()) return refuseStaleWrite("Merging duplicate assets");
+    const confirmed = await readOwned(owner, backend().confirm(
+      t("settings-ui-duplicate-merge-all-confirm", { count: groups.length }),
+      { okLabel: t("settings-ui-duplicate-merge-all-ok"), cancelLabel: t("confirm-cancel") },
+    ));
+    if (confirmed.kind === "stale" || !confirmed.value) return;
+    if (!bindingCurrent(binding)) return;
+    await mergeAllDuplicateGroups(groups);
+  };
+
   const open = async (a: AssetInfo) => {
     const binding = captureBinding();
     const owner = graphOwner();
@@ -539,7 +634,23 @@ export function AssetsTab(): JSX.Element {
             onClick={() => void trashDuplicateCopies(duplicateGroups())}
           >{deduping() ? t("settings-trashing-assets") : t("settings-ui-clean-all-duplicate-copies", { count: duplicateCleanupCount() })}</button>
         </Show>
+        <Show when={duplicateGroups().length > 0}>
+          <button
+            class="settings-btn"
+            style={{ "margin-left": "8px" }}
+            disabled={actionBusy()}
+            title={t("settings-ui-duplicate-merge-all-title")}
+            onClick={() => void mergeAllGroups()}
+          >{mergingAll() ? t("settings-ui-duplicate-merge-busy") : t("settings-ui-duplicate-merge-all", { count: duplicateGroups().length })}</button>
+        </Show>
       </div>
+      <Show when={mergeAllJob()}>
+        {(job) => (
+          <div class="settings-hint settings-block" role="status">
+            {t("settings-ui-duplicate-merge-all-progress", { done: job().done, total: job().total })}
+          </div>
+        )}
+      </Show>
       <Show when={dedupeJob()}>
         {(job) => (
           <div class="settings-hint settings-block" role="status">
@@ -601,10 +712,7 @@ export function AssetsTab(): JSX.Element {
               const keeper = () => duplicateKeeperName(group);
               const cleanup = () => duplicateCleanupNames(group);
               const allReferenced = () => group.copies.every((copy) => copy.referenced);
-              const defaultKeeper = () => {
-                const ordered = orderedCopies(group);
-                return (ordered.find((copy) => copy.referenced) ?? ordered[0])?.name ?? "";
-              };
+              const defaultKeeper = () => defaultMergeKeeperName(group);
               const [mergeKeeper, setMergeKeeper] = createSignal(defaultKeeper());
               return (
                 <div class="settings-duplicate-group">

@@ -12,7 +12,7 @@ import { mainPaneRouter, resetTabsToJournals, route } from "../router";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, SimilarPages } from "../types";
 import { unignoreAllSimilarPairs } from "../similarIgnored";
-import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewPair } from "../similarOverviewState";
+import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewPair, takeSimilarOverviewRequest } from "../similarOverviewState";
 import { setToasts, toasts } from "../toasts";
 
 vi.mock("./LinkedReferences", () => ({ LinkedReferences: () => <div class="linked-references">Linked References</div> }));
@@ -105,6 +105,30 @@ it("opens the overview directly on the pair chosen from a page-header chip", asy
     expect(takeSimilarOverviewPair()).toEqual({
       a: { name: "Target", kind: "page" },
       b: { name: "Close", kind: "page" },
+    });
+  } finally { dispose(); }
+});
+
+it("opens the merge preview directly from a page-header chip", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [{ name: "Close", kind: "page", relation: "near", score: 0.82 }],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    const merge = host.querySelector<HTMLButtonElement>("[data-similar-pages='near'] .similar-chip-merge")!;
+    expect(merge).toBeTruthy();
+    merge.click();
+    expect(similarOverviewOpen()).toBe(true);
+    expect(takeSimilarOverviewRequest()).toEqual({
+      mode: "merge",
+      pair: {
+        a: { name: "Target", kind: "page" },
+        b: { name: "Close", kind: "page" },
+      },
     });
   } finally { dispose(); }
 });

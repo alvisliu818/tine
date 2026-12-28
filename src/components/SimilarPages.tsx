@@ -6,7 +6,7 @@ import { createGraphResource } from "../graphResource";
 import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
-import { openSimilarOverview, openSimilarOverviewPair } from "../similarOverviewState";
+import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
 import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
@@ -48,6 +48,11 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     const page = current();
     openSimilarOverviewPair({ name: page.name, kind: page.kind }, { name: item.name, kind: item.kind });
   };
+  const merge = (item: SimilarPage) => {
+    const page = current();
+    openSimilarOverviewMerge({ name: page.name, kind: page.kind }, { name: item.name, kind: item.kind });
+  };
+  const canMerge = (item: SimilarPage) => current().kind === "page" && item.kind === "page";
   const ignore = (item: SimilarPage) => {
     const key = pairKey(current(), item);
     if (!ignoreSimilarPair(current(), item)) return;
@@ -71,6 +76,15 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   aria-label={t("page-ui-similar-compare")}
                   onClick={() => compare(item)}
                 >⇄</button>
+                <Show when={canMerge(item)}>
+                  <button
+                    type="button"
+                    class="similar-chip-merge"
+                    title={t("page-ui-similar-merge")}
+                    aria-label={t("page-ui-similar-merge")}
+                    onClick={() => merge(item)}
+                  >⤓</button>
+                </Show>
                 <button
                   type="button"
                   class="similar-chip-ignore"
@@ -97,6 +111,15 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   aria-label={t("page-ui-similar-compare")}
                   onClick={() => compare(item)}
                 >⇄</button>
+                <Show when={canMerge(item)}>
+                  <button
+                    type="button"
+                    class="similar-chip-merge"
+                    title={t("page-ui-similar-merge")}
+                    aria-label={t("page-ui-similar-merge")}
+                    onClick={() => merge(item)}
+                  >⤓</button>
+                </Show>
                 <button
                   type="button"
                   class="similar-chip-ignore"
@@ -123,6 +146,15 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   aria-label={t("page-ui-similar-compare")}
                   onClick={() => compare(item)}
                 >⇄</button>
+                <Show when={canMerge(item)}>
+                  <button
+                    type="button"
+                    class="similar-chip-merge"
+                    title={t("page-ui-similar-merge")}
+                    aria-label={t("page-ui-similar-merge")}
+                    onClick={() => merge(item)}
+                  >⤓</button>
+                </Show>
                 <button
                   type="button"
                   class="similar-chip-ignore"

@@ -1696,6 +1696,7 @@ export interface MessageArgs {
   "page-ui-similar-ignore": {};
   "page-ui-similar-ignore-cluster-toast": { "count": string | number };
   "page-ui-similar-ignore-toast": { "name": string | number };
+  "page-ui-similar-merge": {};
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
@@ -3141,6 +3142,14 @@ export interface MessageArgs {
   "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
   "settings-ui-duplicate-journal-days": {};
   "settings-ui-duplicate-merge-action": {};
+  "settings-ui-duplicate-merge-all": { "count": string | number };
+  "settings-ui-duplicate-merge-all-confirm": { "count": string | number };
+  "settings-ui-duplicate-merge-all-done": { "copies": string | number; "groups": string | number; "links": string | number; "pages": string | number };
+  "settings-ui-duplicate-merge-all-error": {};
+  "settings-ui-duplicate-merge-all-failed": { "count": string | number };
+  "settings-ui-duplicate-merge-all-ok": {};
+  "settings-ui-duplicate-merge-all-progress": { "done": string | number; "total": string | number };
+  "settings-ui-duplicate-merge-all-title": {};
   "settings-ui-duplicate-merge-busy": {};
   "settings-ui-duplicate-merge-done": { "count": string | number; "keeper": string | number; "links": string | number; "pages": string | number };
   "settings-ui-duplicate-merge-error": { "value1": string | number };

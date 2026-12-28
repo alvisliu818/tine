@@ -3786,7 +3786,8 @@ html[data-system-insets="native-viewport"] {
   color: var(--link-color);
 }
 .similar-chip-ignore,
-.similar-chip-compare {
+.similar-chip-compare,
+.similar-chip-merge {
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -3801,12 +3802,15 @@ html[data-system-insets="native-viewport"] {
 }
 .similar-chip:hover .similar-chip-ignore,
 .similar-chip:hover .similar-chip-compare,
+.similar-chip:hover .similar-chip-merge,
 .similar-chip-ignore:focus-visible,
-.similar-chip-compare:focus-visible {
+.similar-chip-compare:focus-visible,
+.similar-chip-merge:focus-visible {
   opacity: 1;
 }
 .similar-chip-ignore:hover,
-.similar-chip-compare:hover {
+.similar-chip-compare:hover,
+.similar-chip-merge:hover {
   color: var(--text-primary);
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.14));
 }

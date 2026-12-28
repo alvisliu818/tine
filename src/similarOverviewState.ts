@@ -13,10 +13,18 @@ export interface SimilarOverviewPair {
   b: SimilarPageRef;
 }
 
-// The page header's compare action opens the overview directly on one pair.
-// One-shot handoff, cleared on close and on a graph switch so a pair from an
-// old graph can never open in the new one.
+export type SimilarOverviewMode = "compare" | "merge";
+
+export interface SimilarOverviewRequest {
+  pair: SimilarOverviewPair;
+  mode: SimilarOverviewMode;
+}
+
+// The page header's compare/merge actions open the overview directly on one
+// pair. One-shot handoff, cleared on close and on a graph switch so a pair from
+// an old graph can never open in the new one.
 let pendingPair: SimilarOverviewPair | null = null;
+let pendingMode: SimilarOverviewMode = "compare";
 
 export function openSimilarOverview(): void {
   setOpen(true);
@@ -24,21 +32,36 @@ export function openSimilarOverview(): void {
 
 export function openSimilarOverviewPair(a: SimilarPageRef, b: SimilarPageRef): void {
   pendingPair = { a, b };
+  pendingMode = "compare";
   setOpen(true);
 }
 
-export function takeSimilarOverviewPair(): SimilarOverviewPair | null {
-  const request = pendingPair;
+export function openSimilarOverviewMerge(a: SimilarPageRef, b: SimilarPageRef): void {
+  pendingPair = { a, b };
+  pendingMode = "merge";
+  setOpen(true);
+}
+
+export function takeSimilarOverviewRequest(): SimilarOverviewRequest | null {
+  const pair = pendingPair;
+  const mode = pendingMode;
   pendingPair = null;
-  return request;
+  pendingMode = "compare";
+  return pair ? { pair, mode } : null;
+}
+
+export function takeSimilarOverviewPair(): SimilarOverviewPair | null {
+  return takeSimilarOverviewRequest()?.pair ?? null;
 }
 
 export function closeSimilarOverview(): void {
   setOpen(false);
   pendingPair = null;
+  pendingMode = "compare";
 }
 
 clearOnBindingInvalidated(() => {
   pendingPair = null;
+  pendingMode = "compare";
   setOpen(false);
 });

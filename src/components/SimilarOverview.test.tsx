@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { SimilarOverview } from "./SimilarOverview";
-import { closeSimilarOverview, openSimilarOverview, openSimilarOverviewPair } from "../similarOverviewState";
+import { closeSimilarOverview, openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
 import { backend } from "../backend";
 import { resetTabsToJournals, route } from "../router";
 import type { PageRead, SimilarOverview as Overview } from "../types";
@@ -246,6 +246,26 @@ it("compares blocks with identical runs folded, highlights differences and switc
     (host.querySelector(".similar-overview-back") as HTMLElement).click();
     await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster]")).toBeTruthy());
     expect(host.querySelector("[data-compare-row]")).toBeNull();
+  } finally { dispose(); }
+});
+
+it("opens the merge preview directly from a page-header merge action", async () => {
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [], more_clusters: 0, topics: [], more_topics: 0,
+  });
+  const pages: Record<string, PageRead> = {
+    Origin: pageRead("Origin", ["old line"]),
+    Close: pageRead("Close", ["new line"]),
+  };
+  vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name] ?? null);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverviewMerge({ name: "Origin", kind: "page" }, { name: "Close", kind: "page" });
+    await vi.waitFor(() => expect(host.querySelector("[data-merge-preview]")).toBeTruthy());
+    expect(host.textContent).toContain("Merge pages");
+    const selects = host.querySelectorAll<HTMLSelectElement>(".similar-compare-select");
+    expect(selects[0].value).toBe("page\0Origin");
+    expect(selects[1].value).toBe("page\0Close");
   } finally { dispose(); }
 });
 
