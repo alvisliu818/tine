@@ -238,6 +238,14 @@ pub(crate) fn prefixed_name(prefix: &str, name: &str) -> String {
 /// A collision candidate `{stem}{mark}{ext}` (e.g. `_1`) that fits NAME_MAX
 /// whenever the uncollided name does (C3Y Y2).
 pub(crate) fn marked_name(stem: &str, mark: &str, ext: &str) -> String {
+    // Keep any `assets/<type>/` prefix out of the NAME_MAX budget: the limit
+    // applies to the final file's name, not its directory components.
+    if let Some((dir, base)) = stem.rsplit_once('/') {
+        return format!(
+            "{dir}/{}",
+            fit_name("", base, &format!("{mark}{ext}"), NAME_MAX_BYTES)
+        );
+    }
     fit_name("", stem, &format!("{mark}{ext}"), NAME_MAX_BYTES)
 }
 

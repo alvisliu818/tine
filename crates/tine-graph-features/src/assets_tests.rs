@@ -646,6 +646,77 @@ fn trash_assets_moves_a_large_file_alone_beside_small_ones() {
     store.close();
 }
 
+/// New resources are stored under lowercase type folders by final extension;
+/// duplicate detection and reference rewriting work across those nested paths.
+#[test]
+fn saved_assets_use_type_folders_and_still_participate_in_duplicate_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["pages", "assets"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let store = std::sync::Arc::new(Store::open(root, Default::default()).unwrap().0);
+
+    assert_eq!(
+        save_asset(&store, "paper.pdf", b"pdf bytes").unwrap(),
+        "pdf/paper.pdf"
+    );
+    assert_eq!(
+        save_asset(&store, "Photo.JPG", b"jpg bytes").unwrap(),
+        "jpg/Photo.JPG"
+    );
+    assert_eq!(
+        save_asset(&store, "art.excalidraw.png", b"png bytes").unwrap(),
+        "png/art.excalidraw.png"
+    );
+    assert_eq!(save_asset(&store, "README", b"readme").unwrap(), "README");
+    assert_eq!(
+        save_asset(&store, "paper.pdf", b"second pdf").unwrap(),
+        "pdf/paper_1.pdf"
+    );
+    for rel in [
+        "pdf/paper.pdf",
+        "pdf/paper_1.pdf",
+        "jpg/Photo.JPG",
+        "png/art.excalidraw.png",
+        "README",
+    ] {
+        assert!(root.join("assets").join(rel).is_file(), "{rel}");
+    }
+
+    // An older top-level copy with identical bytes still joins the same
+    // duplicate group as a new nested keeper; merging rewrites the page link.
+    std::fs::write(root.join("pages/a.md"), "- [paper](../assets/old.pdf)\n").unwrap();
+    std::fs::write(root.join("assets/old.pdf"), b"pdf bytes").unwrap();
+    store.refresh(tine_store::Depth::Stamps).unwrap();
+    let host = crate::test_host(&store);
+    let groups = duplicate_assets(&store).unwrap();
+    let group = groups
+        .iter()
+        .find(|group| group.copies.iter().any(|copy| copy.name == "old.pdf"))
+        .expect("top-level and nested copies group together");
+    assert_eq!(
+        group
+            .copies
+            .iter()
+            .map(|copy| copy.name.as_str())
+            .collect::<Vec<_>>(),
+        ["old.pdf", "pdf/paper.pdf"]
+    );
+    let merged = merge_duplicate_assets(&store, &host, "pdf/paper.pdf", &["old.pdf".to_owned()])
+        .unwrap();
+    assert_eq!(merged.rewritten_pages, 1);
+    assert_eq!(merged.rewritten_links, 1);
+    assert_eq!(merged.trashed, ["old.pdf"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/a.md")).unwrap(),
+        "- [paper](../assets/pdf/paper.pdf)\n"
+    );
+    assert!(!root.join("assets/old.pdf").exists());
+    drop(host);
+    drop(store);
+}
+
 /// Merging a duplicate group into its keeper rewrites Markdown/Org references
 /// in every referring page through guarded page-host saves, then moves the
 /// source copies to the recoverable trash.

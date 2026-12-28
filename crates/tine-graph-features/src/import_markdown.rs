@@ -1237,6 +1237,32 @@ fn looks_like_asset_target(target: &str) -> bool {
     )
 }
 
+/// Preserve an already graph-relative nested asset target (`../assets/png/a.png`)
+/// for this journal page. Source-vault paths such as `assets/day/a.png` still
+/// fall back to a flattened basename as before; imported files have already
+/// been rewritten to their final graph path before this normalization runs.
+fn journal_graph_asset_rel(raw: &str, page: &str) -> Option<String> {
+    let depth = page.matches('/').count();
+    let prefix = format!("{}assets/", "../".repeat(depth));
+    let cleaned = raw
+        .trim()
+        .trim_end_matches('\\')
+        .trim_matches('"')
+        .split(['#', '?'])
+        .next()
+        .unwrap_or("")
+        .replace('\\', "/");
+    let rel = cleaned.strip_prefix(&prefix)?;
+    if rel.is_empty()
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    Some(rel.to_owned())
+}
+
 /// Journal imports merge into an existing page in `<graph>/journals`. Raw
 /// Markdown/Logseq asset paths from a source folder (for example
 /// `assets/2024-01-02/foo.png` or `![[foo.png]]`) are not valid from that
@@ -1255,18 +1281,19 @@ fn normalize_graph_asset_links(text: &str, page: &str) -> String {
                 let inner: String = chars[at + 3..end].iter().collect();
                 let target = inner.split('|').next().unwrap_or(&inner);
                 if !is_remote_journal_target(target) && looks_like_asset_target(target) {
-                    let base = journal_target_basename(target, false);
-                    if !base.is_empty() {
+                    let asset_rel = journal_graph_asset_rel(target, page)
+                        .unwrap_or_else(|| journal_target_basename(target, false));
+                    if !asset_rel.is_empty() {
                         let alt = inner
                             .split_once('|')
                             .map(|(_, alt)| alt.trim())
                             .filter(|alt| !alt.is_empty() && !alt.chars().all(|c| c.is_ascii_digit()))
-                            .unwrap_or(&base);
+                            .unwrap_or(&asset_rel);
                         out.push_str("![");
                         out.push_str(alt);
                         out.push_str("](");
                         out.push_str(&prefix);
-                        out.push_str(&base);
+                        out.push_str(&asset_rel);
                         out.push(')');
                         at = end + 2;
                         continue;
@@ -1281,13 +1308,14 @@ fn normalize_graph_asset_links(text: &str, page: &str) -> String {
                     let raw: String = chars[bracket + 2..end].iter().collect();
                     let target = journal_link_destination(&raw);
                     if !target.is_empty() && !is_remote_journal_target(&target) {
-                        let base = journal_target_basename(&target, false);
-                        if !base.is_empty() {
+                        let asset_rel = journal_graph_asset_rel(&target, page)
+                            .unwrap_or_else(|| journal_target_basename(&target, false));
+                        if !asset_rel.is_empty() {
                             out.push_str("![");
                             out.push_str(&alt);
                             out.push_str("](");
                             out.push_str(&prefix);
-                            out.push_str(&base);
+                            out.push_str(&asset_rel);
                             out.push(')');
                             at = end + 1;
                             continue;
@@ -3332,10 +3360,24 @@ mod tests {
     }
 
     fn asset_names(fixture: &Fixture) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(fixture.graph_root.join("assets"))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
+        fn walk(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let rel = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &rel, out);
+                } else {
+                    out.push(rel);
+                }
+            }
+        }
+        let mut names = Vec::new();
+        walk(&fixture.graph_root.join("assets"), "", &mut names);
         names.sort();
         names
     }
@@ -3375,9 +3417,9 @@ mod tests {
         assert_eq!(result.pages_failed, 0);
         assert_eq!(result.assets_imported, 1);
         assert_eq!(result.images_missing, 0);
-        assert_eq!(asset_names(&fixture), ["My_Shot.png"]);
+        assert_eq!(asset_names(&fixture), ["png/My_Shot.png"]);
         let alpha = page_text(&fixture, "notes/alpha");
-        assert!(alpha.contains("![shot](../assets/My_Shot.png)"), "{alpha}");
+        assert!(alpha.contains("![shot](../assets/png/My_Shot.png)"), "{alpha}");
         assert!(alpha.contains("title: Alpha"), "{alpha}");
         assert!(alpha.contains("imported-at: '"), "{alpha}");
         assert!(alpha.contains("imported-from: '"), "{alpha}");
@@ -3421,7 +3463,7 @@ mod tests {
         assert_eq!(again.pages_imported, 0);
         assert_eq!(again.pages_skipped, 3);
         assert_eq!(again.assets_imported, 0);
-        assert_eq!(asset_names(&fixture), ["My_Shot.png"]);
+        assert_eq!(asset_names(&fixture), ["png/My_Shot.png"]);
         assert_eq!(fs::read_to_string(&daily_path).unwrap(), daily);
     }
 
@@ -3457,7 +3499,7 @@ mod tests {
         assert_eq!(result.pages_failed, 0);
         assert_eq!(result.images_missing, 0);
         let alpha = page_text(&fixture, "Alpha");
-        assert!(alpha.contains("![shot](../assets/pic.png)"), "{alpha}");
+        assert!(alpha.contains("![shot](../assets/png/pic.png)"), "{alpha}");
         assert!(alpha.contains("imported-from: '"), "{alpha}");
         // The graph's `pages/` container is not a page namespace, and the
         // document lives directly under the graph's own pages area.
@@ -3469,7 +3511,7 @@ mod tests {
         assert!(!fixture.graph_root.join("pages/assets").exists());
         assert!(fixture.graph_root.join("journals/2026_12_18.md").is_file());
         assert!(page_text(&fixture, "root").contains("# Root\n"));
-        assert!(asset_names(&fixture).iter().any(|name| name == "pic.png"));
+        assert!(asset_names(&fixture).iter().any(|name| name == "png/pic.png"));
     }
 
     #[test]
@@ -3620,6 +3662,36 @@ mod tests {
         assert!(text.contains("![pic](../assets/pic.png)"), "{text}");
         assert!(text.contains("![other.png](../assets/other.png)"), "{text}");
         assert!(!text.contains("assets/2026-12-18/pic.png"), "{text}");
+    }
+
+    #[test]
+    fn merged_journal_preserves_typed_asset_folder_for_imported_images() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(source.join("assets/2026-12-18")).unwrap();
+        fs::write(source.join("assets/2026-12-18/pic.png"), b"PNG").unwrap();
+        fs::write(
+            source.join("2026_12_18.md"),
+            "- ![pic](assets/2026-12-18/pic.png)\n- new line\n",
+        )
+        .unwrap();
+        let journal = fixture.graph_root.join("journals/2026_12_18.md");
+        fs::write(&journal, "- original\n").unwrap();
+
+        let merged = import_markdown_folder(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+        )
+        .unwrap();
+        assert_eq!(merged.pages_merged, 1, "{merged:?}");
+        assert_eq!(merged.assets_imported, 1, "{merged:?}");
+        let text = fs::read_to_string(&journal).unwrap();
+        assert!(text.contains("![pic](../assets/png/pic.png)"), "{text}");
+        assert_eq!(asset_names(&fixture), ["png/pic.png"]);
     }
 
     #[test]
@@ -3898,12 +3970,12 @@ mod tests {
             }]
         );
         let wiki = page_text(&fixture, "Wiki");
-        assert!(wiki.contains("![](../assets/photo.jpg)\n"), "{wiki}");
+        assert!(wiki.contains("![](../assets/jpg/photo.jpg)\n"), "{wiki}");
         assert!(wiki.contains("imported-from: '"), "{wiki}");
         assert!(wiki.contains("Wiki.md](file:///"), "{wiki}");
         let html = page_text(&fixture, "html");
         assert!(
-            html.contains("<img src=\"../assets/photo.jpg\" alt=\"x\">\n"),
+            html.contains("<img src=\"../assets/jpg/photo.jpg\" alt=\"x\">\n"),
             "{html}"
         );
         let code = page_text(&fixture, "Code");
@@ -3982,11 +4054,11 @@ mod tests {
         assert_eq!(result.pages_failed, 0);
         assert_eq!(result.assets_imported, 2, "{result:?}");
         assert_eq!(result.images_missing, 0);
-        assert_eq!(asset_names(&fixture), ["pic.png", "shared.png"]);
+        assert_eq!(asset_names(&fixture), ["png/pic.png", "png/shared.png"]);
         let page = page_text(&fixture, "Note");
-        assert!(page.contains("![sibling](../assets/pic.png)"), "{page}");
-        assert!(page.contains("![](../assets/shared.png)"), "{page}");
-        assert!(page.contains("![up](../assets/shared.png)"), "{page}");
+        assert!(page.contains("![sibling](../assets/png/pic.png)"), "{page}");
+        assert!(page.contains("![](../assets/png/shared.png)"), "{page}");
+        assert!(page.contains("![up](../assets/png/shared.png)"), "{page}");
         assert!(page.contains("imported-at: '"), "{page}");
         assert!(page.contains("imported-from: '"), "{page}");
         assert!(page.contains("Note.md](file:///"), "{page}");
@@ -4001,7 +4073,7 @@ mod tests {
         .unwrap();
         assert_eq!(again.pages_imported, 0);
         assert_eq!(again.pages_skipped, 1);
-        assert_eq!(asset_names(&fixture), ["pic.png", "shared.png"]);
+        assert_eq!(asset_names(&fixture), ["png/pic.png", "png/shared.png"]);
     }
 
     #[test]
@@ -4616,7 +4688,8 @@ mod tests {
     #[test]
     fn reimport_reuses_a_suffixed_asset_when_the_base_name_holds_other_bytes() {
         let fixture = fixture();
-        fs::write(fixture.graph_root.join("assets/image.png"), b"existing").unwrap();
+        fs::create_dir_all(fixture.graph_root.join("assets/png")).unwrap();
+        fs::write(fixture.graph_root.join("assets/png/image.png"), b"existing").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("vault");
         fs::create_dir_all(&source).unwrap();
@@ -4633,9 +4706,9 @@ mod tests {
         .unwrap();
         assert_eq!(first.pages_imported, 1, "{first:?}");
         assert_eq!(first.assets_imported, 1);
-        assert_eq!(first.assets_touched, ["image_1.png"]);
-        assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
-        assert!(page_text(&fixture, "one").contains("../assets/image_1.png"));
+        assert_eq!(first.assets_touched, ["png/image_1.png"]);
+        assert_eq!(asset_names(&fixture), ["png/image.png", "png/image_1.png"]);
+        assert!(page_text(&fixture, "one").contains("../assets/png/image_1.png"));
 
         // A later import of another page with the same source picture reuses
         // image_1.png instead of creating image_2.png.
@@ -4652,11 +4725,11 @@ mod tests {
         assert_eq!(second.pages_skipped, 1);
         assert_eq!(second.assets_imported, 0, "{second:?}");
         assert_eq!(second.assets_reused, 1, "{second:?}");
-        assert_eq!(second.assets_touched, ["image_1.png"]);
-        assert_eq!(asset_names(&fixture), ["image.png", "image_1.png"]);
-        assert!(page_text(&fixture, "two").contains("../assets/image_1.png"));
+        assert_eq!(second.assets_touched, ["png/image_1.png"]);
+        assert_eq!(asset_names(&fixture), ["png/image.png", "png/image_1.png"]);
+        assert!(page_text(&fixture, "two").contains("../assets/png/image_1.png"));
         assert_eq!(
-            fs::read(fixture.graph_root.join("assets/image.png")).unwrap(),
+            fs::read(fixture.graph_root.join("assets/png/image.png")).unwrap(),
             b"existing"
         );
     }
@@ -4733,10 +4806,10 @@ mod tests {
         assert_eq!(result.pages_imported, 1, "{result:?}");
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.assets_reused, 0, "{result:?}");
-        assert_eq!(result.assets_touched, ["diagram.png"]);
-        assert_eq!(asset_names(&fixture), ["diagram.png", "logo.png"]);
+        assert_eq!(result.assets_touched, ["png/diagram.png"]);
+        assert_eq!(asset_names(&fixture), ["logo.png", "png/diagram.png"]);
         let page = page_text(&fixture, "note");
-        assert!(page.contains("../assets/diagram.png"), "{page}");
+        assert!(page.contains("../assets/png/diagram.png"), "{page}");
         assert_eq!(
             fs::read(fixture.graph_root.join("assets/logo.png")).unwrap(),
             b"AAAAAAAA"
@@ -5005,16 +5078,16 @@ mod tests {
         // A local attachment (an HTML walkthrough, a PDF) is copied into the
         // graph and the link points at it, so the OS opener can open it.
         assert!(
-            page.contains("[全链路](../assets/walkthrough.html)"),
+            page.contains("[全链路](../assets/html/walkthrough.html)"),
             "{page}"
         );
-        assert!(page.contains("![](../assets/paper.pdf)"), "{page}");
+        assert!(page.contains("![](../assets/pdf/paper.pdf)"), "{page}");
         // A note link stays a page link; a missing attachment stays as written.
         assert!(page.contains("[另一个笔记](Other.md)"), "{page}");
         assert!(page.contains("[缺失](assets/missing.zip)"), "{page}");
         assert_eq!(
             asset_names(&fixture),
-            ["paper.pdf", "walkthrough.html"],
+            ["html/walkthrough.html", "pdf/paper.pdf"],
             "{result:?}"
         );
     }
@@ -5040,7 +5113,7 @@ mod tests {
         assert_eq!(result.pages_imported, 1, "{result:?}");
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.images_missing, 0, "{result:?}");
-        assert_eq!(asset_names(&fixture), ["pic.png"]);
+        assert_eq!(asset_names(&fixture), ["png/pic.png"]);
     }
 
     #[test]
@@ -5072,12 +5145,12 @@ mod tests {
         // A resolvable `<img>` stays an HTML tag with its attributes; only
         // `src` points at the copied graph asset.
         assert!(
-            page.contains("<img src=\"../assets/pic.png\" style=\"zoom:50%;\" />\n"),
+            page.contains("<img src=\"../assets/png/pic.png\" style=\"zoom:50%;\" />\n"),
             "{page}"
         );
         assert!(
             page.contains(
-                "<img src=\"../assets/pic.png\" alt=\"图 [一]\" style=\"width: 50%\" />\n"
+                "<img src=\"../assets/png/pic.png\" alt=\"图 [一]\" style=\"width: 50%\" />\n"
             ),
             "{page}"
         );
@@ -5146,7 +5219,7 @@ mod tests {
         // original HTML except for the copied image's `src`.
         assert!(
             page.contains(
-                "- <details>\n  <summary>点击展开：工具按业务领域分组</summary>\n  <img src=\"../assets/groups.jpg\" alt=\"工具按业务领域分组\" />\n  </details>\n"
+                "- <details>\n  <summary>点击展开：工具按业务领域分组</summary>\n  <img src=\"../assets/jpg/groups.jpg\" alt=\"工具按业务领域分组\" />\n  </details>\n"
             ),
             "{page}"
         );
@@ -5190,7 +5263,7 @@ mod tests {
         assert_eq!(doc.roots.len(), 1, "{page}");
         assert_eq!(
             doc.roots[0].raw(),
-            "<details>\n<summary>点击展开：领域技能包结构</summary>\n<img src=\"../assets/skill.jpg\" alt=\"领域技能包结构\" />\n</details>"
+            "<details>\n<summary>点击展开：领域技能包结构</summary>\n<img src=\"../assets/jpg/skill.jpg\" alt=\"领域技能包结构\" />\n</details>"
         );
         assert!(doc.roots[0].children.is_empty(), "{page}");
         assert!(!page.contains("- - <details>"), "{page}");
@@ -5199,7 +5272,8 @@ mod tests {
     #[test]
     fn same_size_but_different_asset_bytes_are_not_reused() {
         let fixture = fixture();
-        fs::write(fixture.graph_root.join("assets/photo.png"), b"AAAAAAAA").unwrap();
+        fs::create_dir_all(fixture.graph_root.join("assets/png")).unwrap();
+        fs::write(fixture.graph_root.join("assets/png/photo.png"), b"AAAAAAAA").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("vault");
         fs::create_dir_all(&source).unwrap();
@@ -5215,10 +5289,10 @@ mod tests {
         .unwrap();
         assert_eq!(result.assets_imported, 1, "{result:?}");
         assert_eq!(result.assets_reused, 0);
-        assert_eq!(asset_names(&fixture), ["photo.png", "photo_1.png"]);
-        assert!(page_text(&fixture, "pic").contains("../assets/photo_1.png"));
+        assert_eq!(asset_names(&fixture), ["png/photo.png", "png/photo_1.png"]);
+        assert!(page_text(&fixture, "pic").contains("../assets/png/photo_1.png"));
         assert_eq!(
-            fs::read(fixture.graph_root.join("assets/photo.png")).unwrap(),
+            fs::read(fixture.graph_root.join("assets/png/photo.png")).unwrap(),
             b"AAAAAAAA"
         );
     }

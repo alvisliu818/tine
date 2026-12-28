@@ -324,9 +324,9 @@ mod tests {
         );
         assert_eq!(
             import_asset_from_path(&store, source.to_str().unwrap(), Some("kept.bin")).unwrap(),
-            "kept.bin"
+            "bin/kept.bin"
         );
-        assert_eq!(fs::read(root.join("assets/kept.bin")).unwrap(), b"media");
+        assert_eq!(fs::read(root.join("assets/bin/kept.bin")).unwrap(), b"media");
         fs::remove_file(source).unwrap();
         fs::remove_dir_all(root).unwrap();
     }

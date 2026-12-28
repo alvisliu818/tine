@@ -701,6 +701,37 @@ fn preflight_refusals_leave_disk_and_rollback_empty() {
         refused(tx.commit()).0,
         Why::Refused(Refusal::InvalidTarget(_))
     ));
+    // Nested unique names are allowed for assets (typed folders) but not pages,
+    // and traversal/empty components stay refused.
+    let mut tx = f.store.transaction(Some(crate::EditKind::ReplacePage));
+    tx.create_unique(
+        Area::Assets,
+        "pdf/report",
+        ".pdf",
+        Content::Bytes(b"report".to_vec()),
+    );
+    assert!(matches!(
+        committed(tx.commit())[0],
+        StepResult::Written { .. }
+    ));
+    assert_eq!(f.bytes("assets/pdf/report.pdf").unwrap(), b"report");
+    let mut tx = f.store.transaction(Some(crate::EditKind::ReplacePage));
+    tx.create_unique(
+        Area::Pages,
+        "sub/name",
+        ".md",
+        Content::Bytes(b"page".to_vec()),
+    );
+    assert!(matches!(
+        refused(tx.commit()).0,
+        Why::Refused(Refusal::InvalidTarget(_))
+    ));
+    let mut tx = f.store.transaction(Some(crate::EditKind::ReplacePage));
+    tx.create_unique(Area::Assets, "pdf/../bad", ".pdf", Content::Bytes(vec![1]));
+    assert!(matches!(
+        refused(tx.commit()).0,
+        Why::Refused(Refusal::InvalidTarget(_))
+    ));
     assert!(f.store.file_id(Area::Meta, ".tine-trash/forged").is_err());
     f.put("logseq/config.edn", b"{}\n");
     let config = f.id(Area::Meta, "config.edn");

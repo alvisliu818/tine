@@ -7898,7 +7898,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(saved, "source_20260626_120000.png");
+        assert_eq!(saved, "png/source_20260626_120000.png");
         assert!(dir.join("assets").join(&saved).exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -10380,9 +10380,9 @@ mod tests {
         .0;
         assert_eq!(
             tine_graph_features::assets::save_asset(&store, "approved.txt", b"safe").unwrap(),
-            "approved.txt"
+            "txt/approved.txt"
         );
-        assert_eq!(fs::read(outside.join("approved.txt")).unwrap(), b"safe");
+        assert_eq!(fs::read(outside.join("txt/approved.txt")).unwrap(), b"safe");
 
         // A retargeted link no longer resolves to the approved directory.
         // Neither writes nor reads through that link may silently follow it.
@@ -10471,9 +10471,9 @@ mod tests {
         .0;
         assert_eq!(
             tine_graph_features::assets::save_asset(&store, "approved.txt", b"safe").unwrap(),
-            "approved.txt"
+            "txt/approved.txt"
         );
-        assert_eq!(fs::read(outside.join("approved.txt")).unwrap(), b"safe");
+        assert_eq!(fs::read(outside.join("txt/approved.txt")).unwrap(), b"safe");
         drop(store);
 
         let _ = fs::remove_dir(dir.join("assets"));

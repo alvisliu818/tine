@@ -264,11 +264,21 @@ impl<'a> PagePlan<'a> {
                 content,
             } => {
                 let first = format!("{stem}{ext}");
+                // Unique assets may live in a nested type folder (`pdf/report.pdf`):
+                // every component must be a plain name, and only assets may nest.
+                let nested_stem_ok = *area == Area::Assets
+                    && !stem.starts_with('/')
+                    && !stem.ends_with('/')
+                    && stem
+                        .split('/')
+                        .all(|part| !part.is_empty() && part != "." && part != "..");
                 if first.is_empty()
                     || first == "."
                     || first == ".."
-                    || first.contains('/')
                     || first.contains('\\')
+                    || ext.contains('/')
+                    || ext.contains('\\')
+                    || (first.contains('/') && !nested_stem_ok)
                     || (!ext.is_empty() && !ext.starts_with('.'))
                 {
                     return Err(Why::Refused(Refusal::InvalidTarget(format!("{stem}{ext}"))));

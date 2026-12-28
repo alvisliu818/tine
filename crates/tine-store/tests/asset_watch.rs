@@ -176,7 +176,7 @@ fn an_own_asset_write_is_never_echoed_as_external() {
     graph_at(&root);
     let (store, subscription) = open(&root, WatchMode::Notify, None);
     let name = tine_graph_features::assets::save_asset(&store, "own.png", b"mine").unwrap();
-    assert_eq!(name, "own.png");
+    assert_eq!(name, "png/own.png");
     // Let the watcher see (and reconcile) the events of that write, and a
     // forced full pass on top, then read the whole feed.
     std::thread::sleep(Duration::from_millis(900));
@@ -186,7 +186,7 @@ fn an_own_asset_write_is_never_echoed_as_external() {
         if change
             .files
             .iter()
-            .any(|(id, _, _)| id.as_str() == "assets/own.png")
+            .any(|(id, _, _)| id.as_str() == "assets/png/own.png")
         {
             origins.push(change.origin);
         }

@@ -77,9 +77,9 @@ fn y1_streamed_import_of_a_long_asset_name_lands() {
         },
     )
     .expect("streamed import of a 250-byte name");
-    assert_eq!(landed, name);
+    assert_eq!(landed, format!("pdf/{name}"));
     assert_eq!(
-        fs::read(root.join("assets").join(&name)).unwrap(),
+        fs::read(root.join("assets/pdf").join(&name)).unwrap(),
         b"pdf bytes"
     );
     let leftovers: Vec<_> = names(&root.join("assets"))
@@ -98,15 +98,22 @@ fn y2_unique_collision_name_of_a_long_asset_fits() {
     let (root, store) = fixture("y2u");
     let name = format!("{}.pdf", "b".repeat(250));
     assert_eq!(name.len(), 254);
-    assert_eq!(assets::save_asset(&store, &name, b"one").unwrap(), name);
+    assert_eq!(
+        assets::save_asset(&store, &name, b"one").unwrap(),
+        format!("pdf/{name}")
+    );
     let second = assets::save_asset(&store, &name, b"two").expect("colliding long import");
-    assert_ne!(second, name);
+    assert_ne!(second, format!("pdf/{name}"));
+    let base = second.strip_prefix("pdf/").unwrap_or(&second);
     assert!(
-        second.len() <= NAME_MAX && second.ends_with("_1.pdf"),
+        base.len() <= NAME_MAX && base.ends_with("_1.pdf"),
         "{second}"
     );
     assert_eq!(fs::read(root.join("assets").join(&second)).unwrap(), b"two");
-    assert_eq!(fs::read(root.join("assets").join(&name)).unwrap(), b"one");
+    assert_eq!(
+        fs::read(root.join("assets/pdf").join(&name)).unwrap(),
+        b"one"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

@@ -4,8 +4,9 @@
 //! Bad names, escaped paths, absent files, and I/O failures are errors. Reads
 //! cost O(path components + file bytes); open validation/handoff costs O(path
 //! components). Orphan discovery costs O(entries + referenced blocks); writes
-//! use transactions. Imports still take top-level names; explicit trash accepts
-//! nested assets-relative names.
+//! use transactions. Imports take a plain file name and store it under
+//! `assets/<lowercase extension>/` (for example `pdf/report.pdf`); explicit
+//! trash accepts nested assets-relative names.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
@@ -212,11 +213,32 @@ pub fn asset_trash_stats(store: &Store) -> Result<TrashStats, StoreError> {
     Ok(stats)
 }
 
+/// Folder under `assets/` for a newly saved file, derived from its final
+/// extension (`PDF` → `pdf`, `flow.drawio.svg` → `svg`). Extensionless or
+/// non-alphanumeric extensions stay at the top level so unsafe or unusable
+/// directory names are never invented.
+fn asset_type_folder(name: &str) -> Option<String> {
+    let (_, ext) = split_name(name);
+    let kind = ext.rsplit('.').next().unwrap_or("");
+    if kind.is_empty()
+        || !kind
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    {
+        return None;
+    }
+    Some(kind.to_ascii_lowercase())
+}
+
 fn create_unique(store: &Store, name: &str, content: Content) -> io::Result<String> {
     validate_name(name)?;
     let (stem, ext) = split_name(name);
+    let stem = match asset_type_folder(name) {
+        Some(folder) => format!("{folder}/{stem}"),
+        None => stem.to_owned(),
+    };
     let mut tx = store.transaction(None);
-    tx.create_unique(Area::Assets, stem, ext, content);
+    tx.create_unique(Area::Assets, &stem, ext, content);
     let steps = tx_error(tx.commit())?;
     match &steps[0] {
         StepResult::Written { file, .. } => Ok(file

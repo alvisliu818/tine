@@ -868,7 +868,7 @@ fn save_and_stream_import_match_legacy_collision_names_and_bytes() {
             }
         )
         .unwrap(),
-        "source.drawio.svg"
+        "svg/source.drawio.svg"
     );
     assert_eq!(
         assets::import_asset(
@@ -880,10 +880,10 @@ fn save_and_stream_import_match_legacy_collision_names_and_bytes() {
             }
         )
         .unwrap(),
-        "source_1.drawio.svg"
+        "svg/source_1.drawio.svg"
     );
     assert_eq!(
-        fs::read(a.join("assets/source_1.drawio.svg")).unwrap(),
+        fs::read(a.join("assets/svg/source_1.drawio.svg")).unwrap(),
         b"diagram"
     );
 }
@@ -899,20 +899,21 @@ fn asset_collisions_put_the_counter_before_a_whole_compound_extension() {
     let (root, store) = fixture("asset-compound-names");
     let mut landed = Vec::new();
     for (asked, expected) in [
-        ("paper.pdf", "paper.pdf"),
-        ("paper.pdf", "paper_1.pdf"),
-        ("paper.pdf", "paper_2.pdf"),
+        ("paper.pdf", "pdf/paper.pdf"),
+        ("paper.pdf", "pdf/paper_1.pdf"),
+        ("paper.pdf", "pdf/paper_2.pdf"),
+        ("REPORT.PDF", "pdf/REPORT.PDF"),
         ("NOTES", "NOTES"),
         ("NOTES", "NOTES_1"),
-        ("flow.drawio.svg", "flow.drawio.svg"),
-        ("flow.drawio.svg", "flow_1.drawio.svg"),
-        ("flow.drawio.svg", "flow_2.drawio.svg"),
-        ("S.DRAWIO.SVG", "S.DRAWIO.SVG"),
-        ("S.DRAWIO.SVG", "S_1.DRAWIO.SVG"),
-        ("art.excalidraw.png", "art.excalidraw.png"),
-        ("art.excalidraw.png", "art_1.excalidraw.png"),
-        ("my.file.txt", "my.file.txt"),
-        ("my.file.txt", "my.file_1.txt"),
+        ("flow.drawio.svg", "svg/flow.drawio.svg"),
+        ("flow.drawio.svg", "svg/flow_1.drawio.svg"),
+        ("flow.drawio.svg", "svg/flow_2.drawio.svg"),
+        ("S.DRAWIO.SVG", "svg/S.DRAWIO.SVG"),
+        ("S.DRAWIO.SVG", "svg/S_1.DRAWIO.SVG"),
+        ("art.excalidraw.png", "png/art.excalidraw.png"),
+        ("art.excalidraw.png", "png/art_1.excalidraw.png"),
+        ("my.file.txt", "txt/my.file.txt"),
+        ("my.file.txt", "txt/my.file_1.txt"),
     ] {
         assert_eq!(
             assets::save_asset(&store, asked, asked.as_bytes()).unwrap(),
@@ -945,8 +946,9 @@ fn an_asset_name_that_leaves_assets_is_refused_by_every_import_door() {
     assert!(!root.join("evil.md").exists());
     assert_eq!(
         assets::save_asset(&store, "ok.png", b"x").unwrap(),
-        "ok.png"
+        "png/ok.png"
     );
+    assert!(root.join("assets/png/ok.png").is_file());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -982,9 +984,9 @@ fn asset_import_creates_missing_assets_directory() {
     let store = Store::open(&root, Default::default()).unwrap().0;
     assert_eq!(
         assets::save_asset(&store, "new.png", b"new").unwrap(),
-        "new.png"
+        "png/new.png"
     );
-    assert_eq!(fs::read(root.join("assets/new.png")).unwrap(), b"new");
+    assert_eq!(fs::read(root.join("assets/png/new.png")).unwrap(), b"new");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -1302,7 +1304,14 @@ fn old_vs_new_matrix_on_identical_fixtures() {
         let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/old_vs_new_matrix_on_identical_fixtures")
             .join(cases[same_index])
-            .join(rel);
+            .join(match rel {
+                // The golden snapshots predate typed asset folders; saved
+                // photos now live under `assets/png/` while the bytes stay
+                // identical.
+                "assets/png/photo.png" => "assets/photo.png",
+                "assets/png/photo_1.png" => "assets/photo_1.png",
+                _ => rel,
+            });
         assert_eq!(
             fs::read(a.join(rel)).unwrap(),
             fs::read(expected).unwrap(),
@@ -1320,14 +1329,14 @@ fn old_vs_new_matrix_on_identical_fixtures() {
                 assets::save_asset(&store, "photo.png", bytes).unwrap()
             ),
             match index {
-                0 => "\"photo.png\"",
-                1 => "\"photo_1.png\"",
+                0 => "\"png/photo.png\"",
+                1 => "\"png/photo_1.png\"",
                 _ => unreachable!(),
             }
         );
     }
-    same("assets/photo.png");
-    same("assets/photo_1.png");
+    same("assets/png/photo.png");
+    same("assets/png/photo_1.png");
     let source = a.join("X");
     fs::write(&source, b"stream").unwrap();
     for (index, expected) in ["X", "X_1"].into_iter().enumerate() {
@@ -1368,7 +1377,13 @@ fn old_vs_new_matrix_on_identical_fixtures() {
     );
     same("assets/capture");
     let same_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-    for name in ["photo.png", "photo_1.png", "X", "X_1", "capture"] {
+    for name in [
+        "png/photo.png",
+        "png/photo_1.png",
+        "X",
+        "X_1",
+        "capture",
+    ] {
         // Setting times needs write access on Windows (FILE_WRITE_ATTRIBUTES).
         fs::File::options()
             .write(true)
@@ -1385,7 +1400,7 @@ fn old_vs_new_matrix_on_identical_fixtures() {
     assert!(!new_orphans
         .iter()
         .any(|(name, _, _)| name == "referenced.png"));
-    assert_eq!(format!("{:?}", new_orphans), "[(\"X\", 6, Some(1700000000)), (\"X_1\", 6, Some(1700000000)), (\"capture\", 6, Some(1700000000)), (\"photo.png\", 3, Some(1700000000)), (\"photo_1.png\", 3, Some(1700000000))]");
+    assert_eq!(format!("{:?}", new_orphans), "[(\"X\", 6, Some(1700000000)), (\"X_1\", 6, Some(1700000000)), (\"capture\", 6, Some(1700000000)), (\"png/photo.png\", 3, Some(1700000000)), (\"png/photo_1.png\", 3, Some(1700000000))]");
     assert_eq!(
         format!(
             "{:?}",
@@ -1395,8 +1410,8 @@ fn old_vs_new_matrix_on_identical_fixtures() {
         ),
         "\"no such asset\""
     );
-    assets::trash_asset(&store, "photo.png").unwrap();
-    assert!(!a.join("assets/photo.png").exists());
+    assets::trash_asset(&store, "png/photo.png").unwrap();
+    assert!(!a.join("assets/png/photo.png").exists());
     let trash_payloads = |root: &PathBuf| {
         let mut files = fs::read_dir(root.join("logseq/.tine-trash/assets"))
             .unwrap()
