@@ -2,6 +2,8 @@
 // app close) must wait for before it lets the bytes' references go. The
 // page-host wiring's `settle` (and so `flushAll`) drains this set (step 3b).
 
+import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
+
 const pending = new Set<Promise<boolean>>();
 let started = 0;
 
@@ -17,6 +19,7 @@ export function trackAssetWrite<T>(write: Promise<T>): Promise<T> {
     pending.delete(tracked);
   });
   pending.add(tracked);
+  void write.then(() => refreshDuplicateAssetIndex(), () => {});
   return write;
 }
 

@@ -29,6 +29,7 @@ import { CalGlyph, ClockBadge, toggleBlockMarkerLabel, toggleBlockCheckbox } fro
 import { OccurrenceHostContext } from "../refOccurrence";
 import type { Span } from "../render/ast";
 import { BlockRenderBoundary } from "./BlockRenderBoundary";
+import { BlockDuplicateAssets } from "./BlockDuplicateAssets";
 
 // The rendered (non-editing) body of one block: header facets, body, chips and
 // properties. Extracted from Block.tsx (og-F) with no behaviour change.
@@ -290,6 +291,9 @@ function RenderedContent(props: {
       <PropertyRows entries={displayProps()} format={fmt()} blockId={props.id} />
       </Show>
     </div>
+    <Show when={!props.inertBody && /assets\//i.test(node().raw)}>
+      <BlockDuplicateAssets blockId={props.id} raw={node().raw} />
+    </Show>
     </Show>
     </OccurrenceHostContext.Provider>
   );

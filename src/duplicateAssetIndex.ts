@@ -1,0 +1,254 @@
+// Block-level duplicate-resource lookup. One graph-wide duplicate index is
+// loaded lazily (the first rendered block that mentions an asset), reused by
+// every block, and refreshed when asset files change or are written. It never
+// depends on page text saves: a block's own text determines which resources it
+// references, while duplicate group membership only changes when `assets/`
+// changes.
+import { createEffect, createRoot, createSignal } from "solid-js";
+import { backend } from "./backend";
+import { clearOnBindingInvalidated } from "./binding";
+import { graphEpoch } from "./graphSession";
+import { graphOwner, latestOwner, readOwned } from "./owned";
+import type { DuplicateAssetGroup } from "./types";
+
+interface IndexedCopy {
+  readonly name: string;
+  readonly key: string;
+}
+
+export interface DuplicateAssetIndex {
+  readonly groups: readonly (readonly IndexedCopy[])[];
+  readonly byKey: ReadonlyMap<string, readonly number[]>;
+}
+
+export interface BlockDuplicateAsset {
+  readonly name: string;
+  readonly source: string;
+}
+
+let current: DuplicateAssetIndex | null = null;
+const [version, setVersion] = createSignal(0);
+const requestScope = {};
+
+let started = false;
+let loading = false;
+let loadSeq = 0;
+let requestRefresh: (() => void) | null = null;
+
+clearOnBindingInvalidated(() => {
+  current = null;
+  setVersion((value) => value + 1);
+});
+
+/** Identity key matching the backend's filename fold closely enough to compare
+ * references and `assets/` names. */
+export function foldAssetName(name: string): string {
+  return name.trim().replace(/^\/+|\/+$/g, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
+}
+
+function assetNameFromChunk(chunk: string): string | null {
+  const lower = chunk.toLowerCase();
+  if (!lower.startsWith("assets/")) return null;
+  let rel = chunk.slice("assets/".length).replace(/\\/g, "/");
+  const tail = rel.search(/[?#]/);
+  if (tail >= 0) rel = rel.slice(0, tail);
+  rel = rel.replace(/[.,;:!?]+$/g, "");
+  if (!rel || rel.endsWith("/")) return null;
+  try {
+    rel = decodeURIComponent(rel);
+  } catch {
+    // An invalid percent sequence is a literal filename character.
+  }
+  return rel;
+}
+
+function hasWebScheme(chunk: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(chunk);
+}
+
+/** Extract `assets/`-relative resource names from one block's raw text.
+ * Handles Markdown images/links (including `<...>` destinations with spaces),
+ * Org links, angle/quote destinations, macros and plain mentions. Remote URLs
+ * that merely contain `assets/` are ignored. */
+export function collectBlockAssetRefs(raw: string): string[] {
+  if (!/assets\//i.test(raw)) return [];
+  const lower = raw.toLowerCase();
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  let pos = 0;
+  while (pos < raw.length) {
+    const at = lower.indexOf("assets/", pos);
+    if (at < 0) break;
+    pos = at + "assets/".length;
+    if (at > 0 && /[a-z0-9_-]/i.test(raw[at - 1]!)) continue;
+
+    // A URL (https://host/assets/...) is not a graph resource.
+    let boundary = at - 1;
+    while (boundary >= 0 && !/[\s(["'<=>{}]/.test(raw[boundary]!)) boundary--;
+    if (hasWebScheme(raw.slice(boundary + 1, at))) continue;
+
+    const lineStart = raw.lastIndexOf("\n", at) + 1;
+    let end = -1;
+
+    // Org link: [[../assets/a b.png]] or [[../assets/a.png][label]].
+    const openOrg = raw.lastIndexOf("[[", at);
+    if (openOrg >= lineStart && raw.indexOf("]]", openOrg + 2) >= at) {
+      const closeLabel = raw.indexOf("][", at);
+      const closeLink = raw.indexOf("]]", at);
+      const candidates = [closeLabel, closeLink].filter((value) => value >= 0);
+      if (candidates.length) end = Math.min(...candidates);
+    }
+
+    // Markdown angle destination: <../assets/a b.png>.
+    if (end < 0) {
+      const openAngle = raw.lastIndexOf("<", at);
+      if (
+        openAngle >= lineStart
+        && /^[./\\A-Za-z0-9:_% -]*$/.test(raw.slice(openAngle + 1, at))
+        && raw.indexOf(">", at) >= 0
+      ) {
+        end = raw.indexOf(">", at);
+      }
+    }
+
+    // Quoted destination/attribute: src="../assets/a b.png" or 'assets/a.png'.
+    if (end < 0) {
+      const doubleQuote = raw.lastIndexOf('"', at);
+      const singleQuote = raw.lastIndexOf("'", at);
+      const openQuote = Math.max(doubleQuote, singleQuote);
+      const quote = openQuote === doubleQuote ? '"' : "'";
+      if (openQuote >= lineStart && /^[./\\A-Za-z0-9:_%-]*$/.test(raw.slice(openQuote + 1, at))) {
+        const closeQuote = raw.indexOf(quote, at);
+        if (closeQuote >= 0) end = closeQuote;
+      }
+    }
+
+    // Ordinary destination or plain mention: stop at the first delimiter.
+    if (end < 0) {
+      end = at + "assets/".length;
+      while (end < raw.length && !/[\s)\]}"'<>`]/.test(raw[end]!)) end++;
+    }
+
+    const name = assetNameFromChunk(raw.slice(at, end));
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      refs.push(name);
+    }
+    pos = Math.max(pos, end);
+  }
+  return refs;
+}
+
+export function buildDuplicateAssetIndex(groups: readonly DuplicateAssetGroup[]): DuplicateAssetIndex {
+  const indexedGroups: IndexedCopy[][] = [];
+  const byKey = new Map<string, number[]>();
+  for (const group of groups) {
+    const copies: IndexedCopy[] = [];
+    for (const copy of group.copies) {
+      const key = foldAssetName(copy.name);
+      if (!key) continue;
+      copies.push({ name: copy.name, key });
+    }
+    if (copies.length < 2) continue;
+    const groupIndex = indexedGroups.length;
+    indexedGroups.push(copies);
+    for (const copy of copies) {
+      const list = byKey.get(copy.key);
+      if (list) {
+        if (!list.includes(groupIndex)) list.push(groupIndex);
+      } else {
+        byKey.set(copy.key, [groupIndex]);
+      }
+    }
+  }
+  return { groups: indexedGroups, byKey };
+}
+
+/** Other copies in the duplicate groups of the resources this block references.
+ * A copy the block already references itself is omitted, so a block showing
+ * both copies of a pair does not repeat them below itself. */
+export function duplicatesForBlock(index: DuplicateAssetIndex, raw: string): BlockDuplicateAsset[] {
+  const refs = collectBlockAssetRefs(raw);
+  if (refs.length === 0 || index.groups.length === 0) return [];
+  const referenced = new Set(refs.map(foldAssetName));
+  const seen = new Set<string>();
+  const out: BlockDuplicateAsset[] = [];
+  for (const ref of refs) {
+    const groupIds = index.byKey.get(foldAssetName(ref));
+    if (!groupIds) continue;
+    for (const groupId of groupIds) {
+      for (const copy of index.groups[groupId] ?? []) {
+        if (referenced.has(copy.key) || seen.has(copy.name)) continue;
+        seen.add(copy.name);
+        out.push({ name: copy.name, source: ref });
+      }
+    }
+  }
+  return out;
+}
+
+export function duplicatesForBlockRaw(raw: string): BlockDuplicateAsset[] {
+  version();
+  return current ? duplicatesForBlock(current, raw) : [];
+}
+
+function loadDuplicateAssetIndex(): void {
+  const client = backend();
+  if (typeof client.listDuplicateAssets !== "function") {
+    loading = false;
+    return;
+  }
+  const seq = ++loadSeq;
+  loading = true;
+  const owner = latestOwner(requestScope, "duplicate-assets", graphOwner());
+  void readOwned(owner, client.listDuplicateAssets())
+    .then((result) => {
+      if (seq !== loadSeq) return;
+      loading = false;
+      if (result.kind === "current") {
+        current = buildDuplicateAssetIndex(result.value);
+        setVersion((value) => value + 1);
+      }
+    })
+    .catch(() => {
+      if (seq === loadSeq) loading = false;
+    });
+}
+
+function startDuplicateAssetIndex(): void {
+  if (started) return;
+  started = true;
+  createRoot(() => {
+    const [revision, setRevision] = createSignal(0);
+    requestRefresh = () => setRevision((value) => value + 1);
+    createEffect(() => {
+      graphEpoch();
+      revision();
+      loadDuplicateAssetIndex();
+    });
+  });
+}
+
+/** Start the shared index (lazily) and make sure a cleared binding reloads when
+ * the next block using resources mounts. */
+export function ensureBlockDuplicateAssetIndex(): void {
+  if (!started) {
+    startDuplicateAssetIndex();
+    return;
+  }
+  if (!loading && current === null) requestRefresh?.();
+}
+
+/** Asset files changed (watcher or an own write/trash): refetch duplicate groups. */
+export function refreshDuplicateAssetIndex(): void {
+  if (!started) return;
+  requestRefresh?.();
+}
+
+/** Test hook: drop the current value so the next lookup starts cleanly. */
+export function resetBlockDuplicateAssetIndexForTest(): void {
+  loadSeq++;
+  loading = false;
+  current = null;
+  setVersion((value) => value + 1);
+}

@@ -11,6 +11,7 @@ import { reportUiFailure } from "../uiFailure";
 import { pushToast } from "../toasts";
 import { closeSettings } from "../ui";
 import { openPage } from "../router";
+import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
   duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
   unignoreAllDuplicateGroups, unignoreDuplicateGroup,
@@ -124,6 +125,7 @@ async function trashAllOrphans(items: AssetInfo[]): Promise<void> {
     if (result.kind === "stale") return;
     const { moved, kept, failed, processed } = result.value;
     setTrashJob(null);
+    refreshDuplicateAssetIndex();
     // The job reports totals, not failed names: rescan so the list matches disk.
     try {
       const rescanned = await readOwned(owner, backend().listOrphanAssets());
@@ -181,6 +183,7 @@ async function trashDuplicateCopies(groups: DuplicateAssetGroup[]): Promise<void
     if (result.kind === "stale") return;
     const { moved, kept, failed, processed } = result.value;
     setDedupeJob(null);
+    refreshDuplicateAssetIndex();
     try {
       const rescanned = await readOwned(owner, backend().listDuplicateAssets());
       if (rescanned.kind === "current") setDuplicateScan(rescanned.value);
@@ -317,6 +320,7 @@ export function AssetsTab(): JSX.Element {
         setOrphanScan(list().filter((x) => x.name !== a.name));
         removeDuplicateCopy(a.name);
       }
+      refreshDuplicateAssetIndex();
       pushToast(msg("settings-ui-moved-to-trash", { name: a.name }), "success");
       await refreshTrashStats();
     } catch (e) {
@@ -350,6 +354,7 @@ export function AssetsTab(): JSX.Element {
         removeDuplicateCopy(copy.name);
         if (orphanScan() !== null) setOrphanScan(list().filter((x) => x.name !== copy.name));
       }
+      refreshDuplicateAssetIndex();
       pushToast(msg("settings-ui-moved-to-trash", { name: copy.name }), "success");
       await refreshTrashStats();
     } catch (e) {

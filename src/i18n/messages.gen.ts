@@ -94,6 +94,9 @@ export interface MessageArgs {
   "begin-query-unsupported": { "reason": string | number };
   "binding-some-state-of-the-previous-graph-could-not": { "failures": string | number };
   "binding-was-not-saved-it-was-opened-in-a": { "what": string | number };
+  "block-duplicate-assets-item-title": { "name": string | number; "source": string | number };
+  "block-duplicate-assets-label": {};
+  "block-duplicate-assets-title": {};
   "block-last-changed-date": { "date": string | number };
   "block-last-changed-limit": {};
   "block-last-changed-uncommitted": {};

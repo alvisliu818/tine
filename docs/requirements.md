@@ -16,7 +16,7 @@
 | TAB | 标签页右键菜单 | 所有标签页右键菜单包含“设为默认分栏打开标签页”和“折叠所有”；菜单字体、图标与间距更紧凑 |
 | SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐 |
 | NAV | 侧边栏标题大纲 | 点击标题准确滚动到吸顶预留位置下方；窗口化渲染高度变化时自动修正落点；到达稳定后再播放高亮 |
-| ASSET | 未引用媒体清理 | Settings → Files“全部移入回收站”后台批量执行并显示进度；关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染 |
+| ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度；关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；扫描重复资源并清理冗余副本；包含资源的块下方显示内容相同的重复资源 |
 | IMPORT | Markdown 导入 | 导入 Markdown 文件/文件夹时同名页面自动编号的开关命令（默认关闭，开启后同名自动编号为 `名称 2`、`名称 3`…） |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 ZIP |
 
@@ -218,6 +218,14 @@
 - I18n：新增 `settings-trashing-assets-progress`、`settings-orphan-list-show-more`（en / zh-CN，并接受 zh-CN 已审核翻译哈希）；前端进度订阅、后台完成 toast 与重开显示、关闭设置后完成等有组件测试覆盖。
 - 实现提交：`5d16765`（`crates/tine-store/src/store.rs`、`crates/tine-graph-features/src/assets.rs`、`src-tauri/src/asset_trash.rs`、`src/components/AssetsSettings.tsx`、`src/backend*.ts`、`src/i18n/*` 等）。
 
+### REQ-ASSET-02 包含资源的块下方显示重复资源
+
+- 正文块引用了 `assets/` 资源时，在块内容下方（子块之前）增加一行“重复资源”提示，列出与该块引用资源内容完全相同（同一重复组）的其他资源文件名。
+- 块内已经自己引用的副本不重复显示；块引用同一重复组的全部副本时该组不显示。多个引用按块内出现顺序去重汇总。
+- 支持 Markdown 图片/链接（含 `<...>` 与百分号编码路径）、Org 链接、宏、HTML 属性与纯文本 `assets/...` 提及；忽略仅包含 `assets/` 的远程 URL。
+- 点击重复资源名称可打开该资源；块处于编辑态或表格单元格内时不显示。资源写入、文件监听变更及清理重复副本后自动刷新共享索引，页面普通文本保存不重复扫描资源。
+- 实现：`src/duplicateAssetIndex.ts`、`src/components/BlockDuplicateAssets.tsx`、`src/components/Rendered.tsx`、`src/document/assetWrites.ts`、`src/assetRefresh.ts`、`src/components/AssetsSettings.tsx`、`src/styles/app.css`、`src/i18n/*`。
+
 ---
 
 ## 8. Markdown 导入
@@ -302,3 +310,4 @@
 - 2026-12-27：新增 REQ-ASSET-01，“全部移入回收站”改为后台批量任务（关闭设置不中断、进度、结束后重扫与 toast），小文件批量事务 + 大文件流式修订号、孤儿列表 200 行分页（`5d16765`）；按基线 `5d16765` 重新打包桌面端便携 exe/ZIP 与 Android APK，并更新交付记录中的大小、SHA-256、前端资源哈希及真实 WebView2 验证结果。
 - 2026-12-28：新增 REQ-IMPORT-01：新增命令 `ui/toggle-import-auto-number`（默认关闭，设备偏好 `import_markdown_auto_number`）切换导入 Markdown 文件/文件夹遇到同名页面时是否自动编号为 `名称 2`、`名称 3`…；关闭时保持原跳过/改名对话框行为（`e96d7d9`）。
 - 2026-12-28：新增 REQ-IMPORT-02：导入 Markdown 文件或文件夹时，文件名符合日志文件名格式的文件写入 `journals/` 日志文件夹，不再生成 `pages/` 普通页面。
+- 2026-12-28：新增 REQ-ASSET-02：包含资源引用的块内容下方显示同一重复组中的其他重复资源，支持点击打开并随资源变更刷新。

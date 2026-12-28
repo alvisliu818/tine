@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildDuplicateAssetIndex,
+  collectBlockAssetRefs,
+  duplicatesForBlock,
+  foldAssetName,
+} from "./duplicateAssetIndex";
+import type { DuplicateAssetGroup } from "./types";
+
+const group = (hash: string, names: string[]): DuplicateAssetGroup => ({
+  hash,
+  size: 10,
+  wasted_bytes: 10 * (names.length - 1),
+  copies: names.map((name) => ({ name, size: 10, modified: null, referenced: false, referenced_by: [] })),
+});
+
+describe("collectBlockAssetRefs", () => {
+  it("extracts Markdown, Org, macro, HTML and encoded asset references", () => {
+    expect(collectBlockAssetRefs("![photo](../assets/photo.png)")).toEqual(["photo.png"]);
+    expect(collectBlockAssetRefs("[pdf](../assets/nested/doc%20one.pdf)")).toEqual(["nested/doc one.pdf"]);
+    expect(collectBlockAssetRefs("![photo](<../assets/my photo.png>)")).toEqual(["my photo.png"]);
+    expect(collectBlockAssetRefs("[[../assets/org photo.png][label]]")).toEqual(["org photo.png"]);
+    expect(collectBlockAssetRefs("{{img ../assets/macro.png}}")).toEqual(["macro.png"]);
+    expect(collectBlockAssetRefs('<img src="../assets/html photo.png">')).toEqual(["html photo.png"]);
+    expect(collectBlockAssetRefs("see assets/plain.png.")).toEqual(["plain.png"]);
+    expect(collectBlockAssetRefs("![a](../assets/a.png) and ![b](../assets/a.png)")).toEqual(["a.png"]);
+  });
+
+  it("ignores remote URLs and non-assets paths", () => {
+    expect(collectBlockAssetRefs("![remote](https://example.com/assets/remote.png)")).toEqual([]);
+    expect(collectBlockAssetRefs('<img src="https://cdn.example/assets/x.png">')).toEqual([]);
+    expect(collectBlockAssetRefs("plain prose with myassets/photo.png")).toEqual([]);
+    expect(collectBlockAssetRefs("empty assets/ and nothing else")).toEqual([]);
+  });
+});
+
+describe("duplicatesForBlock", () => {
+  const index = buildDuplicateAssetIndex([
+    group("a".repeat(64), ["photo.png", "photo-copy.png", "nested/photo-2.png"]),
+    group("b".repeat(64), ["a.png", "b.png", "c.png"]),
+  ]);
+
+  it("returns the other copies of the referenced resource, not the referenced one", () => {
+    expect(duplicatesForBlock(index, "![photo](../assets/photo.png)")).toEqual([
+      { name: "photo-copy.png", source: "photo.png" },
+      { name: "nested/photo-2.png", source: "photo.png" },
+    ]);
+  });
+
+  it("omits copies the block already references itself", () => {
+    expect(duplicatesForBlock(index, "![a](../assets/a.png) ![b](../assets/b.png)")).toEqual([
+      { name: "c.png", source: "a.png" },
+    ]);
+    expect(duplicatesForBlock(index, "![a](../assets/a.png) ![b](../assets/b.png) ![c](../assets/c.png)")).toEqual([]);
+  });
+
+  it("matches case-insensitively and deduplicates across multiple references", () => {
+    expect(foldAssetName(" Photo.PNG ")).toBe("photo.png");
+    expect(duplicatesForBlock(index, "![one](../assets/photo.png) ![two](../assets/PHOTO.PNG)")).toEqual([
+      { name: "photo-copy.png", source: "photo.png" },
+      { name: "nested/photo-2.png", source: "photo.png" },
+    ]);
+  });
+
+  it("returns nothing for blocks without a duplicated resource", () => {
+    expect(duplicatesForBlock(index, "![other](../assets/other.png)")).toEqual([]);
+    expect(duplicatesForBlock(index, "no assets here")).toEqual([]);
+  });
+});

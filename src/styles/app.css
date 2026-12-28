@@ -3755,6 +3755,45 @@ html[data-system-insets="native-viewport"] {
   text-decoration: underline;
 }
 
+/* Duplicate-resource row directly under a block that references an asset
+   (BlockDuplicateAssets.tsx). Same compact chip rhythm as the similar-page
+   rows, but part of the block instead of the page header. */
+.block-duplicate-assets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: -3px 0 4px;
+  font-size: 12px;
+  cursor: default;
+}
+.block-duplicate-assets-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.block-duplicate-asset {
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.12));
+  color: var(--text-secondary);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.block-duplicate-asset:hover,
+.block-duplicate-asset:focus-visible {
+  border-color: var(--link-color);
+  color: var(--link-color);
+}
+
 .prop-row {
   padding: 1px 0;
 }

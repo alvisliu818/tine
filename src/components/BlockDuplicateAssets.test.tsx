@@ -1,0 +1,95 @@
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { backend } from "../backend";
+import { initParser } from "../render/parse";
+import { resetStore } from "../document";
+import { loadSingle } from "../document/workingSet";
+import { editingId } from "../editorController";
+import { refreshDuplicateAssetIndex, resetBlockDuplicateAssetIndexForTest } from "../duplicateAssetIndex";
+import type { DuplicateAssetGroup } from "../types";
+import { Block } from "./Block";
+
+beforeAll(initParser);
+afterEach(() => {
+  resetBlockDuplicateAssetIndexForTest();
+  resetStore();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+const duplicateGroup = (): DuplicateAssetGroup => ({
+  hash: "aa".repeat(32),
+  size: 100,
+  wasted_bytes: 200,
+  copies: [
+    { name: "photo.png", size: 100, modified: null, referenced: true, referenced_by: [{ name: "P", kind: "page" }] },
+    { name: "photo-copy.png", size: 100, modified: null, referenced: false, referenced_by: [] },
+    { name: "nested/photo-2.png", size: 100, modified: null, referenced: false, referenced_by: [] },
+  ],
+});
+
+function mountBlock(raw: string) {
+  loadSingle({
+    name: "P", title: "P", kind: "page", format: "md", pre_block: null,
+    blocks: [{ id: "b1", raw, collapsed: false, children: [] }],
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <Block id="b1" />, host);
+  return { host, dispose };
+}
+
+const chipNames = (host: HTMLElement) =>
+  [...host.querySelectorAll<HTMLButtonElement>("[data-block-duplicate-assets] .block-duplicate-asset")]
+    .map((button) => button.textContent);
+
+it("shows the other copies of a block's resource directly under the block and opens one on click", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const open = vi.spyOn(backend(), "openAsset").mockResolvedValue(undefined);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    const row = host.querySelector<HTMLElement>("[data-block-duplicate-assets='b1']")!;
+    expect(row.textContent).toContain("Duplicate resources");
+    expect(row.previousElementSibling?.classList.contains("block-content")).toBe(true);
+    expect(chipNames(host)).not.toContain("photo.png");
+
+    row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(editingId()).toBeNull();
+
+    row.querySelector<HTMLButtonElement>('[data-duplicate-asset="photo-copy.png"]')!.click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith("photo-copy.png", expect.anything()));
+  } finally { dispose(); }
+});
+
+it("hides copies the block already references and shows nothing when no resource is duplicated", async () => {
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([duplicateGroup()]);
+  const both = mountBlock("![a](../assets/photo.png) ![b](../assets/photo-copy.png) ![c](../assets/nested/photo-2.png)");
+  try {
+    await vi.waitFor(() => expect(backend().listDuplicateAssets).toHaveBeenCalled());
+    expect(both.host.querySelector("[data-block-duplicate-assets]")).toBeNull();
+  } finally { both.dispose(); }
+
+  resetBlockDuplicateAssetIndexForTest();
+  resetStore();
+  document.body.innerHTML = "";
+  const other = mountBlock("![other](../assets/other.png)");
+  try {
+    await vi.waitFor(() => expect(backend().listDuplicateAssets).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(other.host.querySelector("[data-block-duplicate-assets]")).toBeNull();
+  } finally { other.dispose(); }
+});
+
+it("refreshes the displayed copies after asset changes", async () => {
+  const scan = vi.spyOn(backend(), "listDuplicateAssets")
+    .mockResolvedValueOnce([duplicateGroup()])
+    .mockResolvedValueOnce([]);
+  const { host, dispose } = mountBlock("![photo](../assets/photo.png)");
+  try {
+    await vi.waitFor(() => expect(chipNames(host)).toEqual(["photo-copy.png", "nested/photo-2.png"]));
+    refreshDuplicateAssetIndex();
+    await vi.waitFor(() => expect(host.querySelector("[data-block-duplicate-assets]")).toBeNull());
+    expect(scan).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
+});

@@ -13,6 +13,7 @@ import { batch } from "solid-js";
 import { backend } from "./backend";
 import { captureBinding } from "./binding";
 import { invalidateAsset, refreshAsset, refreshIconAssets } from "./assetCache";
+import { refreshDuplicateAssetIndex } from "./duplicateAssetIndex";
 import { ownedWhen, readOwnedResource } from "./owned";
 import { onAppReturn } from "./windowRealm";
 
@@ -55,6 +56,7 @@ function deferHotSwap(rel: string): boolean {
  *  refresh in place. PDF/audio/video bytes are only invalidated for their next
  *  open: an already-open document or playback session is deliberately left alone. */
 export function applyObservedAssetChanges(paths: string[]): void {
+  if (paths.some(Boolean)) refreshDuplicateAssetIndex();
   batch(() => {
     for (const rel of new Set(paths.filter(Boolean))) {
       if (deferHotSwap(rel)) { invalidateAsset(rel); refreshIconAssets(); }
