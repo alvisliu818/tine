@@ -66,6 +66,7 @@ export async function mockSimilarOverview(
     parent.set(selfKey, selfKey);
     refs.set(selfKey, self);
     for (const item of answer.items) {
+      if (item.relation === "name") continue;
       const other: SimilarPageRef = { name: item.name, kind: item.kind };
       const otherKey = refId(other);
       parent.set(otherKey, otherKey);

@@ -2,13 +2,15 @@
  *  `similar_pages` command, over the mock graph's small fixture sets. The
  *  native implementation (`crates/tine-graph-features/src/similar.rs`) is the
  *  source of truth for thresholds and relations; this mirror keeps the browser
- *  preview and screenshot harness showing the same three groups. */
+ *  preview and screenshot harness showing the same four groups. */
 import type { BlockDto, PageInventory, PageKind, PageRead, SimilarPage, SimilarPages } from "./types";
 
 const MIN_CONTENT_CHARS = 8;
 const NEAR_THRESHOLD = 0.6;
 const TOPIC_THRESHOLD = 0.3;
 const TOPIC_MIN_SHARED_TERMS = 2;
+const NAME_THRESHOLD = 0.72;
+const MAX_NAME = 8;
 const MAX_NEAR = 8;
 const MAX_TOPIC = 5;
 const MAX_TERMS = 96;
@@ -37,6 +39,126 @@ interface Profile {
 
 function normalize(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+interface NameProfile {
+  name: string;
+  kind: PageKind;
+  key: string;
+  core: string[];
+  substantive: boolean;
+}
+
+function trimNameSeparators(text: string): string {
+  return text.replace(/[\s\-_\u2014\u2013\u00b7~:\uff1a]+$/u, "");
+}
+
+function stripOneCopySuffix(text: string): string | null {
+  const conflictParen = text.match(/^(.*?)\s*[（(][^（）()]*(?:冲突|副本|conflict|copy)[^（）()]*[）)]$/i);
+  if (conflictParen) {
+    const head = trimNameSeparators(conflictParen[1]);
+    if (head) return head;
+  }
+  const plainConflict = text.lastIndexOf(" 冲突副本");
+  if (plainConflict > 0) {
+    const head = trimNameSeparators(text.slice(0, plainConflict));
+    if (head) return head;
+  }
+  const counter = text.match(/^(.*?)\s*[（(]\s*(\d{1,3})\s*[）)]$/);
+  if (counter) {
+    const head = trimNameSeparators(counter[1]);
+    if (head && /\p{L}/u.test(head)) return head;
+  }
+  const digit = text.match(/^(.*?[\s\-_#])(\d{1,3})$/);
+  if (digit) {
+    const head = trimNameSeparators(digit[1]);
+    if (head && /\p{L}/u.test(head)) return head;
+  }
+  for (const marker of [" copy", "-copy", "_copy", " 副本", "-副本", "_副本", "副本"]) {
+    if (text.endsWith(marker)) {
+      const head = trimNameSeparators(text.slice(0, -marker.length));
+      if (head && /\p{L}/u.test(head)) return head;
+    }
+  }
+  return null;
+}
+
+function normalizeNameCore(name: string): string {
+  let core = normalize(name);
+  for (let i = 0; i < 16; i++) {
+    const next = stripOneCopySuffix(core);
+    if (next === null) break;
+    core = next;
+  }
+  return core.trim();
+}
+
+function nameProfileOf(name: string, kind: PageKind): NameProfile {
+  const core = normalizeNameCore(name);
+  const corePoints = Array.from(core);
+  return {
+    name, kind, key: name.trim().toLowerCase(), core: corePoints,
+    substantive: corePoints.filter((ch) => /\p{L}/u.test(ch)).length >= 2,
+  };
+}
+
+function containsChars(longer: string[], shorter: string[]): boolean {
+  if (shorter.length === 0 || shorter.length > longer.length) return false;
+  for (let i = 0; i + shorter.length <= longer.length; i++) {
+    let same = true;
+    for (let j = 0; j < shorter.length; j++) {
+      if (longer[i + j] !== shorter[j]) { same = false; break; }
+    }
+    if (same) return true;
+  }
+  return false;
+}
+
+function levenshteinChars(a: string[], b: string[]): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let current = new Array<number>(b.length + 1).fill(0);
+  for (let i = 0; i < a.length; i++) {
+    current[0] = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const substitution = previous[j] + (a[i] === b[j] ? 0 : 1);
+      current[j + 1] = Math.min(previous[j + 1] + 1, current[j] + 1, substitution);
+    }
+    [previous, current] = [current, previous];
+  }
+  return previous[b.length];
+}
+
+function bigramDice(a: string[], b: string[]): number {
+  if (a.length < 2 || b.length < 2) return 0;
+  const left = new Map<string, number>();
+  for (let i = 0; i + 1 < a.length; i++) {
+    const key = `${a[i]}\0${a[i + 1]}`;
+    left.set(key, (left.get(key) ?? 0) + 1);
+  }
+  let shared = 0;
+  for (let i = 0; i + 1 < b.length; i++) {
+    const key = `${b[i]}\0${b[i + 1]}`;
+    const count = left.get(key) ?? 0;
+    if (count > 0) {
+      left.set(key, count - 1);
+      shared += 1;
+    }
+  }
+  return (2 * shared) / ((a.length - 1) + (b.length - 1));
+}
+
+function nameSimilarity(a: string[], b: string[]): number | null {
+  if (a.length === 0 || b.length === 0) return null;
+  if (a.length === b.length && a.every((ch, i) => ch === b[i])) return 1;
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  const ratio = shorter.length / longer.length;
+  if (shorter.length >= 2 && containsChars(longer, shorter) && ratio >= 0.5) {
+    return Math.min(0.95, 0.75 + 0.25 * ratio);
+  }
+  if (ratio < NAME_THRESHOLD) return null;
+  const edit = 1 - levenshteinChars(a, b) / longer.length;
+  const score = Math.max(edit, bigramDice(a, b));
+  return score >= NAME_THRESHOLD ? score : null;
 }
 
 function chars(text: string): number {
@@ -123,9 +245,11 @@ export async function mockSimilarPages(
 ): Promise<SimilarPages> {
   const inventory = await reads.pageInventory();
   const profiles: Profile[] = [];
+  const nameProfiles: NameProfile[] = [];
   for (const entry of inventory.entries) {
     if (entry.target.kind !== "existing" || entry.namespace_parent || entry.namespace_excluded) continue;
     const kind: PageKind = entry.is_journal ? "journal" : "page";
+    nameProfiles.push(nameProfileOf(entry.name, kind));
     const read = await reads.getPage(entry.name, kind);
     if (!read) continue;
     const profile = profileOf(entry.name, kind, read, ignoreBlank);
@@ -150,7 +274,8 @@ export async function mockSimilarPages(
 
   const key = name.trim().toLowerCase();
   const targets = profiles.filter((profile) => profile.key === key);
-  if (targets.length === 0) return { name, items: [] };
+  const nameTargets = nameProfiles.filter((profile) => profile.key === key);
+  if (targets.length === 0 && nameTargets.length === 0) return { name, items: [] };
 
   const near: { rank: number; score: number; profile: Profile }[] = [];
   const topic: { score: number; profile: Profile }[] = [];
@@ -202,6 +327,30 @@ export async function mockSimilarPages(
       name: entry.profile.name, kind: entry.profile.kind, relation: "topic",
       score: Math.round(entry.score * 1000) / 1000,
     });
+  }
+  if (nameTargets.some((target) => target.substantive)) {
+    const targetCore = nameTargets[0].core;
+    const matches: { score: number; profile: NameProfile }[] = [];
+    for (const candidate of nameProfiles) {
+      if (candidate.key === key || !candidate.substantive) continue;
+      const id = `${candidate.name}\0${candidate.kind}`;
+      if (seen.has(id)) continue;
+      const score = nameSimilarity(targetCore, candidate.core);
+      if (score !== null) matches.push({ score, profile: candidate });
+    }
+    matches.sort((a, b) =>
+      b.score - a.score
+      || a.profile.name.localeCompare(b.profile.name)
+      || a.profile.kind.localeCompare(b.profile.kind));
+    for (const match of matches.slice(0, MAX_NAME)) {
+      const id = `${match.profile.name}\0${match.profile.kind}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      items.push({
+        name: match.profile.name, kind: match.profile.kind, relation: "name",
+        score: Math.round(match.score * 1000) / 1000,
+      });
+    }
   }
   return { name, items };
 }

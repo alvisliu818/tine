@@ -16,16 +16,23 @@ import type { PageKind, SimilarPage } from "../types";
 // expands just that relation row. Footer "ignore all" always counts every
 // visible relation, expanded or not.
 const SIMILAR_ROW_LIMIT = 5;
-type SimilarRelation = "exact" | "near" | "topic";
+const SIMILAR_ROWS = [
+  { id: "exact", label: "page-ui-similar-exact", title: "page-ui-similar-exact-title" },
+  { id: "near", label: "page-ui-similar-near", title: "page-ui-similar-pages-title" },
+  { id: "name", label: "page-ui-similar-name", title: "page-ui-similar-name-title" },
+  { id: "topic", label: "page-ui-similar-topic", title: "page-ui-similar-topic-title" },
+] as const;
+type SimilarRelation = (typeof SIMILAR_ROWS)[number]["id"];
 
 /** The page header's similar-pages rows, rendered directly under the page
  *  name: exact copies ("Exact duplicates"), near duplicates ("Nearly
- *  identical") and topic neighbours ("Related topic"). Native-only
- *  (`similarPages` is absent in published exports, so the rows hide there);
- *  Guide pages are not in the graph and show nothing. The answer covers the
- *  whole graph and is refetched on each publication (debounced by changeKeys);
- *  the host caches the index per graph revision, so only the first read after
- *  a change pays the O(P) rebuild. */
+ *  identical"), pages with similar document names ("Similar name") and topic
+ *  neighbours ("Related topic"). Native-only (`similarPages` is absent in
+ *  published exports, so the rows hide there); Guide pages are not in the
+ *  graph and show nothing. The answer covers the whole graph and is refetched
+ *  on each publication (debounced by changeKeys); the host caches the index
+ *  per graph revision, so only the first read after a change pays the O(P)
+ *  rebuild. */
 export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGraph: boolean }): JSX.Element {
   const owners = {};
   const current = createMemo(() => ({ name: props.name, kind: props.kind ?? "page" as const }));
@@ -46,12 +53,18 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     return {
       exact: items.filter((item) => item.relation === "exact"),
       near: items.filter((item) => item.relation === "near"),
+      name: items.filter((item) => item.relation === "name"),
       topic: items.filter((item) => item.relation === "topic"),
     };
   });
-  const allItems = createMemo(() => [...groups().exact, ...groups().near, ...groups().topic]);
+  const allItems = createMemo(() => [
+    ...groups().exact,
+    ...groups().near,
+    ...groups().name,
+    ...groups().topic,
+  ]);
   const [expanded, setExpanded] = createSignal<Record<SimilarRelation, boolean>>({
-    exact: false, near: false, topic: false,
+    exact: false, near: false, name: false, topic: false,
   });
   const shown = (relation: SimilarRelation) =>
     expanded()[relation] ? groups()[relation] : groups()[relation].slice(0, SIMILAR_ROW_LIMIT);
@@ -113,133 +126,53 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
   };
   return (
     <>
-      <Show when={groups().exact.length}>
-        <div class="page-aliases page-similar" data-similar-pages="exact" title={t("page-ui-similar-exact-title")}>
-          <span class="page-aliases-label">{t("page-ui-similar-exact")}</span>
-          <For each={shown("exact")}>
-            {(item) => (
-              <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
-                <PageRef name={item.name} alias={item.name} />
-                <button
-                  type="button"
-                  class="similar-chip-compare"
-                  title={t("page-ui-similar-compare")}
-                  aria-label={t("page-ui-similar-compare")}
-                  onClick={() => compare(item)}
-                >⇄</button>
-                <Show when={canMerge(item)}>
-                  <button
-                    type="button"
-                    class="similar-chip-merge"
-                    title={t("page-ui-similar-merge")}
-                    aria-label={t("page-ui-similar-merge")}
-                    onClick={() => merge(item)}
-                  >⤓</button>
-                </Show>
-                <button
-                  type="button"
-                  class="similar-chip-ignore"
-                  title={t("page-ui-similar-ignore")}
-                  aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignore(item)}
-                >×</button>
-              </span>
-            )}
-          </For>
-          <Show when={hasMore("exact")}>
-            <button type="button" class="similar-show-more" data-similar-more="exact" onClick={() => toggleExpanded("exact")}>
-              {expanded().exact
-                ? t("page-ui-similar-show-less")
-                : t("page-ui-similar-show-more", { count: groups().exact.length - SIMILAR_ROW_LIMIT })}
-            </button>
+      <For each={SIMILAR_ROWS}>
+        {(row) => (
+          <Show when={groups()[row.id].length}>
+            <div class="page-aliases page-similar" data-similar-pages={row.id} title={t(row.title)}>
+              <span class="page-aliases-label">{t(row.label)}</span>
+              <For each={shown(row.id)}>
+                {(item) => (
+                  <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
+                    <PageRef name={item.name} alias={item.name} />
+                    <button
+                      type="button"
+                      class="similar-chip-compare"
+                      title={t("page-ui-similar-compare")}
+                      aria-label={t("page-ui-similar-compare")}
+                      onClick={() => compare(item)}
+                    >⇄</button>
+                    <Show when={canMerge(item)}>
+                      <button
+                        type="button"
+                        class="similar-chip-merge"
+                        title={t("page-ui-similar-merge")}
+                        aria-label={t("page-ui-similar-merge")}
+                        onClick={() => merge(item)}
+                      >⤓</button>
+                    </Show>
+                    <button
+                      type="button"
+                      class="similar-chip-ignore"
+                      title={t("page-ui-similar-ignore")}
+                      aria-label={t("page-ui-similar-ignore")}
+                      onClick={() => ignore(item)}
+                    >×</button>
+                  </span>
+                )}
+              </For>
+              <Show when={hasMore(row.id)}>
+                <button type="button" class="similar-show-more" data-similar-more={row.id} onClick={() => toggleExpanded(row.id)}>
+                  {expanded()[row.id]
+                    ? t("page-ui-similar-show-less")
+                    : t("page-ui-similar-show-more", { count: groups()[row.id].length - SIMILAR_ROW_LIMIT })}
+                </button>
+              </Show>
+            </div>
           </Show>
-        </div>
-      </Show>
-      <Show when={groups().near.length}>
-        <div class="page-aliases page-similar" data-similar-pages="near" title={t("page-ui-similar-pages-title")}>
-          <span class="page-aliases-label">{t("page-ui-similar-near")}</span>
-          <For each={shown("near")}>
-            {(item) => (
-              <span class="alias-chip similar-chip" data-similar-relation={item.relation}>
-                <PageRef name={item.name} alias={item.name} />
-                <button
-                  type="button"
-                  class="similar-chip-compare"
-                  title={t("page-ui-similar-compare")}
-                  aria-label={t("page-ui-similar-compare")}
-                  onClick={() => compare(item)}
-                >⇄</button>
-                <Show when={canMerge(item)}>
-                  <button
-                    type="button"
-                    class="similar-chip-merge"
-                    title={t("page-ui-similar-merge")}
-                    aria-label={t("page-ui-similar-merge")}
-                    onClick={() => merge(item)}
-                  >⤓</button>
-                </Show>
-                <button
-                  type="button"
-                  class="similar-chip-ignore"
-                  title={t("page-ui-similar-ignore")}
-                  aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignore(item)}
-                >×</button>
-              </span>
-            )}
-          </For>
-          <Show when={hasMore("near")}>
-            <button type="button" class="similar-show-more" data-similar-more="near" onClick={() => toggleExpanded("near")}>
-              {expanded().near
-                ? t("page-ui-similar-show-less")
-                : t("page-ui-similar-show-more", { count: groups().near.length - SIMILAR_ROW_LIMIT })}
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <Show when={groups().topic.length}>
-        <div class="page-aliases page-similar" data-similar-pages="topic" title={t("page-ui-similar-topic-title")}>
-          <span class="page-aliases-label">{t("page-ui-similar-topic")}</span>
-          <For each={shown("topic")}>
-            {(item) => (
-              <span class="alias-chip similar-chip" data-similar-relation="topic">
-                <PageRef name={item.name} alias={item.name} />
-                <button
-                  type="button"
-                  class="similar-chip-compare"
-                  title={t("page-ui-similar-compare")}
-                  aria-label={t("page-ui-similar-compare")}
-                  onClick={() => compare(item)}
-                >⇄</button>
-                <Show when={canMerge(item)}>
-                  <button
-                    type="button"
-                    class="similar-chip-merge"
-                    title={t("page-ui-similar-merge")}
-                    aria-label={t("page-ui-similar-merge")}
-                    onClick={() => merge(item)}
-                  >⤓</button>
-                </Show>
-                <button
-                  type="button"
-                  class="similar-chip-ignore"
-                  title={t("page-ui-similar-ignore")}
-                  aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignore(item)}
-                >×</button>
-              </span>
-            )}
-          </For>
-          <Show when={hasMore("topic")}>
-            <button type="button" class="similar-show-more" data-similar-more="topic" onClick={() => toggleExpanded("topic")}>
-              {expanded().topic
-                ? t("page-ui-similar-show-less")
-                : t("page-ui-similar-show-more", { count: groups().topic.length - SIMILAR_ROW_LIMIT })}
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <Show when={(groups().exact.length > 0 || groups().near.length > 0 || groups().topic.length > 0 || hasIgnored()) && !!backend().similarOverview}>
+        )}
+      </For>
+      <Show when={(allItems().length > 0 || hasIgnored()) && !!backend().similarOverview}>
         <div class="page-similar-footer">
           <Show when={allItems().length > 0}>
             <button type="button" class="similar-ignore-all" onClick={ignoreAll}>

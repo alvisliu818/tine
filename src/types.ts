@@ -244,9 +244,9 @@ export interface AliasGroup {
 }
 
 /** How one page in the page header's similar row relates to the open page:
- *  identical content (`exact`), near duplicate (`near`), or shared topic
- *  vocabulary (`topic`); `score` is in 0..1. */
-export type SimilarRelation = "exact" | "near" | "topic";
+ *  identical content (`exact`), near duplicate (`near`), similar document
+ *  name (`name`), or shared topic vocabulary (`topic`); `score` is in 0..1. */
+export type SimilarRelation = "exact" | "near" | "name" | "topic";
 
 export interface SimilarPage {
   name: string;
@@ -255,8 +255,9 @@ export interface SimilarPage {
   score: number;
 }
 
-/** `similar_pages` result: similar pages of `name`, exact/near first then
- *  topic neighbours, each group sorted by descending score. */
+/** `similar_pages` result: similar pages of `name`, exact/near first, then
+ *  topic neighbours and name-similar pages, each group sorted by descending
+ *  score. */
 export interface SimilarPages {
   name: string;
   items: SimilarPage[];

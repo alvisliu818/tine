@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 describe("import duplicate checks", () => {
-  it("reports non-topic similar pages and asset groups touched by imported pages", async () => {
+  it("reports content-duplicate similar pages and asset groups touched by imported pages", async () => {
     await seedGraph();
     ignoreSimilarPair({ name: "Imported A", kind: "page" }, { name: "Ignored X", kind: "page" });
     ignoreDuplicateGroup(["skip-a.png", "skip-b.png"]);
@@ -62,6 +62,7 @@ describe("import duplicate checks", () => {
               { name: "Existing", kind: "page", relation: "exact", score: 1 },
               { name: "Ignored X", kind: "page", relation: "near", score: 0.8 },
               { name: "Topic Only", kind: "page", relation: "topic", score: 0.4 },
+              { name: "Title Twin", kind: "page", relation: "name", score: 1 },
             ]
           : [{ name: "Imported A", kind: "page", relation: "near", score: 0.9 }],
       }))));

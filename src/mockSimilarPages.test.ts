@@ -73,3 +73,29 @@ it("returns nothing for short stubs and missing pages", async () => {
   expect((await similarOf(pages, "Real")).items).toEqual([]);
   expect((await similarOf(pages, "Missing")).items).toEqual([]);
 });
+
+it("lists pages with similar document names, including copy suffixes, but not adjacent dates", async () => {
+  const pages: Record<string, PageRead> = {
+    "掌柜智库": page("掌柜智库", ["alpha unique content one", "alpha unique content two"]),
+    "掌柜智库 2": page("掌柜智库 2", ["beta completely different text", "beta second paragraph"]),
+    ROOT: page("ROOT", ["root page content one", "root page content two"]),
+    "ROOT（冲突副本 2026-11-24 1547）": page("ROOT（冲突副本 2026-11-24 1547）", [
+      "another root version",
+      "totally different words",
+    ]),
+    "2026_04_07": page("2026_04_07", ["daily entry one", "daily entry two"]),
+    "2026_04_08": page("2026_04_08", ["other daily entry", "other daily words"]),
+  };
+  const numbered = await similarOf(pages, "掌柜智库");
+  expect(numbered.items.find((item) => item.name === "掌柜智库 2")).toMatchObject({
+    relation: "name",
+    score: 1,
+  });
+  const root = await similarOf(pages, "ROOT");
+  expect(root.items.find((item) => item.name.startsWith("ROOT（冲突副本"))).toMatchObject({
+    relation: "name",
+    score: 1,
+  });
+  const date = await similarOf(pages, "2026_04_07");
+  expect(date.items.some((item) => item.relation === "name")).toBe(false);
+});

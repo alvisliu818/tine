@@ -83,7 +83,7 @@ export async function checkImportedDuplicates(
   }
   const collectMatches = (name: string, listed: SimilarPages) => {
     const matches = (listed.items ?? [])
-      .filter((item) => item.relation !== "topic")
+      .filter((item) => item.relation === "exact" || item.relation === "near")
       .filter((item) => !isSimilarPairIgnored(pageRef(name, "page"), pageRef(item.name, item.kind)))
       .map((item) => pageRef(item.name, item.kind));
     if (matches.length > 0) pages.push({ page: name, matches });

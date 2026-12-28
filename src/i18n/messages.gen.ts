@@ -1777,6 +1777,8 @@ export interface MessageArgs {
   "page-ui-similar-ignore-toast": { "name": string | number };
   "page-ui-similar-ignored-list": { "count": string | number };
   "page-ui-similar-merge": {};
+  "page-ui-similar-name": {};
+  "page-ui-similar-name-title": {};
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};

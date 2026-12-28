@@ -88,6 +88,28 @@ it("shows exact, nearly-identical and related-topic rows under the page title an
   } finally { dispose(); }
 });
 
+it("shows name-similar documents in their own row under the page title", async () => {
+  await pagesGraph(["Twin"]);
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [{ name: "Twin", kind: "page", relation: "name", score: 1 }],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='name']")).toEqual(["Twin"]));
+    expect(host.querySelector("[data-similar-pages='name']")?.textContent).toContain("Similar name");
+    expect(host.querySelector(".similar-ignore-all")?.textContent).toBe("Ignore all (1)");
+    const title = host.querySelector("h1.page-title")!;
+    const row = host.querySelector("[data-similar-pages='name']")!;
+    expect(title.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const ignoreAll = host.querySelector<HTMLButtonElement>(".similar-ignore-all")!;
+    ignoreAll.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(0));
+    expect(toasts().some((toast) => toast.message === "Ignored 1 similar-page links.")).toBe(true);
+  } finally { dispose(); }
+});
+
 it("opens the overview directly on the pair chosen from a page-header chip", async () => {
   await pagesGraph();
   const answer: SimilarPages = {

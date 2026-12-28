@@ -1,6 +1,7 @@
 //! Similar-page detection over one graph view: exact copies (L1), near
-//! duplicates (L2: block overlap + MinHash shingles), and topic neighbours
-//! (L3: TF-IDF cosine). Reads only the parsed active corpus; no I/O.
+//! duplicates (L2: block overlap + MinHash shingles), topic neighbours
+//! (L3: TF-IDF cosine), and pages with similar document names (L4). Reads
+//! only the parsed active corpus; no I/O.
 //!
 //! The index is derived state for one published `GraphRev`: its cost is O(P)
 //! over active page text, and `similar_to` is O(P) over stored profiles. The
@@ -25,6 +26,10 @@ pub const TOPIC_THRESHOLD: f32 = 0.30;
 /// L3 also requires this many shared weighted terms, so one repeated rare word
 /// does not link two unrelated pages.
 pub const TOPIC_MIN_SHARED_TERMS: usize = 2;
+/// L4: minimum fuzzy similarity between normalized document names.
+pub const NAME_THRESHOLD: f32 = 0.72;
+/// L4: maximum name-similar pages listed under the document name.
+pub const MAX_NAME: usize = 8;
 pub const MAX_NEAR: usize = 8;
 pub const MAX_TOPIC: usize = 5;
 pub const MAX_OVERVIEW_CLUSTERS: usize = 50;
@@ -56,7 +61,7 @@ const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x1000_0000_01b3;
 
 /// One similar page as the page-header row shows it: `relation` is `exact`,
-/// `near` or `topic`; `score` is in 0..=1 (rounded to three decimals).
+/// `near`, `topic` or `name`; `score` is in 0..=1 (rounded to three decimals).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SimilarPageWire {
     pub name: String,
@@ -120,11 +125,26 @@ pub struct SimilarBlockMatchWire {
     pub score: f32,
 }
 
-/// Derived profiles for every active page with enough content. Holds no page
-/// documents and no file paths beyond the page id used to skip the query page.
+/// Derived profiles for the active pages: content profiles for pages with
+/// enough content, plus every page's normalized name for name-similar rows.
+/// Holds no page documents and no file paths beyond the page id used to skip
+/// the query page.
 pub struct SimilarIndex {
     pages: Vec<PageProfile>,
+    names: Vec<NameProfile>,
     overview_cache: OnceLock<CachedOverview>,
+}
+
+/// A page's document-name fingerprint, independent of its content. Kept for
+/// blank and very short pages too, so a named page can still show pages whose
+/// document name is similar. Conflict-copy suffixes ("（冲突副本 …）") and copy
+/// counters (" 2", " copy 2", "（2）") are stripped before comparing.
+struct NameProfile {
+    key: String,
+    name: String,
+    kind: &'static str,
+    core: Vec<char>,
+    substantive: bool,
 }
 
 struct CachedCluster {
@@ -218,11 +238,14 @@ impl SimilarIndex {
     /// index as empty profiles and match each other as exact duplicates.
     pub fn build_with_options(view: &WholeGraph, ignore_blank: bool) -> Self {
         let corpus = view.corpus(None, true);
-        let mut pages: Vec<PageProfile> = corpus
-            .pages
-            .iter()
-            .filter_map(|page| PageProfile::build(page, ignore_blank))
-            .collect();
+        let mut names = Vec::with_capacity(corpus.pages.len());
+        let mut pages: Vec<PageProfile> = Vec::new();
+        for page in &corpus.pages {
+            names.push(NameProfile::build(page));
+            if let Some(profile) = PageProfile::build(page, ignore_blank) {
+                pages.push(profile);
+            }
+        }
         let page_count = pages.len() as f32;
         let mut document_frequency: HashMap<u64, u32> = HashMap::new();
         for page in &pages {
@@ -250,16 +273,20 @@ impl SimilarIndex {
         }
         Self {
             pages,
+            names,
             overview_cache: OnceLock::new(),
         }
     }
 
-    /// Similar pages of `name`, exact/near first (score desc), then topic
-    /// neighbours (score desc). Excludes the queried page's own identity.
+    /// Similar pages of `name`: exact/near first (score desc), then topic
+    /// neighbours (score desc), then other pages whose document name is
+    /// similar (score desc). Excludes the queried page's own identity and
+    /// pages already listed under a content relation.
     pub fn similar_to(&self, name: &str, max_near: usize, max_topic: usize) -> Vec<SimilarPageWire> {
         let key = page_key(name);
         let targets: Vec<&PageProfile> = self.pages.iter().filter(|page| page.key == key).collect();
-        if targets.is_empty() {
+        let name_targets: Vec<&NameProfile> = self.names.iter().filter(|page| page.key == key).collect();
+        if targets.is_empty() && name_targets.is_empty() {
             return Vec::new();
         }
 
@@ -329,6 +356,37 @@ impl SimilarIndex {
             }
             if seen.insert((&page.name, page.kind)) {
                 out.push(similar_wire(page, "topic", score));
+            }
+        }
+
+        let target_core = &name_targets[0].core;
+        if name_targets.iter().any(|page| page.substantive) {
+            let mut name_matches: Vec<(f32, &NameProfile)> = Vec::new();
+            for candidate in &self.names {
+                if candidate.key == key
+                    || !candidate.substantive
+                    || seen.contains(&(candidate.name.as_str(), candidate.kind))
+                {
+                    continue;
+                }
+                if let Some(score) = name_similarity(target_core, &candidate.core) {
+                    name_matches.push((score, candidate));
+                }
+            }
+            name_matches.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| a.1.name.cmp(&b.1.name))
+                    .then_with(|| a.1.kind.cmp(&b.1.kind))
+            });
+            for (score, page) in name_matches.into_iter().take(MAX_NAME) {
+                if seen.insert((&page.name, page.kind)) {
+                    out.push(SimilarPageWire {
+                        name: page.name.clone(),
+                        kind: page.kind,
+                        relation: "name",
+                        score: (score * 1000.0).round() / 1000.0,
+                    });
+                }
             }
         }
         out
@@ -795,6 +853,197 @@ impl PageProfile {
             vector: Vec::new(),
         })
     }
+}
+
+impl NameProfile {
+    fn build(page: &tine_core::CorpusPage) -> Self {
+        let core = name_core(&page.name);
+        let substantive = core.chars().filter(|ch| ch.is_alphabetic()).count() >= 2;
+        Self {
+            key: page_key(&page.name),
+            name: page.name.clone(),
+            kind: page_kind_name(page.kind),
+            core: core.chars().collect(),
+            substantive,
+        }
+    }
+}
+
+/// Normalize a document name for the name-similar row: lowercase, collapse
+/// whitespace, and strip duplicate-copy suffixes. Conflict copies such as
+/// `ROOT（冲突副本 2026-11-24 1547）` and counters such as `掌柜智库 2` then
+/// share the same core as the document they were copied from.
+fn name_core(name: &str) -> String {
+    let mut core = normalize(name);
+    loop {
+        let next = strip_conflict_copy_suffix(&core).or_else(|| strip_trailing_copy_suffix(&core));
+        match next {
+            Some(value) => core = value,
+            None => break,
+        }
+    }
+    core.trim().to_string()
+}
+
+fn trim_name_separators(text: &str) -> &str {
+    text.trim_end_matches(|ch: char| {
+        is_js_whitespace(ch) || matches!(ch, '-' | '_' | '—' | '–' | '·' | '~' | ':' | '：')
+    })
+}
+
+fn strip_conflict_copy_suffix(text: &str) -> Option<String> {
+    let trimmed = text.trim_end();
+    let last = trimmed.chars().last()?;
+    let open = match last {
+        '）' => Some('（'),
+        ')' => Some('('),
+        _ => None,
+    };
+    if let Some(open) = open {
+        if let Some(open_index) = trimmed.char_indices().rev().find(|(_, ch)| *ch == open).map(|(i, _)| i) {
+            let inner = &trimmed[open_index + open.len_utf8()..trimmed.len() - last.len_utf8()];
+            let lower = inner.to_lowercase();
+            if inner.contains("冲突")
+                || inner.contains("副本")
+                || lower.contains("conflict")
+                || lower.contains("copy")
+            {
+                let head = trim_name_separators(&trimmed[..open_index]);
+                if !head.is_empty() {
+                    return Some(head.to_string());
+                }
+            }
+        }
+    }
+    if let Some(index) = trimmed.rfind(" 冲突副本") {
+        let head = trim_name_separators(&trimmed[..index]);
+        if !head.is_empty() {
+            return Some(head.to_string());
+        }
+    }
+    None
+}
+
+fn strip_trailing_copy_suffix(text: &str) -> Option<String> {
+    let trimmed = text.trim_end();
+    let last = trimmed.chars().last()?;
+    let open = match last {
+        '）' => Some('（'),
+        ')' => Some('('),
+        _ => None,
+    };
+    if let Some(open) = open {
+        if let Some(open_index) = trimmed.char_indices().rev().find(|(_, ch)| *ch == open).map(|(i, _)| i) {
+            let inner = &trimmed[open_index + open.len_utf8()..trimmed.len() - last.len_utf8()];
+            let inner = inner.trim();
+            if !inner.is_empty()
+                && inner.chars().count() <= 3
+                && inner.chars().all(|ch| ch.is_ascii_digit())
+            {
+                let head = trim_name_separators(&trimmed[..open_index]);
+                if !head.is_empty() && head.chars().any(|ch| ch.is_alphabetic()) {
+                    return Some(head.to_string());
+                }
+            }
+        }
+    }
+    let mut digit_start = trimmed.len();
+    for (index, ch) in trimmed.char_indices().rev() {
+        if ch.is_ascii_digit() {
+            digit_start = index;
+        } else {
+            break;
+        }
+    }
+    if digit_start < trimmed.len() && trimmed[digit_start..].chars().count() <= 3 && digit_start > 0 {
+        let before = &trimmed[..digit_start];
+        if before
+            .chars()
+            .last()
+            .is_some_and(|ch| is_js_whitespace(ch) || matches!(ch, '-' | '_' | '#'))
+        {
+            let head = trim_name_separators(before);
+            if !head.is_empty() && head.chars().any(|ch| ch.is_alphabetic()) {
+                return Some(head.to_string());
+            }
+        }
+    }
+    for marker in [" copy", "-copy", "_copy", " 副本", "-副本", "_副本", "副本"] {
+        if let Some(head) = trimmed.strip_suffix(marker) {
+            let head = trim_name_separators(head);
+            if !head.is_empty() && head.chars().any(|ch| ch.is_alphabetic()) {
+                return Some(head.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Score two normalized document-name cores in 0..=1, or `None` when they are
+/// not similar. Exact cores (including conflict/copy suffixes) score 1.0;
+/// meaningful containment and fuzzy edit/bigram matches follow a threshold.
+fn name_similarity(a: &[char], b: &[char]) -> Option<f32> {
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(1.0);
+    }
+    let (shorter, longer) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let shorter_len = shorter.len();
+    let longer_len = longer.len();
+    if shorter_len >= 2
+        && longer.windows(shorter_len).any(|window| window == shorter)
+        && shorter_len as f32 / longer_len as f32 >= 0.5
+    {
+        let ratio = shorter_len as f32 / longer_len as f32;
+        return Some((0.75 + 0.25 * ratio).min(0.95));
+    }
+    let length_ratio = shorter_len as f32 / longer_len as f32;
+    if length_ratio < NAME_THRESHOLD {
+        return None;
+    }
+    let edit = 1.0 - levenshtein_chars(a, b) as f32 / longer_len as f32;
+    let dice = bigram_dice(a, b);
+    let score = edit.max(dice);
+    (score >= NAME_THRESHOLD).then_some(score)
+}
+
+fn levenshtein_chars(a: &[char], b: &[char]) -> usize {
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, left) in a.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, right) in b.iter().enumerate() {
+            let substitution = previous[j] + usize::from(left != right);
+            current[j + 1] = (previous[j + 1] + 1).min(current[j] + 1).min(substitution);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b.len()]
+}
+
+fn bigram_dice(a: &[char], b: &[char]) -> f32 {
+    if a.len() < 2 || b.len() < 2 {
+        return 0.0;
+    }
+    let mut left: Vec<(char, char)> = a.windows(2).map(|pair| (pair[0], pair[1])).collect();
+    let mut right: Vec<(char, char)> = b.windows(2).map(|pair| (pair[0], pair[1])).collect();
+    left.sort_unstable();
+    right.sort_unstable();
+    let (mut i, mut j, mut shared) = (0usize, 0usize, 0usize);
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    (2.0 * shared as f32) / (left.len() + right.len()) as f32
 }
 
 /// Block Dice coefficient (character-weighted) and MinHash Jaccard estimate,
@@ -1480,6 +1729,54 @@ mod tests {
     }
 
     #[test]
+    fn similar_document_names_are_listed_separately_from_content_relations() {
+        let index = build_index(&[
+            ("掌柜智库", "- alpha unique content one\n- alpha unique content two\n"),
+            ("掌柜智库 2", "- beta completely different text\n- beta second paragraph\n"),
+            ("ROOT", "- root page content one\n- root page content two\n"),
+            (
+                "ROOT（冲突副本 2026-11-24 1547）",
+                "- another root version\n- totally different words\n",
+            ),
+            ("2026/12/24", "- daily entry one\n- daily entry two\n"),
+            ("2026/12/25", "- other daily entry\n- other daily words\n"),
+        ]);
+        let items = index.similar_to("掌柜智库", MAX_NEAR, MAX_TOPIC);
+        let numbered = items
+            .iter()
+            .find(|item| item.name == "掌柜智库 2")
+            .expect("numbered copy should be listed");
+        assert_eq!(numbered.relation, "name", "{items:?}");
+        assert_eq!(numbered.score, 1.0, "{items:?}");
+
+        let root_items = index.similar_to("ROOT", MAX_NEAR, MAX_TOPIC);
+        let conflict = root_items
+            .iter()
+            .find(|item| item.name.starts_with("ROOT（冲突副本"))
+            .expect("conflict copy should be listed");
+        assert_eq!(conflict.relation, "name", "{root_items:?}");
+        assert_eq!(conflict.score, 1.0, "{root_items:?}");
+
+        let date_items = index.similar_to("2026/12/24", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            date_items.iter().all(|item| item.relation != "name"),
+            "digit-only date names must not match each other: {date_items:?}"
+        );
+    }
+
+    #[test]
+    fn similar_name_rows_do_not_repeat_content_duplicates() {
+        let body = "- shared release content with enough words\n- another shared line for duplicate identity\n";
+        let index = build_index(&[
+            ("ROOT", body),
+            ("ROOT（冲突副本 2026-11-24 1547）", body),
+        ]);
+        let items = index.similar_to("ROOT", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].relation, "exact", "{items:?}");
+    }
+
+    #[test]
     fn short_pages_and_self_are_never_reported() {
         let index = build_index(&[
             ("Stub", "- TODO\n"),
@@ -1506,7 +1803,11 @@ mod tests {
 
         let ignored = build_index(&pages);
         for name in ["Blank A", "Blank B", "Ignored"] {
-            assert!(ignored.similar_to(name, MAX_NEAR, MAX_TOPIC).is_empty(), "{name}");
+            let items = ignored.similar_to(name, MAX_NEAR, MAX_TOPIC);
+            assert!(
+                items.iter().all(|item| item.relation == "name"),
+                "{name}: {items:?}"
+            );
         }
         assert!(similar_overview_wire(&ignored).clusters.is_empty());
 
@@ -1565,9 +1866,10 @@ mod tests {
 
         let index = build_index(&pages);
         for name in blank_names {
+            let items = index.similar_to(name, MAX_NEAR, MAX_TOPIC);
             assert!(
-                index.similar_to(name, MAX_NEAR, MAX_TOPIC).is_empty(),
-                "expected blank outline-only page {name:?} to be excluded"
+                items.iter().all(|item| item.relation == "name"),
+                "expected blank outline-only page {name:?} to have no content relation: {items:?}"
             );
         }
         assert!(similar_overview_wire(&index).clusters.is_empty());
