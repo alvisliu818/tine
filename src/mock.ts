@@ -87,11 +87,11 @@ export function mockBackend(options: MockOptions = {}): Backend {
     ...reads,
     ...graphStoreReads(graph.read),
     ...pageHost,
-    async similarPages(name: string) {
-      return mockSimilarPages(reads, name);
+    async similarPages(name: string, ignoreBlank = true) {
+      return mockSimilarPages(reads, name, ignoreBlank);
     },
-    async similarOverview(options?: { maxClusters?: number; maxTopics?: number }) {
-      return mockSimilarOverview(reads, options?.maxClusters, options?.maxTopics);
+    async similarOverview(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }) {
+      return mockSimilarOverview(reads, options?.maxClusters, options?.maxTopics, options?.ignoreBlank ?? true);
     },
     async similarBlockSequence() {
       return [];

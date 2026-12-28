@@ -6,6 +6,7 @@ import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { resetTabsToJournals, route } from "../router";
 import { setToasts, toasts } from "../toasts";
 import { ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
+import { ignoreBlankDuplicates, resetSimilarSettingsForTests } from "../similarSettings";
 import type { DuplicateAssetGroup } from "../types";
 
 const flush = vi.hoisted(() => vi.fn());
@@ -661,6 +662,28 @@ it("ignores and restores a duplicate group, and says when every group is ignored
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
     expect(root.textContent).not.toContain("Ignored duplicate groups");
   } finally { dispose(); }
+});
+
+it("toggles whether blank pages count as duplicate documents from Files settings", async () => {
+  resetSimilarSettingsForTests(true);
+  const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    const field = () => root.querySelector<HTMLElement>('[data-setting-id="settings-similar-ignore-blank"]');
+    await vi.waitFor(() => expect(field()).not.toBeNull());
+    expect(root.textContent).toContain("Duplicate documents");
+    expect(root.textContent).toContain("Blank pages are not duplicates");
+    expect(ignoreBlankDuplicates()).toBe(true);
+    field()!.querySelector<HTMLButtonElement>("button")!.click();
+    expect(ignoreBlankDuplicates()).toBe(false);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("similar_ignore_blank", false));
+    field()!.querySelector<HTMLButtonElement>("button")!.click();
+    expect(ignoreBlankDuplicates()).toBe(true);
+  } finally {
+    dispose();
+    resetSimilarSettingsForTests(true);
+  }
 });
 
 it("marks referenced and unreferenced copies in the merge keeper selector", async () => {

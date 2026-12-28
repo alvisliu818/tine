@@ -82,7 +82,7 @@ it("shows exact, nearly-identical and related-topic rows under the page title an
     const title = host.querySelector("h1.page-title")!;
     const row = host.querySelector("[data-similar-pages='near']")!;
     expect(title.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(similar).toHaveBeenCalledWith("Target");
+    expect(similar).toHaveBeenCalledWith("Target", true);
     ([...host.querySelectorAll<HTMLElement>("[data-similar-pages='near'] a.page-ref")].find((el) => el.textContent === "Close")!).click();
     expect(route()).toMatchObject({ kind: "page", name: "Close" });
   } finally { dispose(); }
@@ -253,7 +253,7 @@ it("hides both rows when a page has no similar pages", async () => {
   const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({ name: "Target", items: [] });
   const { host, dispose } = mountMain("Target");
   try {
-    await vi.waitFor(() => expect(similar).toHaveBeenCalledWith("Target"));
+    await vi.waitFor(() => expect(similar).toHaveBeenCalledWith("Target", true));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.querySelector(".page-similar")).toBeNull();
   } finally { dispose(); }

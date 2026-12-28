@@ -351,13 +351,14 @@ class TauriBackend implements Backend {
   pageAliasGroup(name: string) {
     return this.call<import("./types").AliasGroup>("page_alias_group", { name });
   }
-  similarPages(name: string) {
-    return this.call<import("./types").SimilarPages>("similar_pages", { name });
+  similarPages(name: string, ignoreBlank = true) {
+    return this.call<import("./types").SimilarPages>("similar_pages", { name, ignoreBlank });
   }
-  similarOverview(options?: { maxClusters?: number; maxTopics?: number }) {
+  similarOverview(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }) {
     return this.call<import("./types").SimilarOverview>("similar_overview", {
       maxClusters: options?.maxClusters ?? null,
       maxTopics: options?.maxTopics ?? null,
+      ignoreBlank: options?.ignoreBlank ?? true,
     });
   }
   similarBlockSequence(blocks: string[], excludePage?: string | null) {

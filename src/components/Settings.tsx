@@ -94,6 +94,7 @@ import { autoHideHorizontalScrollbars, autoHideScrollbars, scrollbarRevealOnPres
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 import { collapseGuideLineAlwaysFold, setCollapseGuideLineAlwaysFold } from "../collapseGuideSetting";
+import { ignoreBlankDuplicates, setIgnoreBlankDuplicates } from "../similarSettings";
 import { FlattenOutlineSettings } from "./FlattenOutlineSettings";
 import { ContextCycleSettings } from "./ContextCycleSettings";
 import { ThemeChoice } from "./ThemeChoice";
@@ -1552,6 +1553,13 @@ function FilesTab(props: { search: string }): JSX.Element {
             onClick={() => setPagePropertyFormat("tine")}
           >{t("settings-page-properties-format-tine")}</button>
         </div>
+      </Field>
+      <div class="settings-section">{t("settings-ui-duplicate-pages")}</div>
+      <Field
+        setting={settings["settings-similar-ignore-blank"]}
+        hint={<><Rich message={settingHint(settings["settings-similar-ignore-blank"])} /></>}
+      >
+        <Toggle on={ignoreBlankDuplicates()} onClick={() => setIgnoreBlankDuplicates(!ignoreBlankDuplicates())} />
       </Field>
       <div class="settings-section">{t("settings-ui-asset-names")}</div>
       <Field

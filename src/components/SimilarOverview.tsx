@@ -6,6 +6,7 @@ import { createGraphResource } from "../graphResource";
 import { bindingCurrent, captureBinding } from "../binding";
 import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned, type Owner } from "../owned";
 import { readOr } from "../resourceRead";
+import { ignoreBlankDuplicates } from "../similarSettings";
 import { openPage, openPageTarget } from "../router";
 import { deletePage, flushAll, pageByName } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
@@ -83,7 +84,7 @@ function OverviewDialog(): JSX.Element {
   const [topicLimit, setTopicLimit] = createSignal(OVERVIEW_PAGE_SIZE);
   const [answer, { refetch }] = createGraphResource(
     () => !!backend().similarOverview
-      && `${changed("publication")}\0${clusterLimit()}\0${topicLimit()}`,
+      && `${changed("publication")}\0${clusterLimit()}\0${topicLimit()}\0${ignoreBlankDuplicates() ? 1 : 0}`,
     async () => {
       const client = backend();
       if (!client.similarOverview) return undefined;
@@ -92,6 +93,7 @@ function OverviewDialog(): JSX.Element {
       const result = await readOwned(owner, fetchOverview({
         maxClusters: clusterLimit(),
         maxTopics: topicLimit(),
+        ignoreBlank: ignoreBlankDuplicates(),
       }));
       return result.kind === "stale" ? undefined : result.value;
     },

@@ -2892,6 +2892,7 @@ export interface MessageArgs {
   "settings-could-not-load-page-properties-format": {};
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
+  "settings-could-not-load-similar-ignore-blank": {};
   "settings-could-not-load-spellcheck-dictionaries": {};
   "settings-could-not-load-spellcheck-languages": {};
   "settings-could-not-load-spellcheck-preference": {};
@@ -3075,6 +3076,8 @@ export interface MessageArgs {
   "settings-show-workspaces-hint": {};
   "settings-sidebar-breadcrumb-headings-only": {};
   "settings-sidebar-breadcrumb-headings-only-hint": {};
+  "settings-similar-ignore-blank": {};
+  "settings-similar-ignore-blank-hint": {};
   "settings-small-visual-details-saved-on-this-device": {};
   "settings-solid-underline": {};
   "settings-soonest-deadline-first-blocks-without-a-deadline": {};
@@ -3197,6 +3200,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-merge-keeper-badge": {};
   "settings-ui-duplicate-merge-kept": { "count": string | number };
   "settings-ui-duplicate-merge-title": {};
+  "settings-ui-duplicate-pages": {};
   "settings-ui-edit": {};
   "settings-ui-edit-diagram-assets-in-your-own-installed-app-a": {};
   "settings-ui-editor": {};
@@ -3833,6 +3837,7 @@ export interface MessageArgs {
   "toast-save-scrollbar-press-only-reveal-failed": {};
   "toast-save-search-results-failed": {};
   "toast-save-sidebar-breadcrumb-headings-only-failed": {};
+  "toast-save-similar-ignore-blank-failed": {};
   "toast-save-smooth-scroll-failed": {};
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};

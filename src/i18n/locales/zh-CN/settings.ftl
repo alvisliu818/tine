@@ -321,6 +321,9 @@ settings-autodetect = 自动检测
 
 settings-orphaned-media = 未引用的媒体
 settings-duplicate-assets = 重复资源
+settings-ui-duplicate-pages = 重复文档
+settings-similar-ignore-blank = 空白不算重复
+settings-similar-ignore-blank-hint = 开启时，正文为空白的文档（包括全部内容都被 tine.ignore-duplicates 块排除的文档）不参与重复文档检测和相似文档总览；关闭后空白文档会按完全重复参与分组。
 
 settings-scanning = 正在扫描…
 
@@ -959,6 +962,8 @@ toast-save-collapse-toggle-hover-left-failed = 无法保存仅悬浮显示折叠
 settings-could-not-load-collapse-toggle-hover-left = 无法读取仅悬浮显示折叠图标偏好。
 toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线折叠偏好。
 settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
+toast-save-similar-ignore-blank-failed = 无法保存“空白不算重复”设置。
+settings-could-not-load-similar-ignore-blank = 无法读取“空白不算重复”设置。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
 toast-save-split-open-region-failed = 无法保存默认分栏打开分区偏好。

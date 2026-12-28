@@ -32,6 +32,7 @@ pub(crate) struct GraphSlot {
     pub(crate) similar_pages: Mutex<
         Option<(
             tine_store::GraphRev,
+            bool,
             Arc<tine_graph_features::similar::SimilarIndex>,
         )>,
     >,

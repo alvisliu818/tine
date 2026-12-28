@@ -71,13 +71,14 @@ function tokenize(text: string): string[] {
   return tokens;
 }
 
-function profileOf(name: string, kind: PageKind, read: PageRead): Profile | null {
+function profileOf(name: string, kind: PageKind, read: PageRead, ignoreBlank: boolean): Profile | null {
   const blocksText: string[] = [];
   collectBlocks(read.blocks ?? [], blocksText);
-  if (blocksText.length === 0) return null;
+  const blank = blocksText.length === 0;
+  if (blank && ignoreBlank) return null;
   const body = blocksText.join("\n");
   const bodyChars = chars(body);
-  if (bodyChars < MIN_CONTENT_CHARS) return null;
+  if (!blank && bodyChars < MIN_CONTENT_CHARS) return null;
   const blocks = new Map<string, number>();
   for (const text of blocksText) if (!blocks.has(text)) blocks.set(text, chars(text));
   let blockChars = 0;
@@ -118,6 +119,7 @@ function cosine(a: Map<string, number>, b: Map<string, number>): [number, number
 export async function mockSimilarPages(
   reads: { pageInventory(): Promise<PageInventory>; getPage(name: string, kind: PageKind): Promise<PageRead | null> },
   name: string,
+  ignoreBlank = true,
 ): Promise<SimilarPages> {
   const inventory = await reads.pageInventory();
   const profiles: Profile[] = [];
@@ -126,7 +128,7 @@ export async function mockSimilarPages(
     const kind: PageKind = entry.is_journal ? "journal" : "page";
     const read = await reads.getPage(entry.name, kind);
     if (!read) continue;
-    const profile = profileOf(entry.name, kind, read);
+    const profile = profileOf(entry.name, kind, read, ignoreBlank);
     if (profile) profiles.push(profile);
   }
   const documentFrequency = new Map<string, number>();

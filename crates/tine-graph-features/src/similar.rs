@@ -138,13 +138,21 @@ struct PageProfile {
 }
 
 impl SimilarIndex {
-    /// Build the index from the view's active parsed pages.
+    /// Build the index from the view's active parsed pages, ignoring blank
+    /// pages (the default).
     pub fn build(view: &WholeGraph) -> Self {
+        Self::build_with_options(view, true)
+    }
+
+    /// Build the index from the view's active parsed pages. When
+    /// `ignore_blank` is false, pages with no non-ignored text enter the
+    /// index as empty profiles and match each other as exact duplicates.
+    pub fn build_with_options(view: &WholeGraph, ignore_blank: bool) -> Self {
         let corpus = view.corpus(None, true);
         let mut pages: Vec<PageProfile> = corpus
             .pages
             .iter()
-            .filter_map(PageProfile::build)
+            .filter_map(|page| PageProfile::build(page, ignore_blank))
             .collect();
         let page_count = pages.len() as f32;
         let mut document_frequency: HashMap<u64, u32> = HashMap::new();
@@ -439,15 +447,16 @@ pub fn similar_pages_wire(index: &SimilarIndex, name: &str) -> SimilarPagesWire 
 }
 
 impl PageProfile {
-    fn build(page: &tine_core::CorpusPage) -> Option<Self> {
+    fn build(page: &tine_core::CorpusPage, ignore_blank: bool) -> Option<Self> {
         let mut blocks_text = Vec::new();
         collect_doc_blocks(&page.document.roots, &mut blocks_text);
-        if blocks_text.is_empty() {
+        let blank = blocks_text.is_empty();
+        if blank && ignore_blank {
             return None;
         }
         let body = blocks_text.join("\n");
         let body_chars = body.chars().count();
-        if body_chars < MIN_CONTENT_CHARS {
+        if !blank && body_chars < MIN_CONTENT_CHARS {
             return None;
         }
         let mut blocks: HashMap<u64, u32> = HashMap::new();
@@ -979,12 +988,16 @@ mod tests {
     use super::*;
 
     fn build_index(pages: &[(&str, &str)]) -> SimilarIndex {
+        build_index_with(pages, true)
+    }
+
+    fn build_index_with(pages: &[(&str, &str)], ignore_blank: bool) -> SimilarIndex {
         let files: Vec<(String, Vec<u8>)> = pages
             .iter()
             .map(|(name, body)| (format!("pages/{name}.md"), body.as_bytes().to_vec()))
             .collect();
         let (graph, _) = WholeGraph::from_files(files, Vec::new(), true).unwrap();
-        SimilarIndex::build(&graph)
+        SimilarIndex::build_with_options(&graph, ignore_blank)
     }
 
     #[test]
@@ -1107,6 +1120,45 @@ mod tests {
         assert!(index.similar_to("Stub", MAX_NEAR, MAX_TOPIC).is_empty());
         assert!(index.similar_to("Real", MAX_NEAR, MAX_TOPIC).is_empty());
         assert!(index.similar_to("Missing", MAX_NEAR, MAX_TOPIC).is_empty());
+    }
+
+    #[test]
+    fn blank_pages_are_excluded_by_default_and_count_when_the_option_is_off() {
+        let pages = [
+            ("Blank A", "- \n"),
+            ("Blank B", "\n\n"),
+            (
+                "Ignored",
+                "- 查询\n  tine.ignore-duplicates:: true\n\t- generated query content\n",
+            ),
+            ("Stub", "- TODO\n"),
+            ("Real", "- a real page with enough content to index\n"),
+        ];
+
+        let ignored = build_index(&pages);
+        for name in ["Blank A", "Blank B", "Ignored"] {
+            assert!(ignored.similar_to(name, MAX_NEAR, MAX_TOPIC).is_empty(), "{name}");
+        }
+        assert!(similar_overview_wire(&ignored).clusters.is_empty());
+
+        let counted = build_index_with(&pages, false);
+        let items = counted.similar_to("Blank A", MAX_NEAR, MAX_TOPIC);
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["Blank B", "Ignored"], "{items:?}");
+        assert!(items.iter().all(|item| item.relation == "exact" && item.score == 1.0));
+        assert!(counted.similar_to("Stub", MAX_NEAR, MAX_TOPIC).is_empty());
+        assert!(counted.similar_to("Real", MAX_NEAR, MAX_TOPIC).is_empty());
+
+        let overview = similar_overview_wire(&counted);
+        assert_eq!(overview.clusters.len(), 1, "{overview:?}");
+        assert_eq!(overview.clusters[0].relation, "exact");
+        let cluster: Vec<&str> = overview.clusters[0]
+            .pages
+            .iter()
+            .map(|page| page.name.as_str())
+            .collect();
+        assert_eq!(cluster, vec!["Blank A", "Blank B", "Ignored"]);
+        assert!(overview.topics.is_empty());
     }
 
     #[test]

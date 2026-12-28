@@ -8,6 +8,7 @@ import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
 import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs, type SimilarIgnoredPair } from "../similarIgnored";
+import { ignoreBlankDuplicates } from "../similarSettings";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
@@ -29,13 +30,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
   const owners = {};
   const current = createMemo(() => ({ name: props.name, kind: props.kind ?? "page" as const }));
   const [answer] = createGraphResource(
-    () => props.inGraph && !!backend().similarPages && `${props.name}\0${changed("publication")}`,
+    () => props.inGraph && !!backend().similarPages && `${props.name}\0${changed("publication")}\0${ignoreBlankDuplicates() ? 1 : 0}`,
     async () => {
       const client = backend();
       if (!client.similarPages) return undefined;
       const owner = latestOwner(owners, "similar-pages", graphOwner());
       const fetchSimilar = client.similarPages.bind(client);
-      const result = await readOwned(owner, fetchSimilar(props.name));
+      const result = await readOwned(owner, fetchSimilar(props.name, ignoreBlankDuplicates()));
       return result.kind === "stale" ? undefined : result.value;
     },
   );

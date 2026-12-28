@@ -228,7 +228,7 @@ it("checks imported pages and resources for duplicates and reports them", async 
 
   await importMarkdownFileFromPicker();
 
-  expect(similar).toHaveBeenCalledWith("Imported");
+  expect(similar).toHaveBeenCalledWith("Imported", true);
   expect(markdownImportView()?.duplicates).toEqual({
     pages: [{ page: "Imported", matches: [{ name: "Existing", kind: "page" }] }],
     assetGroups: 1,

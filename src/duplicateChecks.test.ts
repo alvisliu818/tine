@@ -80,8 +80,8 @@ describe("import duplicate checks", () => {
       assetGroups: 1,
     });
     expect(similar).toHaveBeenCalledTimes(2);
-    expect(similar).toHaveBeenCalledWith("Imported A");
-    expect(similar).toHaveBeenCalledWith("Imported B");
+    expect(similar).toHaveBeenCalledWith("Imported A", true);
+    expect(similar).toHaveBeenCalledWith("Imported B", true);
     expect(assets).toHaveBeenCalled();
   });
 

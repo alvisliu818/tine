@@ -42,6 +42,7 @@ export async function mockSimilarOverview(
   reads: Reads,
   maxClusters?: number | null,
   maxTopics?: number | null,
+  ignoreBlank = true,
 ): Promise<SimilarOverview> {
   const clusterCap = clampLimit(maxClusters, MAX_CLUSTERS);
   const topicCap = clampLimit(maxTopics, MAX_TOPICS);
@@ -57,7 +58,7 @@ export async function mockSimilarOverview(
   const topicEdges = new Map<string, SimilarTopicPair>();
 
   for (const name of uniqueNames) {
-    const answer = await mockSimilarPages(reads, name);
+    const answer = await mockSimilarPages(reads, name, ignoreBlank);
     const selfEntry = inventory.entries.find((entry) => entry.target.kind === "existing" && entry.name === name);
     if (!selfEntry) continue;
     const self: SimilarPageRef = { name, kind: selfEntry.is_journal ? "journal" : "page" };

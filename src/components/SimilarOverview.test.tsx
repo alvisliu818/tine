@@ -96,10 +96,10 @@ it("loads more duplicate clusters and topic pairs when requested", async () => {
     expect(host.textContent).toContain("1 more not shown");
     (host.querySelector("[data-similar-more-clusters]") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2));
-    expect(overview.mock.calls[1]).toEqual([{ maxClusters: 100, maxTopics: 50 }]);
+    expect(overview.mock.calls[1]).toEqual([{ maxClusters: 100, maxTopics: 50, ignoreBlank: true }]);
     (host.querySelector("[data-similar-more-topics]") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-topic]")).toHaveLength(2));
-    expect(overview.mock.calls[2]).toEqual([{ maxClusters: 100, maxTopics: 100 }]);
+    expect(overview.mock.calls[2]).toEqual([{ maxClusters: 100, maxTopics: 100, ignoreBlank: true }]);
     expect(host.textContent).not.toContain("more not shown");
   } finally { dispose(); }
 });

@@ -144,10 +144,10 @@ export interface Backend {
    *  published export leaves it absent and the header row hides); the host
    *  caches one index per graph revision, so only the first call after a
    *  publication pays the O(P) build. */
-  similarPages?(name: string): Promise<import("./types").SimilarPages>;
+  similarPages?(name: string, ignoreBlank?: boolean): Promise<import("./types").SimilarPages>;
   /** Whole-graph overview of duplicate clusters and topic pairs. Optional caps
    *  let the dialog load more than the default first page. */
-  similarOverview?(options?: { maxClusters?: number; maxTopics?: number }): Promise<import("./types").SimilarOverview>;
+  similarOverview?(options?: { maxClusters?: number; maxTopics?: number; ignoreBlank?: boolean }): Promise<import("./types").SimilarOverview>;
   /** Paste-time duplicate lookup: pages containing a contiguous run of blocks
    *  identical to `blocks`, excluding the page being edited. Empty when the
    *  graph has no match or the run is shorter than two blocks / 16 chars. */

@@ -114,6 +114,7 @@ import { initBlockTrimSettings } from "./blockTrimSettings";
 import { loadLinkSchemeSettings } from "./linkSchemeSettings";
 import { initAssetSettings } from "./assetSettings";
 import { initPagePropertyFormat } from "./pagePropertyFormat";
+import { initSimilarSettings } from "./similarSettings";
 import { initMediaEditorSettings } from "./mediaEditorSettings";
 import { initSpellcheckSettings } from "./spellcheckSettings";
 import { initLinkDefault } from "./editor/linkDefault";
@@ -1139,6 +1140,8 @@ export function App(): JSX.Element {
   onMount(() => void initAssetSettings());
   // Load the page-properties write format (Settings → Files; Obsidian/YAML by default).
   onMount(() => void initPagePropertyFormat());
+  // Load duplicate-document blank-page preference (Settings → Files; ON by default).
+  onMount(() => void initSimilarSettings());
   // Load external media-editor command templates (Settings → Files; GH #38).
   onMount(() => void initMediaEditorSettings());
   // Load spellcheck prefs (toggle + languages) and apply them to the webview.

@@ -5,6 +5,7 @@ import { pushToastUnique } from "./toasts";
 import { openDuplicateAssetSettings } from "./ui";
 import { duplicateGroupKeyForCopies, ignoredDuplicateGroups } from "./duplicateAssetsIgnored";
 import { isSimilarPairIgnored } from "./similarIgnored";
+import { ignoreBlankDuplicates } from "./similarSettings";
 import { openSimilarOverview } from "./similarOverviewState";
 import type { DuplicateAssetGroup, PageKind, SimilarBlockMatch, SimilarPageRef } from "./types";
 
@@ -80,7 +81,7 @@ export async function checkImportedDuplicates(
       seen.add(key);
       if (!owner()) return null;
       try {
-        const listed = await readOwned(owner, similarPages.call(backend(), name));
+        const listed = await readOwned(owner, similarPages.call(backend(), name, ignoreBlankDuplicates()));
         if (listed.kind === "stale") return null;
         const matches = (listed.value.items ?? [])
           .filter((item) => item.relation !== "topic")

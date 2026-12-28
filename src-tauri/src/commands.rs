@@ -339,8 +339,10 @@ pub(crate) async fn page_alias_group(
 #[tauri::command]
 pub(crate) async fn similar_pages(
     name: String,
+    ignore_blank: Option<bool>,
     state: GraphContext<'_>,
 ) -> Result<SimilarPagesWire, String> {
+    let ignore_blank = ignore_blank.unwrap_or(true);
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         let view = slot
@@ -350,10 +352,14 @@ pub(crate) async fn similar_pages(
         let rev = view.rev();
         let mut cached = slot.similar_pages.lock().unwrap();
         let index = match cached.as_ref() {
-            Some((cached_rev, index)) if *cached_rev == rev => Arc::clone(index),
+            Some((cached_rev, cached_ignore_blank, index))
+                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
+            {
+                Arc::clone(index)
+            }
             _ => {
-                let built = Arc::new(SimilarIndex::build(&view));
-                *cached = Some((rev, Arc::clone(&built)));
+                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
+                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
                 built
             }
         };
@@ -372,7 +378,9 @@ pub(crate) async fn similar_overview(
     state: GraphContext<'_>,
     max_clusters: Option<usize>,
     max_topics: Option<usize>,
+    ignore_blank: Option<bool>,
 ) -> Result<SimilarOverviewWire, String> {
+    let ignore_blank = ignore_blank.unwrap_or(true);
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         let view = slot
@@ -382,10 +390,14 @@ pub(crate) async fn similar_overview(
         let rev = view.rev();
         let mut cached = slot.similar_pages.lock().unwrap();
         let index = match cached.as_ref() {
-            Some((cached_rev, index)) if *cached_rev == rev => Arc::clone(index),
+            Some((cached_rev, cached_ignore_blank, index))
+                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
+            {
+                Arc::clone(index)
+            }
             _ => {
-                let built = Arc::new(SimilarIndex::build(&view));
-                *cached = Some((rev, Arc::clone(&built)));
+                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
+                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
                 built
             }
         };
