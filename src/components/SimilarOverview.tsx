@@ -30,6 +30,9 @@ const OVERVIEW_PAGE_SIZE = 50;
 const MAX_OVERVIEW_LIMIT = 1000;
 const IGNORED_ROW_LIMIT = 20;
 const TWIN_PAGE_SIZE = 30;
+const CLUSTER_PAGE_ROW_LIMIT = 8;
+const clusterPagesKey = (cluster: { relation: string; pages: readonly SimilarPageRef[] }) =>
+  `${cluster.relation}:${cluster.pages.map((page) => `${page.kind}:${page.name}`).join("\u0001")}`;
 const sameRef = (a: SimilarPageRef, b: SimilarPageRef) => a.kind === b.kind && a.name === b.name;
 
 interface TwinGroup {
@@ -108,6 +111,13 @@ function OverviewDialog(): JSX.Element {
   const [query, setQuery] = createSignal("");
   const [ignoredExpanded, setIgnoredExpanded] = createSignal(false);
   const [ignoredQuery, setIgnoredQuery] = createSignal("");
+  const [expandedClusterPages, setExpandedClusterPages] = createSignal<Record<string, boolean>>({});
+  const isClusterPagesExpanded = (cluster: { relation: string; pages: readonly SimilarPageRef[] }) =>
+    !!expandedClusterPages()[clusterPagesKey(cluster)];
+  const toggleClusterPages = (cluster: { relation: string; pages: readonly SimilarPageRef[] }) => {
+    const key = clusterPagesKey(cluster);
+    setExpandedClusterPages((current) => ({ ...current, [key]: !current[key] }));
+  };
   const normalizedQuery = createMemo(() => query().trim().toLowerCase());
   const normalizedIgnoredQuery = createMemo(() => ignoredQuery().trim().toLowerCase());
   const filteredIgnored = createMemo(() => {
@@ -1100,11 +1110,24 @@ function OverviewDialog(): JSX.Element {
                                 {cluster.relation === "exact" ? t("similar-overview-exact") : t("similar-overview-near")}
                               </span>
                               <span class="similar-overview-pages">
-                                <For each={cluster.pages}>
+                                <For each={isClusterPagesExpanded(cluster) ? cluster.pages : cluster.pages.slice(0, CLUSTER_PAGE_ROW_LIMIT)}>
                                   {(page) => (
                                     <button type="button" class="similar-overview-link" onClick={() => open(page)}>{page.name}</button>
                                   )}
                                 </For>
+                                <Show when={cluster.pages.length > CLUSTER_PAGE_ROW_LIMIT}>
+                                  <button
+                                    type="button"
+                                    class="similar-overview-cluster-pages-toggle"
+                                    data-similar-cluster-pages-toggle
+                                    aria-expanded={isClusterPagesExpanded(cluster)}
+                                    onClick={() => toggleClusterPages(cluster)}
+                                  >
+                                    {isClusterPagesExpanded(cluster)
+                                      ? t("similar-overview-pages-less")
+                                      : t("similar-overview-pages-more", { count: cluster.pages.length - CLUSTER_PAGE_ROW_LIMIT })}
+                                  </button>
+                                </Show>
                               </span>
                               <Show when={cluster.pages.length >= 2}>
                                 <button type="button" class="similar-overview-compare" onClick={() => compareCluster(cluster.pages)}>

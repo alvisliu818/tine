@@ -3191,6 +3191,8 @@ export interface MessageArgs {
   "settings-ui-document-mode-enter-creates-a-new-block": {};
   "settings-ui-drag-holiday-photo-jpg": { "value1": string | number };
   "settings-ui-drops-the-reading-width-cap": {};
+  "settings-ui-dup-copies-less": {};
+  "settings-ui-dup-copies-more": { "count": string | number };
   "settings-ui-dup-filter-all": {};
   "settings-ui-dup-filter-cleanable": {};
   "settings-ui-dup-filter-referenced": {};
@@ -3674,6 +3676,8 @@ export interface MessageArgs {
   "similar-overview-more": { "count": string | number };
   "similar-overview-near": {};
   "similar-overview-no-match": {};
+  "similar-overview-pages-less": {};
+  "similar-overview-pages-more": { "count": string | number };
   "similar-overview-restored-all-toast": { "count": string | number };
   "similar-overview-search": {};
   "similar-overview-sort-default": {};

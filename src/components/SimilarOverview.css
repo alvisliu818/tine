@@ -288,6 +288,20 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.similar-overview-cluster-pages-toggle {
+  border: none;
+  background: transparent;
+  color: var(--link-color);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.similar-overview-cluster-pages-toggle:hover {
+  text-decoration: underline;
+}
 .similar-overview-link {
   border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.1));

@@ -111,6 +111,31 @@ it("sorts duplicate clusters and topic pairs without changing the active filter"
   } finally { dispose(); }
 });
 
+it("shows the first 8 pages of a large duplicate cluster and expands the rest", async () => {
+  const pages = Array.from({ length: 12 }, (_, index) => ({ name: `Page ${index + 1}`, kind: "page" as const }));
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({
+    clusters: [{ relation: "near", score: 0.8, pages }],
+    more_clusters: 0,
+    topics: [],
+    more_topics: 0,
+  });
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster] .similar-overview-link")).toHaveLength(8));
+    const toggle = host.querySelector<HTMLButtonElement>("[data-similar-cluster-pages-toggle]")!;
+    expect(toggle.textContent).toBe("Show 4 more pages");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster] .similar-overview-link")).toHaveLength(12));
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster] .similar-overview-link")).toHaveLength(8));
+    expect(toggle.textContent).toBe("Show 4 more pages");
+  } finally { dispose(); }
+});
+
 it("loads more duplicate clusters and topic pairs when requested", async () => {
   const baseCluster = (name: string, other: string) => ({
     relation: "exact" as const,

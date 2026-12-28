@@ -28,6 +28,8 @@ const ORPHAN_PAGE_ROWS = 200;
 const IGNORED_DUP_PAGE_ROWS = 20;
 /** Each referenced copy starts with this many referring-page links. */
 const DUP_REFERRER_LIMIT = 8;
+/** Each duplicate group renders this many copy rows at first. */
+const DUP_COPY_PAGE_ROWS = 8;
 /** The duplicate-groups list starts with this many groups. */
 const DUP_GROUP_PAGE_ROWS = 50;
 
@@ -863,6 +865,8 @@ export function AssetsTab(): JSX.Element {
               const allReferenced = () => group.copies.every((copy) => copy.referenced);
               const defaultKeeper = () => defaultMergeKeeperName(group);
               const [mergeKeeper, setMergeKeeper] = createSignal(defaultKeeper());
+              const [copiesExpanded, setCopiesExpanded] = createSignal(false);
+              const shownCopies = () => copiesExpanded() ? copies() : copies().slice(0, DUP_COPY_PAGE_ROWS);
               return (
                 <div class="settings-duplicate-group">
                   <div class="settings-duplicate-group-head">
@@ -915,7 +919,7 @@ export function AssetsTab(): JSX.Element {
                   <Show when={allReferenced()}>
                     <div class="settings-hint settings-duplicate-group-note">{t("settings-ui-all-copies-referenced")}</div>
                   </Show>
-                  <For each={copies()}>
+                  <For each={shownCopies()}>
                     {(copy) => {
                       const kept = () => keeper() === copy.name;
                       const [refsExpanded, setRefsExpanded] = createSignal(false);
@@ -986,6 +990,19 @@ export function AssetsTab(): JSX.Element {
                       );
                     }}
                   </For>
+                  <Show when={copies().length > DUP_COPY_PAGE_ROWS}>
+                    <button
+                      type="button"
+                      class="settings-btn settings-dup-copies-toggle"
+                      data-dup-copies-toggle
+                      aria-expanded={copiesExpanded()}
+                      onClick={() => setCopiesExpanded((expanded) => !expanded)}
+                    >
+                      {copiesExpanded()
+                        ? t("settings-ui-dup-copies-less")
+                        : t("settings-ui-dup-copies-more", { count: copies().length - DUP_COPY_PAGE_ROWS })}
+                    </button>
+                  </Show>
                 </div>
               );
             }}

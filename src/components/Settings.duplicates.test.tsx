@@ -533,6 +533,34 @@ it("shows 50 duplicate groups at first and expands or collapses the rest", async
   } finally { dispose(); }
 });
 
+it("shows the first 8 copies of a duplicate group and expands the rest", async () => {
+  const copies = Array.from({ length: 12 }, (_, index) => ({
+    name: `copy-${index + 1}.png`, size: 10, modified: null, referenced: false, referenced_by: [],
+  }));
+  const group: DuplicateAssetGroup = {
+    hash: "ee".repeat(32),
+    size: 10,
+    wasted_bytes: 110,
+    copies,
+  };
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [group]);
+    expect(root.querySelectorAll(".settings-duplicate-row")).toHaveLength(8);
+    expect(root.textContent).toContain("Clean redundant copies (11)");
+    const toggle = root.querySelector<HTMLButtonElement>("[data-dup-copies-toggle]")!;
+    expect(toggle.textContent).toBe("Show 4 more copies");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-row")).toHaveLength(12));
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-row")).toHaveLength(8));
+    expect(toggle.textContent).toBe("Show 4 more copies");
+  } finally { dispose(); }
+});
+
 it("shows the first 8 referring pages of a duplicate copy and expands the rest", async () => {
   const { root, dispose } = mount();
   try {
