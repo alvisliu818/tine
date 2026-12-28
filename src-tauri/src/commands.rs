@@ -20,8 +20,8 @@ use tine_graph_features::inventory_wire::{
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
 use tine_graph_features::similar::{
-    similar_overview_wire_with_caps, similar_pages_wire, SimilarIndex, SimilarOverviewWire,
-    SimilarPagesWire,
+    block_sequence_matches, similar_overview_wire_with_caps, similar_pages_wire,
+    SimilarBlockMatchWire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
 };
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
@@ -394,6 +394,31 @@ pub(crate) async fn similar_overview(
             &index,
             max_clusters,
             max_topics,
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Paste-time duplicate lookup: pages containing a contiguous run of blocks
+/// identical to `blocks`. `exclude_page` skips the page being edited. Built on
+/// demand from the current published snapshot; no writes.
+#[tauri::command]
+pub(crate) async fn similar_block_sequence(
+    blocks: Vec<String>,
+    exclude_page: Option<String>,
+    state: GraphContext<'_>,
+) -> Result<Vec<SimilarBlockMatchWire>, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let view = slot
+            .store
+            .whole_graph()
+            .map_err(|e| format!("graph load failed: {e:?}"))?;
+        Ok(block_sequence_matches(
+            &view,
+            &blocks,
+            exclude_page.as_deref(),
         ))
     })
     .await
@@ -2075,13 +2100,17 @@ pub(crate) async fn list_orphan_assets(state: GraphContext<'_>) -> Result<Vec<As
 }
 
 /// Content-identical `assets/` files grouped by SHA-256, with reference state.
+/// When `names` is present, only groups containing one of those bare asset
+/// names are hashed and returned (used right after paste/import).
 #[tauri::command]
 pub(crate) async fn list_duplicate_assets(
     state: GraphContext<'_>,
+    names: Option<Vec<String>>,
 ) -> Result<Vec<tine_graph_features::assets::DuplicateAssetGroup>, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::assets::duplicate_assets(&slot.store).map_err(sync_conflict_error)
+        tine_graph_features::assets::duplicate_assets_filtered(&slot.store, names.as_deref())
+            .map_err(sync_conflict_error)
     })
     .await
     .map_err(|error| error.to_string())?

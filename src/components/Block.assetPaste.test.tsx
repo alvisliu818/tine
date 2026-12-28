@@ -804,4 +804,46 @@ describe("asset paste durability", () => {
       dispose();
     }
   });
+
+  it("warns with a direct link when a pasted resource matches existing content", async () => {
+    loadSingle(page("Assets", [blk("asset-dup", "")]));
+    startEditing("asset-dup", 0);
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:asset"),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.spyOn(backend(), "saveAsset").mockResolvedValue("pasted-copy.png");
+    const duplicates = vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([{
+      hash: "d".repeat(64),
+      size: 3,
+      wasted_bytes: 3,
+      copies: [
+        { name: "pasted-copy.png", size: 3, modified: 1, referenced: true,
+          referenced_by: [{ name: "Assets", kind: "page" }] },
+        { name: "existing.png", size: 3, modified: 1, referenced: true,
+          referenced_by: [{ name: "Elsewhere", kind: "page" }] },
+      ],
+    }]);
+
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Assets")?.roots ?? []}>{(bid) => <Block id={bid} />}</For>
+    ));
+    try {
+      maybeEditorIn(root)!.paste(imagePasteEvent(
+        new File([new Uint8Array([1, 2, 3])], "paste.png", { type: "image/png" })
+      ));
+      await vi.waitFor(() => expect(toasts().some((toast) =>
+        toast.message.includes("Duplicate resources found")
+      )).toBe(true));
+      expect(doc.byId["asset-dup"].raw).toBe("![](../assets/pasted-copy.png)");
+      expect(duplicates).toHaveBeenCalledWith(["pasted-copy.png"]);
+      const warning = toasts().find((toast) => toast.message.includes("Duplicate resources found"))!;
+      expect(warning.kind).toBe("warn");
+      expect(warning.sticky).toBe(true);
+      expect(warning.action).toBeDefined();
+    } finally {
+      dispose();
+    }
+  });
 });

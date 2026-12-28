@@ -82,9 +82,10 @@ import { hostFolded } from "./macroFold";
 import { pushToast } from "../toasts";
 import { copyBlockLink } from "./blockLinkCopy";
 import { editorAssets } from "../editor/editorAssets";
+import { notifyPastedBlockDuplicates, outlineBlockTexts } from "../duplicateChecks";
 import { clipboardEventFlavors } from "../editor/clipboardFlavors";
 import { captureBinding, bindingCurrent } from "../binding";
-import { graphOwner, readOwned } from "../owned";
+import { bindingOwner, graphOwner, readOwned } from "../owned";
 import { EditorAutocomplete } from "./EditorAutocomplete";
 import { parserReady } from "../render/parse";
 import { BlockReferences } from "./BlockReferences";
@@ -2128,6 +2129,14 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
               if (editingId() === props.id) endEdit("paste");
               return;
             }
+            if (result.value) {
+              const targetPage = pageByName(docNode(props.id)?.page ?? "")?.name ?? null;
+              void notifyPastedBlockDuplicates(
+                bindingOwner(),
+                outlineBlockTexts(slot.blocks),
+                targetPage,
+              );
+            }
             settlePastedOutline(result.value);
           })
           .catch((error) => reportUiFailure("clipboard-association", error));
@@ -2243,6 +2252,13 @@ function EditorEngine(props: { id: string; propertySession?: ReturnType<typeof p
       // once the kernel has answered; a refusal or a parser failure writes neither.
       const lastId = insertEditorOutline(props.id, prepared, stage(rawAtPaste), tag, { children: asChildren, hide: hideFn(),
         tooDeep: msg("editor-block-pasted-outline-is-too-deep"), refused: msg("editor-block-pasted-outline-was-refused") });
+      if (lastId && tag !== "sheet-outline-paste") {
+        void notifyPastedBlockDuplicates(
+          bindingOwner(),
+          outlineBlockTexts(prepared),
+          pageByName(pageAtPaste)?.name ?? null,
+        );
+      }
       if (!asChildren) settlePastedOutline(lastId);
     };
     const prepared = sanitizeOutlineIdsForPaste(props.id, nodes);

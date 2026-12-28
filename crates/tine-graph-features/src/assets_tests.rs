@@ -430,6 +430,43 @@ fn duplicate_assets_groups_identical_media_and_reports_referring_pages() {
 }
 
 #[test]
+fn duplicate_assets_filtered_keeps_only_groups_containing_requested_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(root.join("pages/a.md"), "- ![used](../assets/used.png)\n").unwrap();
+    for (name, bytes) in [
+        ("photo.png", b"photo".as_slice()),
+        ("photo-copy.png", b"photo"),
+        ("used.png", b"used!"),
+        ("used-copy.png", b"used!"),
+    ] {
+        std::fs::write(root.join("assets").join(name), bytes).unwrap();
+    }
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let only_used =
+        duplicate_assets_filtered(&store, Some(&["used-copy.png".to_owned()])).unwrap();
+    assert_eq!(only_used.len(), 1, "{only_used:?}");
+    let names: Vec<&str> = only_used[0]
+        .copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert_eq!(names, ["used-copy.png", "used.png"]);
+    assert!(duplicate_assets_filtered(&store, Some(&["assets/photo-copy.png".to_owned()]))
+        .unwrap()
+        .iter()
+        .any(|group| group.copies.iter().any(|copy| copy.name == "photo.png")));
+    assert!(duplicate_assets_filtered(&store, Some(&["missing.png".to_owned()]))
+        .unwrap()
+        .is_empty());
+    assert!(duplicate_assets_filtered(&store, Some(&[])).unwrap().is_empty());
+    assert_eq!(duplicate_assets_filtered(&store, None).unwrap().len(), 2);
+    store.close();
+}
+
+#[test]
 fn file_rev_streams_the_same_revision_as_read() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

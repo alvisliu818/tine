@@ -764,6 +764,11 @@ export interface MessageArgs {
   "document-wiring-saved-the-page-but-could-not-refresh-its-title": { "value1": string | number };
   "document-wiring-saved-the-title-but-its-page-identity-could-not-be": {};
   "document-wiring-tine-can-t-save-this-graph": { "value1": string | number };
+  "duplicate-check-added-assets": { "count": string | number };
+  "duplicate-check-manage-assets": {};
+  "duplicate-check-pasted-blocks": { "name": string | number };
+  "duplicate-check-pasted-blocks-many": { "count": string | number; "name": string | number };
+  "duplicate-check-review-pages": {};
   "editor-aliases": {};
   "editor-an-emoji-character-shown-with-the-title": {};
   "editor-autocomplete-couldn-t-load-blocks": {};
@@ -1367,6 +1372,8 @@ export interface MessageArgs {
   "import-conflicts-original": { "name": string | number };
   "import-conflicts-summary": { "conflicts": string | number; "imported": string | number };
   "import-conflicts-title": {};
+  "import-duplicate-assets-toast": { "count": string | number };
+  "import-duplicate-pages-toast": { "count": string | number };
   "import-markdown-cancel": {};
   "import-markdown-choose-folder": {};
   "import-markdown-confirm": { "path": string | number };
@@ -1385,12 +1392,17 @@ export interface MessageArgs {
   "import-markdown-unavailable": {};
   "import-progress-close": {};
   "import-progress-count": { "done": string | number; "total": string | number };
+  "import-progress-duplicate-assets": { "count": string | number };
+  "import-progress-duplicate-page-row": { "match": string | number; "page": string | number };
+  "import-progress-duplicate-pages": { "count": string | number };
   "import-progress-empty": {};
+  "import-progress-manage-duplicates": {};
   "import-progress-open": {};
   "import-progress-open-as-tab": {};
   "import-progress-open-tab": {};
   "import-progress-open-tab-short": {};
   "import-progress-pending": { "count": string | number };
+  "import-progress-review-duplicates": {};
   "import-progress-scanning": {};
   "import-progress-status-failed": {};
   "import-progress-status-imported": {};

@@ -3,11 +3,17 @@ import { render } from "solid-js/web";
 import { MarkdownImportPanel, MarkdownImportTab } from "./MarkdownImportPanel";
 import { dismissMarkdownImportView, setMarkdownImportViewForTests } from "../importMarkdown";
 import { setToasts } from "../toasts";
+import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
 
 const openPage = vi.hoisted(() => vi.fn());
 const openPageInNewTab = vi.hoisted(() => vi.fn());
 const openInNewTab = vi.hoisted(() => vi.fn());
+const openDuplicateAssetSettings = vi.hoisted(() => vi.fn());
 vi.mock("../router", () => ({ openPage, openPageInNewTab, openInNewTab }));
+vi.mock("../ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../ui")>()),
+  openDuplicateAssetSettings,
+}));
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -19,6 +25,8 @@ afterEach(() => {
   openPage.mockReset();
   openPageInNewTab.mockReset();
   openInNewTab.mockReset();
+  openDuplicateAssetSettings.mockReset();
+  closeSimilarOverview();
 });
 
 it("lists each file's state and opens an imported page on click", () => {
@@ -100,4 +108,36 @@ it("shows the same import in its tab, and an empty state before any import", () 
   expect(document.querySelector(".markdown-import-open")?.textContent).toBe("A");
   setMarkdownImportViewForTests(null);
   expect(document.body.textContent).toContain("No Markdown import has run yet.");
+});
+
+it("shows duplicate documents and resources found by the import with review links", () => {
+  setMarkdownImportViewForTests({
+    source: "C:/vault",
+    total: 2,
+    done: 2,
+    running: false,
+    items: [
+      { relative: "A.md", pageName: "Imported A", status: "imported", warning: null },
+      { relative: "B.md", pageName: "Imported B", status: "imported", warning: null },
+    ],
+    counts: { imported: 2, skipped: 0, failed: 0 },
+    duplicates: {
+      pages: [{ page: "Imported A", matches: [{ name: "Original A", kind: "page" }] }],
+      assetGroups: 2,
+    },
+  });
+  dispose = render(() => <MarkdownImportPanel />, document.body);
+  expect(document.body.textContent).toContain("Imported pages with duplicate documents: 1.");
+  expect(document.body.textContent).toContain("Imported A ↔ Original A");
+  expect(document.body.textContent).toContain("Imported content touches duplicate resource groups: 2.");
+  const actions = [...document.querySelectorAll<HTMLButtonElement>(".markdown-import-duplicate-action")];
+  expect(actions.map((button) => button.textContent)).toEqual([
+    "View duplicate documents",
+    "Manage duplicate resources",
+  ]);
+  actions[0].click();
+  expect(similarOverviewOpen()).toBe(true);
+  closeSimilarOverview();
+  actions[1].click();
+  expect(openDuplicateAssetSettings).toHaveBeenCalledOnce();
 });

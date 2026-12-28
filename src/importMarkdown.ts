@@ -9,6 +9,11 @@ import { bumpPageInventoryRev } from "./graphSession";
 import { blockTrimOptions } from "./blockTrimSettings";
 import { namespaceRow, resolvedTarget, allPages, refreshPageIndex } from "./pageIndex";
 import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
+import {
+  checkImportedDuplicates,
+  notifyImportDuplicates,
+  type MarkdownImportDuplicates,
+} from "./duplicateChecks";
 import type { BlockDto } from "./types";
 import type { ImportMarkdownResult, MarkdownImportProgress } from "./backendTypes";
 
@@ -77,6 +82,8 @@ export interface MarkdownImportView {
   running: boolean;
   items: MarkdownImportItem[];
   counts: { imported: number; skipped: number; failed: number };
+  /** Duplicate documents/resources found right after this import finished. */
+  duplicates?: MarkdownImportDuplicates | null;
 }
 
 const [importView, setImportView] = graphScopedSignal<MarkdownImportView>();
@@ -140,6 +147,7 @@ function finishImportView(
   source: string,
   result: ImportMarkdownResult | null,
   knownPages: readonly { relative: string; pageName: string }[],
+  duplicates: MarkdownImportDuplicates | null = null,
 ): void {
   const view = markdownImportView();
   if (!view || view.source !== source) return;
@@ -164,7 +172,17 @@ function finishImportView(
     }
   }
   const done = counts.imported + counts.skipped + counts.failed;
-  setImportView({ ...view, running: false, counts, items, done, total: Math.max(view.total, done) });
+  setImportView({
+    ...view,
+    running: false,
+    counts,
+    items,
+    done,
+    total: Math.max(view.total, done),
+    duplicates: duplicates && (duplicates.pages.length > 0 || duplicates.assetGroups > 0)
+      ? duplicates
+      : null,
+  });
 }
 
 /** A picked Markdown file whose default page name already exists. */
@@ -282,6 +300,7 @@ async function runImport(
   // was dropped), or it failed, which the error toast reports.
   let imported: ImportMarkdownResult | null = null;
   let rows = knownPages;
+  let duplicateResults: MarkdownImportDuplicates | null = null;
   try {
     const outcome = await writeOwned(owner, run(path));
     if (outcome.kind !== "stale") {
@@ -291,14 +310,24 @@ async function runImport(
         if ((imported.pages ?? []).length === 0 && rows.length === 0 && beforePaths) {
           rows = await pagesCreatedSince(beforePaths);
         }
+        if (owner()) {
+          const importedNames = (imported.pages ?? []).length > 0
+            ? (imported.pages ?? []).map((page) => page.page_name).filter(Boolean)
+            : rows.map((row) => row.pageName);
+          const checked = await checkImportedDuplicates(owner, importedNames);
+          if (owner() && checked) {
+            duplicateResults = checked;
+            notifyImportDuplicates(checked);
+          }
+        }
       }
-      notifyImportResult(imported);
+      if (owner()) notifyImportResult(imported);
     }
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");
   } finally {
     stopProgress();
-    finishImportView(path, imported, rows);
+    finishImportView(path, imported, rows, duplicateResults);
     setImporting(false);
   }
   return imported;

@@ -2,12 +2,12 @@ import { clipboardEventFlavors } from "./clipboardFlavors";
 import type { EditorView } from "@codemirror/view";
 import { guardedCommands } from "./cm6Commands";
 import { clearClipboardPayload, normalizeClipboardText, peekClipboardPayload, readClipboardText } from "../clipboard";
-import { insertEditorOutline, node, outlineFits, pasteClipboardPayload, sanitizeOutlineIdsForPaste, type PendingEdit } from "../document";
+import { insertEditorOutline, node, outlineFits, pageByName, pasteClipboardPayload, sanitizeOutlineIdsForPaste, type PendingEdit } from "../document";
 import { editingId, endEdit, startEditing } from "../editorController";
 import { pasteAsLinkEdit } from "../blockRefActions";
 import { copyBlockLink } from "../components/blockLinkCopy";
 import { shortcutKey } from "../shortcutKey";
-import { graphOwner, readOwned } from "../owned";
+import { bindingOwner, graphOwner, readOwned } from "../owned";
 import { reportUiFailure } from "../uiFailure";
 import { msg } from "../i18n";
 import { pushToast } from "../toasts";
@@ -24,6 +24,7 @@ import { isPasteableUrl, videoPasteMacro, wrapLink } from "./format";
 import { editorAssets } from "./editorAssets";
 import { plainTextPaste } from "./plainTextPaste";
 import { autoEmbedVideoLinks, pasteEntersEdit } from "../pasteSettings";
+import { notifyPastedBlockDuplicates, outlineBlockTexts } from "../duplicateChecks";
 
 interface ClipboardContext {
   cell?: SheetCellCtx | null;
@@ -83,6 +84,13 @@ export function cm6Clipboard(ctx: ClipboardContext) {
       // once the kernel has answered; a refusal or a parser failure writes neither.
       const lastId = insertEditorOutline(ctx.id, prepared, ctx.stage(rawAtPaste), tag, { children: asChildren, hide: ctx.hiddenProperties,
         tooDeep: msg("editor-block-pasted-outline-is-too-deep"), refused: msg("editor-block-pasted-outline-was-refused") });
+      if (lastId && tag !== "sheet-outline-paste") {
+        void notifyPastedBlockDuplicates(
+          bindingOwner(),
+          outlineBlockTexts(prepared),
+          pageByName(node(ctx.id)?.page ?? "")?.name ?? null,
+        );
+      }
       if (!asChildren) settleInsertedOutline(lastId);
     };
     const prepared = sanitizeOutlineIdsForPaste(ctx.id, nodes);
@@ -149,6 +157,13 @@ export function cm6Clipboard(ctx: ClipboardContext) {
         if (result.kind === "stale") {
           if (editingId() === ctx.id) endEdit("paste");
           return;
+        }
+        if (result.value) {
+          void notifyPastedBlockDuplicates(
+            bindingOwner(),
+            outlineBlockTexts(slot.blocks),
+            pageByName(node(ctx.id)?.page ?? "")?.name ?? null,
+          );
         }
         settleInsertedOutline(result.value);
       }).catch(error => reportUiFailure("clipboard-association", error));

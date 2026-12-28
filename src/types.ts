@@ -262,6 +262,15 @@ export interface SimilarPages {
   items: SimilarPage[];
 }
 
+/** A page containing a contiguous run of blocks identical to pasted content. */
+export interface SimilarBlockMatch {
+  name: string;
+  kind: PageKind;
+  matched_blocks: number;
+  matched_chars: number;
+  score: number;
+}
+
 /** One page in the whole-graph similar-pages overview. */
 export interface SimilarPageRef {
   name: string;

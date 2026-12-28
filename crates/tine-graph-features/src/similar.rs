@@ -29,6 +29,11 @@ pub const MAX_OVERVIEW_CLUSTERS: usize = 50;
 pub const MAX_OVERVIEW_TOPICS: usize = 50;
 /// Safety ceiling for a caller asking the overview to show more entries.
 pub const MAX_OVERVIEW_LIMIT: usize = 1000;
+/// A contiguous run of this many identical blocks, with at least this many
+/// normalized characters, is a duplicate signal on its own even when the rest
+/// of the pages differs ("a series of identical blocks").
+pub const MIN_RUN_BLOCKS: usize = 2;
+pub const MIN_RUN_CHARS: usize = 16;
 
 const MINHASH_K: usize = 16;
 const MAX_SHINGLES: usize = 512;
@@ -91,6 +96,18 @@ pub struct SimilarOverviewWire {
     pub more_topics: usize,
 }
 
+/// One page containing a contiguous sequence of blocks identical to pasted
+/// content. `score` is the matched run's share of the shorter sequence
+/// (0..=1, rounded to three decimals).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SimilarBlockMatchWire {
+    pub name: String,
+    pub kind: &'static str,
+    pub matched_blocks: usize,
+    pub matched_chars: usize,
+    pub score: f32,
+}
+
 /// Derived profiles for every active page with enough content. Holds no page
 /// documents and no file paths beyond the page id used to skip the query page.
 pub struct SimilarIndex {
@@ -105,6 +122,12 @@ struct PageProfile {
     body_chars: u32,
     blocks: HashMap<u64, u32>,
     block_chars: u32,
+    /// Ordered normalized blocks (hash, normalized char length).
+    seq: Vec<(u64, u32)>,
+    /// Positions of each block hash in `seq`, for contiguous-run checks.
+    positions: HashMap<u64, Vec<u32>>,
+    /// Sum of every block's normalized length, including repeated blocks.
+    total_block_chars: u32,
     minhash: Option<Box<[u64; MINHASH_K]>>,
     terms: Vec<(u64, u32)>,
     vector: Vec<(u64, f32)>,
@@ -424,11 +447,17 @@ impl PageProfile {
             return None;
         }
         let mut blocks: HashMap<u64, u32> = HashMap::new();
+        let mut seq: Vec<(u64, u32)> = Vec::with_capacity(blocks_text.len());
+        let mut total_block_chars = 0u32;
         for text in &blocks_text {
             let len = text.chars().count() as u32;
-            blocks.entry(hash_str(text)).or_insert(len);
+            let hash = hash_str(text);
+            blocks.entry(hash).or_insert(len);
+            seq.push((hash, len));
+            total_block_chars = total_block_chars.saturating_add(len);
         }
         let block_chars: u32 = blocks.values().sum();
+        let positions = block_positions(&seq);
         let tokens_full = tokenize(&body);
         let tokens = &tokens_full[..tokens_full.len().min(MAX_TOKENS)];
         let minhash = minhash_signature(tokens).map(Box::new);
@@ -445,14 +474,14 @@ impl PageProfile {
         Some(Self {
             key: page_key(&page.name),
             name: page.name.clone(),
-            kind: match page.kind {
-                PageKind::Journal => "journal",
-                PageKind::Page => "page",
-            },
+            kind: page_kind_name(page.kind),
             exact_hash: hash_str(&body),
             body_chars: body_chars as u32,
             blocks,
             block_chars,
+            seq,
+            positions,
+            total_block_chars,
             minhash,
             terms,
             vector: Vec::new(),
@@ -487,7 +516,201 @@ fn near_score(a: &PageProfile, b: &PageProfile) -> f32 {
         }
         _ => 0.0,
     };
-    dice.max(minhash)
+    let base = dice.max(minhash);
+    if base >= NEAR_THRESHOLD {
+        return base;
+    }
+    // A contiguous run of identical blocks counts on its own, even when the
+    // rest of the pages is unrelated and the global overlap stays low.
+    let (run_blocks, run_chars) = longest_common_block_run(&a.seq, &b.positions);
+    if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
+        return base;
+    }
+    let shorter = a.total_block_chars.min(b.total_block_chars).max(1) as f32;
+    let coverage = (run_chars as f32 / shorter).min(1.0);
+    base.max(NEAR_THRESHOLD + (1.0 - NEAR_THRESHOLD) * coverage)
+}
+
+fn page_kind_name(kind: PageKind) -> &'static str {
+    match kind {
+        PageKind::Journal => "journal",
+        PageKind::Page => "page",
+    }
+}
+
+fn block_seq(texts: &[String]) -> Vec<(u64, u32)> {
+    texts
+        .iter()
+        .map(|text| (hash_str(text), text.chars().count() as u32))
+        .collect()
+}
+
+fn block_positions(seq: &[(u64, u32)]) -> HashMap<u64, Vec<u32>> {
+    let mut positions: HashMap<u64, Vec<u32>> = HashMap::new();
+    for (index, &(hash, _)) in seq.iter().enumerate() {
+        positions
+            .entry(hash)
+            .or_default()
+            .push(index as u32);
+    }
+    positions
+}
+
+/// Longest contiguous run of identical block hashes between `seq` and the
+/// positions of the other page's block sequence. Returns (blocks, characters)
+/// of the run with the most matched characters. Cost O(matching index pairs).
+fn longest_common_block_run(
+    seq: &[(u64, u32)],
+    other_positions: &HashMap<u64, Vec<u32>>,
+) -> (usize, u32) {
+    let mut best_blocks = 0usize;
+    let mut best_chars = 0u32;
+    let mut previous: HashMap<u32, (usize, u32)> = HashMap::new();
+    for &(hash, len) in seq {
+        let Some(matches) = other_positions.get(&hash) else {
+            previous.clear();
+            continue;
+        };
+        let mut current: HashMap<u32, (usize, u32)> = HashMap::with_capacity(matches.len());
+        for &index in matches {
+            let (blocks, chars) = index
+                .checked_sub(1)
+                .and_then(|before| previous.get(&before))
+                .map_or((1usize, len), |&(blocks, chars)| (blocks + 1, chars + len));
+            if chars > best_chars || (chars == best_chars && blocks > best_blocks) {
+                best_chars = chars;
+                best_blocks = blocks;
+            }
+            current.insert(index, (blocks, chars));
+        }
+        previous = current;
+    }
+    (best_blocks, best_chars)
+}
+
+/// Paste-time duplicate lookup: find pages containing a contiguous run of
+/// blocks identical to `blocks` (raw pasted block texts, cleaned the same way
+/// as parsed page blocks). `exclude_page` skips the page being edited so a
+/// paste only reports duplicate content in other pages. Matches are sorted by
+/// matched-run coverage then run size, capped at [`MAX_NEAR`].
+pub fn block_sequence_matches(
+    view: &WholeGraph,
+    blocks: &[String],
+    exclude_page: Option<&str>,
+) -> Vec<SimilarBlockMatchWire> {
+    let pasted: Vec<String> = blocks
+        .iter()
+        .map(|raw| normalize_pasted_block(raw))
+        .filter(|text| !text.is_empty())
+        .collect();
+    if pasted.len() < MIN_RUN_BLOCKS {
+        return Vec::new();
+    }
+    let pasted_seq = block_seq(&pasted);
+    let pasted_total: u32 = pasted_seq.iter().map(|&(_, len)| len).sum();
+    if pasted_total < MIN_RUN_CHARS as u32 {
+        return Vec::new();
+    }
+    let excluded = exclude_page.map(page_key);
+    let corpus = view.corpus(None, true);
+    let mut matches = Vec::new();
+    for page in &corpus.pages {
+        let key = page_key(&page.name);
+        if excluded.as_deref() == Some(key.as_str()) {
+            continue;
+        }
+        let mut page_blocks = Vec::new();
+        collect_doc_blocks(&page.document.roots, &mut page_blocks);
+        if page_blocks.len() < MIN_RUN_BLOCKS {
+            continue;
+        }
+        let page_seq = block_seq(&page_blocks);
+        let (run_blocks, run_chars) =
+            longest_common_block_run(&pasted_seq, &block_positions(&page_seq));
+        if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
+            continue;
+        }
+        let page_total: u32 = page_seq.iter().map(|&(_, len)| len).sum();
+        let shorter = pasted_total.min(page_total).max(1) as f32;
+        matches.push(SimilarBlockMatchWire {
+            name: page.name.clone(),
+            kind: page_kind_name(page.kind),
+            matched_blocks: run_blocks,
+            matched_chars: run_chars as usize,
+            score: round3((run_chars as f32 / shorter).min(1.0)),
+        });
+    }
+    matches.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| right.matched_chars.cmp(&left.matched_chars))
+            .then_with(|| right.matched_blocks.cmp(&left.matched_blocks))
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.kind.cmp(right.kind))
+    });
+    matches.truncate(MAX_NEAR);
+    matches
+}
+
+/// Normalize a pasted raw block so it compares with a parsed page's visible
+/// block text: drop Logseq `key:: value` property lines and the leading
+/// heading/list marker, then use the shared whitespace/case normalizer.
+fn normalize_pasted_block(raw: &str) -> String {
+    let mut lines = Vec::new();
+    for (index, line) in raw.lines().map(str::trim).filter(|line| !line.is_empty()).enumerate() {
+        if let Some((key, _)) = line.split_once("::") {
+            let key = key.trim();
+            if !key.is_empty()
+                && key
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.')
+            {
+                continue;
+            }
+        }
+        let line = line.trim_start_matches('>').trim_start();
+        let text = if index == 0 {
+            strip_block_marker(line)
+        } else {
+            line
+        };
+        if !text.is_empty() {
+            lines.push(text);
+        }
+    }
+    normalize(&lines.join("\n"))
+}
+
+fn strip_block_marker(line: &str) -> &str {
+    let rest = line.trim_start();
+    if let Some(after) = rest.strip_prefix('#') {
+        let hashes = after.chars().take_while(|&ch| ch == '#').count();
+        if hashes <= 5 {
+            let tail = &after[hashes..];
+            if tail.is_empty()
+                || tail
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_whitespace())
+            {
+                return tail.trim_start();
+            }
+        }
+    }
+    for marker in ["- ", "+ ", "* "] {
+        if let Some(tail) = rest.strip_prefix(marker) {
+            return tail.trim_start();
+        }
+    }
+    let digits = rest.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    if digits > 0 {
+        let tail = &rest[digits..];
+        if let Some(tail) = tail.strip_prefix(". ").or_else(|| tail.strip_prefix(") ")) {
+            return tail.trim_start();
+        }
+    }
+    rest
 }
 
 fn cosine(a: &[(u64, f32)], b: &[(u64, f32)]) -> (f32, usize) {
@@ -896,5 +1119,111 @@ mod tests {
         let clamped = similar_overview_wire_with_caps(&index, Some(usize::MAX), Some(0));
         assert_eq!(clamped.clusters.len(), 1);
         assert_eq!(clamped.more_topics, 0);
+    }
+
+    fn graph_of(pages: &[(&str, &str)]) -> WholeGraph {
+        let files: Vec<(String, Vec<u8>)> = pages
+            .iter()
+            .map(|(name, body)| (format!("pages/{name}.md"), body.as_bytes().to_vec()))
+            .collect();
+        WholeGraph::from_files(files, Vec::new(), true).unwrap().0
+    }
+
+    fn shared_run_page() -> String {
+        [
+            "- Release checklist first step verifies workspace sync",
+            "- Release checklist second step validates file hashes",
+            "- Release checklist third step confirms clean shutdown",
+        ]
+        .join("\n")
+    }
+
+    fn unrelated_blocks(topic: &str) -> String {
+        (0..24)
+            .map(|i| format!("- {topic} segment {i} covers distinct material number {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn consecutive_identical_blocks_are_detected_as_near_duplicates() {
+        let origin = format!("{}\n{}", shared_run_page(), unrelated_blocks("alpha"));
+        let copy = format!("{}\n{}", shared_run_page(), unrelated_blocks("zebra"));
+        let index = build_index(&[("Origin", &origin), ("Copy", &copy)]);
+        let items = index.similar_to("Origin", MAX_NEAR, MAX_TOPIC);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].name, "Copy");
+        assert_eq!(items[0].relation, "near");
+        assert!(items[0].score >= NEAR_THRESHOLD, "{items:?}");
+        let overview = similar_overview_wire(&index);
+        assert_eq!(overview.clusters.len(), 1, "{overview:?}");
+        assert_eq!(overview.clusters[0].pages.len(), 2);
+    }
+
+    #[test]
+    fn reordered_blocks_without_a_consecutive_run_are_not_near_duplicates() {
+        let shared_page = shared_run_page();
+        let shared: Vec<String> = shared_page
+            .lines()
+            .map(|line| line.trim_start_matches("- ").to_owned())
+            .collect();
+        let a = format!(
+            "- {}\n{}\n- {}\n{}\n- {}",
+            shared[0],
+            unrelated_blocks("alpha"),
+            shared[1],
+            unrelated_blocks("zebra"),
+            shared[2],
+        );
+        let b = format!(
+            "- {}\n{}\n- {}\n{}\n- {}",
+            shared[2],
+            unrelated_blocks("quartz"),
+            shared[0],
+            unrelated_blocks("willow"),
+            shared[1],
+        );
+        let index = build_index(&[("Alpha", &a), ("Beta", &b)]);
+        let items = index.similar_to("Alpha", MAX_NEAR, MAX_TOPIC);
+        assert!(
+            items.iter().all(|item| item.relation == "topic"),
+            "reordered single blocks must not count as a consecutive duplicate: {items:?}"
+        );
+    }
+
+    #[test]
+    fn pasted_block_sequence_finds_contiguous_matches_in_other_pages() {
+        let origin = format!("{}\n{}", shared_run_page(), unrelated_blocks("alpha"));
+        let other = unrelated_blocks("zebra");
+        let graph = graph_of(&[("Origin", &origin), ("Other", &other), ("Scratch", "- temporary note")]);
+        let pasted: Vec<String> = shared_run_page()
+            .lines()
+            .map(|line| line.trim_start_matches("- ").to_owned())
+            .collect();
+        let matches = block_sequence_matches(&graph, &pasted, Some("Scratch"));
+        assert_eq!(matches.len(), 1, "{matches:?}");
+        assert_eq!(matches[0].name, "Origin");
+        assert_eq!(matches[0].matched_blocks, 3);
+        assert_eq!(matches[0].matched_chars, 155);
+        assert_eq!(matches[0].score, 1.0);
+
+        // The edited page is excluded; reordered blocks (no run >= 2) match nothing.
+        assert!(block_sequence_matches(&graph, &pasted, Some("Origin")).is_empty());
+        let reordered: Vec<String> = vec![pasted[2].clone(), pasted[1].clone(), pasted[0].clone()];
+        assert!(block_sequence_matches(&graph, &reordered, Some("Scratch")).is_empty());
+        // A lone shared block is not a consecutive sequence.
+        assert!(block_sequence_matches(&graph, &pasted[..1], Some("Scratch")).is_empty());
+    }
+
+    #[test]
+    fn pasted_block_normalization_strips_markers_and_properties() {
+        assert_eq!(
+            normalize_pasted_block("## Release   checklist\nlogseq.order-list-type:: number\nid:: 123"),
+            "release checklist"
+        );
+        assert_eq!(
+            normalize_pasted_block("- 1. First step with enough text"),
+            "1. first step with enough text"
+        );
     }
 }

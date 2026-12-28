@@ -1,6 +1,8 @@
 import { maybeEditorIn, type EditorDriver } from "../tests/editorDriver";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
 import { resetPasteSettingsForTests } from "../pasteSettings";
+import { backend } from "../backend";
+import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
 import { For, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { initParser } from "../render/parse";
@@ -72,6 +74,45 @@ describe("multiline paste into editor-visible empty blocks", () => {
       expect(pageByName("Paste")!.roots.map(id => doc.byId[id].raw)).toEqual([raw, "first", "second"]);
     } finally { dispose(); }
   });
+  it("checks a pasted consecutive block sequence for duplicate documents", async () => {
+    const block: BlockDto = { id: "44444444-4444-4444-8444-444444444444", raw: "", collapsed: false, children: [] };
+    loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });
+    startEditing(block.id, 0);
+    const check = vi.spyOn(backend(), "similarBlockSequence" as never) as unknown as Mock;
+    check.mockResolvedValue([{
+      name: "Existing",
+      kind: "page",
+      matched_blocks: 2,
+      matched_chars: 30,
+      score: 1,
+    }]);
+    const { root, dispose } = mount(() => (
+      <For each={pageByName("Paste")?.roots ?? []}>{(id) => <Block id={id} />}</For>
+    ));
+    try {
+      paste(
+        maybeEditorIn(root) as EditorDriver,
+        "- Release checklist first step verifies workspace sync\n- Release checklist second step validates file hashes",
+      );
+      await vi.waitFor(() => expect(toasts().some((toast) =>
+        toast.message.includes("Duplicate document found")
+      )).toBe(true));
+      expect(check).toHaveBeenCalledWith([
+        "Release checklist first step verifies workspace sync",
+        "Release checklist second step validates file hashes",
+      ], "Paste");
+      const warning = toasts().find((toast) => toast.message.includes("Duplicate document found"))!;
+      expect(warning.kind).toBe("warn");
+      expect(warning.sticky).toBe(true);
+      expect(warning.action).toBeDefined();
+      warning.action!.run();
+      expect(similarOverviewOpen()).toBe(true);
+      closeSimilarOverview();
+    } finally {
+      dispose();
+    }
+  });
+
   it("I-22: refuses pasted outlines deeper than the UI render limit", () => {
     const block: BlockDto = { id: "aaaa1111-1111-4111-8111-111111111111", raw: "", collapsed: false, children: [] };
     loadSingle({ name: "Paste", kind: "page", title: "Paste", pre_block: null, blocks: [block] });

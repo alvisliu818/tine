@@ -121,7 +121,8 @@ use commands::{
     save_workspaces, search, set_default_journal_template, set_default_page_template,
     set_doc_mode_enter_for_new_block, set_enable_tooltip, set_guide_announced,
     set_journal_title_format, set_logical_outdenting, set_preferred_format, set_preferred_workflow,
-    set_show_brackets, set_start_of_week, set_timetracking_enabled, similar_overview, similar_pages, stat_asset,
+    set_show_brackets, set_start_of_week, set_timetracking_enabled, similar_block_sequence,
+    similar_overview, similar_pages, stat_asset,
     stream_asset_path,
     tine_open_devtools, trash_asset, trash_journal_file, write_highlights,
 };
@@ -1103,6 +1104,7 @@ pub fn run() {
             page_alias_group,
             similar_pages,
             similar_overview,
+            similar_block_sequence,
             guide_pages,
             copy_guide_into_graph,
             import_markdown_folder,

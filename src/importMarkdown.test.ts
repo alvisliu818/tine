@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { backend } from "./backend";
 import {
   dismissMarkdownImportView,
@@ -178,6 +178,67 @@ it("reports skipped folder duplicates to the result dialog, then imports one und
   expect(entry.mock.contexts[0]).toBe(backend());
   expect(result?.pages_imported).toBe(1);
   expect(toasts().some((toast) => toast.kind === "success")).toBe(true);
+});
+
+it("checks imported pages and resources for duplicates and reports them", async () => {
+  await seedGraph();
+  vi.spyOn(backend(), "pickFile").mockResolvedValue("C:/vault/Note.md");
+  vi.spyOn(backend(), "confirm").mockResolvedValue(true);
+  vi.spyOn(backend(), "importMarkdownFile" as never).mockResolvedValue({
+    pages_imported: 1,
+    pages_skipped: 0,
+    pages_failed: 0,
+    assets_imported: 1,
+    assets_reused: 0,
+    images_missing: 0,
+    warnings: [],
+    conflicts: [],
+    pages: [{ relative: "Note.md", page_name: "Imported" }],
+  } as never);
+  const similar = vi.spyOn(backend(), "similarPages" as never) as unknown as Mock;
+  similar.mockResolvedValue({
+    name: "Imported",
+    items: [
+      { name: "Existing", kind: "page", relation: "near", score: 0.82 },
+      { name: "Related Topic", kind: "page", relation: "topic", score: 0.4 },
+    ],
+  });
+  vi.spyOn(backend(), "listDuplicateAssets").mockResolvedValue([
+    {
+      hash: "e".repeat(64),
+      size: 10,
+      wasted_bytes: 10,
+      copies: [
+        { name: "photo.png", size: 10, modified: 1, referenced: true,
+          referenced_by: [{ name: "Imported", kind: "page" }] },
+        { name: "photo-copy.png", size: 10, modified: 2, referenced: false, referenced_by: [] },
+      ],
+    },
+    {
+      hash: "f".repeat(64),
+      size: 12,
+      wasted_bytes: 12,
+      copies: [
+        { name: "other.png", size: 12, modified: 1, referenced: true,
+          referenced_by: [{ name: "Unrelated", kind: "page" }] },
+        { name: "other-copy.png", size: 12, modified: 2, referenced: false, referenced_by: [] },
+      ],
+    },
+  ]);
+
+  await importMarkdownFileFromPicker();
+
+  expect(similar).toHaveBeenCalledWith("Imported");
+  expect(markdownImportView()?.duplicates).toEqual({
+    pages: [{ page: "Imported", matches: [{ name: "Existing", kind: "page" }] }],
+    assetGroups: 1,
+  });
+  expect(toasts().some((toast) =>
+    toast.kind === "warn" && toast.message.includes("imported pages with duplicate documents: 1")
+  )).toBe(true);
+  expect(toasts().some((toast) =>
+    toast.kind === "warn" && toast.message.includes("duplicate resource groups found: 1")
+  )).toBe(true);
 });
 
 it("does nothing when the folder picker is cancelled", async () => {

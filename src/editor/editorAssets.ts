@@ -15,6 +15,7 @@ import { msg } from "../i18n";
 import { pushToast, dismissToast } from "../toasts";
 import { isRecordingAudio, setRecordingAudio, cancelDesktopVoiceRecording, desktopVoiceRecordingActive, startDesktopVoiceRecording, stopDesktopVoiceRecording } from "../mediaCapture";
 import { externalFileLink } from "./externalFileLink";
+import { notifyPastedAssetDuplicates } from "../duplicateChecks";
 
 // One recorder app-wide: Stop anywhere stores into the initiating graph.
 let mobileRecordingEditorToken: AssetEditorToken | null = null;
@@ -78,6 +79,12 @@ export function editorAssets(ctx: {
       format: formatForBlock(ctx.id),
     })).join("\n");
     ctx.insert(markdown, () => assetEditorCurrent(token));
+    if (!ctx.capture) {
+      void notifyPastedAssetDuplicates(
+        bindingOwner(() => assetEditorCurrent(token)),
+        assets.map(({ stored }) => stored),
+      );
+    }
     return true;
   };
 

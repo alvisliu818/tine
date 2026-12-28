@@ -2,6 +2,8 @@ import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import { dismissMarkdownImportView, markdownImportPanelOpen, markdownImportView, type MarkdownImportItem, type MarkdownImportView } from "../importMarkdown";
 import { openInNewTab, openPage, openPageInNewTab } from "../router";
+import { openSimilarOverview } from "../similarOverviewState";
+import { openDuplicateAssetSettings } from "../ui";
 
 const STATUS_MESSAGE = {
   importing: "import-progress-status-importing",
@@ -71,6 +73,44 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
             failed: current().counts.failed,
           })}
         </div>
+      </Show>
+      <Show when={!current().running && current().duplicates}>
+        {(duplicates) => (
+          <div class="markdown-import-duplicates" role="status">
+            <Show when={duplicates().pages.length > 0}>
+              <div class="markdown-import-duplicate-block">
+                <div class="markdown-import-duplicate-head">
+                  <span>{t("import-progress-duplicate-pages", { count: duplicates().pages.length })}</span>
+                  <button
+                    type="button"
+                    class="markdown-import-duplicate-action"
+                    onClick={() => openSimilarOverview()}
+                  >{t("import-progress-review-duplicates")}</button>
+                </div>
+                <ul class="markdown-import-duplicate-list">
+                  <For each={duplicates().pages.slice(0, 3)}>
+                    {(item) => (
+                      <li>{t("import-progress-duplicate-page-row", {
+                        page: item.page,
+                        match: item.matches[0]?.name ?? "",
+                      })}</li>
+                    )}
+                  </For>
+                </ul>
+              </div>
+            </Show>
+            <Show when={duplicates().assetGroups > 0}>
+              <div class="markdown-import-duplicate-block markdown-import-duplicate-assets">
+                <span>{t("import-progress-duplicate-assets", { count: duplicates().assetGroups })}</span>
+                <button
+                  type="button"
+                  class="markdown-import-duplicate-action"
+                  onClick={() => openDuplicateAssetSettings()}
+                >{t("import-progress-manage-duplicates")}</button>
+              </div>
+            </Show>
+          </div>
+        )}
       </Show>
     </>
   );

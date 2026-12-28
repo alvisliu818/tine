@@ -148,6 +148,10 @@ export interface Backend {
   /** Whole-graph overview of duplicate clusters and topic pairs. Optional caps
    *  let the dialog load more than the default first page. */
   similarOverview?(options?: { maxClusters?: number; maxTopics?: number }): Promise<import("./types").SimilarOverview>;
+  /** Paste-time duplicate lookup: pages containing a contiguous run of blocks
+   *  identical to `blocks`, excluding the page being edited. Empty when the
+   *  graph has no match or the run is shorter than two blocks / 16 chars. */
+  similarBlockSequence?(blocks: string[], excludePage?: string | null): Promise<import("./types").SimilarBlockMatch[]>;
   /** The page host (STEP3-DESIGN §3; `src-tauri/src/page_commands.rs`): the only
    * page persistence of a window. Only `src/document/host/wiring.ts` calls these
    * (I-1). Mutating commands carry the window's session and a request id and go
@@ -398,7 +402,7 @@ export interface Backend {
   /** Content-identical `assets/` files grouped by SHA-256, with reference state
    * and openable referring pages. Hidden files, sidecars, and PDF area-image
    * folders are excluded. Cost O(asset bytes + references); no writes. */
-  listDuplicateAssets(): Promise<import("./types").DuplicateAssetGroup[]>;
+  listDuplicateAssets(names?: string[]): Promise<import("./types").DuplicateAssetGroup[]>;
   /** Merge content-identical assets into `keeper`: rewrite references to each
    * duplicate in referring pages through guarded saves, then move each duplicate
    * to the recoverable trash. Rejects without trashing when the files are no

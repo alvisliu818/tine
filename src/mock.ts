@@ -93,6 +93,9 @@ export function mockBackend(options: MockOptions = {}): Backend {
     async similarOverview(options?: { maxClusters?: number; maxTopics?: number }) {
       return mockSimilarOverview(reads, options?.maxClusters, options?.maxTopics);
     },
+    async similarBlockSequence() {
+      return [];
+    },
     async loadGraph() {
       const { meta, config_problem } = await graphIdentity(graph.read);
       return { kind: "loaded" as const, binding_generation: 1, config_problem,
@@ -310,7 +313,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
         { name: "unused_clip_20260512_140233.mp4", size: 5_242_880, modified: 1_747_051_353 },
       ];
     },
-    async listDuplicateAssets() {
+    async listDuplicateAssets(_names?: string[]) {
       return [
         {
           hash: "a4".repeat(32),

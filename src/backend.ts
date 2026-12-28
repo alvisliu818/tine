@@ -360,6 +360,12 @@ class TauriBackend implements Backend {
       maxTopics: options?.maxTopics ?? null,
     });
   }
+  similarBlockSequence(blocks: string[], excludePage?: string | null) {
+    return this.call<import("./types").SimilarBlockMatch[]>("similar_block_sequence", {
+      blocks,
+      excludePage: excludePage ?? null,
+    });
+  }
   pageWindowReloaded() {
     return this.call<{ session: number; nextId: number }>("page_window_reloaded");
   }
@@ -625,8 +631,10 @@ class TauriBackend implements Backend {
   listOrphanAssets() {
     return this.call<AssetInfo[]>("list_orphan_assets");
   }
-  listDuplicateAssets() {
-    return this.call<import("./types").DuplicateAssetGroup[]>("list_duplicate_assets");
+  listDuplicateAssets(names?: string[]) {
+    return this.call<import("./types").DuplicateAssetGroup[]>("list_duplicate_assets", {
+      names: names && names.length > 0 ? names : null,
+    });
   }
   mergeDuplicateAssets(keeper: string, duplicates: string[], bindingGeneration: number) {
     return this.assetCall<import("./types").MergeDuplicateAssetsResult>("merge_duplicate_assets", { keeper, duplicates }, bindingGeneration);

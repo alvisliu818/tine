@@ -85,6 +85,7 @@ export const OPTIONAL_METHODS = new Set([
   // hides the row (the browser fallback never calls it).
   "similarPages",
   "similarOverview",
+  "similarBlockSequence",
   // CLI slice 2: only a native window answers its graph owner's flush requests.
   "onOwnerFlushRequest",
   "onOwnerPageRenamed",

@@ -360,6 +360,27 @@ fn sha256_file(file: &mut std::fs::File, name: &str, expected_len: u64) -> io::R
 /// the scan instead of returning a partial duplicate list. No writes.
 /// Cost O(asset bytes + P + scanned text bytes).
 pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
+    duplicate_assets_filtered(store, None)
+}
+
+/// Like [`duplicate_assets`], optionally limiting the result to groups that
+/// contain at least one of `names` (bare `assets/`-relative names). Used right
+/// after pasting resources: only target-size files are hashed, while returned
+/// groups still list every identical copy so a keeper can be chosen safely.
+pub fn duplicate_assets_filtered(
+    store: &Store,
+    names: Option<&[String]>,
+) -> io::Result<Vec<DuplicateAssetGroup>> {
+    let targets: Option<HashSet<String>> = names.map(|names| {
+        names
+            .iter()
+            .map(|name| name.trim().trim_start_matches("assets/").to_owned())
+            .filter(|name| !name.is_empty())
+            .collect()
+    });
+    if targets.as_ref().is_some_and(HashSet::is_empty) {
+        return Ok(Vec::new());
+    }
     let listing = store.scan_area(Area::Assets, None).map_err(store_error)?;
     if let Some((name, error)) = listing.unreadable.into_iter().next() {
         return Err(io::Error::new(
@@ -378,7 +399,7 @@ pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
                 .filter(|key| !key.is_empty())
         })
         .collect();
-    let mut seen_once: HashMap<u64, Vec<(String, u64, Option<u64>)>> = HashMap::new();
+    let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>)>> = HashMap::new();
     for entry in listing.files {
         let name = entry.rel;
         if name.starts_with('.')
@@ -397,15 +418,27 @@ pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
             .mtime
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs());
-        seen_once
+        by_size
             .entry(meta.len)
             .or_default()
             .push((name, meta.len, modified));
     }
+    if let Some(targets) = &targets {
+        let target_sizes: HashSet<u64> = by_size
+            .iter()
+            .filter_map(|(size, files)| {
+                files
+                    .iter()
+                    .any(|(name, _, _)| targets.contains(name))
+                    .then_some(*size)
+            })
+            .collect();
+        by_size.retain(|size, _| target_sizes.contains(size));
+    }
     let referenced = store.referenced_assets()?;
     let referrers = store.asset_referrers()?;
     let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
-    for (size, files) in seen_once {
+    for (_, files) in by_size {
         if files.len() < 2 {
             continue;
         }
@@ -440,6 +473,11 @@ pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
         .filter_map(|((size, hash), mut copies)| {
             if copies.len() < 2 {
                 return None;
+            }
+            if let Some(targets) = &targets {
+                if !copies.iter().any(|copy| targets.contains(&copy.name)) {
+                    return None;
+                }
             }
             copies.sort_by(|left, right| left.name.cmp(&right.name));
             let wasted_bytes = size.saturating_mul(copies.len().saturating_sub(1) as u64);
