@@ -1719,12 +1719,16 @@ export interface MessageArgs {
   "page-ui-similar-ignore-all": { "count": string | number };
   "page-ui-similar-ignore-cluster-toast": { "count": string | number };
   "page-ui-similar-ignore-toast": { "name": string | number };
+  "page-ui-similar-ignored-list": { "count": string | number };
   "page-ui-similar-merge": {};
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
   "page-ui-similar-restore-ignored": { "count": string | number };
+  "page-ui-similar-restore-ignored-one-toast": { "name": string | number };
   "page-ui-similar-restore-ignored-toast": { "count": string | number };
+  "page-ui-similar-restore-one": {};
+  "page-ui-similar-restore-one-title": { "name": string | number };
   "page-ui-similar-show-less": {};
   "page-ui-similar-show-more": { "count": string | number };
   "page-ui-similar-topic": {};
@@ -3190,6 +3194,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-merge-error": { "value1": string | number };
   "settings-ui-duplicate-merge-failed": { "count": string | number };
   "settings-ui-duplicate-merge-keeper": {};
+  "settings-ui-duplicate-merge-keeper-badge": {};
   "settings-ui-duplicate-merge-kept": { "count": string | number };
   "settings-ui-duplicate-merge-title": {};
   "settings-ui-edit": {};

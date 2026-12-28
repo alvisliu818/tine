@@ -212,6 +212,42 @@ it("restores ignored pairs from the page footer with undo", async () => {
   } finally { dispose(); }
 });
 
+it("expands ignored similar pages in the page footer and restores one with undo", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(3));
+    (host.querySelector(".similar-ignore-all") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-chip")).toHaveLength(0));
+    const toggle = host.querySelector<HTMLButtonElement>("[data-similar-ignored-toggle]")!;
+    expect(toggle.textContent).toBe("Ignored list (3)");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-similar-ignored-list]")).toBeNull();
+    toggle.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-ignored-chip")).toHaveLength(3));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const copyChip = [...host.querySelectorAll<HTMLElement>(".similar-ignored-chip")]
+      .find((chip) => chip.textContent?.includes("Copy"))!;
+    copyChip.querySelector<HTMLButtonElement>("[data-similar-restore-pair]")!.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-ignored-chip")).toHaveLength(2));
+    expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]);
+    const toast = [...toasts()].reverse().find((entry) => entry.action)!;
+    expect(toast.message).toBe("Restored similarity with Copy.");
+    toast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll(".similar-ignored-chip")).toHaveLength(3));
+    expect(host.querySelector("[data-similar-pages='exact']")).toBeNull();
+  } finally { dispose(); }
+});
+
 it("hides both rows when a page has no similar pages", async () => {
   await pagesGraph();
   const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue({ name: "Target", items: [] });

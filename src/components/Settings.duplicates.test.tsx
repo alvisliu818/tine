@@ -115,8 +115,16 @@ it("merges a duplicate group into the chosen keeper with link rewriting", async 
     await vi.waitFor(() => expect(root.textContent).toContain("ref-one.png"));
     const select = root.querySelector<HTMLSelectElement>(".settings-dup-merge-select")!;
     expect(select.value).toBe("ref-one.png");
+    const rowFor = (name: string) => [...root.querySelectorAll<HTMLElement>(".settings-duplicate-row")]
+      .find((row) => row.textContent?.includes(name))!;
+    expect(rowFor("ref-one.png").textContent).toContain("Merge keeper");
+    expect(rowFor("ref-one.png").classList.contains("merge-keeper")).toBe(true);
+    expect(rowFor("ref-two.png").textContent).not.toContain("Merge keeper");
     select.value = "ref-two.png";
     select.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(rowFor("ref-two.png").textContent).toContain("Merge keeper"));
+    expect(rowFor("ref-two.png").classList.contains("merge-keeper")).toBe(true);
+    expect(rowFor("ref-one.png").textContent).not.toContain("Merge keeper");
     const button = root.querySelector<HTMLButtonElement>(".settings-dup-merge-btn")!;
     expect(button.textContent).toBe("Merge & rewrite links");
     button.click();

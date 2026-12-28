@@ -612,6 +612,7 @@ settings-ui-dup-filter-cleanable = Cleanable
 settings-ui-dup-filter-referenced = All referenced
 settings-ui-no-duplicate-groups-match = No duplicate groups match this filter.
 settings-ui-keep-duplicate-copy = Keep
+settings-ui-duplicate-merge-keeper-badge = Merge keeper
 settings-ui-referenced-asset = Referenced
 settings-ui-unreferenced-asset = Unreferenced
 settings-ui-all-copies-referenced = Every copy is referenced by a page; nothing safe to trash.

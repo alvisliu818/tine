@@ -7,7 +7,7 @@ import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
-import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs } from "../similarIgnored";
+import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs, type SimilarIgnoredPair } from "../similarIgnored";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
@@ -62,11 +62,23 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
     return ignoredSimilarPairs().filter((pair) => sameSimilarPage(pair.a, page) || sameSimilarPage(pair.b, page));
   });
   const hasIgnored = createMemo(() => ignoredForPage().length > 0);
+  const [ignoredOpen, setIgnoredOpen] = createSignal(false);
+  const otherPage = (pair: SimilarIgnoredPair) =>
+    sameSimilarPage(pair.a, current()) ? pair.b : pair.a;
+  const restoreIgnoredOne = (pair: SimilarIgnoredPair) => {
+    const other = otherPage(pair);
+    unignoreSimilarPair(pair.key);
+    if (ignoredForPage().length === 0) setIgnoredOpen(false);
+    pushToast(t("page-ui-similar-restore-ignored-one-toast", { name: other.name }), "info", {
+      action: { label: t("toasts-undo"), run: () => { ignoreSimilarPair(pair.a, pair.b); } },
+    });
+  };
   const restoreIgnored = () => {
     const snapshot = ignoredForPage();
     if (snapshot.length === 0) return;
     const keys = snapshot.map((pair) => pair.key);
     unignoreSimilarPairs(keys);
+    setIgnoredOpen(false);
     pushToast(t("page-ui-similar-restore-ignored-toast", { count: keys.length }), "info", {
       action: { label: t("toasts-undo"), run: () => restoreIgnoredSimilarPairs(snapshot) },
     });
@@ -234,6 +246,15 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
             </button>
           </Show>
           <Show when={hasIgnored()}>
+            <button
+              type="button"
+              class="similar-ignored-toggle"
+              data-similar-ignored-toggle
+              aria-expanded={ignoredOpen()}
+              onClick={() => setIgnoredOpen((open) => !open)}
+            >
+              {t("page-ui-similar-ignored-list", { count: ignoredForPage().length })}
+            </button>
             <button type="button" class="similar-restore-ignored" data-similar-restore-ignored onClick={restoreIgnored}>
               {t("page-ui-similar-restore-ignored", { count: ignoredForPage().length })}
             </button>
@@ -241,6 +262,24 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
           <button type="button" class="similar-overview-open" onClick={() => openSimilarOverview()}>
             {t("page-ui-similar-open-overview")}
           </button>
+        </div>
+      </Show>
+      <Show when={hasIgnored() && ignoredOpen() && !!backend().similarOverview}>
+        <div class="page-similar page-similar-ignored" data-similar-ignored-list>
+          <For each={ignoredForPage()}>
+            {(pair) => (
+              <span class="alias-chip similar-ignored-chip">
+                <PageRef name={otherPage(pair).name} alias={otherPage(pair).name} />
+                <button
+                  type="button"
+                  class="similar-ignored-restore"
+                  data-similar-restore-pair={pair.key}
+                  title={t("page-ui-similar-restore-one-title", { name: otherPage(pair).name })}
+                  onClick={() => restoreIgnoredOne(pair)}
+                >{t("page-ui-similar-restore-one")}</button>
+              </span>
+            )}
+          </For>
         </div>
       </Show>
     </>

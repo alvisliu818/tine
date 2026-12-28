@@ -2806,6 +2806,15 @@ html[data-system-insets="native-viewport"] {
   background: color-mix(in srgb, #2e7d32 10%, transparent);
   border-color: color-mix(in srgb, #2e7d32 25%, transparent);
 }
+.settings-duplicate-row.merge-keeper {
+  background: color-mix(in srgb, var(--link-color, #4a7) 6%, transparent);
+  border-radius: 6px;
+}
+.settings-dup-merge-keeper {
+  color: var(--link-color, #4a7);
+  background: color-mix(in srgb, var(--link-color, #4a7) 12%, transparent);
+  border-color: color-mix(in srgb, var(--link-color, #4a7) 25%, transparent);
+}
 .settings-dup-unreferenced {
   color: var(--text-muted);
   background: var(--bg-secondary);
@@ -3879,6 +3888,7 @@ html[data-system-insets="native-viewport"] {
 }
 .similar-ignore-all,
 .similar-restore-ignored,
+.similar-ignored-toggle,
 .similar-overview-open {
   border: none;
   background: none;
@@ -3890,8 +3900,30 @@ html[data-system-insets="native-viewport"] {
 }
 .similar-ignore-all:hover,
 .similar-restore-ignored:hover,
+.similar-ignored-toggle:hover,
 .similar-overview-open:hover {
   color: var(--link-color);
+  text-decoration: underline;
+}
+.page-similar-ignored {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: -2px;
+}
+.similar-ignored-restore {
+  border: none;
+  background: transparent;
+  color: var(--link-color);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 2px;
+  margin-left: 2px;
+  cursor: pointer;
+}
+.similar-ignored-restore:hover,
+.similar-ignored-restore:focus-visible {
   text-decoration: underline;
 }
 .similar-show-more {

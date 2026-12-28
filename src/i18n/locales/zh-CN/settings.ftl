@@ -871,6 +871,7 @@ settings-ui-dup-filter-cleanable = 可清理
 settings-ui-dup-filter-referenced = 全部被引用
 settings-ui-no-duplicate-groups-match = 没有符合筛选条件的重复分组。
 settings-ui-keep-duplicate-copy = 保留
+settings-ui-duplicate-merge-keeper-badge = 合并保留
 settings-ui-referenced-asset = 被引用
 settings-ui-unreferenced-asset = 未引用
 settings-ui-all-copies-referenced = 所有副本都被页面引用，没有可安全清理的副本。

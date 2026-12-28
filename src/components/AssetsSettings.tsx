@@ -872,7 +872,7 @@ export function AssetsTab(): JSX.Element {
                         ? copy.referenced_by
                         : copy.referenced_by.slice(0, DUP_REFERRER_LIMIT);
                       return (
-                        <div class="settings-asset-row settings-duplicate-row">
+                        <div class="settings-asset-row settings-duplicate-row" classList={{ "merge-keeper": mergeKeeper() === copy.name }}>
                           <button type="button" class="settings-asset-name mono" title={t("settings-ui-open-in-the-default-app")} onClick={() => void open(copy)}>
                             {copy.name}
                           </button>
@@ -886,6 +886,9 @@ export function AssetsTab(): JSX.Element {
                           <span class="settings-asset-date">{fmtDate(copy.modified)}</span>
                           <span class="settings-backup-files mono">{fmtSize(copy.size)}</span>
                           <span class="settings-duplicate-meta">
+                            <Show when={mergeKeeper() === copy.name}>
+                              <span class="settings-dup-badge settings-dup-merge-keeper">{t("settings-ui-duplicate-merge-keeper-badge")}</span>
+                            </Show>
                             <Show
                               when={copy.referenced}
                               fallback={
