@@ -94,9 +94,11 @@ export interface MessageArgs {
   "begin-query-unsupported": { "reason": string | number };
   "binding-some-state-of-the-previous-graph-could-not": { "failures": string | number };
   "binding-was-not-saved-it-was-opened-in-a": { "what": string | number };
+  "block-compare-block-editor": { "index": string | number };
   "block-compare-cancel": {};
   "block-compare-close": {};
   "block-compare-content-changed": {};
+  "block-compare-descendant-count": { "count": string | number };
   "block-compare-diff": {};
   "block-compare-left": {};
   "block-compare-missing": {};
