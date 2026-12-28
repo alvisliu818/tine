@@ -145,6 +145,43 @@ it("filters to mergeable groups made of ordinary pages only", async () => {
   } finally { dispose(); }
 });
 
+it("updates relation filter counts for the active search and mergeable filter", async () => {
+  const answer: Overview = {
+    clusters: [
+      { relation: "exact", score: 1, pages: [{ name: "Alpha", kind: "page" }, { name: "Beta", kind: "page" }] },
+      { relation: "near", score: 0.8, pages: [{ name: "Gamma", kind: "page" }, { name: "Journal", kind: "journal" }] },
+    ],
+    more_clusters: 0,
+    topics: [{ a: { name: "Topic A", kind: "page" }, b: { name: "Topic B", kind: "page" }, score: 0.5 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-filter='all']")?.textContent).toContain("(3)"));
+    const count = (id: string) => host.querySelector(`[data-similar-filter='${id}']`)?.textContent ?? "";
+    expect(count("exact")).toContain("(1)");
+    expect(count("near")).toContain("(1)");
+    expect(count("topic")).toContain("(1)");
+    const search = host.querySelector<HTMLInputElement>(".similar-overview-search")!;
+    search.value = "alpha";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(count("all")).toContain("(1)"));
+    expect(count("exact")).toContain("(1)");
+    expect(count("near")).toContain("(0)");
+    expect(count("topic")).toContain("(0)");
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(count("all")).toContain("(3)"));
+    host.querySelector<HTMLInputElement>("[data-similar-mergeable-filter]")!.click();
+    await vi.waitFor(() => expect(count("all")).toContain("(2)"));
+    expect(count("exact")).toContain("(1)");
+    expect(count("near")).toContain("(0)");
+    expect(count("topic")).toContain("(1)");
+  } finally { dispose(); }
+});
+
 it("shows the first 8 pages of a large duplicate cluster and expands the rest", async () => {
   const pages = Array.from({ length: 12 }, (_, index) => ({ name: `Page ${index + 1}`, kind: "page" as const }));
   vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue({

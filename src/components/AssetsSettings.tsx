@@ -1,6 +1,6 @@
 import { settingLabel, settingAttributes, settingHint } from "./settingsField";
 import { settings } from "./settingDefinitions";
-import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Rich } from "../i18n/Rich";
 import { msg, t } from "../i18n";
 import { backend } from "../backend";
@@ -362,22 +362,28 @@ export function AssetsTab(): JSX.Element {
   const [dupGroupScope, setDupGroupScope] = createSignal<ReadonlySet<string> | null>(null);
   const [dupGroupsExpanded, setDupGroupsExpanded] = createSignal(false);
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
-  const shownDuplicateGroups = () => {
+  const matchedDuplicateGroups = createMemo(() => {
     const needle = normalizedDupQuery();
-    const filter = dupFilter();
     const kind = dupKind();
     const scope = dupGroupScope();
-    const groups = duplicateGroups().filter((group) => {
+    return duplicateGroups().filter((group) => {
       if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
       if (kind !== "all" && !group.copies.some((copy) => duplicateAssetKind(copy.name) === kind)) return false;
       if (needle && !group.copies.some((copy) =>
         copy.name.toLowerCase().includes(needle)
         || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
       )) return false;
-      if (filter === "cleanable") return duplicateCleanupNames(group).length > 0;
-      if (filter === "referenced") return duplicateCleanupNames(group).length === 0;
       return true;
     });
+  });
+  const shownDuplicateGroups = () => {
+    const filter = dupFilter();
+    const base = matchedDuplicateGroups();
+    const groups = filter === "all"
+      ? base
+      : base.filter((group) => filter === "cleanable"
+        ? duplicateCleanupNames(group).length > 0
+        : duplicateCleanupNames(group).length === 0);
     const sort = dupSort();
     if (sort === "default") return groups;
     return [...groups].sort((left, right) => {
@@ -400,9 +406,9 @@ export function AssetsTab(): JSX.Element {
     : shownDuplicateGroups().slice(0, DUP_GROUP_PAGE_ROWS);
   const dupScopeFiltered = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all" || dupGroupScope() !== null;
   const dupFilterOptions = [
-    { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
-    { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
-    { id: "referenced", i18nKey: "settings-ui-dup-filter-referenced", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length === 0).length },
+    { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => matchedDuplicateGroups().length },
+    { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
+    { id: "referenced", i18nKey: "settings-ui-dup-filter-referenced", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length === 0).length },
   ] as const;
   const ignoreGroup = (group: DuplicateAssetGroup) => {
     const names = group.copies.map((copy) => copy.name);

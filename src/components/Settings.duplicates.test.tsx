@@ -384,6 +384,9 @@ it("filters duplicate groups by file name and cleanup availability", async () =>
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
     expect(root.textContent).toContain("photo-copy.png");
     expect(root.textContent).not.toContain("ref-one.png");
+    expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(1)");
+    expect(root.querySelector("[data-dup-filter='cleanable']")?.textContent).toContain("(1)");
+    expect(root.querySelector("[data-dup-filter='referenced']")?.textContent).toContain("(0)");
 
     (root.querySelector("[data-dup-filter='referenced']") as HTMLElement).click();
     await vi.waitFor(() => expect(root.textContent).toContain("No duplicate groups match this filter."));
@@ -444,6 +447,9 @@ it("filters duplicate groups by file type", async () => {
     await choose("image");
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
     expect(root.textContent).toContain("photo.png");
+    expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(1)");
+    expect(root.querySelector("[data-dup-filter='cleanable']")?.textContent).toContain("(1)");
+    expect(root.querySelector("[data-dup-filter='referenced']")?.textContent).toContain("(0)");
     expect(root.querySelector("[data-dup-scope-hint]")).toBeTruthy();
     await choose("pdf");
     await vi.waitFor(() => expect(root.textContent).toContain("doc.pdf"));
@@ -457,8 +463,12 @@ it("filters duplicate groups by file type", async () => {
     await choose("video");
     await vi.waitFor(() => expect(root.textContent).toContain("No duplicate groups match this filter."));
     expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0);
+    expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(0)");
+    expect(root.querySelector("[data-dup-filter='cleanable']")?.textContent).toContain("(0)");
+    expect(root.querySelector("[data-dup-filter='referenced']")?.textContent).toContain("(0)");
     await choose("all");
     await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(4));
+    expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(4)");
     expect(root.querySelector("[data-dup-scope-hint]")).toBeNull();
   } finally { dispose(); }
 });

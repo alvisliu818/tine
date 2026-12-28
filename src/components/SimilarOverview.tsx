@@ -153,13 +153,6 @@ function OverviewDialog(): JSX.Element {
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   });
-  const filterOptions = [
-    { id: "all", i18nKey: "similar-overview-filter-all", count: () => clusters().length + topics().length },
-    { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => clusters().filter((cluster) => cluster.relation === "exact").length },
-    { id: "near", i18nKey: "similar-overview-filter-near", count: () => clusters().filter((cluster) => cluster.relation === "near").length },
-    { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => topics().length },
-    { id: "twin", i18nKey: "similar-overview-filter-twin", count: () => twinGroups().length },
-  ] as const;
   const [twinLimit, setTwinLimit] = createSignal(TWIN_PAGE_SIZE);
   const [twinExpanded, setTwinExpanded] = createSignal<string | null>(null);
   const [twinReads, setTwinReads] = createSignal<Record<string, TwinRead>>({});
@@ -171,6 +164,29 @@ function OverviewDialog(): JSX.Element {
       group.name.toLowerCase().includes(needle)
       || group.files.some((file) => file.path.toLowerCase().includes(needle)));
   });
+  const matchedClusters = createMemo(() => {
+    const needle = normalizedQuery();
+    return clusters().filter((cluster) => (
+      (!mergeableOnly() || mergeablePages(cluster.pages))
+      && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
+    ));
+  });
+  const matchedTopics = createMemo(() => {
+    const needle = normalizedQuery();
+    return topics().filter((pair) => (
+      (!mergeableOnly() || mergeablePages([pair.a, pair.b]))
+      && (!needle
+        || pair.a.name.toLowerCase().includes(needle)
+        || pair.b.name.toLowerCase().includes(needle))
+    ));
+  });
+  const filterOptions = [
+    { id: "all", i18nKey: "similar-overview-filter-all", count: () => matchedClusters().length + matchedTopics().length },
+    { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => matchedClusters().filter((cluster) => cluster.relation === "exact").length },
+    { id: "near", i18nKey: "similar-overview-filter-near", count: () => matchedClusters().filter((cluster) => cluster.relation === "near").length },
+    { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => matchedTopics().length },
+    { id: "twin", i18nKey: "similar-overview-filter-twin", count: () => shownTwinGroups().length },
+  ] as const;
   const visibleTwinGroups = () => shownTwinGroups().slice(0, twinLimit());
   const twinEquality = (group: TwinGroup): "same" | "different" | null => {
     const read = twinReads()[group.key];
@@ -185,12 +201,7 @@ function OverviewDialog(): JSX.Element {
   const shownClusters = createMemo(() => {
     const relation = relationFilter();
     if (relation === "topic" || relation === "twin") return [];
-    const needle = normalizedQuery();
-    const matched = clusters().filter((cluster) => (
-      (relation === "all" || cluster.relation === relation)
-      && (!mergeableOnly() || mergeablePages(cluster.pages))
-      && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
-    ));
+    const matched = matchedClusters().filter((cluster) => relation === "all" || cluster.relation === relation);
     const sort = sortOrder();
     if (sort === "default") return matched;
     const sortKey = (cluster: typeof matched[number]) => cluster.pages[0]?.name ?? "";
@@ -210,13 +221,7 @@ function OverviewDialog(): JSX.Element {
   });
   const shownTopics = createMemo(() => {
     if (relationFilter() === "exact" || relationFilter() === "near" || relationFilter() === "twin") return [];
-    const needle = normalizedQuery();
-    const matched = topics().filter((pair) => (
-      (!mergeableOnly() || mergeablePages([pair.a, pair.b]))
-      && (!needle
-        || pair.a.name.toLowerCase().includes(needle)
-        || pair.b.name.toLowerCase().includes(needle))
-    ));
+    const matched = matchedTopics();
     const sort = sortOrder();
     if (sort === "default" || sort === "pages") return matched;
     const sortKey = (pair: typeof matched[number]) => pair.a.name;
