@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import {
   forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs,
   isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreAllSimilarPairs, unignoreSimilarPair,
-  visibleSimilarClusters, visibleSimilarTopics,
+  unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
 } from "./similarIgnored";
 import { setGraphMeta } from "./graphSession";
 import type { SimilarCluster, SimilarPageRef, SimilarTopicPair } from "./types";
@@ -71,9 +71,12 @@ it("filters clusters by remaining links and drops pairs/topics that are ignored"
 
 it("ignores every pair of a cluster and drops pairs naming a merged page", () => {
   setGraphMeta({ root: "/graphs/a" } as never);
-  ignoreSimilarPairs([A, B, C]);
+  const keys = ignoreSimilarPairs([A, B, C]);
+  expect(keys).toEqual(expect.arrayContaining([pairKey(A, B), pairKey(A, C), pairKey(B, C)]));
   expect(ignoredSimilarPairs()).toHaveLength(3);
   expect(isSimilarPairIgnored(A, C)).toBe(true);
   forgetSimilarPage(B);
   expect(ignoredSimilarPairs().map((pair) => pair.key)).toEqual([pairKey(A, C)]);
+  unignoreSimilarPairs([pairKey(A, C)]);
+  expect(ignoredSimilarPairs()).toEqual([]);
 });

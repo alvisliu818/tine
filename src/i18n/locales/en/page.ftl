@@ -71,6 +71,8 @@ page-ui-similar-topic-title = Pages that share the main topic words of this page
 page-ui-similar-topic = Related topic
 page-ui-similar-open-overview = All similar pages
 page-ui-similar-ignore = Ignore this pair
+page-ui-similar-ignore-toast = Ignored similarity with { $name }.
+page-ui-similar-ignore-cluster-toast = Ignored { $count } similar-page links.
 # Duplicate-resource hints under a block that references an asset.
 block-duplicate-assets-label = Duplicate resources
 block-duplicate-assets-title = Other resources whose content is identical to a resource referenced by this block. Click one to open it.

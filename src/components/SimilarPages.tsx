@@ -7,7 +7,8 @@ import { graphOwner, latestOwner, readOwned } from "../owned";
 import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview } from "../similarOverviewState";
-import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, sameSimilarPage } from "../similarIgnored";
+import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, sameSimilarPage, unignoreSimilarPair } from "../similarIgnored";
+import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
 /** The page header's similar-pages rows, rendered directly under the page
@@ -43,6 +44,13 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
   });
   const hasIgnored = createMemo(() => ignoredSimilarPairs()
     .some((pair) => sameSimilarPage(pair.a, current()) || sameSimilarPage(pair.b, current())));
+  const ignore = (item: SimilarPage) => {
+    const key = pairKey(current(), item);
+    if (!ignoreSimilarPair(current(), item)) return;
+    pushToast(t("page-ui-similar-ignore-toast", { name: item.name }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreSimilarPair(key) },
+    });
+  };
   return (
     <>
       <Show when={groups().exact.length}>
@@ -57,7 +65,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   class="similar-chip-ignore"
                   title={t("page-ui-similar-ignore")}
                   aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignoreSimilarPair(current(), item)}
+                  onClick={() => ignore(item)}
                 >×</button>
               </span>
             )}
@@ -76,7 +84,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   class="similar-chip-ignore"
                   title={t("page-ui-similar-ignore")}
                   aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignoreSimilarPair(current(), item)}
+                  onClick={() => ignore(item)}
                 >×</button>
               </span>
             )}
@@ -95,7 +103,7 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
                   class="similar-chip-ignore"
                   title={t("page-ui-similar-ignore")}
                   aria-label={t("page-ui-similar-ignore")}
-                  onClick={() => ignoreSimilarPair(current(), item)}
+                  onClick={() => ignore(item)}
                 >×</button>
               </span>
             )}

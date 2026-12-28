@@ -12,6 +12,7 @@ import { mainPaneRouter, resetTabsToJournals, route } from "../router";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, SimilarPages } from "../types";
 import { unignoreAllSimilarPairs } from "../similarIgnored";
+import { setToasts, toasts } from "../toasts";
 
 vi.mock("./LinkedReferences", () => ({ LinkedReferences: () => <div class="linked-references">Linked References</div> }));
 vi.mock("./UnlinkedReferences", () => ({ UnlinkedReferences: () => <div>Unlinked References</div> }));
@@ -23,6 +24,7 @@ afterEach(() => {
   resetStore();
   resetTabsToJournals();
   resetPageIndex();
+  setToasts([]);
   vi.restoreAllMocks();
   document.body.replaceChildren();
 });
@@ -117,6 +119,12 @@ it("ignores a pair from its chip and keeps the overview reachable", async () => 
     expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
     expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
     expect(localStorage.getItem("tine.similarIgnored")).toContain("Copy");
+    const undoToast = toasts().find((toast) => toast.action);
+    expect(undoToast?.message).toContain("Ignored similarity with Copy");
+    undoToast!.action!.run();
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    (host.querySelector("[data-similar-pages='exact'] .similar-chip-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-pages='exact']")).toBeNull());
     // The footer stays so the ignored pair can still be restored in the overview.
     expect(host.querySelector(".similar-overview-open")).toBeTruthy();
     (host.querySelector("[data-similar-pages='near'] .similar-chip-ignore") as HTMLElement).click();

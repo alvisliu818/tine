@@ -38,6 +38,16 @@ const UNREFERENCED_GROUP: DuplicateAssetGroup = {
   ],
 };
 
+const FULLY_REFERENCED_GROUP: DuplicateAssetGroup = {
+  hash: "cc".repeat(32),
+  size: 25,
+  wasted_bytes: 25,
+  copies: [
+    { name: "ref-one.png", size: 25, modified: null, referenced: true, referenced_by: [{ name: "Notes", kind: "page" }] },
+    { name: "ref-two.png", size: 25, modified: null, referenced: true, referenced_by: [{ name: "Other", kind: "page" }] },
+  ],
+};
+
 afterEach(() => {
   closeSettings();
   unignoreAllDuplicateGroups();
@@ -108,6 +118,37 @@ it("lists duplicate groups with reference badges, referring page links and safe 
     const bRow = [...root.querySelectorAll(".settings-duplicate-row")]
       .find((row) => row.textContent?.includes("b.png"))!;
     expect(bRow.querySelector<HTMLButtonElement>("button.settings-btn")?.textContent).toBe("Trash");
+  } finally { dispose(); }
+});
+
+it("filters duplicate groups by file name and cleanup availability", async () => {
+  const { root, dispose } = mount();
+  try {
+    await scanGroups(root, [REFERENCED_GROUP, UNREFERENCED_GROUP, FULLY_REFERENCED_GROUP]);
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(3);
+    expect(root.querySelector("[data-dup-filter='all']")?.textContent).toContain("(3)");
+    expect(root.querySelector("[data-dup-filter='cleanable']")?.textContent).toContain("(2)");
+    expect(root.querySelector("[data-dup-filter='referenced']")?.textContent).toContain("(1)");
+
+    const search = root.querySelector<HTMLInputElement>(".settings-dup-search")!;
+    search.value = "photo";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).toContain("photo-copy.png");
+    expect(root.textContent).not.toContain("ref-one.png");
+
+    (root.querySelector("[data-dup-filter='referenced']") as HTMLElement).click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No duplicate groups match this filter."));
+    expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0);
+
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    expect(root.textContent).toContain("ref-one.png");
+
+    (root.querySelector("[data-dup-filter='cleanable']") as HTMLElement).click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(2));
+    expect(root.querySelector("[data-dup-filter='cleanable']")?.getAttribute("aria-pressed")).toBe("true");
   } finally { dispose(); }
 });
 
@@ -213,6 +254,14 @@ it("ignores and restores a duplicate group, and says when every group is ignored
     ignore.click();
     await vi.waitFor(() => expect(root.textContent).toContain("All detected duplicate groups are ignored."));
     expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(0);
+    const ignoredToast = toasts().find((toast) => toast.action);
+    expect(ignoredToast?.message).toContain("Ignored a duplicate group of 2 files.");
+    ignoredToast!.action!.run();
+    await vi.waitFor(() => expect(root.querySelectorAll(".settings-duplicate-group")).toHaveLength(1));
+    const ignoreAgain = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((node) => node.textContent === "Ignore group")!;
+    ignoreAgain.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("All detected duplicate groups are ignored."));
     const ignoredToggle = [...root.querySelectorAll<HTMLButtonElement>("button")]
       .find((node) => node.textContent === "Ignored duplicate groups (1)")!;
     ignoredToggle.click();

@@ -108,17 +108,32 @@ export function ignoreSimilarPair(a: SimilarPageRef, b: SimilarPageRef): boolean
   return true;
 }
 
-/** Ignore every pair in a duplicate cluster; a two-page cluster adds one entry. */
-export function ignoreSimilarPairs(pages: SimilarPageRef[]): void {
+/** Ignore every pair in a duplicate cluster; a two-page cluster adds one entry.
+ *  Returns the keys that were newly ignored, so a caller can offer one undo. */
+export function ignoreSimilarPairs(pages: SimilarPageRef[]): string[] {
+  const added: string[] = [];
   for (let i = 0; i < pages.length; i++) {
-    for (let j = i + 1; j < pages.length; j++) ignoreSimilarPair(pages[i], pages[j]);
+    for (let j = i + 1; j < pages.length; j++) {
+      if (ignoreSimilarPair(pages[i], pages[j])) added.push(pairKey(pages[i], pages[j]));
+    }
   }
+  return added;
 }
 
 export function unignoreSimilarPair(key: string): void {
   const root = currentRoot();
   const list = store()[root] ?? [];
   const kept = list.filter((pair) => pair.key !== key);
+  if (kept.length !== list.length) updateRoot(root, kept);
+}
+
+/** Restore several pairs in one store/localStorage update (toast undo). */
+export function unignoreSimilarPairs(keys: readonly string[]): void {
+  if (!keys.length) return;
+  const drop = new Set(keys);
+  const root = currentRoot();
+  const list = store()[root] ?? [];
+  const kept = list.filter((pair) => !drop.has(pair.key));
   if (kept.length !== list.length) updateRoot(root, kept);
 }
 

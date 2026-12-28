@@ -228,6 +228,32 @@ export function AssetsTab(): JSX.Element {
     !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies)));
   const duplicateCleanupCount = () => duplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
   const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
+  const [dupQuery, setDupQuery] = createSignal("");
+  const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
+  const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
+  const shownDuplicateGroups = () => {
+    const needle = normalizedDupQuery();
+    const filter = dupFilter();
+    return duplicateGroups().filter((group) => {
+      if (needle && !group.copies.some((copy) => copy.name.toLowerCase().includes(needle))) return false;
+      if (filter === "cleanable") return duplicateCleanupNames(group).length > 0;
+      if (filter === "referenced") return duplicateCleanupNames(group).length === 0;
+      return true;
+    });
+  };
+  const dupFilterOptions = [
+    { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => duplicateGroups().length },
+    { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
+    { id: "referenced", i18nKey: "settings-ui-dup-filter-referenced", count: () => duplicateGroups().filter((group) => duplicateCleanupNames(group).length === 0).length },
+  ] as const;
+  const ignoreGroup = (group: DuplicateAssetGroup) => {
+    const names = group.copies.map((copy) => copy.name);
+    if (!ignoreDuplicateGroup(names)) return;
+    const key = duplicateGroupKeyForCopies(group.copies);
+    pushToast(msg("settings-ui-duplicate-group-ignored-toast", { count: names.length }), "info", {
+      action: { label: msg("toasts-undo"), run: () => unignoreDuplicateGroup(key) },
+    });
+  };
   createEffect(() => { orphanScan(); setVisibleRows(ORPHAN_PAGE_ROWS); });
   onMount(() => { void refreshTrashStats(); });
 
@@ -485,7 +511,36 @@ export function AssetsTab(): JSX.Element {
               size: fmtSize(duplicateWasted()),
             })}
           </div>
-          <For each={duplicateGroups()}>
+          <div class="settings-dup-controls">
+            <input
+              type="search"
+              class="settings-dup-search"
+              value={dupQuery()}
+              placeholder={t("settings-ui-filter-duplicate-files")}
+              aria-label={t("settings-ui-filter-duplicate-files")}
+              onInput={(event) => setDupQuery(event.currentTarget.value)}
+            />
+            <div class="settings-dup-filters" role="group" aria-label={t("settings-ui-filter-duplicate-groups")}>
+              <For each={dupFilterOptions}>
+                {(option) => (
+                  <button
+                    type="button"
+                    class="settings-dup-filter"
+                    classList={{ active: dupFilter() === option.id }}
+                    data-dup-filter={option.id}
+                    aria-pressed={dupFilter() === option.id}
+                    onClick={() => setDupFilter(option.id)}
+                  >
+                    {t(option.i18nKey)} ({option.count()})
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+          <Show when={shownDuplicateGroups().length === 0}>
+            <div class="settings-hint settings-block">{t("settings-ui-no-duplicate-groups-match")}</div>
+          </Show>
+          <For each={shownDuplicateGroups()}>
             {(group) => {
               const copies = () => orderedCopies(group);
               const keeper = () => duplicateKeeperName(group);
@@ -507,7 +562,7 @@ export function AssetsTab(): JSX.Element {
                         type="button"
                         class="settings-btn"
                         disabled={actionBusy()}
-                        onClick={() => ignoreDuplicateGroup(group.copies.map((copy) => copy.name))}
+                        onClick={() => ignoreGroup(group)}
                       >{t("settings-ui-ignore-duplicate-group")}</button>
                     </span>
                   </div>

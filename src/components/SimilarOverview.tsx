@@ -15,8 +15,8 @@ import { SimilarMerge, type SimilarMergeChoice, type SimilarMergeTarget } from "
 import { registerTransientLayer } from "../transientLayers";
 import { closeSimilarOverview, similarOverviewOpen } from "../similarOverviewState";
 import {
-  forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs,
-  unignoreAllSimilarPairs, unignoreSimilarPair, visibleSimilarClusters, visibleSimilarTopics,
+  forgetSimilarPage, ignoreSimilarPair, ignoreSimilarPairs, ignoredSimilarPairs, pairKey,
+  unignoreAllSimilarPairs, unignoreSimilarPair, unignoreSimilarPairs, visibleSimilarClusters, visibleSimilarTopics,
 } from "../similarIgnored";
 import "./SimilarOverview.css";
 
@@ -79,6 +79,20 @@ function OverviewDialog(): JSX.Element {
     ));
   });
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
+  const ignorePair = (a: SimilarPageRef, b: SimilarPageRef) => {
+    const key = pairKey(a, b);
+    if (!ignoreSimilarPair(a, b)) return;
+    pushToast(t("page-ui-similar-ignore-toast", { name: b.name }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreSimilarPair(key) },
+    });
+  };
+  const ignoreCluster = (pages: SimilarPageRef[]) => {
+    const keys = ignoreSimilarPairs(pages);
+    if (!keys.length) return;
+    pushToast(t("page-ui-similar-ignore-cluster-toast", { count: keys.length }), "info", {
+      action: { label: t("toasts-undo"), run: () => unignoreSimilarPairs(keys) },
+    });
+  };
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
   const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
@@ -253,7 +267,7 @@ function OverviewDialog(): JSX.Element {
                                 </button>
                               </Show>
                               <button type="button" class="similar-overview-ignore" title={t("similar-overview-ignore-cluster")}
-                                onClick={() => ignoreSimilarPairs(cluster.pages)}>
+                                onClick={() => ignoreCluster(cluster.pages)}>
                                 {t("similar-overview-ignore")}
                               </button>
                               <span class="similar-overview-score">{Math.round(cluster.score * 100)}%</span>
@@ -281,7 +295,7 @@ function OverviewDialog(): JSX.Element {
                                 </button>
                               </Show>
                               <button type="button" class="similar-overview-ignore" title={t("similar-overview-ignore-cluster")}
-                                onClick={() => ignoreSimilarPair(pair.a, pair.b)}>
+                                onClick={() => ignorePair(pair.a, pair.b)}>
                                 {t("similar-overview-ignore")}
                               </button>
                               <span class="similar-overview-score">{Math.round(pair.score * 100)}%</span>

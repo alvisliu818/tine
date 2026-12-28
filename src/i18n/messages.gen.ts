@@ -1691,6 +1691,8 @@ export interface MessageArgs {
   "page-ui-similar-exact": {};
   "page-ui-similar-exact-title": {};
   "page-ui-similar-ignore": {};
+  "page-ui-similar-ignore-cluster-toast": { "count": string | number };
+  "page-ui-similar-ignore-toast": { "name": string | number };
   "page-ui-similar-near": {};
   "page-ui-similar-open-overview": {};
   "page-ui-similar-pages-title": {};
@@ -3125,10 +3127,14 @@ export interface MessageArgs {
   "settings-ui-document-mode-enter-creates-a-new-block": {};
   "settings-ui-drag-holiday-photo-jpg": { "value1": string | number };
   "settings-ui-drops-the-reading-width-cap": {};
+  "settings-ui-dup-filter-all": {};
+  "settings-ui-dup-filter-cleanable": {};
+  "settings-ui-dup-filter-referenced": {};
   "settings-ui-duplicate-assets-failed": { "count": number };
   "settings-ui-duplicate-assets-hint": {};
   "settings-ui-duplicate-assets-moved": { "count": number };
   "settings-ui-duplicate-assets-summary": { "copies": number; "groups": number; "size": string | number };
+  "settings-ui-duplicate-group-ignored-toast": { "count": string | number };
   "settings-ui-duplicate-group-summary": { "count": string | number; "size": string | number };
   "settings-ui-duplicate-journal-days": {};
   "settings-ui-edit": {};
@@ -3140,6 +3146,8 @@ export interface MessageArgs {
   "settings-ui-files-2": { "files": string | number };
   "settings-ui-files-backup-status": { "files": string | number; "status": string | number };
   "settings-ui-files-in-assets-that-no-block-links-to-deleting": {};
+  "settings-ui-filter-duplicate-files": {};
+  "settings-ui-filter-duplicate-groups": {};
   "settings-ui-first-day-of-week": {};
   "settings-ui-flatten-outline": {};
   "settings-ui-flatten-outline-arrows": {};
@@ -3198,6 +3206,7 @@ export interface MessageArgs {
   "settings-ui-new-journal-template": {};
   "settings-ui-no-dictionaries-found-install-one-e-g-hunspell-en": {};
   "settings-ui-no-duplicate-assets": {};
+  "settings-ui-no-duplicate-groups-match": {};
   "settings-ui-no-matching-settings": {};
   "settings-ui-no-orphaned-media-every-asset-is-referenced": {};
   "settings-ui-no-snapshots-yet": {};

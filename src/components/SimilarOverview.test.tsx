@@ -8,11 +8,13 @@ import { backend } from "../backend";
 import { resetTabsToJournals, route } from "../router";
 import type { PageRead, SimilarOverview as Overview } from "../types";
 import { unignoreAllSimilarPairs } from "../similarIgnored";
+import { setToasts, toasts } from "../toasts";
 
 afterEach(() => {
   closeSimilarOverview();
   unignoreAllSimilarPairs();
   resetTabsToJournals();
+  setToasts([]);
   vi.restoreAllMocks();
   document.body.replaceChildren();
 });
@@ -107,6 +109,37 @@ it("ignores clusters and topic pairs, shows the ignored list and restores them",
     await vi.waitFor(() => expect(host.querySelector("[data-similar-ignored]")).toBeNull());
     expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(2);
     expect(host.querySelector("[data-similar-topic]")).toBeTruthy();
+  } finally { dispose(); }
+});
+
+it("offers one-click undo after ignoring a cluster or a topic pair", async () => {
+  const answer: Overview = {
+    clusters: [{
+      relation: "exact", score: 1,
+      pages: [{ name: "Origin", kind: "page" }, { name: "Copy", kind: "page" }, { name: "Copy2", kind: "page" }],
+    }],
+    more_clusters: 0,
+    topics: [{ a: { name: "Ownership", kind: "page" }, b: { name: "Borrowing", kind: "page" }, score: 0.45 }],
+    more_topics: 0,
+  };
+  vi.spyOn(backend(), "similarOverview" as never).mockResolvedValue(answer);
+  const { host, dispose } = mount();
+  try {
+    openSimilarOverview();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+    (host.querySelector("[data-similar-cluster='exact'] .similar-overview-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-cluster]")).toBeNull());
+    const clusterToast = toasts().find((toast) => toast.action)!;
+    expect(clusterToast.message).toContain("Ignored 3 similar-page links.");
+    clusterToast.action!.run();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-similar-cluster]")).toHaveLength(1));
+
+    (host.querySelector("[data-similar-topic] .similar-overview-ignore") as HTMLElement).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-topic]")).toBeNull());
+    const pairToast = [...toasts()].reverse().find((toast) => toast.action)!;
+    expect(pairToast.message).toContain("Ignored similarity with Borrowing.");
+    pairToast.action!.run();
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-topic]")).toBeTruthy());
   } finally { dispose(); }
 });
 

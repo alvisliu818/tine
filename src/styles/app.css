@@ -2800,6 +2800,48 @@ html[data-system-insets="native-viewport"] {
   cursor: pointer;
   text-decoration: underline;
 }
+.settings-dup-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.settings-dup-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.settings-dup-search:focus {
+  outline: none;
+  border-color: var(--link-color, #4a7);
+}
+.settings-dup-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.settings-dup-filter {
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.settings-dup-filter:hover,
+.settings-dup-filter.active {
+  color: var(--link-color, #4a7);
+  border-color: var(--link-color, #4a7);
+  background: color-mix(in srgb, var(--link-color, #4a7) 10%, transparent);
+}
 .settings-duplicate-ignored {
   margin-top: 10px;
 }
