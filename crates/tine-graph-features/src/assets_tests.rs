@@ -262,13 +262,19 @@ fn an_in_use_attachment_is_never_offered_for_trash() {
 }
 
 /// Nested media folders are part of the unused-media inventory, while PDF
-/// area-image folders (named for a top-level `.edn` sidecar key) stay
+/// area-image folders (named for an `assets/edn/` sidecar key) stay
 /// protected with their sidecar. Trash accepts a nested assets-relative path.
 #[test]
 fn nested_orphans_are_listed_and_trashed_while_pdf_area_stores_stay_protected() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for folder in ["pages", "assets/ppt", "assets/docs", "assets/paper"] {
+    for folder in [
+        "pages",
+        "assets/ppt",
+        "assets/docs",
+        "assets/paper",
+        "assets/edn",
+    ] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
     std::fs::write(
@@ -285,7 +291,7 @@ fn nested_orphans_are_listed_and_trashed_while_pdf_area_stores_stay_protected() 
     ] {
         std::fs::write(root.join("assets").join(name), name.as_bytes()).unwrap();
     }
-    std::fs::write(root.join("assets/paper.edn"), "{:highlights []}").unwrap();
+    std::fs::write(root.join("assets/edn/paper.edn"), "{:highlights []}").unwrap();
     std::fs::write(root.join("assets/ppt/notes.edn"), "{}").unwrap();
     let (store, _, _) = Store::open(root, Default::default()).unwrap();
 
@@ -377,7 +383,7 @@ fn the_second_reviews_in_use_files_are_never_offered_for_trash() {
 fn duplicate_assets_groups_identical_media_and_reports_referring_pages() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for folder in ["pages", "assets/ppt", "assets/paper"] {
+    for folder in ["pages", "assets/ppt", "assets/paper", "assets/edn"] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
     std::fs::write(root.join("pages/a.md"), "- ![u](../assets/used.png)\n").unwrap();
@@ -395,8 +401,8 @@ fn duplicate_assets_groups_identical_media_and_reports_referring_pages() {
     ] {
         std::fs::write(root.join("assets").join(name), bytes).unwrap();
     }
-    std::fs::write(root.join("assets/paper.edn"), "{:highlights []}").unwrap();
-    std::fs::write(root.join("assets/notes.edn"), b"same").unwrap();
+    std::fs::write(root.join("assets/edn/paper.edn"), "{:highlights []}").unwrap();
+    std::fs::write(root.join("assets/edn/notes.edn"), b"same").unwrap();
     let (store, _, _) = Store::open(root, Default::default()).unwrap();
     let groups = duplicate_assets(&store).unwrap();
     assert_eq!(groups.len(), 2, "{groups:?}");

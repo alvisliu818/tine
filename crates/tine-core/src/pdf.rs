@@ -1,7 +1,7 @@
 //! PDF highlight model + OG-compatible persistence.
 //!
 //! Two artifacts, matching Logseq:
-//!  1. `assets/<key>.edn` — `{:highlights [...] :extra {}}` with scaled rects.
+//!  1. `assets/edn/<key>.edn` — `{:highlights [...] :extra {}}` with scaled rects.
 //!  2. `pages/hls__<key>.md` — an index page: a `file::`/`file-path::` pre-block
 //!     plus one annotation block per highlight (`hl-page`, `hl-color`,
 //!     `ls-type:: annotation`, `id`, and area-image `hl-stamp`). The block `id`
@@ -230,7 +230,7 @@ fn highlight_to(h: &Highlight) -> Edn {
     ])
 }
 
-/// Parse `assets/<key>.edn` contents into highlights.
+/// Parse `assets/edn/<key>.edn` contents into highlights.
 pub fn parse_highlights(edn_str: &str) -> Vec<Highlight> {
     let Some(root) = parse_sidecar(edn_str) else {
         return Vec::new();
@@ -342,7 +342,7 @@ fn merge_highlight(existing: Option<&Edn>, h: &Highlight) -> Edn {
     Edn::Map(merged)
 }
 
-/// Serialize highlights to `assets/<key>.edn`, deep-merging each edited record onto
+/// Serialize highlights to `assets/edn/<key>.edn`, deep-merging each edited record onto
 /// its prior map. Preserve foreign root keys, `:extra` and per-highlight metadata.
 /// Unchanged records retain their authored bytes, including strings, numeric tokens
 /// and layout; new records use Logseq's Fipp layout. No I/O is performed here;
@@ -448,6 +448,22 @@ pub fn legacy_asset_key(pdf_filename: &str) -> String {
 
 pub fn hls_page_name(key: &str) -> String {
     format!("hls__{key}")
+}
+
+/// Folder under `assets/` that holds PDF highlight sidecars.
+pub const SIDECAR_DIR: &str = "edn";
+
+/// `assets/`-relative path of a PDF highlight sidecar.
+pub fn sidecar_rel(key: &str) -> String {
+    format!("{SIDECAR_DIR}/{key}.edn")
+}
+
+/// The sidecar key named by a typed `edn/<key>.edn` asset path.
+pub fn sidecar_key(rel: &str) -> Option<&str> {
+    let file = rel.strip_prefix(SIDECAR_DIR)?.strip_prefix('/')?;
+    (!file.contains('/'))
+        .then(|| file.strip_suffix(".edn"))
+        .flatten()
 }
 
 /// Build the `hls__<key>` index page document for a set of highlights.

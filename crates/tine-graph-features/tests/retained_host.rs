@@ -61,15 +61,24 @@ fn graph(label: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// The graph's text files and asset sidecars (trash locations carry stamps).
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    for area in ["pages", "journals", "assets"] {
-        for entry in fs::read_dir(dir.join(area)).unwrap() {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_file() {
-                let rel = format!("{area}/{}", path.file_name().unwrap().to_string_lossy());
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 out.insert(rel, fs::read(&path).unwrap());
             }
         }
+    }
+    let mut out = BTreeMap::new();
+    for area in ["pages", "journals", "assets"] {
+        walk(dir, &dir.join(area), &mut out);
     }
     out.insert(
         "logseq/config.edn".into(),
@@ -412,7 +421,7 @@ fn other_census_writers_with_a_host_write_their_changes() {
         "Ok(1)",
         &[
             (
-                "assets/paper.edn",
+                "assets/edn/paper.edn",
                 Some(
                     r#"{:highlights [{:id "h1",
                :page 1,

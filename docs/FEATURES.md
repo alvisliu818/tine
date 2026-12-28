@@ -424,7 +424,7 @@ within a column; merged cells are still v2+.
   and Windows (**Command** on macOS) and then choose a color to clip an **area
   (image) highlight**. The drag must exceed 10 pixels in both dimensions, and
   dismissing the chooser writes nothing. Both forms are stored Logseq-compatibly
-  (`assets/<key>.edn` + `hls__` pages, area crops as PNG assets).
+  (`assets/edn/<key>.edn` + `hls__` pages, area crops as PNG assets).
 - Reader themes (**Light**, **Warm**, and **Dark**) persist app-locally, while a
   nested document outline expands independently and follows named or explicit PDF
   destinations without entering the graph or annotation files.

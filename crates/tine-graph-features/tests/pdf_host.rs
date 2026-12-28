@@ -19,7 +19,7 @@ const CONFIG: &str = "{:file/name-format :triple-lowbar}\n";
 fn graph(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("graph");
-    for sub in ["pages", "journals", "logseq", "assets"] {
+    for sub in ["pages", "journals", "logseq", "assets", "assets/edn"] {
         fs::create_dir_all(root.join(sub)).unwrap();
     }
     fs::write(root.join("logseq/config.edn"), CONFIG).unwrap();
@@ -35,18 +35,27 @@ fn open(root: &Path) -> Arc<Store> {
     store
 }
 
-/// The top-level files of the page and asset folders (trash locations
+/// The graph's files under the page and asset folders (trash locations
 /// carry stamps).
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    for area in ["pages", "assets"] {
-        for entry in fs::read_dir(root.join(area)).unwrap() {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_file() {
-                let rel = format!("{area}/{}", path.file_name().unwrap().to_string_lossy());
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 out.insert(rel, fs::read(&path).unwrap());
             }
         }
+    }
+    let mut out = BTreeMap::new();
+    for area in ["pages", "assets"] {
+        walk(root, &root.join(area), &mut out);
     }
     out
 }
@@ -149,7 +158,7 @@ fn changed(changes: &BTreeMap<String, Option<String>>) -> Vec<(&str, bool)> {
 fn highlight_writes_with_a_host_write_their_changes() {
     let _integration_guard = crate::integration_lock();
     let paper = [
-        ("assets/paper.edn", sidecar(&[(A, "aye")])),
+        ("assets/edn/paper.edn", sidecar(&[(A, "aye")])),
         ("pages/hls__paper.md", page("paper.pdf", &[(A, "aye")])),
     ];
     let paper: Vec<(&str, &str)> = paper.iter().map(|(r, t)| (*r, t.as_str())).collect();
@@ -161,7 +170,10 @@ fn highlight_writes_with_a_host_write_their_changes() {
     assert!(result.starts_with("Ok"), "{result}");
     assert_eq!(
         changed(&changes),
-        [("assets/paper.edn", true), ("pages/hls__paper.md", true)]
+        [
+            ("assets/edn/paper.edn", true),
+            ("pages/hls__paper.md", true)
+        ]
     );
     let written = changes["pages/hls__paper.md"].as_deref().unwrap();
     assert!(
@@ -175,7 +187,7 @@ fn highlight_writes_with_a_host_write_their_changes() {
     let area = highlight(C, "yellow", Some(42));
     let with_area = [
         (
-            "assets/paper.edn",
+            "assets/edn/paper.edn",
             pdf::write_highlights(std::slice::from_ref(&area), ""),
         ),
         ("pages/hls__paper.md", page("paper.pdf", &[])),
@@ -199,13 +211,13 @@ fn highlight_writes_with_a_host_write_their_changes() {
     assert_eq!(
         changes,
         BTreeMap::from([(
-            "assets/paper.edn".to_owned(),
+            "assets/edn/paper.edn".to_owned(),
             Some("{:highlights [],\n :extra {}}\n".to_owned())
         )])
     );
 
     let legacy = [
-        ("assets/my_paper.edn", sidecar(&[(A, "aye")])),
+        ("assets/edn/my_paper.edn", sidecar(&[(A, "aye")])),
         (
             "pages/hls__my_paper.md",
             page("My Paper.pdf", &[(A, "aye")]),
@@ -219,7 +231,7 @@ fn highlight_writes_with_a_host_write_their_changes() {
         let written =
             features_pdf::write_highlights(store, host, "My Paper.pdf", "Paper", &next, &loaded);
         assert!(!root.join("pages/hls__my_paper.md").exists());
-        assert!(!root.join("assets/my_paper.edn").exists());
+        assert!(!root.join("assets/edn/my_paper.edn").exists());
         let moved = fs::read_to_string(root.join("pages/hls__My Paper.md")).unwrap();
         assert!(
             moved.contains("my note on aye") && moved.contains(B),
@@ -231,8 +243,8 @@ fn highlight_writes_with_a_host_write_their_changes() {
     assert_eq!(
         changed(&changes),
         [
-            ("assets/My Paper.edn", true),
-            ("assets/my_paper.edn", false),
+            ("assets/edn/My Paper.edn", true),
+            ("assets/edn/my_paper.edn", false),
             ("pages/hls__My Paper.md", true),
             ("pages/hls__my_paper.md", false),
         ]
@@ -322,7 +334,7 @@ fn a_page_replan_merges_the_other_savers_sidecar_again() {
     let _integration_guard = crate::integration_lock();
     let loaded = vec![highlight(A, "yellow", None)];
     let (_dir, root) = graph(&[
-        ("assets/half%.edn", &pdf::write_highlights(&loaded, "")),
+        ("assets/edn/half%.edn", &pdf::write_highlights(&loaded, "")),
         (
             ENCODED,
             &page("half%.pdf", &[(A, "text of a")]).replace("hl-color:: yellow", "hl-color:: red"),
@@ -391,7 +403,10 @@ fn a_second_highlight_save_to_an_encoded_annotation_page_succeeds() {
     assert!(result.starts_with("Ok"), "{result}");
     assert_eq!(
         changed(&changes),
-        [("assets/half%.edn", true), ("pages/hls__half%25.md", true)]
+        [
+            ("assets/edn/half%.edn", true),
+            ("pages/hls__half%25.md", true)
+        ]
     );
 }
 
@@ -427,7 +442,7 @@ fn a_first_highlight_save_with_its_encoded_annotation_page_open_succeeds() {
 fn an_annotation_page_changed_after_the_plan_is_not_overwritten() {
     let _integration_guard = crate::integration_lock();
     let (_dir, root) = graph(&[
-        ("assets/paper.edn", &sidecar(&[(A, "aye")])),
+        ("assets/edn/paper.edn", &sidecar(&[(A, "aye")])),
         ("pages/hls__paper.md", &page("paper.pdf", &[(A, "aye")])),
     ]);
     let store = open(&root);
@@ -446,7 +461,7 @@ fn an_annotation_page_changed_after_the_plan_is_not_overwritten() {
             // under load it may not have reached the sidecar save yet.
             let deadline = Instant::now() + Duration::from_secs(20);
             let saved = loop {
-                let saved = fs::read_to_string(root.join("assets/paper.edn")).unwrap();
+                let saved = fs::read_to_string(root.join("assets/edn/paper.edn")).unwrap();
                 if saved.contains(B) || Instant::now() >= deadline {
                     break saved;
                 }

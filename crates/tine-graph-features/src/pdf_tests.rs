@@ -4,9 +4,9 @@ use tine_store::FaultPoint;
 #[test]
 fn conflict_read_refuses_malformed_sidecar_instead_of_reporting_empty_disk() {
     let root = crate::test_support::fresh_dir("tine-pdf-conflict-read-");
+    std::fs::create_dir_all(root.join("assets/edn")).unwrap();
     std::fs::create_dir_all(root.join("pages")).unwrap();
-    std::fs::create_dir_all(root.join("assets")).unwrap();
-    std::fs::write(root.join("assets/paper.edn"), "not edn").unwrap();
+    std::fs::write(root.join("assets/edn/paper.edn"), "not edn").unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     assert_eq!(
         read_highlights_checked(&store, "paper.pdf")
@@ -22,17 +22,17 @@ fn conflict_read_refuses_malformed_sidecar_instead_of_reporting_empty_disk() {
 fn failed_sidecar_crop_can_be_rolled_back_to_recoverable_trash() {
     let root = crate::test_support::fresh_dir("tine-pdf-crop-");
     std::fs::create_dir_all(root.join("pages")).unwrap();
-    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("assets/edn")).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     let rel = write_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42, b"png").unwrap();
     let sidecar = b"{:highlights [] :extra {}}";
-    std::fs::write(root.join("assets/paper.edn"), sidecar).unwrap();
+    std::fs::write(root.join("assets/edn/paper.edn"), sidecar).unwrap();
     assert!(root.join("assets").join(&rel).is_file());
     assert!(rollback_pdf_area_image(&store, "paper.pdf", 1, "../crop-id", 42).is_err());
     assert!(root.join("assets").join(&rel).is_file());
     rollback_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42).unwrap();
     assert_eq!(
-        std::fs::read(root.join("assets/paper.edn")).unwrap(),
+        std::fs::read(root.join("assets/edn/paper.edn")).unwrap(),
         sidecar
     );
     assert!(!root.join("assets").join(&rel).exists());
@@ -49,10 +49,10 @@ fn failed_sidecar_crop_can_be_rolled_back_to_recoverable_trash() {
 #[test]
 fn crop_rollback_refuses_a_current_sidecar_reference_or_malformed_sidecar() {
     let root = crate::test_support::fresh_dir("tine-pdf-crop-guard-");
-    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("assets/edn")).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     let rel = write_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42, b"png").unwrap();
-    let sidecar = root.join("assets/paper.edn");
+    let sidecar = root.join("assets/edn/paper.edn");
     std::fs::write(&sidecar, r#"{:highlights [{:id "crop-id" :page 1 :position {:page 1 :bounding {:top 1 :left 1 :width 2 :height 2} :rects []} :content {:image 42} :properties {:color "yellow"}}] :extra {}}"#).unwrap();
     assert!(rollback_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42).is_err());
     assert!(root.join("assets").join(&rel).is_file());
@@ -73,10 +73,14 @@ fn crop_rollback_refuses_a_current_sidecar_reference_or_malformed_sidecar() {
 #[test]
 fn crop_rollback_keeps_crop_when_sidecar_changes_at_transaction_guard() {
     let root = crate::test_support::fresh_dir("tine-pdf-crop-race-");
-    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("assets/edn")).unwrap();
     let store = Store::open(&root, Default::default()).unwrap().0;
     let rel = write_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42, b"png").unwrap();
-    std::fs::write(root.join("assets/paper.edn"), "{:highlights [] :extra {}}").unwrap();
+    std::fs::write(
+        root.join("assets/edn/paper.edn"),
+        "{:highlights [] :extra {}}",
+    )
+    .unwrap();
     store.inject_fault(FaultPoint::Stage2Mismatch);
     assert!(rollback_pdf_area_image(&store, "paper.pdf", 1, "crop-id", 42).is_err());
     assert!(root.join("assets").join(&rel).is_file());
@@ -125,16 +129,16 @@ fn highlight_deletion_retires_its_crop_through_the_guarded_sidecar_path() {
 fn optional_page_checks_org_headline_depth_and_preserves_sidecar_reads() {
     let dir = crate::test_support::fresh_dir("tine-pdf-org-depth-");
     std::fs::create_dir_all(dir.join("pages")).unwrap();
-    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/edn")).unwrap();
     std::fs::write(
         dir.join("pages/notes.org"),
         format!("{} deep\n", "*".repeat(513)),
     )
     .unwrap();
-    std::fs::write(dir.join("assets/notes.edn"), "{:ok true}").unwrap();
+    std::fs::write(dir.join("assets/edn/notes.edn"), "{:ok true}").unwrap();
     let store = Store::open(&dir, Default::default()).unwrap().0;
     let page = store.file_id(Area::Pages, "notes.org").unwrap();
-    let sidecar = store.file_id(Area::Assets, "notes.edn").unwrap();
+    let sidecar = store.file_id(Area::Assets, "edn/notes.edn").unwrap();
     assert_eq!(
         optional(&store, &page).unwrap_err().kind(),
         io::ErrorKind::InvalidData
@@ -153,7 +157,7 @@ const C: &str = "6a5604f8-a337-4336-a711-2ba6bc14fb0c";
 fn c3u_graph(tag: &str) -> std::path::PathBuf {
     let root = crate::test_support::fresh_dir(&format!("tine-pdf-c3u-{tag}-"));
     std::fs::create_dir_all(root.join("pages")).unwrap();
-    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("assets/edn")).unwrap();
     root
 }
 
@@ -201,7 +205,7 @@ fn c3u_page(ids: &[(&str, &str)]) -> String {
 fn a_sidecar_replaced_before_the_annotation_read_is_merged_again() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for area in ["pages", "assets", "logseq"] {
+    for area in ["pages", "assets", "assets/edn", "logseq"] {
         std::fs::create_dir(root.join(area)).unwrap();
     }
     std::fs::write(
@@ -211,7 +215,7 @@ fn a_sidecar_replaced_before_the_annotation_read_is_merged_again() {
     .unwrap();
     let loaded = vec![c3u_highlight(A, "text of a")];
     std::fs::write(
-        root.join("assets/paper.edn"),
+        root.join("assets/edn/paper.edn"),
         pdf::write_highlights(&loaded, ""),
     )
     .unwrap();
@@ -268,7 +272,7 @@ fn a_sidecar_replaced_before_the_annotation_read_is_merged_again() {
 fn a_page_failure_after_the_sidecar_save_says_the_highlights_were_saved() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for area in ["pages", "assets", "logseq"] {
+    for area in ["pages", "assets", "assets/edn", "logseq"] {
         std::fs::create_dir(root.join(area)).unwrap();
     }
     std::fs::write(
@@ -278,7 +282,7 @@ fn a_page_failure_after_the_sidecar_save_says_the_highlights_were_saved() {
     .unwrap();
     let loaded = vec![c3u_highlight(A, "text of a")];
     std::fs::write(
-        root.join("assets/paper.edn"),
+        root.join("assets/edn/paper.edn"),
         pdf::write_highlights(&loaded, ""),
     )
     .unwrap();
@@ -351,7 +355,7 @@ fn unreadable_sidecar_entries_and_their_page_blocks_survive_a_highlight_add() {
             "{{:highlights [{} {bad}] :extra {{:page 3}}}}\n",
             c3u_entry(A, "aye")
         );
-        std::fs::write(root.join("assets/paper.edn"), &sidecar).unwrap();
+        std::fs::write(root.join("assets/edn/paper.edn"), &sidecar).unwrap();
         std::fs::write(
             root.join("pages/hls__paper.md"),
             c3u_page(&[(A, "aye"), (B, "bee")]),
@@ -365,7 +369,7 @@ fn unreadable_sidecar_entries_and_their_page_blocks_survive_a_highlight_add() {
         next.push(c3u_highlight(C, "sea"));
         write_highlights(&store, &host, "paper.pdf", "Paper", &next, &loaded).unwrap();
 
-        let written = std::fs::read_to_string(root.join("assets/paper.edn")).unwrap();
+        let written = std::fs::read_to_string(root.join("assets/edn/paper.edn")).unwrap();
         let bad_value = tine_core::edn::parse_strict(bad).unwrap();
         assert!(
             c3u_entries(&written).contains(&bad_value),
@@ -429,7 +433,7 @@ fn highlight_add_before_the_sidecar_syncs_keeps_existing_annotations() {
 fn deleting_a_known_highlight_still_drops_its_block_and_entry() {
     let root = c3u_graph("delete");
     std::fs::write(
-        root.join("assets/paper.edn"),
+        root.join("assets/edn/paper.edn"),
         format!(
             "{{:highlights [{} {}] :extra {{}}}}\n",
             c3u_entry(A, "aye"),
@@ -451,7 +455,7 @@ fn deleting_a_known_highlight_still_drops_its_block_and_entry() {
     let page = std::fs::read_to_string(root.join("pages/hls__paper.md")).unwrap();
     assert!(page.contains(&format!("id:: {A}")), "{page}");
     assert!(!page.contains(&format!("id:: {B}")), "{page}");
-    let written = std::fs::read_to_string(root.join("assets/paper.edn")).unwrap();
+    let written = std::fs::read_to_string(root.join("assets/edn/paper.edn")).unwrap();
     assert_eq!(c3u_entries(&written).len(), 1, "{written}");
     drop(host);
     drop(store);
@@ -466,7 +470,7 @@ fn unchanged_entries_keep_fields_og_cannot_read_across_an_unrelated_edit() {
         r#"{{:id #uuid "{B}" :page 1 :position {{:page 1 :bounding {{:top 1 :left 1 :width 2 :height 2}} :rects ({{:top 1 :left 1 :width 2 :height 2}} {{:x1 9 :y1 1 :x2 3 :y2 4 :width 600 :height 800}})}} :content {{:text "bee"}} :properties {{:color "red"}} :plugin/kind foo.bar/baz}}"#
     );
     std::fs::write(
-        root.join("assets/paper.edn"),
+        root.join("assets/edn/paper.edn"),
         format!(
             "{{:highlights [{} {partial}] :extra {{}}}}\n",
             c3u_entry(A, "aye")
@@ -482,7 +486,7 @@ fn unchanged_entries_keep_fields_og_cannot_read_across_an_unrelated_edit() {
     next[1].color = "green".into();
     next.push(c3u_highlight(C, "sea"));
     write_highlights(&store, &host, "paper.pdf", "Paper", &next, &loaded).unwrap();
-    let written = std::fs::read_to_string(root.join("assets/paper.edn")).unwrap();
+    let written = std::fs::read_to_string(root.join("assets/edn/paper.edn")).unwrap();
     let entries = c3u_entries(&written);
     let b = entries
         .iter()
@@ -515,7 +519,7 @@ fn unchanged_entries_keep_fields_og_cannot_read_across_an_unrelated_edit() {
 fn escape_before_a_multibyte_char_is_refused_without_panicking() {
     let root = c3u_graph("escape");
     std::fs::write(
-        root.join("assets/paper.edn"),
+        root.join("assets/edn/paper.edn"),
         "{:highlights [{:id \"x\" :content {:text \"caf\\é\"}}] :extra {}}",
     )
     .unwrap();
@@ -547,7 +551,7 @@ fn escape_before_a_multibyte_char_is_refused_without_panicking() {
         "write must refuse, not panic or replace"
     );
     assert_eq!(
-        std::fs::read_to_string(root.join("assets/paper.edn")).unwrap(),
+        std::fs::read_to_string(root.join("assets/edn/paper.edn")).unwrap(),
         "{:highlights [{:id \"x\" :content {:text \"caf\\é\"}}] :extra {}}"
     );
     drop(host);
@@ -614,7 +618,7 @@ fn diagnostics() -> &'static std::sync::Mutex<Vec<String>> {
 fn legacy_graph_with_unusable_trash(label: &str, unusable: &str) -> std::path::PathBuf {
     let root = c3u_graph(label);
     std::fs::write(
-        root.join("assets/my_paper.edn"),
+        root.join("assets/edn/my_paper.edn"),
         format!("{{:highlights [{}] :extra {{}}}}\n", c3u_entry(A, "aye")),
     )
     .unwrap();
@@ -644,7 +648,7 @@ fn a_leftover_that_cannot_be_retired_after_a_save_is_reported() {
         "{LEGACY_SIDECAR_LEFT}: {lines:?}"
     );
     assert!(
-        root.join("assets/my_paper.edn").is_file(),
+        root.join("assets/edn/my_paper.edn").is_file(),
         "the leftover stays"
     );
     assert!(!root.join("pages/hls__my_paper.md").exists());
@@ -670,7 +674,7 @@ fn a_legacy_page_that_cannot_be_trashed_is_reported_as_the_saves_error() {
     let mut next = loaded.clone();
     next.push(c3u_highlight(C, "sea"));
     let legacy_page = std::fs::read(root.join("pages/hls__my_paper.md")).unwrap();
-    let legacy_sidecar = std::fs::read(root.join("assets/my_paper.edn")).unwrap();
+    let legacy_sidecar = std::fs::read(root.join("assets/edn/my_paper.edn")).unwrap();
     let error =
         write_highlights(&store, &host, "My Paper.pdf", "Paper", &next, &loaded).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock, "{error}");
@@ -696,7 +700,7 @@ fn a_legacy_page_that_cannot_be_trashed_is_reported_as_the_saves_error() {
         "the legacy page stays"
     );
     assert_eq!(
-        std::fs::read(root.join("assets/my_paper.edn")).unwrap(),
+        std::fs::read(root.join("assets/edn/my_paper.edn")).unwrap(),
         legacy_sidecar,
         "the legacy sidecar stays"
     );

@@ -704,7 +704,7 @@ fn write_highlights_preserves_externally_added_ones() {
     .unwrap();
     // An external editor (OG) adds H2 to the same EDN.
     let edn_path = root
-        .join("assets")
+        .join("assets/edn")
         .join(format!("{}.edn", tine_core::pdf::asset_key("paper.pdf")));
     let mut both = tine_core::pdf::parse_highlights(&std::fs::read_to_string(&edn_path).unwrap());
     both.push(mk_hl("H2", "two"));

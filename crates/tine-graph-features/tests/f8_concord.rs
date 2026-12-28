@@ -27,7 +27,7 @@ const COPY: &str = "Notes.sync-conflict-20260817-101010-ABCDEFG.md";
 
 fn scratch(label: &str) -> PathBuf {
     let root = crate::test_support::fresh_dir(&format!("tine-f8c-{label}-"));
-    for dir in ["pages", "journals", "assets", "logseq"] {
+    for dir in ["pages", "journals", "assets", "assets/edn", "logseq"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     root
@@ -878,7 +878,7 @@ fn resaving_highlights_leaves_unchanged_files_and_hand_notes_alone() {
     let h = highlight("11111111-1111-1111-1111-111111111111", 1);
     pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[h.clone()], &[]).unwrap();
     let page = root.join("pages/hls__paper.md");
-    let sidecar = root.join("assets/paper.edn");
+    let sidecar = root.join("assets/edn/paper.edn");
     let stamp = |path: &Path| {
         (
             fs::read(path).unwrap(),

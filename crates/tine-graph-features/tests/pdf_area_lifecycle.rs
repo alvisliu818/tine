@@ -38,9 +38,9 @@ fn area(id: &str, stamp: i64) -> Highlight {
 }
 
 fn seed_sidecar(root: &Path, highlights: &[Highlight]) {
-    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("assets/edn")).unwrap();
     fs::write(
-        root.join("assets").join("paper.edn"),
+        root.join("assets/edn").join("paper.edn"),
         tine_core::pdf::write_highlights(highlights, ""),
     )
     .unwrap();

@@ -37,7 +37,7 @@ id:: 5e8f9c7b-1234-5678-abcd-ef1234567890
 
 #### Highlight Data (.edn file)
 Highlights are persisted in EDN format at:
-- **Path**: `assets/<sanitized-filename>.edn`
+- **Path**: `assets/edn/<sanitized-filename>.edn`
 - **Contents**: `{:highlights [<highlight-objects>] :extra {}}`
 
 **Highlight object structure**:
@@ -368,7 +368,7 @@ From **line 278-294** (persistence):
 ## Implementation Notes for Clone
 
 ### PDF Highlights
-- **Must preserve**: Exact EDN structure in `assets/<key>.edn`; block properties (`:hl-page`, `:hl-color`, `:ls-type`); PNG paths; UUID linking
+- **Must preserve**: Exact EDN structure in `assets/edn/<key>.edn`; block properties (`:hl-page`, `:hl-color`, `:ls-type`); PNG paths; UUID linking
 - **PDF rendering**: Can substitute PDF.js with compatible library (pdfium, etc.) as long as coordinate system and zoom scale are preserved
 - **Rects/Bounding**: Store in scaled coordinates (document space), not viewport space
 

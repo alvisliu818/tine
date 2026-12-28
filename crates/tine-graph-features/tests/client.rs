@@ -115,7 +115,7 @@ fn disk_tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 fn fixture(label: &str) -> (PathBuf, std::sync::Arc<Store>) {
     let root = crate::test_support::fresh_dir(&format!("tine-client-{label}-"));
     fs::create_dir_all(root.join("pages")).unwrap();
-    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("assets/edn")).unwrap();
     let store = std::sync::Arc::new(Store::open(&root, Default::default()).unwrap().0);
     (root, store)
 }
@@ -249,7 +249,7 @@ fn guide_creation_writes_the_bundled_templates_and_chooses_a_folder() {
     }
     let (empty, _) = fixture("demo-empty-new");
     fs::remove_dir(empty.join("pages")).unwrap();
-    fs::remove_dir(empty.join("assets")).unwrap();
+    fs::remove_dir_all(empty.join("assets")).unwrap();
     let empty_root = guide::create_demo_graph(&empty, "notes").unwrap();
     assert_eq!(empty_root, empty.join("notes"));
     assert_tree_is(&empty_root, &tree);
@@ -1044,7 +1044,7 @@ fn pdf_open_is_read_only_until_first_annotation() {
     let item = highlight("first");
     pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[item.clone()], &[]).unwrap();
     let annotated = disk_tree(&root);
-    assert!(root.join("assets/paper.edn").exists());
+    assert!(root.join("assets/edn/paper.edn").exists());
     assert!(root.join("pages/hls__paper.md").exists());
     assert_eq!(
         pdf::open_pdf(&store, "paper.pdf", "Paper")
@@ -1070,7 +1070,7 @@ fn pdf_open_preserves_sidecars_and_never_repairs_missing_notes() {
                 &[item.clone()],
                 "{:highlights [] :extra {:page 2 :scale 1.5}}",
             );
-            fs::write(root.join("assets").join(format!("{key}.edn")), raw).unwrap();
+            fs::write(root.join("assets/edn").join(format!("{key}.edn")), raw).unwrap();
             for notes in [
                 None,
                 Some(("md", 1)),
@@ -1120,7 +1120,7 @@ fn highlights_first_write_and_update_persist_both_artifacts() {
         (vec![highlight("a"), highlight("b")], vec![highlight("a")]),
     ] {
         pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &items, &base).unwrap();
-        for rel in ["assets/paper.edn", "pages/hls__paper.md"] {
+        for rel in ["assets/edn/paper.edn", "pages/hls__paper.md"] {
             assert!(!fs::read(a.join(rel)).unwrap().is_empty(), "{rel}");
         }
     }
@@ -1226,7 +1226,7 @@ fn highlight_save_conflicts_when_local_edit_meets_external_deletion() {
     let loaded = highlight("a");
     pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[loaded.clone()], &[]).unwrap();
     pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[], &[loaded.clone()]).unwrap();
-    let before: Vec<_> = ["assets/paper.edn", "pages/hls__paper.md"]
+    let before: Vec<_> = ["assets/edn/paper.edn", "pages/hls__paper.md"]
         .iter()
         .map(|rel| fs::read(root.join(rel)).unwrap())
         .collect();
@@ -1235,7 +1235,7 @@ fn highlight_save_conflicts_when_local_edit_meets_external_deletion() {
     let error = pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[local], &[loaded])
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    for (rel, expected) in ["assets/paper.edn", "pages/hls__paper.md"]
+    for (rel, expected) in ["assets/edn/paper.edn", "pages/hls__paper.md"]
         .iter()
         .zip(before)
     {
@@ -1262,14 +1262,14 @@ fn highlight_save_conflicts_when_local_deletion_meets_external_edit() {
         &[loaded.clone()],
     )
     .unwrap();
-    let before: Vec<_> = ["assets/paper.edn", "pages/hls__paper.md"]
+    let before: Vec<_> = ["assets/edn/paper.edn", "pages/hls__paper.md"]
         .iter()
         .map(|rel| fs::read(root.join(rel)).unwrap())
         .collect();
     let error =
         pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[], &[loaded]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    for (rel, expected) in ["assets/paper.edn", "pages/hls__paper.md"]
+    for (rel, expected) in ["assets/edn/paper.edn", "pages/hls__paper.md"]
         .iter()
         .zip(before)
     {
@@ -1306,10 +1306,11 @@ fn old_vs_new_matrix_on_identical_fixtures() {
             .join(cases[same_index])
             .join(match rel {
                 // The golden snapshots predate typed asset folders; saved
-                // photos now live under `assets/png/` while the bytes stay
-                // identical.
+                // photos now live under `assets/png/` and PDF sidecars under
+                // `assets/edn/`, while the bytes stay identical.
                 "assets/png/photo.png" => "assets/photo.png",
                 "assets/png/photo_1.png" => "assets/photo_1.png",
+                "assets/edn/paper.edn" => "assets/paper.edn",
                 _ => rel,
             });
         assert_eq!(
@@ -1463,11 +1464,11 @@ fn old_vs_new_matrix_on_identical_fixtures() {
         "PdfState { highlights: [], page: None, scale: None }"
     );
     // Martin 2026-10-04: opening intentionally differs from eager legacy writes.
-    assert!(!a.join("assets/paper.edn").exists());
+    assert!(!a.join("assets/edn/paper.edn").exists());
     assert!(!a.join("pages/hls__paper.md").exists());
     // A pre-existing OG sidecar that carries view state; Tine only reads it.
     fs::write(
-        a.join("assets/paper.edn"),
+        a.join("assets/edn/paper.edn"),
         "{:highlights [] :extra {:page 3 :scale 1.5}}\n",
     )
     .unwrap();
@@ -1476,7 +1477,7 @@ fn old_vs_new_matrix_on_identical_fixtures() {
         (vec![highlight("a"), highlight("b")], vec![highlight("a")]),
     ] {
         pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &items, &base).unwrap();
-        same("assets/paper.edn");
+        same("assets/edn/paper.edn");
         same("pages/hls__paper.md");
     }
     assert_eq!(format!("{:?}", pdf::read_highlights(&store, "paper.pdf")), "[Highlight { id: \"a\", page: 1, position: Position { page: 1, bounding: Rect { top: 0.0, left: 0.0, width: 1.0, height: 1.0, source_width: None, source_height: None }, rects: [] }, color: \"yellow\", text: Some(\"a\"), image: None }, Highlight { id: \"b\", page: 1, position: Position { page: 1, bounding: Rect { top: 0.0, left: 0.0, width: 1.0, height: 1.0, source_width: None, source_height: None }, rects: [] }, color: \"yellow\", text: Some(\"b\"), image: None }]");
@@ -1516,13 +1517,13 @@ fn highlights_retry_external_sidecar_write_and_preserve_foreign_data() {
     let (root, store) = fixture("retry-highlights");
     let host = crate::test_host(&store);
     fs::write(
-        root.join("assets/other.edn"),
+        root.join("assets/edn/other.edn"),
         "{:highlights [] :extra {:page 1 :scale 1.0}}\n",
     )
     .unwrap();
     store.inject_fault(FaultPoint::Stage2ValidSidecar);
     pdf::write_highlights(&store, &host, "other.pdf", "Other", &[highlight("h")], &[]).unwrap();
-    let edn = fs::read_to_string(root.join("assets/other.edn")).unwrap();
+    let edn = fs::read_to_string(root.join("assets/edn/other.edn")).unwrap();
     assert!(edn.contains("external") && edn.contains("h"));
     assert!(
         edn.contains(":page 1"),
@@ -1541,8 +1542,8 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
     let legacy = tine_core::pdf::legacy_asset_key(pdf_name);
     let h = highlight("one");
     fs::write(
-        a.join("assets").join(format!("{legacy}.edn")),
-        include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/My Paper.edn"),
+        a.join("assets/edn").join(format!("{legacy}.edn")),
+        include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/edn/My Paper.edn"),
     )
     .unwrap();
     let page = tine_core::pdf::hls_page_document_for_format(
@@ -1558,8 +1559,8 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
     .unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
     pdf::open_pdf(&store, pdf_name, "My Paper").unwrap();
-    assert!(!a.join("assets").join(format!("{key}.edn")).exists());
-    assert_eq!(fs::read(a.join("assets").join(format!("{legacy}.edn"))).unwrap(), include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/My Paper.edn").as_slice());
+    assert!(!a.join("assets/edn").join(format!("{key}.edn")).exists());
+    assert_eq!(fs::read(a.join("assets/edn").join(format!("{legacy}.edn"))).unwrap(), include_bytes!("fixtures/legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration/after_migration/assets/edn/My Paper.edn").as_slice());
     pdf::write_highlights(
         &store,
         &host,
@@ -1569,7 +1570,10 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
         &[h.clone()],
     )
     .unwrap();
-    for rel in [format!("assets/{key}.edn"), format!("pages/hls__{key}.md")] {
+    for rel in [
+        format!("assets/edn/{key}.edn"),
+        format!("pages/hls__{key}.md"),
+    ] {
         assert_fixture_file(
             &a,
             "legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration",
@@ -1577,7 +1581,7 @@ fn legacy_pdf_artifacts_stay_on_open_and_match_after_write_migration() {
             &rel,
         );
     }
-    assert!(!a.join("assets").join(format!("{legacy}.edn")).exists());
+    assert!(!a.join("assets/edn").join(format!("{legacy}.edn")).exists());
     assert!(!a.join("pages").join(format!("hls__{legacy}.md")).exists());
 }
 
@@ -1638,7 +1642,7 @@ fn malformed_sidecar_refusal_matches_legacy_text_and_keeps_bytes() {
     let (a, store) = fixture("malformed-new");
     let host = crate::test_host(&store);
     let malformed = b"{:highlights []} trailing";
-    fs::write(a.join("assets/paper.edn"), malformed).unwrap();
+    fs::write(a.join("assets/edn/paper.edn"), malformed).unwrap();
     store.refresh(tine_store::Depth::Stamps).unwrap();
     assert_eq!(
         format!(
@@ -1658,7 +1662,7 @@ fn malformed_sidecar_refusal_matches_legacy_text_and_keeps_bytes() {
         ),
         "\"highlight sidecar is malformed; refusing to replace it\""
     );
-    assert_eq!(fs::read(a.join("assets/paper.edn")).unwrap(), malformed);
+    assert_eq!(fs::read(a.join("assets/edn/paper.edn")).unwrap(), malformed);
 }
 
 #[test]
@@ -1677,7 +1681,7 @@ fn annotation_notes_survive_update_with_legacy_bytes() {
     let page = tine_core::doc::serialize(&doc);
     let (a, _) = fixture("notes-new");
     fs::write(
-        a.join("assets/paper.edn"),
+        a.join("assets/edn/paper.edn"),
         tine_core::pdf::write_highlights(&[h.clone()], ""),
     )
     .unwrap();

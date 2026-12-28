@@ -8722,8 +8722,8 @@ mod tests {
             std::sync::Arc::new(tine_store::Store::open(&dir, Default::default()).unwrap().0);
         let host = crate::test_fixture_io::test_host(&store);
         let key = tine_core::pdf::asset_key("paper.pdf");
-        let edn_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let edn_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let unknown = b"\xff\xfeunknown sidecar bytes";
         fs::write(&edn_path, unknown).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
@@ -8764,13 +8764,13 @@ mod tests {
         assert_eq!(state.scale, None);
         // AP5 (2026-10-04): opening reads only; the first annotation creates
         // the sidecar and the hls page in the preferred format.
-        assert!(!dir.join("assets").join("paper.edn").exists());
+        assert!(!dir.join("assets/edn").join("paper.edn").exists());
         assert!(!dir.join("pages").join("hls__paper.org").exists());
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
         tine_graph_features::pdf::write_highlights(&store, &host, "paper.pdf", "Paper", &[h], &[])
             .unwrap();
 
-        let sidecar = fs::read_to_string(dir.join("assets").join("paper.edn")).unwrap();
+        let sidecar = fs::read_to_string(dir.join("assets/edn").join("paper.edn")).unwrap();
         assert_eq!(
             tine_core::pdf::parse_pdf_state(&sidecar).highlights.len(),
             1
@@ -8796,8 +8796,8 @@ mod tests {
             std::sync::Arc::new(tine_store::Store::open(&dir, Default::default()).unwrap().0);
         let host = crate::test_fixture_io::test_host(&store);
         let key = tine_core::pdf::asset_key("paper.pdf");
-        let sidecar_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let sidecar_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 3, Some("text"));
         let original = tine_core::pdf::write_highlights(
             &[h.clone()],
@@ -8909,7 +8909,7 @@ mod tests {
 
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(fs::read(&page_path).unwrap(), unknown);
-        assert!(!dir.join("assets").join(format!("{key}.edn")).exists());
+        assert!(!dir.join("assets/edn").join(format!("{key}.edn")).exists());
         drop(host);
         store.close();
         let _ = fs::remove_dir_all(&dir);
@@ -8927,8 +8927,8 @@ mod tests {
         let key = tine_core::pdf::asset_key("paper.pdf");
         let page_path = dir.join("pages").join(format!("hls__{key}.org"));
         fs::write(&page_path, "* a\n*** c\n").unwrap();
-        let sidecar_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let sidecar_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let original = "{:highlights [] :extra {:plugin \"keep\"}}\n";
         fs::write(&sidecar_path, original).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
@@ -8969,8 +8969,8 @@ mod tests {
         let page_path = dir.join("pages").join(format!("hls__{key}.md"));
         let page_before = "- Existing annotation note\n";
         fs::write(&page_path, page_before).unwrap();
-        let sidecar_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let sidecar_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let sidecar_before = "{:highlights [] :extra {:plugin \"keep\"}}\n";
         fs::write(&sidecar_path, sidecar_before).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
@@ -9043,8 +9043,8 @@ mod tests {
         let page_path = dir.join("pages").join(format!("hls__{key}.md"));
         let page_before = "- Existing annotation note\n";
         fs::write(&page_path, page_before).unwrap();
-        fs::create_dir_all(dir.join("assets")).unwrap();
-        let sidecar_path = dir.join("assets").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
+        let sidecar_path = dir.join("assets/edn").join(format!("{key}.edn"));
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
         let store =
             std::sync::Arc::new(tine_store::Store::open(&dir, Default::default()).unwrap().0);
@@ -9087,8 +9087,8 @@ mod tests {
             std::sync::Arc::new(tine_store::Store::open(&dir, Default::default()).unwrap().0);
         let host = crate::test_fixture_io::test_host(&store);
         let key = tine_core::pdf::asset_key("paper.pdf");
-        let edn_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let edn_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let malformed = "{:highlights [BROKEN :sentinel \"keep me\"";
         fs::write(&edn_path, malformed).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
@@ -9117,8 +9117,8 @@ mod tests {
             std::sync::Arc::new(tine_store::Store::open(&dir, Default::default()).unwrap().0);
         let host = crate::test_fixture_io::test_host(&store);
         let key = tine_core::pdf::asset_key("paper.pdf");
-        let edn_path = dir.join("assets").join(format!("{key}.edn"));
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        let edn_path = dir.join("assets/edn").join(format!("{key}.edn"));
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         let malformed = "{:highlights [] :extra {}} TRAILING-SYNC-DATA";
         fs::write(&edn_path, malformed).unwrap();
         let h = mkhl("11111111-1111-1111-1111-111111111111", 1, Some("text"));
@@ -9150,15 +9150,15 @@ mod tests {
         let legacy_key = tine_core::pdf::legacy_asset_key(pdf); // "my_paper"
         let new_key = tine_core::pdf::asset_key(pdf); // "My Paper"
         assert_ne!(legacy_key, new_key);
-        let assets = dir.join("assets");
-        fs::create_dir_all(&assets).unwrap();
+        let sidecars = dir.join("assets/edn");
+        fs::create_dir_all(&sidecars).unwrap();
         let h1 = mkhl(
             "11111111-1111-1111-1111-111111111111",
             3,
             Some("legacy text"),
         );
         fs::write(
-            assets.join(format!("{legacy_key}.edn")),
+            sidecars.join(format!("{legacy_key}.edn")),
             tine_core::pdf::write_highlights(&[h1.clone()], ""),
         )
         .unwrap();
@@ -9195,7 +9195,7 @@ mod tests {
         .unwrap();
 
         // New-key artifacts exist with both highlights; the legacy ones are gone.
-        let new_edn = assets.join(format!("{new_key}.edn"));
+        let new_edn = sidecars.join(format!("{new_key}.edn"));
         assert!(new_edn.exists(), "new-key edn written");
         let migrated = tine_core::pdf::parse_highlights(&fs::read_to_string(&new_edn).unwrap());
         assert_eq!(migrated.len(), 2, "both highlights carried forward");
@@ -9206,7 +9206,7 @@ mod tests {
             "new hls page"
         );
         assert!(
-            !assets.join(format!("{legacy_key}.edn")).exists(),
+            !sidecars.join(format!("{legacy_key}.edn")).exists(),
             "legacy edn removed"
         );
         assert!(
@@ -9223,7 +9223,7 @@ mod tests {
     fn legacy_hls_migration_preserves_page_format_when_preference_changed() {
         let dir = scratch("hlmig-format");
         fs::create_dir_all(dir.join("logseq")).unwrap();
-        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::create_dir_all(dir.join("assets/edn")).unwrap();
         fs::write(
             dir.join("logseq").join("config.edn"),
             "{:preferred-format \"Org\"}\n",
@@ -9234,7 +9234,7 @@ mod tests {
         let new_key = tine_core::pdf::asset_key(pdf);
         let h = mkhl("11111111-1111-1111-1111-111111111111", 3, Some("legacy"));
         fs::write(
-            dir.join("assets").join(format!("{legacy_key}.edn")),
+            dir.join("assets/edn").join(format!("{legacy_key}.edn")),
             tine_core::pdf::write_highlights(&[h.clone()], ""),
         )
         .unwrap();
@@ -9279,12 +9279,15 @@ mod tests {
     fn write_highlights_does_not_migrate_legacy_key_used_by_another_pdf() {
         let dir = scratch("hl-legacy-collision");
         let assets = dir.join("assets");
-        fs::create_dir_all(&assets).unwrap();
+        let pdfs = assets.join("pdf");
+        let sidecars = assets.join("edn");
+        fs::create_dir_all(&pdfs).unwrap();
+        fs::create_dir_all(&sidecars).unwrap();
 
         let lower_pdf = "my_paper.pdf";
         let spaced_pdf = "My Paper.pdf";
-        fs::write(assets.join(lower_pdf), b"lower pdf").unwrap();
-        fs::write(assets.join(spaced_pdf), b"spaced pdf").unwrap();
+        fs::write(pdfs.join(lower_pdf), b"lower pdf").unwrap();
+        fs::write(pdfs.join(spaced_pdf), b"spaced pdf").unwrap();
 
         let lower_key = tine_core::pdf::asset_key(lower_pdf);
         let spaced_key = tine_core::pdf::asset_key(spaced_pdf);
@@ -9298,7 +9301,7 @@ mod tests {
             Some("lower pdf highlight"),
         );
         let lower_edn = tine_core::pdf::write_highlights(&[lower_highlight.clone()], "");
-        let lower_edn_path = assets.join(format!("{lower_key}.edn"));
+        let lower_edn_path = sidecars.join(format!("{lower_key}.edn"));
         fs::write(&lower_edn_path, &lower_edn).unwrap();
 
         let mut lower_page = tine_core::pdf::hls_page_document_for_format(
@@ -9353,7 +9356,7 @@ mod tests {
             "live colliding pdf hls page must remain byte-for-byte intact"
         );
 
-        let spaced_edn_path = assets.join(format!("{spaced_key}.edn"));
+        let spaced_edn_path = sidecars.join(format!("{spaced_key}.edn"));
         let spaced_edn = fs::read_to_string(&spaced_edn_path).unwrap();
         let spaced_highlights = tine_core::pdf::parse_highlights(&spaced_edn);
         assert_eq!(spaced_highlights.len(), 1);

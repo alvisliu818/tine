@@ -287,9 +287,7 @@ pub fn orphan_assets(store: &Store) -> io::Result<Vec<AssetInfo>> {
         .files
         .iter()
         .filter_map(|entry| {
-            (!entry.rel.contains('/'))
-                .then(|| entry.rel.strip_suffix(".edn"))
-                .flatten()
+            tine_core::pdf::sidecar_key(&entry.rel)
                 .map(tine_core::asset_refs::live_key)
                 .filter(|key| !key.is_empty())
         })
@@ -345,7 +343,7 @@ pub struct DuplicateAssetGroup {
     pub copies: Vec<DuplicateAssetCopy>,
 }
 
-fn sha256_file(file: &mut std::fs::File, name: &str, expected_len: u64) -> io::Result<String> {
+fn sha256_file(file: &mut impl Read, name: &str, expected_len: u64) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total = 0u64;
@@ -414,9 +412,7 @@ pub fn duplicate_assets_filtered(
         .files
         .iter()
         .filter_map(|entry| {
-            (!entry.rel.contains('/'))
-                .then(|| entry.rel.strip_suffix(".edn"))
-                .flatten()
+            tine_core::pdf::sidecar_key(&entry.rel)
                 .map(tine_core::asset_refs::live_key)
                 .filter(|key| !key.is_empty())
         })

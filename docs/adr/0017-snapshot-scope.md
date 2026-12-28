@@ -11,7 +11,7 @@ Accepted
 ADR 0007 promises launch snapshots with one-click restore. The implementation
 snapshotted only `journals/` + `pages/` (`.md`/`.org`) and `logseq/config.edn`.
 But `assets/` also holds *mutable user data*: PDF highlight sidecars
-(`assets/*.edn`, rewritten by 3-way merges on every highlight edit) and
+(`assets/edn/*.edn`, rewritten by 3-way merges on every highlight edit) and
 area-highlight crops. The 2026-07 audit flagged the mismatch between the
 invariant's wording ("a safety snapshot you can restore") and its actual scope.
 

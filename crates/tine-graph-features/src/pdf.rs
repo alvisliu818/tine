@@ -86,9 +86,8 @@ fn legacy_active(store: &Store, pdf_name: &str) -> bool {
         return true;
     };
     !listing.files.iter().any(|entry| {
-        !entry.rel.contains('/')
-            && (entry.rel.ends_with(".pdf") || entry.rel.ends_with(".PDF"))
-            && pdf::asset_key(&entry.rel) == legacy
+        let file = entry.rel.rsplit('/').next().unwrap_or(entry.rel.as_str());
+        (file.ends_with(".pdf") || file.ends_with(".PDF")) && pdf::asset_key(file) == legacy
     })
 }
 
@@ -98,13 +97,13 @@ fn sidecar(
     allow_legacy: bool,
 ) -> io::Result<(FileId, Option<(String, FileRev)>)> {
     let key = pdf::asset_key(pdf_name);
-    let primary = asset(store, &format!("{key}.edn"))?;
+    let primary = asset(store, &pdf::sidecar_rel(&key))?;
     let present = optional(store, &primary)?;
     if present.is_some() || !allow_legacy || !legacy_active(store, pdf_name) {
         return Ok((primary, present));
     }
     let legacy = pdf::legacy_asset_key(pdf_name);
-    let old = asset(store, &format!("{legacy}.edn"))?;
+    let old = asset(store, &pdf::sidecar_rel(&legacy))?;
     if let Some(value) = optional(store, &old)? {
         Ok((old, Some(value)))
     } else {
@@ -190,11 +189,11 @@ fn dto(id: &PageId, name: &str, doc: &tine_core::doc::Document) -> PageDto {
 pub fn read_highlights(store: &Store, pdf_name: &str) -> Vec<Highlight> {
     let key = pdf::asset_key(pdf_name);
     let legacy = pdf::legacy_asset_key(pdf_name);
-    let primary = asset(store, &format!("{key}.edn"))
+    let primary = asset(store, &pdf::sidecar_rel(&key))
         .ok()
         .and_then(|id| optional(store, &id).ok().flatten());
     let fallback = if primary.is_none() && legacy != key {
-        asset(store, &format!("{legacy}.edn"))
+        asset(store, &pdf::sidecar_rel(&legacy))
             .ok()
             .and_then(|id| optional(store, &id).ok().flatten())
     } else {
@@ -322,7 +321,7 @@ fn rollback_pdf_area_file(
     stamp: i64,
 ) -> io::Result<()> {
     crate::retry_on_conflict("PDF area image changed repeatedly during rollback", || {
-        let sidecar_id = asset(store, &format!("{}.edn", pdf::asset_key(pdf_name)))?;
+        let sidecar_id = asset(store, &pdf::sidecar_rel(&pdf::asset_key(pdf_name)))?;
         let (raw, sidecar_rev) = optional(store, &sidecar_id)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -699,10 +698,10 @@ pub fn write_highlights(
     base_highlights: &[Highlight],
 ) -> io::Result<Vec<Highlight>> {
     let key = pdf::asset_key(pdf_name);
-    let primary = asset(store, &format!("{key}.edn"))?;
+    let primary = asset(store, &pdf::sidecar_rel(&key))?;
     let legacy = pdf::legacy_asset_key(pdf_name);
     let legacy_id = (legacy != key && legacy_active(store, pdf_name))
-        .then(|| asset(store, &format!("{legacy}.edn")))
+        .then(|| asset(store, &pdf::sidecar_rel(&legacy)))
         .transpose()?;
     let name = pdf::hls_page_name(&key);
     let old_name = pdf::hls_page_name(&legacy);
