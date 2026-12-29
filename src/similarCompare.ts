@@ -288,6 +288,10 @@ function diffRange(
   }
 }
 
+/** Signature cache shared from a preceding compareBlocks call, keyed by its
+ *  returned rows array so evidence marking can skip rescanning every block. */
+const rowSignatures = new WeakMap<readonly CompareRow[], Map<string, string>>();
+
 /** Compare two pages' blocks. Identical prefix/suffix blocks are matched
  *  without touching a DP table, so near duplicates stay cheap; oversized
  *  middle sections align on unique blocks before falling back to positional
@@ -311,6 +315,7 @@ export function compareBlocks(leftBlocks: BlockDto[], rightBlocks: BlockDto[]): 
   const rows = collapseRuns(ops);
   let same = 0;
   for (const row of rows) if (row.kind === "same") same++;
+  rowSignatures.set(rows, signatureCache);
   return { rows, same, diff: rows.length - same };
 }
 
@@ -501,7 +506,7 @@ export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidenc
   // A changed row often reuses whole unchanged blocks' raw text; hash each
   // distinct raw once and share tokenization across rows instead of redoing
   // both for every compared pair.
-  const signatureCache = new Map<string, string>();
+  const signatureCache = rowSignatures.get(rows) ?? new Map<string, string>();
   const caches: TokenCaches = { tokens: new Map(), lineTokens: new Map() };
   const partialBudget = { remaining: MAX_PARTIAL_TOTAL_CELLS };
   const signatureOf = (raw: string): string => {
