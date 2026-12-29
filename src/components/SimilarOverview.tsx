@@ -47,6 +47,8 @@ interface TwinRead {
   loading: boolean;
   error: string | null;
   pages: Record<string, PageRead | null>;
+  signatures: Record<string, string>;
+  blockCounts: Record<string, number>;
 }
 
 function pageBlockCount(blocks: readonly BlockDto[]): number {
@@ -66,10 +68,11 @@ function pageTextSignature(page: PageRead): string {
   return lines.join("\n");
 }
 
-function pageSnippet(page: PageRead): string {
-  const lines = pageTextSignature(page).split("\n").filter(Boolean);
+function pageSnippetFromSignature(signature: string): string {
+  const lines = signature.split("\n").filter(Boolean);
   return lines.slice(0, 2).join(" / ").slice(0, 160);
 }
+
 
 /** Whole-graph "Find similar pages" dialog: duplicate clusters (exact/near)
  *  and topic-only pairs. Every row can open a page; clusters and pairs can open
@@ -244,11 +247,8 @@ function OverviewDialog(): JSX.Element {
   const twinEquality = (group: TwinGroup): "same" | "different" | null => {
     const read = twinReads()[group.key];
     if (!read || read.loading) return null;
-    const signatures = group.files.map((file) => {
-      const page = read.pages[file.path];
-      return page ? pageTextSignature(page) : null;
-    });
-    if (signatures.some((signature) => signature === null)) return null;
+    const signatures = group.files.map((file) => read.signatures[file.path]);
+    if (signatures.some((signature) => signature === undefined)) return null;
     return signatures.every((signature) => signature === signatures[0]) ? "same" : "different";
   };
   const shownClusters = createMemo(() => {
@@ -412,7 +412,13 @@ function OverviewDialog(): JSX.Element {
     if (!owner) return;
     setTwinReads((previous) => ({
       ...previous,
-      [key]: { loading: true, error: null, pages: previous[key]?.pages ?? {} },
+      [key]: {
+        loading: true,
+        error: null,
+        pages: previous[key]?.pages ?? {},
+        signatures: previous[key]?.signatures ?? {},
+        blockCounts: previous[key]?.blockCounts ?? {},
+      },
     }));
     const pages: Record<string, PageRead | null> = {};
     let error: string | null = null;
@@ -428,7 +434,17 @@ function OverviewDialog(): JSX.Element {
       }
     }
     if (!bindingCurrent(binding)) return;
-    setTwinReads((previous) => ({ ...previous, [key]: { loading: false, error, pages } }));
+    const signatures: Record<string, string> = {};
+    const blockCounts: Record<string, number> = {};
+    for (const [path, page] of Object.entries(pages)) {
+      if (!page) continue;
+      signatures[path] = pageTextSignature(page);
+      blockCounts[path] = pageBlockCount(page.blocks);
+    }
+    setTwinReads((previous) => ({
+      ...previous,
+      [key]: { loading: false, error, pages, signatures, blockCounts },
+    }));
   };
   const toggleTwinPreview = (group: TwinGroup) => {
     if (twinExpanded() === group.key) {
@@ -1289,6 +1305,7 @@ function OverviewDialog(): JSX.Element {
                                     <For each={group.files}>
                                       {(file) => {
                                         const page = () => twinReads()[group.key]?.pages[file.path] ?? null;
+                                        const signature = () => twinReads()[group.key]?.signatures[file.path];
                                         return (
                                           <div class="similar-overview-twin-file" data-twin-file={file.path}>
                                             <div class="similar-overview-twin-file-head">
@@ -1296,7 +1313,7 @@ function OverviewDialog(): JSX.Element {
                                               <Show when={page()}>
                                                 {(loaded) => (
                                                   <span class="similar-overview-twin-meta">
-                                                    {t("similar-overview-twins-block-count", { count: String(pageBlockCount(loaded().blocks)) })}
+                                                    {t("similar-overview-twins-block-count", { count: String(twinReads()[group.key]?.blockCounts[file.path] ?? pageBlockCount(loaded().blocks)) })}
                                                   </span>
                                                 )}
                                               </Show>
@@ -1321,7 +1338,7 @@ function OverviewDialog(): JSX.Element {
                                               </Show>
                                             </div>
                                             <Show when={page()}>
-                                              {(loaded) => <p class="similar-overview-twin-snippet">{pageSnippet(loaded())}</p>}
+                                              {(loaded) => <p class="similar-overview-twin-snippet">{pageSnippetFromSignature(signature() ?? pageTextSignature(loaded()))}</p>}
                                             </Show>
                                           </div>
                                         );
