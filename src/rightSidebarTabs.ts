@@ -388,6 +388,30 @@ export function splitRightSidebarTab(
   return newPaneId;
 }
 
+/** Where a dragged tab lands when dropped before/after `targetKey` in
+ * `toPaneId`. For same-pane reorders the index passed to
+ * `moveRightSidebarTab` is measured after removing the dragged tab. */
+export function rightSidebarTabDropIndex(
+  state: SidebarTabsState,
+  fromPaneId: string,
+  key: string,
+  toPaneId: string,
+  targetKey: string,
+  after: boolean,
+): number | null {
+  const from = state.panes[fromPaneId];
+  const to = state.panes[toPaneId];
+  if (!from || !to || !from.tabKeys.includes(key)) return null;
+  const targetIndex = to.tabKeys.indexOf(targetKey);
+  if (targetIndex < 0) return null;
+  let index = targetIndex + (after ? 1 : 0);
+  if (fromPaneId === toPaneId) {
+    const fromIndex = from.tabKeys.indexOf(key);
+    if (fromIndex < index) index -= 1;
+  }
+  return index;
+}
+
 export function moveRightSidebarTab(
   fromPaneId: string,
   key: string,

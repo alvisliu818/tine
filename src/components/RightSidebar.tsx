@@ -9,6 +9,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, creat
 import { rightSidebar, setRightSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarItem, moveRightSidebarItem, closeAllRightSidebarItems, setRightSidebarItemCollapsed, setAllRightSidebarItemsCollapsed, rightSidebarWidth, sidebarOpen, sidebarWidth, sidebarItemKey, adoptResolvedPageName, registerRightSidebarClosePreparation, replaceSidebarBlock, openBlockInSidebar, type SidebarBlock, type SidebarItem, type SidebarQuery } from "../ui";
 import { replaceSidebarItem } from "../sidebarReplace";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
+import { dropSelection, setDragSelectionSuppressed } from "../dragSelectionGuard";
 import "../styles/rightSidebarReorder.css";
 import { graphEpoch } from "../graphSession";
 import { mobileDrawerMode } from "../mobileDrawers";
@@ -35,7 +36,7 @@ import { PageTypingTarget } from "./Page";
 import { UnlinkedReferences } from "./UnlinkedReferences";
 import { endEditForSurface } from "../editorController";
 import { FailureBoundary } from "./FailureBoundary";
-import { isHTMLElementNode, mainWindow } from "../windowRealm";
+import { documentOf, isHTMLElementNode, mainWindow } from "../windowRealm";
 import { rightSidebarFocusRequest } from "../ui";
 import { QueryMacro } from "./Macro";
 import { openThreadsMacroBody, setCommentReviewAuthor } from "../commentReviewQuery";
@@ -46,6 +47,7 @@ import {
   moveRightSidebarTab,
   orderedRightSidebarPaneIds,
   revealRightSidebarTab,
+  rightSidebarTabDropIndex,
   rightSidebarTabsMode,
   rightSidebarTabsState,
   setRightSidebarSplitRatio,
@@ -482,6 +484,133 @@ function RightSidebarTabBody(props: {
   );
 }
 
+interface SidebarTabDragSource {
+  paneId: string;
+  key: string;
+}
+
+interface SidebarTabDropTarget {
+  paneId: string;
+  key: string;
+  after: boolean;
+}
+
+const [sidebarTabDrag, setSidebarTabDrag] = createSignal<SidebarTabDragSource | null>(null);
+const [sidebarTabDrop, setSidebarTabDrop] = createSignal<SidebarTabDropTarget | null>(null);
+let sidebarTabClickSuppressed = false;
+let activeSidebarTabDragCleanup: (() => void) | null = null;
+
+function cancelRightSidebarTabDrag() {
+  activeSidebarTabDragCleanup?.();
+}
+
+/** Pointer-drag a right-sidebar tab to reorder it inside its pane or drop it
+ * onto another pane's tab strip. A 4px threshold keeps ordinary clicks,
+ * middle-click close and context menus untouched. */
+function startRightSidebarTabDrag(
+  event: PointerEvent,
+  fromPaneId: string,
+  key: string,
+  prepareTab: (paneId: string, tabKey: string) => void,
+) {
+  if (event.button !== 0 || event.isPrimary === false || event.pointerType === "touch") return;
+  const origin = event.target as HTMLElement | null;
+  if (origin?.closest(".rs-tab-close, .rs-tab-split")) return;
+  activeSidebarTabDragCleanup?.();
+  const doc = documentOf(event);
+  const pointerId = event.pointerId;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let started = false;
+  let finished = false;
+  let drop: SidebarTabDropTarget | null = null;
+
+  const cleanup = () => {
+    if (finished) return;
+    finished = true;
+    if (activeSidebarTabDragCleanup === cleanup) activeSidebarTabDragCleanup = null;
+    doc.removeEventListener("pointermove", onMove);
+    doc.removeEventListener("pointerup", onUp);
+    doc.removeEventListener("pointercancel", onCancel);
+    doc.body.classList.remove("rs-tab-dragging");
+    setDragSelectionSuppressed(false, doc);
+    setSidebarTabDrag(null);
+    setSidebarTabDrop(null);
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId || finished) return;
+    if (!started) {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+      started = true;
+      doc.body.classList.add("rs-tab-dragging");
+      setDragSelectionSuppressed(true, doc);
+      setSidebarTabDrag({ paneId: fromPaneId, key });
+    }
+    if (ev.cancelable) ev.preventDefault();
+    dropSelection(doc);
+    const hit = doc.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+    const tabEl = hit?.closest<HTMLElement>(".rs-tab");
+    if (tabEl?.dataset.rsTabPane && tabEl.dataset.rsTabKey) {
+      const paneId = tabEl.dataset.rsTabPane;
+      const targetKey = tabEl.dataset.rsTabKey;
+      if (paneId === fromPaneId && targetKey === key) {
+        drop = null;
+        setSidebarTabDrop(null);
+        return;
+      }
+      const rect = tabEl.getBoundingClientRect();
+      drop = { paneId, key: targetKey, after: ev.clientX >= rect.left + rect.width / 2 };
+      setSidebarTabDrop(drop);
+      return;
+    }
+    const tabsEl = hit?.closest<HTMLElement>(".rs-tabs");
+    const paneId = tabsEl?.closest<HTMLElement>(".rs-pane")?.dataset.rsPaneId;
+    const lastKey = paneId ? rightSidebarTabsState().panes[paneId]?.tabKeys.slice(-1)[0] : undefined;
+    if (paneId && lastKey && !(paneId === fromPaneId && lastKey === key)) {
+      drop = { paneId, key: lastKey, after: true };
+      setSidebarTabDrop(drop);
+      return;
+    }
+    drop = null;
+    setSidebarTabDrop(null);
+  };
+
+  const onUp = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId || finished) return;
+    if (!started) {
+      cleanup();
+      return;
+    }
+    const target = drop;
+    cleanup();
+    sidebarTabClickSuppressed = true;
+    setTimeout(() => { sidebarTabClickSuppressed = false; }, 0);
+    if (!target) return;
+    const state = rightSidebarTabsState();
+    const from = state.panes[fromPaneId];
+    const to = state.panes[target.paneId];
+    if (!from || !to) return;
+    prepareTab(fromPaneId, key);
+    if (target.paneId === fromPaneId) {
+      if (from.activeKey && from.activeKey !== key) prepareTab(fromPaneId, from.activeKey);
+    } else if (to.activeKey && to.activeKey !== key) {
+      prepareTab(target.paneId, to.activeKey);
+    }
+    const index = rightSidebarTabDropIndex(state, fromPaneId, key, target.paneId, target.key, target.after);
+    if (index !== null) moveRightSidebarTab(fromPaneId, key, target.paneId, index);
+  };
+
+  const onCancel = (ev: PointerEvent) => {
+    if (ev.pointerId === pointerId) cleanup();
+  };
+
+  activeSidebarTabDragCleanup = cleanup;
+  doc.addEventListener("pointermove", onMove);
+  doc.addEventListener("pointerup", onUp);
+  doc.addEventListener("pointercancel", onCancel);
+}
+
 function RightSidebarTabPane(props: {
   paneId: string;
   itemByKey: () => Map<string, SidebarItem>;
@@ -522,6 +651,50 @@ function RightSidebarTabPane(props: {
     prepareTab(key);
     splitRightSidebarTab(props.paneId, key, "right");
   };
+  let tabsEl: HTMLDivElement | undefined;
+  const keepActiveTabVisible = () => {
+    const el = tabsEl;
+    const key = activeKey();
+    const count = pane()?.tabKeys.length ?? 0;
+    if (!el || !key || count === 0) return;
+    queueMicrotask(() => {
+      if (!tabsEl || tabsEl !== el) return;
+      const tab = [...el.querySelectorAll<HTMLElement>(".rs-tab")]
+        .find((candidate) => candidate.dataset.rsTabKey === key);
+      if (!tab) return;
+      const splitButton = el.querySelector<HTMLElement>(".rs-tab-split");
+      const style = getComputedStyle(el);
+      const paddingStart = parseFloat(style.paddingLeft) || 0;
+      const paddingEnd = parseFloat(style.paddingRight) || 0;
+      const usableRight = Math.max(1, el.clientWidth - (splitButton?.offsetWidth ?? 0) - paddingEnd - 4);
+      const stripRect = el.getBoundingClientRect();
+      const tabRect = tab.getBoundingClientRect();
+      const contentLeft = tabRect.left - stripRect.left + el.scrollLeft;
+      const contentRight = contentLeft + tabRect.width;
+      if (contentLeft - paddingStart < el.scrollLeft) {
+        el.scrollLeft = Math.max(0, contentLeft - paddingStart);
+      } else if (contentRight > el.scrollLeft + usableRight) {
+        el.scrollLeft = contentRight - usableRight;
+      }
+    });
+  };
+  createEffect(keepActiveTabVisible);
+  const onTabsWheel: JSX.EventHandlerUnion<HTMLDivElement, WheelEvent> = (event) => {
+    const el = event.currentTarget;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+    event.preventDefault();
+    el.scrollLeft += event.deltaY;
+  };
+  const tabClass = (key: string) => {
+    const drag = sidebarTabDrag();
+    const drop = sidebarTabDrop();
+    return {
+      "rs-tab-dragging": drag?.paneId === props.paneId && drag.key === key,
+      "rs-tab-drop-before": drop?.paneId === props.paneId && drop.key === key && !drop.after,
+      "rs-tab-drop-after": drop?.paneId === props.paneId && drop.key === key && drop.after,
+    };
+  };
   return (
     <div
       class="rs-pane"
@@ -529,16 +702,32 @@ function RightSidebarTabPane(props: {
       data-rs-pane-id={props.paneId}
       onPointerDown={() => focusRightSidebarPane(props.paneId)}
     >
-      <div class="rs-tabs" role="tablist" aria-label={t("right-sidebar-sidebar")}>
+      <div
+        ref={tabsEl}
+        class="rs-tabs"
+        role="tablist"
+        aria-label={t("right-sidebar-sidebar")}
+        onWheel={onTabsWheel}
+      >
         <For each={pane()?.tabKeys ?? []}>
           {(key) => {
             const item = () => props.itemByKey().get(key);
             return (
               <div
                 class="rs-tab"
-                classList={{ active: activeKey() === key }}
+                classList={{
+                  active: activeKey() === key,
+                  ...tabClass(key),
+                }}
                 data-rs-tab-key={key}
                 data-rs-tab-pane={props.paneId}
+                onPointerDown={(event) => startRightSidebarTabDrag(event, props.paneId, key, prepareTab)}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    close(key);
+                  }
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   props.onMenu({ paneId: props.paneId, key, x: event.clientX, y: event.clientY });
@@ -551,7 +740,10 @@ function RightSidebarTabPane(props: {
                   aria-selected={activeKey() === key}
                   tabIndex={activeKey() === key ? 0 : -1}
                   title={item() ? sidebarTabLabel(item()!) : undefined}
-                  onClick={() => activate(key)}
+                  onClick={() => {
+                    if (sidebarTabClickSuppressed) return;
+                    activate(key);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -692,6 +884,7 @@ function RightSidebarTabsView(props: {
   const [menu, setMenu] = createSignal<RightSidebarTabMenuState | null>(null);
   let menuEl: HTMLDivElement | undefined;
 
+  onCleanup(() => cancelRightSidebarTabDrag());
   const prepareTab = (paneId: string, key: string) => {
     const item = itemByKey().get(key);
     if (item) props.prepareSurface(paneSurfaceKey(paneId, item));
@@ -702,7 +895,11 @@ function RightSidebarTabsView(props: {
     setMenu(null);
   };
   const move = (menuState: RightSidebarTabMenuState, toPaneId: string) => {
+    const destination = rightSidebarTabsState().panes[toPaneId];
     prepareTab(menuState.paneId, menuState.key);
+    if (destination?.activeKey && destination.activeKey !== menuState.key) {
+      prepareTab(toPaneId, destination.activeKey);
+    }
     moveRightSidebarTab(menuState.paneId, menuState.key, toPaneId);
     setMenu(null);
   };

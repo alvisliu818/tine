@@ -152,6 +152,30 @@ it("splits panes from the tab menu, moves and closes tabs without losing the und
   }
 });
 
+it("closes a tab on middle click and scrolls an overflowing tab strip with the wheel", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(twoItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    const strip = root.querySelector<HTMLElement>(".rs-tabs")!;
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 420 });
+    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 160 });
+    strip.scrollLeft = 0;
+    strip.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 72, deltaX: 0 }));
+    expect(strip.scrollLeft).toBe(72);
+
+    const blockTab = [...root.querySelectorAll<HTMLElement>(".rs-tab")]
+      .find((el) => el.dataset.rsTabKey === "block:tabs-second")!;
+    blockTab.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    await tick();
+    expect(rightSidebar()).toHaveLength(1);
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+  } finally {
+    dispose();
+  }
+});
+
 it("closing the last tab of an item removes it from the right sidebar", async () => {
   await bindTestHost();
   const { root, dispose } = mount([twoItems[0]!]);

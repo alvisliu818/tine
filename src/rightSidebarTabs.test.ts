@@ -9,6 +9,7 @@ import {
   orderedRightSidebarPaneIds,
   resetRightSidebarTabsForTests,
   revealRightSidebarTab,
+  rightSidebarTabDropIndex,
   rightSidebarTabKeyReferenced,
   rightSidebarTabsMode,
   rightSidebarTabsState,
@@ -118,6 +119,26 @@ it("moves a lone tab out of a pane and collapses that pane; activates/reveals an
   closeAllRightSidebarTabs();
   expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
   expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual([]);
+});
+
+it("computes drop indexes for reorders within a pane and moves across panes", () => {
+  syncRightSidebarTabs(["A", "B", "C"]);
+  const state = rightSidebarTabsState();
+  expect(rightSidebarTabDropIndex(state, "rs-main", "A", "rs-main", "C", true)).toBe(2);
+  expect(rightSidebarTabDropIndex(state, "rs-main", "C", "rs-main", "A", false)).toBe(0);
+  expect(rightSidebarTabDropIndex(state, "rs-main", "A", "rs-main", "B", false)).toBe(0);
+  expect(rightSidebarTabDropIndex(state, "rs-main", "C", "rs-main", "B", true)).toBe(2);
+
+  expect(moveRightSidebarTab("rs-main", "A", "rs-main", 2)).toBe(true);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["B", "C", "A"], activeKey: "A" });
+
+  const rightPane = splitRightSidebarTab("rs-main", "A", "right")!;
+  syncRightSidebarTabs(["A", "B", "C", "D"]);
+  const splitState = rightSidebarTabsState();
+  expect(rightSidebarTabDropIndex(splitState, "rs-main", "B", rightPane, "A", false)).toBe(0);
+  expect(rightSidebarTabDropIndex(splitState, "rs-main", "B", rightPane, "A", true)).toBe(1);
+  expect(rightSidebarTabDropIndex(splitState, "rs-main", "missing", rightPane, "A", false)).toBeNull();
+  expect(rightSidebarTabDropIndex(splitState, "rs-main", "B", rightPane, "missing", false)).toBeNull();
 });
 
 it("toggles the tabbed mode and resets it for tests", () => {

@@ -9918,6 +9918,7 @@ body.rs-resizing { user-select: none; }
   min-height: 32px;
   padding: 4px 6px 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
@@ -9925,7 +9926,7 @@ body.rs-resizing { user-select: none; }
 .rs-tabs::-webkit-scrollbar { display: none; }
 .rs-tab {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   align-items: center;
   gap: 2px;
   min-width: 42px;
@@ -9942,6 +9943,10 @@ body.rs-resizing { user-select: none; }
   background: var(--bg-primary);
   border-color: var(--border-color);
 }
+.rs-tab-dragging { opacity: 0.45; }
+.rs-tab-drop-before { box-shadow: inset 3px 0 0 var(--link-color); }
+.rs-tab-drop-after { box-shadow: inset -3px 0 0 var(--link-color); }
+body.rs-tab-dragging .rs-tab { cursor: grabbing; }
 .rs-tab-main {
   flex: 1 1 auto;
   min-width: 0;
@@ -9955,8 +9960,10 @@ body.rs-resizing { user-select: none; }
   text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: grab;
+  user-select: none;
 }
+.rs-tab-main:active { cursor: grabbing; }
 .rs-tab-close,
 .rs-tab-split {
   flex: none;
@@ -9984,10 +9991,14 @@ body.rs-resizing { user-select: none; }
   background: var(--bg-tertiary);
 }
 .rs-tab-split {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
   align-self: center;
   width: 24px;
   height: 24px;
   margin-inline-start: auto;
+  background: var(--bg-secondary);
   font-size: 14px;
 }
 .rs-tab-split:disabled { opacity: 0.35; cursor: default; }
