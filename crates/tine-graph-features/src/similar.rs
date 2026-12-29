@@ -750,35 +750,67 @@ impl SimilarIndex {
         }
         drop(block_postings);
 
-        for i in 0..count {
-            let Some(a) = &self.pages[i].minhash else {
+        // MinHash candidates: two signatures can only reach the near threshold
+        // when they agree on at least `min_equal` of the K positions. Partition
+        // the positions into K - min_equal + 1 disjoint bands: by pigeonhole,
+        // any such pair shares an identical band, so grouping pages per band
+        // finds every candidate without an all-pairs O(pages^2 * K) scan.
+        let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
+        let band_count = MINHASH_K.saturating_sub(min_equal) + 1;
+        let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
+            (0..band_count).map(|_| HashMap::new()).collect();
+        for (index, page) in self.pages.iter().enumerate() {
+            let Some(signature) = &page.minhash else {
                 continue;
             };
-            for j in (i + 1)..count {
-                let b = &self.pages[j];
-                let Some(other) = &b.minhash else {
-                    continue;
-                };
-                if self.pages[i].key == b.key {
+            for (band, bucket) in band_buckets.iter_mut().enumerate() {
+                let start = band * MINHASH_K / band_count;
+                let end = (band + 1) * MINHASH_K / band_count;
+                bucket
+                    .entry(minhash_band_key(signature, start, end))
+                    .or_default()
+                    .push(index as u32);
+            }
+        }
+        for bucket in &band_buckets {
+            for postings in bucket.values() {
+                if postings.len() < 2 {
                     continue;
                 }
-                if self.pages[i].exact_hash == b.exact_hash
-                    && self.pages[i].body_chars == b.body_chars
-                {
-                    continue;
-                }
-                let equal = a
-                    .iter()
-                    .zip(other.iter())
-                    .filter(|(left, right)| left == right)
-                    .count();
-                if (equal as f32 / MINHASH_K as f32) >= NEAR_THRESHOLD
-                    && candidate_bits.set(i, j)
-                {
-                    candidates.push((i as u32, j as u32));
+                for x in 0..postings.len() {
+                    let i = postings[x] as usize;
+                    let a = &self.pages[i];
+                    let Some(signature_a) = &a.minhash else {
+                        continue;
+                    };
+                    for y in (x + 1)..postings.len() {
+                        let j = postings[y] as usize;
+                        let b = &self.pages[j];
+                        let Some(signature_b) = &b.minhash else {
+                            continue;
+                        };
+                        if a.key == b.key {
+                            continue;
+                        }
+                        if a.exact_hash == b.exact_hash && a.body_chars == b.body_chars {
+                            continue;
+                        }
+                        if !candidate_bits.set(i, j) {
+                            continue;
+                        }
+                        let equal = signature_a
+                            .iter()
+                            .zip(signature_b.iter())
+                            .filter(|(left, right)| left == right)
+                            .count();
+                        if (equal as f32 / MINHASH_K as f32) >= NEAR_THRESHOLD {
+                            candidates.push((i as u32, j as u32));
+                        }
+                    }
                 }
             }
         }
+        drop(band_buckets);
 
         for &(left, right) in &candidates {
             let i = left as usize;
@@ -1980,6 +2012,15 @@ fn is_stopword(word: &str) -> bool {
     )
 }
 
+fn minhash_band_key(signature: &[u64; MINHASH_K], start: usize, end: usize) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &value in &signature[start..end] {
+        hash ^= value.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash = hash.rotate_left(27).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn minhash_signature(tokens: &[u64]) -> Option<[u64; MINHASH_K]> {
     if tokens.len() < 3 {
         return None;
@@ -2019,6 +2060,41 @@ mod tests {
             .collect();
         let (graph, _) = WholeGraph::from_files(files, Vec::new(), true).unwrap();
         SimilarIndex::build_with_options(&graph, ignore_blank)
+    }
+
+    #[test]
+    fn minhash_bands_cover_every_threshold_pair() {
+        let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
+        let band_count = MINHASH_K - min_equal + 1;
+        let ranges: Vec<(usize, usize)> = (0..band_count)
+            .map(|band| {
+                (
+                    band * MINHASH_K / band_count,
+                    (band + 1) * MINHASH_K / band_count,
+                )
+            })
+            .collect();
+        let mut signature = [0u64; MINHASH_K];
+        for (index, value) in signature.iter_mut().enumerate() {
+            *value = index as u64;
+        }
+        // Exactly `min_equal` equal positions must always share a full band.
+        let mut other = signature;
+        for slot in other.iter_mut().skip(MINHASH_K - min_equal) {
+            *slot += 1000;
+        }
+        assert!(
+            ranges.iter().any(|&(start, end)| {
+                minhash_band_key(&signature, start, end)
+                    == minhash_band_key(&other, start, end)
+            }),
+            "signatures agreeing on {min_equal} positions must share a band"
+        );
+        assert_eq!(
+            band_count,
+            MINHASH_K - min_equal + 1,
+            "pigeonhole band count must remain exact"
+        );
     }
 
     #[test]
