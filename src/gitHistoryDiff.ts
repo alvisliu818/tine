@@ -37,6 +37,8 @@ export interface GitSplitRow {
  * is padded with `null` placeholders. */
 export function splitDiffRows(rows: readonly GitDiffRow[]): GitSplitRow[] {
   const paired: GitSplitRow[] = [];
+  const removed: GitDiffRow[] = [];
+  const added: GitDiffRow[] = [];
   let index = 0;
   while (index < rows.length) {
     const row = rows[index];
@@ -45,8 +47,8 @@ export function splitDiffRows(rows: readonly GitDiffRow[]): GitSplitRow[] {
       index++;
       continue;
     }
-    const removed: GitDiffRow[] = [];
-    const added: GitDiffRow[] = [];
+    removed.length = 0;
+    added.length = 0;
     while (index < rows.length && rows[index].kind !== "same") {
       const current = rows[index++];
       if (current.kind === "removed") removed.push(current);
@@ -78,29 +80,37 @@ type MiddleOp =
   | { kind: "removed"; text: string }
   | { kind: "added"; text: string };
 
-function middleOps(oldLines: string[], newLines: string[]): MiddleOp[] {
-  const n = oldLines.length;
-  const m = newLines.length;
+function middleOps(
+  oldLines: string[],
+  newLines: string[],
+  oldStart: number,
+  oldEnd: number,
+  newStart: number,
+  newEnd: number,
+): MiddleOp[] {
+  const n = oldEnd - oldStart;
+  const m = newEnd - newStart;
   const ops: MiddleOp[] = [];
   if (n === 0) {
-    for (const text of newLines) ops.push({ kind: "added", text });
+    for (let j = newStart; j < newEnd; j++) ops.push({ kind: "added", text: newLines[j] });
     return ops;
   }
   if (m === 0) {
-    for (const text of oldLines) ops.push({ kind: "removed", text });
+    for (let i = oldStart; i < oldEnd; i++) ops.push({ kind: "removed", text: oldLines[i] });
     return ops;
   }
   if (n * m > MAX_DP_CELLS) {
-    for (const text of oldLines) ops.push({ kind: "removed", text });
-    for (const text of newLines) ops.push({ kind: "added", text });
+    for (let i = oldStart; i < oldEnd; i++) ops.push({ kind: "removed", text: oldLines[i] });
+    for (let j = newStart; j < newEnd; j++) ops.push({ kind: "added", text: newLines[j] });
     return ops;
   }
   const width = m + 1;
   const table = new Uint32Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
+    const oldText = oldLines[oldStart + i];
     for (let j = m - 1; j >= 0; j--) {
       const at = i * width + j;
-      table[at] = oldLines[i] === newLines[j]
+      table[at] = oldText === newLines[newStart + j]
         ? table[(i + 1) * width + j + 1] + 1
         : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
     }
@@ -108,38 +118,58 @@ function middleOps(oldLines: string[], newLines: string[]): MiddleOp[] {
   let i = 0;
   let j = 0;
   while (i < n || j < m) {
-    if (i < n && j < m && oldLines[i] === newLines[j]) {
-      ops.push({ kind: "same", text: oldLines[i] });
+    if (i < n && j < m && oldLines[oldStart + i] === newLines[newStart + j]) {
+      ops.push({ kind: "same", text: oldLines[oldStart + i] });
       i++;
       j++;
     } else if (i < n && (j === m || table[(i + 1) * width + j] >= table[i * width + j + 1])) {
       // Removals first on a tie, so a replaced line reads "- old" then "+ new".
-      ops.push({ kind: "removed", text: oldLines[i] });
+      ops.push({ kind: "removed", text: oldLines[oldStart + i] });
       i++;
     } else {
-      ops.push({ kind: "added", text: newLines[j] });
+      ops.push({ kind: "added", text: newLines[newStart + j] });
       j++;
     }
   }
   return ops;
 }
 
-function middleCounts(oldLines: string[], newLines: string[]): { added: number; removed: number; same: number } {
-  const n = oldLines.length;
-  const m = newLines.length;
+function middleCounts(
+  oldLines: string[],
+  newLines: string[],
+  oldStart: number,
+  oldEnd: number,
+  newStart: number,
+  newEnd: number,
+): { added: number; removed: number; same: number } {
+  const n = oldEnd - oldStart;
+  const m = newEnd - newStart;
   if (n === 0) return { added: m, removed: 0, same: 0 };
   if (m === 0) return { added: 0, removed: n, same: 0 };
   if (n * m > MAX_DP_CELLS) return { added: m, removed: n, same: 0 };
   // Counts only need the LCS length; two rolling rows use O(min(n,m)) memory
   // instead of the full backtracking table.
-  const a = n <= m ? oldLines : newLines;
-  const b = n <= m ? newLines : oldLines;
-  const width = b.length + 1;
+  let a = oldLines;
+  let aStart = oldStart;
+  let aLength = n;
+  let b = newLines;
+  let bStart = newStart;
+  let bLength = m;
+  if (n > m) {
+    a = newLines;
+    aStart = newStart;
+    aLength = m;
+    b = oldLines;
+    bStart = oldStart;
+    bLength = n;
+  }
+  const width = bLength + 1;
   let previous = new Uint32Array(width);
   let current = new Uint32Array(width);
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = a[i - 1] === b[j - 1]
+  for (let i = 1; i <= aLength; i++) {
+    const aText = a[aStart + i - 1];
+    for (let j = 1; j <= bLength; j++) {
+      current[j] = aText === b[bStart + j - 1]
         ? previous[j - 1]! + 1
         : Math.max(previous[j]!, current[j - 1]!);
     }
@@ -147,7 +177,7 @@ function middleCounts(oldLines: string[], newLines: string[]): { added: number; 
     previous = current;
     current = swap;
   }
-  const lcs = previous[b.length]!;
+  const lcs = previous[bLength]!;
   return { added: m - lcs, removed: n - lcs, same: lcs };
 }
 
@@ -174,7 +204,7 @@ export function diffLines(oldText: string, newText: string): GitDiffResult {
     rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
     same++;
   }
-  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
+  for (const op of middleOps(oldLines, newLines, prefix, endOld, prefix, endNew)) {
     if (op.kind === "same") {
       rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: op.text });
       same++;
@@ -208,7 +238,7 @@ export function diffLineCounts(oldText: string, newText: string): { added: numbe
     endOld--;
     endNew--;
   }
-  const middle = middleCounts(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew));
+  const middle = middleCounts(oldLines, newLines, prefix, endOld, prefix, endNew);
   return {
     added: middle.added,
     removed: middle.removed,
