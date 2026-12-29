@@ -2151,6 +2151,21 @@ fn block_positions(seq: &[(u64, u32)]) -> HashMap<u64, Vec<u32>> {
     positions
 }
 
+fn block_positions_for(seq: &[(u64, u32)], wanted: &HashSet<u64>) -> HashMap<u64, Vec<u32>> {
+    let mut positions: HashMap<u64, Vec<u32>> =
+        HashMap::with_capacity(wanted.len().min(seq.len()));
+    for (index, &(hash, _)) in seq.iter().enumerate() {
+        if !wanted.contains(&hash) {
+            continue;
+        }
+        positions
+            .entry(hash)
+            .or_default()
+            .push(index as u32);
+    }
+    positions
+}
+
 /// Longest contiguous run of identical block hashes between `seq` and the
 /// positions of the other page's block sequence. Returns (blocks, characters)
 /// of the run with the most matched characters. Cost O(matching index pairs).
@@ -2239,8 +2254,8 @@ pub fn block_sequence_matches(
         if !page_seq.iter().any(|(hash, _)| pasted_hashes.contains(hash)) {
             continue;
         }
-        let (run_blocks, run_chars) =
-            longest_common_block_run(&pasted_seq, &block_positions(&page_seq));
+        let page_positions = block_positions_for(&page_seq, &pasted_hashes);
+        let (run_blocks, run_chars) = longest_common_block_run(&pasted_seq, &page_positions);
         if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
             continue;
         }
