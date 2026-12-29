@@ -140,6 +140,31 @@ describe("the conflict overview", () => {
     expect(host.querySelector(".conflict-overview-empty")!.textContent).toContain("No conflicts");
     dispose();
   });
+
+  it("renders long conflict groups in chunks and reveals the rest on demand", async () => {
+    const queue: ConflictObject[] = Array.from({ length: 130 }, (_, index) => ({
+      ...copyObject,
+      id: `copy:pages/Plan-${index}.md`,
+      page_name: `Plan ${index}`,
+      sides: [
+        { role: "mine", label: "This device", path: `pages/Plan-${index}.md` },
+        { role: "theirs", label: "sync copy", path: `pages/Plan-${index}.sync-conflict.md` },
+      ],
+    }));
+    vi.spyOn(backend(), "conflictInventory").mockResolvedValue({ sync_conflicts: [], vcs_markers: [], queue });
+    setConflictInventory({ sync_conflicts: [], vcs_markers: [], queue });
+    const router = { openPageTarget: vi.fn() } as unknown as PaneRouter;
+    const { host, dispose } = mount(() => <ConflictOverview router={router} />);
+    await settle();
+    expect(host.querySelectorAll(".conflict-overview-row")).toHaveLength(100);
+    const more = host.querySelector("[data-conflict-overview-show-more]") as HTMLButtonElement;
+    expect(more.textContent).toContain("30");
+    more.click();
+    await tick();
+    expect(host.querySelectorAll(".conflict-overview-row")).toHaveLength(130);
+    expect(host.querySelector("[data-conflict-overview-show-more]")).toBeNull();
+    dispose();
+  });
 });
 
 describe("the sidebar conflict badge", () => {

@@ -223,3 +223,4 @@ conflicts-prose-dated-copy = Sync copy · { $month } { $day }{ $year ->
 conflicts-prose-local-side = Local side
 conflicts-prose-merged-side = Merged-in side
 conflicts-prose-conflict-copy = Conflict copy
+conflict-overview-show-more = Show { $count } more

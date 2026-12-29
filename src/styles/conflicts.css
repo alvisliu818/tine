@@ -549,3 +549,11 @@
   align-self: center;
   margin: 8px 0;
 }
+
+.conflict-overview-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+.conflict-overview-show-more {
+  margin-top: 10px;
+}

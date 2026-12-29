@@ -208,3 +208,4 @@ conflicts-prose-dated-copy = 同步副本 · { $year ->
 conflicts-prose-local-side = 本地一方
 conflicts-prose-merged-side = 合入一方
 conflicts-prose-conflict-copy = 冲突副本
+conflict-overview-show-more = 再显示 { $count } 项

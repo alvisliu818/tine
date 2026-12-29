@@ -10666,3 +10666,8 @@ html.tine-embed-shading-accent .embed-block {
   content-visibility: auto;
   contain-intrinsic-size: auto 56px;
 }
+
+.import-conflict-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}

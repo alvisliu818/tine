@@ -465,6 +465,7 @@ export interface MessageArgs {
   "conflict-overview-open-the-page-to-resolve-it-shift-click": {};
   "conflict-overview-opening-file": {};
   "conflict-overview-orphan-source": { "tag": string | number };
+  "conflict-overview-show-more": { "count": string | number };
   "conflict-overview-sync-conflict-copies": {};
   "conflict-overview-unsaved-drafts": {};
   "conflict-overview-version-control-merge-markers": {};

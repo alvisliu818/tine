@@ -1,5 +1,5 @@
 import { msg, t, render, type Msg } from "../i18n";
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { bindingOwner, readOwned, writeOwned } from "../owned";
 import type { PaneRouter } from "../router";
@@ -44,8 +44,19 @@ function copyPath(conflict: ConflictObject): string | undefined {
   return conflict.sides.find((s) => s.role === "theirs")?.path ?? undefined;
 }
 
+const OVERVIEW_GROUP_PAGE_SIZE = 100;
+const OVERVIEW_GROUP_PAGE_STEP = 200;
+
 export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
   let alive = true;
+  const [groupLimits, setGroupLimits] = createSignal<Record<string, number>>({});
+  const groupLimit = (source: ConflictSource) => groupLimits()[source] ?? OVERVIEW_GROUP_PAGE_SIZE;
+  const showMoreRows = (source: ConflictSource) => {
+    setGroupLimits((current) => ({
+      ...current,
+      [source]: (current[source] ?? OVERVIEW_GROUP_PAGE_SIZE) + OVERVIEW_GROUP_PAGE_STEP,
+    }));
+  };
   onCleanup(() => { alive = false; });
   onMount(() => void refreshSyncConflicts());
   const discardCopy = async (path: string, pageName: string) => {
@@ -90,13 +101,15 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
           {(group) => {
             // A live draft is not on disk, so it is not in the derived queue.
             const rows = () => group.source === "live-save" ? liveConflictObjects() : conflictQueue().filter((c) => c.source === group.source);
+            const shownRows = () => rows().slice(0, groupLimit(group.source));
+            const hiddenRows = () => Math.max(0, rows().length - shownRows().length);
             const extra = () => (group.source === "sync-copy" ? orphans() : []);
             return (
               <Show when={rows().length || extra().length}>
                 <section class="conflict-overview-group" aria-label={render(group.title)}>
                   <h2>{render(group.title)}</h2>
                   <Show when={group.source === "duplicate-name"}><p>{t("conflict-overview-name-order")}</p></Show>
-                  <For each={rows()}>
+                  <For each={shownRows()}>
                     {(conflict) => (
                       <div class="conflict-overview-row">
                         <button
@@ -128,6 +141,16 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
                       </div>
                     )}
                   </For>
+                  <Show when={hiddenRows() > 0}>
+                    <button
+                      type="button"
+                      class="settings-btn conflict-overview-show-more"
+                      data-conflict-overview-show-more
+                      onClick={() => showMoreRows(group.source)}
+                    >
+                      {t("conflict-overview-show-more", { count: String(Math.min(OVERVIEW_GROUP_PAGE_STEP, hiddenRows())) })}
+                    </button>
+                  </Show>
                   <For each={extra()}>
                     {(copy) => (
                       <div class="conflict-overview-row">
