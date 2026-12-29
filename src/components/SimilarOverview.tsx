@@ -262,14 +262,16 @@ function OverviewDialog(): JSX.Element {
     if (signatures.some((signature) => signature === undefined)) return null;
     return signatures.every((signature) => signature === signatures[0]) ? "same" : "different";
   };
-  const shownClusters = createMemo(() => {
+  const sortedClusters = createMemo(() => {
     const relation = relationFilter();
     if (relation === "topic" || relation === "twin") return [];
-    const matched = matchedClusters().filter((cluster) => relation === "all" || cluster.relation === relation);
+    const pool = clusters().filter((cluster) =>
+      (relation === "all" || cluster.relation === relation)
+      && (!mergeableOnly() || mergeablePages(cluster.pages)));
     const sort = sortOrder();
-    if (sort === "default") return matched;
-    const sortKey = (cluster: typeof matched[number]) => cluster.pages[0]?.name ?? "";
-    return [...matched].sort((left, right) => {
+    if (sort === "default") return pool;
+    const sortKey = (cluster: typeof pool[number]) => cluster.pages[0]?.name ?? "";
+    return [...pool].sort((left, right) => {
       if (sort === "score") {
         return right.score - left.score
           || right.pages.length - left.pages.length
@@ -283,13 +285,21 @@ function OverviewDialog(): JSX.Element {
       return sortKey(left).localeCompare(sortKey(right)) || right.score - left.score;
     });
   });
-  const shownTopics = createMemo(() => {
-    if (relationFilter() === "exact" || relationFilter() === "near" || relationFilter() === "twin") return [];
-    const matched = matchedTopics();
+  const shownClusters = createMemo(() => {
+    const sorted = sortedClusters();
+    const needle = normalizedQuery();
+    if (!needle) return sorted;
+    const search = clusterSearch();
+    return sorted.filter((cluster) => search.get(cluster)?.some((name) => name.includes(needle)) ?? false);
+  });
+  const sortedTopics = createMemo(() => {
+    const relation = relationFilter();
+    if (relation === "exact" || relation === "near" || relation === "twin") return [];
+    const pool = topics().filter((pair) => !mergeableOnly() || mergeablePages([pair.a, pair.b]));
     const sort = sortOrder();
-    if (sort === "default" || sort === "pages") return matched;
-    const sortKey = (pair: typeof matched[number]) => pair.a.name;
-    return [...matched].sort((left, right) => {
+    if (sort === "default" || sort === "pages") return pool;
+    const sortKey = (pair: typeof pool[number]) => pair.a.name;
+    return [...pool].sort((left, right) => {
       if (sort === "score") {
         return right.score - left.score
           || sortKey(left).localeCompare(sortKey(right))
@@ -299,6 +309,13 @@ function OverviewDialog(): JSX.Element {
         || left.b.name.localeCompare(right.b.name)
         || right.score - left.score;
     });
+  });
+  const shownTopics = createMemo(() => {
+    const sorted = sortedTopics();
+    const needle = normalizedQuery();
+    if (!needle) return sorted;
+    const search = topicSearch();
+    return sorted.filter((pair) => search.get(pair)?.some((name) => name.includes(needle)) ?? false);
   });
   const [compare, setCompare] = createSignal<{ pair: SimilarComparePair; candidates: SimilarPageRef[] } | null>(null);
   const ignorePair = (a: SimilarPageRef, b: SimilarPageRef) => {
