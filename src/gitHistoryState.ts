@@ -6,8 +6,11 @@ export interface GitHistoryTarget {
   path: string;
   /** `"block"` queries the persisted block subtree history inside `path`. */
   kind?: "page" | "block";
-  /** Persisted `id::` of the block when `kind === "block"`. */
+  /** Persisted `id::` of the block when `kind === "block"`.
+   *  Blocks without one fall back to their sibling-index path. */
   blockId?: string;
+  /** Sibling-index path from the page roots, used when the block has no `id::`. */
+  blockPath?: readonly number[];
 }
 
 // One page Git-history dialog per window; a graph-binding change closes it so

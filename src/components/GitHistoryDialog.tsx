@@ -129,7 +129,9 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   const versions = () => history()?.versions ?? [];
   const visibleVersions = createMemo(() => versions().slice(0, visibleVersionLimit()));
   const hiddenVersionCount = () => Math.max(0, versions().length - visibleVersions().length);
-  const blockId = () => props.target.kind === "block" ? props.target.blockId ?? null : null;
+  const isBlockTarget = () => props.target.kind === "block";
+  const blockId = () => isBlockTarget() ? props.target.blockId ?? null : null;
+  const blockPath = () => isBlockTarget() ? props.target.blockPath : undefined;
 
   const loadVersion = (version: GitHistoryVersion): Promise<PageGitFileContent> => {
     const key = versionKey(version);
@@ -138,12 +140,14 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     const target = backend();
     const durable = blockId();
     let request: Promise<PageGitFileContent>;
-    if (durable) {
+    if (durable || blockPath()?.length) {
       const readVersion = target.blockGitVersion;
       if (typeof readVersion !== "function") {
         return Promise.reject(new Error(t("git-history-unsupported")));
       }
-      request = readVersion.call(target, props.target.path, durable, version.rev);
+      request = durable
+        ? readVersion.call(target, props.target.path, durable, version.rev)
+        : readVersion.call(target, props.target.path, "", version.rev, blockPath());
     } else {
       const readVersion = target.pageGitVersion;
       if (typeof readVersion !== "function") {
@@ -245,15 +249,21 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     }));
     const targetBackend = backend();
     const durable = blockId();
-    const readHistory = durable ? targetBackend.blockGitHistory : targetBackend.pageGitHistory;
+    const isBlock = isBlockTarget();
+    const hasPathLocator = !!blockPath()?.length;
+    const readHistory = isBlock ? targetBackend.blockGitHistory : targetBackend.pageGitHistory;
     if (typeof readHistory !== "function") {
       setLoading(false);
       setLoadError(t("git-history-unsupported"));
       return;
     }
     const token = ++loadSerial;
-    const request = durable
-      ? targetBackend.blockGitHistory!.call(targetBackend, props.target.path, durable)
+    const request = isBlock
+      ? durable
+        ? targetBackend.blockGitHistory!.call(targetBackend, props.target.path, durable)
+        : hasPathLocator
+          ? targetBackend.blockGitHistory!.call(targetBackend, props.target.path, "", undefined, blockPath())
+          : targetBackend.pageGitHistory!.call(targetBackend, props.target.path)
       : targetBackend.pageGitHistory!.call(targetBackend, props.target.path);
     void readOwned(owner, request).then((answer) => {
       if (token !== loadSerial || answer.kind === "stale") return;
@@ -340,7 +350,9 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
           <div class="git-history-heading">
             <span class="git-history-title">{t("git-history-title", { name: props.target.name })}</span>
             <span class="git-history-path">
-              {blockId() ? `${props.target.path} · ${blockId()}` : props.target.path}
+              {isBlockTarget()
+                ? `${props.target.path} · ${blockId() ?? blockPath()?.join(".") ?? ""}`
+                : props.target.path}
             </span>
           </div>
           <button type="button" class="similar-overview-close" aria-label={t("git-history-close")} onClick={closeGitHistory}>×</button>

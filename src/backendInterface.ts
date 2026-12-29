@@ -772,10 +772,11 @@ export interface Backend {
   pageGitHistory?(path: string, limit?: number): Promise<import("./backendTypes").PageGitHistory>;
   /** Read the text of one listed history version (`rev: null` = working tree). */
   pageGitVersion?(path: string, rev: string | null): Promise<import("./backendTypes").PageGitFileContent>;
-  /** Read-only history of one block (matched by persisted `id`) within its page file. */
-  blockGitHistory?(path: string, blockId: string, limit?: number): Promise<import("./backendTypes").PageGitHistory>;
+  /** Read-only history of one block within its page file: matched by persisted
+   *  `id`, or by sibling-index `blockPath` when the block has no durable id. */
+  blockGitHistory?(path: string, blockId: string, limit?: number, blockPath?: readonly number[]): Promise<import("./backendTypes").PageGitHistory>;
   /** Read the serialized subtree of one block at a listed history version. */
-  blockGitVersion?(path: string, blockId: string, rev: string | null): Promise<import("./backendTypes").PageGitFileContent>;
+  blockGitVersion?(path: string, blockId: string, rev: string | null, blockPath?: readonly number[]): Promise<import("./backendTypes").PageGitFileContent>;
   /** Call on leave, or explicitly from Mark page seen; never per edit. */
   markPageSeen(pageKey: string, path: string): Promise<void>;
   markGraphSeen(): Promise<void>;

@@ -1032,11 +1032,17 @@ class TauriBackend implements Backend {
   pageGitVersion(path: string, rev: string | null) {
     return this.call<import("./backendTypes").PageGitFileContent>("git_page_version", { path, rev });
   }
-  blockGitHistory(path: string, blockId: string, limit = 200) {
-    return this.call<import("./backendTypes").PageGitHistory>("git_block_history", { path, blockId, limit });
+  blockGitHistory(path: string, blockId: string, limit = 200, blockPath?: readonly number[]) {
+    const payload = blockPath?.length
+      ? { path, blockId, limit, blockPath }
+      : { path, blockId, limit };
+    return this.call<import("./backendTypes").PageGitHistory>("git_block_history", payload);
   }
-  blockGitVersion(path: string, blockId: string, rev: string | null) {
-    return this.call<import("./backendTypes").PageGitFileContent>("git_block_version", { path, blockId, rev });
+  blockGitVersion(path: string, blockId: string, rev: string | null, blockPath?: readonly number[]) {
+    const payload = blockPath?.length
+      ? { path, blockId, rev, blockPath }
+      : { path, blockId, rev };
+    return this.call<import("./backendTypes").PageGitFileContent>("git_block_version", payload);
   }
   markPageSeen(pageKey: string, path: string) {
     return this.call<void>("mark_page_seen", { pageKey, path });

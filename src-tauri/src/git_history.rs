@@ -369,6 +369,59 @@ fn normalize_block_id(block_id: &str) -> Result<&str, String> {
     Ok(block_id)
 }
 
+/// How a block is located inside each parsed page snapshot: by its persisted
+/// `id::` when present, otherwise by its sibling-index path from the page
+/// roots (a fallback for ordinary Markdown blocks that have no durable id).
+#[derive(Clone, Debug)]
+enum BlockLocator {
+    Id(String),
+    Path(Vec<usize>),
+}
+
+impl BlockLocator {
+    fn new(block_id: &str, block_path: Option<Vec<usize>>) -> Result<Self, String> {
+        if let Some(path) = block_path {
+            if !path.is_empty() {
+                if path.len() > 128 || path.iter().any(|&index| index > 1_000_000) {
+                    return Err("Git block history received an invalid block path".into());
+                }
+                return Ok(Self::Path(path));
+            }
+        }
+        Ok(Self::Id(normalize_block_id(block_id)?.to_string()))
+    }
+
+    fn cache_key(&self) -> String {
+        match self {
+            Self::Id(id) => format!("id:{id}"),
+            Self::Path(path) => {
+                let joined = path
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                format!("path:{joined}")
+            }
+        }
+    }
+
+    fn find<'a>(&self, blocks: &'a [DocBlock]) -> Option<&'a DocBlock> {
+        match self {
+            Self::Id(id) => find_block(blocks, id),
+            Self::Path(path) => find_block_at_path(blocks, path),
+        }
+    }
+}
+
+fn find_block_at_path<'a>(blocks: &'a [DocBlock], path: &[usize]) -> Option<&'a DocBlock> {
+    let (&first, rest) = path.split_first()?;
+    let mut block = blocks.get(first)?;
+    for &index in rest {
+        block = block.children.get(index)?;
+    }
+    Some(block)
+}
+
 fn find_block<'a>(blocks: &'a [DocBlock], block_id: &str) -> Option<&'a DocBlock> {
     for block in blocks {
         // Avoid materializing every block's property projection just to see
@@ -399,11 +452,11 @@ fn extracted_block_cache() -> &'static Mutex<HashMap<String, ExtractedBlockCache
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> {
+fn extract_block_text(path: &str, text: &str, locator: &BlockLocator) -> Option<String> {
     // Repeated views of the same worktree page (opening block history/version
     // again after edits nearby) can reuse the parsed subtree for identical
     // page text; committed versions also hit this before their rev cache cold.
-    let cache_key = format!("{}\0{}", path, block_id);
+    let cache_key = format!("{}\0{}", path, locator.cache_key());
     if let Ok(cache) = extracted_block_cache().lock() {
         if let Some(entry) = cache.get(&cache_key) {
             if entry.text == text {
@@ -411,30 +464,38 @@ fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> 
             }
         }
     }
-    let result = extract_block_text_uncached(path, text, block_id);
+    let result = extract_block_text_uncached(path, text, locator);
     if text.len() <= EXTRACTED_BLOCK_CACHE_MAX_TEXT {
         if let Ok(mut cache) = extracted_block_cache().lock() {
             if cache.len() >= EXTRACTED_BLOCK_CACHE_LIMIT && !cache.contains_key(&cache_key) {
                 cache.clear();
             }
-            cache.insert(cache_key, ExtractedBlockCacheEntry { text: text.to_string(), result: result.clone() });
+            cache.insert(
+                cache_key,
+                ExtractedBlockCacheEntry {
+                    text: text.to_string(),
+                    result: result.clone(),
+                },
+            );
         }
     }
     result
 }
 
-fn extract_block_text_uncached(path: &str, text: &str, block_id: &str) -> Option<String> {
+fn extract_block_text_uncached(path: &str, text: &str, locator: &BlockLocator) -> Option<String> {
     // Most page commits never mention the inspected block id; skip Markdown/
     // Org parsing (and subtree serialization) entirely for those snapshots.
-    if !text.contains(block_id) {
-        return None;
+    if let BlockLocator::Id(block_id) = locator {
+        if !text.contains(block_id) {
+            return None;
+        }
     }
     let document = if path.to_ascii_lowercase().ends_with(".org") {
         tine_core::org::parse_org(text)
     } else {
         tine_core::doc::parse(text)
     };
-    let block = find_block(&document.roots, block_id)?;
+    let block = locator.find(&document.roots)?;
     let only = tine_core::Document {
         pre_block: None,
         roots: vec![block.clone()],
@@ -451,7 +512,7 @@ fn blob_block_text(
     repo: &Repository,
     blob: Option<Oid>,
     path: &str,
-    block_id: &str,
+    locator: &BlockLocator,
     cache: &mut HashMap<Option<Oid>, Option<String>>,
 ) -> Result<Option<String>, String> {
     if let Some(cached) = cache.get(&blob) {
@@ -465,7 +526,7 @@ fn blob_block_text(
                 .map_err(|error| error.message().to_string())?;
             let text = std::str::from_utf8(blob.content())
                 .map_err(|_| "page content is not valid UTF-8".to_string())?;
-            extract_block_text(path, text, block_id)
+            extract_block_text(path, text, locator)
         }
     };
     cache.insert(blob, extracted.clone());
@@ -478,8 +539,29 @@ pub(crate) fn block_history(
     block_id: &str,
     limit: Option<u32>,
 ) -> Result<PageGitHistory, String> {
+    let locator = BlockLocator::new(block_id, None)?;
+    block_history_located(root, path, &locator, limit)
+}
+
+pub(crate) fn block_history_at(
+    root: &Path,
+    path: &str,
+    block_id: &str,
+    block_path: Option<Vec<usize>>,
+    limit: Option<u32>,
+) -> Result<PageGitHistory, String> {
+    let locator = BlockLocator::new(block_id, block_path)?;
+    block_history_located(root, path, &locator, limit)
+}
+
+fn block_history_located(
+    root: &Path,
+    path: &str,
+    locator: &BlockLocator,
+    limit: Option<u32>,
+) -> Result<PageGitHistory, String> {
     let relative = relative_page_path(path)?;
-    let block_id = normalize_block_id(block_id)?;
+    let locator_key = locator.cache_key();
     let limit = limit
         .map(|value| value as usize)
         .unwrap_or(DEFAULT_LIMIT)
@@ -508,7 +590,7 @@ pub(crate) fn block_history(
                 "block\0{}\0{}\0{}\0{}\0{}\0{}",
                 root.display(),
                 path,
-                block_id,
+                locator_key,
                 head,
                 limit,
                 worktree_has_block
@@ -527,7 +609,7 @@ pub(crate) fn block_history(
         let bytes = std::fs::read(root.join(&relative)).map_err(|error| error.to_string())?;
         let text =
             String::from_utf8(bytes).map_err(|_| "page content is not valid UTF-8".to_string())?;
-        if extract_block_text(path, &text, block_id).is_some() {
+        if extract_block_text(path, &text, locator).is_some() {
             worktree_has_block = true;
             versions.push(GitHistoryVersion {
                 rev: None,
@@ -552,7 +634,7 @@ pub(crate) fn block_history(
         "block\0{}\0{}\0{}\0{}\0{}\0{}",
         root.display(),
         path,
-        block_id,
+        locator_key,
         head,
         limit,
         worktree_has_block
@@ -597,8 +679,8 @@ pub(crate) fn block_history(
         if blob == parent_blob {
             continue;
         }
-        let block = blob_block_text(&repo, blob, path, block_id, &mut block_cache)?;
-        let parent_block = blob_block_text(&repo, parent_blob, path, block_id, &mut block_cache)?;
+        let block = blob_block_text(&repo, blob, path, locator, &mut block_cache)?;
+        let parent_block = blob_block_text(&repo, parent_blob, path, locator, &mut block_cache)?;
         if block == parent_block {
             continue;
         }
@@ -643,9 +725,31 @@ pub(crate) fn block_version(
     block_id: &str,
     rev: Option<&str>,
 ) -> Result<PageGitFileContent, String> {
-    let block_id = normalize_block_id(block_id)?;
+    let locator = BlockLocator::new(block_id, None)?;
+    block_version_located(root, path, &locator, rev)
+}
+
+pub(crate) fn block_version_at(
+    root: &Path,
+    path: &str,
+    block_id: &str,
+    block_path: Option<Vec<usize>>,
+    rev: Option<&str>,
+) -> Result<PageGitFileContent, String> {
+    let locator = BlockLocator::new(block_id, block_path)?;
+    block_version_located(root, path, &locator, rev)
+}
+
+fn block_version_located(
+    root: &Path,
+    path: &str,
+    locator: &BlockLocator,
+    rev: Option<&str>,
+) -> Result<PageGitFileContent, String> {
     let _ = relative_page_path(path)?;
-    let cache_key = rev.map(|rev| format!("{}\0{}\0{}\0{}", root.display(), path, block_id, rev));
+    let locator_key = locator.cache_key();
+    let cache_key =
+        rev.map(|rev| format!("{}\0{}\0{}\0{}", root.display(), path, locator_key, rev));
     if let Some(key) = &cache_key {
         if let Ok(cache) = block_version_cache().lock() {
             if let Some(cached) = cache.get(key) {
@@ -660,7 +764,7 @@ pub(crate) fn block_version(
             text: String::new(),
         }
     } else {
-        match extract_block_text(path, &content.text, block_id) {
+        match extract_block_text(path, &content.text, locator) {
             Some(text) => PageGitFileContent { exists: true, text },
             None => PageGitFileContent {
                 exists: false,
@@ -704,10 +808,14 @@ pub(crate) async fn git_block_history(
     path: String,
     block_id: String,
     limit: Option<u32>,
+    block_path: Option<Vec<usize>>,
     state: crate::state::GraphContext<'_>,
 ) -> Result<PageGitHistory, String> {
     let slot = crate::state::slot_for_context(&state)?;
-    crate::state::off_ui(move || block_history(&slot.root_key, &path, &block_id, limit)).await
+    crate::state::off_ui(move || {
+        block_history_at(&slot.root_key, &path, &block_id, block_path, limit)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -715,11 +823,14 @@ pub(crate) async fn git_block_version(
     path: String,
     block_id: String,
     rev: Option<String>,
+    block_path: Option<Vec<usize>>,
     state: crate::state::GraphContext<'_>,
 ) -> Result<PageGitFileContent, String> {
     let slot = crate::state::slot_for_context(&state)?;
-    crate::state::off_ui(move || block_version(&slot.root_key, &path, &block_id, rev.as_deref()))
-        .await
+    crate::state::off_ui(move || {
+        block_version_at(&slot.root_key, &path, &block_id, block_path, rev.as_deref())
+    })
+    .await
 }
 
 #[cfg(test)]

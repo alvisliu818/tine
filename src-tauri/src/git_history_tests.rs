@@ -361,3 +361,71 @@ fn block_history_finds_blocks_in_org_drawers_and_reports_empty_history() {
     assert!(missing.available);
     assert!(missing.versions.is_empty());
 }
+
+#[test]
+fn block_history_falls_back_to_tree_path_for_idless_blocks() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- beta\n  - beta child\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let edited = f.commit("edit beta", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha edited\n- beta edited\n  - beta child edited\n- gamma\n",
+        )
+        .unwrap();
+    });
+    fs::write(
+        f.root.join("pages/p.md"),
+        "- alpha edited\n- beta edited worktree\n  - beta child edited\n- gamma\n",
+    )
+    .unwrap();
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1]), None).unwrap();
+    assert!(history.available);
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(summaries, [None, Some("edit beta"), Some("create page")]);
+    assert_eq!(
+        history.versions[2].rev.as_deref(),
+        Some(created.to_string().as_str())
+    );
+    assert_eq!(
+        history.versions[1].rev.as_deref(),
+        Some(edited.to_string().as_str())
+    );
+
+    let worktree = block_version_at(&f.root, "pages/p.md", "", Some(vec![1]), None).unwrap();
+    assert!(worktree.exists);
+    assert!(worktree.text.contains("- beta edited worktree"));
+    assert!(worktree.text.contains("- beta child edited"));
+    assert!(!worktree.text.contains("- alpha edited"));
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(original.text.contains("- beta"));
+    assert!(!original.text.contains("- gamma"));
+    let missing = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![9]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(!missing.exists);
+    assert!(block_history_at(&f.root, "pages/p.md", "", Some(vec![1; 129]), None).is_err());
+}

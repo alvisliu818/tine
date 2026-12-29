@@ -1406,11 +1406,33 @@ function blockCompareActions(id: string): MenuAction[] {
   ];
 }
 
+/** Sibling-index path from the page roots to `id`, or null when the block
+ *  is detached from the loaded page. Used as the Git-history locator for
+ *  ordinary blocks that carry no persisted `id::`. */
+function blockOutlinePath(id: string, pageName: string): number[] | null {
+  const page = pageByName(pageName);
+  if (!page) return null;
+  const path: number[] = [];
+  let current = id;
+  for (;;) {
+    const node = docNode(current);
+    if (!node || node.page !== pageName) return null;
+    const siblings = node.parent ? docNode(node.parent)?.children : page.roots;
+    const index = siblings?.indexOf(current) ?? -1;
+    if (index < 0) return null;
+    path.unshift(index);
+    if (!node.parent) return path;
+    current = node.parent;
+  }
+}
+
 function blockGitHistoryActions(id: string): MenuAction[] {
   const durable = authoredBlockId(id);
   const pageName = docNode(id)?.page;
   const path = pageName ? pageByName(pageName)?.id : undefined;
-  if (!durable || !pageName || !path || typeof backend().blockGitHistory !== "function") return [];
+  if (!pageName || !path || typeof backend().blockGitHistory !== "function") return [];
+  const blockPath = durable ? null : blockOutlinePath(id, pageName);
+  if (!durable && !blockPath) return [];
   const open = async () => {
     const owner = graphOwner();
     const page = pageByName(pageName);
@@ -1423,9 +1445,10 @@ function blockGitHistoryActions(id: string): MenuAction[] {
     }
     const current = docNode(id);
     if (!current || current.page !== pageName) return;
-    const firstLine = current.raw.split("\n").map((line) => line.trim()).find(Boolean) ?? durable;
+    const firstLine = current.raw.split("\n").map((line) => line.trim()).find(Boolean) ?? durable ?? "";
     const name = firstLine.length > 48 ? `${firstLine.slice(0, 47)}…` : firstLine;
-    openGitHistory({ kind: "block", blockId: durable, name, path });
+    if (durable) openGitHistory({ kind: "block", blockId: durable, name, path });
+    else openGitHistory({ kind: "block", blockPath: blockPath!, name, path });
   };
   return [{ label: msg("page-git-history"), run: () => void open() }];
 }

@@ -1061,14 +1061,35 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     }
   });
 
-  it("hides block Git history when the block has no persisted id", () => {
+  it("offers block Git history by outline path when the block has no persisted id", () => {
     load(true);
     setDoc("pages", 0, "id", "pages/P.md");
     const dispose = mount(() => <ContextMenu />);
     try {
       openContextMenu(10, 10, "leaf");
-      expect(menuLabels()).not.toContain("Git history");
+      const findItem = () => [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((entry) => entry.textContent?.trim() === "Git history");
+      const item = findItem();
+      expect(item).toBeDefined();
+      item!.click();
+      expect(gitHistoryTarget()).toEqual({
+        kind: "block",
+        blockPath: [1],
+        name: "Leaf",
+        path: "pages/P.md",
+      });
+
+      closeGitHistory();
+      openContextMenu(10, 10, "child");
+      findItem()!.click();
+      expect(gitHistoryTarget()).toEqual({
+        kind: "block",
+        blockPath: [0, 0],
+        name: "Child",
+        path: "pages/P.md",
+      });
     } finally {
+      closeGitHistory();
       dispose();
     }
   });

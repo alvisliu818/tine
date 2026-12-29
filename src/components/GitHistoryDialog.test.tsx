@@ -211,6 +211,32 @@ it("loads block history and diffs the block subtree including descendants", asyn
   }
 });
 
+it("loads block history by outline path when the block has no persisted id", async () => {
+  const versions: GitHistoryVersion[] = [
+    { rev: null, short_rev: null, time: null, author: null, summary: null, exists: true },
+    { rev: "a".repeat(40), short_rev: "aaaaaaa", time: 1700000100, author: "Me", summary: "edit block", exists: true },
+  ];
+  const blockHistory = vi.spyOn(backend(), "blockGitHistory" as never).mockResolvedValue({
+    available: true, reason: null, versions, truncated: false,
+  });
+  const blockVersion = vi.spyOn(backend(), "blockGitVersion" as never) as unknown as Mock;
+  blockVersion.mockImplementation(async (_path: string, _blockId: string, rev: string | null) =>
+    rev === null
+      ? { exists: true, text: "- new text\n" }
+      : { exists: true, text: "- old text\n" });
+  const { host, dispose } = mount();
+  try {
+    openGitHistory({ name: "Leaf", path: "pages/Notes.md", kind: "block", blockPath: [1, 0] });
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(2));
+    expect(blockHistory).toHaveBeenCalledWith("pages/Notes.md", "", undefined, [1, 0]);
+    expect(host.querySelector(".git-history-path")?.textContent).toContain("pages/Notes.md · 1.0");
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("old text"));
+    expect(blockVersion).toHaveBeenCalledWith("pages/Notes.md", "", "a".repeat(40), [1, 0]);
+  } finally {
+    dispose();
+  }
+});
+
 it("renders huge diffs in chunks and loads more rows on demand", async () => {
   const rev = "f".repeat(40);
   const oldLines = Array.from({ length: 260 }, (_, i) => `line ${i}`).join("\n") + "\n";
