@@ -287,9 +287,12 @@ fn normalize_block_id(block_id: &str) -> Result<&str, String> {
 
 fn find_block<'a>(blocks: &'a [DocBlock], block_id: &str) -> Option<&'a DocBlock> {
     for block in blocks {
-        if block
-            .property("id")
-            .is_some_and(|value| value.trim() == block_id)
+        // Avoid materializing every block's property projection just to see
+        // whether it carries the requested id: the raw text must mention it.
+        if block.raw().contains(block_id)
+            && block
+                .property("id")
+                .is_some_and(|value| value.trim() == block_id)
         {
             return Some(block);
         }
