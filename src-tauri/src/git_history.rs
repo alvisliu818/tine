@@ -452,11 +452,9 @@ struct BlockInfo {
     after: Vec<String>,
 }
 
-#[derive(Clone)]
 struct BlockSnapshot {
     doc: tine_core::Document,
-    infos: Vec<BlockInfo>,
-    info_index: HashMap<String, usize>,
+    context: OnceLock<(Vec<BlockInfo>, HashMap<String, usize>)>,
 }
 
 fn block_path_cache_key(path: &[usize]) -> String {
@@ -534,25 +532,39 @@ fn collect_block_infos(
 
 impl BlockSnapshot {
     fn parse(path: &str, text: &str) -> Self {
-        let doc = parse_page_document(path, text);
-        let mut infos = Vec::new();
-        collect_block_infos(&doc.roots, &mut Vec::new(), &mut Vec::new(), &mut infos);
-        let info_index = infos
-            .iter()
-            .enumerate()
-            .map(|(index, info)| (block_path_cache_key(&info.path), index))
-            .collect();
         Self {
-            doc,
-            infos,
-            info_index,
+            doc: parse_page_document(path, text),
+            context: OnceLock::new(),
         }
     }
 
+    fn context(&self) -> &(Vec<BlockInfo>, HashMap<String, usize>) {
+        self.context.get_or_init(|| {
+            let mut infos = Vec::new();
+            collect_block_infos(
+                &self.doc.roots,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut infos,
+            );
+            let info_index = infos
+                .iter()
+                .enumerate()
+                .map(|(index, info)| (block_path_cache_key(&info.path), index))
+                .collect();
+            (infos, info_index)
+        })
+    }
+
     fn info(&self, path: &[usize]) -> Option<&BlockInfo> {
-        self.info_index
+        let (infos, info_index) = self.context();
+        info_index
             .get(&block_path_cache_key(path))
-            .and_then(|&index| self.infos.get(index))
+            .and_then(|&index| infos.get(index))
+    }
+
+    fn infos(&self) -> &[BlockInfo] {
+        &self.context().0
     }
 
     fn serialized(&self, path: &[usize]) -> Option<String> {
@@ -739,7 +751,7 @@ fn block_match_score(src: &BlockInfo, cand: &BlockInfo) -> f32 {
 fn align_block_info(source: &BlockInfo, target: &BlockSnapshot) -> Option<Vec<usize>> {
     let mut best_score = 0.0f32;
     let mut best_path = None;
-    for candidate in &target.infos {
+    for candidate in target.infos() {
         let score = block_match_score(source, candidate);
         if score > best_score + 1e-6 {
             best_score = score;
@@ -1186,10 +1198,19 @@ fn store_path_history_cache(
         cache.insert(history_key, history.clone());
     }
     if let Ok(mut cache) = path_lineage_cache().lock() {
-        if cache.len() >= HISTORY_CACHE_LIMIT {
+        if !cache.contains_key(&lineage_key) && cache.len() >= HISTORY_CACHE_LIMIT {
             cache.clear();
         }
-        cache.insert(lineage_key, mapping.clone());
+        match cache.get_mut(&lineage_key) {
+            Some(existing) => {
+                for (rev, path) in mapping {
+                    existing.entry(rev.clone()).or_insert_with(|| path.clone());
+                }
+            }
+            None => {
+                cache.insert(lineage_key, mapping.clone());
+            }
+        }
     }
 }
 
@@ -1308,56 +1329,47 @@ fn block_path_history(
     let head_snapshot = load_blob_snapshot(&repo, head_blob, path)?;
 
     let mut mapping = PathBlockMapping::new();
+    let Some(head_snapshot) = head_snapshot else {
+        let history = PageGitHistory {
+            available: true,
+            reason: None,
+            versions,
+            truncated: false,
+        };
+        store_path_history_cache(history_key, lineage_key, &history, &mapping);
+        return Ok((history, mapping));
+    };
     let (mut current_path, mut current_info, mut current_snapshot) = if worktree_has_block {
         let anchor = worktree_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.info(block_path))
             .cloned();
-        match (anchor, head_snapshot.clone()) {
-            (Some(anchor), Some(head_snapshot)) => {
-                let Some(head_path) = align_block_info(&anchor, &head_snapshot) else {
-                    let history = PageGitHistory {
-                        available: true,
-                        reason: None,
-                        versions,
-                        truncated: false,
-                    };
-                    store_path_history_cache(history_key, lineage_key, &history, &mapping);
-                    return Ok((history, mapping));
-                };
-                let info = head_snapshot.info(&head_path).cloned().unwrap_or(anchor);
-                (Some(head_path), Some(info), Some(head_snapshot))
-            }
-            (_, None) => {
-                let history = PageGitHistory {
-                    available: true,
-                    reason: None,
-                    versions,
-                    truncated: false,
-                };
-                store_path_history_cache(history_key, lineage_key, &history, &mapping);
-                return Ok((history, mapping));
-            }
-            (None, _) => (None, None, head_snapshot),
-        }
+        let Some(anchor) = anchor else {
+            let history = PageGitHistory {
+                available: true,
+                reason: None,
+                versions,
+                truncated: false,
+            };
+            store_path_history_cache(history_key, lineage_key, &history, &mapping);
+            return Ok((history, mapping));
+        };
+        let Some(head_path) = align_block_info(&anchor, &head_snapshot) else {
+            let history = PageGitHistory {
+                available: true,
+                reason: None,
+                versions,
+                truncated: false,
+            };
+            store_path_history_cache(history_key, lineage_key, &history, &mapping);
+            return Ok((history, mapping));
+        };
+        let info = head_snapshot.info(&head_path).cloned().unwrap_or(anchor);
+        (Some(head_path), Some(info), Some(head_snapshot))
     } else {
-        match head_snapshot {
-            Some(head_snapshot) => {
-                let info = head_snapshot.info(block_path).cloned();
-                match info {
-                    Some(info) => (Some(block_path.to_vec()), Some(info), Some(head_snapshot)),
-                    None => {
-                        let history = PageGitHistory {
-                            available: true,
-                            reason: None,
-                            versions,
-                            truncated: false,
-                        };
-                        store_path_history_cache(history_key, lineage_key, &history, &mapping);
-                        return Ok((history, mapping));
-                    }
-                }
-            }
+        let info = head_snapshot.info(block_path).cloned();
+        match info {
+            Some(info) => (Some(block_path.to_vec()), Some(info), Some(head_snapshot)),
             None => {
                 let history = PageGitHistory {
                     available: true,

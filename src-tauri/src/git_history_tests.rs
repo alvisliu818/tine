@@ -695,3 +695,52 @@ fn block_history_tracks_idless_block_when_parent_and_block_both_rewritten() {
     assert!(!original.text.contains("- sibling line"));
     assert!(!original.text.contains("- parent old"));
 }
+
+#[test]
+fn path_lineage_cache_merges_mappings_from_different_history_limits() {
+    let lineage_key = "test-lineage-cache-merge".to_string();
+    let first_history_key = "test-lineage-history-first".to_string();
+    let second_history_key = "test-lineage-history-second".to_string();
+    if let Ok(mut cache) = path_lineage_cache().lock() {
+        cache.remove(&lineage_key);
+    }
+    let history = PageGitHistory {
+        available: true,
+        reason: None,
+        versions: Vec::new(),
+        truncated: false,
+    };
+    let mut first = PathBlockMapping::new();
+    first.insert("1".repeat(40), Some(vec![1]));
+    let mut second = PathBlockMapping::new();
+    second.insert("2".repeat(40), Some(vec![2]));
+    store_path_history_cache(
+        first_history_key.clone(),
+        lineage_key.clone(),
+        &history,
+        &first,
+    );
+    store_path_history_cache(
+        second_history_key.clone(),
+        lineage_key.clone(),
+        &history,
+        &second,
+    );
+
+    let merged = path_lineage_cache()
+        .lock()
+        .unwrap()
+        .get(&lineage_key)
+        .cloned()
+        .unwrap();
+    assert_eq!(merged.get(&"1".repeat(40)), Some(&Some(vec![1])));
+    assert_eq!(merged.get(&"2".repeat(40)), Some(&Some(vec![2])));
+
+    if let Ok(mut cache) = page_history_cache().lock() {
+        cache.remove(&first_history_key);
+        cache.remove(&second_history_key);
+    }
+    if let Ok(mut cache) = path_lineage_cache().lock() {
+        cache.remove(&lineage_key);
+    }
+}
