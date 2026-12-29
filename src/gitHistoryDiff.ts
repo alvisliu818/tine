@@ -138,24 +138,28 @@ export function diffLines(oldText: string, newText: string): GitDiffResult {
   }
   let oldLine = 1;
   let newLine = 1;
-  for (let i = 0; i < prefix; i++) {
-    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
-  }
-  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
-    if (op.kind === "same") rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: op.text });
-    else if (op.kind === "removed") rows.push({ kind: "removed", oldLine: oldLine++, newLine: null, text: op.text });
-    else rows.push({ kind: "added", oldLine: null, newLine: newLine++, text: op.text });
-  }
-  for (let i = endOld; i < oldLines.length; i++) {
-    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
-  }
   let added = 0;
   let removed = 0;
   let same = 0;
-  for (const row of rows) {
-    if (row.kind === "added") added++;
-    else if (row.kind === "removed") removed++;
-    else same++;
+  for (let i = 0; i < prefix; i++) {
+    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
+    same++;
+  }
+  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
+    if (op.kind === "same") {
+      rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: op.text });
+      same++;
+    } else if (op.kind === "removed") {
+      rows.push({ kind: "removed", oldLine: oldLine++, newLine: null, text: op.text });
+      removed++;
+    } else {
+      rows.push({ kind: "added", oldLine: null, newLine: newLine++, text: op.text });
+      added++;
+    }
+  }
+  for (let i = endOld; i < oldLines.length; i++) {
+    rows.push({ kind: "same", oldLine: oldLine++, newLine: newLine++, text: oldLines[i] });
+    same++;
   }
   return { rows, added, removed, same };
 }
