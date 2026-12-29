@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffLines, splitDiffRows, splitVersionLines } from "./gitHistoryDiff";
+import { diffLineCounts, diffLines, splitDiffRows, splitVersionLines } from "./gitHistoryDiff";
 
 describe("git history line diff", () => {
   it("treats CRLF, LF and a final newline as formatting only", () => {
@@ -51,6 +51,20 @@ describe("git history line diff", () => {
     expect(result.same).toBe(0);
     expect(result.rows[0]).toEqual({ kind: "removed", oldLine: 1, newLine: null, text: "old 0" });
     expect(result.rows[2100]).toEqual({ kind: "added", oldLine: null, newLine: 1, text: "new 0" });
+  });
+
+  it("computes the same line totals with diffLineCounts without building rows", () => {
+    const cases: [string, string][] = [
+      ["", ""],
+      ["a\nb\nc\n", "a\nB\nc\nd\n"],
+      ["first\r\nsecond\r\nthird", "first\nsecond\nthird"],
+      ["x\ny\nz", ""],
+      [Array.from({ length: 150 }, (_, i) => `line ${i}`).join("\n"), Array.from({ length: 150 }, (_, i) => i === 75 ? "changed" : `line ${i}`).join("\n")],
+    ];
+    for (const [oldText, newText] of cases) {
+      const full = diffLines(oldText, newText);
+      expect(diffLineCounts(oldText, newText)).toEqual({ added: full.added, removed: full.removed, same: full.same });
+    }
   });
 
   it("pairs changed lines into aligned left/right split rows with placeholders", () => {

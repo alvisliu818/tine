@@ -159,3 +159,29 @@ export function diffLines(oldText: string, newText: string): GitDiffResult {
   }
   return { rows, added, removed, same };
 }
+
+/** Added/removed/same line counts without materializing the full row array.
+ *  Used by live diff statistics where only totals are needed. */
+export function diffLineCounts(oldText: string, newText: string): { added: number; removed: number; same: number } {
+  const oldLines = splitVersionLines(oldText);
+  const newLines = splitVersionLines(newText);
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let endOld = oldLines.length;
+  let endNew = newLines.length;
+  while (endOld > prefix && endNew > prefix && oldLines[endOld - 1] === newLines[endNew - 1]) {
+    endOld--;
+    endNew--;
+  }
+  let added = 0;
+  let removed = 0;
+  let same = prefix + (oldLines.length - endOld);
+  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
+    if (op.kind === "added") added++;
+    else if (op.kind === "removed") removed++;
+    else same++;
+  }
+  return { added, removed, same };
+}

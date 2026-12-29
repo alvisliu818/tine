@@ -5,7 +5,7 @@ import { blockCompareTarget, closeBlockCompare, type BlockComparePair } from "..
 import { refuseStaleWrite } from "../binding";
 import { blockWritable, formatForBlock, node as docNode, setRaw, withUndoUnit } from "../document";
 import { BUILTIN_HIDE, joinProps, splitProps } from "../editor/properties";
-import { diffLines } from "../gitHistoryDiff";
+import { diffLineCounts } from "../gitHistoryDiff";
 import { msg, t } from "../i18n";
 import { openInNewTab, type BlockCompareRoute, type PaneRouter } from "../router";
 import { compareSignature } from "../similarCompare";
@@ -63,17 +63,30 @@ function draftMap(rows: readonly SubtreeBlock[]): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [row.id, row.original]));
 }
 
-/** Indented outline form of a side's draft, used for the line-diff stats. */
-function outlineText(rows: readonly SubtreeBlock[], drafts: Record<string, string>): string {
-  const lines: string[] = [];
+/** Indented outline form of a side's draft, used for the line-diff stats.
+ *  Unchanged rows reuse their cached formatted block while editing one row. */
+function outlineText(
+  rows: readonly SubtreeBlock[],
+  drafts: Record<string, string>,
+  cache?: Map<string, { text: string; part: string }>,
+): string {
+  const parts: string[] = [];
   for (const row of rows) {
     const indent = "\t".repeat(row.depth);
     const text = drafts[row.id] ?? row.original;
-    text.split("\n").forEach((line, index) => {
-      lines.push(`${indent}${index === 0 ? "- " : "  "}${line}`);
-    });
+    const cached = cache?.get(row.id);
+    if (cached && cached.text === text) {
+      parts.push(cached.part);
+      continue;
+    }
+    const part = text
+      .split("\n")
+      .map((line, index) => `${indent}${index === 0 ? "- " : "  "}${line}`)
+      .join("\n");
+    cache?.set(row.id, { text, part });
+    parts.push(part);
   }
-  return lines.join("\n");
+  return parts.join("\n");
 }
 
 const MAX_ALIGN_CELLS = 4_000_000;
@@ -251,9 +264,11 @@ function BlockCompareEditor(props: {
   };
   const canSave = () => !!leftNode() && !!rightNode() && pendingChanges().length > 0;
 
-  const leftOutline = createMemo(() => outlineText(leftRows, leftDrafts));
-  const rightOutline = createMemo(() => outlineText(rightRows, rightDrafts));
-  const diff = createMemo(() => diffLines(leftOutline(), rightOutline()));
+  const leftOutlineCache = new Map<string, { text: string; part: string }>();
+  const rightOutlineCache = new Map<string, { text: string; part: string }>();
+  const leftOutline = createMemo(() => outlineText(leftRows, leftDrafts, leftOutlineCache));
+  const rightOutline = createMemo(() => outlineText(rightRows, rightDrafts, rightOutlineCache));
+  const diff = createMemo(() => diffLineCounts(leftOutline(), rightOutline()));
   const diffCount = () => diff().added + diff().removed;
 
   const visiblePairs = createMemo(() => {
