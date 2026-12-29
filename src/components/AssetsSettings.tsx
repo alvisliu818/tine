@@ -465,28 +465,46 @@ export function AssetsTab(): JSX.Element {
     }
     return { cleanable, referenced };
   });
-  const shownDuplicateGroups = createMemo(() => {
-    const filter = dupFilter();
-    const base = matchedDuplicateGroups();
-    const groups = filter === "all"
-      ? base
-      : base.filter((group) => filter === "cleanable"
-        ? cleanupCountFor(group) > 0
-        : cleanupCountFor(group) === 0);
+  const sortedDuplicateGroups = createMemo(() => {
+    const kind = dupKind();
+    const scope = dupGroupScope();
+    const metaByGroup = duplicateSearchMeta();
+    const pool = duplicateGroups().filter((group) => {
+      if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
+      const meta = metaByGroup.get(group);
+      if (!meta) return false;
+      return kind === "all" || meta.kinds.has(kind);
+    });
     const sort = dupSort();
-    if (sort === "default") return groups;
-    return [...groups].sort((left, right) => {
+    if (sort === "default") return pool;
+    const nameKey = (group: DuplicateAssetGroup) => group.copies[0]!.name;
+    return [...pool].sort((left, right) => {
       if (sort === "size") {
         return right.size - left.size
           || right.wasted_bytes - left.wasted_bytes
-          || left.copies[0]!.name.localeCompare(right.copies[0]!.name);
+          || nameKey(left).localeCompare(nameKey(right));
       }
       if (sort === "copies") {
         return right.copies.length - left.copies.length
           || right.wasted_bytes - left.wasted_bytes
-          || left.copies[0]!.name.localeCompare(right.copies[0]!.name);
+          || nameKey(left).localeCompare(nameKey(right));
       }
-      return left.copies[0]!.name.localeCompare(right.copies[0]!.name);
+      return nameKey(left).localeCompare(nameKey(right));
+    });
+  });
+  const shownDuplicateGroups = createMemo(() => {
+    const filter = dupFilter();
+    const needle = normalizedDupQuery();
+    const metaByGroup = duplicateSearchMeta();
+    return sortedDuplicateGroups().filter((group) => {
+      if (filter !== "all" && (filter === "cleanable" ? cleanupCountFor(group) === 0 : cleanupCountFor(group) > 0)) {
+        return false;
+      }
+      if (!needle) return true;
+      const meta = metaByGroup.get(group);
+      if (!meta) return false;
+      return meta.namesLower.some((name) => name.includes(needle))
+        || meta.refsLower.some((name) => name.includes(needle));
     });
   });
   const visibleCleanupCount = createMemo(() => shownDuplicateGroups().reduce((sum, group) => sum + cleanupCountFor(group), 0));
