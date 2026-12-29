@@ -342,3 +342,4 @@ block-compare-save = 保存修改
 block-compare-saved = 已保存块修改。
 block-compare-content-changed = 比较期间块内容已在其他位置被修改，请关闭后重新打开比较。
 block-compare-selected-toast = 已选择该块用于比较，右键其他块即可比较。
+similar-merge-show-more-blocks = 再显示 { $count } 个块

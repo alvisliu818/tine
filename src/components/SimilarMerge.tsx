@@ -66,13 +66,21 @@ export function SimilarMerge(props: {
     if (!data?.keep || !data?.source) return undefined;
     return mergeBlockPreview(data.keep.blocks, data.source.blocks);
   });
+  const MERGE_PREVIEW_STEP = 200;
+  const MERGE_PREVIEW_INITIAL = 100;
   const [sourceOnly, setSourceOnly] = createSignal(false);
-  createEffect(on(orderKey, () => setSourceOnly(false), { defer: true }));
+  const [blockLimit, setBlockLimit] = createSignal(MERGE_PREVIEW_INITIAL);
+  createEffect(on(orderKey, () => {
+    setSourceOnly(false);
+    setBlockLimit(MERGE_PREVIEW_INITIAL);
+  }, { defer: true }));
   const visibleBlocks = () => {
     const value = preview();
     if (!value) return [];
     return sourceOnly() ? value.blocks.filter((item) => item.from === "source") : value.blocks;
   };
+  const shownBlocks = createMemo(() => visibleBlocks().slice(0, blockLimit()));
+  const hiddenBlocks = () => Math.max(0, visibleBlocks().length - shownBlocks().length);
   const pick = (side: "keep" | "source", key: string) => {
     const picked = props.candidates.find((candidate) => refKey(candidate) === key);
     if (!picked) return;
@@ -177,7 +185,7 @@ export function SimilarMerge(props: {
                 data-merge-source-only
                 aria-pressed={sourceOnly()}
                 title={t("similar-merge-source-only-title")}
-                onClick={() => setSourceOnly((current) => !current)}
+                onClick={() => { setSourceOnly((current) => !current); setBlockLimit(MERGE_PREVIEW_INITIAL); }}
               >
                 {t("similar-merge-source-only")}
               </button>
@@ -188,7 +196,7 @@ export function SimilarMerge(props: {
                   {sourceOnly() ? t("similar-merge-source-empty") : t("similar-compare-empty")}
                 </p>
               </Show>
-              <For each={visibleBlocks()}>
+              <For each={shownBlocks()}>
                 {(item) => (
                   <div
                     class="similar-merge-block"
@@ -208,6 +216,14 @@ export function SimilarMerge(props: {
                   </div>
                 )}
               </For>
+              <Show when={hiddenBlocks() > 0}>
+                <button
+                  type="button"
+                  class="similar-merge-show-more"
+                  data-merge-load-more
+                  onClick={() => setBlockLimit((limit) => limit + MERGE_PREVIEW_STEP)}
+                >{t("similar-merge-show-more-blocks", { count: String(Math.min(MERGE_PREVIEW_STEP, hiddenBlocks())) })}</button>
+              </Show>
             </div>
             <p class="similar-overview-hint">{t("similar-merge-preview-hint")}</p>
             <Show when={props.progress}>

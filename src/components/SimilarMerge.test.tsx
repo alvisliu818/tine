@@ -136,3 +136,30 @@ it("disables confirmation while merging and shows an inline error", async () => 
     expect(host.querySelector("[role='alert']")?.textContent).toBe("disk busy");
   } finally { dispose(); }
 });
+it("chunks a large merged body preview and reveals more blocks on request", async () => {
+  const keep = pageRead("Keep", Array.from({ length: 60 }, (_, i) => `keep ${i}`));
+  const source = pageRead("Source", Array.from({ length: 60 }, (_, i) => `source ${i}`));
+  vi.spyOn(backend(), "getPage").mockImplementation(async (name) => name === "Keep" ? keep : name === "Source" ? source : null);
+  const [choice] = createSignal<SimilarMergeChoice>({ keep: candidates[0], source: candidates[1] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => (
+    <SimilarMerge
+      choice={choice()}
+      candidates={candidates}
+      onChoice={() => {}}
+      onConfirm={() => {}}
+      confirming={false}
+      progress={null}
+      error={null}
+    />
+  ), host);
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(100));
+    const more = host.querySelector<HTMLButtonElement>("[data-merge-load-more]")!;
+    expect(more.textContent).toContain("20");
+    more.click();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-merge-preview] .similar-merge-block")).toHaveLength(120));
+    expect(host.querySelector("[data-merge-load-more]")).toBeNull();
+  } finally { dispose(); }
+});

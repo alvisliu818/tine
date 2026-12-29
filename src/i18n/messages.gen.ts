@@ -3693,6 +3693,7 @@ export interface MessageArgs {
   "similar-merge-missing": {};
   "similar-merge-preview-hint": {};
   "similar-merge-preview-title": {};
+  "similar-merge-show-more-blocks": { "count": string | number };
   "similar-merge-source": {};
   "similar-merge-source-empty": {};
   "similar-merge-source-only": {};

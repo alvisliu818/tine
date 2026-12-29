@@ -328,3 +328,4 @@ block-compare-save = Save changes
 block-compare-saved = Block changes saved.
 block-compare-content-changed = A block changed elsewhere while this dialog was open. Close the dialog and compare again.
 block-compare-selected-toast = Block selected for comparison. Right-click another block to compare.
+similar-merge-show-more-blocks = Show { $count } more blocks
