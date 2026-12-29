@@ -90,10 +90,24 @@ function OverviewDialog(): JSX.Element {
   const [skipOverview, setSkipOverview] = createSignal(!!requestedPair);
   const [clusterLimit, setClusterLimit] = createSignal(OVERVIEW_PAGE_SIZE);
   const [topicLimit, setTopicLimit] = createSignal(OVERVIEW_PAGE_SIZE);
+  const [twinProgress, setTwinProgress] = createSignal<SimilarMergeProgress | null>(null);
+  const [merging, setMerging] = createSignal(false);
+  const [batchMerging, setBatchMerging] = createSignal(false);
+  const [cleaning, setCleaning] = createSignal(false);
+  const mergingBusy = () => merging() || batchMerging() || cleaning() || twinProgress() !== null;
+  // Batch merges publish after every page; hold the overview key steady until
+  // the batch settles so one scan/refetch runs at the end instead of per page.
+  let settledPublication: string | undefined;
+  const overviewPublication = createMemo(() => {
+    const current = changed("publication");
+    if (mergingBusy()) return settledPublication ?? current;
+    settledPublication = current;
+    return current;
+  });
   const [answer, { refetch }] = createGraphResource(
     () => !!backend().similarOverview
       && !skipOverview()
-      && `${changed("publication")}\0${clusterLimit()}\0${topicLimit()}\0${ignoreBlankDuplicates() ? 1 : 0}`,
+      && `${overviewPublication()}\0${clusterLimit()}\0${topicLimit()}\0${ignoreBlankDuplicates() ? 1 : 0}`,
     async () => {
       const client = backend();
       if (!client.similarOverview) return undefined;
@@ -160,7 +174,6 @@ function OverviewDialog(): JSX.Element {
   const [twinLimit, setTwinLimit] = createSignal(TWIN_PAGE_SIZE);
   const [twinExpanded, setTwinExpanded] = createSignal<string | null>(null);
   const [twinReads, setTwinReads] = createSignal<Record<string, TwinRead>>({});
-  const [twinProgress, setTwinProgress] = createSignal<SimilarMergeProgress | null>(null);
   const shownTwinGroups = createMemo(() => {
     const needle = normalizedQuery();
     if (!needle) return twinGroups();
@@ -329,15 +342,11 @@ function OverviewDialog(): JSX.Element {
     });
   };
   const [merge, setMerge] = createSignal<{ choice: SimilarMergeChoice; candidates: SimilarPageRef[] } | null>(null);
-  const [merging, setMerging] = createSignal(false);
   const [mergeError, setMergeError] = createSignal<string | null>(null);
   const [mergeProgress, setMergeProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const [batchMerging, setBatchMerging] = createSignal(false);
   const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const [cleaning, setCleaning] = createSignal(false);
   const [batchCancelRequested, setBatchCancelRequested] = createSignal(false);
   const [cleanProgress, setCleanProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const mergingBusy = () => merging() || batchMerging() || cleaning() || twinProgress() !== null;
   const mergeableShownClusters = () => {
     if (!isTauri()) return [];
     return shownClusters().filter((cluster) =>
