@@ -524,11 +524,81 @@ function startRightSidebarTabDrag(
   let started = false;
   let finished = false;
   let drop: SidebarTabDropTarget | null = null;
+  let lastX = startX;
+  let lastY = startY;
+  let scrollTimer: ReturnType<typeof setInterval> | undefined;
+  let scrollEl: HTMLElement | null = null;
+  let scrollDir = 0;
+
+  function stopAutoScroll() {
+    if (scrollTimer !== undefined) {
+      clearInterval(scrollTimer);
+      scrollTimer = undefined;
+    }
+    scrollEl = null;
+    scrollDir = 0;
+  }
+
+  function autoScrollTick() {
+    if (!scrollEl || !scrollDir) return;
+    scrollEl.scrollLeft += scrollDir * 12;
+    updateDrop(lastX, lastY);
+  }
+
+  function ensureAutoScroll(strip: HTMLElement | null | undefined, x: number) {
+    if (!strip || strip.scrollWidth <= strip.clientWidth) {
+      stopAutoScroll();
+      return;
+    }
+    const rect = strip.getBoundingClientRect();
+    const edge = Math.min(28, rect.width * 0.25);
+    const dir = x <= rect.left + edge ? -1 : x >= rect.right - edge ? 1 : 0;
+    if (!dir) {
+      stopAutoScroll();
+      return;
+    }
+    if (scrollEl !== strip) {
+      stopAutoScroll();
+      scrollEl = strip;
+    }
+    scrollDir = dir;
+    if (scrollTimer === undefined) scrollTimer = setInterval(autoScrollTick, 16);
+  }
+
+  function updateDrop(x: number, y: number) {
+    const hit = doc.elementFromPoint(x, y) as HTMLElement | null;
+    const tabEl = hit?.closest<HTMLElement>(".rs-tab");
+    const strip = tabEl?.closest<HTMLElement>(".rs-tabs") ?? hit?.closest<HTMLElement>(".rs-tabs");
+    ensureAutoScroll(strip, x);
+    if (tabEl?.dataset.rsTabPane && tabEl.dataset.rsTabKey) {
+      const paneId = tabEl.dataset.rsTabPane;
+      const targetKey = tabEl.dataset.rsTabKey;
+      if (paneId === fromPaneId && targetKey === key) {
+        drop = null;
+        setSidebarTabDrop(null);
+        return;
+      }
+      const rect = tabEl.getBoundingClientRect();
+      drop = { paneId, key: targetKey, after: x >= rect.left + rect.width / 2 };
+      setSidebarTabDrop(drop);
+      return;
+    }
+    const paneId = strip?.closest<HTMLElement>(".rs-pane")?.dataset.rsPaneId;
+    const lastKey = paneId ? rightSidebarTabsState().panes[paneId]?.tabKeys.slice(-1)[0] : undefined;
+    if (paneId && lastKey && !(paneId === fromPaneId && lastKey === key)) {
+      drop = { paneId, key: lastKey, after: true };
+      setSidebarTabDrop(drop);
+      return;
+    }
+    drop = null;
+    setSidebarTabDrop(null);
+  }
 
   const cleanup = () => {
     if (finished) return;
     finished = true;
     if (activeSidebarTabDragCleanup === cleanup) activeSidebarTabDragCleanup = null;
+    stopAutoScroll();
     doc.removeEventListener("pointermove", onMove);
     doc.removeEventListener("pointerup", onUp);
     doc.removeEventListener("pointercancel", onCancel);
@@ -549,31 +619,9 @@ function startRightSidebarTabDrag(
     }
     if (ev.cancelable) ev.preventDefault();
     dropSelection(doc);
-    const hit = doc.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-    const tabEl = hit?.closest<HTMLElement>(".rs-tab");
-    if (tabEl?.dataset.rsTabPane && tabEl.dataset.rsTabKey) {
-      const paneId = tabEl.dataset.rsTabPane;
-      const targetKey = tabEl.dataset.rsTabKey;
-      if (paneId === fromPaneId && targetKey === key) {
-        drop = null;
-        setSidebarTabDrop(null);
-        return;
-      }
-      const rect = tabEl.getBoundingClientRect();
-      drop = { paneId, key: targetKey, after: ev.clientX >= rect.left + rect.width / 2 };
-      setSidebarTabDrop(drop);
-      return;
-    }
-    const tabsEl = hit?.closest<HTMLElement>(".rs-tabs");
-    const paneId = tabsEl?.closest<HTMLElement>(".rs-pane")?.dataset.rsPaneId;
-    const lastKey = paneId ? rightSidebarTabsState().panes[paneId]?.tabKeys.slice(-1)[0] : undefined;
-    if (paneId && lastKey && !(paneId === fromPaneId && lastKey === key)) {
-      drop = { paneId, key: lastKey, after: true };
-      setSidebarTabDrop(drop);
-      return;
-    }
-    drop = null;
-    setSidebarTabDrop(null);
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    updateDrop(lastX, lastY);
   };
 
   const onUp = (ev: PointerEvent) => {
@@ -686,6 +734,31 @@ function RightSidebarTabPane(props: {
     event.preventDefault();
     el.scrollLeft += event.deltaY;
   };
+  const onTabsKeyDown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest(".rs-tab-main")) return;
+    const keys = pane()?.tabKeys ?? [];
+    if (!keys.length) return;
+    const currentKey = target.closest<HTMLElement>(".rs-tab")?.dataset.rsTabKey;
+    const index = currentKey ? keys.indexOf(currentKey) : -1;
+    let next = index;
+    const forward = rootIsRtl() ? "ArrowLeft" : "ArrowRight";
+    const backward = rootIsRtl() ? "ArrowRight" : "ArrowLeft";
+    if (event.key === forward) next = (index + 1 + keys.length) % keys.length;
+    else if (event.key === backward) next = (index - 1 + keys.length) % keys.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = keys.length - 1;
+    else return;
+    event.preventDefault();
+    const nextKey = keys[next];
+    if (!nextKey) return;
+    if (nextKey !== activeKey()) activate(nextKey);
+    queueMicrotask(() => {
+      const tab = [...(tabsEl?.querySelectorAll<HTMLElement>(".rs-tab") ?? [])]
+        .find((candidate) => candidate.dataset.rsTabKey === nextKey);
+      tab?.querySelector<HTMLButtonElement>(".rs-tab-main")?.focus();
+    });
+  };
   const tabClass = (key: string) => {
     const drag = sidebarTabDrag();
     const drop = sidebarTabDrop();
@@ -708,6 +781,7 @@ function RightSidebarTabPane(props: {
         role="tablist"
         aria-label={t("right-sidebar-sidebar")}
         onWheel={onTabsWheel}
+        onKeyDown={onTabsKeyDown}
       >
         <For each={pane()?.tabKeys ?? []}>
           {(key) => {
@@ -730,7 +804,15 @@ function RightSidebarTabPane(props: {
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault();
-                  props.onMenu({ paneId: props.paneId, key, x: event.clientX, y: event.clientY });
+                  const anchor = event.currentTarget as HTMLElement;
+                  const rect = anchor.getBoundingClientRect();
+                  const keyboard = event.clientX === 0 && event.clientY === 0;
+                  props.onMenu({
+                    paneId: props.paneId,
+                    key,
+                    x: keyboard ? rect.left + 8 : event.clientX,
+                    y: keyboard ? rect.bottom : event.clientY,
+                  });
                 }}
               >
                 <button
@@ -756,6 +838,7 @@ function RightSidebarTabPane(props: {
                 <button
                   class="rs-tab-close"
                   type="button"
+                  tabIndex={activeKey() === key ? 0 : -1}
                   title={t("right-sidebar-close-tab")}
                   aria-label={t("right-sidebar-close-tab")}
                   onClick={(event) => { event.stopPropagation(); close(key); }}

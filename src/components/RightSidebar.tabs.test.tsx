@@ -87,6 +87,43 @@ it("switches the right sidebar to tabbed panes, activates tabs, and toggles back
   }
 });
 
+it("moves between tabs with arrow/home/end keys and keeps only the active close button in the tab order", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(twoItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    const tabs = () => [...root.querySelectorAll<HTMLElement>(".rs-tab")];
+    const main = (key: string) => tabs().find((el) => el.dataset.rsTabKey === key)!
+      .querySelector<HTMLButtonElement>(".rs-tab-main")!;
+    const close = (key: string) => tabs().find((el) => el.dataset.rsTabKey === key)!
+      .querySelector<HTMLButtonElement>(".rs-tab-close")!;
+    const pageKey = "page:page:Tabs test";
+    const blockKey = "block:tabs-second";
+
+    expect(close(pageKey).tabIndex).toBe(0);
+    expect(close(blockKey).tabIndex).toBe(-1);
+    main(pageKey).focus();
+    main(pageKey).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    await tick();
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe(blockKey);
+    expect(document.activeElement).toBe(main(blockKey));
+    expect(close(blockKey).tabIndex).toBe(0);
+    expect(close(pageKey).tabIndex).toBe(-1);
+
+    main(blockKey).dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    await tick();
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe(pageKey);
+    expect(document.activeElement).toBe(main(pageKey));
+
+    main(pageKey).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    await tick();
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe(blockKey);
+  } finally {
+    dispose();
+  }
+});
+
 it("splits panes from the tab menu, moves and closes tabs without losing the underlying item", async () => {
   await bindTestHost();
   const { root, dispose } = mount(twoItems);
