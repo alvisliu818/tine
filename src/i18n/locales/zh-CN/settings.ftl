@@ -614,6 +614,16 @@ settings-ui-learn-ctrl-k-choices = 学习 Ctrl+K 选择
 
 settings-ui-after-you-deliberately-open-the-same-result-more-than = 对同一查询主动打开同一结果多次后，Ctrl+K 可在同等匹配程度的结果中优先显示它。历史仅保留在本设备的此图谱中；已保存搜索和查询的结果保持确定性。
 
+settings-ui-recent-commands = 记住最近命令
+
+settings-ui-recent-commands-hint = 命令面板（Ctrl+Shift+P / ⌘⇧P）搜索为空时，在顶部显示最近执行过的命令。仅保存在本设备；关闭后停止记录并清除已记忆的命令。
+
+settings-ui-recent-commands-limit = 最近命令条数
+
+settings-ui-recent-commands-all = 全部记忆
+
+settings-ui-recent-commands-count-unit = 条
+
 settings-ui-ctrl-k-ranking-reset-for-this-graph = 已重置此图谱的 Ctrl+K 排序
 
 settings-ui-reset-ranking = 重置排序
@@ -1071,6 +1081,8 @@ toast-save-favorites-failed = 无法保存{ sidebar-favorites }。
 toast-save-workflow-failed = 无法保存{ settings-ui-task-workflow }。
 toast-save-asset-format-failed = 无法保存{ settings-ui-new-asset-filename }。
 toast-save-launcher-ranking-failed = 无法保存{ settings-ui-learn-ctrl-k-choices }。
+toast-save-recent-commands-failed = 无法保存{ settings-ui-recent-commands }设置。
+toast-recent-commands-load-failed = 无法加载{ settings-ui-recent-commands }设置。
 toast-save-media-editor-failed = 无法保存媒体编辑器命令。
 toast-save-reference-click-failed = 无法保存{ settings-ui-click-a-block-reference-to-zoom-in }。
 toast-save-copy-collapsed-failed = 无法保存{ settings-ui-strip-collapsed-when-copying }。

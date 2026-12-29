@@ -115,6 +115,15 @@ import {
   resetLauncherRanking,
   setLauncherRankingEnabled,
 } from "../launcherRanking";
+import {
+  MAX_RECENT_COMMANDS_LIMIT,
+  recentCommandLimitCount,
+  recentCommandsEnabled,
+  recentCommandsRememberAll,
+  setRecentCommandLimitCount,
+  setRecentCommandsEnabled,
+  setRecentCommandsRememberAll,
+} from "../recentCommands";
 import { registerTransientLayer } from "../transientLayers";
 import { JOURNAL_TITLE_FORMATS } from "../journalTitleFormats";
 import { writePreference, loadPreference } from "../preferenceWrites";
@@ -1092,6 +1101,42 @@ function EditorTab(props: { search: string }): JSX.Element {
               }}
             >{t("settings-ui-reset-ranking")}</button>
           </>
+        </Field>
+
+        <Field setting={settings["settings-ui-recent-commands"]}>
+          <div style={{ display: "flex", "align-items": "center", gap: "8px", "flex-wrap": "wrap" }}>
+            <Toggle
+              on={recentCommandsEnabled()}
+              onClick={() => setRecentCommandsEnabled(!recentCommandsEnabled())}
+            />
+            <input
+              type="number"
+              min="1"
+              max={MAX_RECENT_COMMANDS_LIMIT}
+              step="1"
+              class="settings-num"
+              data-recent-commands-limit
+              aria-label={t("settings-ui-recent-commands-limit")}
+              disabled={!recentCommandsEnabled() || recentCommandsRememberAll()}
+              value={recentCommandLimitCount()}
+              onChange={(event) => {
+                const input = event.currentTarget;
+                if (input.value.trim() !== "") setRecentCommandLimitCount(Number(input.value));
+                input.value = String(recentCommandLimitCount());
+              }}
+            />
+            <span class="settings-hint">{t("settings-ui-recent-commands-count-unit")}</span>
+            <label class="settings-hint">
+              <input
+                type="checkbox"
+                data-recent-commands-all
+                checked={recentCommandsRememberAll()}
+                disabled={!recentCommandsEnabled()}
+                onChange={(event) => setRecentCommandsRememberAll(event.currentTarget.checked)}
+              />{" "}
+              {t("settings-ui-recent-commands-all")}
+            </label>
+          </div>
         </Field>
 
         <OgField

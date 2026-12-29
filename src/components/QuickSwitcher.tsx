@@ -21,6 +21,7 @@ import { EmojiText } from "../render/emoji";
 import { SearchResultRow } from "./SearchResultRow";
 import type { MatchSpan, ObjectiveMatchClass, PageKind, QueryExecution } from "../types";
 import { rankLauncherItems, recordLauncherActivation, pinyinMatchingEnabled } from "../launcherRanking";
+import { recentCommandIds, recordRecentCommand } from "../recentCommands";
 import { dismissTopTransient, registerTransientLayer } from "../transientLayers";
 import { createPage as saveCreatedPage, CreatePageRefusal, pageTemplateSeed, seededPage, switcherPage } from "../document";
 import type { QueryPageScope } from "../types";
@@ -35,7 +36,7 @@ import { createGraphResource } from "../graphResource";
 type Item =
   | { t: "page"; name: string; pageKind: PageKind; path?: string; spans?: MatchSpan[]; matchedAlias?: string; adaptiveClass: ObjectiveMatchClass; adaptiveIdentity: string; adaptiveFavorite: boolean }
   | { t: "create"; name: string }
-  | { t: "command"; label: string; binding: string; run: () => void }
+  | { t: "command"; id: string; label: string; binding: string; run: () => void }
   | { t: "block"; page: string; pageKind: PageKind; path?: string; blockId: string; pageHeader?: boolean; isComment?: boolean; text: string; crumb: string[]; spans: MatchSpan[]; adaptiveClass: ObjectiveMatchClass; adaptiveIdentity: string; adaptiveFavorite: boolean };
 
 interface Section {
@@ -177,7 +178,16 @@ export function QuickSwitcher(): JSX.Element {
           .filter((x) => x.s > 0)
           .sort((a, b) => b.s - a.s)
           .map((x) => x.c);
-    return ranked.map((c) => ({ t: "command" as const, label: c.label, binding: c.binding, run: c.run }));
+    return ranked.map((c) => ({
+      t: "command" as const,
+      id: c.id,
+      label: c.label,
+      binding: c.binding,
+      run: () => {
+        recordRecentCommand(c.id);
+        c.run();
+      },
+    }));
   };
 
   const sections = createMemo<Section[]>(() => {
@@ -186,7 +196,20 @@ export function QuickSwitcher(): JSX.Element {
     const out: Section[] = [];
 
     if (commandsOnly()) {
-      out.push({ header: "Commands", items: commandItems(q) });
+      if (q) {
+        out.push({ header: "Commands", items: commandItems(q) });
+        return out;
+      }
+      const all = commandItems("");
+      const byId = new Map(all.flatMap((item) => item.t === "command" ? [[item.id, item] as const] : []));
+      const recentItems = recentCommandIds().flatMap((id) => {
+        const item = byId.get(id);
+        return item ? [item] : [];
+      });
+      const recentSet = new Set(recentItems.flatMap((item) => item.t === "command" ? [item.id] : []));
+      const rest = all.filter((item) => item.t !== "command" || !recentSet.has(item.id));
+      if (recentItems.length) out.push({ header: "Recent commands", items: recentItems });
+      if (rest.length) out.push({ header: "Commands", items: rest });
       return out;
     }
 

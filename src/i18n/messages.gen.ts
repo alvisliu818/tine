@@ -3415,6 +3415,11 @@ export interface MessageArgs {
   "settings-ui-prefer-exactly-what-i-typed": {};
   "settings-ui-prefer-existing": {};
   "settings-ui-quick-capture-enter-key": {};
+  "settings-ui-recent-commands": {};
+  "settings-ui-recent-commands-all": {};
+  "settings-ui-recent-commands-count-unit": {};
+  "settings-ui-recent-commands-hint": {};
+  "settings-ui-recent-commands-limit": {};
   "settings-ui-referenced-asset": {};
   "settings-ui-refresh": {};
   "settings-ui-rescan": {};
@@ -3913,6 +3918,7 @@ export interface MessageArgs {
   "toast-language-save-failed": {};
   "toast-pinyin-load-failed": {};
   "toast-pinyin-save-failed": {};
+  "toast-recent-commands-load-failed": {};
   "toast-reference-previews-save-failed": {};
   "toast-repeat-count": { "count": string | number };
   "toast-save-asset-format-failed": {};
@@ -3969,6 +3975,7 @@ export interface MessageArgs {
   "toast-save-paste-enter-edit-failed": {};
   "toast-save-query-export-limit-failed": {};
   "toast-save-query-text-failed": {};
+  "toast-save-recent-commands-failed": {};
   "toast-save-reference-click-failed": {};
   "toast-save-reference-completion-failed": {};
   "toast-save-reuse-tabs-failed": {};

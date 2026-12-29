@@ -33,6 +33,9 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-sidebar-breadcrumb-headings-only` | `settings-sidebar-breadcrumb-headings-only` | Show only headings in the sidebar breadcrumb | Advanced |
 | `settings-tab-min-width` | `settings-tab-min-width` | Minimum tab width | Basic |
 | `settings-ui-right-sidebar-enabled` | `settings-ui-right-sidebar-enabled` | Reference sidebar | Basic |
+| `settings-ui-split-open-enabled` | `settings-ui-split-open-enabled` | Open in split pane | Basic |
+| `settings-ui-split-open-region` | `settings-ui-split-open-region` | Default split-open region | Basic |
+| `settings-ui-pane-snap-px` | `settings-ui-pane-snap-px` | Split divider snap distance | Basic |
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |
 | `settings-mobile-navigation-label` | `settings-mobile-navigation-label` | Navigation buttons at the bottom | Basic |
 | `settings-ui-wide-mode` | `settings-ui-wide-mode` | Wide mode | Basic |
@@ -58,6 +61,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-ui-space-after-inserting-a-reference` | `settings-ui-space-after-inserting-a-reference` | Space after inserting a reference | Basic |
 | `settings-ui-dim-in-focus-mode` | `settings-ui-dim-in-focus-mode` | Dim in focus mode | Basic |
 | `settings-ui-load-local-file-images` | `settings-ui-load-local-file-images` | Load local-file images | Basic |
+| `settings-ui-image-max-width-editor` | `settings-ui-image-max-width-editor` | Image max width is editor width | Basic |
 | `settings-ui-right-to-left-note-layout` | `settings-ui-right-to-left-note-layout` | Right-to-left note layout | Advanced |
 | `settings-ui-smooth-scrolling-experimental` | `settings-ui-smooth-scrolling-experimental` | Smooth scrolling (experimental) | Advanced |
 | `settings-ui-system-title-bar-window-controls` | `settings-ui-system-title-bar-window-controls` | System title bar & window controls | Basic |
@@ -141,6 +145,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-result-destination-label` | `settings-result-destination-label` | Search results open in | Advanced |
 | `settings-pinyin-label` | `settings-pinyin-label` | Match Chinese page names by Pinyin | Advanced |
 | `settings-ui-learn-ctrl-k-choices` | `settings-ui-learn-ctrl-k-choices` | Learn Ctrl+K choices | Advanced |
+| `settings-ui-recent-commands` | `settings-ui-recent-commands` | Remember recent commands | Advanced |
 | `settings-ui-strip-collapsed-when-copying` | `settings-ui-strip-collapsed-when-copying` | Strip collapsed:: when copying | Advanced |
 | `settings-ui-click-a-block-reference-to-zoom-in` | `settings-ui-click-a-block-reference-to-zoom-in` | Click a block reference to zoom in | Basic |
 | `links-remembered-schemes` | `links-remembered-schemes` | Remembered app links | Basic |
@@ -166,10 +171,16 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | Setting ID | Catalog key / package label | Label | Level |
 |---|---|---|---|
 | `settings-page-properties-format` | `settings-page-properties-format` | Page properties format | Advanced |
+| `settings-similar-ignore-blank` | `settings-similar-ignore-blank` | Blank pages are not duplicates | Basic |
+| `settings-similar-row-exact` | `settings-similar-row-exact` | Show exact duplicates | Basic |
+| `settings-similar-row-near` | `settings-similar-row-near` | Show nearly identical pages | Basic |
+| `settings-similar-row-name` | `settings-similar-row-name` | Show similar-name pages | Basic |
+| `settings-similar-row-topic` | `settings-similar-row-topic` | Show related-topic pages | Basic |
 | `settings-ui-new-asset-filename` | `settings-ui-new-asset-filename` | New asset filename | Basic |
 | `settings-ui-watch-for-external-edits` | `settings-ui-watch-for-external-edits` | Watch for external edits | Basic |
 | `settings-ui-diagram-editors` | `settings-ui-diagram-editors` | Diagram editors | Advanced |
 | `settings-orphaned-media` | `settings-orphaned-media` | Orphaned media | Basic |
+| `settings-duplicate-assets` | `settings-duplicate-assets` | Duplicate assets | Basic |
 | `media-editor.drawio` | `draw.io command` | draw.io command | Advanced |
 | `media-editor.excalidraw` | `Excalidraw command` | Excalidraw command | Advanced |
 
