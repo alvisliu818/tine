@@ -2126,11 +2126,18 @@ fn hash_str_and_chars(text: &str) -> (u64, u32) {
     (hash, chars)
 }
 
+fn block_seq_into(texts: &[String], out: &mut Vec<(u64, u32)>) {
+    out.clear();
+    out.reserve(texts.len());
+    for text in texts {
+        out.push(hash_str_and_chars(text));
+    }
+}
+
 fn block_seq(texts: &[String]) -> Vec<(u64, u32)> {
-    texts
-        .iter()
-        .map(|text| hash_str_and_chars(text))
-        .collect()
+    let mut seq = Vec::with_capacity(texts.len());
+    block_seq_into(texts, &mut seq);
+    seq
 }
 
 fn block_positions(seq: &[(u64, u32)]) -> HashMap<u64, Vec<u32>> {
@@ -2217,6 +2224,7 @@ pub fn block_sequence_matches(
     let corpus = view.corpus(None, true);
     let mut matches = Vec::new();
     let mut page_blocks = Vec::new();
+    let mut page_seq = Vec::new();
     for page in &corpus.pages {
         let key = page_key(&page.name);
         if excluded.as_deref() == Some(key.as_str()) {
@@ -2227,7 +2235,7 @@ pub fn block_sequence_matches(
         if page_blocks.len() < MIN_RUN_BLOCKS {
             continue;
         }
-        let page_seq = block_seq(&page_blocks);
+        block_seq_into(&page_blocks, &mut page_seq);
         if !page_seq.iter().any(|(hash, _)| pasted_hashes.contains(hash)) {
             continue;
         }
