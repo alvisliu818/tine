@@ -92,8 +92,10 @@ impl Store {
             LoadError::Closed => io::Error::new(io::ErrorKind::BrokenPipe, "store closed"),
             LoadError::Failed { reason } => io::Error::other(reason),
         })?;
+        let graph_refs = view.graph.asset_refs().names();
         let mut names = self.set_aside_asset_refs(&view)?;
-        names.extend(view.graph.asset_refs().names().cloned());
+        names.reserve(graph_refs.size_hint().0);
+        names.extend(graph_refs.cloned());
         Ok(Arc::new(names))
     }
 
