@@ -1523,11 +1523,6 @@ impl PageProfile {
         if blank && ignore_blank {
             return None;
         }
-        let body = blocks_text.join("\n");
-        let body_chars = body.chars().count();
-        if !blank && body_chars < MIN_CONTENT_CHARS {
-            return None;
-        }
         let mut blocks: HashMap<u64, u32> = HashMap::new();
         let mut seq: Vec<(u64, u32)> = Vec::with_capacity(blocks_text.len());
         let mut total_block_chars = 0u32;
@@ -1538,6 +1533,11 @@ impl PageProfile {
             seq.push((hash, len));
             total_block_chars = total_block_chars.saturating_add(len);
         }
+        let body_chars = total_block_chars as usize + blocks_text.len().saturating_sub(1);
+        if !blank && body_chars < MIN_CONTENT_CHARS {
+            return None;
+        }
+        let body = blocks_text.join("\n");
         let block_chars: u32 = blocks.values().sum();
         let positions = block_positions(&seq);
         let max_repeat = positions.values().map(|list| list.len()).max().unwrap_or(1) as u32;
