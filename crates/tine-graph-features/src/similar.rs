@@ -1283,15 +1283,22 @@ impl BatchContentIndex {
     fn build(pages: &[PageProfile], names: &[NameProfile]) -> Self {
         let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
         let band_count = MINHASH_K.saturating_sub(min_equal) + 1;
-        let mut block_postings: HashMap<u64, Vec<u32>> = HashMap::new();
-        let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::new();
+        let mut block_postings: HashMap<u64, Vec<u32>> =
+            HashMap::with_capacity(pages.iter().map(|page| page.blocks.len()).sum());
+        let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::with_capacity(pages.len());
         let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
             (0..band_count).map(|_| HashMap::new()).collect();
-        let mut term_postings: HashMap<u64, Vec<(u32, f32)>> = HashMap::new();
+        let mut term_postings: HashMap<u64, Vec<(u32, f32)>> =
+            HashMap::with_capacity(pages.iter().map(|page| page.vector.len()).sum());
+        let mut page_by_key: HashMap<String, Vec<u32>> = HashMap::with_capacity(pages.len());
         for (index, page) in pages.iter().enumerate() {
             let index = index as u32;
             exact_groups
                 .entry((page.exact_hash, page.body_chars))
+                .or_default()
+                .push(index);
+            page_by_key
+                .entry(page.key.clone())
                 .or_default()
                 .push(index);
             for &block in page.blocks.keys() {
@@ -1311,9 +1318,15 @@ impl BatchContentIndex {
                 term_postings.entry(term).or_default().push((index, weight));
             }
         }
-        let mut name_bigrams: HashMap<(char, char), Vec<u32>> = HashMap::new();
+        let mut name_bigrams: HashMap<(char, char), Vec<u32>> =
+            HashMap::with_capacity(names.iter().map(|name| name.bigrams.len()).sum());
+        let mut name_by_key: HashMap<String, Vec<u32>> = HashMap::with_capacity(names.len());
         for (index, name) in names.iter().enumerate() {
             let index = index as u32;
+            name_by_key
+                .entry(name.key.clone())
+                .or_default()
+                .push(index);
             let mut previous = None;
             for &bigram in &name.bigrams {
                 if previous == Some(bigram) {
@@ -1322,20 +1335,6 @@ impl BatchContentIndex {
                 previous = Some(bigram);
                 name_bigrams.entry(bigram).or_default().push(index);
             }
-        }
-        let mut page_by_key: HashMap<String, Vec<u32>> = HashMap::new();
-        for (index, page) in pages.iter().enumerate() {
-            page_by_key
-                .entry(page.key.clone())
-                .or_default()
-                .push(index as u32);
-        }
-        let mut name_by_key: HashMap<String, Vec<u32>> = HashMap::new();
-        for (index, name) in names.iter().enumerate() {
-            name_by_key
-                .entry(name.key.clone())
-                .or_default()
-                .push(index as u32);
         }
         Self {
             block_postings,
