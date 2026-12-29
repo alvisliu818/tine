@@ -61,10 +61,8 @@ export function foldAssetName(name: string): string {
   return name.trim().replace(/^\/+|\/+$/g, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
 }
 
-function assetNameFromChunk(chunk: string): string | null {
-  const lower = chunk.toLowerCase();
-  if (!lower.startsWith("assets/")) return null;
-  let rel = chunk.slice("assets/".length).replace(BACKSLASH_RE, "/");
+function assetNameAt(raw: string, start: number, end: number): string | null {
+  let rel = raw.slice(start + ASSETS_PREFIX.length, end).replace(BACKSLASH_RE, "/");
   const tail = rel.search(URL_TAIL_RE);
   if (tail >= 0) rel = rel.slice(0, tail);
   rel = rel.replace(TRAILING_PUNCT_RE, "");
@@ -75,6 +73,26 @@ function assetNameFromChunk(chunk: string): string | null {
     // An invalid percent sequence is a literal filename character.
   }
   return rel;
+}
+
+const ASSETS_PREFIX = "assets/";
+
+/** ASCII case-insensitive indexOf without allocating a lowercased copy of text. */
+function indexOfAssetsPrefix(text: string, from: number): number {
+  const last = text.length - ASSETS_PREFIX.length;
+  for (let start = Math.max(0, from); start <= last; start++) {
+    let matched = true;
+    for (let offset = 0; offset < ASSETS_PREFIX.length; offset++) {
+      let code = text.charCodeAt(start + offset);
+      if (code >= 65 && code <= 90) code += 32;
+      if (code !== ASSETS_PREFIX.charCodeAt(offset)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return start;
+  }
+  return -1;
 }
 
 const HAS_ASSETS_RE = /assets\//i;
@@ -112,14 +130,13 @@ function isAssetBoundaryChar(ch: string): boolean {
  * that merely contain `assets/` are ignored. */
 export function collectBlockAssetRefs(raw: string): string[] {
   if (!HAS_ASSETS_RE.test(raw)) return [];
-  const lower = raw.toLowerCase();
   const refs: string[] = [];
   const seen = new Set<string>();
   let pos = 0;
   while (pos < raw.length) {
-    const at = lower.indexOf("assets/", pos);
+    const at = indexOfAssetsPrefix(raw, pos);
     if (at < 0) break;
-    pos = at + "assets/".length;
+    pos = at + ASSETS_PREFIX.length;
     if (at > 0 && ASSET_PREV_CHAR_RE.test(raw[at - 1]!)) continue;
 
     // A URL (https://host/assets/...) is not a graph resource.
@@ -165,13 +182,13 @@ export function collectBlockAssetRefs(raw: string): string[] {
 
     // Ordinary destination or plain mention: stop at the first delimiter.
     if (end < 0) {
-      end = at + "assets/".length;
+      end = at + ASSETS_PREFIX.length;
       ASSET_DELIMITER_RE.lastIndex = end;
       const delimiter = ASSET_DELIMITER_RE.exec(raw);
       end = delimiter ? delimiter.index : raw.length;
     }
 
-    const name = assetNameFromChunk(raw.slice(at, end));
+    const name = assetNameAt(raw, at, end);
     if (name && !seen.has(name)) {
       seen.add(name);
       refs.push(name);
