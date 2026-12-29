@@ -1214,6 +1214,12 @@ fn store_path_history_cache(
     }
 }
 
+struct PathWalkState {
+    path: Option<Vec<usize>>,
+    info: Option<BlockInfo>,
+    snapshot: Option<BlockSnapshot>,
+}
+
 /// Resolve an id-less block across page versions by matching the block's own
 /// text/subtree against its parent, sibling and child context in each older
 /// snapshot. The returned mapping holds `commit rev -> subtree path in that
@@ -1339,7 +1345,7 @@ fn block_path_history(
         store_path_history_cache(history_key, lineage_key, &history, &mapping);
         return Ok((history, mapping));
     };
-    let (mut current_path, mut current_info, mut current_snapshot) = if worktree_has_block {
+    let (current_path, current_info, current_snapshot) = if worktree_has_block {
         let anchor = worktree_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.info(block_path))
@@ -1383,82 +1389,121 @@ fn block_path_history(
         }
     };
 
-    let mut oid = Some(head);
+    let mut walk = repo
+        .revwalk()
+        .map_err(|error| error.message().to_string())?;
+    walk.push(head)
+        .map_err(|error| error.message().to_string())?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| error.message().to_string())?;
+    let mut states: HashMap<Oid, PathWalkState> = HashMap::new();
+    states.insert(
+        head,
+        PathWalkState {
+            path: current_path,
+            info: current_info,
+            snapshot: current_snapshot,
+        },
+    );
+
     let mut visited = 0usize;
     let mut touches = 0usize;
     let mut truncated = false;
-    while let Some(commit_oid) = oid {
+    for next in walk {
         if visited >= WALK_LIMIT {
             truncated = true;
             break;
         }
+        let commit_oid = next.map_err(|error| error.message().to_string())?;
         visited += 1;
+        let Some(mut state) = states.remove(&commit_oid) else {
+            continue;
+        };
         let commit = repo
             .find_commit(commit_oid)
             .map_err(|error| error.message().to_string())?;
-        let parent_oid = if commit.parent_count() > 0 {
-            Some(
-                commit
-                    .parent_id(0)
-                    .map_err(|error| error.message().to_string())?,
-            )
-        } else {
-            None
-        };
-        let blob = cached_commit_blob(&commit, &repo_path, &mut tree_blobs)?;
-        let parent_blob = match parent_oid {
-            Some(parent_oid) => {
-                let parent = repo
-                    .find_commit(parent_oid)
-                    .map_err(|error| error.message().to_string())?;
-                cached_commit_blob(&parent, &repo_path, &mut tree_blobs)?
-            }
-            None => None,
-        };
-        if blob == parent_blob {
-            oid = parent_oid;
-            continue;
-        }
-
-        if let (Some(current_path), Some(snapshot)) =
-            (current_path.as_ref(), current_snapshot.as_ref())
+        if let (Some(current_path), Some(snapshot)) = (state.path.as_ref(), state.snapshot.as_ref())
         {
             if let Some(info) = snapshot.info(current_path) {
-                current_info = Some(info.clone());
+                state.info = Some(info.clone());
             }
         }
-        let child_text = match (current_path.as_ref(), current_snapshot.as_ref()) {
+        let child_text = match (state.path.as_ref(), state.snapshot.as_ref()) {
             (Some(current_path), Some(snapshot)) => snapshot.serialized(current_path),
             _ => None,
         };
-        let parent_snapshot = load_blob_snapshot(&repo, parent_blob, path)?;
+        let blob = cached_commit_blob(&commit, &repo_path, &mut tree_blobs)?;
 
-        let parent_match = if let Some(current_path) = current_path.as_ref() {
-            let same_path_text = parent_snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.serialized(current_path));
-            if child_text.is_some() && same_path_text == child_text {
-                Some(current_path.clone())
+        let mut parent_blobs = Vec::with_capacity(commit.parent_count());
+        for parent_index in 0..commit.parent_count() {
+            let parent_oid = commit
+                .parent_id(parent_index)
+                .map_err(|error| error.message().to_string())?;
+            let parent = repo
+                .find_commit(parent_oid)
+                .map_err(|error| error.message().to_string())?;
+            let parent_blob = cached_commit_blob(&parent, &repo_path, &mut tree_blobs)?;
+            parent_blobs.push((parent_oid, parent_blob));
+        }
+        if parent_blobs.len() == 1 && parent_blobs[0].1 == blob {
+            states.insert(parent_blobs[0].0, state);
+            continue;
+        }
+
+        let mut parent0_text: Option<String> = None;
+        for (parent_index, (parent_oid, parent_blob)) in parent_blobs.into_iter().enumerate() {
+            let parent_snapshot = load_blob_snapshot(&repo, parent_blob, path)?;
+            let parent_match = if let Some(current_path) = state.path.as_ref() {
+                let same_path_text = parent_snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.serialized(current_path));
+                if child_text.is_some() && same_path_text == child_text {
+                    Some(current_path.clone())
+                } else {
+                    parent_snapshot.as_ref().and_then(|snapshot| {
+                        state
+                            .info
+                            .as_ref()
+                            .and_then(|info| align_block_info(info, snapshot))
+                    })
+                }
             } else {
                 parent_snapshot.as_ref().and_then(|snapshot| {
-                    current_info
+                    state
+                        .info
                         .as_ref()
                         .and_then(|info| align_block_info(info, snapshot))
                 })
+            };
+            let parent_text = match (parent_match.as_ref(), parent_snapshot.as_ref()) {
+                (Some(matched), Some(snapshot)) => snapshot.serialized(matched),
+                _ => None,
+            };
+            if parent_index == 0 {
+                parent0_text = parent_text;
             }
-        } else {
-            parent_snapshot.as_ref().and_then(|snapshot| {
-                current_info
-                    .as_ref()
-                    .and_then(|info| align_block_info(info, snapshot))
-            })
-        };
-        let parent_text = match (parent_match.as_ref(), parent_snapshot.as_ref()) {
-            (Some(matched), Some(snapshot)) => snapshot.serialized(matched),
-            _ => None,
-        };
+            let parent_info = match (parent_match.as_ref(), parent_snapshot.as_ref()) {
+                (Some(matched), Some(snapshot)) => snapshot
+                    .info(matched)
+                    .cloned()
+                    .or_else(|| state.info.clone()),
+                _ => state.info.clone(),
+            };
+            let parent_state = PathWalkState {
+                path: parent_match,
+                info: parent_info,
+                snapshot: parent_snapshot,
+            };
+            let should_replace = match states.get(&parent_oid) {
+                None => true,
+                Some(existing) => existing.path.is_none() && parent_state.path.is_some(),
+            };
+            if should_replace {
+                states.insert(parent_oid, parent_state);
+            }
+        }
 
-        if child_text != parent_text {
+        if child_text != parent0_text {
             if touches >= limit {
                 truncated = true;
                 break;
@@ -1478,19 +1523,8 @@ fn block_path_history(
                     .filter(|summary| !summary.is_empty()),
                 exists: child_text.is_some(),
             });
-            mapping.insert(full, current_path.clone());
+            mapping.insert(full, state.path.clone());
         }
-
-        current_info = match (parent_match.as_ref(), parent_snapshot.as_ref()) {
-            (Some(matched), Some(snapshot)) => snapshot
-                .info(matched)
-                .cloned()
-                .or_else(|| current_info.clone()),
-            _ => current_info,
-        };
-        current_path = parent_match;
-        current_snapshot = parent_snapshot;
-        oid = parent_oid;
     }
 
     let history = PageGitHistory {

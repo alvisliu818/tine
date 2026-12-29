@@ -53,6 +53,38 @@ impl Fixture {
         )
         .unwrap()
     }
+
+    fn commit_from_parents(
+        &self,
+        message: &str,
+        parents: &[Oid],
+        update_ref: Option<&str>,
+        edit: impl FnOnce(),
+    ) -> Oid {
+        edit();
+        let repo = self.repo.as_ref().unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test Author", "author@example.test").unwrap();
+        let parent_commits: Vec<git2::Commit> = parents
+            .iter()
+            .map(|oid| repo.find_commit(*oid).unwrap())
+            .collect();
+        let parent_refs: Vec<&git2::Commit> = parent_commits.iter().collect();
+        repo.commit(
+            update_ref,
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parent_refs,
+        )
+        .unwrap()
+    }
 }
 
 #[test]
@@ -856,4 +888,89 @@ fn block_history_tracks_idless_block_after_parent_level_insertion() {
     assert!(original.text.contains("- target\n\t- child"));
     assert!(!original.text.contains("- Parent A"));
     assert!(!original.text.contains("- New Parent"));
+}
+
+#[test]
+fn block_history_tracks_idless_block_across_merge_parents() {
+    let f = Fixture::repo();
+    let base = f.commit("base", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target base\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let side = f.commit_from_parents("side edit", &[base], None, || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target side\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let main = f.commit("main edit", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target main\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let merge = f.commit_from_parents("merge side", &[main, side], Some("HEAD"), || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target merged\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let head = f
+        .repo
+        .as_ref()
+        .unwrap()
+        .head()
+        .unwrap()
+        .peel_to_commit()
+        .unwrap()
+        .id();
+    assert_eq!(head, merge);
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(history.versions.len(), 5, "summaries: {summaries:?}");
+    for expected in ["merge side", "main edit", "side edit", "base"] {
+        assert!(
+            summaries.contains(&Some(expected)),
+            "missing {expected}: {summaries:?}"
+        );
+    }
+
+    for (rev, expected) in [
+        (merge, "target merged"),
+        (main, "target main"),
+        (side, "target side"),
+        (base, "target base"),
+    ] {
+        let version = history
+            .versions
+            .iter()
+            .find(|version| version.rev.as_deref() == Some(rev.to_string().as_str()))
+            .unwrap_or_else(|| panic!("missing rev {rev}"));
+        assert!(version.exists);
+        let content = block_version_at(
+            &f.root,
+            "pages/p.md",
+            "",
+            Some(vec![1]),
+            Some(&rev.to_string()),
+        )
+        .unwrap();
+        assert!(content.exists);
+        assert!(
+            content.text.contains(expected),
+            "rev {rev}: expected {expected}, got {:?}",
+            content.text
+        );
+    }
 }
