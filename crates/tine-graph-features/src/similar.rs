@@ -236,6 +236,8 @@ struct NameProfile {
     name: String,
     kind: &'static str,
     core: Vec<char>,
+    /// Sorted adjacent character pairs, ready for allocation-free dice scoring.
+    bigrams: Vec<(char, char)>,
     substantive: bool,
 }
 
@@ -586,6 +588,57 @@ impl SimilarIndex {
     /// neighbours (score desc), then other pages whose document name is
     /// similar (score desc). Excludes the queried page's own identity and
     /// pages already listed under a content relation.
+    /// Resolve a batch of page names against one index. Content candidates come
+    /// from shared block / MinHash band / shared term postings built once, so a
+    /// large import does not scan every page's blocks and vector per imported
+    /// page.
+    pub fn similar_to_batch(&self, names: &[String], max_near: usize, max_topic: usize) -> Vec<SimilarPagesWire> {
+        if names.len() <= 1 {
+            return names
+                .iter()
+                .map(|name| SimilarPagesWire {
+                    name: name.clone(),
+                    items: self.similar_to(name, max_near, max_topic),
+                })
+                .collect();
+        }
+        let mut pages_by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            pages_by_key.entry(page.key.as_str()).or_default().push(index);
+        }
+        let mut names_by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, page) in self.names.iter().enumerate() {
+            names_by_key.entry(page.key.as_str()).or_default().push(index);
+        }
+        let prepared = BatchContentIndex::build(&self.pages);
+        let mut scratch = BatchScratch::new(self.pages.len());
+        names
+            .iter()
+            .map(|name| {
+                let key = page_key(name);
+                let targets: Vec<&PageProfile> = pages_by_key
+                    .get(key.as_str())
+                    .map(|indices| indices.iter().map(|&index| &self.pages[index]).collect())
+                    .unwrap_or_default();
+                let name_targets: Vec<&NameProfile> = names_by_key
+                    .get(key.as_str())
+                    .map(|indices| indices.iter().map(|&index| &self.names[index]).collect())
+                    .unwrap_or_default();
+                let items = if targets.is_empty() && name_targets.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
+                    candidates.sort_unstable();
+                    self.similar_to_resolved(&key, &targets, &name_targets, Some(&candidates), max_near, max_topic)
+                };
+                SimilarPagesWire {
+                    name: name.clone(),
+                    items,
+                }
+            })
+            .collect()
+    }
+
     pub fn similar_to(&self, name: &str, max_near: usize, max_topic: usize) -> Vec<SimilarPageWire> {
         let key = page_key(name);
         let targets: Vec<&PageProfile> = self.pages.iter().filter(|page| page.key == key).collect();
@@ -593,44 +646,29 @@ impl SimilarIndex {
         if targets.is_empty() && name_targets.is_empty() {
             return Vec::new();
         }
+        self.similar_to_resolved(&key, &targets, &name_targets, None, max_near, max_topic)
+    }
 
+    fn similar_to_resolved(
+        &self,
+        key: &str,
+        targets: &[&PageProfile],
+        name_targets: &[&NameProfile],
+        candidates: Option<&[usize]>,
+        max_near: usize,
+        max_topic: usize,
+    ) -> Vec<SimilarPageWire> {
         let mut near: Vec<(u8, f32, &PageProfile)> = Vec::new();
         let mut topic: Vec<(f32, &PageProfile)> = Vec::new();
-        for candidate in &self.pages {
-            if candidate.key == key {
-                continue;
+        match candidates {
+            Some(indices) => {
+                for &index in indices {
+                    consider_similar_candidate(&self.pages[index], key, targets, &mut near, &mut topic);
+                }
             }
-            let mut best: Option<(u8, f32, &'static str)> = None;
-            for target in &targets {
-                let found = if candidate.exact_hash == target.exact_hash
-                    && candidate.body_chars == target.body_chars
-                {
-                    Some((0u8, 1.0f32, "exact"))
-                } else {
-                    let near_score = near_score(target, candidate);
-                    if near_score >= NEAR_THRESHOLD {
-                        Some((1u8, near_score, "near"))
-                    } else {
-                        let (cosine, shared_terms) = cosine(&target.vector, &candidate.vector);
-                        (shared_terms >= TOPIC_MIN_SHARED_TERMS && cosine >= TOPIC_THRESHOLD)
-                            .then_some((2u8, cosine, "topic"))
-                    }
-                };
-                let Some(found) = found else { continue };
-                best = match best {
-                    Some(current)
-                        if current.0 < found.0 || (current.0 == found.0 && current.1 >= found.1) =>
-                    {
-                        Some(current)
-                    }
-                    _ => Some(found),
-                };
-            }
-            if let Some((rank, score, _)) = best {
-                if rank <= 1 {
-                    near.push((rank, score, candidate));
-                } else {
-                    topic.push((score, candidate));
+            None => {
+                for candidate in &self.pages {
+                    consider_similar_candidate(candidate, key, targets, &mut near, &mut topic);
                 }
             }
         }
@@ -663,7 +701,7 @@ impl SimilarIndex {
             }
         }
 
-        let target_core = &name_targets[0].core;
+        let name_target = name_targets[0];
         if name_targets.iter().any(|page| page.substantive) {
             let mut name_matches: Vec<(f32, &NameProfile)> = Vec::new();
             for candidate in &self.names {
@@ -673,7 +711,7 @@ impl SimilarIndex {
                 {
                     continue;
                 }
-                if let Some(score) = name_similarity(target_core, &candidate.core) {
+                if let Some(score) = name_similarity(name_target, candidate) {
                     name_matches.push((score, candidate));
                 }
             }
@@ -1128,10 +1166,206 @@ pub fn similar_pages_wire(index: &SimilarIndex, name: &str) -> SimilarPagesWire 
 /// Batch form for import duplicate checks: resolves many page names against
 /// one cached index so a large import does not rebuild/lock it per page.
 pub fn similar_pages_batch_wire(index: &SimilarIndex, names: &[String]) -> Vec<SimilarPagesWire> {
-    names
-        .iter()
-        .map(|name| similar_pages_wire(index, name))
-        .collect()
+    index.similar_to_batch(names, MAX_NEAR, MAX_TOPIC)
+}
+
+fn consider_similar_candidate<'a>(
+    candidate: &'a PageProfile,
+    key: &str,
+    targets: &[&PageProfile],
+    near: &mut Vec<(u8, f32, &'a PageProfile)>,
+    topic: &mut Vec<(f32, &'a PageProfile)>,
+) {
+    if candidate.key == key {
+        return;
+    }
+    let mut best: Option<(u8, f32)> = None;
+    for target in targets {
+        let found = if candidate.exact_hash == target.exact_hash
+            && candidate.body_chars == target.body_chars
+        {
+            Some((0u8, 1.0f32))
+        } else {
+            let near_score = near_score(target, candidate);
+            if near_score >= NEAR_THRESHOLD {
+                Some((1u8, near_score))
+            } else {
+                let (cosine, shared_terms) = cosine(&target.vector, &candidate.vector);
+                (shared_terms >= TOPIC_MIN_SHARED_TERMS && cosine >= TOPIC_THRESHOLD)
+                    .then_some((2u8, cosine))
+            }
+        };
+        let Some(found) = found else { continue };
+        best = match best {
+            Some(current)
+                if current.0 < found.0 || (current.0 == found.0 && current.1 >= found.1) =>
+            {
+                Some(current)
+            }
+            _ => Some(found),
+        };
+    }
+    if let Some((rank, score)) = best {
+        if rank <= 1 {
+            near.push((rank, score, candidate));
+        } else {
+            topic.push((score, candidate));
+        }
+    }
+}
+
+struct BatchContentIndex {
+    block_postings: HashMap<u64, Vec<u32>>,
+    exact_groups: HashMap<(u64, u32), Vec<u32>>,
+    band_buckets: Vec<HashMap<u64, Vec<u32>>>,
+    band_count: usize,
+    term_postings: HashMap<u64, Vec<u32>>,
+}
+
+impl BatchContentIndex {
+    fn build(pages: &[PageProfile]) -> Self {
+        let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
+        let band_count = MINHASH_K.saturating_sub(min_equal) + 1;
+        let mut block_postings: HashMap<u64, Vec<u32>> = HashMap::new();
+        let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::new();
+        let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
+            (0..band_count).map(|_| HashMap::new()).collect();
+        let mut term_postings: HashMap<u64, Vec<u32>> = HashMap::new();
+        for (index, page) in pages.iter().enumerate() {
+            let index = index as u32;
+            exact_groups
+                .entry((page.exact_hash, page.body_chars))
+                .or_default()
+                .push(index);
+            for &block in page.blocks.keys() {
+                block_postings.entry(block).or_default().push(index);
+            }
+            if let Some(signature) = &page.minhash {
+                for (band, bucket) in band_buckets.iter_mut().enumerate() {
+                    let start = band * MINHASH_K / band_count;
+                    let end = (band + 1) * MINHASH_K / band_count;
+                    bucket
+                        .entry(minhash_band_key(signature, start, end))
+                        .or_default()
+                        .push(index);
+                }
+            }
+            for &(term, _) in &page.vector {
+                term_postings.entry(term).or_default().push(index);
+            }
+        }
+        Self {
+            block_postings,
+            exact_groups,
+            band_buckets,
+            band_count,
+            term_postings,
+        }
+    }
+
+    fn content_candidates(
+        &self,
+        pages: &[PageProfile],
+        key: &str,
+        targets: &[&PageProfile],
+        scratch: &mut BatchScratch,
+    ) -> Vec<usize> {
+        let generation = scratch.next_generation();
+        let mut candidates = Vec::new();
+        for target in targets {
+            if let Some(group) = self
+                .exact_groups
+                .get(&(target.exact_hash, target.body_chars))
+            {
+                for &raw in group {
+                    mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                }
+            }
+            for &block in target.blocks.keys() {
+                if let Some(postings) = self.block_postings.get(&block) {
+                    for &raw in postings {
+                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                    }
+                }
+            }
+            if let Some(signature) = &target.minhash {
+                for (band, bucket) in self.band_buckets.iter().enumerate() {
+                    let start = band * MINHASH_K / self.band_count;
+                    let end = (band + 1) * MINHASH_K / self.band_count;
+                    if let Some(postings) = bucket.get(&minhash_band_key(signature, start, end)) {
+                        for &raw in postings {
+                            mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                        }
+                    }
+                }
+            }
+        }
+        for target in targets {
+            for &(term, _) in &target.vector {
+                let Some(postings) = self.term_postings.get(&term) else {
+                    continue;
+                };
+                for &raw in postings {
+                    let index = raw as usize;
+                    if scratch.term_counts[index] == 0 {
+                        scratch.touched_terms.push(raw);
+                    }
+                    scratch.term_counts[index] = scratch.term_counts[index].saturating_add(1);
+                    if scratch.term_counts[index] == TOPIC_MIN_SHARED_TERMS as u32 {
+                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                    }
+                }
+            }
+        }
+        for &raw in &scratch.touched_terms {
+            scratch.term_counts[raw as usize] = 0;
+        }
+        scratch.touched_terms.clear();
+        candidates
+    }
+}
+
+fn mark_batch_candidate(
+    pages: &[PageProfile],
+    raw: u32,
+    key: &str,
+    marks: &mut [u32],
+    generation: u32,
+    candidates: &mut Vec<usize>,
+) {
+    let index = raw as usize;
+    if pages[index].key == key || marks[index] == generation {
+        return;
+    }
+    marks[index] = generation;
+    candidates.push(index);
+}
+
+struct BatchScratch {
+    marks: Vec<u32>,
+    generation: u32,
+    term_counts: Vec<u32>,
+    touched_terms: Vec<u32>,
+}
+
+impl BatchScratch {
+    fn new(page_count: usize) -> Self {
+        Self {
+            marks: vec![0; page_count],
+            generation: 0,
+            term_counts: vec![0; page_count],
+            touched_terms: Vec::new(),
+        }
+    }
+
+    fn next_generation(&mut self) -> u32 {
+        if self.generation == u32::MAX {
+            self.marks.fill(0);
+            self.generation = 0;
+        }
+        self.generation += 1;
+        self.generation
+    }
 }
 
 impl PageProfile {
@@ -1200,11 +1434,14 @@ impl NameProfile {
     fn build(page: &tine_core::CorpusPage) -> Self {
         let core = name_core(&page.name);
         let substantive = core.chars().filter(|ch| ch.is_alphabetic()).count() >= 2;
+        let core: Vec<char> = core.chars().collect();
+        let bigrams = sorted_bigrams(&core);
         Self {
             key: page_key(&page.name),
             name: page.name.clone(),
             kind: page_kind_name(page.kind),
-            core: core.chars().collect(),
+            core,
+            bigrams,
             substantive,
         }
     }
@@ -1222,11 +1459,13 @@ impl NameProfile {
 
 impl CachedNameProfile {
     fn into_profile(self) -> NameProfile {
+        let bigrams = sorted_bigrams(&self.core);
         NameProfile {
             key: self.key,
             name: self.name,
             kind: kind_from_cache(&self.kind).unwrap_or("page"),
             core: self.core,
+            bigrams,
             substantive: self.substantive,
         }
     }
@@ -1551,18 +1790,22 @@ fn strip_trailing_copy_suffix(text: &str) -> Option<String> {
 /// Score two normalized document-name cores in 0..=1, or `None` when they are
 /// not similar. Exact cores (including conflict/copy suffixes) score 1.0;
 /// meaningful containment and fuzzy edit/bigram matches follow a threshold.
-fn name_similarity(a: &[char], b: &[char]) -> Option<f32> {
-    if a.is_empty() || b.is_empty() {
+fn name_similarity(a: &NameProfile, b: &NameProfile) -> Option<f32> {
+    if a.core.is_empty() || b.core.is_empty() {
         return None;
     }
-    if a == b {
+    if a.core == b.core {
         return Some(1.0);
     }
-    let (shorter, longer) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let (shorter, longer, shorter_bigrams, longer_bigrams) = if a.core.len() <= b.core.len() {
+        (&a.core, &b.core, &a.bigrams, &b.bigrams)
+    } else {
+        (&b.core, &a.core, &b.bigrams, &a.bigrams)
+    };
     let shorter_len = shorter.len();
     let longer_len = longer.len();
     if shorter_len >= 2
-        && longer.windows(shorter_len).any(|window| window == shorter)
+        && longer.windows(shorter_len).any(|window| window == shorter.as_slice())
         && shorter_len as f32 / longer_len as f32 >= 0.5
     {
         let ratio = shorter_len as f32 / longer_len as f32;
@@ -1572,15 +1815,35 @@ fn name_similarity(a: &[char], b: &[char]) -> Option<f32> {
     if length_ratio < NAME_THRESHOLD {
         return None;
     }
-    let edit = 1.0 - levenshtein_chars(a, b) as f32 / longer_len as f32;
-    let dice = bigram_dice(a, b);
+    let edit = 1.0 - levenshtein_chars(shorter, longer) as f32 / longer_len as f32;
+    let dice = bigram_dice_sorted(shorter_bigrams, longer_bigrams);
     let score = edit.max(dice);
     (score >= NAME_THRESHOLD).then_some(score)
 }
 
+const LEVENSHTEIN_STACK_CELLS: usize = 64;
+
 fn levenshtein_chars(a: &[char], b: &[char]) -> usize {
-    let mut previous: Vec<usize> = (0..=b.len()).collect();
-    let mut current = vec![0usize; b.len() + 1];
+    if b.len() < LEVENSHTEIN_STACK_CELLS {
+        let mut previous = [0usize; LEVENSHTEIN_STACK_CELLS];
+        let mut current = [0usize; LEVENSHTEIN_STACK_CELLS];
+        levenshtein_into(a, b, &mut previous[..=b.len()], &mut current[..=b.len()])
+    } else {
+        let mut previous = vec![0usize; b.len() + 1];
+        let mut current = vec![0usize; b.len() + 1];
+        levenshtein_into(a, b, &mut previous, &mut current)
+    }
+}
+
+fn levenshtein_into<'a>(
+    a: &[char],
+    b: &[char],
+    mut previous: &'a mut [usize],
+    mut current: &'a mut [usize],
+) -> usize {
+    for (j, cell) in previous.iter_mut().enumerate() {
+        *cell = j;
+    }
     for (i, left) in a.iter().enumerate() {
         current[0] = i + 1;
         for (j, right) in b.iter().enumerate() {
@@ -1592,14 +1855,16 @@ fn levenshtein_chars(a: &[char], b: &[char]) -> usize {
     previous[b.len()]
 }
 
-fn bigram_dice(a: &[char], b: &[char]) -> f32 {
-    if a.len() < 2 || b.len() < 2 {
+fn sorted_bigrams(chars: &[char]) -> Vec<(char, char)> {
+    let mut bigrams: Vec<(char, char)> = chars.windows(2).map(|pair| (pair[0], pair[1])).collect();
+    bigrams.sort_unstable();
+    bigrams
+}
+
+fn bigram_dice_sorted(left: &[(char, char)], right: &[(char, char)]) -> f32 {
+    if left.is_empty() || right.is_empty() {
         return 0.0;
     }
-    let mut left: Vec<(char, char)> = a.windows(2).map(|pair| (pair[0], pair[1])).collect();
-    let mut right: Vec<(char, char)> = b.windows(2).map(|pair| (pair[0], pair[1])).collect();
-    left.sort_unstable();
-    right.sort_unstable();
     let (mut i, mut j, mut shared) = (0usize, 0usize, 0usize);
     while i < left.len() && j < right.len() {
         match left[i].cmp(&right[j]) {
@@ -2248,8 +2513,23 @@ mod tests {
                 "- The release checklist covers sync\n- verify every workspace\n- run the full test suite\n",
             ),
             ("Gamma", "- cooking tomato soup\n- simmer onions and garlic\n"),
+            (
+                "Alpha Notes",
+                "- release checklist sync notes\n- workspace verification log\n- full suite results\n",
+            ),
+            (
+                "Zeta Blend",
+                "- release sync verify workspace\n- full test checklist suite run\n",
+            ),
         ]);
-        let names = vec!["Gamma".to_string(), "Missing".to_string(), "Alpha".to_string()];
+        let names = vec![
+            "Gamma".to_string(),
+            "Missing".to_string(),
+            "Alpha".to_string(),
+            "Alpha Notes".to_string(),
+            "Zeta Blend".to_string(),
+            "Alpha".to_string(),
+        ];
         let expected: Vec<SimilarPagesWire> =
             names.iter().map(|name| similar_pages_wire(&index, name)).collect();
         assert_eq!(similar_pages_batch_wire(&index, &names), expected);
