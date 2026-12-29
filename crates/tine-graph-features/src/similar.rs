@@ -1858,6 +1858,17 @@ fn trim_name_separators(text: &str) -> &str {
     })
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 fn strip_conflict_copy_suffix(text: &str) -> Option<String> {
     let trimmed = text.trim_end();
     let last = trimmed.chars().last()?;
@@ -1869,11 +1880,10 @@ fn strip_conflict_copy_suffix(text: &str) -> Option<String> {
     if let Some(open) = open {
         if let Some(open_index) = trimmed.char_indices().rev().find(|(_, ch)| *ch == open).map(|(i, _)| i) {
             let inner = &trimmed[open_index + open.len_utf8()..trimmed.len() - last.len_utf8()];
-            let lower = inner.to_lowercase();
             if inner.contains("冲突")
                 || inner.contains("副本")
-                || lower.contains("conflict")
-                || lower.contains("copy")
+                || contains_ascii_case_insensitive(inner, "conflict")
+                || contains_ascii_case_insensitive(inner, "copy")
             {
                 let head = trim_name_separators(&trimmed[..open_index]);
                 if !head.is_empty() {
