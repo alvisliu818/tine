@@ -135,15 +135,12 @@ impl Store {
             }
         }
         for list in referrers.values_mut() {
-            list.sort_by(|a, b| {
-                a.name
-                    .to_lowercase()
-                    .cmp(&b.name.to_lowercase())
-                    .then_with(|| a.name.cmp(&b.name))
-                    .then_with(|| {
-                        matches!(a.kind, PageKind::Journal)
-                            .cmp(&matches!(b.kind, PageKind::Journal))
-                    })
+            list.sort_by_cached_key(|referrer| {
+                (
+                    referrer.name.to_lowercase(),
+                    referrer.name.clone(),
+                    matches!(referrer.kind, PageKind::Journal),
+                )
             });
         }
         let referrers = Arc::new(referrers);
