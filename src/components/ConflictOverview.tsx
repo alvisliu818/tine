@@ -1,5 +1,5 @@
 import { msg, t, render, type Msg } from "../i18n";
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { backend } from "../backend";
 import { bindingOwner, readOwned, writeOwned } from "../owned";
 import type { PaneRouter } from "../router";
@@ -100,10 +100,10 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
         <For each={GROUPS}>
           {(group) => {
             // A live draft is not on disk, so it is not in the derived queue.
-            const rows = () => group.source === "live-save" ? liveConflictObjects() : conflictQueue().filter((c) => c.source === group.source);
-            const shownRows = () => rows().slice(0, groupLimit(group.source));
-            const hiddenRows = () => Math.max(0, rows().length - shownRows().length);
-            const extra = () => (group.source === "sync-copy" ? orphans() : []);
+            const rows = createMemo(() => group.source === "live-save" ? liveConflictObjects() : conflictQueue().filter((c) => c.source === group.source));
+            const shownRows = createMemo(() => rows().slice(0, groupLimit(group.source)));
+            const hiddenRows = createMemo(() => Math.max(0, rows().length - shownRows().length));
+            const extra = createMemo(() => (group.source === "sync-copy" ? orphans() : []));
             return (
               <Show when={rows().length || extra().length}>
                 <section class="conflict-overview-group" aria-label={render(group.title)}>
