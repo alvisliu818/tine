@@ -198,12 +198,18 @@ export function duplicatesForBlock(
   const referenced = new Set(refs.map(foldAssetName));
   const seen = new Set<string>();
   const out: BlockDuplicateAsset[] = [];
+  const groupNames = new Map<number, readonly string[]>();
   for (const ref of refs) {
     const groupIds = index.byKey.get(foldAssetName(ref));
     if (!groupIds) continue;
     for (const groupId of groupIds) {
       const group = index.groups[groupId];
       if (!group || ignoredKeys?.has(group.key)) continue;
+      let names = groupNames.get(groupId);
+      if (!names) {
+        names = group.copies.map((member) => member.name);
+        groupNames.set(groupId, names);
+      }
       for (const copy of group.copies) {
         if (referenced.has(copy.key) || seen.has(copy.name)) continue;
         seen.add(copy.name);
@@ -211,7 +217,7 @@ export function duplicatesForBlock(
           name: copy.name,
           source: ref,
           groupKey: group.key,
-          groupNames: group.copies.map((member) => member.name),
+          groupNames: names,
           trashable: group.hasReferenced && !copy.referenced,
         });
       }

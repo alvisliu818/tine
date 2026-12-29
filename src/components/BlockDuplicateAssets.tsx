@@ -31,13 +31,20 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
   const [expanded, setExpanded] = createSignal(false);
   createEffect(on(() => props.raw, () => setExpanded(false), { defer: true }));
   const visibleDuplicates = () => expanded() ? duplicates() : duplicates().slice(0, BLOCK_DUPLICATE_ASSET_LIMIT);
+  const firstByGroup = createMemo(() => {
+    const first = new Map<string, string>();
+    for (const item of duplicates()) {
+      if (!first.has(item.groupKey)) first.set(item.groupKey, item.name);
+    }
+    return first;
+  });
   const busy = () => trashing() !== null || merging() !== null || processing();
   const open = (asset: BlockDuplicateAsset) => {
     void readOwned(graphOwner(), backend().openAsset(asset.name, backend().graphBindingGeneration()))
       .catch((error) => reportLinkOpenFailure(asset.name, error));
   };
   const isFirstOfGroup = (asset: BlockDuplicateAsset) =>
-    duplicates().find((item) => item.groupKey === asset.groupKey)?.name === asset.name;
+    firstByGroup().get(asset.groupKey) === asset.name;
   const ignoreGroup = (asset: BlockDuplicateAsset) => {
     const names = [...asset.groupNames];
     if (!ignoreDuplicateGroup(names)) return;
