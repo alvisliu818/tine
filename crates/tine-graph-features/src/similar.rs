@@ -2405,7 +2405,12 @@ fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in text.chars() {
-        if is_js_whitespace(ch) {
+        let whitespace = if ch.is_ascii() {
+            ch.is_ascii_whitespace()
+        } else {
+            is_js_whitespace(ch)
+        };
+        if whitespace {
             pending_space = !out.is_empty();
         } else {
             if pending_space {
