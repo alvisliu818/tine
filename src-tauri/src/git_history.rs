@@ -368,7 +368,39 @@ fn find_block<'a>(blocks: &'a [DocBlock], block_id: &str) -> Option<&'a DocBlock
 
 /// Parse one historical page snapshot and serialize the block subtree that
 /// carries `block_id` (including its children and persisted properties).
+struct ExtractedBlockCacheEntry {
+    text: String,
+    result: Option<String>,
+}
+
+fn extracted_block_cache() -> &'static Mutex<HashMap<String, ExtractedBlockCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, ExtractedBlockCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> {
+    // Repeated views of the same worktree page (opening block history/version
+    // again after edits nearby) can reuse the parsed subtree for identical
+    // page text; committed versions also hit this before their rev cache cold.
+    let cache_key = format!("{}\0{}", path, block_id);
+    if let Ok(cache) = extracted_block_cache().lock() {
+        if let Some(entry) = cache.get(&cache_key) {
+            if entry.text == text {
+                return entry.result.clone();
+            }
+        }
+    }
+    let result = extract_block_text_uncached(path, text, block_id);
+    if let Ok(mut cache) = extracted_block_cache().lock() {
+        if cache.len() >= 32 && !cache.contains_key(&cache_key) {
+            cache.clear();
+        }
+        cache.insert(cache_key, ExtractedBlockCacheEntry { text: text.to_string(), result: result.clone() });
+    }
+    result
+}
+
+fn extract_block_text_uncached(path: &str, text: &str, block_id: &str) -> Option<String> {
     // Most page commits never mention the inspected block id; skip Markdown/
     // Org parsing (and subtree serialization) entirely for those snapshots.
     if !text.contains(block_id) {
