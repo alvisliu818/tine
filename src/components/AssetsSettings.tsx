@@ -411,6 +411,10 @@ export function AssetsTab(): JSX.Element {
     const search = ignoredDupSearch();
     return ignoredDuplicateGroups().filter((entry) => search.get(entry)?.some((name) => name.includes(needle)) ?? false);
   });
+  const shownIgnoredDuplicateGroups = createMemo(() => {
+    const groups = filteredIgnoredDuplicateGroups();
+    return ignoredDupExpanded() ? groups : groups.slice(0, IGNORED_DUP_PAGE_ROWS);
+  });
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
   const allDuplicateGroups = () => duplicateScan() ?? [];
@@ -1307,7 +1311,7 @@ export function AssetsTab(): JSX.Element {
                 <p class="settings-dup-ignored-empty">{t("settings-ui-ignored-duplicate-no-match")}</p>
               </Show>
               <div class="settings-backups">
-                <For each={ignoredDupExpanded() ? filteredIgnoredDuplicateGroups() : filteredIgnoredDuplicateGroups().slice(0, IGNORED_DUP_PAGE_ROWS)}>
+                <For each={shownIgnoredDuplicateGroups()}>
                   {(entry) => (
                     <div class="settings-duplicate-ignored-row">
                       <span class="mono">{entry.names.join(" · ")}</span>

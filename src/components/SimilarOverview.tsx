@@ -153,7 +153,10 @@ function OverviewDialog(): JSX.Element {
     const search = ignoredSearch();
     return ignored().filter((pair) => search.get(pair)?.some((name) => name.includes(needle)) ?? false);
   });
-  const shownIgnored = () => ignoredExpanded() ? filteredIgnored() : filteredIgnored().slice(0, IGNORED_ROW_LIMIT);
+  const shownIgnored = createMemo(() => {
+    const rows = filteredIgnored();
+    return ignoredExpanded() ? rows : rows.slice(0, IGNORED_ROW_LIMIT);
+  });
   const filtering = () => relationFilter() !== "all" || mergeableOnly() || normalizedQuery().length > 0;
   const twinGroups = createMemo<TwinGroup[]>(() => {
     const pages = allPages();
