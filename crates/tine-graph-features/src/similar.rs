@@ -2420,6 +2420,7 @@ fn is_cjk(ch: char) -> bool {
 fn tokenize_blocks_limited(blocks: &[String], limit: usize) -> Vec<u64> {
     let mut tokens = Vec::with_capacity(limit);
     let mut word = String::new();
+    let mut word_chars = 0usize;
     let mut cjk: Vec<char> = Vec::new();
     for text in blocks {
         for ch in text.chars() {
@@ -2427,33 +2428,35 @@ fn tokenize_blocks_limited(blocks: &[String], limit: usize) -> Vec<u64> {
                 break;
             }
             if is_cjk(ch) {
-                flush_word(&mut word, &mut tokens, limit);
+                flush_word(&mut word, &mut word_chars, &mut tokens, limit);
                 cjk.push(ch);
             } else if ch.is_alphanumeric() {
                 flush_cjk(&mut cjk, &mut tokens, limit);
                 for lower in ch.to_lowercase() {
                     word.push(lower);
+                    word_chars += 1;
                 }
             } else {
-                flush_word(&mut word, &mut tokens, limit);
+                flush_word(&mut word, &mut word_chars, &mut tokens, limit);
                 flush_cjk(&mut cjk, &mut tokens, limit);
             }
         }
         if tokens.len() >= limit {
             break;
         }
-        flush_word(&mut word, &mut tokens, limit);
+        flush_word(&mut word, &mut word_chars, &mut tokens, limit);
         flush_cjk(&mut cjk, &mut tokens, limit);
     }
     tokens.truncate(limit);
     tokens
 }
 
-fn flush_word(word: &mut String, tokens: &mut Vec<u64>, limit: usize) {
-    if tokens.len() < limit && word.chars().count() >= 2 && !is_stopword(word) {
+fn flush_word(word: &mut String, word_chars: &mut usize, tokens: &mut Vec<u64>, limit: usize) {
+    if tokens.len() < limit && *word_chars >= 2 && !is_stopword(word) {
         tokens.push(hash_str(word));
     }
     word.clear();
+    *word_chars = 0;
 }
 
 fn flush_cjk(chars: &mut Vec<char>, tokens: &mut Vec<u64>, limit: usize) {
