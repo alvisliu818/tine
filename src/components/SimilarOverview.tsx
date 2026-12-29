@@ -69,8 +69,22 @@ function pageTextSignature(page: PageRead): string {
 }
 
 function pageSnippetFromSignature(signature: string): string {
-  const lines = signature.split("\n").filter(Boolean);
-  return lines.slice(0, 2).join(" / ").slice(0, 160);
+  let first = "";
+  let second = "";
+  let found = 0;
+  let lineStart = 0;
+  for (let index = 0; index <= signature.length && found < 2; index++) {
+    if (index < signature.length && signature.charCodeAt(index) !== 10) continue;
+    if (index > lineStart) {
+      const line = signature.slice(lineStart, index);
+      if (found === 0) first = line;
+      else second = line;
+      found++;
+    }
+    lineStart = index + 1;
+  }
+  if (found === 0) return "";
+  return (found === 1 ? first : `${first} / ${second}`).slice(0, 160);
 }
 
 
