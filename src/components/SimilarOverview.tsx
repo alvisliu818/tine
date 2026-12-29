@@ -358,14 +358,14 @@ function OverviewDialog(): JSX.Element {
   const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
   const [batchCancelRequested, setBatchCancelRequested] = createSignal(false);
   const [cleanProgress, setCleanProgress] = createSignal<SimilarMergeProgress | null>(null);
-  const mergeableShownClusters = () => {
+  const mergeableShownClusters = createMemo(() => {
     if (!isTauri()) return [];
     return shownClusters().filter((cluster) =>
       cluster.pages.length >= 2 && cluster.pages.every((page) => page.kind === "page"));
-  };
+  });
   /** Exact clusters of ordinary pages whose extra copies could be cleaned
    * directly (still guarded per copy by page backlinks and the guarded delete). */
-  const cleanableShownClusters = () => {
+  const cleanableShownClusters = createMemo(() => {
     if (!isTauri()) return [];
     return shownClusters()
       .filter((cluster) =>
@@ -373,8 +373,8 @@ function OverviewDialog(): JSX.Element {
         && cluster.pages.length >= 2
         && cluster.pages.every((page) => page.kind === "page"))
       .map((cluster) => ({ keep: cluster.pages[0], sources: cluster.pages.slice(1) }));
-  };
-  const cleanableCopyCount = () => cleanableShownClusters().reduce((sum, group) => sum + group.sources.length, 0);
+  });
+  const cleanableCopyCount = createMemo(() => cleanableShownClusters().reduce((sum, group) => sum + group.sources.length, 0));
   const compareCluster = (pages: SimilarPageRef[]) => {
     if (pages.length < 2) return;
     setCompare({ pair: { a: pages[0], b: pages[1] }, candidates: pages });
