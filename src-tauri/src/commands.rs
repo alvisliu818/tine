@@ -429,10 +429,29 @@ fn cached_similar_index(
             return Arc::clone(index);
         }
     }
+    let previous_in_memory = cached.take().and_then(|(_, old_ignore, index)| {
+        if old_ignore == ignore_blank {
+            Arc::try_unwrap(index)
+                .ok()
+                .map(|index| index.into_cache(ignore_blank))
+        } else {
+            None
+        }
+    });
     let cache_path = similar_cache_path(app, &slot.root_key, ignore_blank);
-    let previous = cache_path.as_deref().and_then(load_similar_cache);
+    let (previous, from_memory) = match previous_in_memory {
+        Some(previous) => (Some(previous), true),
+        None => (
+            cache_path.as_deref().and_then(load_similar_cache),
+            false,
+        ),
+    };
     let built = Arc::new(SimilarIndex::build_with_cache(view, ignore_blank, previous));
-    if !built.cache_loaded() {
+    // A publication change reuses the previous in-memory profiles; only write
+    // the full JSON cache back when it came from disk (or the overview will
+    // persist the fresh snapshot after computing). This keeps page edits from
+    // paying a full-corpus serialization on every similar-pages refresh.
+    if !from_memory && !built.cache_loaded() {
         if let (Some(path), Ok(bytes)) = (cache_path.as_deref(), built.encode_cache(ignore_blank))
         {
             save_similar_cache(path, &bytes);

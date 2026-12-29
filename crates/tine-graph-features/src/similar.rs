@@ -525,6 +525,40 @@ impl SimilarIndex {
         self.overview_cache.get().is_some()
     }
 
+    /// Consume the index into a cache snapshot usable by
+    /// [`SimilarIndex::build_with_cache`]. Lets the desktop host update the
+    /// index after a publication change without re-reading or JSON-decoding
+    /// the previous on-disk cache.
+    pub fn into_cache(self, ignore_blank: bool) -> SimilarIndexCache {
+        let SimilarIndex {
+            pages,
+            names,
+            overview_cache,
+            cache_keys,
+            page_slots,
+            ..
+        } = self;
+        let mut slots: Vec<Option<PageProfile>> = pages.into_iter().map(Some).collect();
+        let mut entries = Vec::with_capacity(cache_keys.len());
+        for ((key, name), slot) in cache_keys.into_iter().zip(names).zip(page_slots) {
+            let page = slot
+                .and_then(|index| slots[index].take())
+                .map(PageProfile::into_cached);
+            entries.push(CachedPageEntry {
+                id: key.id,
+                fingerprint: key.fingerprint,
+                page,
+                name: name.into_cached(),
+            });
+        }
+        SimilarIndexCache {
+            version: SIMILAR_CACHE_VERSION,
+            ignore_blank,
+            entries,
+            overview: overview_cache.into_inner().map(CachedOverview::into_data),
+        }
+    }
+
     /// Encode profiles and the current overview (when computed) as JSON bytes.
     pub fn encode_cache(&self, ignore_blank: bool) -> Result<Vec<u8>, String> {
         let mut entries = Vec::with_capacity(self.cache_keys.len());
@@ -1198,6 +1232,18 @@ impl CachedNameProfile {
     }
 }
 
+impl NameProfile {
+    fn into_cached(self) -> CachedNameProfile {
+        CachedNameProfile {
+            key: self.key,
+            name: self.name,
+            kind: self.kind.to_string(),
+            core: self.core,
+            substantive: self.substantive,
+        }
+    }
+}
+
 impl CachedPageProfile {
     fn into_profile(self) -> PageProfile {
         PageProfile {
@@ -1233,6 +1279,29 @@ impl CachedPageProfile {
 }
 
 impl PageProfile {
+    fn into_cached(self) -> CachedPageProfile {
+        let mut blocks: Vec<(u64, u32)> = self.blocks.into_iter().collect();
+        blocks.sort_unstable_by_key(|entry| entry.0);
+        let mut positions: Vec<(u64, Vec<u32>)> = self.positions.into_iter().collect();
+        positions.sort_unstable_by_key(|entry| entry.0);
+        CachedPageProfile {
+            key: self.key,
+            name: self.name,
+            kind: self.kind.to_string(),
+            exact_hash: self.exact_hash,
+            body_chars: self.body_chars,
+            blocks,
+            block_chars: self.block_chars,
+            seq: self.seq,
+            positions,
+            total_block_chars: self.total_block_chars,
+            max_repeat: self.max_repeat,
+            minhash: self.minhash.map(|signature| signature.to_vec()),
+            terms: self.terms,
+            weights: self.vector.into_iter().map(|(_, weight)| weight).collect(),
+        }
+    }
+
     fn to_cached(&self) -> CachedPageProfile {
         let mut blocks: Vec<(u64, u32)> = self
             .blocks
@@ -1278,6 +1347,21 @@ impl CachedOverview {
                 })
                 .collect(),
             topics: self.topics.clone(),
+        }
+    }
+
+    fn into_data(self) -> CachedOverviewData {
+        CachedOverviewData {
+            clusters: self
+                .clusters
+                .into_iter()
+                .map(|cluster| CachedClusterData {
+                    members: cluster.members,
+                    exact: cluster.exact,
+                    score: cluster.score,
+                })
+                .collect(),
+            topics: self.topics,
         }
     }
 }
@@ -2744,6 +2828,24 @@ mod tests {
             similar_pages_wire(&incremental, "Alpha"),
             similar_pages_wire(&fresh, "Alpha")
         );
+    }
+
+    #[test]
+    fn in_memory_cache_transfer_reuses_profiles_and_overview() {
+        let graph = graph_of(&[
+            ("Alpha", &unrelated_blocks("alpha")),
+            ("Beta", &unrelated_blocks("beta")),
+        ]);
+        let index = SimilarIndex::build(&graph);
+        let pages_before = similar_pages_wire(&index, "Alpha");
+        let overview_before = similar_overview_wire(&index);
+        assert!(index.overview_cached());
+        let transferred = SimilarIndex::build_with_cache(&graph, true, Some(index.into_cache(true)));
+        assert!(transferred.cache_loaded());
+        assert_eq!(transferred.cache_reused_pages(), 2);
+        assert!(transferred.overview_cached());
+        assert_eq!(similar_pages_wire(&transferred, "Alpha"), pages_before);
+        assert_eq!(similar_overview_wire(&transferred), overview_before);
     }
 
     #[test]
