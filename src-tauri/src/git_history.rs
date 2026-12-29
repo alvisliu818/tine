@@ -24,6 +24,15 @@ const MAX_LIMIT: usize = 500;
 /// opening one page's history unbounded work; hitting it reports `truncated`.
 const WALK_LIMIT: usize = 20_000;
 const HISTORY_CACHE_LIMIT: usize = 64;
+const VERSION_CACHE_LIMIT: usize = 128;
+
+/// In-process cache of historical page file contents keyed by repository root,
+/// graph path and commit id. Committed blobs are immutable, so cached entries
+/// never need invalidation.
+fn version_cache() -> &'static Mutex<HashMap<String, PageGitFileContent>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, PageGitFileContent>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// In-process cache of page history walks keyed by repository root, page path,
 /// HEAD commit, limit and working-tree presence. Any new commit changes HEAD
@@ -259,6 +268,14 @@ pub(crate) fn page_version(
     rev: Option<&str>,
 ) -> Result<PageGitFileContent, String> {
     let relative = relative_page_path(path)?;
+    let version_cache_key = rev.map(|rev| format!("{}\0{}\0{}", root.display(), path, rev));
+    if let Some(key) = &version_cache_key {
+        if let Ok(cache) = version_cache().lock() {
+            if let Some(cached) = cache.get(key) {
+                return Ok(cached.clone());
+            }
+        }
+    }
     let Some((repo, prefix)) = open_graph(root)? else {
         return Err("The graph is not in a git repository.".into());
     };
@@ -306,7 +323,16 @@ pub(crate) fn page_version(
     };
     let text =
         String::from_utf8(bytes).map_err(|_| "page content is not valid UTF-8".to_string())?;
-    Ok(PageGitFileContent { exists: true, text })
+    let content = PageGitFileContent { exists: true, text };
+    if let Some(key) = version_cache_key {
+        if let Ok(mut cache) = version_cache().lock() {
+            if cache.len() >= VERSION_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(key, content.clone());
+        }
+    }
+    Ok(content)
 }
 
 fn normalize_block_id(block_id: &str) -> Result<&str, String> {
