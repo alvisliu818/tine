@@ -466,6 +466,22 @@ pub fn duplicate_assets_filtered_with_cache(
                 .filter(|key| !key.is_empty())
         })
         .collect();
+    let target_sizes: Option<HashSet<u64>> = targets.as_ref().map(|targets| {
+        listing
+            .files
+            .iter()
+            .filter_map(|entry| {
+                if !targets.contains(&entry.rel) || entry.rel.starts_with('.') {
+                    return None;
+                }
+                let size = entry.meta.as_ref()?.len;
+                (size > 0).then_some(size)
+            })
+            .collect()
+    });
+    if target_sizes.as_ref().is_some_and(HashSet::is_empty) {
+        return Ok((Vec::new(), false));
+    }
     let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>, Option<(u64, u32)>)>> =
         HashMap::new();
     let mut folder_live_matches: HashMap<String, bool> = HashMap::new();
@@ -487,7 +503,7 @@ pub fn duplicate_assets_filtered_with_cache(
             continue;
         }
         let Some(meta) = entry.meta else { continue };
-        if meta.len == 0 {
+        if meta.len == 0 || target_sizes.as_ref().is_some_and(|sizes| !sizes.contains(&meta.len)) {
             continue;
         }
         let stamp = meta
@@ -499,18 +515,6 @@ pub fn duplicate_assets_filtered_with_cache(
             .entry(meta.len)
             .or_default()
             .push((name, meta.len, modified, stamp));
-    }
-    if let Some(targets) = &targets {
-        let target_sizes: HashSet<u64> = by_size
-            .iter()
-            .filter_map(|(size, files)| {
-                files
-                    .iter()
-                    .any(|(name, _, _, _)| targets.contains(name))
-                    .then_some(*size)
-            })
-            .collect();
-        by_size.retain(|size, _| target_sizes.contains(size));
     }
     let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
     let mut cache_dirty = false;
