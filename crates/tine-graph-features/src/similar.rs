@@ -2114,10 +2114,22 @@ fn page_kind_name(kind: PageKind) -> &'static str {
     }
 }
 
+fn hash_str_and_chars(text: &str) -> (u64, u32) {
+    let mut hash = FNV_OFFSET;
+    let mut chars = 0u32;
+    for &byte in text.as_bytes() {
+        hash = (hash ^ byte as u64).wrapping_mul(FNV_PRIME);
+        if byte & 0xc0 != 0x80 {
+            chars += 1;
+        }
+    }
+    (hash, chars)
+}
+
 fn block_seq(texts: &[String]) -> Vec<(u64, u32)> {
     texts
         .iter()
-        .map(|text| (hash_str(text), text.chars().count() as u32))
+        .map(|text| hash_str_and_chars(text))
         .collect()
 }
 
