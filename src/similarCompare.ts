@@ -61,6 +61,7 @@ export type CompareSegment =
 const MAX_DP_CELLS = 4_000_000;
 
 const TRAILING_SPACE_RE = /[ \t]+$/m;
+const LINE_END_SPACE_RE = /[ \t]+$/gm;
 const MULTISPACE_RE = /\s+/g;
 const CRLF_RE = /\r\n?/g;
 
@@ -68,11 +69,7 @@ const CRLF_RE = /\r\n?/g;
 export function compareSignature(raw: string): string {
   const normalized = raw.includes("\r") ? raw.replace(CRLF_RE, "\n") : raw;
   if (!TRAILING_SPACE_RE.test(normalized)) return normalized.trim();
-  return normalized
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n")
-    .trim();
+  return normalized.replace(LINE_END_SPACE_RE, "").trim();
 }
 
 /** Document-order flattening of the block tree, with nesting depth. */
