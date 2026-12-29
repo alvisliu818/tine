@@ -607,14 +607,6 @@ impl SimilarIndex {
                 })
                 .collect();
         }
-        let mut pages_by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (index, page) in self.pages.iter().enumerate() {
-            pages_by_key.entry(page.key.as_str()).or_default().push(index);
-        }
-        let mut names_by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (index, page) in self.names.iter().enumerate() {
-            names_by_key.entry(page.key.as_str()).or_default().push(index);
-        }
         let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
         let mut scratch_guard = self.lookup_scratch.lock().unwrap();
         let scratch = &mut *scratch_guard;
@@ -622,14 +614,16 @@ impl SimilarIndex {
             .iter()
             .map(|name| {
                 let key = page_key(name);
-                let targets: Vec<&PageProfile> = pages_by_key
-                    .get(key.as_str())
-                    .map(|indices| indices.iter().map(|&index| &self.pages[index]).collect())
-                    .unwrap_or_default();
-                let name_targets: Vec<&NameProfile> = names_by_key
-                    .get(key.as_str())
-                    .map(|indices| indices.iter().map(|&index| &self.names[index]).collect())
-                    .unwrap_or_default();
+                let page_indices = prepared.page_indices(&key);
+                let name_indices = prepared.name_indices(&key);
+                let targets: Vec<&PageProfile> = page_indices
+                    .iter()
+                    .map(|&index| &self.pages[index as usize])
+                    .collect();
+                let name_targets: Vec<&NameProfile> = name_indices
+                    .iter()
+                    .map(|&index| &self.names[index as usize])
+                    .collect();
                 let items = if targets.is_empty() && name_targets.is_empty() {
                     Vec::new()
                 } else {
@@ -663,12 +657,20 @@ impl SimilarIndex {
     /// pages already listed under a content relation.
     pub fn similar_to(&self, name: &str, max_near: usize, max_topic: usize) -> Vec<SimilarPageWire> {
         let key = page_key(name);
-        let targets: Vec<&PageProfile> = self.pages.iter().filter(|page| page.key == key).collect();
-        let name_targets: Vec<&NameProfile> = self.names.iter().filter(|page| page.key == key).collect();
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
+        let targets: Vec<&PageProfile> = prepared
+            .page_indices(&key)
+            .iter()
+            .map(|&index| &self.pages[index as usize])
+            .collect();
+        let name_targets: Vec<&NameProfile> = prepared
+            .name_indices(&key)
+            .iter()
+            .map(|&index| &self.names[index as usize])
+            .collect();
         if targets.is_empty() && name_targets.is_empty() {
             return Vec::new();
         }
-        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
         let mut scratch_guard = self.lookup_scratch.lock().unwrap();
         let scratch = &mut *scratch_guard;
         let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, scratch);
@@ -1248,6 +1250,8 @@ struct BatchContentIndex {
     band_count: usize,
     term_postings: HashMap<u64, Vec<(u32, f32)>>,
     name_bigrams: HashMap<(char, char), Vec<u32>>,
+    page_by_key: HashMap<String, Vec<u32>>,
+    name_by_key: HashMap<String, Vec<u32>>,
 }
 
 impl BatchContentIndex {
@@ -1294,6 +1298,20 @@ impl BatchContentIndex {
                 name_bigrams.entry(bigram).or_default().push(index);
             }
         }
+        let mut page_by_key: HashMap<String, Vec<u32>> = HashMap::new();
+        for (index, page) in pages.iter().enumerate() {
+            page_by_key
+                .entry(page.key.clone())
+                .or_default()
+                .push(index as u32);
+        }
+        let mut name_by_key: HashMap<String, Vec<u32>> = HashMap::new();
+        for (index, name) in names.iter().enumerate() {
+            name_by_key
+                .entry(name.key.clone())
+                .or_default()
+                .push(index as u32);
+        }
         Self {
             block_postings,
             exact_groups,
@@ -1301,7 +1319,17 @@ impl BatchContentIndex {
             band_count,
             term_postings,
             name_bigrams,
+            page_by_key,
+            name_by_key,
         }
+    }
+
+    fn page_indices(&self, key: &str) -> &[u32] {
+        self.page_by_key.get(key).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn name_indices(&self, key: &str) -> &[u32] {
+        self.name_by_key.get(key).map(Vec::as_slice).unwrap_or(&[])
     }
 
     fn name_candidates(
