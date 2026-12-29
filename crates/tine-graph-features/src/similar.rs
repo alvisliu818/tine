@@ -2418,7 +2418,7 @@ fn is_cjk(ch: char) -> bool {
 }
 
 fn tokenize_blocks_limited(blocks: &[String], limit: usize) -> Vec<u64> {
-    let mut tokens = Vec::with_capacity(limit.min(256));
+    let mut tokens = Vec::with_capacity(limit);
     let mut word = String::new();
     let mut cjk: Vec<char> = Vec::new();
     for text in blocks {
