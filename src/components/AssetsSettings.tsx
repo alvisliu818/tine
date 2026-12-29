@@ -13,7 +13,7 @@ import { closeSettings, takeDuplicateAssetGroupKeysRequest, takeDuplicateAssetSc
 import { openPage } from "../router";
 import { refreshDuplicateAssetIndex } from "../duplicateAssetIndex";
 import {
-  duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups,
+  duplicateGroupKeyForCopies, ignoreDuplicateGroup, ignoredDuplicateGroups, ignoredDuplicateGroupKeySet,
   restoreIgnoredDuplicateGroups, snapshotIgnoredDuplicateGroups,
   unignoreAllDuplicateGroups, unignoreDuplicateGroup, unignoreDuplicateGroups,
   type IgnoredDuplicateGroup,
@@ -402,9 +402,9 @@ export function AssetsTab(): JSX.Element {
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
   const allDuplicateGroups = () => duplicateScan() ?? [];
-  const ignoredDuplicateKeys = () => new Set(ignoredDuplicateGroups().map((group) => group.key));
-  const duplicateGroups = () => allDuplicateGroups().filter((group) =>
-    !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies)));
+  const ignoredDuplicateKeys = createMemo(() => ignoredDuplicateGroupKeySet());
+  const duplicateGroups = createMemo(() => allDuplicateGroups().filter((group) =>
+    !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies))));
   const duplicateCleanupCount = () => duplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
   const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
   const [dupQuery, setDupQuery] = createSignal("");

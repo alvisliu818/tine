@@ -88,10 +88,26 @@ export function ignoredSimilarPairs(): SimilarIgnoredPair[] {
   return store()[currentRoot()] ?? [];
 }
 
+let cachedKeyRoot = "";
+let cachedKeyList: SimilarIgnoredPair[] | null = null;
+let cachedKeySet: ReadonlySet<string> = new Set();
+
+/** The ignored pair keys for the current graph, cached until the list or graph
+ *  changes so matching a page's rows does not scan the list every time. */
+export function ignoredSimilarPairKeySet(): ReadonlySet<string> {
+  const root = currentRoot();
+  const list = store()[root] ?? [];
+  if (root !== cachedKeyRoot || list !== cachedKeyList) {
+    cachedKeyRoot = root;
+    cachedKeyList = list;
+    cachedKeySet = new Set(list.map((pair) => pair.key));
+  }
+  return cachedKeySet;
+}
+
 export function isSimilarPairIgnored(a: SimilarPageRef, b: SimilarPageRef): boolean {
   if (sameSimilarPage(a, b)) return false;
-  const key = pairKey(a, b);
-  return ignoredSimilarPairs().some((pair) => pair.key === key);
+  return ignoredSimilarPairKeySet().has(pairKey(a, b));
 }
 
 /** Ignore one relation. Returns false when it was already ignored or names the same page. */

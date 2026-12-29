@@ -83,6 +83,22 @@ export function ignoredDuplicateGroups(): IgnoredDuplicateGroup[] {
   return store()[currentRoot()] ?? [];
 }
 
+/** The ignored duplicate-group keys for the current graph, cached until the
+ *  list or graph changes. */
+let cachedKeyRoot = "";
+let cachedKeyList: IgnoredDuplicateGroup[] | null = null;
+let cachedKeySet: ReadonlySet<string> = new Set();
+export function ignoredDuplicateGroupKeySet(): ReadonlySet<string> {
+  const root = currentRoot();
+  const list = store()[root] ?? [];
+  if (root !== cachedKeyRoot || list !== cachedKeyList) {
+    cachedKeyRoot = root;
+    cachedKeyList = list;
+    cachedKeySet = new Set(list.map((group) => group.key));
+  }
+  return cachedKeySet;
+}
+
 /** Hide one duplicate group. Returns false when it is already ignored or has fewer than two names. */
 export function ignoreDuplicateGroup(names: readonly string[]): boolean {
   const clean = cleanNames(names);

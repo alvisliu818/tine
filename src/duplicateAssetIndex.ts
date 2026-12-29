@@ -7,7 +7,7 @@
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { backend } from "./backend";
 import { clearOnBindingInvalidated } from "./binding";
-import { duplicateGroupKeyForCopies, ignoredDuplicateGroups } from "./duplicateAssetsIgnored";
+import { duplicateGroupKeyForCopies, ignoredDuplicateGroupKeySet } from "./duplicateAssetsIgnored";
 import { graphEpoch } from "./graphSession";
 import { graphOwner, latestOwner, readOwned } from "./owned";
 import type { DuplicateAssetGroup } from "./types";
@@ -222,7 +222,7 @@ export function duplicatesForBlock(
 
 export function duplicatesForBlockRaw(raw: string): BlockDuplicateAsset[] {
   version();
-  const ignored = new Set(ignoredDuplicateGroups().map((group) => group.key));
+  const ignored = ignoredDuplicateGroupKeySet();
   return current ? duplicatesForBlock(current, raw, ignored) : [];
 }
 

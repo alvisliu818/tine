@@ -3,7 +3,7 @@ import { msg } from "./i18n";
 import { readOwned, type Owner } from "./owned";
 import { pushToastUnique } from "./toasts";
 import { openDuplicateAssetSettings } from "./ui";
-import { duplicateGroupKeyForCopies, ignoredDuplicateGroups } from "./duplicateAssetsIgnored";
+import { duplicateGroupKeyForCopies, ignoredDuplicateGroupKeySet } from "./duplicateAssetsIgnored";
 import { isSimilarPairIgnored } from "./similarIgnored";
 import { ignoreBlankDuplicates } from "./similarSettings";
 import { openSimilarOverview } from "./similarOverviewState";
@@ -53,7 +53,7 @@ function duplicateAssetGroupsFor(
   groups: readonly DuplicateAssetGroup[],
   matchesTarget: (group: DuplicateAssetGroup) => boolean,
 ): DuplicateAssetGroup[] {
-  const ignored = new Set(ignoredDuplicateGroups().map((group) => group.key));
+  const ignored = ignoredDuplicateGroupKeySet();
   return groups.filter((group) => {
     if (ignored.has(duplicateGroupKeyForCopies(group.copies))) return false;
     return matchesTarget(group);
