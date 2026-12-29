@@ -179,28 +179,39 @@ function OverviewDialog(): JSX.Element {
   const [twinLimit, setTwinLimit] = createSignal(TWIN_PAGE_SIZE);
   const [twinExpanded, setTwinExpanded] = createSignal<string | null>(null);
   const [twinReads, setTwinReads] = createSignal<Record<string, TwinRead>>({});
+  const twinSearch = createMemo(() => new Map(twinGroups().map((group) => [group, {
+    name: group.name.toLowerCase(),
+    paths: group.files.map((file) => file.path.toLowerCase()),
+  }] as const)));
   const shownTwinGroups = createMemo(() => {
     const needle = normalizedQuery();
     if (!needle) return twinGroups();
-    return twinGroups().filter((group) =>
-      group.name.toLowerCase().includes(needle)
-      || group.files.some((file) => file.path.toLowerCase().includes(needle)));
+    const search = twinSearch();
+    return twinGroups().filter((group) => {
+      const meta = search.get(group);
+      return !!meta && (meta.name.includes(needle) || meta.paths.some((path) => path.includes(needle)));
+    });
   });
+  const clusterSearch = createMemo(() => new Map(clusters().map((cluster) => [cluster, cluster.pages.map((page) => page.name.toLowerCase())] as const)));
   const matchedClusters = createMemo(() => {
     const needle = normalizedQuery();
-    return clusters().filter((cluster) => (
-      (!mergeableOnly() || mergeablePages(cluster.pages))
-      && (!needle || cluster.pages.some((page) => page.name.toLowerCase().includes(needle)))
-    ));
+    const search = clusterSearch();
+    return clusters().filter((cluster) => {
+      if (mergeableOnly() && !mergeablePages(cluster.pages)) return false;
+      if (!needle) return true;
+      return search.get(cluster)?.some((name) => name.includes(needle)) ?? false;
+    });
   });
+  const topicSearch = createMemo(() => new Map(topics().map((pair) => [pair, [pair.a.name.toLowerCase(), pair.b.name.toLowerCase()]] as const)));
   const matchedTopics = createMemo(() => {
     const needle = normalizedQuery();
-    return topics().filter((pair) => (
-      (!mergeableOnly() || mergeablePages([pair.a, pair.b]))
-      && (!needle
-        || pair.a.name.toLowerCase().includes(needle)
-        || pair.b.name.toLowerCase().includes(needle))
-    ));
+    const search = topicSearch();
+    return topics().filter((pair) => {
+      if (mergeableOnly() && !mergeablePages([pair.a, pair.b])) return false;
+      if (!needle) return true;
+      const names = search.get(pair);
+      return !!names && names.some((name) => name.includes(needle));
+    });
   });
   const clusterCounts = createMemo(() => {
     let exact = 0;
