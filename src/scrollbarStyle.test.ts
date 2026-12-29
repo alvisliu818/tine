@@ -84,7 +84,7 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     }
   });
 
-  it("keeps the breadcrumb popup's 6px WebKit strip and leaves horizontal scrolling always visible", () => {
+  it("keeps the breadcrumb popup's 6px WebKit strip and auto-hides its horizontal bar until revealed", () => {
     const breadcrumb = fs.readFileSync(path.join(root, "src/styles/breadcrumb.css"), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "");
     const base = /\.page-breadcrumb-menu\s*\{([^}]*)\}/.exec(breadcrumb)?.[1] ?? "";
@@ -94,10 +94,16 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(base).not.toContain("scrollbar-width");
     expect(base).not.toContain("scrollbar-color");
     expect(breadcrumb).toContain("@supports not selector(::-webkit-scrollbar)");
-    expect(breadcrumb).not.toContain('data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu::-webkit-scrollbar-thumb:horizontal');
-    expect(breadcrumb).not.toContain('data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal');
     expect(breadcrumb).toContain('html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical');
+    expect(breadcrumb).toMatch(/html\[data-auto-hide-horizontal-scrollbars="true"\] \.page-breadcrumb-menu::-webkit-scrollbar-thumb:horizontal\s*\{[^}]*background-color:\s*transparent;/);
+    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal');
+    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:hover');
     expect(breadcrumb).toMatch(/html\[data-auto-hide-scrollbars="true"\] \.page-breadcrumb-menu,\s*html\[data-auto-hide-horizontal-scrollbars="true"\] \.page-breadcrumb-menu\s*\{[^}]*scrollbar-color:\s*auto;/);
+    // Breadcrumb shares the favorites panel's global auto-hide controller
+    // (hover-dwell on desktop, press-and-hold on touch).
+    const autoHide = fs.readFileSync(path.join(root, "src/autoHideScrollbars.ts"), "utf8");
+    expect(autoHide).toContain('SCROLLBAR_REVEAL_ATTRIBUTE = "data-scrollbar-reveal"');
+    expect(autoHide).toContain("event.pointerType === \"touch\"");
     // The popup owns its WebKit strip; generic app-wide auto-hide rules must
     // not overwrite its standard scrollbar-color and swap in a native bar.
     expect(app).not.toMatch(/data-auto-hide-scrollbars="true"\] :is\([^)]*\.page-breadcrumb-menu/);
