@@ -60,7 +60,9 @@ function collectSubtree(rootId: string): SubtreeBlock[] {
 }
 
 function draftMap(rows: readonly SubtreeBlock[]): Record<string, string> {
-  return Object.fromEntries(rows.map((row) => [row.id, row.original]));
+  const drafts: Record<string, string> = {};
+  for (const row of rows) drafts[row.id] = row.original;
+  return drafts;
 }
 
 /** Indented outline form of a side's draft, used for the line-diff stats.
