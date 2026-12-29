@@ -1286,6 +1286,9 @@ impl BatchContentIndex {
         let mut block_postings: HashMap<u64, Vec<u32>> =
             HashMap::with_capacity(pages.iter().map(|page| page.blocks.len()).sum());
         let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::with_capacity(pages.len());
+        let band_ranges: Vec<(usize, usize)> = (0..band_count)
+            .map(|band| (band * MINHASH_K / band_count, (band + 1) * MINHASH_K / band_count))
+            .collect();
         let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> = (0..band_count)
             .map(|_| HashMap::with_capacity(pages.len()))
             .collect();
@@ -1306,9 +1309,7 @@ impl BatchContentIndex {
                 block_postings.entry(block).or_default().push(index);
             }
             if let Some(signature) = &page.minhash {
-                for (band, bucket) in band_buckets.iter_mut().enumerate() {
-                    let start = band * MINHASH_K / band_count;
-                    let end = (band + 1) * MINHASH_K / band_count;
+                for (bucket, &(start, end)) in band_buckets.iter_mut().zip(&band_ranges) {
                     bucket
                         .entry(minhash_band_key(signature, start, end))
                         .or_default()
