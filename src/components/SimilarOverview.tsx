@@ -146,11 +146,12 @@ function OverviewDialog(): JSX.Element {
   };
   const normalizedQuery = createMemo(() => query().trim().toLowerCase());
   const normalizedIgnoredQuery = createMemo(() => ignoredQuery().trim().toLowerCase());
+  const ignoredSearch = createMemo(() => new Map(ignored().map((pair) => [pair, [pair.a.name.toLowerCase(), pair.b.name.toLowerCase()]] as const)));
   const filteredIgnored = createMemo(() => {
     const needle = normalizedIgnoredQuery();
     if (!needle) return ignored();
-    return ignored().filter((pair) =>
-      pair.a.name.toLowerCase().includes(needle) || pair.b.name.toLowerCase().includes(needle));
+    const search = ignoredSearch();
+    return ignored().filter((pair) => search.get(pair)?.some((name) => name.includes(needle)) ?? false);
   });
   const shownIgnored = () => ignoredExpanded() ? filteredIgnored() : filteredIgnored().slice(0, IGNORED_ROW_LIMIT);
   const filtering = () => relationFilter() !== "all" || mergeableOnly() || normalizedQuery().length > 0;
