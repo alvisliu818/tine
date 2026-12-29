@@ -94,15 +94,17 @@ function OverviewDialog(): JSX.Element {
   const [merging, setMerging] = createSignal(false);
   const [batchMerging, setBatchMerging] = createSignal(false);
   const [cleaning, setCleaning] = createSignal(false);
+  const [overviewRefresh, setOverviewRefresh] = createSignal(0);
   const mergingBusy = () => merging() || batchMerging() || cleaning() || twinProgress() !== null;
   // Batch merges publish after every page; hold the overview key steady until
   // the batch settles so one scan/refetch runs at the end instead of per page.
   let settledPublication: string | undefined;
   const overviewPublication = createMemo(() => {
+    const refresh = overviewRefresh();
     const current = changed("publication");
     if (mergingBusy()) return settledPublication ?? current;
-    settledPublication = current;
-    return current;
+    settledPublication = `${current}\0${refresh}`;
+    return settledPublication;
   });
   const [answer, { refetch }] = createGraphResource(
     () => !!backend().similarOverview
@@ -546,6 +548,7 @@ function OverviewDialog(): JSX.Element {
     setMergeError(null);
     setMergeProgress(null);
     let navigated = false;
+    let refreshAfter = false;
     const snapshotOwner = bindingOwner();
     let snapshotPagePaths: string[] | undefined;
     if (snapshotOwner && target.sourcePath) {
@@ -566,6 +569,7 @@ function OverviewDialog(): JSX.Element {
       const id = snapshotId;
       snapshotId = null;
       if (restored) {
+        refreshAfter = true;
         pushToast(t("similar-merge-all-rolled-back"), "info");
       } else {
         await discardMergeSnapshot(snapshotOwner, id);
@@ -593,14 +597,20 @@ function OverviewDialog(): JSX.Element {
       );
       if (outcome === "cancelled") {
         await finishSnapshot();
-        if (!navigated) setMerging(false);
+        if (!navigated) {
+          if (refreshAfter) setOverviewRefresh((value) => value + 1);
+          setMerging(false);
+        }
         return;
       }
       const message = renameOutcomeMessage(outcome, source.name, keep.name);
       if (message) {
         await rollback();
         pushToast(message, "error");
-        if (!navigated) setMerging(false);
+        if (!navigated) {
+          if (refreshAfter) setOverviewRefresh((value) => value + 1);
+          setMerging(false);
+        }
         return;
       }
       if (outcome === "merged" || outcome === "renamed") {
@@ -615,9 +625,14 @@ function OverviewDialog(): JSX.Element {
       }
       if (!navigated) setMerging(false);
       await finishSnapshot();
+      if (!navigated) {
+        if (refreshAfter) setOverviewRefresh((value) => value + 1);
+        setMerging(false);
+      }
     } catch (error) {
       await rollback();
       if (!navigated) {
+        if (refreshAfter) setOverviewRefresh((value) => value + 1);
         setMerging(false);
         setMergeError(t("similar-merge-failed", { error: String(error) }));
       }
@@ -720,7 +735,6 @@ function OverviewDialog(): JSX.Element {
         rolledBack = await restoreMerge(owner, snapshotId);
         if (rolledBack && owner()) {
           merged = 0;
-          void refetch();
           pushToast(t("similar-merge-all-rolled-back"), "info");
         }
       }
@@ -764,6 +778,7 @@ function OverviewDialog(): JSX.Element {
     let cancelledByUser = false;
     let failureSource = "";
     let failureReason = "";
+    let refreshAfter = false;
     const fail = (source: SimilarPageRef, reason: string) => {
       if (failureReason) return;
       failureSource = source.name;
@@ -829,15 +844,15 @@ function OverviewDialog(): JSX.Element {
         rolledBack = await restoreMerge(owner, snapshotId);
         if (rolledBack && bindingCurrent(binding)) {
           merged = 0;
-          void refetch();
+          refreshAfter = true;
           pushToast(t("similar-merge-all-rolled-back"), "info");
         }
       }
       if (snapshotId && !rolledBack) await discardMergeSnapshot(owner, snapshotId);
       if (!owner || !bindingCurrent(binding)) return;
       if (cancelledByUser) {
+        refreshAfter = true;
         pushToast(t("similar-overview-batch-cancelled", { count: String(merged) }), "info");
-        if (!merged) void refetch();
       }
       if (merged > 0) {
         pushToast(t("similar-overview-merge-shown-done", { count: merged }), "success");
@@ -846,6 +861,7 @@ function OverviewDialog(): JSX.Element {
         pushToast(t("similar-merge-all-failed", { source: failureSource, error: failureReason }), "error");
       }
     } finally {
+      if (refreshAfter) setOverviewRefresh((value) => value + 1);
       setBatchMerging(false);
       setBatchProgress(null);
     }
@@ -867,6 +883,7 @@ function OverviewDialog(): JSX.Element {
     if (!owner) return;
     setCleaning(true);
     setBatchCancelRequested(false);
+    let refreshAfter = false;
     try {
       if (!(await flushAll())) {
         if (bindingCurrent(binding)) {
@@ -961,7 +978,7 @@ function OverviewDialog(): JSX.Element {
         rolledBack = await restoreMerge(owner, snapshotId);
         if (rolledBack) {
           cleaned = 0;
-          void refetch();
+          refreshAfter = true;
           pushToast(t("similar-merge-all-rolled-back"), "info");
         }
       }
@@ -971,7 +988,7 @@ function OverviewDialog(): JSX.Element {
         pushToast(t("similar-overview-batch-cancelled", { count: String(cleaned) }), "info");
       }
       if (cleaned > 0) {
-        void refetch();
+        refreshAfter = true;
         pushToast(t("similar-overview-clean-done", { count: cleaned.toString() }), "success");
       }
       if (skipped > 0) {
@@ -985,6 +1002,7 @@ function OverviewDialog(): JSX.Element {
         pushToast(t("similar-overview-clean-failed", { source: "", error: String(error) }), "error");
       }
     } finally {
+      if (refreshAfter) setOverviewRefresh((value) => value + 1);
       setCleaning(false);
       setCleanProgress(null);
     }
