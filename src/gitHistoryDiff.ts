@@ -64,7 +64,7 @@ export function splitDiffRows(rows: readonly GitDiffRow[]): GitSplitRow[] {
 const MAX_DP_CELLS = 4_000_000;
 
 export function splitVersionLines(text: string): string[] {
-  const normalized = text.replace(/\r\n?/g, "\n");
+  const normalized = text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
   if (normalized === "") return [];
   const lines = normalized.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
