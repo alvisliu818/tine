@@ -1551,8 +1551,10 @@ impl PageProfile {
             *counts.entry(token).or_insert(0) += 1;
         }
         let mut terms: Vec<(u64, u32)> = counts.into_iter().collect();
-        terms.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        terms.truncate(MAX_TERMS);
+        if terms.len() > MAX_TERMS {
+            terms.select_nth_unstable_by(MAX_TERMS, |a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            terms.truncate(MAX_TERMS);
+        }
         terms.sort_unstable_by_key(|(term, _)| *term);
 
         Some(Self {
