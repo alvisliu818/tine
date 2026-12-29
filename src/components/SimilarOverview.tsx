@@ -422,16 +422,21 @@ function OverviewDialog(): JSX.Element {
     }));
     const pages: Record<string, PageRead | null> = {};
     let error: string | null = null;
-    for (const file of files) {
-      if (!bindingCurrent(binding)) return;
+    const results = await Promise.all(files.map(async (file) => {
+      if (!bindingCurrent(binding)) return { path: file.path, page: null, stale: true, error: null };
       try {
         const read = await readOwned(owner, backend().getPageByPath(file.path));
-        if (read.kind === "stale") return;
-        pages[file.path] = read.value;
+        if (read.kind === "stale") return { path: file.path, page: null, stale: true, error: null };
+        return { path: file.path, page: read.value, stale: false, error: null };
       } catch (failure) {
-        error = String(failure);
-        pages[file.path] = null;
+        return { path: file.path, page: null, stale: false, error: String(failure) };
       }
+    }));
+    if (!bindingCurrent(binding)) return;
+    for (const result of results) {
+      if (result.stale) return;
+      pages[result.path] = result.page;
+      if (result.error && !error) error = result.error;
     }
     if (!bindingCurrent(binding)) return;
     const signatures: Record<string, string> = {};
@@ -475,15 +480,21 @@ function OverviewDialog(): JSX.Element {
       }
       if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
       const fresh = new Map<string, PageRead>();
-      for (const file of group.files) {
-        if (!bindingCurrent(binding)) return;
+      const reads = await Promise.all(group.files.map(async (file) => {
+        if (!bindingCurrent(binding)) return { path: file.path, page: null, stale: true };
         try {
           const read = await readOwned(owner, backend().getPageByPath(file.path));
-          if (read.kind === "stale" || !owner) return;
-          if (read.value) fresh.set(file.path, read.value);
+          if (read.kind === "stale") return { path: file.path, page: null, stale: true };
+          return { path: file.path, page: read.value, stale: false };
         } catch {
           // A vanished or unreadable twin cannot be deleted by revision; skip it.
+          return { path: file.path, page: null, stale: false };
         }
+      }));
+      if (!bindingCurrent(binding) || !owner) return;
+      for (const result of reads) {
+        if (result.stale) return;
+        if (result.page) fresh.set(result.path, result.page);
       }
       if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) return;
       const keptPage = fresh.get(keep.path);
