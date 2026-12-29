@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tine_core::doc::DocBlock;
 use tine_core::editor_text::{is_js_whitespace, js_blank, js_trim};
 use tine_core::model::PageKind;
@@ -136,6 +136,9 @@ pub struct SimilarIndex {
     /// Lazily built block/MinHash/term postings shared by single and batch
     /// lookups; rebuilt only when the index itself is rebuilt.
     content_index: OnceLock<BatchContentIndex>,
+    /// Reusable candidate marks / term counters for lookups; sized once with
+    /// the index instead of allocating scratch vectors per query.
+    lookup_scratch: Mutex<BatchScratch>,
     /// One key per corpus page, in corpus order (parallel to `names`). Used
     /// to persist profiles and to validate incremental reuse across launches.
     cache_keys: Vec<CachedPageKey>,
@@ -498,11 +501,13 @@ impl SimilarIndex {
                 }
             }
         }
+        let lookup_scratch = Mutex::new(BatchScratch::new(pages.len(), names.len()));
         Self {
             pages,
             names,
             overview_cache,
             content_index: OnceLock::new(),
+            lookup_scratch,
             cache_keys,
             page_slots,
             cache_reused,
@@ -611,7 +616,8 @@ impl SimilarIndex {
             names_by_key.entry(page.key.as_str()).or_default().push(index);
         }
         let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
-        let mut scratch = BatchScratch::new(self.pages.len(), self.names.len());
+        let mut scratch_guard = self.lookup_scratch.lock().unwrap();
+        let scratch = &mut *scratch_guard;
         names
             .iter()
             .map(|name| {
@@ -627,12 +633,12 @@ impl SimilarIndex {
                 let items = if targets.is_empty() && name_targets.is_empty() {
                     Vec::new()
                 } else {
-                    let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
+                    let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, scratch);
                     candidates.sort_unstable();
                     let name_candidates = name_targets
                         .iter()
                         .any(|page| page.substantive)
-                        .then(|| prepared.name_candidates(name_targets[0], &mut scratch));
+                        .then(|| prepared.name_candidates(name_targets[0], scratch));
                     self.similar_to_resolved(
                         &key,
                         &targets,
@@ -663,13 +669,14 @@ impl SimilarIndex {
             return Vec::new();
         }
         let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
-        let mut scratch = BatchScratch::new(self.pages.len(), self.names.len());
-        let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
+        let mut scratch_guard = self.lookup_scratch.lock().unwrap();
+        let scratch = &mut *scratch_guard;
+        let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, scratch);
         candidates.sort_unstable();
         let name_candidates = name_targets
             .iter()
             .any(|page| page.substantive)
-            .then(|| prepared.name_candidates(name_targets[0], &mut scratch));
+            .then(|| prepared.name_candidates(name_targets[0], scratch));
         self.similar_to_resolved(
             &key,
             &targets,
