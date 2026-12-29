@@ -253,12 +253,14 @@ export function duplicatesForBlock(
 ): BlockDuplicateAsset[] {
   const refs = collectBlockAssetRefs(raw);
   if (refs.length === 0 || index.groups.length === 0) return [];
-  const foldedRefs = refs.map((ref) => ({ ref, key: foldAssetName(ref) }));
-  const referenced = new Set(foldedRefs.map((entry) => entry.key));
+  const foldedRefs = refs.map(foldAssetName);
+  const referenced = new Set(foldedRefs);
   const seen = new Set<string>();
   const out: BlockDuplicateAsset[] = [];
   const groupNames = new Map<number, readonly string[]>();
-  for (const { ref, key } of foldedRefs) {
+  for (let refIndex = 0; refIndex < refs.length; refIndex++) {
+    const ref = refs[refIndex]!;
+    const key = foldedRefs[refIndex]!;
     const groupIds = index.byKey.get(key);
     if (!groupIds) continue;
     for (const groupId of groupIds) {
