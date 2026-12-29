@@ -1272,7 +1272,7 @@ struct BatchContentIndex {
     block_postings: HashMap<u64, Vec<u32>>,
     exact_groups: HashMap<(u64, u32), Vec<u32>>,
     band_buckets: Vec<HashMap<u64, Vec<u32>>>,
-    band_count: usize,
+    band_ranges: Vec<(usize, usize)>,
     term_postings: HashMap<u64, Vec<(u32, f32)>>,
     name_bigrams: HashMap<(char, char), Vec<u32>>,
     page_by_key: HashMap<String, Vec<u32>>,
@@ -1342,7 +1342,7 @@ impl BatchContentIndex {
             block_postings,
             exact_groups,
             band_buckets,
-            band_count,
+            band_ranges,
             term_postings,
             name_bigrams,
             page_by_key,
@@ -1418,9 +1418,7 @@ impl BatchContentIndex {
                 }
             }
             if let Some(signature) = &target.minhash {
-                for (band, bucket) in self.band_buckets.iter().enumerate() {
-                    let start = band * MINHASH_K / self.band_count;
-                    let end = (band + 1) * MINHASH_K / self.band_count;
+                for (bucket, &(start, end)) in self.band_buckets.iter().zip(&self.band_ranges) {
                     if let Some(postings) = bucket.get(&minhash_band_key(signature, start, end)) {
                         for &raw in postings {
                             mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, out);
