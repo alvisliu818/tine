@@ -2151,20 +2151,6 @@ fn block_positions(seq: &[(u64, u32)]) -> HashMap<u64, Vec<u32>> {
     positions
 }
 
-fn block_positions_for(seq: &[(u64, u32)], wanted: &HashSet<u64>) -> HashMap<u64, Vec<u32>> {
-    let mut positions: HashMap<u64, Vec<u32>> =
-        HashMap::with_capacity(wanted.len().min(seq.len()));
-    for (index, &(hash, _)) in seq.iter().enumerate() {
-        if !wanted.contains(&hash) {
-            continue;
-        }
-        positions
-            .entry(hash)
-            .or_default()
-            .push(index as u32);
-    }
-    positions
-}
 
 /// Longest contiguous run of identical block hashes between `seq` and the
 /// positions of the other page's block sequence. Returns (blocks, characters)
@@ -2239,7 +2225,6 @@ pub fn block_sequence_matches(
     let corpus = view.corpus(None, true);
     let mut matches = Vec::new();
     let mut page_blocks = Vec::new();
-    let mut page_seq = Vec::new();
     for page in &corpus.pages {
         let key = page_key(&page.name);
         if excluded.as_deref() == Some(key.as_str()) {
@@ -2250,16 +2235,23 @@ pub fn block_sequence_matches(
         if page_blocks.len() < MIN_RUN_BLOCKS {
             continue;
         }
-        block_seq_into(&page_blocks, &mut page_seq);
-        if !page_seq.iter().any(|(hash, _)| pasted_hashes.contains(hash)) {
+        let mut page_positions: HashMap<u64, Vec<u32>> =
+            HashMap::with_capacity(pasted_hashes.len().min(page_blocks.len()));
+        let mut page_total = 0u32;
+        for (index, text) in page_blocks.iter().enumerate() {
+            let (hash, len) = hash_str_and_chars(text);
+            page_total = page_total.saturating_add(len);
+            if pasted_hashes.contains(&hash) {
+                page_positions.entry(hash).or_default().push(index as u32);
+            }
+        }
+        if page_positions.is_empty() {
             continue;
         }
-        let page_positions = block_positions_for(&page_seq, &pasted_hashes);
         let (run_blocks, run_chars) = longest_common_block_run(&pasted_seq, &page_positions);
         if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
             continue;
         }
-        let page_total: u32 = page_seq.iter().map(|&(_, len)| len).sum();
         let shorter = pasted_total.min(page_total).max(1) as f32;
         matches.push(SimilarBlockMatchWire {
             name: page.name.clone(),
