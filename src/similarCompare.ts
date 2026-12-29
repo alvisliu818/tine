@@ -519,16 +519,28 @@ export function duplicateEvidence(rows: readonly CompareRow[]): DuplicateEvidenc
   };
   const leftSignatures = new Set<string>();
   const rightSignatures = new Set<string>();
-  for (const row of rows) {
-    if (row.left) leftSignatures.add(signatureOf(row.left.raw));
-    if (row.right) rightSignatures.add(signatureOf(row.right.raw));
+  const leftRowSignatures: (string | undefined)[] = new Array(rows.length);
+  const rightRowSignatures: (string | undefined)[] = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.left) {
+      const signature = signatureOf(row.left.raw);
+      leftRowSignatures[i] = signature;
+      leftSignatures.add(signature);
+    }
+    if (row.right) {
+      const signature = signatureOf(row.right.raw);
+      rightRowSignatures[i] = signature;
+      rightSignatures.add(signature);
+    }
   }
   const byRow = new Map<CompareRow, DuplicateRowMark>();
   let blocks = 0;
   let partial = 0;
-  for (const row of rows) {
-    const leftWhole = !!row.left && rightSignatures.has(signatureOf(row.left.raw));
-    const rightWhole = !!row.right && leftSignatures.has(signatureOf(row.right.raw));
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const leftWhole = !!row.left && rightSignatures.has(leftRowSignatures[i]!);
+    const rightWhole = !!row.right && leftSignatures.has(rightRowSignatures[i]!);
     let leftMark: DuplicateSideMark | undefined = leftWhole ? { whole: true, spans: [] } : undefined;
     let rightMark: DuplicateSideMark | undefined = rightWhole ? { whole: true, spans: [] } : undefined;
     if (row.left && row.right && !(leftWhole && rightWhole)) {
