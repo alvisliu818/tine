@@ -486,9 +486,15 @@ pub fn duplicate_assets_filtered_with_cache(
             false
         } else {
             name.split_once('/')
-                .map(|(folder, _)| *folder_live_matches.entry(folder.to_string()).or_insert_with(|| {
-                    pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
-                }))
+                .map(|(folder, _)| match folder_live_matches.get(folder).copied() {
+                    Some(matches) => matches,
+                    None => {
+                        let matches = pdf_area_folders
+                            .contains(&tine_core::asset_refs::live_key(folder));
+                        folder_live_matches.insert(folder.to_string(), matches);
+                        matches
+                    }
+                })
                 .unwrap_or(false)
         };
         if name.starts_with('.')
