@@ -419,7 +419,7 @@ impl SimilarIndex {
             }) => {
                 let map = entries
                     .into_iter()
-                    .map(|entry| (entry.id.clone(), entry))
+                    .map(|mut entry| (std::mem::take(&mut entry.id), entry))
                     .collect::<HashMap<_, _>>();
                 (Some(map), overview)
             }
