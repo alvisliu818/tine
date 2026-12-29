@@ -133,6 +133,9 @@ pub struct SimilarIndex {
     pages: Vec<PageProfile>,
     names: Vec<NameProfile>,
     overview_cache: OnceLock<CachedOverview>,
+    /// Lazily built block/MinHash/term postings shared by single and batch
+    /// lookups; rebuilt only when the index itself is rebuilt.
+    content_index: OnceLock<BatchContentIndex>,
     /// One key per corpus page, in corpus order (parallel to `names`). Used
     /// to persist profiles and to validate incremental reuse across launches.
     cache_keys: Vec<CachedPageKey>,
@@ -499,6 +502,7 @@ impl SimilarIndex {
             pages,
             names,
             overview_cache,
+            content_index: OnceLock::new(),
             cache_keys,
             page_slots,
             cache_reused,
@@ -610,7 +614,7 @@ impl SimilarIndex {
         for (index, page) in self.names.iter().enumerate() {
             names_by_key.entry(page.key.as_str()).or_default().push(index);
         }
-        let prepared = BatchContentIndex::build(&self.pages);
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
         let mut scratch = BatchScratch::new(self.pages.len());
         names
             .iter()
@@ -646,7 +650,18 @@ impl SimilarIndex {
         if targets.is_empty() && name_targets.is_empty() {
             return Vec::new();
         }
-        self.similar_to_resolved(&key, &targets, &name_targets, None, max_near, max_topic)
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
+        let mut scratch = BatchScratch::new(self.pages.len());
+        let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
+        candidates.sort_unstable();
+        self.similar_to_resolved(
+            &key,
+            &targets,
+            &name_targets,
+            Some(&candidates),
+            max_near,
+            max_topic,
+        )
     }
 
     fn similar_to_resolved(
