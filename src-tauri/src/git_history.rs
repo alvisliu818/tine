@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use git2::{ErrorCode, Oid, Repository, Sort};
 use serde::Serialize;
@@ -22,6 +23,16 @@ const MAX_LIMIT: usize = 500;
 /// Bound the repository walk so a very large, unrelated history cannot make
 /// opening one page's history unbounded work; hitting it reports `truncated`.
 const WALK_LIMIT: usize = 20_000;
+const HISTORY_CACHE_LIMIT: usize = 64;
+
+/// In-process cache of page history walks keyed by repository root, page path,
+/// HEAD commit, limit and working-tree presence. Any new commit changes HEAD
+/// and naturally bypasses old entries; page content changes without commits do
+/// not alter the commit list.
+fn page_history_cache() -> &'static Mutex<HashMap<String, PageGitHistory>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, PageGitHistory>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct GitHistoryVersion {
@@ -133,7 +144,8 @@ pub(crate) fn page_history(
     };
     let repo_path = prefix.join(&relative);
     let mut versions = Vec::new();
-    if worktree_file_exists(root, &relative)? {
+    let worktree_exists = worktree_file_exists(root, &relative)?;
+    if worktree_exists {
         versions.push(GitHistoryVersion {
             rev: None,
             short_rev: None,
@@ -159,6 +171,19 @@ pub(crate) fn page_history(
         }
         Err(error) => return Err(error.message().to_string()),
     };
+    let cache_key = format!(
+        "{}\0{}\0{}\0{}\0{}",
+        root.display(),
+        path,
+        head,
+        limit,
+        worktree_exists
+    );
+    if let Ok(cache) = page_history_cache().lock() {
+        if let Some(cached) = cache.get(&cache_key) {
+            return Ok(cached.clone());
+        }
+    }
     let mut walk = repo
         .revwalk()
         .map_err(|error| error.message().to_string())?;
@@ -213,12 +238,19 @@ pub(crate) fn page_history(
             exists: blob.is_some(),
         });
     }
-    Ok(PageGitHistory {
+    let result = PageGitHistory {
         available: true,
         reason: None,
         versions,
         truncated,
-    })
+    };
+    if let Ok(mut cache) = page_history_cache().lock() {
+        if cache.len() >= HISTORY_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(cache_key, result.clone());
+    }
+    Ok(result)
 }
 
 pub(crate) fn page_version(
