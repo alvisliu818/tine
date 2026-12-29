@@ -974,3 +974,77 @@ fn block_history_tracks_idless_block_across_merge_parents() {
         );
     }
 }
+
+#[test]
+fn block_history_tracks_shifted_idless_block_across_merge_branches() {
+    let f = Fixture::repo();
+    let base = f.commit("base", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target base\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let side = f.commit_from_parents("side shifted edit", &[base], None, || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- inserted\n- alpha\n- target side shifted\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let main = f.commit("main edit", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target main\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let merge = f.commit_from_parents("merge shifted side", &[main, side], Some("HEAD"), || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- inserted\n- alpha\n- target merged\n- gamma\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![2]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(history.versions.len(), 5, "summaries: {summaries:?}");
+    for expected in [
+        "merge shifted side",
+        "main edit",
+        "side shifted edit",
+        "base",
+    ] {
+        assert!(
+            summaries.contains(&Some(expected)),
+            "missing {expected}: {summaries:?}"
+        );
+    }
+
+    for (rev, expected) in [
+        (merge, "target merged"),
+        (main, "target main"),
+        (side, "target side shifted"),
+        (base, "target base"),
+    ] {
+        let content = block_version_at(
+            &f.root,
+            "pages/p.md",
+            "",
+            Some(vec![2]),
+            Some(&rev.to_string()),
+        )
+        .unwrap();
+        assert!(content.exists, "rev {rev}");
+        assert!(
+            content.text.contains(expected),
+            "rev {rev}: expected {expected}, got {:?}",
+            content.text
+        );
+    }
+}
