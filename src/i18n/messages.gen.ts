@@ -2826,9 +2826,11 @@ export interface MessageArgs {
   "resource-failure-retry": {};
   "right-sidebar-close": {};
   "right-sidebar-close-all": {};
+  "right-sidebar-close-other-tabs": {};
   "right-sidebar-close-others": {};
   "right-sidebar-close-sidebar-t-r": {};
   "right-sidebar-close-tab": {};
+  "right-sidebar-close-tabs-to-right": {};
   "right-sidebar-collapse": {};
   "right-sidebar-collapse-all": {};
   "right-sidebar-collapse-others": {};

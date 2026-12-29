@@ -493,6 +493,45 @@ export function closeRightSidebarTab(paneId: string, key: string): boolean {
   return rightSidebarTabKeyReferenced(key);
 }
 
+/** Close several tabs in one pane and return the removed keys that are no
+ * longer shown in any pane (callers remove those items from rightSidebar()). */
+function closeRightSidebarTabKeys(paneId: string, removeKeys: readonly string[]): string[] {
+  const state = tabsState();
+  const pane = state.panes[paneId];
+  if (!pane || removeKeys.length === 0) return [];
+  const remove = new Set(removeKeys);
+  const remaining = pane.tabKeys.filter((key) => !remove.has(key));
+  if (remaining.length === pane.tabKeys.length) return [];
+  const removed = pane.tabKeys.filter((key) => remove.has(key));
+  let layout = state.layout;
+  const panes: Record<string, SidebarTabPaneState> = { ...state.panes };
+  if (remaining.length) {
+    const activeKey = pane.activeKey && remaining.includes(pane.activeKey) ? pane.activeKey : remaining[0]!;
+    panes[paneId] = { tabKeys: remaining, activeKey };
+  } else {
+    delete panes[paneId];
+    layout = removePaneFromLayout(layout, paneId) ?? paneLeaf(MAIN_PANE_ID);
+  }
+  const next = normalizeState({ layout, panes, focusedPaneId: state.focusedPaneId });
+  commitState(next);
+  return [...new Set(removed)].filter((key) => !rightSidebarTabKeyReferenced(key));
+}
+
+/** Close every tab in `paneId` except `keepKey`. Returns orphaned item keys. */
+export function closeOtherRightSidebarTabs(paneId: string, keepKey: string): string[] {
+  const pane = tabsState().panes[paneId];
+  if (!pane || !pane.tabKeys.includes(keepKey)) return [];
+  return closeRightSidebarTabKeys(paneId, pane.tabKeys.filter((key) => key !== keepKey));
+}
+
+/** Close every tab to the right of `key` in `paneId`. Returns orphaned item keys. */
+export function closeRightSidebarTabsToRight(paneId: string, key: string): string[] {
+  const pane = tabsState().panes[paneId];
+  const index = pane?.tabKeys.indexOf(key) ?? -1;
+  if (!pane || index < 0) return [];
+  return closeRightSidebarTabKeys(paneId, pane.tabKeys.slice(index + 1));
+}
+
 export function rightSidebarTabKeyReferenced(key: string): boolean {
   return Object.values(tabsState().panes).some((pane) => pane.tabKeys.includes(key));
 }

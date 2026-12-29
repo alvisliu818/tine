@@ -1,8 +1,10 @@
 import { beforeEach, expect, it } from "vitest";
 import {
   activateRightSidebarTab,
-  closeRightSidebarTab,
   closeAllRightSidebarTabs,
+  closeOtherRightSidebarTabs,
+  closeRightSidebarTab,
+  closeRightSidebarTabsToRight,
   collectSidebarPaneIds,
   focusRightSidebarPane,
   moveRightSidebarTab,
@@ -139,6 +141,35 @@ it("computes drop indexes for reorders within a pane and moves across panes", ()
   expect(rightSidebarTabDropIndex(splitState, "rs-main", "B", rightPane, "A", true)).toBe(1);
   expect(rightSidebarTabDropIndex(splitState, "rs-main", "missing", rightPane, "A", false)).toBeNull();
   expect(rightSidebarTabDropIndex(splitState, "rs-main", "B", rightPane, "missing", false)).toBeNull();
+});
+
+it("closes other tabs and tabs to the right while reporting only orphaned keys", () => {
+  syncRightSidebarTabs(["A", "B", "C", "D"]);
+  expect(closeOtherRightSidebarTabs("rs-main", "B")).toEqual(["A", "C", "D"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["B"], activeKey: "B" });
+  expect(closeRightSidebarTabsToRight("rs-main", "B")).toEqual([]);
+
+  // Keep B in a second pane: closing B's view in the first pane must not orphan it.
+  closeAllRightSidebarTabs();
+  syncRightSidebarTabs(["A", "B"]);
+  const rightPane = splitRightSidebarTab("rs-main", "B", "right")!;
+  const bottomPane = splitRightSidebarTab(rightPane, "B", "bottom")!;
+  expect(rightSidebarTabsState().panes[rightPane]?.tabKeys).toEqual(["B"]);
+  expect(rightSidebarTabsState().panes[bottomPane]?.tabKeys).toEqual(["B"]);
+  expect(moveRightSidebarTab(bottomPane, "B", "rs-main")).toBe(true);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A", "B"]);
+  expect(rightSidebarTabsState().panes[rightPane]?.tabKeys).toEqual(["B"]);
+  expect(closeOtherRightSidebarTabs("rs-main", "A")).toEqual([]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(rightSidebarTabsState().panes[rightPane]?.tabKeys).toEqual(["B"]);
+
+  // Tabs to the right of A in a fresh multi-tab pane are orphaned and removed.
+  closeAllRightSidebarTabs();
+  syncRightSidebarTabs(["A", "B", "C"]);
+  expect(closeRightSidebarTabsToRight("rs-main", "A")).toEqual(["B", "C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(closeOtherRightSidebarTabs("rs-main", "missing")).toEqual([]);
+  expect(closeRightSidebarTabsToRight("rs-main", "missing")).toEqual([]);
 });
 
 it("toggles the tabbed mode and resets it for tests", () => {

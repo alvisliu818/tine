@@ -52,6 +52,16 @@ const twoItems: SidebarItem[] = [
   { kind: "block", uuid: "tabs-second", page: page.name, pageKind: "page" },
 ];
 
+const threeItems: SidebarItem[] = [
+  twoItems[0]!,
+  twoItems[1]!,
+  { kind: "block", uuid: "tabs-root", page: page.name, pageKind: "page" },
+];
+
+const openTabMenu = (tab: HTMLElement) => {
+  tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 120 }));
+};
+
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 it("switches the right sidebar to tabbed panes, activates tabs, and toggles back to the list", async () => {
@@ -207,6 +217,48 @@ it("closes a tab on middle click and scrolls an overflowing tab strip with the w
     blockTab.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
     await tick();
     expect(rightSidebar()).toHaveLength(1);
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+  } finally {
+    dispose();
+  }
+});
+
+it("closes other tabs in the current pane from the tab context menu", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(threeItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(3);
+    openTabMenu(root.querySelector<HTMLElement>(".rs-tab")!);
+    await tick();
+    const closeOthers = document.querySelector<HTMLButtonElement>(".rs-tabs-menu [data-rs-tab-action='close-others']")!;
+    expect(closeOthers).not.toBeNull();
+    closeOthers.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(1);
+    expect(rightSidebar()[0]).toMatchObject({ kind: "page" });
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe("page:page:Tabs test");
+  } finally {
+    dispose();
+  }
+});
+
+it("closes tabs to the right in the current pane from the tab context menu", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(threeItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    openTabMenu(root.querySelector<HTMLElement>(".rs-tab")!);
+    await tick();
+    const closeRight = document.querySelector<HTMLButtonElement>(".rs-tabs-menu [data-rs-tab-action='close-right']")!;
+    expect(closeRight).not.toBeNull();
+    closeRight.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(1);
+    expect(rightSidebar()[0]).toMatchObject({ kind: "page" });
     expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
   } finally {
     dispose();

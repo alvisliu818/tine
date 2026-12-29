@@ -42,7 +42,9 @@ import { QueryMacro } from "./Macro";
 import { openThreadsMacroBody, setCommentReviewAuthor } from "../commentReviewQuery";
 import {
   activateRightSidebarTab,
+  closeOtherRightSidebarTabs,
   closeRightSidebarTab,
+  closeRightSidebarTabsToRight,
   focusRightSidebarPane,
   moveRightSidebarTab,
   orderedRightSidebarPaneIds,
@@ -727,6 +729,13 @@ function RightSidebarTabPane(props: {
     });
   };
   createEffect(keepActiveTabVisible);
+  createEffect(() => {
+    const el = tabsEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => keepActiveTabVisible());
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
+  });
   const onTabsWheel: JSX.EventHandlerUnion<HTMLDivElement, WheelEvent> = (event) => {
     const el = event.currentTarget;
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
@@ -995,6 +1004,39 @@ function RightSidebarTabsView(props: {
     }
     setMenu(null);
   };
+  const removeOrphanItems = (keys: readonly string[]) => {
+    for (const key of keys) {
+      const index = rightSidebar().findIndex((item) => sidebarItemKey(item) === key);
+      if (index >= 0) closeRightSidebarItem(index);
+    }
+  };
+  const closeOthers = (menuState: RightSidebarTabMenuState) => {
+    const pane = rightSidebarTabsState().panes[menuState.paneId];
+    if (pane) {
+      for (const key of pane.tabKeys) {
+        if (key !== menuState.key) prepareTab(menuState.paneId, key);
+      }
+      removeOrphanItems(closeOtherRightSidebarTabs(menuState.paneId, menuState.key));
+    }
+    setMenu(null);
+  };
+  const closeToRight = (menuState: RightSidebarTabMenuState) => {
+    const pane = rightSidebarTabsState().panes[menuState.paneId];
+    const index = pane?.tabKeys.indexOf(menuState.key) ?? -1;
+    if (pane && index >= 0) {
+      for (const key of pane.tabKeys.slice(index + 1)) prepareTab(menuState.paneId, key);
+      removeOrphanItems(closeRightSidebarTabsToRight(menuState.paneId, menuState.key));
+    }
+    setMenu(null);
+  };
+  const paneTabKeys = (paneId: string) => rightSidebarTabsState().panes[paneId]?.tabKeys ?? [];
+  const hasOtherTabs = (menuState: RightSidebarTabMenuState) =>
+    paneTabKeys(menuState.paneId).some((key) => key !== menuState.key);
+  const hasTabsToRight = (menuState: RightSidebarTabMenuState) => {
+    const keys = paneTabKeys(menuState.paneId);
+    const index = keys.indexOf(menuState.key);
+    return index >= 0 && index < keys.length - 1;
+  };
   const menuPosition = (state: RightSidebarTabMenuState) => {
     const width = menuEl?.offsetWidth || 188;
     const height = menuEl?.offsetHeight || 200;
@@ -1070,6 +1112,16 @@ function RightSidebarTabsView(props: {
                 )}
               </For>
               <div class="rs-tabs-menu-sep" role="separator" />
+              <Show when={hasOtherTabs(current)}>
+                <button type="button" role="menuitem" data-rs-tab-action="close-others" onClick={() => closeOthers(current)}>
+                  {t("right-sidebar-close-other-tabs")}
+                </button>
+              </Show>
+              <Show when={hasTabsToRight(current)}>
+                <button type="button" role="menuitem" data-rs-tab-action="close-right" onClick={() => closeToRight(current)}>
+                  {t("right-sidebar-close-tabs-to-right")}
+                </button>
+              </Show>
               <button type="button" role="menuitem" data-rs-tab-action="close" onClick={() => close(current)}>
                 {t("right-sidebar-close-tab")}
               </button>
