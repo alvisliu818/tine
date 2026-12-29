@@ -58,7 +58,21 @@ clearOnBindingInvalidated(() => {
 /** Identity key matching the backend's filename fold closely enough to compare
  * references and `assets/` names. */
 export function foldAssetName(name: string): string {
-  return name.trim().replace(/^\/+|\/+$/g, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
+  const trimmed = name.trim();
+  let start = 0;
+  let end = trimmed.length;
+  while (start < end && trimmed.charCodeAt(start) === 47) start++;
+  while (end > start && trimmed.charCodeAt(end - 1) === 47) end--;
+  const base = start === 0 && end === trimmed.length ? trimmed : trimmed.slice(start, end);
+  let ascii = true;
+  for (let index = 0; index < base.length; index++) {
+    if (base.charCodeAt(index) > 127) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) return base.toLowerCase();
+  return base.toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
 }
 
 function assetNameAt(raw: string, start: number, end: number): string | null {
