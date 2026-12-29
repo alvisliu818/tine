@@ -62,8 +62,9 @@ const MAX_DP_CELLS = 4_000_000;
 
 /** Trailing whitespace and line-ending differences are not content changes. */
 export function compareSignature(raw: string): string {
-  return raw
-    .replace(/\r\n?/g, "\n")
+  const normalized = raw.includes("\r") ? raw.replace(/\r\n?/g, "\n") : raw;
+  if (!/[ \t]+$/m.test(normalized)) return normalized.trim();
+  return normalized
     .split("\n")
     .map((line) => line.replace(/[ \t]+$/g, ""))
     .join("\n")
@@ -290,8 +291,17 @@ function diffRange(
 export function compareBlocks(leftBlocks: BlockDto[], rightBlocks: BlockDto[]): CompareResult {
   const left = flattenBlocks(leftBlocks);
   const right = flattenBlocks(rightBlocks);
-  const sigLeft = left.map((block) => compareSignature(block.raw));
-  const sigRight = right.map((block) => compareSignature(block.raw));
+  const signatureCache = new Map<string, string>();
+  const signatureOf = (raw: string): string => {
+    let signature = signatureCache.get(raw);
+    if (signature === undefined) {
+      signature = compareSignature(raw);
+      signatureCache.set(raw, signature);
+    }
+    return signature;
+  };
+  const sigLeft = left.map((block) => signatureOf(block.raw));
+  const sigRight = right.map((block) => signatureOf(block.raw));
   const ops: Op[] = [];
   diffRange(left, right, sigLeft, sigRight, 0, left.length, 0, right.length, ops, 0);
   const rows = collapseRuns(ops);
