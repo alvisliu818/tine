@@ -1541,12 +1541,11 @@ impl PageProfile {
         let block_chars: u32 = blocks.values().sum();
         let positions = block_positions(&seq);
         let max_repeat = positions.values().map(|list| list.len()).max().unwrap_or(1) as u32;
-        let tokens_full = tokenize(&body);
-        let tokens = &tokens_full[..tokens_full.len().min(MAX_TOKENS)];
-        let minhash = minhash_signature(tokens).map(Box::new);
+        let tokens = tokenize_limited(&body, MAX_TOKENS);
+        let minhash = minhash_signature(&tokens).map(Box::new);
 
         let mut counts: HashMap<u64, u32> = HashMap::new();
-        for &token in tokens {
+        for &token in &tokens {
             *counts.entry(token).or_insert(0) += 1;
         }
         let mut terms: Vec<(u64, u32)> = counts.into_iter().collect();
@@ -2403,48 +2402,57 @@ fn is_cjk(ch: char) -> bool {
     )
 }
 
-fn tokenize(text: &str) -> Vec<u64> {
-    let mut tokens = Vec::new();
+fn tokenize_limited(text: &str, limit: usize) -> Vec<u64> {
+    let mut tokens = Vec::with_capacity(limit.min(256));
     let mut word = String::new();
     let mut cjk: Vec<char> = Vec::new();
     for ch in text.chars() {
+        if tokens.len() >= limit {
+            break;
+        }
         if is_cjk(ch) {
-            flush_word(&mut word, &mut tokens);
+            flush_word(&mut word, &mut tokens, limit);
             cjk.push(ch);
         } else if ch.is_alphanumeric() {
-            flush_cjk(&mut cjk, &mut tokens);
+            flush_cjk(&mut cjk, &mut tokens, limit);
             for lower in ch.to_lowercase() {
                 word.push(lower);
             }
         } else {
-            flush_word(&mut word, &mut tokens);
-            flush_cjk(&mut cjk, &mut tokens);
+            flush_word(&mut word, &mut tokens, limit);
+            flush_cjk(&mut cjk, &mut tokens, limit);
         }
     }
-    flush_word(&mut word, &mut tokens);
-    flush_cjk(&mut cjk, &mut tokens);
+    if tokens.len() < limit {
+        flush_word(&mut word, &mut tokens, limit);
+        flush_cjk(&mut cjk, &mut tokens, limit);
+    }
+    tokens.truncate(limit);
     tokens
 }
 
-fn flush_word(word: &mut String, tokens: &mut Vec<u64>) {
-    if word.chars().count() >= 2 && !is_stopword(word) {
+fn flush_word(word: &mut String, tokens: &mut Vec<u64>, limit: usize) {
+    if tokens.len() < limit && word.chars().count() >= 2 && !is_stopword(word) {
         tokens.push(hash_str(word));
     }
     word.clear();
 }
 
-fn flush_cjk(chars: &mut Vec<char>, tokens: &mut Vec<u64>) {
+fn flush_cjk(chars: &mut Vec<char>, tokens: &mut Vec<u64>, limit: usize) {
     if chars.is_empty() {
         return;
     }
     if chars.len() == 1 {
         let text = chars[0].to_string();
-        if !is_stopword(&text) {
+        if tokens.len() < limit && !is_stopword(&text) {
             tokens.push(hash_str(&text));
         }
     } else {
         let mut pair = String::with_capacity(8);
         for window in chars.windows(2) {
+            if tokens.len() >= limit {
+                break;
+            }
             pair.clear();
             pair.push(window[0]);
             pair.push(window[1]);
