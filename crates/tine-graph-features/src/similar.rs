@@ -2355,12 +2355,16 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
 /// such as `# ` / `## ` surface as just their hash markers. Treat those like
 /// empty outline bullets so an outline-only page is blank, not content.
 fn blank_block_text(text: &str) -> bool {
-    if js_blank(text) {
+    let trimmed = js_trim(text);
+    if trimmed.is_empty() {
         return true;
     }
-    let trimmed = js_trim(text);
-    let hashes = trimmed.chars().take_while(|&ch| ch == '#').count();
-    (1..=6).contains(&hashes) && trimmed.len() == hashes
+    let bytes = trimmed.as_bytes();
+    if bytes.first() != Some(&b'#') {
+        return false;
+    }
+    let hashes = bytes.iter().take_while(|&&byte| byte == b'#').count();
+    hashes <= 6 && hashes == bytes.len()
 }
 
 fn ignores_duplicates(block: &DocBlock) -> bool {
