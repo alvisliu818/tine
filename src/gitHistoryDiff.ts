@@ -226,6 +226,9 @@ export function diffLines(oldText: string, newText: string): GitDiffResult {
 /** Added/removed/same line counts without materializing the full row array.
  *  Used by live diff statistics where only totals are needed. */
 export function diffLineCounts(oldText: string, newText: string): { added: number; removed: number; same: number } {
+  if (oldText === newText) {
+    return { added: 0, removed: 0, same: splitVersionLines(oldText).length };
+  }
   const oldLines = splitVersionLines(oldText);
   const newLines = splitVersionLines(newText);
   let prefix = 0;
