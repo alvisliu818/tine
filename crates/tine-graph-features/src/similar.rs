@@ -1532,11 +1532,14 @@ impl PageProfile {
                 fnv_bytes(&mut exact_hash, b"\n");
             }
             let mut block_hash = FNV_OFFSET;
+            let mut len = 0u32;
             for &byte in text.as_bytes() {
                 block_hash = (block_hash ^ byte as u64).wrapping_mul(FNV_PRIME);
                 exact_hash = (exact_hash ^ byte as u64).wrapping_mul(FNV_PRIME);
+                if byte & 0xc0 != 0x80 {
+                    len += 1;
+                }
             }
-            let len = text.chars().count() as u32;
             let hash = block_hash;
             blocks.entry(hash).or_insert(len);
             seq.push((hash, len));
