@@ -470,11 +470,13 @@ pub fn duplicate_assets_filtered_with_cache(
         HashMap::new();
     for entry in listing.files {
         let name = entry.rel;
+        let pdf_sidecar_file = !pdf_area_folders.is_empty()
+            && name.split_once('/').is_some_and(|(folder, _)| {
+                pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
+            });
         if name.starts_with('.')
             || name.ends_with(".edn")
-            || name.split_once('/').is_some_and(|(folder, _)| {
-                pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
-            })
+            || pdf_sidecar_file
         {
             continue;
         }
