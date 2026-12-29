@@ -60,10 +60,13 @@ export type CompareSegment =
 /** Guards the LCS table at ~16 MB; past it the middle is compared positionally. */
 const MAX_DP_CELLS = 4_000_000;
 
+const TRAILING_SPACE_RE = /[ \t]+$/m;
+const MULTISPACE_RE = /\s+/g;
+
 /** Trailing whitespace and line-ending differences are not content changes. */
 export function compareSignature(raw: string): string {
   const normalized = raw.includes("\r") ? raw.replace(/\r\n?/g, "\n") : raw;
-  if (!/[ \t]+$/m.test(normalized)) return normalized.trim();
+  if (!TRAILING_SPACE_RE.test(normalized)) return normalized.trim();
   return normalized
     .split("\n")
     .map((line) => line.replace(/[ \t]+$/g, ""))
@@ -356,10 +359,12 @@ function tokenizeText(text: string): CompareToken[] {
   let match: RegExpExecArray | null;
   while ((match = TOKEN_RE.exec(text))) {
     const value = match[0];
+    const first = value.charCodeAt(0);
+    const whitespace = first === 32 || first === 9 || first === 10 || first === 13 || first === 12;
     tokens.push({
       start: match.index,
       end: match.index + value.length,
-      key: /^\s+$/.test(value) ? " " : value.toLowerCase(),
+      key: whitespace ? " " : value.toLowerCase(),
     });
   }
   return tokens;
@@ -375,7 +380,7 @@ function lineTokens(text: string): CompareToken[] {
     const raw = text.slice(start, end);
     const trimmed = raw.trim();
     if (trimmed) {
-      tokens.push({ start: start + raw.indexOf(trimmed), end: start + raw.lastIndexOf(trimmed) + trimmed.length, key: trimmed.replace(/\s+/g, " ").toLowerCase() });
+      tokens.push({ start: start + raw.indexOf(trimmed), end: start + raw.lastIndexOf(trimmed) + trimmed.length, key: trimmed.replace(MULTISPACE_RE, " ").toLowerCase() });
     }
     start = newline === -1 ? text.length : newline + 1;
   }
