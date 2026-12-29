@@ -81,7 +81,16 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
       pushToast(msg("conflict-overview-couldn-t-discard-it", { error: String(e) }), "error");
     }
   };
-  const orphans = (): SyncConflict[] => syncConflicts().filter((c) => !c.base_path);
+  const orphans = createMemo((): SyncConflict[] => syncConflicts().filter((c) => !c.base_path));
+  const conflictsBySource = createMemo(() => {
+    const grouped = new Map<ConflictSource, ConflictObject[]>();
+    for (const conflict of conflictQueue()) {
+      const list = grouped.get(conflict.source);
+      if (list) list.push(conflict);
+      else grouped.set(conflict.source, [conflict]);
+    }
+    return grouped;
+  });
   const open = (conflict: ConflictObject, event: MouseEvent) => {
     const target = { name: conflict.page_name, pageKind: conflict.kind, path: conflict.page_path };
     // Shift- or middle-click keeps the overview in view beside the page.
@@ -100,7 +109,9 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
         <For each={GROUPS}>
           {(group) => {
             // A live draft is not on disk, so it is not in the derived queue.
-            const rows = createMemo(() => group.source === "live-save" ? liveConflictObjects() : conflictQueue().filter((c) => c.source === group.source));
+            const rows = createMemo(() => group.source === "live-save"
+              ? liveConflictObjects()
+              : conflictsBySource().get(group.source) ?? []);
             const shownRows = createMemo(() => rows().slice(0, groupLimit(group.source)));
             const hiddenRows = createMemo(() => Math.max(0, rows().length - shownRows().length));
             const extra = createMemo(() => (group.source === "sync-copy" ? orphans() : []));
