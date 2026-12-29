@@ -2390,8 +2390,12 @@ fn normalize(text: &str) -> String {
                 out.push(' ');
                 pending_space = false;
             }
-            for lower in ch.to_lowercase() {
-                out.push(lower);
+            if ch.is_ascii() {
+                out.push(ch.to_ascii_lowercase());
+            } else {
+                for lower in ch.to_lowercase() {
+                    out.push(lower);
+                }
             }
         }
     }
