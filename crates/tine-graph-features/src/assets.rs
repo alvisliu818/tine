@@ -468,12 +468,18 @@ pub fn duplicate_assets_filtered_with_cache(
         .collect();
     let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>, Option<(u64, u32)>)>> =
         HashMap::new();
+    let mut folder_live_matches: HashMap<String, bool> = HashMap::new();
     for entry in listing.files {
         let name = entry.rel;
-        let pdf_sidecar_file = !pdf_area_folders.is_empty()
-            && name.split_once('/').is_some_and(|(folder, _)| {
-                pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
-            });
+        let pdf_sidecar_file = if pdf_area_folders.is_empty() {
+            false
+        } else {
+            name.split_once('/')
+                .map(|(folder, _)| *folder_live_matches.entry(folder.to_string()).or_insert_with(|| {
+                    pdf_area_folders.contains(&tine_core::asset_refs::live_key(folder))
+                }))
+                .unwrap_or(false)
+        };
         if name.starts_with('.')
             || name.ends_with(".edn")
             || pdf_sidecar_file
