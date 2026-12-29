@@ -49,14 +49,6 @@ const OVERVIEW_GROUP_PAGE_STEP = 200;
 
 export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
   let alive = true;
-  const [groupLimits, setGroupLimits] = createSignal<Record<string, number>>({});
-  const groupLimit = (source: ConflictSource) => groupLimits()[source] ?? OVERVIEW_GROUP_PAGE_SIZE;
-  const showMoreRows = (source: ConflictSource) => {
-    setGroupLimits((current) => ({
-      ...current,
-      [source]: (current[source] ?? OVERVIEW_GROUP_PAGE_SIZE) + OVERVIEW_GROUP_PAGE_STEP,
-    }));
-  };
   onCleanup(() => { alive = false; });
   onMount(() => void refreshSyncConflicts());
   const discardCopy = async (path: string, pageName: string) => {
@@ -109,10 +101,11 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
         <For each={GROUPS}>
           {(group) => {
             // A live draft is not on disk, so it is not in the derived queue.
+            const [limit, setLimit] = createSignal(OVERVIEW_GROUP_PAGE_SIZE);
             const rows = createMemo(() => group.source === "live-save"
               ? liveConflictObjects()
               : conflictsBySource().get(group.source) ?? []);
-            const shownRows = createMemo(() => rows().slice(0, groupLimit(group.source)));
+            const shownRows = createMemo(() => rows().slice(0, limit()));
             const hiddenRows = createMemo(() => Math.max(0, rows().length - shownRows().length));
             const extra = createMemo(() => (group.source === "sync-copy" ? orphans() : []));
             return (
@@ -157,7 +150,7 @@ export function ConflictOverview(props: { router: PaneRouter }): JSX.Element {
                       type="button"
                       class="settings-btn conflict-overview-show-more"
                       data-conflict-overview-show-more
-                      onClick={() => showMoreRows(group.source)}
+                      onClick={() => setLimit((current) => current + OVERVIEW_GROUP_PAGE_STEP)}
                     >
                       {t("conflict-overview-show-more", { count: String(Math.min(OVERVIEW_GROUP_PAGE_STEP, hiddenRows())) })}
                     </button>
