@@ -112,6 +112,10 @@ fn snapshot_file(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn copy_atomic(source: &Path, dest: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    if std::fs::read(dest).is_ok_and(|current| current == bytes) {
+        return Ok(());
+    }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -120,7 +124,6 @@ fn copy_atomic(source: &Path, dest: &Path) -> Result<(), String> {
         dest.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
         std::process::id()
     ));
-    let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
     {
         use std::io::Write;
         let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
@@ -302,6 +305,25 @@ mod tests {
         ] {
             assert!(normalize_page_path(bad).is_none(), "expected rejection: {bad}");
         }
+    }
+
+    #[test]
+    fn copy_atomic_restores_changed_files_and_keeps_equal_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("snapshot.md");
+        let dest = dir.path().join("page.md");
+        std::fs::write(&source, b"original").unwrap();
+        std::fs::write(&dest, b"changed").unwrap();
+        copy_atomic(&source, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original");
+        // Equal content is left untouched (restoring a full snapshot must not
+        // rewrite every unchanged page in the graph).
+        let before = std::fs::metadata(&dest).unwrap().modified().unwrap();
+        copy_atomic(&source, &dest).unwrap();
+        assert_eq!(std::fs::metadata(&dest).unwrap().modified().unwrap(), before);
+        let missing = dir.path().join("nested/new.md");
+        copy_atomic(&source, &missing).unwrap();
+        assert_eq!(std::fs::read(&missing).unwrap(), b"original");
     }
 
     #[test]
