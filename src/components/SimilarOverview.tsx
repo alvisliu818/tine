@@ -171,14 +171,14 @@ function OverviewDialog(): JSX.Element {
       if (bucket) bucket.push(page);
       else byKey.set(key, [page]);
     }
-    return [...byKey.entries()]
-      .filter(([, files]) => files.length > 1)
-      .map(([key, files]) => ({
-        key,
-        name: files[0].name,
-        files: [...files].sort((a, b) => a.path.localeCompare(b.path)),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const groups: TwinGroup[] = [];
+    for (const [key, files] of byKey) {
+      if (files.length <= 1) continue;
+      files.sort((a, b) => a.path.localeCompare(b.path));
+      groups.push({ key, name: files[0].name, files });
+    }
+    groups.sort((a, b) => a.name.localeCompare(b.name));
+    return groups;
   });
   const [twinLimit, setTwinLimit] = createSignal(TWIN_PAGE_SIZE);
   const [twinExpanded, setTwinExpanded] = createSignal<string | null>(null);
