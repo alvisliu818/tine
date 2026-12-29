@@ -200,11 +200,12 @@ function OverviewDialog(): JSX.Element {
   const matchedClusters = createMemo(() => {
     const needle = normalizedQuery();
     const onlyMergeable = mergeableOnly();
+    const pool = clusters();
     if (!needle) {
-      return clusters().filter((cluster) => !onlyMergeable || mergeablePages(cluster.pages));
+      return onlyMergeable ? pool.filter((cluster) => mergeablePages(cluster.pages)) : pool;
     }
     const search = clusterSearch();
-    return clusters().filter((cluster) => {
+    return pool.filter((cluster) => {
       if (onlyMergeable && !mergeablePages(cluster.pages)) return false;
       return search.get(cluster)?.some((name) => name.includes(needle)) ?? false;
     });
@@ -213,11 +214,12 @@ function OverviewDialog(): JSX.Element {
   const matchedTopics = createMemo(() => {
     const needle = normalizedQuery();
     const onlyMergeable = mergeableOnly();
+    const pool = topics();
     if (!needle) {
-      return topics().filter((pair) => !onlyMergeable || mergeablePages([pair.a, pair.b]));
+      return onlyMergeable ? pool.filter((pair) => mergeablePages([pair.a, pair.b])) : pool;
     }
     const search = topicSearch();
-    return topics().filter((pair) => {
+    return pool.filter((pair) => {
       if (onlyMergeable && !mergeablePages([pair.a, pair.b])) return false;
       const names = search.get(pair);
       return !!names && names.some((name) => name.includes(needle));
