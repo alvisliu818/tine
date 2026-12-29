@@ -97,9 +97,6 @@ function duplicateCleanupNames(group: DuplicateAssetGroup): string[] {
   return orderedCopies(group).slice(1).map((copy) => copy.name);
 }
 
-function duplicateKeeperName(group: DuplicateAssetGroup): string | null {
-  return group.copies.some((copy) => copy.referenced) ? null : orderedCopies(group)[0]?.name ?? null;
-}
 
 function defaultMergeKeeperName(group: DuplicateAssetGroup): string {
   const ordered = orderedCopies(group);
@@ -1048,10 +1045,13 @@ export function AssetsTab(): JSX.Element {
           <For each={renderedDuplicateGroups()}>
             {(group) => {
               const copies = createMemo(() => orderedCopies(group));
-              const keeper = createMemo(() => duplicateKeeperName(group));
-              const cleanup = createMemo(() => duplicateCleanupNames(group));
-              const allReferenced = createMemo(() => group.copies.every((copy) => copy.referenced));
-              const defaultKeeper = createMemo(() => defaultMergeKeeperName(group));
+              const hasReferenced = createMemo(() => copies().some((copy) => copy.referenced));
+              const keeper = createMemo(() => hasReferenced() ? null : copies()[0]?.name ?? null);
+              const cleanup = createMemo(() => hasReferenced()
+                ? group.copies.filter((copy) => !copy.referenced).map((copy) => copy.name)
+                : copies().slice(1).map((copy) => copy.name));
+              const allReferenced = createMemo(() => copies().every((copy) => copy.referenced));
+              const defaultKeeper = createMemo(() => (copies().find((copy) => copy.referenced) ?? copies()[0])?.name ?? "");
               const [mergeKeeper, setMergeKeeper] = createSignal(defaultKeeper());
               const [copiesExpanded, setCopiesExpanded] = createSignal(false);
               const shownCopies = () => copiesExpanded() ? copies() : copies().slice(0, DUP_COPY_PAGE_ROWS);
