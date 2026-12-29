@@ -588,10 +588,6 @@ impl SimilarIndex {
         serde_json::to_vec(&wire).map_err(|error| error.to_string())
     }
 
-    /// Similar pages of `name`: exact/near first (score desc), then topic
-    /// neighbours (score desc), then other pages whose document name is
-    /// similar (score desc). Excludes the queried page's own identity and
-    /// pages already listed under a content relation.
     /// Resolve a batch of page names against one index. Content candidates come
     /// from shared block / MinHash band / shared term postings built once, so a
     /// large import does not scan every page's blocks and vector per imported
@@ -614,8 +610,8 @@ impl SimilarIndex {
         for (index, page) in self.names.iter().enumerate() {
             names_by_key.entry(page.key.as_str()).or_default().push(index);
         }
-        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
-        let mut scratch = BatchScratch::new(self.pages.len());
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
+        let mut scratch = BatchScratch::new(self.pages.len(), self.names.len());
         names
             .iter()
             .map(|name| {
@@ -633,7 +629,19 @@ impl SimilarIndex {
                 } else {
                     let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
                     candidates.sort_unstable();
-                    self.similar_to_resolved(&key, &targets, &name_targets, Some(&candidates), max_near, max_topic)
+                    let name_candidates = name_targets
+                        .iter()
+                        .any(|page| page.substantive)
+                        .then(|| prepared.name_candidates(name_targets[0], &mut scratch));
+                    self.similar_to_resolved(
+                        &key,
+                        &targets,
+                        &name_targets,
+                        Some(&candidates),
+                        name_candidates.as_deref(),
+                        max_near,
+                        max_topic,
+                    )
                 };
                 SimilarPagesWire {
                     name: name.clone(),
@@ -643,6 +651,10 @@ impl SimilarIndex {
             .collect()
     }
 
+    /// Similar pages of `name`: exact/near first (score desc), then topic
+    /// neighbours (score desc), then other pages whose document name is
+    /// similar (score desc). Excludes the queried page's own identity and
+    /// pages already listed under a content relation.
     pub fn similar_to(&self, name: &str, max_near: usize, max_topic: usize) -> Vec<SimilarPageWire> {
         let key = page_key(name);
         let targets: Vec<&PageProfile> = self.pages.iter().filter(|page| page.key == key).collect();
@@ -650,15 +662,20 @@ impl SimilarIndex {
         if targets.is_empty() && name_targets.is_empty() {
             return Vec::new();
         }
-        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
-        let mut scratch = BatchScratch::new(self.pages.len());
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
+        let mut scratch = BatchScratch::new(self.pages.len(), self.names.len());
         let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, &mut scratch);
         candidates.sort_unstable();
+        let name_candidates = name_targets
+            .iter()
+            .any(|page| page.substantive)
+            .then(|| prepared.name_candidates(name_targets[0], &mut scratch));
         self.similar_to_resolved(
             &key,
             &targets,
             &name_targets,
             Some(&candidates),
+            name_candidates.as_deref(),
             max_near,
             max_topic,
         )
@@ -670,6 +687,7 @@ impl SimilarIndex {
         targets: &[&PageProfile],
         name_targets: &[&NameProfile],
         candidates: Option<&[usize]>,
+        name_candidates: Option<&[usize]>,
         max_near: usize,
         max_topic: usize,
     ) -> Vec<SimilarPageWire> {
@@ -718,18 +736,15 @@ impl SimilarIndex {
 
         let name_target = name_targets[0];
         if name_targets.iter().any(|page| page.substantive) {
-            let mut name_matches: Vec<(f32, &NameProfile)> = Vec::new();
-            for candidate in &self.names {
-                if candidate.key == key
-                    || !candidate.substantive
-                    || seen.contains(&(candidate.name.as_str(), candidate.kind))
-                {
-                    continue;
-                }
-                if let Some(score) = name_similarity(name_target, candidate) {
-                    name_matches.push((score, candidate));
-                }
-            }
+            let mut name_matches = match name_candidates {
+                Some(indices) => collect_name_matches(
+                    indices.iter().map(|&index| &self.names[index]),
+                    key,
+                    name_target,
+                    &seen,
+                ),
+                None => collect_name_matches(self.names.iter(), key, name_target, &seen),
+            };
             name_matches.sort_by(|a, b| {
                 b.0.total_cmp(&a.0)
                     .then_with(|| a.1.name.cmp(&b.1.name))
@@ -795,7 +810,7 @@ impl SimilarIndex {
         let count = self.pages.len();
         let mut parent: Vec<usize> = (0..count).collect();
         let mut near_pairs = PairBits::new(count);
-        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages, &self.names));
 
         // Exact copies: one linear grouping instead of checking every pair.
         for members in prepared.exact_groups.values() {
@@ -1187,16 +1202,38 @@ fn consider_similar_candidate<'a>(
     }
 }
 
+fn collect_name_matches<'a>(
+    names: impl Iterator<Item = &'a NameProfile>,
+    key: &str,
+    target: &NameProfile,
+    seen: &HashSet<(&str, &str)>,
+) -> Vec<(f32, &'a NameProfile)> {
+    let mut matches = Vec::new();
+    for candidate in names {
+        if candidate.key == key
+            || !candidate.substantive
+            || seen.contains(&(candidate.name.as_str(), candidate.kind))
+        {
+            continue;
+        }
+        if let Some(score) = name_similarity(target, candidate) {
+            matches.push((score, candidate));
+        }
+    }
+    matches
+}
+
 struct BatchContentIndex {
     block_postings: HashMap<u64, Vec<u32>>,
     exact_groups: HashMap<(u64, u32), Vec<u32>>,
     band_buckets: Vec<HashMap<u64, Vec<u32>>>,
     band_count: usize,
     term_postings: HashMap<u64, Vec<(u32, f32)>>,
+    name_bigrams: HashMap<(char, char), Vec<u32>>,
 }
 
 impl BatchContentIndex {
-    fn build(pages: &[PageProfile]) -> Self {
+    fn build(pages: &[PageProfile], names: &[NameProfile]) -> Self {
         let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
         let band_count = MINHASH_K.saturating_sub(min_equal) + 1;
         let mut block_postings: HashMap<u64, Vec<u32>> = HashMap::new();
@@ -1227,13 +1264,58 @@ impl BatchContentIndex {
                 term_postings.entry(term).or_default().push((index, weight));
             }
         }
+        let mut name_bigrams: HashMap<(char, char), Vec<u32>> = HashMap::new();
+        for (index, name) in names.iter().enumerate() {
+            let index = index as u32;
+            let mut previous = None;
+            for &bigram in &name.bigrams {
+                if previous == Some(bigram) {
+                    continue;
+                }
+                previous = Some(bigram);
+                name_bigrams.entry(bigram).or_default().push(index);
+            }
+        }
         Self {
             block_postings,
             exact_groups,
             band_buckets,
             band_count,
             term_postings,
+            name_bigrams,
         }
+    }
+
+    fn name_candidates(
+        &self,
+        target: &NameProfile,
+        scratch: &mut BatchScratch,
+    ) -> Vec<usize> {
+        if target.bigrams.is_empty() {
+            return (0..scratch.name_marks.len()).collect();
+        }
+        let generation = scratch.next_name_generation();
+        let mut candidates = Vec::new();
+        let mut previous = None;
+        for &bigram in &target.bigrams {
+            if previous == Some(bigram) {
+                continue;
+            }
+            previous = Some(bigram);
+            let Some(postings) = self.name_bigrams.get(&bigram) else {
+                continue;
+            };
+            for &raw in postings {
+                let index = raw as usize;
+                if scratch.name_marks[index] == generation {
+                    continue;
+                }
+                scratch.name_marks[index] = generation;
+                candidates.push(index);
+            }
+        }
+        candidates.sort_unstable();
+        candidates
     }
 
     fn content_candidates(
@@ -1317,15 +1399,19 @@ fn mark_batch_candidate(
 struct BatchScratch {
     marks: Vec<u32>,
     generation: u32,
+    name_marks: Vec<u32>,
+    name_generation: u32,
     term_counts: Vec<u32>,
     touched_terms: Vec<u32>,
 }
 
 impl BatchScratch {
-    fn new(page_count: usize) -> Self {
+    fn new(page_count: usize, name_count: usize) -> Self {
         Self {
             marks: vec![0; page_count],
             generation: 0,
+            name_marks: vec![0; name_count],
+            name_generation: 0,
             term_counts: vec![0; page_count],
             touched_terms: Vec::new(),
         }
@@ -1338,6 +1424,15 @@ impl BatchScratch {
         }
         self.generation += 1;
         self.generation
+    }
+
+    fn next_name_generation(&mut self) -> u32 {
+        if self.name_generation == u32::MAX {
+            self.name_marks.fill(0);
+            self.name_generation = 0;
+        }
+        self.name_generation += 1;
+        self.name_generation
     }
 }
 
