@@ -78,13 +78,21 @@ export function compareSignature(raw: string): string {
 /** Document-order flattening of the block tree, with nesting depth. */
 export function flattenBlocks(blocks: BlockDto[]): CompareBlock[] {
   const out: CompareBlock[] = [];
-  const pending: { block: BlockDto; depth: number }[] = [];
-  for (let i = blocks.length - 1; i >= 0; i--) pending.push({ block: blocks[i], depth: 0 });
-  while (pending.length) {
-    const { block, depth } = pending.pop()!;
+  const pendingBlocks: BlockDto[] = [];
+  const pendingDepths: number[] = [];
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    pendingBlocks.push(blocks[i]);
+    pendingDepths.push(0);
+  }
+  while (pendingBlocks.length) {
+    const block = pendingBlocks.pop()!;
+    const depth = pendingDepths.pop()!;
     out.push({ id: block.id, raw: block.raw, depth });
     const children = block.children ?? [];
-    for (let i = children.length - 1; i >= 0; i--) pending.push({ block: children[i], depth: depth + 1 });
+    for (let i = children.length - 1; i >= 0; i--) {
+      pendingBlocks.push(children[i]);
+      pendingDepths.push(depth + 1);
+    }
   }
   return out;
 }
