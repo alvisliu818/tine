@@ -159,6 +159,32 @@ pub(crate) fn page_history(
         });
     };
     let repo_path = prefix.join(&relative);
+    let head = match repo.head() {
+        Ok(head) => Some(
+            head.peel_to_commit()
+                .map(|commit| commit.id())
+                .map_err(|error| error.message().to_string())?,
+        ),
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(error) => return Err(error.message().to_string()),
+    };
+    if let Some(head) = head {
+        for worktree_exists in [false, true] {
+            let cache_key = format!(
+                "{}\0{}\0{}\0{}\0{}",
+                root.display(),
+                path,
+                head,
+                limit,
+                worktree_exists
+            );
+            if let Ok(cache) = page_history_cache().lock() {
+                if let Some(cached) = cache.get(&cache_key) {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+    }
     let mut versions = Vec::new();
     let worktree_exists = worktree_file_exists(root, &relative)?;
     if worktree_exists {
@@ -172,20 +198,13 @@ pub(crate) fn page_history(
         });
     }
 
-    let head = match repo.head() {
-        Ok(head) => head
-            .peel_to_commit()
-            .map(|commit| commit.id())
-            .map_err(|error| error.message().to_string())?,
-        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
-            return Ok(PageGitHistory {
-                available: true,
-                reason: None,
-                versions,
-                truncated: false,
-            });
-        }
-        Err(error) => return Err(error.message().to_string()),
+    let Some(head) = head else {
+        return Ok(PageGitHistory {
+            available: true,
+            reason: None,
+            versions,
+            truncated: false,
+        });
     };
     let cache_key = format!(
         "{}\0{}\0{}\0{}\0{}",
