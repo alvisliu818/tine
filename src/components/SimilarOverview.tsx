@@ -199,10 +199,19 @@ function OverviewDialog(): JSX.Element {
         || pair.b.name.toLowerCase().includes(needle))
     ));
   });
+  const clusterCounts = createMemo(() => {
+    let exact = 0;
+    let near = 0;
+    for (const cluster of matchedClusters()) {
+      if (cluster.relation === "exact") exact++;
+      else if (cluster.relation === "near") near++;
+    }
+    return { exact, near };
+  });
   const filterOptions = [
     { id: "all", i18nKey: "similar-overview-filter-all", count: () => matchedClusters().length + matchedTopics().length },
-    { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => matchedClusters().filter((cluster) => cluster.relation === "exact").length },
-    { id: "near", i18nKey: "similar-overview-filter-near", count: () => matchedClusters().filter((cluster) => cluster.relation === "near").length },
+    { id: "exact", i18nKey: "similar-overview-filter-exact", count: () => clusterCounts().exact },
+    { id: "near", i18nKey: "similar-overview-filter-near", count: () => clusterCounts().near },
     { id: "topic", i18nKey: "similar-overview-filter-topic", count: () => matchedTopics().length },
     { id: "twin", i18nKey: "similar-overview-filter-twin", count: () => shownTwinGroups().length },
   ] as const;
