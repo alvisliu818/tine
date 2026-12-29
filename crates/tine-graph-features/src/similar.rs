@@ -627,21 +627,26 @@ impl SimilarIndex {
                 let items = if targets.is_empty() && name_targets.is_empty() {
                     Vec::new()
                 } else {
-                    let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, scratch);
+                    let mut candidates = std::mem::take(&mut scratch.candidates);
+                    prepared.content_candidates(&self.pages, &key, &targets, scratch, &mut candidates);
                     candidates.sort_unstable();
-                    let name_candidates = name_targets
-                        .iter()
-                        .any(|page| page.substantive)
-                        .then(|| prepared.name_candidates(name_targets[0], scratch));
-                    self.similar_to_resolved(
+                    let has_name = name_targets.iter().any(|page| page.substantive);
+                    let mut name_buffer = std::mem::take(&mut scratch.name_candidates);
+                    if has_name {
+                        prepared.name_candidates(name_targets[0], scratch, &mut name_buffer);
+                    }
+                    let items = self.similar_to_resolved(
                         &key,
                         &targets,
                         &name_targets,
                         Some(&candidates),
-                        name_candidates.as_deref(),
+                        has_name.then_some(name_buffer.as_slice()),
                         max_near,
                         max_topic,
-                    )
+                    );
+                    scratch.candidates = candidates;
+                    scratch.name_candidates = name_buffer;
+                    items
                 };
                 SimilarPagesWire {
                     name: name.clone(),
@@ -673,21 +678,26 @@ impl SimilarIndex {
         }
         let mut scratch_guard = self.lookup_scratch.lock().unwrap();
         let scratch = &mut *scratch_guard;
-        let mut candidates = prepared.content_candidates(&self.pages, &key, &targets, scratch);
+        let mut candidates = std::mem::take(&mut scratch.candidates);
+        prepared.content_candidates(&self.pages, &key, &targets, scratch, &mut candidates);
         candidates.sort_unstable();
-        let name_candidates = name_targets
-            .iter()
-            .any(|page| page.substantive)
-            .then(|| prepared.name_candidates(name_targets[0], scratch));
-        self.similar_to_resolved(
+        let has_name = name_targets.iter().any(|page| page.substantive);
+        let mut name_buffer = std::mem::take(&mut scratch.name_candidates);
+        if has_name {
+            prepared.name_candidates(name_targets[0], scratch, &mut name_buffer);
+        }
+        let items = self.similar_to_resolved(
             &key,
             &targets,
             &name_targets,
             Some(&candidates),
-            name_candidates.as_deref(),
+            has_name.then_some(name_buffer.as_slice()),
             max_near,
             max_topic,
-        )
+        );
+        scratch.candidates = candidates;
+        scratch.name_candidates = name_buffer;
+        items
     }
 
     fn similar_to_resolved(
@@ -1336,12 +1346,14 @@ impl BatchContentIndex {
         &self,
         target: &NameProfile,
         scratch: &mut BatchScratch,
-    ) -> Vec<usize> {
+        out: &mut Vec<usize>,
+    ) {
+        out.clear();
         if target.bigrams.is_empty() {
-            return (0..scratch.name_marks.len()).collect();
+            out.extend(0..scratch.name_marks.len());
+            return;
         }
         let generation = scratch.next_name_generation();
-        let mut candidates = Vec::new();
         let mut previous = None;
         for &bigram in &target.bigrams {
             if previous == Some(bigram) {
@@ -1357,11 +1369,10 @@ impl BatchContentIndex {
                     continue;
                 }
                 scratch.name_marks[index] = generation;
-                candidates.push(index);
+                out.push(index);
             }
         }
-        candidates.sort_unstable();
-        candidates
+        out.sort_unstable();
     }
 
     fn content_candidates(
@@ -1370,22 +1381,23 @@ impl BatchContentIndex {
         key: &str,
         targets: &[&PageProfile],
         scratch: &mut BatchScratch,
-    ) -> Vec<usize> {
+        out: &mut Vec<usize>,
+    ) {
+        out.clear();
         let generation = scratch.next_generation();
-        let mut candidates = Vec::new();
         for target in targets {
             if let Some(group) = self
                 .exact_groups
                 .get(&(target.exact_hash, target.body_chars))
             {
                 for &raw in group {
-                    mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                    mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, out);
                 }
             }
             for &block in target.blocks.keys() {
                 if let Some(postings) = self.block_postings.get(&block) {
                     for &raw in postings {
-                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, out);
                     }
                 }
             }
@@ -1395,7 +1407,7 @@ impl BatchContentIndex {
                     let end = (band + 1) * MINHASH_K / self.band_count;
                     if let Some(postings) = bucket.get(&minhash_band_key(signature, start, end)) {
                         for &raw in postings {
-                            mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                            mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, out);
                         }
                     }
                 }
@@ -1413,7 +1425,7 @@ impl BatchContentIndex {
                     }
                     scratch.term_counts[index] = scratch.term_counts[index].saturating_add(1);
                     if scratch.term_counts[index] == TOPIC_MIN_SHARED_TERMS as u32 {
-                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, &mut candidates);
+                        mark_batch_candidate(pages, raw, key, &mut scratch.marks, generation, out);
                     }
                 }
             }
@@ -1422,7 +1434,6 @@ impl BatchContentIndex {
             scratch.term_counts[raw as usize] = 0;
         }
         scratch.touched_terms.clear();
-        candidates
     }
 }
 
@@ -1449,6 +1460,8 @@ struct BatchScratch {
     name_generation: u32,
     term_counts: Vec<u32>,
     touched_terms: Vec<u32>,
+    candidates: Vec<usize>,
+    name_candidates: Vec<usize>,
 }
 
 impl BatchScratch {
@@ -1460,6 +1473,8 @@ impl BatchScratch {
             name_generation: 0,
             term_counts: vec![0; page_count],
             touched_terms: Vec::new(),
+            candidates: Vec::new(),
+            name_candidates: Vec::new(),
         }
     }
 
