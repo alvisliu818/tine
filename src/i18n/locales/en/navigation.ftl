@@ -62,6 +62,18 @@ right-sidebar-close-all = Close all
 
 right-sidebar-close-sidebar-t-r = Close sidebar (t r)
 
+right-sidebar-switch-to-tabs = Switch to tabbed panes
+
+right-sidebar-switch-to-list = Switch to list view
+
+right-sidebar-split-tab-right = Split tab right
+
+right-sidebar-split-tab-down = Split tab down
+
+right-sidebar-move-tab-to-pane = Move to pane { $pane }
+
+right-sidebar-close-tab = Close tab
+
 right-sidebar-nothing-open-shift-click-a-page-or-block = Nothing open. Shift-click a page or block to open it here.
 
 right-sidebar-more-actions = More actions

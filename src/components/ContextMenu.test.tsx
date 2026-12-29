@@ -8,7 +8,7 @@ import { editingId, endEdit } from "../editorController";
 import { type Node as StoreNode } from "../document/model";
 import type { RenameDone } from "../types";
 import { doc, setDoc } from "../document/model";
-import { closeContextMenu, closeExportModal, closePageProps, exportModal, openContextMenu, openPageContextMenu, pagePropsPanel } from "../ui";
+import { applySidebarSession, closeContextMenu, closeExportModal, closePageProps, exportModal, openContextMenu, openPageContextMenu, pagePropsPanel, rightSidebar } from "../ui";
 import { closeShareDialog, shareTarget } from "../shareState";
 import { closeGitHistory, gitHistoryTarget } from "../gitHistoryState";
 import { blockCompareSelection, blockCompareTarget, clearBlockCompareSelection, closeBlockCompare } from "../blockCompareState";
@@ -16,9 +16,10 @@ import { clearTransientLayersForTest, dismissTopTransient } from "../transientLa
 import { backend } from "../backend";
 import { clearClipboardPayload, peekClipboardPayload } from "../clipboard";
 import { setToasts, toasts } from "../toasts";
-import { focusedRouter, paneRouter, resetPaneLayoutToSingle, splitPane } from "../panes";
+import { focusedRouter, layoutPaneIds, paneRouter, resetPaneLayoutToSingle, splitPane } from "../panes";
 import { resetRightSidebarSettingForTests } from "../rightSidebarSetting";
 import { resetSplitOpenSettingForTests } from "../splitOpenSetting";
+import { resetShiftOpenModeForTests } from "../sidebarOpenMode";
 import { Toasts } from "./Toasts";
 import { bindTestHost, submittedPages } from "../document/host/wiring.test.support";
 import { conflictedInHost, openAsLoaded } from "./hostConflict.test.support";
@@ -1340,6 +1341,8 @@ describe("BlockMenu split-open region and tab submenus", () => {
     clearTransientLayersForTest();
     resetRightSidebarSettingForTests(true);
     resetSplitOpenSettingForTests();
+    resetShiftOpenModeForTests();
+    applySidebarSession({ right: false, items: [] });
     resetPaneLayoutToSingle();
     document.body.innerHTML = "";
     setToasts([]);
@@ -1356,7 +1359,7 @@ describe("BlockMenu split-open region and tab submenus", () => {
       loaded: true,
     });
     resetRightSidebarSettingForTests(false);
-    resetSplitOpenSettingForTests("top-right");
+    resetSplitOpenSettingForTests("top-right", null, true);
     const rightPane = splitPane("main", "row", { focusNew: false, automatic: true })!;
     paneRouter(rightPane).restoreSnapshot({
       tabs: [
@@ -1382,6 +1385,55 @@ describe("BlockMenu split-open region and tab submenus", () => {
       tabs[1].click();
       expect(paneRouter(rightPane).tabs()[0].extras).toBeUndefined();
       expect(paneRouter(rightPane).tabs()[1].extras?.[0]).toMatchObject({ kind: "block", uuid: "leaf", page: "P" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("shows explicit sidebar and split entries together and routes each independently of the Shift choice", () => {
+    setDoc({
+      byId: {
+        parent: { id: "parent", raw: "Parent", collapsed: false, parent: null, page: "P", children: ["leaf"] },
+        leaf: { id: "leaf", raw: "Leaf", collapsed: false, parent: "parent", page: "P", children: [] },
+      },
+      pages: [{ name: "P", kind: "page", title: "P", preBlock: null, roots: ["parent"], format: "md", readOnly: false, guide: false }],
+      feed: ["P"],
+      loaded: true,
+    });
+    resetRightSidebarSettingForTests(true);
+    resetSplitOpenSettingForTests("top-right", null, true);
+    resetShiftOpenModeForTests("split");
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(() => <ContextMenu />, root);
+    try {
+      // Block menu: both destinations are present; the explicit sidebar entry
+      // still opens the sidebar even though Shift is configured to split.
+      openContextMenu(10, 10, "leaf");
+      const labels = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .map((el) => el.querySelector(":scope > span")?.textContent?.trim() ?? el.textContent?.trim());
+      expect(labels).toContain("Open in sidebar");
+      expect(labels).toContain("Open in split pane");
+      const sidebarEntry = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((el) => el.textContent?.trim() === "Open in sidebar")!;
+      sidebarEntry.click();
+      expect(rightSidebar()).toMatchObject([{ kind: "block", uuid: "leaf", page: "P" }]);
+      expect(layoutPaneIds()).toEqual(["main"]);
+
+      // Page menu: both entries sit side by side and each uses its own destination.
+      openPageContextMenu(10, 10, "P", "page", true);
+      const ids = [...document.querySelectorAll<HTMLElement>("[data-page-action-id]")]
+        .map((item) => item.dataset.pageActionId);
+      expect(ids).toContain("open-sidebar");
+      expect(ids).toContain("open-split");
+      document.querySelector<HTMLButtonElement>('[data-page-action-id="open-split"]')!.click();
+      expect(layoutPaneIds()).toHaveLength(2);
+      expect(rightSidebar()).toMatchObject([{ kind: "block", uuid: "leaf", page: "P" }]);
+
+      openPageContextMenu(10, 10, "P", "page", true);
+      document.querySelector<HTMLButtonElement>('[data-page-action-id="open-sidebar"]')!.click();
+      expect(rightSidebar()[0]).toMatchObject({ kind: "page", name: "P", pageKind: "page" });
+      expect(layoutPaneIds()).toHaveLength(2);
     } finally {
       dispose();
     }

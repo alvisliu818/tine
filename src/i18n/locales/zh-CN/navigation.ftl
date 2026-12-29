@@ -60,6 +60,18 @@ right-sidebar-close-all = 全部关闭
 
 right-sidebar-close-sidebar-t-r = 关闭侧边栏（t r）
 
+right-sidebar-switch-to-tabs = 切换到分标签页分区
+
+right-sidebar-switch-to-list = 切换到列表视图
+
+right-sidebar-split-tab-right = 向右拆分标签页
+
+right-sidebar-split-tab-down = 向下拆分标签页
+
+right-sidebar-move-tab-to-pane = 移动到分区 { $pane }
+
+right-sidebar-close-tab = 关闭标签页
+
 right-sidebar-nothing-open-shift-click-a-page-or-block = 尚未打开任何内容。按住 Shift 点击页面或块即可在此打开。
 
 right-sidebar-more-actions = 更多操作

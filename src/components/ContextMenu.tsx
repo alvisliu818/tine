@@ -9,8 +9,9 @@ import { boardGroupField as groupFieldForToken, formulaReferenceName } from "../
 import { openRouteInNewWindow, workspaceWindowsSupported } from "../workspaceWindows";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, Switch, Match, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
-import { contextMenu, closeContextMenu, zoomInto, openBlockInSidebar, openPageInSidebar, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
-import { openInSidebarMenuLabel, sidebarOpenMode } from "../sidebarOpenMode";
+import { contextMenu, closeContextMenu, zoomInto, openBlockInRightSidebar, openBlockInSplit, openPageInRightSidebar, openPageInSplit, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
+import { rightSidebarEnabled } from "../rightSidebarSetting";
+import { splitOpenEnabled } from "../splitOpenSetting";
 import { openShareDialog } from "../shareState";
 import { openGitHistory } from "../gitHistoryState";
 import { blockCompareSelection, clearBlockCompareSelection, openBlockCompare, selectBlockForCompare } from "../blockCompareState";
@@ -300,24 +301,31 @@ function handlePageMenuKeyDown(
   items[next].focus();
 }
 
-/** The bulletin-dot menu's "Open in split" entry. In split mode it expands to
- *  pane number -> tab submenus built from the live layout; in sidebar mode it is
- *  the ordinary one-click sidebar action. */
-function blockSplitOpenAction(id: string, row?: Element): MenuAction {
-  const label = openInSidebarMenuLabel();
-  if (sidebarOpenMode() !== "split") {
-    return { label, run: () => { openDurableBlock(id, "sidebar", row); } };
+/** The bulletin-dot menu's open-destination entries. The sidebar and split-open
+ *  features are independent switches, so when both are on both explicit entries
+ *  appear; each bypasses the user's Shift default choice. The split entry
+ *  expands to live pane-number -> tab submenus. */
+function blockOpenActions(id: string, row?: Element): MenuAction[] {
+  const actions: MenuAction[] = [];
+  if (rightSidebarEnabled()) {
+    actions.push({
+      label: msg("context-menu-ui-open-in-sidebar"),
+      run: () => { openDurableBlock(id, "right-sidebar", row); },
+    });
   }
-  return {
-    label,
-    children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option) => ({
-      label: rawText(String(option.number)),
-      children: option.tabs.map((tab) => ({
-        label: rawText(tab.title),
-        run: () => { openDurableBlock(id, "sidebar", row, { paneId: option.paneId, tabId: tab.id }); },
+  if (splitOpenEnabled()) {
+    actions.push({
+      label: msg("context-menu-ui-open-in-split"),
+      children: splitOpenPaneOptions(row?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).map((option) => ({
+        label: rawText(String(option.number)),
+        children: option.tabs.map((tab) => ({
+          label: rawText(tab.title),
+          run: () => { openDurableBlock(id, "split", row, { paneId: option.paneId, tabId: tab.id }); },
+        })),
       })),
-    })),
-  };
+    });
+  }
+  return actions;
 }
 
 /** Block-menu items with arbitrary-depth hover submenus (the split-open entry
@@ -738,11 +746,15 @@ function BlockRefMenu(props: {
   close: () => void;
 }): JSX.Element {
   const o = props.occurrence;
-  const openInSidebarLabel = openInSidebarMenuLabel();
+  const blockRefTarget = { uuid: props.uuid, page: props.page, pageKind: props.pageKind, path: props.path };
   const items = [
-    ...(openInSidebarLabel ? [{
-      label: openInSidebarLabel,
-      run: () => openBlockInSidebar({ uuid: props.uuid, page: props.page, pageKind: props.pageKind, path: props.path }),
+    ...(rightSidebarEnabled() ? [{
+      label: msg("context-menu-ui-open-in-sidebar"),
+      run: () => openBlockInRightSidebar(blockRefTarget),
+    }] : []),
+    ...(splitOpenEnabled() ? [{
+      label: msg("context-menu-ui-open-in-split"),
+      run: () => openBlockInSplit(blockRefTarget),
     }] : []),
     { label: msg("context-menu-ui-go-to-block"), run: () => openPageAtBlock({ name: props.page, pageKind: props.pageKind, block: props.uuid, path: props.path }) },
     { label: msg("context-menu-ui-copy-link"), run: () => void copyTineLink({ blockUuid: props.uuid }) },
@@ -983,10 +995,10 @@ function PageMenu(props: {
       })
       .catch(error => { if (owner()) pushToast(msg("delete-failed", { reason: String(error) }), "error"); });
   };
-  const openInSidebarLabel = openInSidebarMenuLabel();
   const items: MenuAction[] = [
     { id: "open", label: msg("context-menu-ui-open"), run: () => openPageTarget(target()) },
-    ...(openInSidebarLabel ? [{ id: "open-sidebar", label: openInSidebarLabel, run: () => openPageInSidebar(target()) }] : []),
+    ...(rightSidebarEnabled() ? [{ id: "open-sidebar", label: msg("context-menu-ui-open-in-sidebar"), run: () => openPageInRightSidebar(target()) }] : []),
+    ...(splitOpenEnabled() ? [{ id: "open-split", label: msg("context-menu-ui-open-in-split"), run: () => openPageInSplit(target()) }] : []),
     { id: "open-new-tab", label: msg("context-menu-ui-open-in-new-tab"), run: () => { openPageTargetInNewTab(target()); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ id: "open-new-window", label: msg("context-menu-ui-open-in-new-window"), run: () => void openRouteInNewWindow({ ...target(), kind: "page" }) }] : []),
     { id: "favorite-toggle", label: fav() ? msg("context-menu-ui-remove-from-favorites") : msg("context-menu-ui-add-to-favorites"), run: () => toggleFavorite(props.name, props.pageKind) },
@@ -1477,7 +1489,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
   if (!writable) {
     return [
       ...authorActions,
-      blockSplitOpenAction(id, row),
+      ...blockOpenActions(id, row),
       { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
       ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
@@ -1493,7 +1505,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     ];
   }
   return [
-    blockSplitOpenAction(id, row),
+    ...blockOpenActions(id, row),
     { label: msg("context-menu-ui-zoom-into-block"), run: () => zoomInto(id) },
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),

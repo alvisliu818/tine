@@ -1138,26 +1138,27 @@ export function addSidebarItemToActiveTab(item: SidebarItem): void {
   updateActiveTabExtras((items) => appendTabExtra(items, item));
 }
 
-export function openPageInSidebar(target: PageTarget): void;
-export function openPageInSidebar(name: string, pageKind?: PageKind, path?: string): void;
-export function openPageInSidebar(
+function resolvePageSidebarTarget(
   targetOrName: PageTarget | string,
   pageKind: PageKind = "page",
   path?: string,
-) {
+): PageTarget {
   let { name, pageKind: kind, path: targetPath } = typeof targetOrName === "string"
     ? { name: targetOrName, pageKind, path }
     : targetOrName;
-  pageKind = kind;
-  path = targetPath;
-  if (pageKind === "page" && !path) ({ name, kind: pageKind } = navigationTarget(name));
-  const openMode = sidebarOpenMode();
-  if (openMode === "split") {
-    const item: SidebarItem = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
-    const route: Route = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
-    if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
-    return;
-  }
+  if (kind === "page" && !targetPath) ({ name, kind } = navigationTarget(name));
+  return { name, pageKind: kind, ...(targetPath ? { path: targetPath } : {}) };
+}
+
+function openResolvedPageInSplit(target: PageTarget): void {
+  const { name, pageKind, path } = target;
+  const item: SidebarItem = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
+  const route: Route = { kind: "page", name, pageKind, ...(path ? { path } : {}) };
+  if (openSidebarItemInSplit(route, item) === "unavailable") addSidebarItemToActiveTab(item);
+}
+
+function openResolvedPageInRightSidebar(target: PageTarget): void {
+  const { name, pageKind, path } = target;
   setRightSidebarOpen(true);
   // The working set is intentionally name-keyed. A duplicate physical file with
   // the same logical page name therefore replaces that one live sidebar slot;
@@ -1190,37 +1191,85 @@ export function openPageInSidebar(
   setRightSidebar([{ kind: "page", name, pageKind, path }, ...compatible]);
   focusOpenedSidebarItem();
 }
-/** `from` is the row the person acted on (a Shift-clicked bullet, the block under its right-click menu):
- *  the sidebar this opens narrows the main pane, and that block stays where it is in the view. */
-export function openBlockInSidebar(ref: {
+
+/** Open a page directly in the right reference sidebar, ignoring the Shift
+ *  default destination. Used by the explicit "Open in sidebar" menu entry. */
+export function openPageInRightSidebar(target: PageTarget): void;
+export function openPageInRightSidebar(name: string, pageKind?: PageKind, path?: string): void;
+export function openPageInRightSidebar(
+  targetOrName: PageTarget | string,
+  pageKind: PageKind = "page",
+  path?: string,
+) {
+  openResolvedPageInRightSidebar(resolvePageSidebarTarget(targetOrName, pageKind, path));
+}
+
+/** Open a page directly in a split pane, ignoring the Shift default destination.
+ *  Falls back to active-tab extras when the shell cannot split. */
+export function openPageInSplit(target: PageTarget): void;
+export function openPageInSplit(name: string, pageKind?: PageKind, path?: string): void;
+export function openPageInSplit(
+  targetOrName: PageTarget | string,
+  pageKind: PageKind = "page",
+  path?: string,
+) {
+  openResolvedPageInSplit(resolvePageSidebarTarget(targetOrName, pageKind, path));
+}
+
+/** Shift-click / sidebar-gesture page open: follows the resolved default
+ *  destination (sidebar, split pane or active-tab extras fallback). */
+export function openPageInSidebar(target: PageTarget): void;
+export function openPageInSidebar(name: string, pageKind?: PageKind, path?: string): void;
+export function openPageInSidebar(
+  targetOrName: PageTarget | string,
+  pageKind: PageKind = "page",
+  path?: string,
+) {
+  const target = resolvePageSidebarTarget(targetOrName, pageKind, path);
+  const openMode = sidebarOpenMode();
+  if (openMode === "split") {
+    openResolvedPageInSplit(target);
+    return;
+  }
+  if (openMode === "tab") {
+    addSidebarItemToActiveTab({ kind: "page", ...target });
+    return;
+  }
+  openResolvedPageInRightSidebar(target);
+}
+
+function sidebarBlockItem(ref: {
   uuid: string;
   page: string;
   pageKind: "journal" | "page";
   path?: string;
   blockPos?: readonly number[];
-}, from?: Element, target?: SplitOpenTarget) {
-  const block = {
-    kind: "block" as const,
+}): Extract<SidebarItem, { kind: "block" }> {
+  return {
+    kind: "block",
     uuid: ref.uuid,
     page: ref.page,
     pageKind: ref.pageKind,
     ...(ref.path ? { path: ref.path } : {}),
     ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
   };
-  const openMode = sidebarOpenMode();
-  if (openMode === "split") {
-    const item: SidebarItem = block;
-    const route: Route = {
-      kind: "page",
-      name: ref.page,
-      pageKind: ref.pageKind,
-      block: ref.uuid,
-      ...(ref.path ? { path: ref.path } : {}),
-      ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
-    };
-    if (openSidebarItemInSplit(route, item, target) === "unavailable") addSidebarItemToActiveTab(item);
-    return;
-  }
+}
+
+function openResolvedBlockInSplit(ref: SidebarBlockRef, target?: SplitOpenTarget): void {
+  const item: SidebarItem = sidebarBlockItem(ref);
+  const route: Route = {
+    kind: "page",
+    name: ref.page,
+    pageKind: ref.pageKind,
+    block: ref.uuid,
+    ...(ref.path ? { path: ref.path } : {}),
+    ...(ref.blockPos ? { blockPos: [...ref.blockPos] } : {}),
+  };
+  if (openSidebarItemInSplit(route, item, target) === "unavailable") addSidebarItemToActiveTab(item);
+}
+
+function openResolvedBlockInRightSidebar(ref: SidebarBlockRef, from?: Element): void {
+  const block = sidebarBlockItem(ref);
   const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
   if (row) keepRowThroughReflow(row);
   setRightSidebarOpen(true);
@@ -1254,6 +1303,41 @@ export function openBlockInSidebar(ref: {
   });
   setRightSidebar([block, ...compatible]);
   focusOpenedSidebarItem();
+}
+
+type SidebarBlockRef = {
+  uuid: string;
+  page: string;
+  pageKind: "journal" | "page";
+  path?: string;
+  blockPos?: readonly number[];
+};
+
+/** Open a block directly in the right reference sidebar, ignoring the Shift
+ *  default destination. Used by the explicit "Open in sidebar" menu entry. */
+export function openBlockInRightSidebar(ref: SidebarBlockRef, from?: Element): void {
+  openResolvedBlockInRightSidebar(ref, from);
+}
+
+/** Open a block directly in a split pane, ignoring the Shift default
+ *  destination. Falls back to active-tab extras when splitting is unavailable. */
+export function openBlockInSplit(ref: SidebarBlockRef, target?: SplitOpenTarget): void {
+  openResolvedBlockInSplit(ref, target);
+}
+
+/** `from` is the row the person acted on (a Shift-clicked bullet, the block under its right-click menu):
+ *  the sidebar this opens narrows the main pane, and that block stays where it is in the view. */
+export function openBlockInSidebar(ref: SidebarBlockRef, from?: Element, target?: SplitOpenTarget) {
+  const openMode = sidebarOpenMode();
+  if (openMode === "split") {
+    openResolvedBlockInSplit(ref, target);
+    return;
+  }
+  if (openMode === "tab") {
+    addSidebarItemToActiveTab(sidebarBlockItem(ref));
+    return;
+  }
+  openResolvedBlockInRightSidebar(ref, from);
 }
 
 /** Restored desktop state can contain both panels.  Entering drawer mode has a

@@ -17,7 +17,8 @@ import { ConflictFileRow } from "./JournalConflictFileRow";
 import { AnnotationVisibilitySettings } from "./AnnotationVisibilitySettings";
 import { settingsOpen, closeSettings, settingsTabRequest, clearSettingsTabRequest, workflow, changeWorkflow, timetrackingEnabled, changeTimetrackingEnabled, showBrackets, changeShowBrackets, changePreferredFormat, changeJournalTitleFormat, shortcutOverrides, setShortcutOverride, resetShortcutOverride, accentColor, changeAccent, wideMode, toggleWideMode, documentMode, toggleDocumentMode, docModeEnterForNewBlock, changeDocModeEnterForNewBlock, logicalOutdenting, changeLogicalOutdenting, typographyMode, setTypographyMode, autoPairing, setAutoPairing, dimInFocus, setDimInFocus, changeStartOfWeek, carryKeepsContext, setCarryKeepsContext, carryHeader, setCarryHeader, carryDays, setCarryDays, showCarryButtons, setShowCarryButtons, agendaDaysBack, setAgendaDaysBack, agendaDaysAhead, setAgendaDaysAhead, journalConflicts, refreshJournalConflicts, refreshSyncConflicts, closeRightSidebarSafely, type SettingsTabId } from "../ui";
 import { rightSidebarEnabled, setRightSidebarEnabled } from "../rightSidebarSetting";
-import { SPLIT_OPEN_REGIONS, normalizeSplitOpenRegion, setSplitOpenRegion, splitOpenEnabled, splitOpenRegion } from "../splitOpenSetting";
+import { SPLIT_OPEN_REGIONS, normalizeSplitOpenRegion, setSplitOpenEnabled, setSplitOpenRegion, splitOpenEnabled, splitOpenRegion } from "../splitOpenSetting";
+import { normalizeShiftOpenChoice, setShiftOpenChoice, shiftOpenChoice } from "../sidebarOpenMode";
 import { PANE_SNAP_MAX, PANE_SNAP_MIN, paneSnapPx, setPaneSnapPx } from "../paneSnapSetting";
 import { pendingConflictCount } from "../liveConflicts";
 import { graphMeta } from "../graphSession";
@@ -608,12 +609,19 @@ function AppearanceTab(props: { search: string }): JSX.Element {
       <Field setting={settings["settings-ui-split-open-enabled"]}>
         <Toggle
           on={splitOpenEnabled()}
-          onClick={() => {
-            const next = !splitOpenEnabled();
-            if (next) closeRightSidebarSafely();
-            setRightSidebarEnabled(!next);
-          }}
+          onClick={() => setSplitOpenEnabled(!splitOpenEnabled())}
         />
+      </Field>
+      <Field setting={settings["settings-ui-shift-open-mode"]}>
+        <select
+          class="settings-select"
+          data-shift-open-mode
+          value={shiftOpenChoice()}
+          onChange={(event) => setShiftOpenChoice(normalizeShiftOpenChoice(event.currentTarget.value))}
+        >
+          <option value="sidebar">{t("settings-ui-shift-open-mode-sidebar")}</option>
+          <option value="split">{t("settings-ui-shift-open-mode-split")}</option>
+        </select>
       </Field>
       <Field setting={settings["settings-ui-split-open-region"]}>
         <select

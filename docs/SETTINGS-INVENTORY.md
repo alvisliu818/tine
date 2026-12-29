@@ -34,6 +34,7 @@ The inventory includes gated controls (CM6, desktop, touch, Sharing) even where 
 | `settings-tab-min-width` | `settings-tab-min-width` | Minimum tab width | Basic |
 | `settings-ui-right-sidebar-enabled` | `settings-ui-right-sidebar-enabled` | Reference sidebar | Basic |
 | `settings-ui-split-open-enabled` | `settings-ui-split-open-enabled` | Open in split pane | Basic |
+| `settings-ui-shift-open-mode` | `settings-ui-shift-open-mode` | Shift-click destination | Basic |
 | `settings-ui-split-open-region` | `settings-ui-split-open-region` | Default split-open region | Basic |
 | `settings-ui-pane-snap-px` | `settings-ui-pane-snap-px` | Split divider snap distance | Basic |
 | `settings-ui-interface-size` | `settings-ui-interface-size` | Interface size | Basic |

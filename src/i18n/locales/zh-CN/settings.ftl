@@ -426,11 +426,19 @@ settings-tab-min-width-hint = 标签页宽度根据标题内容自动调整；�
 
 settings-ui-right-sidebar-enabled = 侧边栏
 
-settings-ui-right-sidebar-enabled-hint = 开启时右侧显示参考侧边栏，Shift 点击或“在侧边栏打开”会把页面、块或查询打开到右侧侧边栏；关闭后隐藏右侧侧边栏，并自动开启“分栏打开”来替换原来的侧边栏打开行为，不再显示“在侧边栏打开”。默认开启。保存在本设备。
+settings-ui-right-sidebar-enabled-hint = 开启时右侧显示参考侧边栏，可与“分栏打开”同时开启；“在侧边栏打开”会把页面、块或查询打开到右侧侧边栏。关闭后隐藏右侧参考侧边栏并移除“在侧边栏打开”入口。默认开启。保存在本设备。
 
 settings-ui-split-open-enabled = 分栏打开
 
-settings-ui-split-open-enabled-hint = 开启后（等同于关闭侧栏）替换“在侧边栏打开”的行为：Shift 点击或“分栏打开”会把页面或块追加到所选分栏区域的第一个标签页；单窗格时会先按分区方向分栏并打开为普通标签页。也可在标签页右键菜单设为默认分栏打开标签页。默认关闭。保存在本设备。
+settings-ui-split-open-enabled-hint = 开启后可与“侧边栏”同时使用：“分栏打开”会把页面或块追加到所选分栏区域的第一个标签页，单窗格时会先按分区方向分栏并打开为普通标签页。也可在标签页右键菜单设为默认分栏打开标签页。默认关闭。保存在本设备。
+
+settings-ui-shift-open-mode = Shift 点击打开方式
+
+settings-ui-shift-open-mode-hint = “侧边栏”和“分栏打开”同时开启时，Shift 点击、Shift+Enter 及相关打开动作会使用这里选择的位置：在侧边栏打开或分栏打开。只开启其中一个时自动使用已开启的方式；两者都关闭时追加到当前标签页的附加区。默认在侧边栏打开。保存在本设备。
+
+settings-ui-shift-open-mode-sidebar = 在侧边栏打开
+
+settings-ui-shift-open-mode-split = 分栏打开
 
 settings-ui-split-open-region = 默认分栏打开分区
 
@@ -1015,6 +1023,8 @@ settings-could-not-load-similar-row-visible = 无法读取页面名下相似文�
 toast-save-image-max-width-failed = 无法保存图片最大宽度设置。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。
+toast-save-split-open-enabled-failed = 无法保存分栏打开开关偏好。
+toast-save-shift-open-mode-failed = 无法保存 Shift 点击打开方式偏好。
 toast-save-split-open-region-failed = 无法保存默认分栏打开分区偏好。
 
 toast-save-pane-snap-px-failed = 无法保存分栏分界线吸附距离。

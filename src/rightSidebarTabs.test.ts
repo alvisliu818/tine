@@ -1,0 +1,129 @@
+import { beforeEach, expect, it } from "vitest";
+import {
+  activateRightSidebarTab,
+  closeRightSidebarTab,
+  closeAllRightSidebarTabs,
+  collectSidebarPaneIds,
+  focusRightSidebarPane,
+  moveRightSidebarTab,
+  orderedRightSidebarPaneIds,
+  resetRightSidebarTabsForTests,
+  revealRightSidebarTab,
+  rightSidebarTabKeyReferenced,
+  rightSidebarTabsMode,
+  rightSidebarTabsState,
+  setRightSidebarSplitRatio,
+  setRightSidebarTabsMode,
+  splitRightSidebarTab,
+  syncRightSidebarTabs,
+} from "./rightSidebarTabs";
+
+beforeEach(() => {
+  resetRightSidebarTabsForTests();
+});
+
+it("seeds a pane with sync, focuses new tabs, and drops closed items", () => {
+  syncRightSidebarTabs(["page:page:A", "page:page:B"]);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({
+    tabKeys: ["page:page:A", "page:page:B"],
+    activeKey: "page:page:A",
+  });
+
+  syncRightSidebarTabs(["page:page:A", "page:page:B", "page:page:C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({
+    tabKeys: ["page:page:A", "page:page:B", "page:page:C"],
+    activeKey: "page:page:C",
+  });
+
+  syncRightSidebarTabs(["page:page:B", "page:page:C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["page:page:B", "page:page:C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.activeKey).toBe("page:page:C");
+
+  syncRightSidebarTabs([]);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual([]);
+});
+
+it("moves a tab out of a multi-tab pane and nestles a down split inside a right split", () => {
+  syncRightSidebarTabs(["A", "B", "C"]);
+  const rightPane = splitRightSidebarTab("rs-main", "A", "right")!;
+  expect(rightPane).not.toBeNull();
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main", rightPane]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["B", "C"], activeKey: "B" });
+  expect(rightSidebarTabsState().panes[rightPane]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(rightSidebarTabsState().focusedPaneId).toBe(rightPane);
+
+  const bottomPane = splitRightSidebarTab("rs-main", "B", "bottom")!;
+  expect(bottomPane).not.toBeNull();
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["C"], activeKey: "C" });
+  expect(rightSidebarTabsState().panes[bottomPane]).toEqual({ tabKeys: ["B"], activeKey: "B" });
+
+  const layout = rightSidebarTabsState().layout;
+  expect(layout.kind).toBe("split");
+  if (layout.kind === "split") {
+    expect(layout.dir).toBe("row");
+    expect(layout.children[0].kind === "split" && layout.children[0].dir).toBe("col");
+  }
+  expect(orderedRightSidebarPaneIds()).toEqual(["rs-main", bottomPane, rightPane]);
+});
+
+it("duplicates a lone tab when split and keeps the item while another pane still shows it", () => {
+  syncRightSidebarTabs(["A"]);
+  const rightPane = splitRightSidebarTab("rs-main", "A", "right")!;
+  expect(rightPane).not.toBeNull();
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A"]);
+  expect(rightSidebarTabsState().panes[rightPane]?.tabKeys).toEqual(["A"]);
+
+  // A newly opened item joins the focused pane (the right pane after the split).
+  syncRightSidebarTabs(["A", "B"]);
+  expect(rightSidebarTabsState().panes[rightPane]).toEqual({ tabKeys: ["A", "B"], activeKey: "B" });
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A"]);
+
+  expect(closeRightSidebarTab(rightPane, "B")).toBe(false);
+  expect(rightSidebarTabKeyReferenced("B")).toBe(false);
+  expect(closeRightSidebarTab(rightPane, "A")).toBe(true);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A"]);
+  expect(closeRightSidebarTab("rs-main", "A")).toBe(false);
+});
+
+it("moves a lone tab out of a pane and collapses that pane; activates/reveals and resizes splits", () => {
+  syncRightSidebarTabs(["A", "B"]);
+  const rightPane = splitRightSidebarTab("rs-main", "B", "right")!;
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A"]);
+  expect(rightSidebarTabsState().panes[rightPane]?.tabKeys).toEqual(["B"]);
+
+  expect(moveRightSidebarTab(rightPane, "B", "rs-main")).toBe(true);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual(["A", "B"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.activeKey).toBe("B");
+
+  activateRightSidebarTab("rs-main", "A");
+  expect(rightSidebarTabsState().panes["rs-main"]?.activeKey).toBe("A");
+  focusRightSidebarPane("rs-main");
+  expect(revealRightSidebarTab("B")).toBe("rs-main");
+  expect(rightSidebarTabsState().panes["rs-main"]?.activeKey).toBe("B");
+
+  const splitPane = splitRightSidebarTab("rs-main", "A", "right")!;
+  expect(splitPane).not.toBeNull();
+  setRightSidebarSplitRatio([], 0.3);
+  const layout = rightSidebarTabsState().layout;
+  expect(layout.kind === "split" && layout.ratio).toBe(0.3);
+  setRightSidebarSplitRatio([], 0.01);
+  const clamped = rightSidebarTabsState().layout;
+  expect(clamped.kind).toBe("split");
+  if (clamped.kind === "split") expect(clamped.ratio).toBe(0.1);
+
+  closeAllRightSidebarTabs();
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]?.tabKeys).toEqual([]);
+});
+
+it("toggles the tabbed mode and resets it for tests", () => {
+  setRightSidebarTabsMode(true);
+  expect(rightSidebarTabsMode()).toBe(true);
+  resetRightSidebarTabsForTests();
+  expect(rightSidebarTabsMode()).toBe(false);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+});

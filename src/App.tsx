@@ -61,9 +61,10 @@ import { FailureBoundary } from "./components/FailureBoundary";
 import { goBack, goForward, canGoBack, canGoForward, flushSession, openPage, route, sameRoute, type BlockCompareRoute, type PaneRouter, type PdfRoute, type QueryRoute } from "./router";
 import { openJournalsFromClick } from "./journalsNavigation";
 import { internalLinkAuxClick, middleClickMouseDown } from "./linkGesture";
-import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, rightSidebarWidth, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
+import { theme, toggleTheme, sidebarOpen, toggleSidebar, rightSidebarOpen, toggleRightSidebar, closeRightSidebarSafely, openSwitcher, sidebarWidth, openSettings, settingsOpen, welcomeOpen, closeWelcome, shortcutOverrides, wideMode, documentMode, focusMode, dimInactiveBlocks, exitFocusMode, installPaneTracker, refreshSyncConflicts, graphTransitioning, setGraphTransitioning, activeDrawer, completeActiveLeftNavigation, dismissMobileDrawer, setLeftSidebarOpen } from "./ui";
 import { initRightSidebarSetting, rightSidebarEnabled } from "./rightSidebarSetting";
 import { initSplitOpenSetting } from "./splitOpenSetting";
+import { initShiftOpenModeSetting } from "./sidebarOpenMode";
 import { initPaneSnapSetting } from "./paneSnapSetting";
 import { TabExtras } from "./components/TabExtras";
 import { openShareDialog } from "./shareState";
@@ -1092,7 +1093,7 @@ export function App(): JSX.Element {
   onMount(() => void initSettingsLayout());
   onMount(() => { void initAutoHideScrollbars(); onCleanup(installAutoHideScrollbars()); });
   onMount(() => void initTabBarSettings());
-  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initPaneSnapSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
+  onMount(() => { void initContentWidths(); void initCodeDisplay(); void initStickyParents(); void initTableHorizontalScroll(); void initFlattenOutline(); void initRightSidebarSetting(); void initSplitOpenSetting(); void initShiftOpenModeSetting(); void initPaneSnapSetting(); void initCollapseToggleSetting(); void initCollapseGuideLineSetting(); void initMobileReadingMode(); void initContextCycle(); });
   // Load the local-file images opt-in (Settings → Editing). Default off.
   onMount(() => void initLocalFileSettings());
   onMount(() => void initImageWidthSetting());
@@ -1438,10 +1439,9 @@ export function App(): JSX.Element {
   const topbarTabsFill = () => toolbarHasTabs()
     && toolbar.placement().bar.length === 0
     && !(toolbarHasWindowControls() && windowControlsOnBar());
-  // The topbar spans the right sidebar too (window controls stay at the window
-  // edge), while panes live only in the workspace beside it. In fill mode the
-  // tab strips stop at the sidebar's edge so their boundaries match the panes.
-  const topbarTabInsetEnd = () => rightSidebarEnabled() && rightSidebarOpen() && !mobileDrawerMode() ? `${rightSidebarWidth()}px` : "0px";
+  // The right sidebar is a full-height sibling of the main column (like the
+  // left sidebar), so the topbar ends at its edge and fill-mode strips need no
+  // sidebar-width reservation.
   createEffect(() => {
     if (!rightSidebarEnabled() && rightSidebarOpen()) closeRightSidebarSafely();
   });
@@ -1582,7 +1582,7 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" ref={toolbar.ref} style={{ "--topbar-tab-inset-end": topbarTabInsetEnd() }} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
+        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
           onContextMenu={(event) => {
             // Right-clicking the topbar opens the toolbar menu at the pointer
             // (tabs keep their own context menu and stop propagation first).
@@ -1660,18 +1660,15 @@ export function App(): JSX.Element {
         </Show>
         <FailureBoundary region="Find in page"><InPageFind /></FailureBoundary>
         </DrawerBackground>
-        {/* Everything below the topbar lives in this row, so the topbar (and its
-            window controls at the far right) spans the full window width and the
-            right sidebar / PDF pane sit UNDER it — not beside the close button. */}
+        {/* Everything below the topbar lives in this row. The right sidebar is
+            intentionally NOT in this row: it is a full-height sibling of the
+            main column, matching the left sidebar (it reaches the window top). */}
         <div class="content-row">
           <DrawerBackground class="drawer-workspace" blockedBy="right">
           <PaneEdgeHighlights />
           <PaneSelectHint />
           <PaneTree node={visibleLayoutNode(MAIN_WINDOW_ID)} path={[]} />
           </DrawerBackground>
-          <Show when={rightSidebarEnabled()}>
-            <FailureBoundary region="The reference sidebar"><RightSidebar /></FailureBoundary>
-          </Show>
         </div>
         <Show when={navigationAtBottom()}>
           <DrawerBackground class="mobile-navigation-toolbar" blockedBy="any">
@@ -1679,6 +1676,9 @@ export function App(): JSX.Element {
           </DrawerBackground>
         </Show>
       </DrawerBackground>
+      <Show when={rightSidebarEnabled()}>
+        <FailureBoundary region="The reference sidebar"><RightSidebar /></FailureBoundary>
+      </Show>
       <FailureBoundary region="The Markdown import"><MarkdownImportPanel /></FailureBoundary>
       <MobileDrawerController />
       <DrawerBackground class="drawer-floating-background" blockedBy="any">

@@ -39,9 +39,31 @@ import { isHTMLElementNode, mainWindow } from "../windowRealm";
 import { rightSidebarFocusRequest } from "../ui";
 import { QueryMacro } from "./Macro";
 import { openThreadsMacroBody, setCommentReviewAuthor } from "../commentReviewQuery";
+import {
+  activateRightSidebarTab,
+  closeRightSidebarTab,
+  focusRightSidebarPane,
+  moveRightSidebarTab,
+  orderedRightSidebarPaneIds,
+  revealRightSidebarTab,
+  rightSidebarTabsMode,
+  rightSidebarTabsState,
+  setRightSidebarSplitRatio,
+  setRightSidebarTabsMode,
+  splitRightSidebarTab,
+  syncRightSidebarTabs,
+  type SidebarTabSplitSide,
+  type SidebarTabsLayoutNode,
+} from "../rightSidebarTabs";
 
 function surfaceKey(item: SidebarItem): string {
   return `sidebar:${sidebarItemKey(item)}`;
+}
+
+/** Tabbed panes get a pane-scoped surface key so the same item split into two
+ * panes never registers two editing surfaces under one identity. */
+function paneSurfaceKey(paneId: string, item: SidebarItem): string {
+  return `sidebar:${paneId}:${sidebarItemKey(item)}`;
 }
 
 /** Operations shared by the right sidebar and a tab's extra-items list. */
@@ -116,11 +138,34 @@ export function RightSidebar(): JSX.Element {
     for (const key of sidebarKeys) if (!current.has(key)) dropViewFolds(key);
     sidebarKeys = current;
   }, { defer: true }));
+  const itemKeys = () => rightSidebar().map(sidebarItemKey);
+  const prepareTabbedSurfaces = () => {
+    const state = rightSidebarTabsState();
+    for (const [paneId, pane] of Object.entries(state.panes)) {
+      if (pane.activeKey) prepareSurfaceForUnmount(`sidebar:${paneId}:${pane.activeKey}`);
+    }
+  };
+  syncRightSidebarTabs(itemKeys());
+  createEffect(on(itemKeys, (keys) => {
+    // Prepare the tabs that are still mounted before reconciliation can switch
+    // or remove them, so an in-progress edit commits through its real surface.
+    if (rightSidebarTabsMode()) prepareTabbedSurfaces();
+    syncRightSidebarTabs(keys);
+  }, { defer: true }));
   createEffect(() => {
     const request = rightSidebarFocusRequest();
     if (!request) return;
     queueMicrotask(() => {
       if (rightSidebarFocusRequest() !== request || !rightSidebarOpen()) return;
+      if (rightSidebarTabsMode()) {
+        prepareTabbedSurfaces();
+        revealRightSidebarTab(request.key);
+        if (body) body.scrollTop = 0;
+        const tab = [...(body?.querySelectorAll<HTMLElement>("[data-rs-tab-key]") ?? [])]
+          .find((element) => element.dataset.rsTabKey === request.key);
+        tab?.querySelector<HTMLButtonElement>(".rs-tab-main")?.focus();
+        return;
+      }
       if (body) body.scrollTop = 0;
       const card = body?.querySelector<HTMLElement>("[data-sidebar-surface]");
       if (card?.dataset.sidebarSurface === `sidebar:${request.key}`) {
@@ -135,9 +180,14 @@ export function RightSidebar(): JSX.Element {
     if (actionsOpen()) queueMicrotask(() => actionsMenu?.querySelector<HTMLButtonElement>("button")?.focus());
   });
   const prepareAll = () => {
-    for (const item of rightSidebar()) prepareSurfaceForUnmount(surfaceKey(item));
+    if (rightSidebarTabsMode()) prepareTabbedSurfaces();
+    else for (const item of rightSidebar()) prepareSurfaceForUnmount(surfaceKey(item));
   };
   onCleanup(registerRightSidebarClosePreparation(prepareAll));
+  const toggleTabsMode = () => {
+    prepareAll();
+    setRightSidebarTabsMode(!rightSidebarTabsMode());
+  };
   // GH #521: the right sidebar's max width keeps the main pane usable beside the
   // left sidebar; a drawer-mode left sidebar overlays instead of taking room.
   createEffect(() => setLeftSidebarReserve(sidebarOpen() && !mobileDrawerMode() ? sidebarWidth() : 0));
@@ -203,6 +253,16 @@ export function RightSidebar(): JSX.Element {
           <span>{t("right-sidebar-sidebar")}</span>
           <div class="rs-header-actions">
             <button
+              class="rs-actions-button rs-tabs-toggle"
+              classList={{ active: rightSidebarTabsMode() }}
+              type="button"
+              title={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
+              aria-label={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
+              aria-pressed={rightSidebarTabsMode()}
+              data-right-sidebar-tabs-toggle
+              onClick={toggleTabsMode}
+            >◫</button>
+            <button
               ref={actionsButton}
               class="rs-actions-button"
               type="button"
@@ -226,37 +286,51 @@ export function RightSidebar(): JSX.Element {
             }}>✕</button>
           </div>
         </div>
-        <div class="right-sidebar-body" ref={body}>
+        <div
+          class="right-sidebar-body"
+          classList={{ "rs-tabbed": rightSidebarTabsMode() && rightSidebar().length > 0 }}
+          data-right-sidebar-mode={rightSidebarTabsMode() ? "tabs" : "list"}
+          ref={body}
+        >
           <Show
             when={rightSidebar().length > 0}
             fallback={
               <div class="rs-empty">{t("right-sidebar-nothing-open-shift-click-a-page-or-block")}</div>
             }
           >
-            <For each={rightSidebar()}>
-              {(item, i) => {
-                const key = surfaceKey(item);
-                ownSelectionSurface(key);
-                const collapse = (control: HTMLButtonElement) => {
-                  const keepFocus = mainWindow.document.activeElement === control;
-                  const next = !item.collapsed;
-                  if (next) prepareSurfaceForUnmount(key);
-                  setRightSidebarItemCollapsed(i(), next);
-                  if (keepFocus) restoreDisclosureFocus(key);
-                };
-                const close = () => {
-                  prepareSurfaceForUnmount(key);
-                  closeRightSidebarItem(i());
-                };
-                return (
-                // Each sidebar item is its own editing surface, so a block that
-                // also shows in the main pane doesn't fight it for the caret.
-                <SurfaceContext.Provider value={key}>
-                  <FailureBoundary region="This sidebar item"><SidebarItemView collection={list} item={item} surfaceKey={key} collapsed={!!item.collapsed} onToggle={collapse} onClose={close} row={rowAttrs(i())} /></FailureBoundary>
-                </SurfaceContext.Provider>
-                );
-              }}
-            </For>
+            <Show
+              when={!rightSidebarTabsMode()}
+              fallback={
+                <RightSidebarTabsView
+                  prepareSurface={(key) => prepareSurfaceForUnmount(key)}
+                />
+              }
+            >
+              <For each={rightSidebar()}>
+                {(item, i) => {
+                  const key = surfaceKey(item);
+                  ownSelectionSurface(key);
+                  const collapse = (control: HTMLButtonElement) => {
+                    const keepFocus = mainWindow.document.activeElement === control;
+                    const next = !item.collapsed;
+                    if (next) prepareSurfaceForUnmount(key);
+                    setRightSidebarItemCollapsed(i(), next);
+                    if (keepFocus) restoreDisclosureFocus(key);
+                  };
+                  const close = () => {
+                    prepareSurfaceForUnmount(key);
+                    closeRightSidebarItem(i());
+                  };
+                  return (
+                  // Each sidebar item is its own editing surface, so a block that
+                  // also shows in the main pane doesn't fight it for the caret.
+                  <SurfaceContext.Provider value={key}>
+                    <FailureBoundary region="This sidebar item"><SidebarItemView collection={list} item={item} surfaceKey={key} collapsed={!!item.collapsed} onToggle={collapse} onClose={close} row={rowAttrs(i())} /></FailureBoundary>
+                  </SurfaceContext.Provider>
+                  );
+                }}
+              </For>
+            </Show>
           </Show>
         </div>
       </MobileDrawerPanel>
@@ -343,6 +417,387 @@ export function SidebarItemView(props: {
         </Match>
       </Switch>
     </CollapseSurfaceContext.Provider>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tabbed-panes mode for the right sidebar ("分标签页分区").
+//
+// The historical stacked list stays the default; this view turns the same
+// right-sidebar items into tabs of a small split-pane tree. A pane can be
+// split right/down from a tab's context menu (or the active tab's split
+// button); tabs can move between panes and close independently.
+
+const TAB_ROW: Row = { index: 0, before: () => false, after: () => false };
+
+interface RightSidebarTabMenuState {
+  paneId: string;
+  key: string;
+  x: number;
+  y: number;
+}
+
+function sidebarTabLabel(item: SidebarItem): string {
+  if (item.kind === "page") return item.name;
+  if (item.kind === "query") {
+    return item.scope === "graph"
+      ? t("comment-review-title-graph")
+      : t("comment-review-title-page", { page: item.page });
+  }
+  const id = resolveBlockRef(item, { navigation: true });
+  const node = id ? docNode(id) : undefined;
+  const line = node ? visibleBody(node.raw, formatForBlock(node.id))[0] ?? "" : "";
+  return line.trim() || item.page;
+}
+
+function RightSidebarTabBody(props: {
+  paneId: string;
+  itemKey: string;
+  itemByKey: () => Map<string, SidebarItem>;
+  collection: SidebarList;
+  close: () => void;
+}): JSX.Element {
+  const surface = `sidebar:${props.paneId}:${props.itemKey}`;
+  ownSelectionSurface(surface);
+  const item = () => props.itemByKey().get(props.itemKey);
+  return (
+    <Show when={item()} fallback={<div class="rs-item-body rs-item-loading" />}>
+      {(current) => (
+        <SurfaceContext.Provider value={surface}>
+          <FailureBoundary region="This sidebar item">
+            <SidebarItemView
+              collection={props.collection}
+              item={current()}
+              surfaceKey={surface}
+              collapsed={false}
+              onToggle={() => {}}
+              onClose={props.close}
+              row={TAB_ROW}
+              reorder={false}
+            />
+          </FailureBoundary>
+        </SurfaceContext.Provider>
+      )}
+    </Show>
+  );
+}
+
+function RightSidebarTabPane(props: {
+  paneId: string;
+  itemByKey: () => Map<string, SidebarItem>;
+  onMenu: (menu: RightSidebarTabMenuState) => void;
+  prepareSurface: (key: string) => void;
+}): JSX.Element {
+  const pane = () => rightSidebarTabsState().panes[props.paneId];
+  const activeKey = () => pane()?.activeKey ?? null;
+  const collection: SidebarList = {
+    items: rightSidebar,
+    surfaceKey: (item) => paneSurfaceKey(props.paneId, item),
+    prepareItem: prepareSurfaceForUnmount,
+    setItems: setRightSidebar,
+    replaceBlock: replaceSidebarBlock,
+    setQueryAuthor: setCommentReviewAuthor,
+  };
+  const prepareTab = (key: string) => {
+    const item = props.itemByKey().get(key);
+    if (item) props.prepareSurface(paneSurfaceKey(props.paneId, item));
+  };
+  const activate = (key: string) => {
+    const state = rightSidebarTabsState();
+    if (activeKey() === key && state.focusedPaneId === props.paneId) return;
+    const current = activeKey();
+    if (current && current !== key) prepareTab(current);
+    activateRightSidebarTab(props.paneId, key);
+  };
+  const close = (key: string) => {
+    prepareTab(key);
+    const still = closeRightSidebarTab(props.paneId, key);
+    if (still) return;
+    const index = rightSidebar().findIndex((item) => sidebarItemKey(item) === key);
+    if (index >= 0) closeRightSidebarItem(index);
+  };
+  const splitActiveRight = () => {
+    const key = activeKey();
+    if (!key) return;
+    prepareTab(key);
+    splitRightSidebarTab(props.paneId, key, "right");
+  };
+  return (
+    <div
+      class="rs-pane"
+      classList={{ focused: rightSidebarTabsState().focusedPaneId === props.paneId }}
+      data-rs-pane-id={props.paneId}
+      onPointerDown={() => focusRightSidebarPane(props.paneId)}
+    >
+      <div class="rs-tabs" role="tablist" aria-label={t("right-sidebar-sidebar")}>
+        <For each={pane()?.tabKeys ?? []}>
+          {(key) => {
+            const item = () => props.itemByKey().get(key);
+            return (
+              <div
+                class="rs-tab"
+                classList={{ active: activeKey() === key }}
+                data-rs-tab-key={key}
+                data-rs-tab-pane={props.paneId}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  props.onMenu({ paneId: props.paneId, key, x: event.clientX, y: event.clientY });
+                }}
+              >
+                <button
+                  class="rs-tab-main"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeKey() === key}
+                  tabIndex={activeKey() === key ? 0 : -1}
+                  title={item() ? sidebarTabLabel(item()!) : undefined}
+                  onClick={() => activate(key)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      activate(key);
+                    }
+                  }}
+                >
+                  {item() ? sidebarTabLabel(item()!) : "…"}
+                </button>
+                <button
+                  class="rs-tab-close"
+                  type="button"
+                  title={t("right-sidebar-close-tab")}
+                  aria-label={t("right-sidebar-close-tab")}
+                  onClick={(event) => { event.stopPropagation(); close(key); }}
+                >✕</button>
+              </div>
+            );
+          }}
+        </For>
+        <button
+          class="rs-tab-split"
+          type="button"
+          disabled={!activeKey()}
+          title={t("right-sidebar-split-tab-right")}
+          aria-label={t("right-sidebar-split-tab-right")}
+          data-rs-tab-split="right"
+          onClick={(event) => { event.stopPropagation(); splitActiveRight(); }}
+        >◫</button>
+      </div>
+      <div class="rs-pane-body" role="tabpanel">
+        <Show when={activeKey()} keyed>
+          {(key) => (
+            <RightSidebarTabBody
+              paneId={props.paneId}
+              itemKey={key}
+              itemByKey={props.itemByKey}
+              collection={collection}
+              close={() => close(key)}
+            />
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function startRightSidebarSplitResize(
+  event: PointerEvent,
+  path: readonly number[],
+  dir: "row" | "col",
+  splitEl: HTMLElement | null,
+) {
+  if (!splitEl) return;
+  event.preventDefault();
+  const rect = splitEl.getBoundingClientRect();
+  const win = mainWindow;
+  const onMove = (ev: PointerEvent) => {
+    const ratio = dir === "row"
+      ? (ev.clientX - rect.left) / Math.max(1, rect.width)
+      : (ev.clientY - rect.top) / Math.max(1, rect.height);
+    setRightSidebarSplitRatio(path, ratio);
+  };
+  const onUp = () => {
+    win.removeEventListener("pointermove", onMove);
+    win.removeEventListener("pointerup", onUp);
+    win.document.body.classList.remove("rs-resizing");
+  };
+  win.addEventListener("pointermove", onMove);
+  win.addEventListener("pointerup", onUp);
+  win.document.body.classList.add("rs-resizing");
+}
+
+function RightSidebarTabsTree(props: {
+  node: SidebarTabsLayoutNode;
+  path: number[];
+  itemByKey: () => Map<string, SidebarItem>;
+  onMenu: (menu: RightSidebarTabMenuState) => void;
+  prepareSurface: (key: string) => void;
+}): JSX.Element {
+  const node = () => props.node;
+  return (
+    <Switch>
+      <Match when={node().kind === "pane"}>
+        <RightSidebarTabPane
+          paneId={(node() as Extract<SidebarTabsLayoutNode, { kind: "pane" }>).paneId}
+          itemByKey={props.itemByKey}
+          onMenu={props.onMenu}
+          prepareSurface={props.prepareSurface}
+        />
+      </Match>
+      <Match when={node().kind === "split"}>
+        {(() => {
+          const split = () => node() as Extract<SidebarTabsLayoutNode, { kind: "split" }>;
+          const dir = () => split().dir;
+          const ratio = () => split().ratio;
+          return (
+            <div class={`rs-split rs-split-${dir()}`} data-rs-split-dir={dir()}>
+              <div class="rs-split-child" style={{ "flex-grow": String(ratio()), "flex-basis": "0" }}>
+                <RightSidebarTabsTree
+                  node={split().children[0]}
+                  path={[...props.path, 0]}
+                  itemByKey={props.itemByKey}
+                  onMenu={props.onMenu}
+                  prepareSurface={props.prepareSurface}
+                />
+              </div>
+              <div
+                class="rs-split-seam"
+                data-rs-split-seam={dir()}
+                role="separator"
+                aria-orientation={dir() === "row" ? "vertical" : "horizontal"}
+                onPointerDown={(event) =>
+                  startRightSidebarSplitResize(event, props.path, dir(), event.currentTarget.parentElement)
+                }
+              />
+              <div class="rs-split-child" style={{ "flex-grow": String(1 - ratio()), "flex-basis": "0" }}>
+                <RightSidebarTabsTree
+                  node={split().children[1]}
+                  path={[...props.path, 1]}
+                  itemByKey={props.itemByKey}
+                  onMenu={props.onMenu}
+                  prepareSurface={props.prepareSurface}
+                />
+              </div>
+            </div>
+          );
+        })()}
+      </Match>
+    </Switch>
+  );
+}
+
+function RightSidebarTabsView(props: {
+  prepareSurface: (key: string) => void;
+}): JSX.Element {
+  const itemByKey = createMemo(() => new Map(rightSidebar().map((item) => [sidebarItemKey(item), item] as const)));
+  const [menu, setMenu] = createSignal<RightSidebarTabMenuState | null>(null);
+  let menuEl: HTMLDivElement | undefined;
+
+  const prepareTab = (paneId: string, key: string) => {
+    const item = itemByKey().get(key);
+    if (item) props.prepareSurface(paneSurfaceKey(paneId, item));
+  };
+  const split = (menuState: RightSidebarTabMenuState, side: SidebarTabSplitSide) => {
+    prepareTab(menuState.paneId, menuState.key);
+    splitRightSidebarTab(menuState.paneId, menuState.key, side);
+    setMenu(null);
+  };
+  const move = (menuState: RightSidebarTabMenuState, toPaneId: string) => {
+    prepareTab(menuState.paneId, menuState.key);
+    moveRightSidebarTab(menuState.paneId, menuState.key, toPaneId);
+    setMenu(null);
+  };
+  const close = (menuState: RightSidebarTabMenuState) => {
+    prepareTab(menuState.paneId, menuState.key);
+    const still = closeRightSidebarTab(menuState.paneId, menuState.key);
+    if (!still) {
+      const index = rightSidebar().findIndex((item) => sidebarItemKey(item) === menuState.key);
+      if (index >= 0) closeRightSidebarItem(index);
+    }
+    setMenu(null);
+  };
+  const menuPosition = (state: RightSidebarTabMenuState) => {
+    const width = menuEl?.offsetWidth || 188;
+    const height = menuEl?.offsetHeight || 200;
+    const view = mainWindow;
+    return {
+      top: `${Math.max(8, Math.min(state.y, view.innerHeight - height - 8))}px`,
+      left: `${Math.max(8, Math.min(state.x, view.innerWidth - width - 8))}px`,
+    };
+  };
+  const focusFirstMenuItem = () => {
+    queueMicrotask(() => { menuEl?.querySelector<HTMLButtonElement>("button")?.focus(); });
+  };
+  createEffect(() => {
+    const current = menu();
+    if (!current) return;
+    const unregister = registerTransientLayer({
+      id: "right-sidebar-tabs-menu",
+      root: () => menuEl ?? null,
+      trigger: () => null,
+      dismiss: () => { setMenu(null); return true; },
+    });
+    onCleanup(unregister);
+    focusFirstMenuItem();
+  });
+  dismissOnOutsidePointer({
+    open: () => menu() !== null,
+    inside: () => [menuEl ?? null],
+    dismiss: () => setMenu(null),
+  });
+  const onMenuKeyDown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
+    const buttons = [...(menuEl?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const index = buttons.indexOf(mainWindow.document.activeElement as HTMLButtonElement);
+    let next = index;
+    if (event.key === "ArrowDown") next = (index + 1 + buttons.length) % buttons.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + buttons.length) % buttons.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = buttons.length - 1;
+    else return;
+    event.preventDefault();
+    buttons[next]?.focus();
+  };
+
+  return (
+    <>
+      <RightSidebarTabsTree
+        node={rightSidebarTabsState().layout}
+        path={[]}
+        itemByKey={itemByKey}
+        onMenu={(next) => setMenu(next)}
+        prepareSurface={props.prepareSurface}
+      />
+      <Show when={menu()} keyed>
+        {(current) => (
+          <FloatingPortal>
+            <div
+              ref={menuEl}
+              class="rs-actions-menu rs-tabs-menu"
+              role="menu"
+              style={menuPosition(current)}
+              onKeyDown={onMenuKeyDown}
+            >
+              <button type="button" role="menuitem" data-rs-tab-action="split-right" onClick={() => split(current, "right")}>
+                {t("right-sidebar-split-tab-right")}
+              </button>
+              <button type="button" role="menuitem" data-rs-tab-action="split-down" onClick={() => split(current, "bottom")}>
+                {t("right-sidebar-split-tab-down")}
+              </button>
+              <For each={orderedRightSidebarPaneIds().map((paneId, index) => ({ paneId, index })).filter(({ paneId }) => paneId !== current.paneId)}>
+                {({ paneId, index }) => (
+                  <button type="button" role="menuitem" data-rs-tab-action="move" data-rs-pane-target={paneId} onClick={() => move(current, paneId)}>
+                    {t("right-sidebar-move-tab-to-pane", { pane: String(index + 1) })}
+                  </button>
+                )}
+              </For>
+              <div class="rs-tabs-menu-sep" role="separator" />
+              <button type="button" role="menuitem" data-rs-tab-action="close" onClick={() => close(current)}>
+                {t("right-sidebar-close-tab")}
+              </button>
+            </div>
+          </FloatingPortal>
+        )}
+      </Show>
+    </>
   );
 }
 

@@ -1,7 +1,7 @@
-// Device-local choice for the right-hand reference sidebar panel. ON keeps the
-// sidebar panel (its items and open state persist) and sends "open in sidebar"
-// gestures there. OFF hides the panel and its "open in sidebar" entries; the
-// separate split-open setting selects the split-pane replacement behavior.
+// Device-local choice for the right-hand reference sidebar panel. ON makes the
+// sidebar panel available and shows its "open in sidebar" entries. OFF hides
+// the panel and those entries. Independent of split-pane opening: both switches
+// may be on together, and sidebarOpenMode.ts resolves the Shift default.
 
 import { createSignal } from "solid-js";
 import { backend } from "./backend";

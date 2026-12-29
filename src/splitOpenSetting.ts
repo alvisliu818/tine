@@ -1,6 +1,6 @@
-// Device-local choices for "open in split pane". Closing the right reference
-// sidebar switches the open destination to split panes (`splitOpenEnabled` is
-// derived from the sidebar switch, so the two are exact inverses). The default
+// Device-local choices for "open in split pane". The feature has its own switch
+// and can coexist with the right reference sidebar; when both are on, the
+// Shift/default open destination is chosen in sidebarOpenMode.ts. The default
 // target is the pane at the configured layout corner — resolved from the live
 // layout on every open — and its first tab is used unless the user marks a
 // specific tab as the default split-open tab.
@@ -9,7 +9,6 @@ import { createSignal } from "solid-js";
 import { backend } from "./backend";
 import { msg, renderEnglish } from "./i18n";
 import { loadPreference, seedPreference, writePreference } from "./preferenceWrites";
-import { rightSidebarEnabled } from "./rightSidebarSetting";
 
 export type SplitOpenRegion = "top-right" | "top-left" | "bottom-left" | "bottom-right";
 
@@ -40,18 +39,25 @@ export interface SplitOpenTarget {
   tabId?: string;
 }
 
+const KEY_ENABLED = "split_open_enabled";
 const KEY_REGION = "split_open_region";
 const KEY_DEFAULT_TAB = "split_open_default_tab";
 
+const [enabled, setEnabled] = createSignal(false);
 const [region, setRegion] = createSignal<SplitOpenRegion>(DEFAULT_SPLIT_OPEN_REGION);
 const [defaultTab, setDefaultTab] = createSignal<SplitOpenTabTarget | null>(null);
 
+/** Reactive: true when split-pane opening is enabled. Independent of the
+ *  right reference sidebar switch; both may be on at the same time. */
+export const splitOpenEnabled = enabled;
 export const splitOpenRegion = region;
 export const splitOpenDefaultTab = defaultTab;
 
-/** Split-open mode replaces the sidebar destination exactly when the sidebar
- *  is closed (turning the sidebar off turns split-open on). */
-export const splitOpenEnabled = () => !rightSidebarEnabled();
+/** Apply the choice now and queue persistence; a failed write rolls back and
+ *  toasts. Return does not confirm persistence. */
+export function setSplitOpenEnabled(on: boolean): void {
+  writePreference(enabled, setEnabled, on, (value) => backend().setAppBool(KEY_ENABLED, value), msg("toast-save-split-open-enabled-failed"));
+}
 
 export function normalizeSplitOpenRegion(value: unknown): SplitOpenRegion {
   return SPLIT_OPEN_REGIONS.includes(value as SplitOpenRegion)
@@ -92,6 +98,13 @@ export function setSplitOpenDefaultTab(target: SplitOpenTabTarget | null): void 
 }
 
 export function initSplitOpenSetting(): Promise<void> {
+  const loadEnabled = loadPreference(
+    enabled,
+    setEnabled,
+    () => backend().getAppBool(KEY_ENABLED, false),
+    (value) => value,
+    renderEnglish(msg("settings-ui-split-open-enabled")),
+  );
   const loadRegion = loadPreference(
     region,
     setRegion,
@@ -106,11 +119,17 @@ export function initSplitOpenSetting(): Promise<void> {
     (raw) => decodeDefaultTab(raw),
     renderEnglish(msg("settings-ui-split-open-region")),
   );
-  return Promise.all([loadRegion, loadDefaultTab]).then(() => undefined);
+  return Promise.all([loadEnabled, loadRegion, loadDefaultTab]).then(() => undefined);
 }
 
-/** Test seam: set both choices without persisting. */
-export function resetSplitOpenSettingForTests(regionValue: SplitOpenRegion = DEFAULT_SPLIT_OPEN_REGION, defaultTabValue: SplitOpenTabTarget | null = null): void {
+/** Test seam: set the choices without persisting. */
+export function resetSplitOpenSettingForTests(
+  regionValue: SplitOpenRegion = DEFAULT_SPLIT_OPEN_REGION,
+  defaultTabValue: SplitOpenTabTarget | null = null,
+  enabledValue = false,
+): void {
+  setEnabled(enabledValue);
+  seedPreference(enabled);
   const nextRegion = normalizeSplitOpenRegion(regionValue);
   setRegion(nextRegion);
   seedPreference(region);

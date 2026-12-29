@@ -6,9 +6,10 @@ import { initParser } from "./render/parse";
 import { resetStore } from "./document";
 import { loadSingle } from "./document/workingSet";
 import type { PageDto } from "./types";
-import { applySidebarSession, openBlockInSidebar, openPageInSidebar, rightSidebar } from "./ui";
+import { applySidebarSession, openBlockInSidebar, openPageInRightSidebar, openPageInSidebar, openPageInSplit, rightSidebar } from "./ui";
 import { resetRightSidebarSettingForTests, setRightSidebarEnabled } from "./rightSidebarSetting";
-import { resetSplitOpenSettingForTests, setSplitOpenDefaultTab } from "./splitOpenSetting";
+import { resetSplitOpenSettingForTests, setSplitOpenDefaultTab, type SplitOpenRegion } from "./splitOpenSetting";
+import { resetShiftOpenModeForTests } from "./sidebarOpenMode";
 import { mainPaneRouter } from "./router";
 import { layoutPaneIds, paneRouter, resetPaneLayoutToSingle, splitPane } from "./panes";
 import { TabExtras } from "./components/TabExtras";
@@ -44,6 +45,7 @@ afterEach(() => {
   endEdit("page-navigation");
   resetRightSidebarSettingForTests(true);
   resetSplitOpenSettingForTests();
+  resetShiftOpenModeForTests();
   applySidebarSession({ right: false, items: [] });
   resetPaneLayoutToSingle();
   mainPaneRouter.resetTabsToJournals();
@@ -59,12 +61,17 @@ function mockRefs() {
   vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
 }
 
+function enableSplitOnly(region: SplitOpenRegion = "top-right") {
+  resetRightSidebarSettingForTests(false);
+  resetSplitOpenSettingForTests(region, null, true);
+}
+
 describe("split-open mode (sidebar disabled)", () => {
   it("opens the first target as a normal split tab and appends later targets after it", async () => {
     loadSingle(pageA);
     loadSingle(pageB);
     mockRefs();
-    resetRightSidebarSettingForTests(false);
+    enableSplitOnly();
     mainPaneRouter.openPage(pageA.name, "page");
     openPageInSidebar(pageB.name);
 
@@ -162,8 +169,7 @@ describe("split-open mode (sidebar disabled)", () => {
     loadSingle(pageB);
     loadSingle(pageC);
     mockRefs();
-    resetRightSidebarSettingForTests(false);
-    resetSplitOpenSettingForTests("top-right");
+    enableSplitOnly("top-right");
     mainPaneRouter.openPage(pageA.name, "page");
     openPageInSidebar(pageB.name);
     const right = layoutPaneIds().find((id) => id !== "main")!;
@@ -177,7 +183,7 @@ describe("split-open mode (sidebar disabled)", () => {
 
     // Adding a lower pane makes bottom-right resolve to that new pane; top-right stays unchanged.
     const bottom = splitPane(right, "col", { focusNew: false, automatic: true })!;
-    resetSplitOpenSettingForTests("bottom-right");
+    resetSplitOpenSettingForTests("bottom-right", null, true);
     openPageInSidebar(pageB.name);
     expect(paneRouter(bottom).tabs()[0].extras?.map((item) => item.kind === "page" ? item.name : item.kind)).toEqual([pageB.name]);
     expect(rightRouter.tabs()[0].extras).toHaveLength(1);
@@ -188,7 +194,7 @@ describe("split-open mode (sidebar disabled)", () => {
     loadSingle(pageB);
     loadSingle(pageC);
     mockRefs();
-    resetRightSidebarSettingForTests(false);
+    enableSplitOnly();
     mainPaneRouter.openPage(pageA.name, "page");
     openPageInSidebar(pageB.name);
     const right = layoutPaneIds().find((id) => id !== "main")!;
@@ -215,7 +221,7 @@ describe("split-open mode (sidebar disabled)", () => {
     loadSingle(pageB);
     loadSingle(pageC);
     mockRefs();
-    resetRightSidebarSettingForTests(false);
+    enableSplitOnly();
     mainPaneRouter.openPage(pageA.name, "page");
     openPageInSidebar(pageB.name);
     const ids = layoutPaneIds();
@@ -248,5 +254,60 @@ describe("split-open mode (sidebar disabled)", () => {
     expect(rightSidebar()).toHaveLength(0);
     expect(mainPaneRouter.activeTab().extras?.[0]).toMatchObject({ kind: "query", scope: "graph" });
     expect(editingId()).toBeNull();
+  });
+
+  it("uses the configured two-way Shift destination when sidebar and split-open are both enabled", () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    mockRefs();
+    resetRightSidebarSettingForTests(true);
+    resetSplitOpenSettingForTests("top-right", null, true);
+    resetShiftOpenModeForTests("split");
+    mainPaneRouter.openPage(pageA.name, "page");
+
+    openPageInSidebar(pageB.name);
+    expect(layoutPaneIds()).toHaveLength(2);
+    expect(rightSidebar()).toHaveLength(0);
+
+    resetShiftOpenModeForTests("sidebar");
+    openPageInSidebar("Sidebar target");
+    expect(layoutPaneIds()).toHaveLength(2);
+    expect(rightSidebar()).toMatchObject([{ kind: "page", name: "Sidebar target" }]);
+
+    // Comment review follows the sidebar feature itself, not the Shift choice.
+    openCommentReviewInSidebar("graph");
+    expect(rightSidebar().some((item) => item.kind === "query" && item.scope === "graph")).toBe(true);
+  });
+
+  it("keeps explicit sidebar and split destinations independent of the Shift choice", () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    mockRefs();
+    resetRightSidebarSettingForTests(true);
+    resetSplitOpenSettingForTests("top-right", null, true);
+    resetShiftOpenModeForTests("split");
+    mainPaneRouter.openPage(pageA.name, "page");
+
+    openPageInRightSidebar(pageB.name);
+    expect(layoutPaneIds()).toEqual(["main"]);
+    expect(rightSidebar()).toMatchObject([{ kind: "page", name: pageB.name }]);
+
+    openPageInSplit(pageA.name);
+    expect(layoutPaneIds()).toHaveLength(2);
+    expect(rightSidebar()).toMatchObject([{ kind: "page", name: pageB.name }]);
+  });
+
+  it("falls back to active-tab extras when both sidebar and split-open are disabled", () => {
+    loadSingle(pageA);
+    loadSingle(pageB);
+    mockRefs();
+    resetRightSidebarSettingForTests(false);
+    resetSplitOpenSettingForTests();
+    mainPaneRouter.openPage(pageA.name, "page");
+
+    openPageInSidebar(pageB.name);
+    expect(layoutPaneIds()).toEqual(["main"]);
+    expect(rightSidebar()).toHaveLength(0);
+    expect(mainPaneRouter.activeTab().extras?.[0]).toMatchObject({ kind: "page", name: pageB.name });
   });
 });

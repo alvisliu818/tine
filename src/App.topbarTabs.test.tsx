@@ -112,25 +112,26 @@ describe("top bar tabs for panes side by side", { timeout: 60_000 }, () => {
     } finally { dispose(); }
   });
 
-  it("ends the filled top bar strips at an open right sidebar's edge", async () => {
-    const panes = await load();
-    panes.restorePaneLayout(
-      row(leaf("main"), leaf("pane-2")),
-      new Map([["main", pageSnapshot("Left")], ["pane-2", pageSnapshot("Right")]]),
-      "main"
-    );
+  it("renders the right sidebar as a full-height sibling of the main column, outside the topbar's column", async () => {
+    await load();
     const ui = await import("./ui");
     const { host, dispose } = await mountApp();
     try {
+      const app = host.querySelector<HTMLElement>(".app-container")!;
+      const main = host.querySelector<HTMLElement>(".main-container")!;
       const header = host.querySelector<HTMLElement>("header.topbar")!;
-      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("0px");
-      ui.setRightSidebarWidth(360);
+      expect(main.contains(header)).toBe(true);
+      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("");
       ui.setRightSidebarOpen(true);
-      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("360px");
-      ui.setRightSidebarWidth(280);
-      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("280px");
+      const right = host.querySelector<HTMLElement>(".right-sidebar")!;
+      expect(right).not.toBeNull();
+      expect(right.parentElement).toBe(app);
+      expect(right.previousElementSibling).toBe(main);
+      expect(main.contains(right)).toBe(false);
+      expect(right.closest(".content-row")).toBeNull();
+      const left = host.querySelector<HTMLElement>(".left-sidebar");
+      if (left) expect(left.parentElement).toBe(app);
       ui.setRightSidebarOpen(false);
-      expect(header.style.getPropertyValue("--topbar-tab-inset-end")).toBe("0px");
     } finally { dispose(); }
   });
 

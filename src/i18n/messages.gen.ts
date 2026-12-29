@@ -2828,6 +2828,7 @@ export interface MessageArgs {
   "right-sidebar-close-all": {};
   "right-sidebar-close-others": {};
   "right-sidebar-close-sidebar-t-r": {};
+  "right-sidebar-close-tab": {};
   "right-sidebar-collapse": {};
   "right-sidebar-collapse-all": {};
   "right-sidebar-collapse-others": {};
@@ -2835,12 +2836,17 @@ export interface MessageArgs {
   "right-sidebar-expand-all": {};
   "right-sidebar-expand-sidebar-item": {};
   "right-sidebar-more-actions": {};
+  "right-sidebar-move-tab-to-pane": { "pane": string | number };
   "right-sidebar-nothing-open-shift-click-a-page-or-block": {};
   "right-sidebar-on": { "page": string | number };
   "right-sidebar-open-as-page": {};
   "right-sidebar-reference-sidebar": {};
   "right-sidebar-sidebar": {};
   "right-sidebar-sidebar-item-actions": {};
+  "right-sidebar-split-tab-down": {};
+  "right-sidebar-split-tab-right": {};
+  "right-sidebar-switch-to-list": {};
+  "right-sidebar-switch-to-tabs": {};
   "right-sidebar-this-block-is-no-longer-available": {};
   "root-moved-draft-error": {};
   "root-moved-notice": {};
@@ -3442,6 +3448,10 @@ export interface MessageArgs {
   "settings-ui-search-shortcuts-2": {};
   "settings-ui-settings": {};
   "settings-ui-sharing": {};
+  "settings-ui-shift-open-mode": {};
+  "settings-ui-shift-open-mode-hint": {};
+  "settings-ui-shift-open-mode-sidebar": {};
+  "settings-ui-shift-open-mode-split": {};
   "settings-ui-show-arrows-and-dashes-as-glyphs-en-dash-em": {};
   "settings-ui-show-brackets": {};
   "settings-ui-show-carry-over-buttons": {};
@@ -3982,6 +3992,7 @@ export interface MessageArgs {
   "toast-save-right-sidebar-enabled-failed": {};
   "toast-save-scrollbar-press-only-reveal-failed": {};
   "toast-save-search-results-failed": {};
+  "toast-save-shift-open-mode-failed": {};
   "toast-save-sidebar-breadcrumb-headings-only-failed": {};
   "toast-save-similar-ignore-blank-failed": {};
   "toast-save-similar-row-visible-failed": {};
@@ -3989,6 +4000,7 @@ export interface MessageArgs {
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};
   "toast-save-split-open-default-tab-failed": {};
+  "toast-save-split-open-enabled-failed": {};
   "toast-save-split-open-region-failed": {};
   "toast-save-style-failed": {};
   "toast-save-tab-min-width-failed": {};

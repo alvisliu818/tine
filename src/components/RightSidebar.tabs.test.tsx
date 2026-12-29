@@ -1,0 +1,169 @@
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { backend } from "../backend";
+import { initParser } from "../render/parse";
+import { resetStore } from "../document";
+import { bindTestHost } from "../document/host/wiring.test.support";
+import { loadSingle } from "../document/workingSet";
+import type { PageDto } from "../types";
+import { applySidebarSession, rightSidebar, setRightSidebar, type SidebarItem } from "../ui";
+import { RightSidebar } from "./RightSidebar";
+import { resetRightSidebarTabsForTests, rightSidebarTabsMode } from "../rightSidebarTabs";
+
+const page: PageDto = {
+  name: "Tabs test",
+  kind: "page",
+  title: "Tabs test",
+  pre_block: null,
+  blocks: [
+    { id: "tabs-root", raw: "First page body", collapsed: false, children: [] },
+    { id: "tabs-second", raw: "Second block body", collapsed: false, children: [] },
+  ],
+};
+
+beforeAll(async () => {
+  await initParser();
+});
+
+afterEach(() => {
+  resetRightSidebarTabsForTests();
+  setRightSidebar([]);
+  applySidebarSession({ right: false, items: [] });
+  resetStore();
+  document.body.innerHTML = "";
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+function mount(items: SidebarItem[]) {
+  loadSingle(page);
+  applySidebarSession({ right: true, items });
+  vi.spyOn(backend(), "getBacklinks").mockResolvedValue([]);
+  vi.spyOn(backend(), "getUnlinkedRefs").mockResolvedValue([]);
+  vi.spyOn(backend(), "getBlockRefCounts").mockResolvedValue({});
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const dispose = render(() => <RightSidebar />, root);
+  return { root, dispose };
+}
+
+const twoItems: SidebarItem[] = [
+  { kind: "page", name: page.name, pageKind: "page" },
+  { kind: "block", uuid: "tabs-second", page: page.name, pageKind: "page" },
+];
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+it("switches the right sidebar to tabbed panes, activates tabs, and toggles back to the list", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(twoItems);
+  try {
+    const toggle = root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!;
+    expect(toggle).not.toBeNull();
+    expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("list");
+
+    toggle.click();
+    await tick();
+    expect(rightSidebarTabsMode()).toBe(true);
+    expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("tabs");
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(2);
+    expect(root.querySelector(".rs-tab.active")?.textContent).toContain(page.name);
+    expect(root.querySelector(".rs-pane-body")?.textContent).toContain("First page body");
+
+    const blockTab = [...root.querySelectorAll<HTMLElement>(".rs-tab")].find((el) => el.dataset.rsTabKey === "block:tabs-second")!;
+    blockTab.querySelector<HTMLButtonElement>(".rs-tab-main")!.click();
+    await tick();
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe("block:tabs-second");
+    expect(root.querySelector(".rs-pane-body")?.textContent).toContain("Second block body");
+
+    toggle.click();
+    await tick();
+    expect(rightSidebarTabsMode()).toBe(false);
+    expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("list");
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(0);
+    expect(root.querySelectorAll(".rs-item")).toHaveLength(2);
+  } finally {
+    dispose();
+  }
+});
+
+it("splits panes from the tab menu, moves and closes tabs without losing the underlying item", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(twoItems);
+  const openMenu = (tab: HTMLElement) => {
+    tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 120 }));
+  };
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    const blockTab = () => [...root.querySelectorAll<HTMLElement>(".rs-tab")].find((el) => el.dataset.rsTabKey === "block:tabs-second")!;
+
+    // Splitting a multi-tab pane moves the active tab into a new pane on the right.
+    blockTab().querySelector<HTMLButtonElement>(".rs-tab-main")!.click();
+    await tick();
+    root.querySelector<HTMLButtonElement>("[data-rs-tab-split='right']")!.click();
+    await tick();
+    expect(root.querySelectorAll(".rs-pane")).toHaveLength(2);
+    expect(root.querySelector(".rs-split")?.getAttribute("data-rs-split-dir")).toBe("row");
+    expect(rightSidebar()).toHaveLength(2);
+
+    // Right-clicking the tab opens the pane menu; splitting down nests a column split.
+    openMenu(blockTab());
+    await tick();
+    const menu = document.querySelector<HTMLElement>(".rs-tabs-menu")!;
+    expect(menu).not.toBeNull();
+    expect(menu.querySelectorAll("[role='menuitem']").length).toBeGreaterThanOrEqual(3);
+    menu.querySelector<HTMLButtonElement>("[data-rs-tab-action='split-down']")!.click();
+    await tick();
+    expect(root.querySelectorAll(".rs-pane")).toHaveLength(3);
+    const nested = root.querySelector(".rs-split .rs-split");
+    expect(nested?.getAttribute("data-rs-split-dir")).toBe("col");
+
+    // The original tab is still the sole tab in the first pane; right-click it to move it into the right pane.
+    const firstPaneTab = [...root.querySelectorAll<HTMLElement>(".rs-tab")].find((el) => el.dataset.rsTabKey === "page:page:Tabs test")!;
+    openMenu(firstPaneTab);
+    await tick();
+    const moveButton = document.querySelector<HTMLButtonElement>(".rs-tabs-menu [data-rs-tab-action='move']")!;
+    expect(moveButton).not.toBeNull();
+    moveButton.click();
+    await tick();
+    // Moving the lone tab out of the first pane collapses that pane; the item is still open.
+    expect(rightSidebar()).toHaveLength(2);
+    expect(root.querySelectorAll(".rs-pane").length).toBeLessThan(3);
+    expect(root.querySelectorAll(".rs-tab").length).toBeGreaterThanOrEqual(2);
+
+    // Closing a duplicated block tab keeps the item while another pane still shows it.
+    const tabsBeforeClose = root.querySelectorAll(".rs-tab").length;
+    const duplicateBlockTab = [...root.querySelectorAll<HTMLElement>(".rs-tab")].find((el) => el.dataset.rsTabKey === "block:tabs-second")!;
+    duplicateBlockTab.querySelector<HTMLButtonElement>(".rs-tab-close")!.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(2);
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(tabsBeforeClose - 1);
+    expect(root.querySelectorAll("[data-rs-tab-key='block:tabs-second']")).toHaveLength(1);
+
+    // Closing the only tab for the page item removes just that item.
+    const pageTab = [...root.querySelectorAll<HTMLElement>(".rs-tab")].find((el) => el.dataset.rsTabKey === "page:page:Tabs test")!;
+    pageTab.querySelector<HTMLButtonElement>(".rs-tab-close")!.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(1);
+    expect(rightSidebar()[0]).toMatchObject({ kind: "block", uuid: "tabs-second" });
+  } finally {
+    dispose();
+  }
+});
+
+it("closing the last tab of an item removes it from the right sidebar", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount([twoItems[0]!]);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+    root.querySelector<HTMLButtonElement>(".rs-tab-close")!.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(0);
+    expect(root.querySelector(".rs-empty")).not.toBeNull();
+  } finally {
+    dispose();
+  }
+});
