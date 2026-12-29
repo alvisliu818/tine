@@ -123,12 +123,8 @@ function alignSubtreeRows(left: readonly SubtreeBlock[], right: readonly Subtree
     endLeft--;
     endRight--;
   }
-  const midLeft = left.slice(prefix, endLeft);
-  const midRight = right.slice(prefix, endRight);
-  const sigMidLeft = sigLeft.slice(prefix, endLeft);
-  const sigMidRight = sigRight.slice(prefix, endRight);
-  const n = midLeft.length;
-  const m = midRight.length;
+  const n = endLeft - prefix;
+  const m = endRight - prefix;
   if (n > 0 || m > 0) {
     if (n > 0 && m > 0 && n * m <= MAX_ALIGN_CELLS) {
       const width = m + 1;
@@ -136,7 +132,7 @@ function alignSubtreeRows(left: readonly SubtreeBlock[], right: readonly Subtree
       for (let i = n - 1; i >= 0; i--) {
         for (let j = m - 1; j >= 0; j--) {
           const at = i * width + j;
-          table[at] = sigMidLeft[i] === sigMidRight[j]
+          table[at] = sigLeft[prefix + i] === sigRight[prefix + j]
             ? table[(i + 1) * width + j + 1] + 1
             : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
         }
@@ -153,16 +149,16 @@ function alignSubtreeRows(left: readonly SubtreeBlock[], right: readonly Subtree
       let i = 0;
       let j = 0;
       while (i < n || j < m) {
-        if (i < n && j < m && sigMidLeft[i] === sigMidRight[j]) {
+        if (i < n && j < m && sigLeft[prefix + i] === sigRight[prefix + j]) {
           flush();
-          pushSame(midLeft[i]!, midRight[j]!);
+          pushSame(left[prefix + i]!, right[prefix + j]!);
           i++;
           j++;
         } else if (j < m && (i === n || table[i * width + j + 1] >= table[(i + 1) * width + j])) {
-          added.push(midRight[j]!);
+          added.push(right[prefix + j]!);
           j++;
         } else {
-          removed.push(midLeft[i]!);
+          removed.push(left[prefix + i]!);
           i++;
         }
       }
@@ -170,11 +166,11 @@ function alignSubtreeRows(left: readonly SubtreeBlock[], right: readonly Subtree
     } else {
       const paired = Math.min(n, m);
       for (let i = 0; i < paired; i++) {
-        if (sigMidLeft[i] === sigMidRight[i]) pushSame(midLeft[i]!, midRight[i]!);
-        else pushHunk([midLeft[i]!], [midRight[i]!]);
+        if (sigLeft[prefix + i] === sigRight[prefix + i]) pushSame(left[prefix + i]!, right[prefix + i]!);
+        else pushHunk([left[prefix + i]!], [right[prefix + i]!]);
       }
-      for (let i = paired; i < n; i++) pushHunk([midLeft[i]!], []);
-      for (let i = paired; i < m; i++) pushHunk([], [midRight[i]!]);
+      for (let i = paired; i < n; i++) pushHunk([left[prefix + i]!], []);
+      for (let i = paired; i < m; i++) pushHunk([], [right[prefix + i]!]);
     }
   }
   for (let i = 0; i < left.length - endLeft; i++) {
