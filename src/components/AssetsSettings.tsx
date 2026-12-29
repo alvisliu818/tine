@@ -106,8 +106,15 @@ function duplicateCleanupNames(group: DuplicateAssetGroup): string[] {
 
 
 function defaultMergeKeeperName(group: DuplicateAssetGroup): string {
-  const ordered = orderedCopies(group);
-  return (ordered.find((copy) => copy.referenced) ?? ordered[0])?.name ?? "";
+  let firstAny = "";
+  let firstReferenced = "";
+  for (const copy of group.copies) {
+    if (!firstAny || copy.name < firstAny) firstAny = copy.name;
+    if (copy.referenced && (!firstReferenced || copy.name < firstReferenced)) {
+      firstReferenced = copy.name;
+    }
+  }
+  return firstReferenced || firstAny;
 }
 
 /** Merge every shown duplicate group in sequence, keeping the first referenced
