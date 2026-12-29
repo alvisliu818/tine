@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); versions use
 ## [Unreleased]
 
 ### Changed
+- The default theme draws Latin text in **Cascadia Code** and Chinese text in **霞鹜文楷** (falling back to Inter and the system stack when either font is not installed), and code blocks use the surrounding text size (1em, up from 0.86em) in reading, textarea, CM6 and gutter views.
 - Settings → Files → **Trash all** now moves the scanned unreferenced media in one background job: it keeps running and shows `processed / total` progress after Settings is closed or another tab is selected, leaves a file a page started referencing in `assets/` (reported as kept), and rescans the list when it finishes. Small files share bounded transactions (up to 16 files or 8 MiB per batch: one writer lock, publication and change event per batch) while each file's revision is streamed in 64 KiB chunks instead of loading the whole file, so large media and long lists use far less memory and do fewer round trips; a large file is revised once and falls back to the single-asset retry path only on a writer conflict. The orphan list draws 200 rows at first with **Show more** for the rest.
 
 ## [0.10.0-beta.2] - 2026-11-28

@@ -35,13 +35,13 @@ html[data-editable-emoji="published"] {
 .emoji-native,
 input:not([type="checkbox"]):not([type="radio"]),
 textarea {
-  font-family: var(--tine-editable-font, "Inter", var(--tine-editable-emoji-font), var(--ls-font-family)) !important;
+  font-family: var(--tine-editable-font, "Cascadia Code", "霞鹜文楷", var(--tine-editable-emoji-font), var(--ls-font-family)) !important;
 }
 
 .formula-editor-textarea,
 .calc-wrap .block-editor {
   /* Keep the emoji face ahead of the generic family here too: a generic may
      resolve to the crashing system color font before CSS considers a later family. */
-  --tine-editable-font: var(--tine-mono-font, "MonoLisa", "Fira Code", "JetBrains Mono", Menlo, Monaco,
-    Consolas, "Courier New", var(--tine-editable-emoji-font), monospace);
+  --tine-editable-font: var(--tine-mono-font, "Cascadia Code", "霞鹜文楷等宽", "LXGW WenKai Mono", "霞鹜文楷",
+    "LXGW WenKai", "MonoLisa", "Fira Code", "JetBrains Mono", Menlo, Monaco, Consolas, "Courier New", var(--tine-editable-emoji-font), monospace);
 }

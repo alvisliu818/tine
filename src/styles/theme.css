@@ -1,10 +1,10 @@
 /* Theme tokens ported from Logseq's classic light/dark. */
 
 :root {
-  --ls-font-family: "Inter", -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --ls-font-mono: "MonoLisa", "Fira Code", "JetBrains Mono", Menlo, Monaco, Consolas,
-    "Courier New", monospace;
+  --ls-font-family: "Cascadia Code", "霞鹜文楷", "LXGW WenKai", "Inter", -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ls-font-mono: "Cascadia Code", "霞鹜文楷等宽", "LXGW WenKai Mono", "霞鹜文楷", "LXGW WenKai",
+    "MonoLisa", "Fira Code", "JetBrains Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
 
   --ls-main-content-max-width: var(--tine-content-width, 810px);
   --ls-main-content-max-width-wide: var(--tine-content-width-wide, 100%);
