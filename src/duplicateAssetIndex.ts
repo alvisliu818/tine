@@ -64,7 +64,7 @@ export function foldAssetName(name: string): string {
 function assetNameFromChunk(chunk: string): string | null {
   const lower = chunk.toLowerCase();
   if (!lower.startsWith("assets/")) return null;
-  let rel = chunk.slice("assets/".length).replace(/\\/g, "/");
+  let rel = chunk.slice("assets/".length).replace(BACKSLASH_RE, "/");
   const tail = rel.search(URL_TAIL_RE);
   if (tail >= 0) rel = rel.slice(0, tail);
   rel = rel.replace(TRAILING_PUNCT_RE, "");
@@ -77,10 +77,12 @@ function assetNameFromChunk(chunk: string): string | null {
   return rel;
 }
 
+const HAS_ASSETS_RE = /assets\//i;
+const ASSET_PREV_CHAR_RE = /[a-z0-9_-]/i;
+const BACKSLASH_RE = /\\/g;
 const WEB_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const URL_TAIL_RE = /[?#]/;
 const TRAILING_PUNCT_RE = /[.,;:!?]+$/g;
-const ASSET_BOUNDARY_RE = /[\s(["'<=>{}]/;
 const ANGLE_PREFIX_RE = /^[./\\A-Za-z0-9:_% -]*$/;
 const QUOTE_PREFIX_RE = /^[./\\A-Za-z0-9:_%-]*$/;
 const ASSET_DELIMITER_RE = /[\s)\]}"'<>`]/g;
@@ -89,12 +91,27 @@ function hasWebScheme(chunk: string): boolean {
   return WEB_SCHEME_RE.test(chunk);
 }
 
+function isAssetBoundaryChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  if (
+    code === 40 || code === 91 || code === 34 || code === 39 || code === 60
+    || code === 61 || code === 62 || code === 123 || code === 125
+  ) {
+    return true;
+  }
+  if (code <= 32) return code === 32 || (code >= 9 && code <= 13);
+  return code === 0xa0 || code === 0x1680
+    || (code >= 0x2000 && code <= 0x200a)
+    || code === 0x2028 || code === 0x2029 || code === 0x202f
+    || code === 0x205f || code === 0x3000 || code === 0xfeff;
+}
+
 /** Extract `assets/`-relative resource names from one block's raw text.
  * Handles Markdown images/links (including `<...>` destinations with spaces),
  * Org links, angle/quote destinations, macros and plain mentions. Remote URLs
  * that merely contain `assets/` are ignored. */
 export function collectBlockAssetRefs(raw: string): string[] {
-  if (!/assets\//i.test(raw)) return [];
+  if (!HAS_ASSETS_RE.test(raw)) return [];
   const lower = raw.toLowerCase();
   const refs: string[] = [];
   const seen = new Set<string>();
@@ -103,11 +120,11 @@ export function collectBlockAssetRefs(raw: string): string[] {
     const at = lower.indexOf("assets/", pos);
     if (at < 0) break;
     pos = at + "assets/".length;
-    if (at > 0 && /[a-z0-9_-]/i.test(raw[at - 1]!)) continue;
+    if (at > 0 && ASSET_PREV_CHAR_RE.test(raw[at - 1]!)) continue;
 
     // A URL (https://host/assets/...) is not a graph resource.
     let boundary = at - 1;
-    while (boundary >= 0 && !ASSET_BOUNDARY_RE.test(raw[boundary]!)) boundary--;
+    while (boundary >= 0 && !isAssetBoundaryChar(raw[boundary]!)) boundary--;
     if (hasWebScheme(raw.slice(boundary + 1, at))) continue;
 
     const lineStart = raw.lastIndexOf("\n", at) + 1;
