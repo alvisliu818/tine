@@ -63,8 +63,10 @@ export function splitDiffRows(rows: readonly GitDiffRow[]): GitSplitRow[] {
 /** Guard the LCS table at ~16 MB; past it the changed window is replaced. */
 const MAX_DP_CELLS = 4_000_000;
 
+const CRLF_RE = /\r\n?/g;
+
 export function splitVersionLines(text: string): string[] {
-  const normalized = text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
+  const normalized = text.includes("\r") ? text.replace(CRLF_RE, "\n") : text;
   if (normalized === "") return [];
   const lines = normalized.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
