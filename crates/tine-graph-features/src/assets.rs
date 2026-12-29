@@ -478,7 +478,7 @@ pub fn duplicate_assets_filtered_with_cache(
         return Ok((Vec::new(), false));
     }
     let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>, Option<(u64, u32)>)>> =
-        HashMap::new();
+        HashMap::with_capacity(listing.files.len());
     let mut folder_live_matches: HashMap<String, bool> = HashMap::new();
     for entry in listing.files {
         let name = entry.rel;
@@ -517,7 +517,13 @@ pub fn duplicate_assets_filtered_with_cache(
             .or_default()
             .push((name, meta.len, modified, stamp));
     }
-    let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
+    let candidate_count: usize = by_size
+        .values()
+        .filter(|files| files.len() >= 2)
+        .map(Vec::len)
+        .sum();
+    let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> =
+        HashMap::with_capacity(candidate_count);
     let mut cache_dirty = false;
     for (_, files) in by_size {
         if files.len() < 2 {
