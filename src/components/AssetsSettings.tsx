@@ -458,22 +458,28 @@ export function AssetsTab(): JSX.Element {
   const duplicateSearchMeta = createMemo(() => new Map(duplicateGroups().map((group) => [group, {
     namesLower: group.copies.map((copy) => copy.name.toLowerCase()),
     refsLower: group.copies.flatMap((copy) => copy.referenced_by.map((ref) => ref.name.toLowerCase())),
-    kinds: new Set(group.copies.map((copy) => duplicateAssetKind(copy.name))),
   }] as const)));
+  const duplicateKindMeta = createMemo(() => new Map(duplicateGroups().map((group) => [
+    group,
+    new Set(group.copies.map((copy) => duplicateAssetKind(copy.name))),
+  ] as const)));
   const matchedDuplicateGroups = createMemo(() => {
     const needle = normalizedDupQuery();
     const kind = dupKind();
     const scope = dupGroupScope();
     const groups = duplicateGroups();
     if (!needle && kind === "all" && !scope) return groups;
-    const metaByGroup = duplicateSearchMeta();
+    const metaByGroup = needle ? duplicateSearchMeta() : null;
+    const kindsByGroup = kind !== "all" ? duplicateKindMeta() : null;
     return groups.filter((group) => {
       if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
-      const meta = metaByGroup.get(group);
-      if (!meta) return false;
-      if (kind !== "all" && !meta.kinds.has(kind)) return false;
-      if (needle && !meta.namesLower.some((name) => name.includes(needle))
-        && !meta.refsLower.some((name) => name.includes(needle))) return false;
+      if (kind !== "all" && kindsByGroup && !kindsByGroup.get(group)?.has(kind)) return false;
+      if (metaByGroup) {
+        const meta = metaByGroup.get(group);
+        if (!meta) return false;
+        if (!meta.namesLower.some((name) => name.includes(needle))
+          && !meta.refsLower.some((name) => name.includes(needle))) return false;
+      }
       return true;
     });
   });
@@ -489,13 +495,14 @@ export function AssetsTab(): JSX.Element {
   const sortedDuplicateGroups = createMemo(() => {
     const kind = dupKind();
     const scope = dupGroupScope();
-    const metaByGroup = duplicateSearchMeta();
-    const pool = duplicateGroups().filter((group) => {
-      if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
-      const meta = metaByGroup.get(group);
-      if (!meta) return false;
-      return kind === "all" || meta.kinds.has(kind);
-    });
+    const groups = duplicateGroups();
+    const kindMeta = kind !== "all" ? duplicateKindMeta() : null;
+    const pool = scope || kindMeta
+      ? groups.filter((group) => {
+        if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
+        return kind === "all" || !kindMeta || kindMeta.get(group)?.has(kind) === true;
+      })
+      : groups;
     const sort = dupSort();
     if (sort === "default") return pool;
     const keyed = pool.map((group) => ({
@@ -521,12 +528,12 @@ export function AssetsTab(): JSX.Element {
   const shownDuplicateGroups = createMemo(() => {
     const filter = dupFilter();
     const needle = normalizedDupQuery();
-    const metaByGroup = duplicateSearchMeta();
+    const metaByGroup = needle ? duplicateSearchMeta() : null;
     return sortedDuplicateGroups().filter((group) => {
       if (filter !== "all" && (filter === "cleanable" ? cleanupCountFor(group) === 0 : cleanupCountFor(group) > 0)) {
         return false;
       }
-      if (!needle) return true;
+      if (!needle || !metaByGroup) return true;
       const meta = metaByGroup.get(group);
       if (!meta) return false;
       return meta.namesLower.some((name) => name.includes(needle))
