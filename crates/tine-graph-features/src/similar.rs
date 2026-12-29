@@ -1587,9 +1587,8 @@ impl PageProfile {
 
 impl NameProfile {
     fn build(page: &tine_core::CorpusPage) -> Self {
-        let core = name_core(&page.name);
-        let substantive = core.chars().filter(|ch| ch.is_alphabetic()).count() >= 2;
-        let core: Vec<char> = core.chars().collect();
+        let core: Vec<char> = name_core(&page.name).chars().collect();
+        let substantive = core.iter().filter(|ch| ch.is_alphabetic()).count() >= 2;
         let bigrams = sorted_bigrams(&core);
         Self {
             key: page_key(&page.name),
@@ -1845,7 +1844,12 @@ fn name_core(name: &str) -> String {
             None => break,
         }
     }
-    core.trim().to_string()
+    let trimmed = core.trim();
+    if trimmed.len() == core.len() {
+        core
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn trim_name_separators(text: &str) -> &str {
