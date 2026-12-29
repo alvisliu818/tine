@@ -84,8 +84,15 @@ const [mergeAllCancelRequested, setMergeAllCancelRequested] = createSignal(false
 let trashJobSeq = 0;
 let dedupeJobSeq = 0;
 
-const orderedCopies = (group: DuplicateAssetGroup) =>
-  [...group.copies].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+const orderedCopies = (group: DuplicateAssetGroup) => {
+  const copies = group.copies;
+  for (let index = 1; index < copies.length; index++) {
+    if (copies[index - 1]!.name > copies[index]!.name) {
+      return [...copies].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    }
+  }
+  return copies;
+};
 
 /** Number of copies cleanup would remove, without building the name list. */
 function cleanableCopyCount(group: DuplicateAssetGroup): number {
