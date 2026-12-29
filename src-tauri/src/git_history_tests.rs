@@ -744,3 +744,116 @@ fn path_lineage_cache_merges_mappings_from_different_history_limits() {
         cache.remove(&lineage_key);
     }
 }
+
+#[test]
+fn block_history_tracks_idless_block_across_page_delete_and_restore() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target\n  - child\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let deleted = f.commit("delete page", || {
+        fs::remove_file(f.root.join("pages/p.md")).unwrap();
+    });
+    f.commit("restore page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target restored\n  - child\n- gamma\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            None,
+            Some("restore page"),
+            Some("delete page"),
+            Some("create page")
+        ]
+    );
+    let exists: Vec<bool> = history
+        .versions
+        .iter()
+        .map(|version| version.exists)
+        .collect();
+    assert_eq!(exists, [true, true, false, true]);
+
+    let deleted_version = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&deleted.to_string()),
+    )
+    .unwrap();
+    assert!(!deleted_version.exists);
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(original.text.contains("- target\n\t- child"));
+    assert!(!original.text.contains("- gamma"));
+}
+
+#[test]
+fn block_history_tracks_idless_block_after_parent_level_insertion() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- Parent A\n  - target\n    - child\n- Parent B\n",
+        )
+        .unwrap();
+    });
+    f.commit("insert parent before Parent A", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- New Parent\n  - ignore\n- Parent A\n  - target revised\n    - child revised\n- Parent B\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1, 0]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            None,
+            Some("insert parent before Parent A"),
+            Some("create page")
+        ]
+    );
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1, 0]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(original.text.contains("- target\n\t- child"));
+    assert!(!original.text.contains("- Parent A"));
+    assert!(!original.text.contains("- New Parent"));
+}
