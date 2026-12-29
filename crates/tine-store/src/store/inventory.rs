@@ -1006,6 +1006,8 @@ pub(crate) fn proposed_page_id(config: &tine_core::config::Config, name: &str) -
 fn sort_inventory(entries: &mut [InventoryEntry]) {
     #[cfg(feature = "test-faults")]
     crate::cost_counters::inventory_sort();
-    entries
-        .sort_by_cached_key(|entry| (tine_core::refs::page_key(&entry.name), entry.name.clone()));
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    // Stable pass by page key keeps the exact-name tie order without cloning
+    // each entry name into the sort key.
+    entries.sort_by_cached_key(|entry| tine_core::refs::page_key(&entry.name));
 }
