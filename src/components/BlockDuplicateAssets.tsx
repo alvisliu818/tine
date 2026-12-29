@@ -16,6 +16,7 @@ import { reportLinkOpenFailure } from "./ExternalLink";
 import { openDuplicateAssetSettings } from "../ui";
 
 const BLOCK_DUPLICATE_ASSET_LIMIT = 8;
+const EMPTY_FIRST_BY_GROUP: ReadonlyMap<string, string> = new Map();
 
 /** Duplicate resources shown directly under a block that references a resource
  *  with content-identical copies. Clicking a name opens that asset; an
@@ -30,10 +31,17 @@ export function BlockDuplicateAssets(props: { blockId: string; raw: string }): J
   const [processing, setProcessing] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
   createEffect(on(() => props.raw, () => setExpanded(false), { defer: true }));
-  const visibleDuplicates = () => expanded() ? duplicates() : duplicates().slice(0, BLOCK_DUPLICATE_ASSET_LIMIT);
+  const visibleDuplicates = createMemo(() => {
+    const items = duplicates();
+    return expanded() || items.length <= BLOCK_DUPLICATE_ASSET_LIMIT
+      ? items
+      : items.slice(0, BLOCK_DUPLICATE_ASSET_LIMIT);
+  });
   const firstByGroup = createMemo(() => {
+    const items = duplicates();
+    if (items.length === 0) return EMPTY_FIRST_BY_GROUP;
     const first = new Map<string, string>();
-    for (const item of duplicates()) {
+    for (const item of items) {
       if (!first.has(item.groupKey)) first.set(item.groupKey, item.name);
     }
     return first;
