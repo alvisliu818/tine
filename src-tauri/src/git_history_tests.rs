@@ -429,3 +429,173 @@ fn block_history_falls_back_to_tree_path_for_idless_blocks() {
     assert!(!missing.exists);
     assert!(block_history_at(&f.root, "pages/p.md", "", Some(vec![1; 129]), None).is_err());
 }
+
+#[test]
+fn block_history_tracks_idless_block_after_sibling_insertions() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- intro\n- target\n  - target child\n- outro\n",
+        )
+        .unwrap();
+    });
+    let edited = f.commit("insert and edit target", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- intro\n- inserted\n- target revised\n  - target child revised\n- outro\n",
+        )
+        .unwrap();
+    });
+    fs::write(
+        f.root.join("pages/p.md"),
+        "- intro\n- inserted\n- target revised worktree\n  - target child revised\n- outro\n",
+    )
+    .unwrap();
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![2]), None).unwrap();
+    assert!(history.available);
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [None, Some("insert and edit target"), Some("create page")]
+    );
+    assert_eq!(
+        history.versions[2].rev.as_deref(),
+        Some(created.to_string().as_str())
+    );
+    assert_eq!(
+        history.versions[1].rev.as_deref(),
+        Some(edited.to_string().as_str())
+    );
+
+    let worktree = block_version_at(&f.root, "pages/p.md", "", Some(vec![2]), None).unwrap();
+    assert!(worktree.exists);
+    assert!(worktree.text.contains("- target revised worktree"));
+    assert!(worktree.text.contains("- target child revised"));
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![2]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(
+        original.text.contains("- target\n\t- target child"),
+        "unexpected original text: {:?}",
+        original.text
+    );
+    assert!(!original.text.contains("- inserted"));
+    assert!(!original.text.contains("- outro"));
+
+    let at_edit = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![2]),
+        Some(&edited.to_string()),
+    )
+    .unwrap();
+    assert!(at_edit.exists);
+    assert!(at_edit
+        .text
+        .contains("- target revised\n\t- target child revised"));
+    assert!(!at_edit.text.contains("- inserted"));
+}
+
+#[test]
+fn block_history_recognizes_removed_and_restored_idless_blocks() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target\n  - child\n- gamma\n",
+        )
+        .unwrap();
+    });
+    let removed = f.commit("remove target", || {
+        fs::write(f.root.join("pages/p.md"), "- alpha\n- gamma\n").unwrap();
+    });
+    let restored = f.commit("restore target", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- alpha\n- target restored\n  - child\n- gamma\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1]), None).unwrap();
+    assert!(history.available);
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            None,
+            Some("restore target"),
+            Some("remove target"),
+            Some("create page")
+        ]
+    );
+    let exists: Vec<bool> = history
+        .versions
+        .iter()
+        .map(|version| version.exists)
+        .collect();
+    assert_eq!(exists, [true, true, false, true]);
+
+    let removal_version = history
+        .versions
+        .iter()
+        .find(|version| version.rev.as_deref() == Some(removed.to_string().as_str()))
+        .unwrap();
+    assert!(!removal_version.exists);
+    let missing = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&removed.to_string()),
+    )
+    .unwrap();
+    assert!(!missing.exists);
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(
+        original.text.contains("- target\n\t- child"),
+        "unexpected original text: {:?}",
+        original.text
+    );
+    assert!(!original.text.contains("- gamma"));
+
+    let restored_version = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1]),
+        Some(&restored.to_string()),
+    )
+    .unwrap();
+    assert!(restored_version.exists);
+    assert!(restored_version
+        .text
+        .contains("- target restored\n\t- child"));
+}
