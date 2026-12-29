@@ -1537,11 +1537,11 @@ impl PageProfile {
         if !blank && body_chars < MIN_CONTENT_CHARS {
             return None;
         }
-        let body = blocks_text.join("\n");
+        let exact_hash = hash_blocks(&blocks_text);
         let block_chars: u32 = blocks.values().sum();
         let positions = block_positions(&seq);
         let max_repeat = positions.values().map(|list| list.len()).max().unwrap_or(1) as u32;
-        let tokens = tokenize_limited(&body, MAX_TOKENS);
+        let tokens = tokenize_blocks_limited(&blocks_text, MAX_TOKENS);
         let minhash = minhash_signature(&tokens).map(Box::new);
 
         let mut counts: HashMap<u64, u32> = HashMap::new();
@@ -1559,7 +1559,7 @@ impl PageProfile {
             key: page_key(&page.name),
             name: page.name.clone(),
             kind: page_kind_name(page.kind),
-            exact_hash: hash_str(&body),
+            exact_hash,
             body_chars: body_chars as u32,
             blocks,
             block_chars,
@@ -2379,11 +2379,26 @@ fn normalize(text: &str) -> String {
     out
 }
 
+fn fnv_bytes(hash: &mut u64, bytes: &[u8]) {
+    for &byte in bytes {
+        *hash ^= byte as u64;
+        *hash = hash.wrapping_mul(FNV_PRIME);
+    }
+}
+
 fn hash_str(text: &str) -> u64 {
     let mut hash = FNV_OFFSET;
-    for &byte in text.as_bytes() {
-        hash ^= byte as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
+    fnv_bytes(&mut hash, text.as_bytes());
+    hash
+}
+
+fn hash_blocks(blocks: &[String]) -> u64 {
+    let mut hash = FNV_OFFSET;
+    for (index, text) in blocks.iter().enumerate() {
+        if index > 0 {
+            fnv_bytes(&mut hash, b"\n");
+        }
+        fnv_bytes(&mut hash, text.as_bytes());
     }
     hash
 }
@@ -2402,28 +2417,31 @@ fn is_cjk(ch: char) -> bool {
     )
 }
 
-fn tokenize_limited(text: &str, limit: usize) -> Vec<u64> {
+fn tokenize_blocks_limited(blocks: &[String], limit: usize) -> Vec<u64> {
     let mut tokens = Vec::with_capacity(limit.min(256));
     let mut word = String::new();
     let mut cjk: Vec<char> = Vec::new();
-    for ch in text.chars() {
+    for text in blocks {
+        for ch in text.chars() {
+            if tokens.len() >= limit {
+                break;
+            }
+            if is_cjk(ch) {
+                flush_word(&mut word, &mut tokens, limit);
+                cjk.push(ch);
+            } else if ch.is_alphanumeric() {
+                flush_cjk(&mut cjk, &mut tokens, limit);
+                for lower in ch.to_lowercase() {
+                    word.push(lower);
+                }
+            } else {
+                flush_word(&mut word, &mut tokens, limit);
+                flush_cjk(&mut cjk, &mut tokens, limit);
+            }
+        }
         if tokens.len() >= limit {
             break;
         }
-        if is_cjk(ch) {
-            flush_word(&mut word, &mut tokens, limit);
-            cjk.push(ch);
-        } else if ch.is_alphanumeric() {
-            flush_cjk(&mut cjk, &mut tokens, limit);
-            for lower in ch.to_lowercase() {
-                word.push(lower);
-            }
-        } else {
-            flush_word(&mut word, &mut tokens, limit);
-            flush_cjk(&mut cjk, &mut tokens, limit);
-        }
-    }
-    if tokens.len() < limit {
         flush_word(&mut word, &mut tokens, limit);
         flush_cjk(&mut cjk, &mut tokens, limit);
     }
