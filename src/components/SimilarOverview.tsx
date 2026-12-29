@@ -274,20 +274,21 @@ function OverviewDialog(): JSX.Element {
       && (!mergeableOnly() || mergeablePages(cluster.pages)));
     const sort = sortOrder();
     if (sort === "default") return pool;
-    const sortKey = (cluster: typeof pool[number]) => cluster.pages[0]?.name ?? "";
-    return [...pool].sort((left, right) => {
+    const keyed = pool.map((cluster) => ({ cluster, key: cluster.pages[0]?.name ?? "" }));
+    keyed.sort((left, right) => {
       if (sort === "score") {
-        return right.score - left.score
-          || right.pages.length - left.pages.length
-          || sortKey(left).localeCompare(sortKey(right));
+        return right.cluster.score - left.cluster.score
+          || right.cluster.pages.length - left.cluster.pages.length
+          || left.key.localeCompare(right.key);
       }
       if (sort === "pages") {
-        return right.pages.length - left.pages.length
-          || right.score - left.score
-          || sortKey(left).localeCompare(sortKey(right));
+        return right.cluster.pages.length - left.cluster.pages.length
+          || right.cluster.score - left.cluster.score
+          || left.key.localeCompare(right.key);
       }
-      return sortKey(left).localeCompare(sortKey(right)) || right.score - left.score;
+      return left.key.localeCompare(right.key) || right.cluster.score - left.cluster.score;
     });
+    return keyed.map((entry) => entry.cluster);
   });
   const shownClusters = createMemo(() => {
     const sorted = sortedClusters();
@@ -302,17 +303,18 @@ function OverviewDialog(): JSX.Element {
     const pool = topics().filter((pair) => !mergeableOnly() || mergeablePages([pair.a, pair.b]));
     const sort = sortOrder();
     if (sort === "default" || sort === "pages") return pool;
-    const sortKey = (pair: typeof pool[number]) => pair.a.name;
-    return [...pool].sort((left, right) => {
+    const keyed = pool.map((pair) => ({ pair, aName: pair.a.name, bName: pair.b.name }));
+    keyed.sort((left, right) => {
       if (sort === "score") {
-        return right.score - left.score
-          || sortKey(left).localeCompare(sortKey(right))
-          || left.b.name.localeCompare(right.b.name);
+        return right.pair.score - left.pair.score
+          || left.aName.localeCompare(right.aName)
+          || left.bName.localeCompare(right.bName);
       }
-      return sortKey(left).localeCompare(sortKey(right))
-        || left.b.name.localeCompare(right.b.name)
-        || right.score - left.score;
+      return left.aName.localeCompare(right.aName)
+        || left.bName.localeCompare(right.bName)
+        || right.pair.score - left.pair.score;
     });
+    return keyed.map((entry) => entry.pair);
   });
   const shownTopics = createMemo(() => {
     const sorted = sortedTopics();
