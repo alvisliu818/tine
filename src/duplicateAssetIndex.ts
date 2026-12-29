@@ -288,6 +288,7 @@ export function duplicatesForBlock(
 }
 
 export function duplicatesForBlockRaw(raw: string): BlockDuplicateAsset[] {
+  if (!HAS_ASSETS_RE.test(raw)) return [];
   version();
   const ignored = ignoredDuplicateGroupKeySet();
   return current ? duplicatesForBlock(current, raw, ignored) : [];
