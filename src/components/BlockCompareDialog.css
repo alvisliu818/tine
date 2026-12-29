@@ -354,3 +354,7 @@
     flex-basis: 360px;
   }
 }
+.block-compare-more {
+  display: flex;
+  justify-content: center;
+}

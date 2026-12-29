@@ -282,7 +282,11 @@ pub fn import_markdown_folder_with_progress_options_cancellable(
         ));
     }
 
-    let scanned = scan_source(&source, &graph)?;
+    let Some(scanned) = scan_source_with_cancel(&source, &graph, cancel)? else {
+        let mut cancelled = ImportMarkdownResult::default();
+        cancelled.cancelled = true;
+        return Ok(cancelled);
+    };
     let journal_format = store.config().journal_format();
     let graph_layout = is_logseq_graph_root(&source);
     let candidates: Vec<MarkdownCandidate> = scanned
@@ -2906,15 +2910,33 @@ impl ImageIndex {
 }
 
 fn scan_source(root: &Path, graph_root: &Path) -> io::Result<ScannedSource> {
-    let (markdown, image_files) = walk_source(root, graph_root, true)?;
+    let (markdown, image_files) = walk_source(root, graph_root, true, None)?
+        .expect("walking without a cancel flag always completes");
     Ok(ScannedSource {
         markdown,
         images: ImageIndex::build(image_files),
     })
 }
 
+/// Scan the folder for Markdown files and images, stopping promptly when the
+/// cancel flag is set during a large directory walk. `None` means cancelled.
+fn scan_source_with_cancel(
+    root: &Path,
+    graph_root: &Path,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<Option<ScannedSource>> {
+    let Some((markdown, image_files)) = walk_source(root, graph_root, true, cancel)? else {
+        return Ok(None);
+    };
+    Ok(Some(ScannedSource {
+        markdown,
+        images: ImageIndex::build(image_files),
+    }))
+}
+
 fn scan_images(root: &Path, graph_root: &Path) -> io::Result<ImageIndex> {
-    let (_, image_files) = walk_source(root, graph_root, false)?;
+    let (_, image_files) = walk_source(root, graph_root, false, None)?
+        .expect("walking without a cancel flag always completes");
     Ok(ImageIndex::build(image_files))
 }
 
@@ -2922,14 +2944,22 @@ fn walk_source(
     root: &Path,
     graph_root: &Path,
     collect_markdown: bool,
-) -> io::Result<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>)> {
+    cancel: Option<&AtomicBool>,
+) -> io::Result<Option<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>)>> {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
     let mut markdown = Vec::new();
     let mut image_files = Vec::new();
     let graph_layout = is_logseq_graph_root(root);
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if cancelled() {
+            return Ok(None);
+        }
         let entries = fs::read_dir(&dir)?;
         for entry in entries {
+            if cancelled() {
+                return Ok(None);
+            }
             let entry = entry?;
             let file_type = entry.file_type()?;
             let name = entry.file_name();
@@ -2978,7 +3008,7 @@ fn walk_source(
         }
     }
     markdown.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok((markdown, image_files))
+    Ok(Some((markdown, image_files)))
 }
 
 fn is_image_path(path: &Path) -> bool {
@@ -3886,6 +3916,33 @@ mod tests {
         assert_eq!(events[1].status, ImportMarkdownStatus::Imported);
         assert!(fixture.graph_root.join("pages/Alpha.md").is_file());
         assert!(!fixture.graph_root.join("pages/Beta.md").exists());
+    }
+
+    #[test]
+    fn folder_import_cancelled_during_scan_returns_empty_cancelled_result() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("Alpha.md"), "# Alpha\n").unwrap();
+        let cancel = AtomicBool::new(true);
+        let mut calls = 0;
+        let result = import_markdown_folder_with_progress_options_cancellable(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+            ImportTrimOptions::default(),
+            MarkdownImportOptions::default(),
+            &mut |_| calls += 1,
+            Some(&cancel),
+        )
+        .unwrap();
+        assert!(result.cancelled);
+        assert_eq!(result.pages_imported, 0);
+        assert_eq!(calls, 0);
+        assert!(!fixture.graph_root.join("pages/Alpha.md").exists());
     }
 
     #[test]

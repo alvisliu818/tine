@@ -113,6 +113,7 @@ export interface MessageArgs {
   "block-compare-save": {};
   "block-compare-saved": {};
   "block-compare-selected-toast": {};
+  "block-compare-show-more": { "count": string | number };
   "block-compare-stats": { "added": string | number; "removed": string | number };
   "block-compare-title": {};
   "block-duplicate-assets-ignore-title": { "source": string | number };

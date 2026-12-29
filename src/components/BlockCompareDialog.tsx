@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { batch } from "solid-js";
 import { blockCompareTarget, closeBlockCompare, type BlockComparePair } from "../blockCompareState";
 import { refuseStaleWrite } from "../binding";
@@ -30,6 +30,10 @@ interface AlignedRow {
 }
 
 type SurfaceMode = "modal" | "tab" | "window";
+
+/** Render huge block subtrees in chunks so both editors stay responsive. */
+const BLOCK_COMPARE_PAGE_SIZE = 100;
+const BLOCK_COMPARE_PAGE_STEP = 200;
 
 function visibleText(id: string): string {
   const node = docNode(id);
@@ -223,6 +227,7 @@ function BlockCompareEditor(props: {
   const [leftDrafts, setLeftDrafts] = createSignal(draftMap(leftRows));
   const [rightDrafts, setRightDrafts] = createSignal(draftMap(rightRows));
   const [onlyChanges, setOnlyChanges] = createSignal(false);
+  const [pairLimit, setPairLimit] = createSignal(BLOCK_COMPARE_PAGE_SIZE);
   let root: HTMLDivElement | undefined;
 
   const leftNode = () => docNode(props.pair.left);
@@ -256,6 +261,12 @@ function BlockCompareEditor(props: {
     const right = rightDrafts();
     return alignedRows.filter((pair) => pairChange(pair, left, right) !== "same" || pairDirty(pair, left, right));
   });
+  createEffect(() => {
+    onlyChanges();
+    setPairLimit(BLOCK_COMPARE_PAGE_SIZE);
+  });
+  const shownPairs = createMemo(() => visiblePairs().slice(0, pairLimit()));
+  const hiddenPairCount = createMemo(() => Math.max(0, visiblePairs().length - shownPairs().length));
 
   const scrollToFirstDifference = () => {
     queueMicrotask(() => {
@@ -409,7 +420,7 @@ function BlockCompareEditor(props: {
           rootId={props.pair.left}
           side="left"
           label={t("block-compare-left")}
-          pairs={visiblePairs()}
+          pairs={shownPairs()}
           leftDrafts={leftDrafts()}
           rightDrafts={rightDrafts()}
           dirty={leftDirty()}
@@ -422,7 +433,7 @@ function BlockCompareEditor(props: {
           rootId={props.pair.right}
           side="right"
           label={t("block-compare-right")}
-          pairs={visiblePairs()}
+          pairs={shownPairs()}
           leftDrafts={leftDrafts()}
           rightDrafts={rightDrafts()}
           dirty={rightDirty()}
@@ -432,6 +443,19 @@ function BlockCompareEditor(props: {
           onSave={save}
         />
       </div>
+
+      <Show when={hiddenPairCount() > 0}>
+        <div class="block-compare-more">
+          <button
+            type="button"
+            class="export-btn-secondary"
+            data-block-compare-load-more
+            onClick={() => setPairLimit((limit) => limit + BLOCK_COMPARE_PAGE_STEP)}
+          >
+            {t("block-compare-show-more", { count: hiddenPairCount() })}
+          </button>
+        </div>
+      </Show>
 
       <DialogActions
         aux={(

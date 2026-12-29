@@ -312,6 +312,7 @@ block-compare-left = Selected block
 block-compare-right = Compared block
 block-compare-modified = Modified
 block-compare-descendant-count = { $count } descendants
+block-compare-show-more = Show { $count } more blocks
 block-compare-block-editor = Block { $index }
 block-compare-readonly = This block's page is read-only; its content can't be edited here.
 block-compare-missing = This block no longer exists.

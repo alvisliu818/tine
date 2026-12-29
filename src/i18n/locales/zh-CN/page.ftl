@@ -326,6 +326,7 @@ block-compare-left = 已选块
 block-compare-right = 对比块
 block-compare-modified = 已修改
 block-compare-descendant-count = 含 { $count } 个后代块
+block-compare-show-more = 再显示 { $count } 个块
 block-compare-block-editor = 块 { $index }
 block-compare-readonly = 此块所在页面只读，无法在此修改内容。
 block-compare-missing = 此块已不存在。

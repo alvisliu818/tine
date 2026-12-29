@@ -377,6 +377,32 @@ it("renders as a tab with the same editor, window action, and save closing the t
   }
 });
 
+it("renders large block subtrees in chunks and loads more blocks on demand", () => {
+  const byId: Record<string, { id: string; raw: string; collapsed: boolean; parent: string | null; page: string; children: string[] }> = {
+    lp: { id: "lp", raw: "Left parent", collapsed: false, parent: null, page: "P", children: [] },
+    rp: { id: "rp", raw: "Right parent", collapsed: false, parent: null, page: "P", children: [] },
+  };
+  for (let i = 0; i < 120; i++) {
+    byId[`l${i}`] = { id: `l${i}`, raw: `Same ${i}`, collapsed: false, parent: "lp", page: "P", children: [] };
+    byId[`r${i}`] = { id: `r${i}`, raw: `Same ${i}`, collapsed: false, parent: "rp", page: "P", children: [] };
+    byId.lp.children.push(`l${i}`);
+    byId.rp.children.push(`r${i}`);
+  }
+  setDoc({ byId, pages: [page("P", ["lp"])], feed: ["P"], loaded: true });
+  openBlockCompare("lp", "rp");
+  const { host, dispose } = mount();
+  try {
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(100);
+    const more = host.querySelector<HTMLButtonElement>("[data-block-compare-load-more]")!;
+    expect(more.textContent).toContain("Show 21 more blocks");
+    more.click();
+    expect(host.querySelectorAll('[data-block-compare-side="left"] [data-block-compare-block]')).toHaveLength(121);
+    expect(host.querySelector("[data-block-compare-load-more]")).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
 it("hides the window action in a floating window view", () => {
   load();
   floatingMock.mockReturnValue(true);
