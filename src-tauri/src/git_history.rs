@@ -303,6 +303,11 @@ fn find_block<'a>(blocks: &'a [DocBlock], block_id: &str) -> Option<&'a DocBlock
 /// Parse one historical page snapshot and serialize the block subtree that
 /// carries `block_id` (including its children and persisted properties).
 fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> {
+    // Most page commits never mention the inspected block id; skip Markdown/
+    // Org parsing (and subtree serialization) entirely for those snapshots.
+    if !text.contains(block_id) {
+        return None;
+    }
     let document = if path.to_ascii_lowercase().ends_with(".org") {
         tine_core::org::parse_org(text)
     } else {
