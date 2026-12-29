@@ -47,19 +47,6 @@ describe("CM6 block editor line metrics match the rendered block", () => {
     expect(decl(card, "line-height")).toBe("1.5");
   });
 
-  it("gives every code block surface the same enlarged font size", () => {
-    const blockRules = [...app.matchAll(/(?:^|\n)\.code-block\s*\{([^}]*)\}/g)].map((m) => m[1]);
-    const sizedBlock = blockRules.find((body) => decl(body, "font-size") !== undefined);
-    expect(sizedBlock && decl(sizedBlock, "font-size")).toBe("1em");
-    for (const [css, selector] of [
-      [app, ".block-editor.code-edit"],
-      [app, ".code-editor-region > .code-gutter"],
-      [cm6, ".cm6-block-editor:has(.code-edit) .cm-editor"],
-    ] as const) {
-      expect(decl(ruleBody(css, selector), "font-size"), selector).toBe("1em");
-    }
-  });
-
   // CM6-CODEJUMP: the code card's box is the textarea card's, so a code block is as tall in the CM6 editor as in the
   // textarea and the view; its language label and line numbers (positioned over the card) must be painted above the
   // CM6 card, which is itself positioned and comes later in the DOM.

@@ -18,6 +18,6 @@ describe("full Inter OpenType capability (GH #298)", () => {
     expect(css).toContain("font-weight: 100 900");
     expect(css).toContain("InterVariable.woff2");
     expect(css).toContain("InterVariable-Italic.woff2");
-    expect(readFileSync("src/styles/theme.css", "utf8")).toContain('"Cascadia Code", "霞鹜文楷", "LXGW WenKai", "Inter"');
+    expect(readFileSync("src/styles/theme.css", "utf8")).toContain('"Inter", -apple-system');
   });
 });

@@ -41,9 +41,9 @@ icon:: 🎨
     | `--tine-content-width-wide` | Maximum width of the column in Wide mode | 100% |
     | `--tine-page-title-size` | Font size of a page title | 28px |
     | `--tine-font-size` | Base font size of page text | 16px |
-    | `--tine-content-font` | Font family of the interface and page text | Cascadia Code for Latin text, then 霞鹜文楷 for Chinese, then your system fonts |
-    | `--tine-mono-font` | Font family of code and other monospace text | Cascadia Code, then 霞鹜文楷等宽, then your system mono fonts |
-    | `--tine-editable-font` | Font family of text while you edit it | Cascadia Code, then 霞鹜文楷, then the emoji font, then your system fonts |
+    | `--tine-content-font` | Font family of the interface and page text | Inter, then your system fonts |
+    | `--tine-mono-font` | Font family of code and other monospace text | MonoLisa, then your system mono fonts |
+    | `--tine-editable-font` | Font family of text while you edit it | Inter, then the emoji font, then your system fonts |
   - The code and formula editors always edit in the monospace face, so `--tine-editable-font` does not reach them; `--tine-mono-font` does.
   - Colors beyond these still use Logseq's `--ls-*` variables (for example `--ls-primary-background-color`), exactly as in Logseq, so a Logseq snippet you already have keeps working.
   - Page and block properties sit on a tinted panel. Set `--ls-block-properties-background-color` in `custom.css` to change its background; otherwise it follows your theme's tertiary background.

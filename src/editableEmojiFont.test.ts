@@ -27,8 +27,8 @@ describe("editable emoji crash guard", () => {
     expect(css).toContain('--tine-editable-emoji-font: "Apple Color Emoji", "Noto Emoji Variable"');
     // A published export is read in ordinary browsers: color first.
     expect(css).toMatch(/html\[data-editable-emoji="published"\]\s*\{\s*--tine-editable-emoji-font:\s*"Apple Color Emoji",\s*"Segoe UI Emoji",\s*"Noto Color Emoji",\s*"Noto Emoji Variable"/s);
-    expect(css).toMatch(/\.emoji-native,\s*input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),\s*textarea\s*\{[^}]*font-family:\s*var\(--tine-editable-font,\s*"Cascadia Code",\s*"霞鹜文楷",\s*var\(--tine-editable-emoji-font\),\s*var\(--ls-font-family\)\)\s*!important/s);
-    expect(css).toMatch(/--tine-editable-font:[^;]*"Cascadia Code",\s*"霞鹜文楷等宽",[^;]*"Courier New",\s*var\(--tine-editable-emoji-font\),\s*monospace/s);
+    expect(css).toMatch(/\.emoji-native,\s*input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),\s*textarea\s*\{[^}]*font-family:\s*var\(--tine-editable-font,\s*"Inter",\s*var\(--tine-editable-emoji-font\),\s*var\(--ls-font-family\)\)\s*!important/s);
+    expect(css).toMatch(/--tine-editable-font:[^;]*"Courier New",\s*var\(--tine-editable-emoji-font\),\s*monospace/s);
     expect(readFileSync("src/styles/themePresentation.css", "utf8")).toMatch(/Georgia,\s*var\(--tine-editable-emoji-font\),\s*serif/);
 
     expect(editableEmojiPlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("windows");

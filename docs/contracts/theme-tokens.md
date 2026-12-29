@@ -53,9 +53,9 @@ entry and a row here (the guard fails otherwise).
 | `--tine-content-width-wide` | Maximum width of the column in Wide mode | 100% (`--ls-main-content-max-width-wide`) |
 | `--tine-page-title-size` | Font size of a page title | `var(--ls-page-title-size)`, 28px |
 | `--tine-font-size` | Base font size of the page (`body`) | 16px |
-| `--tine-content-font` | Font family of the interface and page text | `var(--ls-font-family)`, Cascadia Code for Latin text then 霞鹜文楷 for Chinese, then the system fonts |
-| `--tine-mono-font` | Font family of code and other monospace text | `var(--ls-font-mono)`, Cascadia Code then 霞鹜文楷等宽, then the system mono fonts |
-| `--tine-editable-font` | Font family of text while you edit it (the block editor, inputs) | Cascadia Code then 霞鹜文楷, then the emoji face, then `var(--ls-font-family)` |
+| `--tine-content-font` | Font family of the interface and page text | `var(--ls-font-family)`, Inter then the system fonts |
+| `--tine-mono-font` | Font family of code and other monospace text | `var(--ls-font-mono)`, MonoLisa then the system mono fonts |
+| `--tine-editable-font` | Font family of text while you edit it (the block editor, inputs) | Inter, then the emoji face, then `var(--ls-font-family)` |
 
 Notes.
 
