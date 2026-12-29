@@ -597,10 +597,9 @@ pub fn duplicate_assets_filtered_with_cache(
         let referrers = store.asset_referrers()?;
         for group in &mut groups {
             for copy in &mut group.copies {
-                copy.referenced =
-                    tine_core::asset_refs::is_live(&copy.name, |name| referenced.contains(name));
                 let key = tine_core::asset_refs::live_key(&copy.name);
                 let lookup = if key.is_empty() { copy.name.clone() } else { key };
+                copy.referenced = referenced.contains(&copy.name) || referenced.contains(&lookup);
                 copy.referenced_by = referrers.get(&lookup).cloned().unwrap_or_default();
             }
         }
