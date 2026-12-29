@@ -427,7 +427,7 @@ impl SimilarIndex {
         };
 
         let mut names = Vec::with_capacity(corpus.pages.len());
-        let mut pages: Vec<PageProfile> = Vec::new();
+        let mut pages: Vec<PageProfile> = Vec::with_capacity(corpus.pages.len());
         let mut cache_keys = Vec::with_capacity(corpus.pages.len());
         let mut page_slots = Vec::with_capacity(corpus.pages.len());
         let mut cache_reused = 0usize;
