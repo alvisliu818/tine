@@ -982,6 +982,14 @@ export interface MessageArgs {
   "editor-could-not-load-link-autocomplete-policy": {};
   "editor-could-not-save-migrated-link-autocomplete-policy": {};
   "editor-display-title": {};
+  "editor-hide-similar-exact": {};
+  "editor-hide-similar-exact-hint": {};
+  "editor-hide-similar-name": {};
+  "editor-hide-similar-name-hint": {};
+  "editor-hide-similar-near": {};
+  "editor-hide-similar-near-hint": {};
+  "editor-hide-similar-topic": {};
+  "editor-hide-similar-topic-hint": {};
   "editor-icon": {};
   "editor-include-this-page-when-exporting-publishing-public-pages": {};
   "editor-last-30-days": {};
@@ -2963,6 +2971,7 @@ export interface MessageArgs {
   "settings-could-not-load-reference-completion-preference": {};
   "settings-could-not-load-settings-size": { "error": string | number };
   "settings-could-not-load-similar-ignore-blank": {};
+  "settings-could-not-load-similar-row-visible": {};
   "settings-could-not-load-spellcheck-dictionaries": {};
   "settings-could-not-load-spellcheck-languages": {};
   "settings-could-not-load-spellcheck-preference": {};
@@ -3148,6 +3157,14 @@ export interface MessageArgs {
   "settings-sidebar-breadcrumb-headings-only-hint": {};
   "settings-similar-ignore-blank": {};
   "settings-similar-ignore-blank-hint": {};
+  "settings-similar-row-exact": {};
+  "settings-similar-row-exact-hint": {};
+  "settings-similar-row-name": {};
+  "settings-similar-row-name-hint": {};
+  "settings-similar-row-near": {};
+  "settings-similar-row-near-hint": {};
+  "settings-similar-row-topic": {};
+  "settings-similar-row-topic-hint": {};
   "settings-small-visual-details-saved-on-this-device": {};
   "settings-solid-underline": {};
   "settings-soonest-deadline-first-blocks-without-a-deadline": {};
@@ -3426,6 +3443,7 @@ export interface MessageArgs {
   "settings-ui-show-the-around-page-references-saved-to-ui-show": {};
   "settings-ui-show-the-carry-buttons-next-to-journal-titles-off": {};
   "settings-ui-shows-the-comment-threads-beside-the-page-off-hides": {};
+  "settings-ui-similar-page-rows": {};
   "settings-ui-smaller-ctrl": {};
   "settings-ui-smooth-scrolling-experimental": {};
   "settings-ui-snapshots-to-keep": {};
@@ -3959,6 +3977,7 @@ export interface MessageArgs {
   "toast-save-search-results-failed": {};
   "toast-save-sidebar-breadcrumb-headings-only-failed": {};
   "toast-save-similar-ignore-blank-failed": {};
+  "toast-save-similar-row-visible-failed": {};
   "toast-save-smooth-scroll-failed": {};
   "toast-save-spellcheck-failed": {};
   "toast-save-spellcheck-languages-failed": {};

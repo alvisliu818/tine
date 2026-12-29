@@ -8,7 +8,8 @@ import { PageRef } from "../render/inline";
 import { readOr } from "../resourceRead";
 import { openSimilarOverview, openSimilarOverviewMerge, openSimilarOverviewPair } from "../similarOverviewState";
 import { ignoreSimilarPair, ignoredSimilarPairs, isSimilarPairIgnored, pairKey, restoreIgnoredSimilarPairs, sameSimilarPage, unignoreSimilarPair, unignoreSimilarPairs, type SimilarIgnoredPair } from "../similarIgnored";
-import { ignoreBlankDuplicates } from "../similarSettings";
+import { ignoreBlankDuplicates, similarRowPageProperty, similarRowVisible } from "../similarSettings";
+import { readPageProperties } from "../document";
 import { pushToast } from "../toasts";
 import type { PageKind, SimilarPage } from "../types";
 
@@ -47,9 +48,19 @@ export function SimilarPagesHeader(props: { name: string; kind?: PageKind; inGra
       return result.kind === "stale" ? undefined : result.value;
     },
   );
+  const hiddenByPage = createMemo(() => {
+    const values = new Map(readPageProperties(props.name).map(([key, value]) => [key.toLowerCase(), value.trim().toLowerCase()]));
+    const hidden = new Set<SimilarRelation>();
+    for (const row of SIMILAR_ROWS) {
+      const value = values.get(similarRowPageProperty(row.id));
+      if (value !== undefined && ["true", "yes", "y", "1", "on"].includes(value)) hidden.add(row.id);
+    }
+    return hidden;
+  });
+  const rowVisible = (id: SimilarRelation) => similarRowVisible(id) && !hiddenByPage().has(id);
   const groups = createMemo(() => {
     const items: SimilarPage[] = (readOr(answer, undefined, "similar pages")?.items ?? [])
-      .filter((item) => !isSimilarPairIgnored(current(), item));
+      .filter((item) => !isSimilarPairIgnored(current(), item) && rowVisible(item.relation));
     return {
       exact: items.filter((item) => item.relation === "exact"),
       near: items.filter((item) => item.relation === "near"),

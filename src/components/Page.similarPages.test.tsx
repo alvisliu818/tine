@@ -7,11 +7,12 @@ import { applySidebarSession } from "../ui";
 import { backend } from "../backend";
 import { initParser } from "../render/parse";
 import { loadSingle } from "../document/workingSet";
-import { resetStore } from "../document";
+import { resetStore, setPageProperty } from "../document";
 import { mainPaneRouter, resetTabsToJournals, route } from "../router";
 import { refreshPageIndex, resetPageIndex } from "../pageIndex";
 import type { PageInventoryEntry, SimilarPages } from "../types";
 import { unignoreAllSimilarPairs } from "../similarIgnored";
+import { resetSimilarSettingsForTests, setSimilarRowVisible } from "../similarSettings";
 import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewPair, takeSimilarOverviewRequest } from "../similarOverviewState";
 import { setToasts, toasts } from "../toasts";
 
@@ -23,6 +24,7 @@ afterEach(() => {
   applySidebarSession({ right: false, items: [] });
   closeSimilarOverview();
   unignoreAllSimilarPairs();
+  resetSimilarSettingsForTests(true);
   resetStore();
   resetTabsToJournals();
   resetPageIndex();
@@ -36,11 +38,11 @@ const existing = (name: string): PageInventoryEntry => ({
   target: { kind: "existing", id: `pages/${name}.md`, others: [] },
 });
 
-async function pagesGraph(extra: string[] = []) {
+async function pagesGraph(extra: string[] = [], preBlocks: Record<string, string> = {}) {
   const names = ["Target", "Copy", "Close", "Topic", ...extra];
   vi.spyOn(backend(), "pageInventory").mockResolvedValue({ rev: "1", entries: names.map(existing) });
   await refreshPageIndex();
-  const page = (name: string) => ({ id: `pages/${name}.md`, name, title: name, kind: "page" as const, pre_block: null, blocks: [] });
+  const page = (name: string) => ({ id: `pages/${name}.md`, name, title: name, kind: "page" as const, pre_block: preBlocks[name] ?? null, blocks: [] });
   const pages = Object.fromEntries(names.map((name) => [name, page(name)]));
   vi.spyOn(backend(), "getPage").mockImplementation(async (name) => pages[name as keyof typeof pages] ?? null);
   vi.spyOn(backend(), "getPageByPath").mockImplementation(async (path) => Object.values(pages).find((dto) => dto.id === path) ?? null);
@@ -320,5 +322,91 @@ it("ignores a pair from its chip and keeps the overview reachable", async () => 
     await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
     expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
     expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+  } finally { dispose(); }
+});
+
+it("hides one similar row from its page property without hiding the others", async () => {
+  await pagesGraph([], { Target: "tine.hide-similar-near:: true" });
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    expect(host.querySelector("[data-similar-pages='near']")).toBeNull();
+    expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+    expect(host.querySelector(".similar-ignore-all")?.textContent).toBe("Ignore all (2)");
+  } finally { dispose(); }
+});
+
+it("reacts immediately when a page hide-similar property changes", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+    ],
+  };
+  const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    setPageProperty("Target", "tine.hide-similar-near", "true");
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-pages='near']")).toBeNull());
+    setPageProperty("Target", "tine.hide-similar-near", null);
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]));
+    expect(similar).toHaveBeenCalledTimes(1);
+  } finally { dispose(); }
+});
+
+it("hides a similar row from its global setting and restores it immediately", async () => {
+  await pagesGraph();
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  const similar = vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    setSimilarRowVisible("exact", false);
+    await vi.waitFor(() => expect(host.querySelector("[data-similar-pages='exact']")).toBeNull());
+    expect(names(host, "[data-similar-pages='near']")).toEqual(["Close"]);
+    expect(names(host, "[data-similar-pages='topic']")).toEqual(["Topic"]);
+    expect(host.querySelector(".similar-ignore-all")?.textContent).toBe("Ignore all (2)");
+    setSimilarRowVisible("exact", true);
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    expect(similar).toHaveBeenCalledTimes(1);
+  } finally { dispose(); }
+});
+
+it("hides the whole similar area when page properties and settings disable every row", async () => {
+  await pagesGraph([], { Target: "tine.hide-similar-near:: true" });
+  const answer: SimilarPages = {
+    name: "Target",
+    items: [
+      { name: "Copy", kind: "page", relation: "exact", score: 1 },
+      { name: "Close", kind: "page", relation: "near", score: 0.82 },
+      { name: "Topic", kind: "page", relation: "topic", score: 0.45 },
+    ],
+  };
+  vi.spyOn(backend(), "similarPages" as never).mockResolvedValue(answer);
+  const { host, dispose } = mountMain("Target");
+  try {
+    await vi.waitFor(() => expect(names(host, "[data-similar-pages='exact']")).toEqual(["Copy"]));
+    setSimilarRowVisible("exact", false);
+    setSimilarRowVisible("topic", false);
+    await vi.waitFor(() => expect(host.querySelector(".page-similar")).toBeNull());
+    expect(host.querySelector(".page-similar-footer")).toBeNull();
   } finally { dispose(); }
 });

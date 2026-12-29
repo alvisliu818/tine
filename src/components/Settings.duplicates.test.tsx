@@ -6,7 +6,7 @@ import { bumpGraphEpoch, setGraphMeta } from "../graphSession";
 import { resetTabsToJournals, route } from "../router";
 import { setToasts, toasts } from "../toasts";
 import { duplicateGroupKeyForCopies, ignoreDuplicateGroup, unignoreAllDuplicateGroups } from "../duplicateAssetsIgnored";
-import { ignoreBlankDuplicates, resetSimilarSettingsForTests } from "../similarSettings";
+import { ignoreBlankDuplicates, resetSimilarSettingsForTests, similarRowVisible } from "../similarSettings";
 import type { DuplicateAssetGroup } from "../types";
 
 const flush = vi.hoisted(() => vi.fn());
@@ -970,6 +970,37 @@ it("toggles whether blank pages count as duplicate documents from Files settings
     await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("similar_ignore_blank", false));
     field()!.querySelector<HTMLButtonElement>("button")!.click();
     expect(ignoreBlankDuplicates()).toBe(true);
+  } finally {
+    dispose();
+    resetSimilarSettingsForTests(true);
+  }
+});
+
+it("toggles each page-title similar row from Files settings", async () => {
+  resetSimilarSettingsForTests(true);
+  const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  const { root, dispose } = mount();
+  try {
+    openSettings("files");
+    const field = (id: string) => root.querySelector<HTMLElement>(`[data-setting-id="settings-similar-row-${id}"]`);
+    await vi.waitFor(() => expect(field("exact")).not.toBeNull());
+    expect(root.textContent).toContain("Similar documents under the page title");
+    for (const [id, label] of [
+      ["exact", "Show exact duplicates"],
+      ["near", "Show nearly identical pages"],
+      ["name", "Show similar-name pages"],
+      ["topic", "Show related-topic pages"],
+    ] as const) {
+      expect(field(id)!.textContent).toContain(label);
+      expect(field(id)!.querySelector<HTMLButtonElement>('button[role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+      expect(similarRowVisible(id)).toBe(true);
+    }
+    field("near")!.querySelector<HTMLButtonElement>('button[role="switch"]')!.click();
+    expect(similarRowVisible("near")).toBe(false);
+    expect(similarRowVisible("exact")).toBe(true);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("similar_show_near", false));
+    field("near")!.querySelector<HTMLButtonElement>('button[role="switch"]')!.click();
+    expect(similarRowVisible("near")).toBe(true);
   } finally {
     dispose();
     resetSimilarSettingsForTests(true);

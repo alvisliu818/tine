@@ -34,6 +34,22 @@ editor-public = 公开
 
 editor-include-this-page-when-exporting-publishing-public-pages = 导出或发布公开页面时包含此页面
 
+editor-hide-similar-exact = 隐藏完全重复
+
+editor-hide-similar-exact-hint = 不在本页标题下显示“完全重复”一行（页面属性 tine.hide-similar-exact = true）。
+
+editor-hide-similar-near = 隐藏几乎重复
+
+editor-hide-similar-near-hint = 不在本页标题下显示“几乎重复”一行（页面属性 tine.hide-similar-near = true）。
+
+editor-hide-similar-name = 隐藏文档名相似
+
+editor-hide-similar-name-hint = 不在本页标题下显示“文档名相似”一行（页面属性 tine.hide-similar-name = true）。
+
+editor-hide-similar-topic = 隐藏主题相近
+
+editor-hide-similar-topic-hint = 不在本页标题下显示“主题相近”一行（页面属性 tine.hide-similar-topic = true）。
+
 editor-none = （无）
 
 editor-contains-both-terms = 包含两个词

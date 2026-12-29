@@ -324,6 +324,15 @@ settings-duplicate-assets = 重复资源
 settings-ui-duplicate-pages = 重复文档
 settings-similar-ignore-blank = 空白不算重复
 settings-similar-ignore-blank-hint = 开启时，最终用于查重的正文为空白的文档（包括只有空大纲块，或全部内容都被 tine.ignore-duplicates 块排除的文档）不参与重复文档检测和相似文档总览；关闭后空白文档会按完全重复参与分组。
+settings-ui-similar-page-rows = 页面名下相似文档
+settings-similar-row-exact = 显示完全重复
+settings-similar-row-exact-hint = 是否在所有页面标题下显示“完全重复”一行。关闭后全局隐藏；也可用页面属性 tine.hide-similar-exact 只隐藏当前页。
+settings-similar-row-near = 显示几乎重复
+settings-similar-row-near-hint = 是否在所有页面标题下显示“几乎重复”一行。关闭后全局隐藏；也可用页面属性 tine.hide-similar-near 只隐藏当前页。
+settings-similar-row-name = 显示文档名相似
+settings-similar-row-name-hint = 是否在所有页面标题下显示“文档名相似”一行。关闭后全局隐藏；也可用页面属性 tine.hide-similar-name 只隐藏当前页。
+settings-similar-row-topic = 显示主题相近
+settings-similar-row-topic-hint = 是否在所有页面标题下显示“主题相近”一行。关闭后全局隐藏；也可用页面属性 tine.hide-similar-topic 只隐藏当前页。
 
 settings-scanning = 正在扫描…
 
@@ -991,6 +1000,8 @@ toast-save-collapse-guide-line-always-fold-failed = 无法保存点击缩进线�
 settings-could-not-load-collapse-guide-line-always-fold = 无法读取点击缩进线折叠偏好。
 toast-save-similar-ignore-blank-failed = 无法保存“空白不算重复”设置。
 settings-could-not-load-similar-ignore-blank = 无法读取“空白不算重复”设置。
+toast-save-similar-row-visible-failed = 无法保存页面名下相似文档显示设置。
+settings-could-not-load-similar-row-visible = 无法读取页面名下相似文档显示设置。
 toast-save-image-max-width-failed = 无法保存图片最大宽度设置。
 toast-save-flatten-outline-failed = 无法保存大纲拉平偏好。
 toast-save-right-sidebar-enabled-failed = 无法保存侧边栏开关偏好。

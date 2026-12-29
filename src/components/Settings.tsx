@@ -95,7 +95,7 @@ import { autoHideHorizontalScrollbars, autoHideScrollbars, scrollbarRevealOnPres
 import { flattenOutline, setFlattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft, setCollapseToggleHoverLeft } from "../collapseToggleSetting";
 import { collapseGuideLineAlwaysFold, setCollapseGuideLineAlwaysFold } from "../collapseGuideSetting";
-import { ignoreBlankDuplicates, setIgnoreBlankDuplicates } from "../similarSettings";
+import { ignoreBlankDuplicates, setIgnoreBlankDuplicates, SIMILAR_ROW_CONTROLS, similarRowVisible, setSimilarRowVisible } from "../similarSettings";
 import { FlattenOutlineSettings } from "./FlattenOutlineSettings";
 import { ContextCycleSettings } from "./ContextCycleSettings";
 import { ThemeChoice } from "./ThemeChoice";
@@ -1566,6 +1566,20 @@ function FilesTab(props: { search: string }): JSX.Element {
       >
         <Toggle on={ignoreBlankDuplicates()} onClick={() => setIgnoreBlankDuplicates(!ignoreBlankDuplicates())} />
       </Field>
+      <div class="settings-section">{t("settings-ui-similar-page-rows")}</div>
+      <For each={SIMILAR_ROW_CONTROLS}>
+        {(row) => {
+          const descriptor = settings[`settings-similar-row-${row.id}`];
+          return (
+            <Field
+              setting={descriptor}
+              hint={<><Rich message={settingHint(descriptor)} /></>}
+            >
+              <Toggle on={similarRowVisible(row.id)} onClick={() => setSimilarRowVisible(row.id, !similarRowVisible(row.id))} />
+            </Field>
+          );
+        }}
+      </For>
       <div class="settings-section">{t("settings-ui-asset-names")}</div>
       <Field
         setting={settings["settings-ui-new-asset-filename"]}

@@ -209,4 +209,34 @@ describe("properties panel — arbitrary keys (GH #164)", () => {
       dispose();
     }
   });
+
+  it("toggles the hide-similar page property presets", async () => {
+    loadPage("Notes", null);
+    openPageProps("Notes", 20, 20);
+    const { host, dispose } = mount(() => <PageProps />);
+    try {
+      await tick();
+      expect(fieldLabels(host)).toEqual(expect.arrayContaining([
+        "Hide exact duplicates",
+        "Hide nearly identical pages",
+        "Hide similar-name pages",
+        "Hide related-topic pages",
+      ]));
+      const row = [...host.querySelectorAll<HTMLElement>(".pp-field.pp-bool")]
+        .find((field) => field.querySelector(".pp-label")?.textContent === "Hide nearly identical pages")!;
+      const checkbox = row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(checkbox.checked).toBe(false);
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+      expect(readPageProperty("Notes", "tine.hide-similar-near")).toBe("true");
+      expect(readPageProperty("Notes", "tine.hide-similar-exact")).toBeNull();
+      checkbox.checked = false;
+      checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+      expect(readPageProperty("Notes", "tine.hide-similar-near")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });

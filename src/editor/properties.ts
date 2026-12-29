@@ -25,6 +25,14 @@ const UI_MESSAGES = {
   "editor-an-emoji-character-shown-with-the-title": msg("editor-an-emoji-character-shown-with-the-title"),
   "editor-public": msg("editor-public"),
   "editor-include-this-page-when-exporting-publishing-public-pages": msg("editor-include-this-page-when-exporting-publishing-public-pages"),
+  "editor-hide-similar-exact": msg("editor-hide-similar-exact"),
+  "editor-hide-similar-exact-hint": msg("editor-hide-similar-exact-hint"),
+  "editor-hide-similar-near": msg("editor-hide-similar-near"),
+  "editor-hide-similar-near-hint": msg("editor-hide-similar-near-hint"),
+  "editor-hide-similar-name": msg("editor-hide-similar-name"),
+  "editor-hide-similar-name-hint": msg("editor-hide-similar-name-hint"),
+  "editor-hide-similar-topic": msg("editor-hide-similar-topic"),
+  "editor-hide-similar-topic-hint": msg("editor-hide-similar-topic-hint"),
 };
 
 /** Native accepted line grammar; callers choose placement and authoring policy. */
@@ -538,4 +546,8 @@ export const PAGE_PROP_SPECS: PagePropSpec[] = [
   { key: "title", get label() { return render(UI_MESSAGES["editor-display-title"]); }, get hint() { return render(UI_MESSAGES["editor-override-the-shown-title-the-file-name-stays-the-same"]); }, kind: "text" },
   { key: "icon", get label() { return render(UI_MESSAGES["editor-icon"]); }, get hint() { return render(UI_MESSAGES["editor-an-emoji-character-shown-with-the-title"]); }, kind: "text" },
   { key: "public", get label() { return render(UI_MESSAGES["editor-public"]); }, get hint() { return render(UI_MESSAGES["editor-include-this-page-when-exporting-publishing-public-pages"]); }, kind: "bool" },
+  { key: "tine.hide-similar-exact", get label() { return render(UI_MESSAGES["editor-hide-similar-exact"]); }, get hint() { return render(UI_MESSAGES["editor-hide-similar-exact-hint"]); }, kind: "bool" },
+  { key: "tine.hide-similar-near", get label() { return render(UI_MESSAGES["editor-hide-similar-near"]); }, get hint() { return render(UI_MESSAGES["editor-hide-similar-near-hint"]); }, kind: "bool" },
+  { key: "tine.hide-similar-name", get label() { return render(UI_MESSAGES["editor-hide-similar-name"]); }, get hint() { return render(UI_MESSAGES["editor-hide-similar-name-hint"]); }, kind: "bool" },
+  { key: "tine.hide-similar-topic", get label() { return render(UI_MESSAGES["editor-hide-similar-topic"]); }, get hint() { return render(UI_MESSAGES["editor-hide-similar-topic-hint"]); }, kind: "bool" },
 ];
