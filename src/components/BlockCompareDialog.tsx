@@ -72,13 +72,13 @@ function outlineText(
 ): string {
   const parts: string[] = [];
   for (const row of rows) {
-    const indent = "\t".repeat(row.depth);
     const text = drafts[row.id] ?? row.original;
     const cached = cache?.get(row.id);
     if (cached && cached.text === text) {
       parts.push(cached.part);
       continue;
     }
+    const indent = "\t".repeat(row.depth);
     const part = text
       .split("\n")
       .map((line, index) => `${indent}${index === 0 ? "- " : "  "}${line}`)
