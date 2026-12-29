@@ -795,16 +795,10 @@ impl SimilarIndex {
         let count = self.pages.len();
         let mut parent: Vec<usize> = (0..count).collect();
         let mut near_pairs = PairBits::new(count);
+        let prepared = self.content_index.get_or_init(|| BatchContentIndex::build(&self.pages));
 
         // Exact copies: one linear grouping instead of checking every pair.
-        let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::new();
-        for (index, page) in self.pages.iter().enumerate() {
-            exact_groups
-                .entry((page.exact_hash, page.body_chars))
-                .or_default()
-                .push(index as u32);
-        }
-        for members in exact_groups.values() {
+        for members in prepared.exact_groups.values() {
             if members.len() < 2 {
                 continue;
             }
@@ -820,7 +814,6 @@ impl SimilarIndex {
                 }
             }
         }
-        drop(exact_groups);
 
         // Near candidates: any pair that shares a block hash, or whose MinHash
         // signatures already reach the near threshold. This is complete for
@@ -828,13 +821,7 @@ impl SimilarIndex {
         // and a MinHash match alone clears the threshold.
         let mut candidate_bits = PairBits::new(count);
         let mut candidates: Vec<(u32, u32)> = Vec::new();
-        let mut block_postings: HashMap<u64, Vec<u32>> = HashMap::new();
-        for (index, page) in self.pages.iter().enumerate() {
-            for &block in page.blocks.keys() {
-                block_postings.entry(block).or_default().push(index as u32);
-            }
-        }
-        for postings in block_postings.values() {
+        for postings in prepared.block_postings.values() {
             if postings.len() < 2 {
                 continue;
             }
@@ -851,31 +838,12 @@ impl SimilarIndex {
                 }
             }
         }
-        drop(block_postings);
-
         // MinHash candidates: two signatures can only reach the near threshold
         // when they agree on at least `min_equal` of the K positions. Partition
         // the positions into K - min_equal + 1 disjoint bands: by pigeonhole,
         // any such pair shares an identical band, so grouping pages per band
         // finds every candidate without an all-pairs O(pages^2 * K) scan.
-        let min_equal = (NEAR_THRESHOLD * MINHASH_K as f32).ceil() as usize;
-        let band_count = MINHASH_K.saturating_sub(min_equal) + 1;
-        let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
-            (0..band_count).map(|_| HashMap::new()).collect();
-        for (index, page) in self.pages.iter().enumerate() {
-            let Some(signature) = &page.minhash else {
-                continue;
-            };
-            for (band, bucket) in band_buckets.iter_mut().enumerate() {
-                let start = band * MINHASH_K / band_count;
-                let end = (band + 1) * MINHASH_K / band_count;
-                bucket
-                    .entry(minhash_band_key(signature, start, end))
-                    .or_default()
-                    .push(index as u32);
-            }
-        }
-        for bucket in &band_buckets {
+        for bucket in &prepared.band_buckets {
             for postings in bucket.values() {
                 if postings.len() < 2 {
                     continue;
@@ -913,7 +881,6 @@ impl SimilarIndex {
                 }
             }
         }
-        drop(band_buckets);
 
         for &(left, right) in &candidates {
             let i = left as usize;
@@ -934,15 +901,7 @@ impl SimilarIndex {
         // Topic pairs: exact sparse cosine via an inverted term index. Terms
         // are visited in ascending order so the accumulated dot product keeps
         // the same summation order as `cosine`.
-        let mut term_postings: HashMap<u64, Vec<(u32, f32)>> = HashMap::new();
-        for (index, page) in self.pages.iter().enumerate() {
-            for &(term, weight) in &page.vector {
-                term_postings
-                    .entry(term)
-                    .or_default()
-                    .push((index as u32, weight));
-            }
-        }
+        let term_postings = &prepared.term_postings;
         let mut term_keys: Vec<u64> = term_postings.keys().copied().collect();
         term_keys.sort_unstable();
         let mut topics: Vec<(f32, usize, usize)> = Vec::new();
@@ -1017,7 +976,6 @@ impl SimilarIndex {
                 }
             }
         }
-        drop(term_postings);
         drop(term_keys);
         drop(near_pairs);
 
@@ -1234,7 +1192,7 @@ struct BatchContentIndex {
     exact_groups: HashMap<(u64, u32), Vec<u32>>,
     band_buckets: Vec<HashMap<u64, Vec<u32>>>,
     band_count: usize,
-    term_postings: HashMap<u64, Vec<u32>>,
+    term_postings: HashMap<u64, Vec<(u32, f32)>>,
 }
 
 impl BatchContentIndex {
@@ -1245,7 +1203,7 @@ impl BatchContentIndex {
         let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::new();
         let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
             (0..band_count).map(|_| HashMap::new()).collect();
-        let mut term_postings: HashMap<u64, Vec<u32>> = HashMap::new();
+        let mut term_postings: HashMap<u64, Vec<(u32, f32)>> = HashMap::new();
         for (index, page) in pages.iter().enumerate() {
             let index = index as u32;
             exact_groups
@@ -1265,8 +1223,8 @@ impl BatchContentIndex {
                         .push(index);
                 }
             }
-            for &(term, _) in &page.vector {
-                term_postings.entry(term).or_default().push(index);
+            for &(term, weight) in &page.vector {
+                term_postings.entry(term).or_default().push((index, weight));
             }
         }
         Self {
@@ -1320,7 +1278,7 @@ impl BatchContentIndex {
                 let Some(postings) = self.term_postings.get(&term) else {
                     continue;
                 };
-                for &raw in postings {
+                for &(raw, _) in postings {
                     let index = raw as usize;
                     if scratch.term_counts[index] == 0 {
                         scratch.touched_terms.push(raw);
