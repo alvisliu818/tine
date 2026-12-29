@@ -64,6 +64,7 @@ conflict-resolution-apply-all-suggested = Apply all suggested
 conflict-resolution-keep-both-everywhere = Keep both everywhere
 
 conflict-resolution-show-unchanged = show unchanged
+conflict-resolution-show-more-rows = Show { $count } more rows
 
 conflict-resolution-the-page-s-own-properties-differ-keep = The page’s own properties differ. Keep
 

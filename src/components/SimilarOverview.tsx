@@ -537,6 +537,25 @@ function OverviewDialog(): JSX.Element {
     setMergeError(null);
     setMergeProgress(null);
     let navigated = false;
+    const snapshotOwner = bindingOwner();
+    let snapshotId = snapshotOwner ? await snapshotBeforeMerge(snapshotOwner) : null;
+    const rollback = async (): Promise<boolean> => {
+      if (!snapshotId || !snapshotOwner) return false;
+      const restored = await restoreMerge(snapshotOwner, snapshotId);
+      const id = snapshotId;
+      snapshotId = null;
+      if (restored) {
+        pushToast(t("similar-merge-all-rolled-back"), "info");
+      } else {
+        await discardMergeSnapshot(snapshotOwner, id);
+      }
+      return restored;
+    };
+    const finishSnapshot = async () => {
+      const id = snapshotId;
+      snapshotId = null;
+      if (id && snapshotOwner) await discardMergeSnapshot(snapshotOwner, id);
+    };
     try {
       const outcome = await renameOrMergePage(
         source.name,
@@ -552,16 +571,19 @@ function OverviewDialog(): JSX.Element {
         true,
       );
       if (outcome === "cancelled") {
+        await finishSnapshot();
         if (!navigated) setMerging(false);
         return;
       }
       const message = renameOutcomeMessage(outcome, source.name, keep.name);
       if (message) {
+        await rollback();
         pushToast(message, "error");
         if (!navigated) setMerging(false);
         return;
       }
       if (outcome === "merged" || outcome === "renamed") {
+        await finishSnapshot();
         forgetSimilarPage(source);
         if (!navigated) {
           closeSimilarOverview();
@@ -571,7 +593,9 @@ function OverviewDialog(): JSX.Element {
         return;
       }
       if (!navigated) setMerging(false);
+      await finishSnapshot();
     } catch (error) {
+      await rollback();
       if (!navigated) {
         setMerging(false);
         setMergeError(t("similar-merge-failed", { error: String(error) }));

@@ -249,6 +249,17 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
   const pending = createMemo(() => collectRows(diffValue()?.rows ?? []));
   const suggestedCount = createMemo(() => countSuggestions(diffValue()?.rows ?? []));
   const rows = createMemo(() => visibleDiffRows(diffValue()?.rows ?? [], showUnchanged()));
+  // Large conflict bodies render in bounded chunks; navigation expands the
+  // chunk when it targets a row that has not been mounted yet.
+  const CONFLICT_ROW_STEP = 200;
+  const CONFLICT_ROW_INITIAL = 100;
+  const [rowLimit, setRowLimit] = createSignal(CONFLICT_ROW_INITIAL);
+  createEffect(() => {
+    rows();
+    setRowLimit(CONFLICT_ROW_INITIAL);
+  });
+  const shownRows = createMemo(() => rows().slice(0, rowLimit()));
+  const hiddenRowCount = createMemo(() => Math.max(0, rows().length - shownRows().length));
   const setDecision = (id: string, d: MergeDecision) => setDecisions((m) => ({ ...m, [id]: d }));
   const setAll = (d: MergeDecision) => {
     const next: Record<string, MergeDecision> = {};
@@ -269,10 +280,19 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
     if (!list.length) return;
     const at = (cursor() + delta + list.length) % list.length;
     setCursor(at);
-    const el = root?.querySelector(`[data-row-id="${CSS.escape(list[at].id)}"]`);
-    el?.scrollIntoView({ block: "center" });
-    el?.classList.add("page-conflict-row-focus");
-    window.setTimeout(() => el?.classList.remove("page-conflict-row-focus"), 900);
+    const focus = () => {
+      const el = root?.querySelector(`[data-row-id="${CSS.escape(list[at].id)}"]`);
+      el?.scrollIntoView({ block: "center" });
+      el?.classList.add("page-conflict-row-focus");
+      window.setTimeout(() => el?.classList.remove("page-conflict-row-focus"), 900);
+    };
+    const indexInRows = rows().findIndex((item) => item.row.id === list[at].id);
+    if (indexInRows >= rowLimit()) {
+      setRowLimit(indexInRows + 1);
+      queueMicrotask(focus);
+    } else {
+      focus();
+    }
   };
 
   // GH #875: an identical copy holds nothing to decide; the native side trashes
@@ -538,7 +558,7 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
               <span>{labels().theirs}</span>
             </div>
             <div class="page-conflict-rows">
-              <For each={rows()}>
+              <For each={shownRows()}>
                 {(item) => (
                   <DiffRowView
                     row={item.row}
@@ -550,6 +570,14 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
                   />
                 )}
               </For>
+              <Show when={hiddenRowCount() > 0}>
+                <button
+                  type="button"
+                  class="settings-btn page-conflict-load-more"
+                  data-conflict-load-more
+                  onClick={() => setRowLimit((limit) => limit + CONFLICT_ROW_STEP)}
+                >{t("conflict-resolution-show-more-rows", { count: hiddenRowCount() })}</button>
+              </Show>
             </div>
             <Show when={d().pre_differs}>
               <div class="sync-merge-preblock">

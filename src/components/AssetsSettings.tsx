@@ -621,14 +621,43 @@ export function AssetsTab(): JSX.Element {
     if (confirmed.kind === "stale" || !confirmed.value) return;
     if (!bindingCurrent(binding)) return;
     setMergeBusy(true);
+    let snapshotId: string | null = null;
     try {
       if (!(await flushAll())) {
         if (alive) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
         return;
       }
+      const assetNames = [keeper, ...others];
+      const createSnapshot = backend().createMergeSnapshot;
+      if (typeof createSnapshot === "function") {
+        try {
+          const created = await writeOwned(owner, createSnapshot.call(backend(), assetNames));
+          if (created.kind === "current") snapshotId = created.value;
+        } catch { /* merge proceeds without rollback if snapshot creation fails */ }
+      }
       const result = await writeOwned(owner, backend().mergeDuplicateAssets(keeper, others, binding.backendGeneration));
       if (result.kind === "stale") return;
-      const outcome = result.value;
+      let outcome = result.value;
+      if (outcome.failed.length > 0 && snapshotId) {
+        const restore = backend().restoreMergeSnapshot;
+        if (typeof restore === "function") {
+          try {
+            const restored = await writeOwned(owner, restore.call(backend(), snapshotId));
+            if (restored.kind === "current") {
+              snapshotId = null;
+              outcome = { ...outcome, trashed: [], rewrittenPages: 0, rewrittenLinks: 0, kept: [] };
+              pushToast(msg("settings-ui-duplicate-merge-rolled-back"), "info");
+            }
+          } catch { /* keep the per-item failure report */ }
+        }
+      }
+      if (snapshotId) {
+        const discard = backend().discardMergeSnapshot;
+        if (typeof discard === "function") {
+          try { await writeOwned(owner, discard.call(backend(), snapshotId)); } catch { /* best-effort cleanup */ }
+        }
+        snapshotId = null;
+      }
       refreshDuplicateAssetIndex();
       try {
         const rescanned = await readOwned(owner, backend().listDuplicateAssets());

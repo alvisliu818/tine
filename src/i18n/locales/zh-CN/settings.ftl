@@ -855,6 +855,7 @@ settings-ui-duplicate-merge-done = 已保留 { $keeper }：将 { $count } 个副
 settings-ui-duplicate-merge-kept = 改写后仍有 { $count } 个副本被引用，已保留。
 settings-ui-duplicate-merge-failed = { $count } 个副本未能移入回收站。
 settings-ui-duplicate-merge-error = 无法合并重复资源：{ $value1 }
+settings-ui-duplicate-merge-rolled-back = 合并失败，已把受影响的页面和资源回滚到合并前快照。
 settings-ui-clean-all-duplicate-copies = 清理全部冗余副本（{ $count }）
 settings-ui-duplicate-merge-all = 合并全部重复组（{ $count }）
 settings-ui-duplicate-merge-all-title = 每个重复组保留一份（优先被页面引用的第一份，否则按文件名排序的第一份），把所有页面链接改写为该副本，并将其余副本移入可恢复回收站。

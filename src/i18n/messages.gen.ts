@@ -500,6 +500,7 @@ export interface MessageArgs {
   "conflict-resolution-resolve-this-page-s-save-conflict-first-then": {};
   "conflict-resolution-resolved-the-conflict-in": { "page_name": string | number };
   "conflict-resolution-review-count": { "count": string | number };
+  "conflict-resolution-show-more-rows": { "count": string | number };
   "conflict-resolution-show-unchanged": {};
   "conflict-resolution-still-has-unresolved-conflicts": { "page": string | number };
   "conflict-resolution-suggested-summary": { "suggested": string | number; "total": string | number };
@@ -3281,6 +3282,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-merge-keeper-badge": {};
   "settings-ui-duplicate-merge-kept": { "count": string | number };
   "settings-ui-duplicate-merge-ok": {};
+  "settings-ui-duplicate-merge-rolled-back": {};
   "settings-ui-duplicate-merge-title": {};
   "settings-ui-duplicate-pages": {};
   "settings-ui-edit": {};

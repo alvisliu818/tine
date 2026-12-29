@@ -61,6 +61,7 @@ conflict-resolution-apply-all-suggested = 应用全部建议
 conflict-resolution-keep-both-everywhere = 全部保留两方内容
 
 conflict-resolution-show-unchanged = 显示未更改的内容
+conflict-resolution-show-more-rows = 再显示 { $count } 行
 
 conflict-resolution-the-page-s-own-properties-differ-keep = 页面本身的属性不同。保留
 

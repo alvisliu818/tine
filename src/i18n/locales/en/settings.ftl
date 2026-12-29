@@ -605,6 +605,7 @@ settings-ui-duplicate-merge-done = Kept { $keeper }: moved { $count } copies to 
 settings-ui-duplicate-merge-kept = { $count } copies were still referenced after the rewrite and were kept.
 settings-ui-duplicate-merge-failed = { $count } copies could not be moved to trash.
 settings-ui-duplicate-merge-error = Couldn't merge duplicate assets: { $value1 }
+settings-ui-duplicate-merge-rolled-back = The merge failed; affected pages and assets were rolled back to the pre-merge snapshot.
 settings-ui-clean-all-duplicate-copies = Clean redundant copies ({ $count })
 settings-ui-duplicate-merge-all = Merge all groups ({ $count })
 settings-ui-duplicate-merge-all-title = Keep one copy per duplicate group (the first referenced copy, otherwise the first file), rewrite every page link to it and move the other copies to the recoverable trash.
