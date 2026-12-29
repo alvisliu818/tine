@@ -27,7 +27,7 @@
 | COMPARE | 块与块比较 | 块右键“选择以进行比较”，其他块右键“与已选块进行比较”或“改选此块以进行比较”；比较左右块及全部后代节点，按树深度对齐并可在分栏中直接修改后代块正文；顶部右侧文字按钮提供“仅显示差异 / 标签页打开 / 窗口打开”，仅显示差异过滤左右分栏并自动滚动到首处差异；保存按页合并为单个撤销单元，比较期间内容或子结构变化时拒绝覆盖并提示重新打开 |
 | IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录 |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动；块右键“Git 历史”按块 `id` 列出包含该块（含全部后代块）的版本并对比块子树差异；无持久化 `id::` 的块按跨版本上下文对齐追踪同一块（支持兄弟插入/删除、移动父级、父块改写、页面删除恢复与合并分支） |
-| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单内联展开不被裁剪 |
+| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单内联展开不被裁剪；默认主题英文 Cascadia Code、中文霞鹜文楷，代码块字号调大为 1em（与正文同号） |
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
@@ -483,6 +483,13 @@
   - 设置值通过设备偏好 `recent_commands_enabled`（bool，默认 true）与 `recent_commands_limit`（string，数值或 `all`，默认 `10`）持久化并在启动时读取；最近命令列表按设备保存在 `localStorage` 键 `tine.recent-commands.v1`（`{version:1, ids:[...]}`），刷新/重启保留，写入失败不阻断命令执行。
 - 实现提交：`6ece345`（`src/recentCommands.ts`、`src/components/QuickSwitcher.tsx`、`src/components/Settings.tsx`、`src/components/settingDefinitions.ts`、`src/i18n/*`、`src/recentCommands.test.ts`、`src/components/QuickSwitcher.recentCommands.test.tsx`、`src/components/Settings.recentCommands.test.tsx`）。
 
+### REQ-UI-06 默认主题字体与代码块字号
+
+- 默认主题的正文、界面与标题字体栈按语言分工：英文（拉丁字符）优先 `Cascadia Code`，中文回退 `霞鹜文楷`（`LXGW WenKai`），两者未安装时继续回退 `Inter` 与系统字体；编辑态输入框/块编辑器使用同一文字栈（仍排在 emoji 字体之前）。
+- 代码与等宽文本优先 `Cascadia Code`，中文回退 `霞鹜文楷等宽`（`LXGW WenKai Mono`），再回退 `霞鹜文楷`、`MonoLisa`、`Fira Code` 等系统等宽字体；代码块编辑 textarea、公式/计算编辑器共用同一等宽回退栈。
+- 代码块字号从 `0.86em` 调大到 `1em`（与正文同号，默认 16px），覆盖阅读态代码卡片、textarea 代码编辑、CM6 代码编辑及行号槽（gutter），使阅读与编辑时字号一致。
+- 实现提交：`0cdd08d`（`src/styles/theme.css`、`src/styles/editableEmoji.css`、`src/styles/app.css`、`src/components/cm6-editor.css`、`docs/contracts/theme-tokens.md`、`crates/tine-guide/src/templates/customize-look.md`、`src/styles/cm6LineHeight.test.ts`、`src/editableEmojiFont.test.ts`、`src/interFont.test.ts`、`CHANGELOG.md`）。
+
 ---
 
 ## 11. 侧栏收藏树
@@ -661,6 +668,7 @@
 | `40d6f6f` | REQ-SIMILAR-01 页面标题下四类相似行支持页面属性按页隐藏与设置页全局关闭（默认全部显示，不影响索引、对比、合并和忽略恢复） |
 | `3331206` | REQ-UI-04 页面标题改名复用普通标题元素，长标题自然换行、自动增高且编辑时字体/间距/布局与普通态一致 |
 | `6ece345` | REQ-UI-05 命令面板记忆最近命令：空查询显示最近分组、去重排序，设置提供开关、1–100 条数输入与全部记忆并持久化 |
+| `0cdd08d` | REQ-UI-06 默认主题字体（英文 Cascadia Code、中文霞鹜文楷）与代码块字号统一调大为 1em |
 
 ---
 
@@ -914,3 +922,4 @@
 - 2026-12-29：新增 REQ-UI-05 命令面板记忆最近命令：命令面板空查询时顶部显示 `Recent commands`（最近优先、去重），下方 `Commands` 排除重复项；Settings → Editor → Advanced 增加“记住最近命令”开关、条数数字输入（默认 10，1–100）与“全部记忆”选项，关闭开关停止记录并清除历史，设置通过设备偏好持久化，历史保存于本设备 `localStorage`。实现提交 `6ece345`。在独立测试图谱与专用测试虚拟桌面启动 Tine 调试版（Vite + 真实 WebView2）通过 CDP 实测：执行命令后重新打开命令面板显示最近分组且不重复；数字改 2 后立即裁剪历史为 2 条并把被裁命令放回 Commands；勾选“全部记忆”禁用数字输入并保留 3 条以上最近记录；关闭开关禁用数字与复选框、空查询不显示最近分组且执行命令不再记录，重新开启后历史为空并重新记录；页面重载后最近命令与设置值（开关开启、条数 2、未勾选全部记忆）均保持；中文/英文/波斯语新文案、i18n 派生文件与设置清单已更新。测试：`npx tsc --noEmit`、最近命令逻辑 4 项、命令面板 3 项、设置页 1 项及既有 QuickSwitcher 55 项、Settings.descriptors 8 项、i18n 12 项、settingsInventory 1 项、preferenceWrites 9 项通过（`zh-CN.test.ts` 存在与本次无关的既有 22 条陈旧翻译键失败，`lateLanding.guard.test.ts` 存在与本次无关的既有后端方法分类失败）。
 - 2026-12-29：应用户确认对真实图谱 `E:\HOME\BaiduSyncdisk\Tine` 做数据侧适配（无代码提交）：备份后将 2867 个页面/日记 Markdown 的 YAML frontmatter（含 1 个被 Markdown 导入包成列表块的伪 YAML）批量转换为 Tine 原生 `key:: value` 页面属性格式，已有原生属性优先保留、重复 YAML 键取最后值、列表属性转逗号分隔；迁移后残留 YAML 属性为 0。设备 `tine-settings.json` 的 `page_properties_format` 设为 `"tine"`。针对官方 Tine Beta 0.10.0-beta.4 不解析图谱内原生 HTML `<img src="../assets/...">` 相对路径的问题（隔离对照中 HTML 图 `naturalWidth=0`，改为 Markdown 图片后正常加载），将全库 11 个页面共 56 处指向图谱资源的原生 HTML 图片引用转换为 Tine 原生 Markdown 图片语法（仅换标签、相对路径不变）；其中“尚硅谷大模型项目之掌柜问数”页面转换 7 处，该页 28 条相对路径图片引用均有效，隔离的官方 Beta 0.10.0-beta.4 实例中页面属性面板显示正常、目标图片 `image-20260121223015280` 正常加载（1008×288）。迁移前原文件备份位于 `%TEMP%\tine-properties-migrate\backup-pages-journals.zip`；测试实例已关闭、真实配置已恢复、临时文件已清理。
 - 2026-12-29：基于最新代码基线 `4a94a36` 重新打包 Windows 免安装便携版与 Android arm64 调试 APK，校验全部桌面 exe 入口（含实际 ZIP 解压 exe）大小 67,058,688 字节且 SHA-256 一致、版本均为 `tine 0.10.0-beta.2`；解压后的实际便携 exe 在隔离图谱与专用隐藏桌面真实 WebView2 中验证命令面板最近命令分组生效。Android APK 核验包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`、arm64 单库、debug 签名证书指纹、v2 签名与最新内嵌前端资源均正确，产物清单与哈希见「最近交付记录」。
+- 2026-12-29：新增 REQ-UI-06 并配置 Tine 默认主题字体与代码块字号：正文/界面标题英文优先 Cascadia Code、中文回退霞鹜文楷（未安装时继续回退 Inter 与系统字体），编辑态输入框/块编辑器使用同一文字栈；代码与等宽文本英文 Cascadia Code、中文回退霞鹜文楷等宽，代码块阅读卡片、textarea 编辑、CM6 编辑及行号槽字号统一由 0.86em 调大到 1em（与正文同号）。实现提交 `0cdd08d`。在独立测试图谱与专用测试虚拟桌面启动 Tine 调试版（Vite 最新前端 + 真实 WebView2）通过 CDP 实测：段落平台字体为 LXGW WenKai（中文 18 字形）+ Cascadia Code（英文 52 字形）；阅读态代码块与 CM6 编辑态字号均为 16px（正文 16px），代码中文注释使用 LXGW WenKai Mono；`npx tsc --noEmit`、主题/样式 34 个测试文件 277 项、指南相关 7 个测试文件 85 项全部通过。
