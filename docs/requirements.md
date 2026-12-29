@@ -828,3 +828,4 @@
 - 2026-12-29：继续完善 REQ-PERF-01：块资源引用扫描改为 ASCII 大小写不敏感就地查找 assets/ 前缀，去掉整段 raw.toLowerCase 副本与每引用一次 chunk slice；文件名直接从原串切片。
 - 2026-12-29：继续完善 REQ-PERF-01：资源名折叠增加纯 ASCII 快路径并手动去首尾斜杠，去掉正则替换及多余的 upper/lower/NFC 分配，非 ASCII 仍保留原折叠链。
 - 2026-12-29：继续完善 REQ-PERF-01：块重复资源查找改为并行 refs/foldedRefs 数组索引遍历，去掉每个引用一个临时对象和引用键数组。
+- 2026-12-29：继续完善 REQ-PERF-01：ignores_duplicates 属性值判断改用 eq_ignore_ascii_case，不再为命中 ignore-duplicates 的块分配小写字符串。

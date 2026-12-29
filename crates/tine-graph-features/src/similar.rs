@@ -2402,10 +2402,13 @@ fn hash_only_block(text: &str) -> bool {
 fn ignores_duplicates(block: &DocBlock) -> bool {
     block.properties().iter().any(|(key, value)| {
         tine_core::doc::property_key_norm(key) == IGNORE_DUPLICATES_PROPERTY
-            && !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "false" | "no" | "0" | "off"
-            )
+            && !{
+                let value = value.trim();
+                value.eq_ignore_ascii_case("false")
+                    || value.eq_ignore_ascii_case("no")
+                    || value == "0"
+                    || value.eq_ignore_ascii_case("off")
+            }
     })
 }
 
