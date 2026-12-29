@@ -457,28 +457,23 @@ pub fn duplicate_assets_filtered_with_cache(
             format!("assets/{name}: {}", error.message),
         ));
     }
-    let pdf_area_folders: HashSet<String> = listing
-        .files
-        .iter()
-        .filter_map(|entry| {
-            tine_core::pdf::sidecar_key(&entry.rel)
-                .map(tine_core::asset_refs::live_key)
-                .filter(|key| !key.is_empty())
-        })
-        .collect();
-    let target_sizes: Option<HashSet<u64>> = targets.as_ref().map(|targets| {
-        listing
-            .files
-            .iter()
-            .filter_map(|entry| {
-                if !targets.contains(&entry.rel) || entry.rel.starts_with('.') {
-                    return None;
+    let mut pdf_area_folders: HashSet<String> = HashSet::new();
+    let mut target_sizes: Option<HashSet<u64>> = targets.as_ref().map(|_| HashSet::new());
+    for entry in &listing.files {
+        if let Some(key) = tine_core::pdf::sidecar_key(&entry.rel)
+            .map(tine_core::asset_refs::live_key)
+            .filter(|key| !key.is_empty())
+        {
+            pdf_area_folders.insert(key);
+        }
+        if let (Some(targets), Some(sizes)) = (&targets, target_sizes.as_mut()) {
+            if targets.contains(&entry.rel) && !entry.rel.starts_with('.') {
+                if let Some(size) = entry.meta.as_ref().map(|meta| meta.len).filter(|size| *size > 0) {
+                    sizes.insert(size);
                 }
-                let size = entry.meta.as_ref()?.len;
-                (size > 0).then_some(size)
-            })
-            .collect()
-    });
+            }
+        }
+    }
     if target_sizes.as_ref().is_some_and(HashSet::is_empty) {
         return Ok((Vec::new(), false));
     }
