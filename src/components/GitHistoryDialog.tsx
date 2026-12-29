@@ -13,6 +13,17 @@ const WORKTREE_KEY = "\u0000worktree";
 const DIFF_RENDER_STEP = 200;
 const HISTORY_VERSION_PAGE_SIZE = 100;
 const HISTORY_VERSION_PAGE_STEP = 200;
+const VERSION_CONTENT_CACHE_LIMIT = 16;
+const DIFF_CACHE_LIMIT = 8;
+
+function cacheSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 interface CompareState {
   loading: boolean;
@@ -141,7 +152,7 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
       request = readVersion.call(target, props.target.path, version.rev);
     }
     return request.then((content) => {
-      contentCache.set(key, content);
+      cacheSet(contentCache, key, content, VERSION_CONTENT_CACHE_LIMIT);
       return content;
     });
   };
@@ -204,7 +215,7 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     ]).then(([oldAnswer, newAnswer]) => {
       if (token !== compareSerial || oldAnswer.kind === "stale" || newAnswer.kind === "stale") return;
       const diff = diffLines(oldAnswer.value.text, newAnswer.value.text);
-      diffCache.set(diffKey, diff);
+      cacheSet(diffCache, diffKey, diff, DIFF_CACHE_LIMIT);
       setCompareState({
         loading: false,
         older: pair.older,
