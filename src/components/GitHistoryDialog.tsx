@@ -110,16 +110,29 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   let compareSerial = 0;
 
   const versions = () => history()?.versions ?? [];
+  const blockId = () => props.target.kind === "block" ? props.target.blockId ?? null : null;
 
   const loadVersion = (version: GitHistoryVersion): Promise<PageGitFileContent> => {
     const key = versionKey(version);
     const cached = contentCache.get(key);
     if (cached) return Promise.resolve(cached);
-    const readVersion = backend().pageGitVersion;
-    if (typeof readVersion !== "function") {
-      return Promise.reject(new Error(t("git-history-unsupported")));
+    const target = backend();
+    const durable = blockId();
+    let request: Promise<PageGitFileContent>;
+    if (durable) {
+      const readVersion = target.blockGitVersion;
+      if (typeof readVersion !== "function") {
+        return Promise.reject(new Error(t("git-history-unsupported")));
+      }
+      request = readVersion.call(target, props.target.path, durable, version.rev);
+    } else {
+      const readVersion = target.pageGitVersion;
+      if (typeof readVersion !== "function") {
+        return Promise.reject(new Error(t("git-history-unsupported")));
+      }
+      request = readVersion.call(target, props.target.path, version.rev);
     }
-    return readVersion.call(backend(), props.target.path, version.rev).then((content) => {
+    return request.then((content) => {
       contentCache.set(key, content);
       return content;
     });
@@ -211,14 +224,19 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
       root: () => root ?? null,
       dismiss: () => { closeGitHistory(); return true; },
     }));
-    const readHistory = backend().pageGitHistory;
+    const targetBackend = backend();
+    const durable = blockId();
+    const readHistory = durable ? targetBackend.blockGitHistory : targetBackend.pageGitHistory;
     if (typeof readHistory !== "function") {
       setLoading(false);
       setLoadError(t("git-history-unsupported"));
       return;
     }
     const token = ++loadSerial;
-    void readOwned(owner, readHistory.call(backend(), props.target.path)).then((answer) => {
+    const request = durable
+      ? targetBackend.blockGitHistory!.call(targetBackend, props.target.path, durable)
+      : targetBackend.pageGitHistory!.call(targetBackend, props.target.path);
+    void readOwned(owner, request).then((answer) => {
       if (token !== loadSerial || answer.kind === "stale") return;
       const result = answer.value;
       setHistory(result);
@@ -285,7 +303,9 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
         <div class="export-head git-history-head">
           <div class="git-history-heading">
             <span class="git-history-title">{t("git-history-title", { name: props.target.name })}</span>
-            <span class="git-history-path">{props.target.path}</span>
+            <span class="git-history-path">
+              {blockId() ? `${props.target.path} · ${blockId()}` : props.target.path}
+            </span>
           </div>
           <button type="button" class="similar-overview-close" aria-label={t("git-history-close")} onClick={closeGitHistory}>×</button>
         </div>

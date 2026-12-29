@@ -9,10 +9,13 @@
 //! the UTF-8 contents of one listed version on demand so the UI can diff any
 //! two versions without transferring the whole history at once.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{ErrorCode, Oid, Repository, Sort};
 use serde::Serialize;
+
+use tine_core::DocBlock;
 
 const DEFAULT_LIMIT: usize = 200;
 const MAX_LIMIT: usize = 500;
@@ -142,8 +145,11 @@ pub(crate) fn page_history(
         }
         Err(error) => return Err(error.message().to_string()),
     };
-    let mut walk = repo.revwalk().map_err(|error| error.message().to_string())?;
-    walk.push(head).map_err(|error| error.message().to_string())?;
+    let mut walk = repo
+        .revwalk()
+        .map_err(|error| error.message().to_string())?;
+    walk.push(head)
+        .map_err(|error| error.message().to_string())?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|error| error.message().to_string())?;
 
@@ -160,17 +166,13 @@ pub(crate) fn page_history(
         let commit = repo
             .find_commit(oid)
             .map_err(|error| error.message().to_string())?;
-        let tree = commit
-            .tree()
-            .map_err(|error| error.message().to_string())?;
+        let tree = commit.tree().map_err(|error| error.message().to_string())?;
         let blob = tree_blob(&tree, &repo_path)?;
         let parent_blob = if commit.parent_count() > 0 {
             let parent = commit
                 .parent(0)
                 .map_err(|error| error.message().to_string())?;
-            let parent_tree = parent
-                .tree()
-                .map_err(|error| error.message().to_string())?;
+            let parent_tree = parent.tree().map_err(|error| error.message().to_string())?;
             tree_blob(&parent_tree, &repo_path)?
         } else {
             None
@@ -238,9 +240,7 @@ pub(crate) fn page_version(
             let commit = repo
                 .find_commit(oid)
                 .map_err(|error| error.message().to_string())?;
-            let tree = commit
-                .tree()
-                .map_err(|error| error.message().to_string())?;
+            let tree = commit.tree().map_err(|error| error.message().to_string())?;
             match tree.get_path(&repo_path) {
                 Ok(entry) if entry.kind() == Some(git2::ObjectType::Blob) => {
                     let blob = repo
@@ -259,12 +259,224 @@ pub(crate) fn page_version(
             }
         }
     };
-    let text = String::from_utf8(bytes)
-        .map_err(|_| "page content is not valid UTF-8".to_string())?;
-    Ok(PageGitFileContent {
-        exists: true,
-        text,
+    let text =
+        String::from_utf8(bytes).map_err(|_| "page content is not valid UTF-8".to_string())?;
+    Ok(PageGitFileContent { exists: true, text })
+}
+
+fn normalize_block_id(block_id: &str) -> Result<&str, String> {
+    let block_id = block_id.trim();
+    if block_id.is_empty() || block_id.len() > 512 || block_id.contains(['\0', '\r', '\n']) {
+        return Err("Git block history needs a non-empty block id".into());
+    }
+    Ok(block_id)
+}
+
+fn find_block<'a>(blocks: &'a [DocBlock], block_id: &str) -> Option<&'a DocBlock> {
+    for block in blocks {
+        if block
+            .property("id")
+            .is_some_and(|value| value.trim() == block_id)
+        {
+            return Some(block);
+        }
+        if let Some(found) = find_block(&block.children, block_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Parse one historical page snapshot and serialize the block subtree that
+/// carries `block_id` (including its children and persisted properties).
+fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> {
+    let document = if path.to_ascii_lowercase().ends_with(".org") {
+        tine_core::org::parse_org(text)
+    } else {
+        tine_core::doc::parse(text)
+    };
+    let block = find_block(&document.roots, block_id)?;
+    let only = tine_core::Document {
+        pre_block: None,
+        roots: vec![block.clone()],
+        org: document.org,
+    };
+    Some(if document.org {
+        tine_core::org::serialize_org(&only)
+    } else {
+        tine_core::doc::serialize(&only)
     })
+}
+
+fn blob_block_text(
+    repo: &Repository,
+    blob: Option<Oid>,
+    path: &str,
+    block_id: &str,
+    cache: &mut HashMap<Option<Oid>, Option<String>>,
+) -> Result<Option<String>, String> {
+    if let Some(cached) = cache.get(&blob) {
+        return Ok(cached.clone());
+    }
+    let extracted = match blob {
+        None => None,
+        Some(oid) => {
+            let blob = repo
+                .find_blob(oid)
+                .map_err(|error| error.message().to_string())?;
+            let text = std::str::from_utf8(blob.content())
+                .map_err(|_| "page content is not valid UTF-8".to_string())?;
+            extract_block_text(path, text, block_id)
+        }
+    };
+    cache.insert(blob, extracted.clone());
+    Ok(extracted)
+}
+
+pub(crate) fn block_history(
+    root: &Path,
+    path: &str,
+    block_id: &str,
+    limit: Option<u32>,
+) -> Result<PageGitHistory, String> {
+    let relative = relative_page_path(path)?;
+    let block_id = normalize_block_id(block_id)?;
+    let limit = limit
+        .map(|value| value as usize)
+        .unwrap_or(DEFAULT_LIMIT)
+        .clamp(1, MAX_LIMIT);
+    let Some((repo, prefix)) = open_graph(root)? else {
+        return Ok(PageGitHistory {
+            available: false,
+            reason: Some("not-repository".into()),
+            versions: Vec::new(),
+            truncated: false,
+        });
+    };
+    let repo_path = prefix.join(&relative);
+    let mut versions = Vec::new();
+
+    if worktree_file_exists(root, &relative)? {
+        let bytes = std::fs::read(root.join(&relative)).map_err(|error| error.to_string())?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| "page content is not valid UTF-8".to_string())?;
+        if extract_block_text(path, &text, block_id).is_some() {
+            versions.push(GitHistoryVersion {
+                rev: None,
+                short_rev: None,
+                time: None,
+                author: None,
+                summary: None,
+                exists: true,
+            });
+        }
+    }
+
+    let head = match repo.head() {
+        Ok(head) => head
+            .peel_to_commit()
+            .map(|commit| commit.id())
+            .map_err(|error| error.message().to_string())?,
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+            return Ok(PageGitHistory {
+                available: true,
+                reason: None,
+                versions,
+                truncated: false,
+            });
+        }
+        Err(error) => return Err(error.message().to_string()),
+    };
+    let mut walk = repo
+        .revwalk()
+        .map_err(|error| error.message().to_string())?;
+    walk.push(head)
+        .map_err(|error| error.message().to_string())?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| error.message().to_string())?;
+
+    let mut block_cache: HashMap<Option<Oid>, Option<String>> = HashMap::new();
+    let mut visited = 0usize;
+    let mut touches = 0usize;
+    let mut truncated = false;
+    for next in walk {
+        let oid = next.map_err(|error| error.message().to_string())?;
+        if visited >= WALK_LIMIT {
+            truncated = true;
+            break;
+        }
+        visited += 1;
+        let commit = repo
+            .find_commit(oid)
+            .map_err(|error| error.message().to_string())?;
+        let tree = commit.tree().map_err(|error| error.message().to_string())?;
+        let blob = tree_blob(&tree, &repo_path)?;
+        let parent_blob = if commit.parent_count() > 0 {
+            let parent = commit
+                .parent(0)
+                .map_err(|error| error.message().to_string())?;
+            let parent_tree = parent.tree().map_err(|error| error.message().to_string())?;
+            tree_blob(&parent_tree, &repo_path)?
+        } else {
+            None
+        };
+        if blob == parent_blob {
+            continue;
+        }
+        let block = blob_block_text(&repo, blob, path, block_id, &mut block_cache)?;
+        let parent_block = blob_block_text(&repo, parent_blob, path, block_id, &mut block_cache)?;
+        if block == parent_block {
+            continue;
+        }
+        if touches >= limit {
+            truncated = true;
+            break;
+        }
+        touches += 1;
+        let full = oid.to_string();
+        versions.push(GitHistoryVersion {
+            rev: Some(full.clone()),
+            short_rev: Some(full[..7].to_string()),
+            time: Some(commit.time().seconds()),
+            author: commit.author().name().ok().map(str::to_string),
+            summary: commit
+                .summary()
+                .ok()
+                .flatten()
+                .map(str::to_string)
+                .filter(|summary| !summary.is_empty()),
+            exists: block.is_some(),
+        });
+    }
+    Ok(PageGitHistory {
+        available: true,
+        reason: None,
+        versions,
+        truncated,
+    })
+}
+
+pub(crate) fn block_version(
+    root: &Path,
+    path: &str,
+    block_id: &str,
+    rev: Option<&str>,
+) -> Result<PageGitFileContent, String> {
+    let block_id = normalize_block_id(block_id)?;
+    let content = page_version(root, path, rev)?;
+    if !content.exists {
+        return Ok(PageGitFileContent {
+            exists: false,
+            text: String::new(),
+        });
+    }
+    match extract_block_text(path, &content.text, block_id) {
+        Some(text) => Ok(PageGitFileContent { exists: true, text }),
+        None => Ok(PageGitFileContent {
+            exists: false,
+            text: String::new(),
+        }),
+    }
 }
 
 #[tauri::command]
@@ -285,6 +497,29 @@ pub(crate) async fn git_page_version(
 ) -> Result<PageGitFileContent, String> {
     let slot = crate::state::slot_for_context(&state)?;
     crate::state::off_ui(move || page_version(&slot.root_key, &path, rev.as_deref())).await
+}
+
+#[tauri::command]
+pub(crate) async fn git_block_history(
+    path: String,
+    block_id: String,
+    limit: Option<u32>,
+    state: crate::state::GraphContext<'_>,
+) -> Result<PageGitHistory, String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    crate::state::off_ui(move || block_history(&slot.root_key, &path, &block_id, limit)).await
+}
+
+#[tauri::command]
+pub(crate) async fn git_block_version(
+    path: String,
+    block_id: String,
+    rev: Option<String>,
+    state: crate::state::GraphContext<'_>,
+) -> Result<PageGitFileContent, String> {
+    let slot = crate::state::slot_for_context(&state)?;
+    crate::state::off_ui(move || block_version(&slot.root_key, &path, &block_id, rev.as_deref()))
+        .await
 }
 
 #[cfg(test)]

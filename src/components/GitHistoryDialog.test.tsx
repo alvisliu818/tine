@@ -179,6 +179,38 @@ it("ignores delayed scroll echoes so quick upward scroll steps are not undone", 
   }
 });
 
+it("loads block history and diffs the block subtree including descendants", async () => {
+  const blockVersions: GitHistoryVersion[] = [
+    { rev: null, short_rev: null, time: null, author: null, summary: null, exists: true },
+    { rev: "d".repeat(40), short_rev: "ddddddd", time: 1700000200, author: "Me", summary: "change child", exists: true },
+    { rev: "e".repeat(40), short_rev: "eeeeeee", time: 1700000100, author: "Me", summary: "create block", exists: true },
+  ];
+  const blockHistory = vi.spyOn(backend(), "blockGitHistory" as never).mockResolvedValue({
+    available: true, reason: null, versions: blockVersions, truncated: false,
+  });
+  const blockContents: Record<string, PageGitFileContent> = {
+    worktree: { exists: true, text: "- Parent\n  id:: block-1\n  - child current\n" },
+    ["d".repeat(40)]: { exists: true, text: "- Parent\n  id:: block-1\n  - child current\n" },
+    ["e".repeat(40)]: { exists: true, text: "- Parent\n  id:: block-1\n  - child original\n" },
+  };
+  const blockVersion = vi.spyOn(backend(), "blockGitVersion" as never) as unknown as Mock;
+  blockVersion.mockImplementation(async (_path: string, _blockId: string, rev: string | null) =>
+    blockContents[rev ?? "worktree"] ?? { exists: false, text: "" });
+  const { host, dispose } = mount();
+  try {
+    openGitHistory({ name: "Parent", path: "pages/Notes.md", kind: "block", blockId: "block-1" });
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(3));
+    expect(blockHistory).toHaveBeenCalledWith("pages/Notes.md", "block-1");
+    expect(host.querySelector(".git-history-path")?.textContent).toContain("pages/Notes.md · block-1");
+    await vi.waitFor(() => expect(host.querySelector("[data-diff-kind='removed']")?.textContent).toContain("child original"));
+    expect(host.querySelector("[data-diff-kind='added']")?.textContent).toContain("child current");
+    expect(blockVersion).toHaveBeenCalledWith("pages/Notes.md", "block-1", "e".repeat(40));
+    expect(host.textContent).toContain("id:: block-1");
+  } finally {
+    dispose();
+  }
+});
+
 it("reports an unavailable graph and loading failures, and closes from its header button", async () => {
   mockHistory({ available: false, reason: "not-repository", versions: [], truncated: false });
   const { host, dispose } = mount();

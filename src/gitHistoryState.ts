@@ -4,6 +4,10 @@ import { clearOnBindingInvalidated } from "./binding";
 export interface GitHistoryTarget {
   name: string;
   path: string;
+  /** `"block"` queries the persisted block subtree history inside `path`. */
+  kind?: "page" | "block";
+  /** Persisted `id::` of the block when `kind === "block"`. */
+  blockId?: string;
 }
 
 // One page Git-history dialog per window; a graph-binding change closes it so

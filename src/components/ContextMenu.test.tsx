@@ -1013,6 +1013,41 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     }
   });
 
+  it("offers block Git history by persisted block id and opens the block target", () => {
+    load(true);
+    setDoc("pages", 0, "id", "pages/P.md");
+    setDoc("byId", "leaf", "raw", "Leaf title\nid:: block-1");
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "leaf");
+      const item = [...document.querySelectorAll<HTMLElement>(".ctx-item")]
+        .find((entry) => entry.textContent?.trim() === "Git history");
+      expect(item).toBeDefined();
+      item!.click();
+      expect(gitHistoryTarget()).toEqual({
+        kind: "block",
+        blockId: "block-1",
+        name: "Leaf title",
+        path: "pages/P.md",
+      });
+    } finally {
+      closeGitHistory();
+      dispose();
+    }
+  });
+
+  it("hides block Git history when the block has no persisted id", () => {
+    load(true);
+    setDoc("pages", 0, "id", "pages/P.md");
+    const dispose = mount(() => <ContextMenu />);
+    try {
+      openContextMenu(10, 10, "leaf");
+      expect(menuLabels()).not.toContain("Git history");
+    } finally {
+      dispose();
+    }
+  });
+
   it("offers Mark page seen only where a git read answered and the page has a file (ADR 0079)", async () => {
     load();
     setDoc("pages", 0, "id", "pages/P.md");

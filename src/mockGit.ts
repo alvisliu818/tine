@@ -10,6 +10,12 @@ export const mockGitCommands = {
   async pageGitVersion(): Promise<never> {
     throw new Error("Git is not available in the browser mock.");
   },
+  async blockGitHistory() {
+    return { available: false, reason: "not-repository", versions: [], truncated: false };
+  },
+  async blockGitVersion(): Promise<never> {
+    throw new Error("Git is not available in the browser mock.");
+  },
   async getPageLastChanged() { return []; },
   gitCloneGraph: () => Promise.reject(new Error("Git is not available in the browser mock.")),
   gitSetupSignIn: () => Promise.reject(new Error("Git is not available in the browser mock.")),

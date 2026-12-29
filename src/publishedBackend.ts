@@ -90,6 +90,8 @@ export const OPTIONAL_METHODS = new Set([
   // A published snapshot has no Git repository/history to read.
   "pageGitHistory",
   "pageGitVersion",
+  "blockGitHistory",
+  "blockGitVersion",
   // CLI slice 2: only a native window answers its graph owner's flush requests.
   "onOwnerFlushRequest",
   "onOwnerPageRenamed",

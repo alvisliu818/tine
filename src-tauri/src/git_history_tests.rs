@@ -41,13 +41,17 @@ impl Fixture {
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         let signature = git2::Signature::now("Test Author", "author@example.test").unwrap();
-        let parent = repo
-            .head()
-            .ok()
-            .and_then(|head| head.peel_to_commit().ok());
+        let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
         let parents: Vec<&git2::Commit> = parent.iter().collect();
-        repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
-            .unwrap()
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )
+        .unwrap()
     }
 }
 
@@ -80,8 +84,14 @@ fn history_lists_worktree_and_touching_commits_with_version_contents() {
     assert_eq!(current.time, None);
 
     let edit_version = &history.versions[1];
-    assert_eq!(edit_version.rev.as_deref(), Some(edited.to_string().as_str()));
-    assert_eq!(edit_version.short_rev.as_deref(), Some(&edited.to_string()[..7]));
+    assert_eq!(
+        edit_version.rev.as_deref(),
+        Some(edited.to_string().as_str())
+    );
+    assert_eq!(
+        edit_version.short_rev.as_deref(),
+        Some(&edited.to_string()[..7])
+    );
     assert_eq!(edit_version.summary.as_deref(), Some("edit page"));
     assert_eq!(edit_version.author.as_deref(), Some("Test Author"));
     assert!(edit_version.time.is_some());
@@ -152,7 +162,9 @@ fn history_limit_reports_truncation() {
     let f = Fixture::repo();
     f.commit("one", || fs::write(f.root.join("pages/p.md"), "1").unwrap());
     f.commit("two", || fs::write(f.root.join("pages/p.md"), "2").unwrap());
-    f.commit("three", || fs::write(f.root.join("pages/p.md"), "3").unwrap());
+    f.commit("three", || {
+        fs::write(f.root.join("pages/p.md"), "3").unwrap()
+    });
     fs::write(f.root.join("pages/p.md"), "4").unwrap();
 
     let history = page_history(&f.root, "pages/p.md", Some(2)).unwrap();
@@ -186,7 +198,14 @@ fn graph_in_a_repository_subdirectory_uses_its_prefixed_path() {
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("Test Author", "author@example.test").unwrap();
     let oid = repo
-        .commit(Some("HEAD"), &signature, &signature, "add nested page", &tree, &[])
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "add nested page",
+            &tree,
+            &[],
+        )
         .unwrap();
 
     let history = page_history(&graph, "pages/p.md", None).unwrap();
@@ -213,4 +232,132 @@ fn invalid_paths_and_non_utf8_content_are_refused() {
     let oid = f.repo.as_ref().unwrap().head().unwrap().target().unwrap();
     let committed = page_version(&f.root, "pages/p.md", Some(&oid.to_string())).unwrap_err();
     assert!(committed.contains("UTF-8"));
+}
+
+#[test]
+fn block_history_follows_only_versions_that_change_the_block_subtree() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- first\n  id:: block-1\n  - child one\n- second\n  id:: block-2\n",
+        )
+        .unwrap();
+    });
+    let edited = f.commit("edit block and child", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- first edited\n  id:: block-1\n  - child two\n- second\n  id:: block-2\n",
+        )
+        .unwrap();
+    });
+    f.commit("edit another block", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- first edited\n  id:: block-1\n  - child two\n- second changed\n  id:: block-2\n",
+        )
+        .unwrap();
+    });
+    let removed = f.commit("remove block", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- second changed\n  id:: block-2\n",
+        )
+        .unwrap();
+    });
+    let restored = f.commit("restore block", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- restored\n  id:: block-1\n- second changed\n  id:: block-2\n",
+        )
+        .unwrap();
+    });
+    fs::write(
+        f.root.join("pages/p.md"),
+        "- restored worktree\n  id:: block-1\n- second changed\n  id:: block-2\n",
+    )
+    .unwrap();
+
+    let history = block_history(&f.root, "pages/p.md", "block-1", None).unwrap();
+    assert!(history.available);
+    assert!(!history.truncated);
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            None,
+            Some("restore block"),
+            Some("remove block"),
+            Some("edit block and child"),
+            Some("create page"),
+        ]
+    );
+    assert_eq!(
+        history.versions[0].rev, None,
+        "worktree block is listed first"
+    );
+    assert!(history.versions[0].exists);
+    assert!(
+        !history.versions[2].exists,
+        "the removing commit is listed as deleted"
+    );
+    assert_eq!(
+        history.versions[1].rev.as_deref(),
+        Some(restored.to_string().as_str())
+    );
+    assert_eq!(
+        history.versions[3].rev.as_deref(),
+        Some(edited.to_string().as_str())
+    );
+    assert_eq!(
+        history.versions[4].rev.as_deref(),
+        Some(created.to_string().as_str())
+    );
+
+    let worktree = block_version(&f.root, "pages/p.md", "block-1", None).unwrap();
+    assert!(worktree.exists);
+    assert!(worktree.text.contains("- restored worktree"));
+    assert!(worktree.text.contains("id:: block-1"));
+    assert!(!worktree.text.contains("block-2"));
+    let edited_version =
+        block_version(&f.root, "pages/p.md", "block-1", Some(&edited.to_string())).unwrap();
+    assert!(edited_version.exists);
+    assert!(edited_version.text.contains("- first edited"));
+    assert!(edited_version.text.contains("- child two"));
+    let deleted_version =
+        block_version(&f.root, "pages/p.md", "block-1", Some(&removed.to_string())).unwrap();
+    assert!(!deleted_version.exists);
+    assert_eq!(deleted_version.text, "");
+    assert!(block_history(&f.root, "pages/p.md", " ", None).is_err());
+}
+
+#[test]
+fn block_history_finds_blocks_in_org_drawers_and_reports_empty_history() {
+    let f = Fixture::repo();
+    let first = f.commit("org block", || {
+        fs::write(
+            f.root.join("pages/p.org"),
+            "* Heading\n:PROPERTIES:\n:ID: org-1\n:END:\nBody line\n",
+        )
+        .unwrap();
+    });
+    let history = block_history(&f.root, "pages/p.org", "org-1", None).unwrap();
+    assert!(history.available);
+    assert_eq!(history.versions.len(), 2);
+    assert_eq!(
+        history.versions[1].rev.as_deref(),
+        Some(first.to_string().as_str())
+    );
+    let content = block_version(&f.root, "pages/p.org", "org-1", None).unwrap();
+    assert!(content.exists);
+    assert!(content.text.contains("* Heading"));
+    assert!(content.text.contains("Body line"));
+
+    let missing = block_history(&f.root, "pages/p.org", "missing-id", None).unwrap();
+    assert!(missing.available);
+    assert!(missing.versions.is_empty());
 }

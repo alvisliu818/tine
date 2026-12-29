@@ -32,7 +32,7 @@ import { carryDay } from "../carry";
 import { sharesPageName } from "../conflictQueue";
 import { journalTitle, appNow } from "../journal";
 import { BLOCK_COLOR_NAMES, BLOCK_COLOR_SWATCH } from "../blockColors";
-import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionClaim, selectionMarkdown, withUndoUnit, setBlockProperty, setBlockViewProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, node as docNode } from "../document";
+import { blockSubtreeMarkdown, deleteBlock, deleteSelection, selectionClaim, selectionMarkdown, withUndoUnit, setBlockProperty, setBlockViewProperty, toggleBlockProperty, toggleOwnNumberedList, blockProperty, setSelectionHeading, blockWritable, setCollapsedTrees, flushPage, deletePage, restoreTodayJournalInFeed, reportPageLoadRefusal, selectedIds, blockPageReadOnly, pageByName, buildClipboardPayload, insertOutlineBefore, blockExternalId, authoredBlockId, node as docNode } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
 import { openDurableBlock, removeAuthor, removeAuthorTarget } from "../blockRefActions";
 import { editOccurrence, removeOccurrence, replaceOccurrenceWithEmbed, replaceOccurrenceWithTargetText, type OwnedOccurrence } from "../refOccurrence";
@@ -1392,6 +1392,30 @@ function blockCompareActions(id: string): MenuAction[] {
   ];
 }
 
+function blockGitHistoryActions(id: string): MenuAction[] {
+  const durable = authoredBlockId(id);
+  const pageName = docNode(id)?.page;
+  const path = pageName ? pageByName(pageName)?.id : undefined;
+  if (!durable || !pageName || !path || typeof backend().blockGitHistory !== "function") return [];
+  const open = async () => {
+    const owner = graphOwner();
+    const page = pageByName(pageName);
+    if (page && !isConflicted(pageName) && !pageReadOnly(page)) {
+      if (!(await flushPage(pageName))) {
+        if (owner()) pushToast(msg("context-menu-ui-couldn-t-save-its-on-disk-file-was-not", { name: pageName }), "error");
+        return;
+      }
+      if (!owner()) return;
+    }
+    const current = docNode(id);
+    if (!current || current.page !== pageName) return;
+    const firstLine = current.raw.split("\n").map((line) => line.trim()).find(Boolean) ?? durable;
+    const name = firstLine.length > 48 ? `${firstLine.slice(0, 47)}…` : firstLine;
+    openGitHistory({ kind: "block", blockId: durable, name, path });
+  };
+  return [{ label: msg("page-git-history"), run: () => void open() }];
+}
+
 function blockActions(id: string, x: number, y: number, commentSelection: ReturnType<typeof renderedSelectionIn> = null, row?: Element): MenuAction[] {
   const selected = selectedIds();
   const multi = selected.length > 1 && selected.includes(id);
@@ -1421,6 +1445,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
       { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
       ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
       ...blockCompareActions(id),
+      ...(!multi ? blockGitHistoryActions(id) : []),
       { label: msg("context-menu-ui-copy", { count: ids.length }), run: copy },
       {
         label: msg("context-menu-ui-copy-export-as"),
@@ -1436,6 +1461,7 @@ function blockActions(id: string, x: number, y: number, commentSelection: Return
     { label: msg("context-menu-ui-open-in-new-tab"), run: () => { openDurableBlock(id, "tab"); pushToast(msg("links-opened-in-new-tab")); } },
     ...(workspaceWindowsSupported() ? [{ label: msg("context-menu-ui-open-in-floating-window"), run: () => { openDurableBlock(id, "floating"); } }] : []),
     ...blockCompareActions(id),
+    ...(!multi ? blockGitHistoryActions(id) : []),
     // Margin dialogue (vision §3.7): comment on the words selected in this block.
     ...(!multi && docNode(commentParent)?.children.some(child => threadRootOf(child) === child) ? [{ label: msg("comment-collapse-all"), run: () => collapseComments(commentParent) }] : []),
     ...(commentSelection && !multi

@@ -1314,6 +1314,8 @@ pub fn run() {
             git_settings::git_autocommit_status,
             git_history::git_page_history,
             git_history::git_page_version,
+            git_history::git_block_history,
+            git_history::git_block_version,
             git_setup::git_clone_graph,
             git_setup::git_init_graph,
             git_setup::git_finish_setup,
