@@ -2402,6 +2402,22 @@ fn ignores_duplicates(block: &DocBlock) -> bool {
 /// Lowercase + collapse whitespace runs to one space + trim. Punctuation and
 /// inline markup stay so "almost the same" text still differs in fingerprints.
 fn normalize(text: &str) -> String {
+    if text.is_ascii() {
+        let mut out = String::with_capacity(text.len());
+        let mut pending_space = false;
+        for &byte in text.as_bytes() {
+            if byte.is_ascii_whitespace() {
+                pending_space = !out.is_empty();
+            } else {
+                if pending_space {
+                    out.push(' ');
+                    pending_space = false;
+                }
+                out.push(byte.to_ascii_lowercase() as char);
+            }
+        }
+        return out;
+    }
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in text.chars() {
