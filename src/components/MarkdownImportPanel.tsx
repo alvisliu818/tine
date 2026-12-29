@@ -33,6 +33,7 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
     lastItemCount = count;
   });
   const shownItems = createMemo(() => {
+    current().itemsRevision;
     const items = current().items;
     return items.slice(Math.max(0, items.length - shownLimit()));
   });

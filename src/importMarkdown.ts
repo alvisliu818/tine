@@ -90,6 +90,8 @@ export interface MarkdownImportView {
   cancelled?: boolean;
   /** Duplicate documents/resources found right after this import finished. */
   duplicates?: MarkdownImportDuplicates | null;
+  /** Bumped whenever an item row is appended or replaced in place. */
+  itemsRevision?: number;
 }
 
 const [importView, setImportView] = graphScopedSignal<MarkdownImportView>();
@@ -127,37 +129,82 @@ export function setMarkdownImportViewForTests(view: MarkdownImportView | null): 
   setImportPanelOpen(view !== null);
 }
 
+let importItems: MarkdownImportItem[] = [];
+let importItemPositions = new Map<string, number>();
+let importItemsRevision = 0;
+
+function resetImportLedger(): void {
+  importItems = [];
+  importItemPositions = new Map();
+  importItemsRevision = 0;
+}
+
+/** Adopt an externally built item array once (tests/older hosts), keying it
+ *  for O(1) updates instead of rescanning on every progress event. */
+function adoptImportItems(items: MarkdownImportItem[]): void {
+  if (items === importItems) return;
+  importItems = items;
+  importItemPositions = new Map();
+  items.forEach((item, index) => importItemPositions.set(item.relative, index));
+}
+
 function emptyImportView(source: string): MarkdownImportView {
-  return { source, total: 0, done: 0, running: true, items: [], counts: { imported: 0, skipped: 0, failed: 0 }, merged: 0 };
+  resetImportLedger();
+  return {
+    source,
+    total: 0,
+    done: 0,
+    running: true,
+    items: importItems,
+    itemsRevision: 0,
+    counts: { imported: 0, skipped: 0, failed: 0 },
+    merged: 0,
+  };
 }
 
 /** Fold one backend event into the panel. A page is keyed by its source file:
- *  `importing` replaces the previous state, the final status counts once. */
+ *  `importing` replaces the previous state, the final status counts once. Items
+ *  are updated through an index ledger so a long import stays O(1) per event. */
 function applyImportProgress(source: string, progress: MarkdownImportProgress): void {
   const held = markdownImportView();
   const view = held && held.source === source ? held : emptyImportView(source);
-  const items = view.items.slice();
+  adoptImportItems(view.items);
   const item: MarkdownImportItem = {
     relative: progress.relative,
     pageName: progress.page_name,
     status: progress.status,
     warning: progress.warning,
   };
-  const at = items.findIndex((candidate) => candidate.relative === progress.relative);
-  if (at >= 0) items[at] = item;
-  else items.push(item);
-  const counts = { imported: 0, skipped: 0, failed: 0 };
-  let merged = 0;
-  let done = 0;
-  for (const candidate of items) {
-    if (candidate.status === "importing") continue;
-    done += 1;
-    if (candidate.status === "imported") counts.imported += 1;
-    else if (candidate.status === "merged") merged += 1;
-    else if (candidate.status === "skipped" || candidate.status === "duplicate") counts.skipped += 1;
-    else counts.failed += 1;
+  const at = importItemPositions.get(progress.relative) ?? -1;
+  const previous = at >= 0 ? importItems[at] : undefined;
+  if (at >= 0) importItems[at] = item;
+  else {
+    importItemPositions.set(progress.relative, importItems.length);
+    importItems.push(item);
   }
-  setImportView({ ...view, total: progress.total, items, done, counts, merged });
+  const counts = { ...view.counts };
+  let merged = view.merged ?? 0;
+  let done = view.done;
+  const adjust = (status: MarkdownImportItem["status"], direction: 1 | -1) => {
+    if (status === "importing") return;
+    done += direction;
+    if (status === "imported") counts.imported += direction;
+    else if (status === "merged") merged += direction;
+    else if (status === "skipped" || status === "duplicate") counts.skipped += direction;
+    else counts.failed += direction;
+  };
+  if (previous) adjust(previous.status, -1);
+  adjust(item.status, 1);
+  importItemsRevision += 1;
+  setImportView({
+    ...view,
+    total: progress.total,
+    items: importItems,
+    itemsRevision: importItemsRevision,
+    done,
+    counts,
+    merged,
+  });
 }
 
 /** Stop the progress bar and let the result summary settle the counts. The
@@ -178,14 +225,22 @@ function finishImportView(
     ? { imported: result.pages_imported, skipped: result.pages_skipped, failed: result.pages_failed }
     : view.counts;
   const merged = result ? (result.pages_merged ?? 0) : (view.merged ?? 0);
-  let items = view.items;
+  const items = view.items;
+  const hadResult = Boolean(result);
   if (result) {
-    items = view.items.slice();
+    adoptImportItems(items);
     const addImported = (relative: string, pageName: string) => {
-      const at = items.findIndex((candidate) => candidate.relative === relative || candidate.pageName === pageName);
+      let at = importItemPositions.get(relative);
+      if (at === undefined) {
+        at = items.findIndex((candidate) => candidate.pageName === pageName);
+        if (at >= 0) importItemPositions.set(relative, at);
+      }
       const item: MarkdownImportItem = { relative, pageName, status: "imported", warning: null };
-      if (at >= 0) items[at] = item;
-      else items.push(item);
+      if (at !== undefined && at >= 0) items[at] = item;
+      else {
+        importItemPositions.set(relative, items.length);
+        items.push(item);
+      }
     };
     const pages = result.pages ?? [];
     for (const page of pages) addImported(page.relative, page.page_name);
@@ -196,6 +251,7 @@ function finishImportView(
     }
   }
   const done = counts.imported + merged + counts.skipped + counts.failed;
+  if (hadResult) importItemsRevision += 1;
   setImportView({
     ...view,
     running: false,
@@ -204,6 +260,7 @@ function finishImportView(
     counts,
     merged,
     items,
+    itemsRevision: importItemsRevision,
     done,
     total: Math.max(view.total, done),
     duplicates: !result?.cancelled && duplicates && (duplicates.pages.length > 0 || duplicates.assetGroups > 0)
