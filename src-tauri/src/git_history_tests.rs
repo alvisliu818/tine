@@ -599,3 +599,99 @@ fn block_history_recognizes_removed_and_restored_idless_blocks() {
         .text
         .contains("- target restored\n\t- child"));
 }
+
+#[test]
+fn block_history_tracks_idless_block_moved_to_another_parent() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- Parent A\n  - target alpha\n    - target child\n  - a sibling\n- Parent B\n  - b sibling\n",
+        )
+        .unwrap();
+    });
+    f.commit("move target", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- Parent A\n  - a sibling\n- Parent B\n  - b sibling\n  - target alpha revised\n    - target child revised\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![1, 1]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(summaries, [None, Some("move target"), Some("create page")]);
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1, 1]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(original.text.contains("- target alpha\n\t- target child"));
+    assert!(!original.text.contains("- Parent A"));
+    assert!(!original.text.contains("- b sibling"));
+
+    let moved = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![1, 1]),
+        history.versions[1].rev.as_deref(),
+    )
+    .unwrap();
+    assert!(moved.exists);
+    assert!(moved
+        .text
+        .contains("- target alpha revised\n\t- target child revised"));
+}
+
+#[test]
+fn block_history_tracks_idless_block_when_parent_and_block_both_rewritten() {
+    let f = Fixture::repo();
+    let created = f.commit("create page", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- parent old\n  - target line\n  - sibling line\n",
+        )
+        .unwrap();
+    });
+    f.commit("rewrite parent and target", || {
+        fs::write(
+            f.root.join("pages/p.md"),
+            "- parent renamed completely\n  - target line edited\n  - sibling line\n",
+        )
+        .unwrap();
+    });
+
+    let history = block_history_at(&f.root, "pages/p.md", "", Some(vec![0, 0]), None).unwrap();
+    let summaries: Vec<Option<&str>> = history
+        .versions
+        .iter()
+        .map(|version| version.summary.as_deref())
+        .collect();
+    assert_eq!(
+        summaries,
+        [None, Some("rewrite parent and target"), Some("create page")]
+    );
+
+    let original = block_version_at(
+        &f.root,
+        "pages/p.md",
+        "",
+        Some(vec![0, 0]),
+        Some(&created.to_string()),
+    )
+    .unwrap();
+    assert!(original.exists);
+    assert!(original.text.contains("- target line"));
+    assert!(!original.text.contains("- sibling line"));
+    assert!(!original.text.contains("- parent old"));
+}
