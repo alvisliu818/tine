@@ -234,8 +234,10 @@ function BlockCompareEditor(props: {
   const leftRows = untrack(() => collectSubtree(props.pair.left));
   const rightRows = untrack(() => collectSubtree(props.pair.right));
   const alignedRows = untrack(() => alignSubtreeRows(leftRows, rightRows));
-  const leftIndex = new Map(leftRows.map((row, index) => [row.id, index + 1]));
-  const rightIndex = new Map(rightRows.map((row, index) => [row.id, index + 1]));
+  const leftIndex = new Map<string, number>();
+  for (let index = 0; index < leftRows.length; index++) leftIndex.set(leftRows[index]!.id, index + 1);
+  const rightIndex = new Map<string, number>();
+  for (let index = 0; index < rightRows.length; index++) rightIndex.set(rightRows[index]!.id, index + 1);
   const [leftDrafts, setLeftDrafts] = createStore<Record<string, string>>(draftMap(leftRows));
   const [rightDrafts, setRightDrafts] = createStore<Record<string, string>>(draftMap(rightRows));
   const [onlyChanges, setOnlyChanges] = createSignal(false);
