@@ -1503,6 +1503,38 @@ fn block_path_history(
     Ok((history, mapping))
 }
 
+fn cached_path_lineage(
+    root: &Path,
+    path: &str,
+    block_path: &[usize],
+) -> Result<Option<PathBlockMapping>, String> {
+    let relative = relative_page_path(path)?;
+    let worktree_text = worktree_page_text(root, &relative)?;
+    let fingerprint = worktree_fingerprint(worktree_text.as_deref());
+    let path_key = block_path_cache_key(block_path);
+    let Some((repo, _prefix)) = open_graph(root)? else {
+        return Ok(None);
+    };
+    let head = match repo.head() {
+        Ok(head) => Some(
+            head.peel_to_commit()
+                .map(|commit| commit.id())
+                .map_err(|error| error.message().to_string())?,
+        ),
+        Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(error) => return Err(error.message().to_string()),
+    };
+    let Some(head) = head else {
+        return Ok(None);
+    };
+    let lineage_key = path_lineage_base_key(root, path, &path_key, head, &fingerprint);
+    let cached = path_lineage_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&lineage_key).cloned());
+    Ok(cached)
+}
+
 fn block_version_path(
     root: &Path,
     path: &str,
@@ -1512,7 +1544,10 @@ fn block_version_path(
     let _ = relative_page_path(path)?;
     let locator_key = BlockLocator::Path(block_path.to_vec()).cache_key();
     if let Some(rev) = rev {
-        let (_, mapping) = block_path_history(root, path, block_path, None)?;
+        let mapping = match cached_path_lineage(root, path, block_path)? {
+            Some(mapping) => mapping,
+            None => block_path_history(root, path, block_path, None)?.1,
+        };
         let Some(Some(resolved_path)) = mapping.get(rev) else {
             return Ok(PageGitFileContent {
                 exists: false,
