@@ -2503,21 +2503,28 @@ fn flush_cjk(chars: &mut Vec<char>, tokens: &mut Vec<u64>, limit: usize) {
         return;
     }
     if chars.len() == 1 {
-        let text = chars[0].to_string();
-        if tokens.len() < limit && !is_stopword(&text) {
-            tokens.push(hash_str(&text));
+        let mut buffer = [0u8; 4];
+        let text = chars[0].encode_utf8(&mut buffer);
+        if tokens.len() < limit && !is_stopword(text) {
+            tokens.push(hash_str(text));
         }
     } else {
-        let mut pair = String::with_capacity(8);
+        let mut pair = [0u8; 8];
         for window in chars.windows(2) {
             if tokens.len() >= limit {
                 break;
             }
-            pair.clear();
-            pair.push(window[0]);
-            pair.push(window[1]);
-            if !is_stopword(&pair) {
-                tokens.push(hash_str(&pair));
+            let mut first = [0u8; 4];
+            let mut second = [0u8; 4];
+            let first_bytes = window[0].encode_utf8(&mut first).as_bytes();
+            let second_bytes = window[1].encode_utf8(&mut second).as_bytes();
+            pair[..first_bytes.len()].copy_from_slice(first_bytes);
+            let split = first_bytes.len();
+            pair[split..split + second_bytes.len()].copy_from_slice(second_bytes);
+            let text = std::str::from_utf8(&pair[..split + second_bytes.len()])
+                .expect("encoded chars are valid UTF-8");
+            if !is_stopword(text) {
+                tokens.push(hash_str(text));
             }
         }
     }
