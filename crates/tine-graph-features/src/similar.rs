@@ -1223,6 +1223,17 @@ fn collect_name_matches<'a>(
         {
             continue;
         }
+        if target.core.is_empty() || candidate.core.is_empty() {
+            continue;
+        }
+        let (shorter_len, longer_len) = if target.core.len() <= candidate.core.len() {
+            (target.core.len(), candidate.core.len())
+        } else {
+            (candidate.core.len(), target.core.len())
+        };
+        if (shorter_len as f32 / longer_len as f32) < 0.5 {
+            continue;
+        }
         if let Some(score) = name_similarity(target, candidate) {
             matches.push((score, candidate));
         }
@@ -1879,6 +1890,11 @@ fn name_similarity(a: &NameProfile, b: &NameProfile) -> Option<f32> {
     };
     let shorter_len = shorter.len();
     let longer_len = longer.len();
+    // Both the containment shortcut (>= 0.5) and the edit/dice threshold
+    // (>= NAME_THRESHOLD) are impossible below half the longer name's length.
+    if (shorter_len as f32 / longer_len as f32) < 0.5 {
+        return None;
+    }
     if shorter_len >= 2
         && longer.windows(shorter_len).any(|window| window == shorter.as_slice())
         && shorter_len as f32 / longer_len as f32 >= 0.5
