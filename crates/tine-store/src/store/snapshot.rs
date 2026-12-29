@@ -576,6 +576,7 @@ impl Snapshot {
             answers: Default::default(),
             folds_only,
             unparsed: std::sync::OnceLock::new(),
+            asset_referrers: std::sync::OnceLock::new(),
         };
         // A config change or rescan renames the whole table: rebuilt on demand.
         snapshot.carry_unparsed(

@@ -721,6 +721,7 @@ impl ChangeFeed {
             answers: Default::default(),
             folds_only: false,
             unparsed: std::sync::OnceLock::new(),
+            asset_referrers: std::sync::OnceLock::new(),
         };
         // The first publication carries every answer, as a cold one does.
         let (inventory, delta, counts, _) = snapshot.answer_changes(None, &[], true);

@@ -111,6 +111,9 @@ impl Store {
             LoadError::Closed => io::Error::new(io::ErrorKind::BrokenPipe, "store closed"),
             LoadError::Failed { reason } => io::Error::other(reason),
         })?;
+        if let Some(cached) = view._snapshot.asset_referrers.get() {
+            return Ok(Arc::clone(cached));
+        }
         let mut referrers: HashMap<String, Vec<AssetReferrer>> = HashMap::new();
         for (entry, doc) in view.graph.physical_pages.iter() {
             let mut names = HashSet::new();
@@ -143,7 +146,12 @@ impl Store {
                     })
             });
         }
-        Ok(Arc::new(referrers))
+        let referrers = Arc::new(referrers);
+        let cached = view
+            ._snapshot
+            .asset_referrers
+            .get_or_init(|| Arc::clone(&referrers));
+        Ok(Arc::clone(cached))
     }
 
     /// Build the latest view's asset index and set-aside file set if it

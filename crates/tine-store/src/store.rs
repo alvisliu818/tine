@@ -390,6 +390,10 @@ struct Snapshot {
     /// Built on first use, then carried by per-file deltas
     /// (`asset_inventory.rs`). In memory only.
     unparsed: std::sync::OnceLock<Arc<SharedMap<PathBuf, ()>>>,
+    /// Published-page asset referrers derived once per snapshot generation.
+    asset_referrers: std::sync::OnceLock<
+        Arc<HashMap<String, Vec<tine_core::model::AssetReferrer>>>,
+    >,
 }
 
 mod answer_changes;
