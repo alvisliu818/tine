@@ -112,6 +112,8 @@
 .similar-compare-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
 }
 .similar-compare-row + .similar-compare-row,
 .similar-compare-fold .similar-compare-row {
@@ -251,6 +253,9 @@
 .similar-compare-show-more:hover,
 .similar-compare-show-more:focus-visible {
   background: rgba(127, 127, 127, 0.14);
+}
+.similar-compare-fold .similar-compare-show-more {
+  width: 100%;
 }
 /* Two side-by-side columns need room; below phone width they stack. */
 .similar-overview.comparing {

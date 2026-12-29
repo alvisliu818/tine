@@ -13,6 +13,7 @@ import {
   type CompareBlock,
   type CompareRow,
   type CompareRowKind,
+  type DuplicateRowMark,
   type DuplicateSideMark,
   type DuplicateTextSpan,
 } from "../similarCompare";
@@ -278,9 +279,10 @@ export function SimilarCompare(props: {
                         </span>
                       </button>
                       <Show when={expanded().has(segment.key)}>
-                        <For each={(segment as Extract<typeof segment, { kind: "same" }>).rows}>
-                          {(row) => <CompareRowView row={row} kindLabel="" mark={duplicates()?.byRow.get(row)} />}
-                        </For>
+                        <SameSegmentRows
+                          rows={(segment as Extract<typeof segment, { kind: "same" }>).rows}
+                          markFor={(row) => duplicates()?.byRow.get(row)}
+                        />
                       </Show>
                     </div>
                   </Show>
@@ -301,6 +303,34 @@ export function SimilarCompare(props: {
         )}
       </Show>
     </div>
+  );
+}
+
+/** Expanded identical runs can span thousands of blocks; render a window and
+ *  reveal more on request so expanding one fold stays responsive. */
+function SameSegmentRows(props: {
+  rows: readonly CompareRow[];
+  markFor: (row: CompareRow) => DuplicateRowMark | undefined;
+}): JSX.Element {
+  const [limit, setLimit] = createSignal(COMPARE_PAGE_SIZE);
+  const shown = () => props.rows.slice(0, limit());
+  const hidden = () => Math.max(0, props.rows.length - shown().length);
+  return (
+    <>
+      <For each={shown()}>
+        {(row) => <CompareRowView row={row} kindLabel="" mark={props.markFor(row)} />}
+      </For>
+      <Show when={hidden() > 0}>
+        <button
+          type="button"
+          class="similar-compare-show-more"
+          data-compare-same-load-more
+          onClick={() => setLimit((current) => current + COMPARE_PAGE_STEP)}
+        >
+          {t("similar-compare-show-more", { count: String(Math.min(COMPARE_PAGE_STEP, hidden())) })}
+        </button>
+      </Show>
+    </>
   );
 }
 
