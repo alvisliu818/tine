@@ -1526,7 +1526,12 @@ impl PageProfile {
         let mut blocks: HashMap<u64, u32> = HashMap::with_capacity(blocks_text.len());
         let mut seq: Vec<(u64, u32)> = Vec::with_capacity(blocks_text.len());
         let mut total_block_chars = 0u32;
-        for text in &blocks_text {
+        let mut exact_hash = FNV_OFFSET;
+        for (index, text) in blocks_text.iter().enumerate() {
+            if index > 0 {
+                fnv_bytes(&mut exact_hash, b"\n");
+            }
+            fnv_bytes(&mut exact_hash, text.as_bytes());
             let len = text.chars().count() as u32;
             let hash = hash_str(text);
             blocks.entry(hash).or_insert(len);
@@ -1537,7 +1542,6 @@ impl PageProfile {
         if !blank && body_chars < MIN_CONTENT_CHARS {
             return None;
         }
-        let exact_hash = hash_blocks(&blocks_text);
         let block_chars: u32 = blocks.values().sum();
         let positions = block_positions(&seq);
         let max_repeat = positions.values().map(|list| list.len()).max().unwrap_or(1) as u32;
@@ -2389,17 +2393,6 @@ fn fnv_bytes(hash: &mut u64, bytes: &[u8]) {
 fn hash_str(text: &str) -> u64 {
     let mut hash = FNV_OFFSET;
     fnv_bytes(&mut hash, text.as_bytes());
-    hash
-}
-
-fn hash_blocks(blocks: &[String]) -> u64 {
-    let mut hash = FNV_OFFSET;
-    for (index, text) in blocks.iter().enumerate() {
-        if index > 0 {
-            fnv_bytes(&mut hash, b"\n");
-        }
-        fnv_bytes(&mut hash, text.as_bytes());
-    }
     hash
 }
 
