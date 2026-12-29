@@ -524,12 +524,27 @@ export function closeOtherRightSidebarTabs(paneId: string, keepKey: string): str
   return closeRightSidebarTabKeys(paneId, pane.tabKeys.filter((key) => key !== keepKey));
 }
 
+/** Close every tab to the left of `key` in `paneId`. Returns orphaned item keys. */
+export function closeLeftRightSidebarTabs(paneId: string, key: string): string[] {
+  const pane = tabsState().panes[paneId];
+  const index = pane?.tabKeys.indexOf(key) ?? -1;
+  if (!pane || index < 0) return [];
+  return closeRightSidebarTabKeys(paneId, pane.tabKeys.slice(0, index));
+}
+
 /** Close every tab to the right of `key` in `paneId`. Returns orphaned item keys. */
 export function closeRightSidebarTabsToRight(paneId: string, key: string): string[] {
   const pane = tabsState().panes[paneId];
   const index = pane?.tabKeys.indexOf(key) ?? -1;
   if (!pane || index < 0) return [];
   return closeRightSidebarTabKeys(paneId, pane.tabKeys.slice(index + 1));
+}
+
+/** Close every tab in `paneId` and collapse the pane. Returns orphaned item keys. */
+export function closeAllRightSidebarTabsInPane(paneId: string): string[] {
+  const pane = tabsState().panes[paneId];
+  if (!pane || pane.tabKeys.length === 0) return [];
+  return closeRightSidebarTabKeys(paneId, pane.tabKeys);
 }
 
 export function rightSidebarTabKeyReferenced(key: string): boolean {

@@ -74,7 +74,10 @@ right-sidebar-move-tab-to-pane = Move to pane { $pane }
 
 right-sidebar-close-tab = Close tab
 right-sidebar-close-other-tabs = Close other tabs
+right-sidebar-close-tabs-to-left = Close tabs to the left
 right-sidebar-close-tabs-to-right = Close tabs to the right
+right-sidebar-close-pane-tabs = Close all tabs in this pane
+right-sidebar-split-seam-hint = Drag to resize, double-click to reset
 
 right-sidebar-nothing-open-shift-click-a-page-or-block = Nothing open. Shift-click a page or block to open it here.
 

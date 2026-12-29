@@ -2,6 +2,8 @@ import { beforeEach, expect, it } from "vitest";
 import {
   activateRightSidebarTab,
   closeAllRightSidebarTabs,
+  closeAllRightSidebarTabsInPane,
+  closeLeftRightSidebarTabs,
   closeOtherRightSidebarTabs,
   closeRightSidebarTab,
   closeRightSidebarTabsToRight,
@@ -170,6 +172,28 @@ it("closes other tabs and tabs to the right while reporting only orphaned keys",
   expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["A"], activeKey: "A" });
   expect(closeOtherRightSidebarTabs("rs-main", "missing")).toEqual([]);
   expect(closeRightSidebarTabsToRight("rs-main", "missing")).toEqual([]);
+
+  // Symmetric left close and whole-pane close report orphaned keys.
+  closeAllRightSidebarTabs();
+  syncRightSidebarTabs(["A", "B", "C"]);
+  expect(closeLeftRightSidebarTabs("rs-main", "missing")).toEqual([]);
+  expect(closeLeftRightSidebarTabs("rs-main", "A")).toEqual([]);
+  expect(closeLeftRightSidebarTabs("rs-main", "C")).toEqual(["A", "B"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["C"], activeKey: "C" });
+  expect(closeAllRightSidebarTabsInPane("rs-main")).toEqual(["C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: [], activeKey: null });
+  expect(closeAllRightSidebarTabsInPane("rs-main")).toEqual([]);
+
+  // Closing a whole pane keeps shared items visible in the other pane.
+  syncRightSidebarTabs(["A"]);
+  const duplicatePane = splitRightSidebarTab("rs-main", "A", "right")!;
+  expect(rightSidebarTabsState().panes[duplicatePane]?.tabKeys).toEqual(["A"]);
+  expect(closeAllRightSidebarTabsInPane("rs-main")).toEqual([]);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual([duplicatePane]);
+  expect(rightSidebarTabsState().panes[duplicatePane]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(closeAllRightSidebarTabsInPane(duplicatePane)).toEqual(["A"]);
+  expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: [], activeKey: null });
 });
 
 it("toggles the tabbed mode and resets it for tests", () => {

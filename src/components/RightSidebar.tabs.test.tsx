@@ -8,7 +8,7 @@ import { loadSingle } from "../document/workingSet";
 import type { PageDto } from "../types";
 import { applySidebarSession, rightSidebar, setRightSidebar, type SidebarItem } from "../ui";
 import { RightSidebar } from "./RightSidebar";
-import { resetRightSidebarTabsForTests, rightSidebarTabsMode } from "../rightSidebarTabs";
+import { resetRightSidebarTabsForTests, rightSidebarTabsMode, rightSidebarTabsState, setRightSidebarSplitRatio } from "../rightSidebarTabs";
 
 const page: PageDto = {
   name: "Tabs test",
@@ -260,6 +260,89 @@ it("closes tabs to the right in the current pane from the tab context menu", asy
     expect(rightSidebar()).toHaveLength(1);
     expect(rightSidebar()[0]).toMatchObject({ kind: "page" });
     expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+  } finally {
+    dispose();
+  }
+});
+
+it("closes tabs to the left in the current pane from the tab context menu", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(threeItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    const tabs = () => [...root.querySelectorAll<HTMLElement>(".rs-tab")];
+    openTabMenu(tabs()[2]!);
+    await tick();
+    expect(document.querySelector(".rs-tabs-menu [data-rs-tab-action='close-left']")).not.toBeNull();
+    document.querySelector<HTMLButtonElement>(".rs-tabs-menu [data-rs-tab-action='close-left']")!.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(1);
+    expect(rightSidebar()[0]).toMatchObject({ kind: "block", uuid: "tabs-root" });
+    expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe("block:tabs-root");
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(1);
+  } finally {
+    dispose();
+  }
+});
+
+it("closes all tabs in the current pane from the tab context menu", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(threeItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    openTabMenu(root.querySelector<HTMLElement>(".rs-tab")!);
+    await tick();
+    expect(document.querySelector(".rs-tabs-menu [data-rs-tab-action='close-pane']")).not.toBeNull();
+    document.querySelector<HTMLButtonElement>(".rs-tabs-menu [data-rs-tab-action='close-pane']")!.click();
+    await tick();
+    expect(rightSidebar()).toHaveLength(0);
+    expect(root.querySelectorAll(".rs-tab")).toHaveLength(0);
+    expect(root.querySelector(".rs-empty")).not.toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+it("hides bulk close actions for a single-tab pane", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount([twoItems[0]!]);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    openTabMenu(root.querySelector<HTMLElement>(".rs-tab")!);
+    await tick();
+    const menu = document.querySelector<HTMLElement>(".rs-tabs-menu")!;
+    for (const action of ["close-others", "close-left", "close-right", "close-pane"]) {
+      expect(menu.querySelector(`[data-rs-tab-action='${action}']`)).toBeNull();
+    }
+    expect(menu.querySelector("[data-rs-tab-action='close']")).not.toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+it("resets a split pane divider to even halves on double click", async () => {
+  await bindTestHost();
+  const { root, dispose } = mount(twoItems);
+  try {
+    root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!.click();
+    await tick();
+    root.querySelector<HTMLButtonElement>("[data-rs-tab-split='right']")!.click();
+    await tick();
+    setRightSidebarSplitRatio([], 0.3);
+    await tick();
+    const layout = () => {
+      const node = rightSidebarTabsState().layout;
+      return node.kind === "split" ? node : null;
+    };
+    expect(layout()?.ratio).toBe(0.3);
+    const seam = root.querySelector<HTMLElement>(".rs-split-seam")!;
+    expect(seam.getAttribute("title")).toBeTruthy();
+    seam.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await tick();
+    expect(layout()?.ratio).toBe(0.5);
   } finally {
     dispose();
   }

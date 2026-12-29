@@ -72,7 +72,10 @@ right-sidebar-move-tab-to-pane = 移动到分区 { $pane }
 
 right-sidebar-close-tab = 关闭标签页
 right-sidebar-close-other-tabs = 关闭其他标签页
+right-sidebar-close-tabs-to-left = 关闭左侧标签页
 right-sidebar-close-tabs-to-right = 关闭右侧标签页
+right-sidebar-close-pane-tabs = 关闭此分区全部标签页
+right-sidebar-split-seam-hint = 拖动调整比例，双击恢复均分
 
 right-sidebar-nothing-open-shift-click-a-page-or-block = 尚未打开任何内容。按住 Shift 点击页面或块即可在此打开。
 

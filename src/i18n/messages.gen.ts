@@ -2828,8 +2828,10 @@ export interface MessageArgs {
   "right-sidebar-close-all": {};
   "right-sidebar-close-other-tabs": {};
   "right-sidebar-close-others": {};
+  "right-sidebar-close-pane-tabs": {};
   "right-sidebar-close-sidebar-t-r": {};
   "right-sidebar-close-tab": {};
+  "right-sidebar-close-tabs-to-left": {};
   "right-sidebar-close-tabs-to-right": {};
   "right-sidebar-collapse": {};
   "right-sidebar-collapse-all": {};
@@ -2845,6 +2847,7 @@ export interface MessageArgs {
   "right-sidebar-reference-sidebar": {};
   "right-sidebar-sidebar": {};
   "right-sidebar-sidebar-item-actions": {};
+  "right-sidebar-split-seam-hint": {};
   "right-sidebar-split-tab-down": {};
   "right-sidebar-split-tab-right": {};
   "right-sidebar-switch-to-list": {};
