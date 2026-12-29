@@ -246,11 +246,11 @@ function BlockCompareEditor(props: {
 
   const leftNode = () => docNode(props.pair.left);
   const rightNode = () => docNode(props.pair.right);
-  const leftDirty = () => leftRows.some((row) => leftDrafts[row.id] !== row.original);
-  const rightDirty = () => rightRows.some((row) => rightDrafts[row.id] !== row.original);
-  const anyDirty = () => leftDirty() || rightDirty();
+  const leftDirty = createMemo(() => leftRows.some((row) => leftDrafts[row.id] !== row.original));
+  const rightDirty = createMemo(() => rightRows.some((row) => rightDrafts[row.id] !== row.original));
+  const anyDirty = createMemo(() => leftDirty() || rightDirty());
 
-  const pendingChanges = () => {
+  const pendingChanges = createMemo(() => {
     const changes: { id: string; page: string; original: string; draft: string }[] = [];
     for (const [rows, drafts] of [[leftRows, leftDrafts], [rightRows, rightDrafts]] as const) {
       for (const row of rows) {
@@ -261,7 +261,7 @@ function BlockCompareEditor(props: {
       }
     }
     return changes;
-  };
+  });
   const canSave = () => !!leftNode() && !!rightNode() && pendingChanges().length > 0;
 
   const leftOutlineCache = new Map<string, { text: string; part: string }>();
