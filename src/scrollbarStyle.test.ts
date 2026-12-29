@@ -84,13 +84,23 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     }
   });
 
-  it("keeps the breadcrumb popup's 6px strip and reveals its horizontal bar on hover", () => {
-    const breadcrumb = fs.readFileSync(path.join(root, "src/styles/breadcrumb.css"), "utf8");
+  it("keeps the breadcrumb popup's 6px WebKit strip and leaves horizontal scrolling always visible", () => {
+    const breadcrumb = fs.readFileSync(path.join(root, "src/styles/breadcrumb.css"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    const base = /\.page-breadcrumb-menu\s*\{([^}]*)\}/.exec(breadcrumb)?.[1] ?? "";
     expect(breadcrumb).toMatch(/\.page-breadcrumb-menu::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;/);
-    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu::-webkit-scrollbar-thumb:horizontal');
-    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal');
-    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:hover');
+    // Standard properties on the base rule override ::-webkit-scrollbar in
+    // Chromium and make the horizontal thumb vanish in thin overlay mode.
+    expect(base).not.toContain("scrollbar-width");
+    expect(base).not.toContain("scrollbar-color");
+    expect(breadcrumb).toContain("@supports not selector(::-webkit-scrollbar)");
+    expect(breadcrumb).not.toContain('data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu::-webkit-scrollbar-thumb:horizontal');
+    expect(breadcrumb).not.toContain('data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal');
     expect(breadcrumb).toContain('html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical');
     expect(breadcrumb).toMatch(/html\[data-auto-hide-scrollbars="true"\] \.page-breadcrumb-menu,\s*html\[data-auto-hide-horizontal-scrollbars="true"\] \.page-breadcrumb-menu\s*\{[^}]*scrollbar-color:\s*auto;/);
+    // The popup owns its WebKit strip; generic app-wide auto-hide rules must
+    // not overwrite its standard scrollbar-color and swap in a native bar.
+    expect(app).not.toMatch(/data-auto-hide-scrollbars="true"\] :is\([^)]*\.page-breadcrumb-menu/);
+    expect(app).toContain(":not(.right-sidebar):not(.page-breadcrumb-menu)");
   });
 });

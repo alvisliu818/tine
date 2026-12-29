@@ -258,8 +258,7 @@ html[data-system-insets="native-viewport"] {
     .main-content,
     .right-sidebar,
     .settings-pane-body,
-    .settings-nav,
-    .page-breadcrumb-menu
+    .settings-nav
   ) {
     scrollbar-color: transparent transparent;
   }
@@ -270,8 +269,7 @@ html[data-system-insets="native-viewport"] {
      reveal. This rule only covers the remaining standard-scrollbar panes. */
   html[data-auto-hide-scrollbars="true"] :is(
     .settings-pane-body,
-    .settings-nav,
-    .page-breadcrumb-menu
+    .settings-nav
   )[data-scrollbar-reveal~="vertical"] {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
@@ -280,7 +278,7 @@ html[data-system-insets="native-viewport"] {
      the hidden state from the root above; the hovered one restores its colour.
      Code cards and wide tables keep `scrollbar-color: auto` so their own
      ::-webkit-scrollbar strips draw the revealed thumb instead. */
-  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap):not(.left-sidebar-scroll):not(.main-content):not(.right-sidebar) {
+  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap):not(.left-sidebar-scroll):not(.main-content):not(.right-sidebar):not(.page-breadcrumb-menu) {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 

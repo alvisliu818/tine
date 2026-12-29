@@ -840,3 +840,4 @@
 - 2026-12-29：修复普通块（无持久化 `id::`）右键菜单不显示 Git 历史的问题：前端按页面根节点起的同级索引路径定位块，后端 `git_block_history` / `git_block_version` 支持可选 `blockPath` 回退定位，并保持后代块子树提取与差异对比。
 - 2026-12-29：撤销 `62c4ea7` 的面包屑弹窗自动换行改动，恢复弹窗超出宽度时显示横向细滚动条并保持长标题单行完整显示。
 - 2026-12-29：修复面包屑弹窗横向滚动条在自动隐藏模式下不显示：按轴匹配 `data-auto-hide-horizontal-scrollbars` 与 `data-scrollbar-reveal~="horizontal"`，悬停横向槽轨时显示 6px 横向细滚动条，并在自动隐藏启用时恢复 WebKit 滚动条绘制（`scrollbar-color: auto`）。
+- 2026-12-29：修复面包屑弹窗横向滚动条始终可见问题：移除基础规则上的标准 `scrollbar-width`/`scrollbar-color`（Chromium/WebView2 会覆盖 `::-webkit-scrollbar` 并在 thin 模式下隐藏横向滑块），仅非 WebKit 走标准细滚动条回退；横向滑块不再参与自动隐藏，纵向仍按自动隐藏规则显示；同时把弹窗从 app.css 通用滚动条隐藏/显示选择器中排除，改用弹窗自身 6px WebKit 滚动条与 `--scrollbar-thumb` 滑块颜色。
