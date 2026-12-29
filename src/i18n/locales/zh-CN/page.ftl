@@ -279,6 +279,7 @@ similar-merge-all-title = 将此重复组中其余页面依次合并到保留页
 similar-merge-all-progress = 正在合并「{ $current }」（{ $done } / { $total }）…
 similar-merge-all-done = 已合并 { $count } 个页面到「{ $keep }」
 similar-merge-all-failed = 合并「{ $source }」失败：{ $error }
+similar-merge-all-rolled-back = 批量合并失败，已回滚到合并前快照。
 similar-merge-confirming = 正在合并…
 similar-merge-done = 已将「{ $source }」合并到「{ $keep }」
 similar-merge-failed = 合并失败：{ $error }

@@ -265,6 +265,7 @@ similar-merge-all-done = { $count ->
    *[other] Merged { NUMBER($count, useGrouping: 0) } pages into { $keep }
 }
 similar-merge-all-failed = Merge failed for { $source }: { $error }
+similar-merge-all-rolled-back = The batch failed; all merged pages were rolled back to the pre-batch snapshot.
 similar-merge-confirming = Merging…
 similar-merge-done = Merged { $source } into { $keep }
 similar-merge-failed = Merge failed: { $error }

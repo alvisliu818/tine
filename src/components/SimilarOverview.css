@@ -483,3 +483,12 @@
 .similar-overview-unignore-all:hover {
   text-decoration: underline;
 }
+/* Keep long overview lists responsive: offscreen rows skip layout/paint while
+   preserving rough height so the scrollbar stays stable. */
+.similar-overview-cluster,
+.similar-overview-topic,
+.similar-overview-twin-group,
+.similar-overview-ignored-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}

@@ -283,8 +283,12 @@ export function mockBackend(options: MockOptions = {}): Backend {
       return name ?? path.split("/").pop() ?? path;
     },
     async importMarkdownFolder(_path: string, _templateBlocks?: BlockDto[], _trim?: import("./editor/blockTrim").BlockTrimOptions, _autoNumber?: boolean): Promise<import("./backendTypes").ImportMarkdownResult> {
-      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [] };
+      return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [], cancelled: false };
     },
+    async cancelMarkdownImport(): Promise<void> {},
+    async createMergeSnapshot(_assetNames: string[]): Promise<string> { return "mock-snapshot"; },
+    async restoreMergeSnapshot(_id: string): Promise<void> {},
+    async discardMergeSnapshot(_id: string): Promise<void> {},
     async importMarkdownFolderEntry(_sourceRoot: string, _relative: string, _pageName: string, _templateBlocks?: BlockDto[], _trim?: import("./editor/blockTrim").BlockTrimOptions, _autoNumber?: boolean): Promise<import("./backendTypes").ImportMarkdownResult> {
       return { pages_imported: 0, pages_skipped: 0, pages_failed: 0, assets_imported: 0, assets_reused: 0, images_missing: 0, warnings: [], conflicts: [], pages: [] };
     },

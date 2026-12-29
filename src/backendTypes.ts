@@ -313,6 +313,8 @@ export interface ImportMarkdownResult {
   conflicts: MarkdownImportConflict[];
   /** Pages created by this import, in import order. */
   pages: { relative: string; page_name: string }[];
+  /** True when a folder import was cancelled and stopped before the remaining files. */
+  cancelled?: boolean;
 }
 
 /** One page's progress while a Markdown import runs; `importing` is sent when

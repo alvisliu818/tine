@@ -609,6 +609,16 @@ export interface Backend {
    *  or expanded at its `<% imported content %>` block; the two import record
    *  properties stay in the page header. */
   importMarkdownFolder?(path: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean): Promise<import("./backendTypes").ImportMarkdownResult>;
+  /** Cooperatively cancel the running Markdown folder import after its current
+   *  file finishes; the import resolves with partial counts and `cancelled: true`. */
+  cancelMarkdownImport?(): Promise<void>;
+  /** Snapshot every page/journal file plus the listed assets before a batch
+   *  merge, returning a snapshot id accepted by restore/discard. */
+  createMergeSnapshot?(assetNames: string[]): Promise<string>;
+  /** Roll the graph's pages/journals and snapshotted assets back to a snapshot. */
+  restoreMergeSnapshot?(id: string): Promise<void>;
+  /** Drop a finished or unwanted merge snapshot. */
+  discardMergeSnapshot?(id: string): Promise<void>;
   /** Desktop only: import one skipped duplicate from `sourceRoot` under a new
    *  page name (the duplicate-name result dialog). `relative` is the path
    *  reported in `ImportMarkdownResult.conflicts`. */

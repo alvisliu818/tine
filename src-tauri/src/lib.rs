@@ -59,6 +59,7 @@ mod linux_window_identity;
 #[cfg(test)]
 mod load_wait_guard_tests;
 mod main_thread_liveness;
+mod merge_snapshot;
 mod media_protocol;
 mod migrate_identifier;
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -109,7 +110,7 @@ use commands::{
     capture_quick_switch, close_graph_window, copy_guide_into_graph, detect_media_editor,
     edit_asset_external, edit_custom_css, empty_asset_trash, export_query_subtrees,
     external_page_template, get_backlink_filter_context, get_backlinks, get_page, get_page_by_path,
-    get_unlinked_refs, guide_pages, import_asset, import_markdown_file, import_markdown_folder,
+    get_unlinked_refs, guide_pages, import_asset, cancel_markdown_import, import_markdown_file, import_markdown_folder,
     import_markdown_folder_entry, import_native_capture, journal_content_days, journal_feed_page,
     list_journal_conflicts, list_journal_filename_migrations, list_orphan_assets,
     list_duplicate_assets, merge_duplicate_assets,
@@ -1110,6 +1111,7 @@ pub fn run() {
             similar_block_sequence,
             guide_pages,
             copy_guide_into_graph,
+            cancel_markdown_import,
             import_markdown_folder,
             import_markdown_folder_entry,
             import_markdown_file,
@@ -1332,7 +1334,10 @@ pub fn run() {
             seen::get_page_last_changed,
             seen::mark_page_seen,
             seen::mark_graph_seen,
-            seen::forget_seen_state
+            seen::forget_seen_state,
+            merge_snapshot::create_merge_snapshot,
+            merge_snapshot::restore_merge_snapshot,
+            merge_snapshot::discard_merge_snapshot
         ])
         .build(context)
         .expect("error while building tauri application")

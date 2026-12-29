@@ -115,11 +115,31 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
   if (!owner()) return refuseStaleWrite("Merging duplicate assets");
   const total = groups.length;
   const totals = { groups: 0, copies: 0, pages: 0, links: 0, kept: 0, failed: 0 };
+  const assetNames = groups.flatMap((group) => group.copies.map((copy) => copy.name));
+  let snapshotId: string | null = null;
+  const restoreSnapshot = async (): Promise<boolean> => {
+    const restore = backend().restoreMergeSnapshot;
+    if (!snapshotId || typeof restore !== "function") return false;
+    try {
+      const result = await writeOwned(owner, restore.call(backend(), snapshotId));
+      if (result.kind === "current") snapshotId = null;
+      return result.kind === "current";
+    } catch {
+      return false;
+    }
+  };
   setMergeAllJob({ total, done: 0 });
   try {
     if (!(await flushAll())) {
       if (bindingCurrent(binding)) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
       return;
+    }
+    const createSnapshot = backend().createMergeSnapshot;
+    if (typeof createSnapshot === "function") {
+      try {
+        const created = await writeOwned(owner, createSnapshot.call(backend(), assetNames));
+        if (created.kind === "current") snapshotId = created.value;
+      } catch { /* the merge still runs, just without rollback */ }
     }
     for (let index = 0; index < groups.length; index++) {
       if (!bindingCurrent(binding)) return;
@@ -145,6 +165,24 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
       }
       if (bindingCurrent(binding)) setMergeAllJob({ total, done: index + 1 });
     }
+    let rolledBack = false;
+    if (totals.failed > 0 && snapshotId) {
+      rolledBack = await restoreSnapshot();
+      if (rolledBack) {
+        totals.groups = 0;
+        totals.copies = 0;
+        totals.pages = 0;
+        totals.links = 0;
+        totals.kept = 0;
+      }
+    }
+    if (snapshotId) {
+      const discard = backend().discardMergeSnapshot;
+      if (typeof discard === "function") {
+        try { await writeOwned(owner, discard.call(backend(), snapshotId)); } catch { /* best-effort cleanup */ }
+      }
+      snapshotId = null;
+    }
     refreshDuplicateAssetIndex();
     try {
       const rescanned = await readOwned(owner, backend().listDuplicateAssets());
@@ -158,6 +196,7 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
     }
     await refreshTrashStats();
     if (bindingCurrent(binding)) {
+      if (rolledBack) pushToast(msg("settings-ui-duplicate-merge-all-rolled-back"), "info");
       if (totals.groups > 0 || totals.copies > 0 || totals.pages > 0) {
         pushToast(msg("settings-ui-duplicate-merge-all-done", {
           groups: totals.groups,
@@ -170,6 +209,7 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
       if (totals.failed > 0) pushToast(msg("settings-ui-duplicate-merge-all-failed", { count: totals.failed }), "error");
     }
   } catch {
+    if (snapshotId) await restoreSnapshot();
     if (bindingCurrent(binding)) pushToast(msg("settings-ui-duplicate-merge-all-error"), "error");
   } finally {
     if (bindingCurrent(binding)) setMergeAllJob(null);

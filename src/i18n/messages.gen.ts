@@ -1436,6 +1436,7 @@ export interface MessageArgs {
   "import-duplicate-assets-toast": { "count": string | number };
   "import-duplicate-pages-toast": { "count": string | number };
   "import-markdown-cancel": {};
+  "import-markdown-cancelled-toast": { "failed": string | number; "merged": string | number; "pages": string | number; "skipped": string | number };
   "import-markdown-choose-folder": {};
   "import-markdown-confirm": { "path": string | number };
   "import-markdown-confirm-auto-number": { "path": string | number };
@@ -1451,6 +1452,8 @@ export interface MessageArgs {
   "import-markdown-result": { "failed": string | number; "images": string | number; "merged": string | number; "missing": string | number; "pages": string | number; "skipped": string | number };
   "import-markdown-title": {};
   "import-markdown-unavailable": {};
+  "import-progress-cancel": {};
+  "import-progress-cancelling": {};
   "import-progress-close": {};
   "import-progress-count": { "done": string | number; "total": string | number };
   "import-progress-duplicate-assets": { "count": string | number };
@@ -1473,6 +1476,7 @@ export interface MessageArgs {
   "import-progress-status-merged": {};
   "import-progress-status-skipped": {};
   "import-progress-summary": { "failed": string | number; "imported": string | number; "merged": string | number; "skipped": string | number };
+  "import-progress-summary-cancelled": { "failed": string | number; "imported": string | number; "merged": string | number; "skipped": string | number };
   "import-progress-tab-title": {};
   "import-progress-title": {};
   "import-rename-checking": {};
@@ -3260,6 +3264,7 @@ export interface MessageArgs {
   "settings-ui-duplicate-merge-all-failed": { "count": string | number };
   "settings-ui-duplicate-merge-all-ok": {};
   "settings-ui-duplicate-merge-all-progress": { "done": string | number; "total": string | number };
+  "settings-ui-duplicate-merge-all-rolled-back": {};
   "settings-ui-duplicate-merge-all-title": {};
   "settings-ui-duplicate-merge-busy": {};
   "settings-ui-duplicate-merge-confirm": { "count": number; "keeper": string | number; "pages": number };
@@ -3663,6 +3668,7 @@ export interface MessageArgs {
   "similar-merge-all-done": { "count": number; "keep": string | number };
   "similar-merge-all-failed": { "error": string | number; "source": string | number };
   "similar-merge-all-progress": { "current": string | number; "done": string | number; "total": string | number };
+  "similar-merge-all-rolled-back": {};
   "similar-merge-all-title": { "keep": string | number };
   "similar-merge-confirm": {};
   "similar-merge-confirm-all": { "count": string | number };

@@ -840,6 +840,18 @@ class TauriBackend implements Backend {
   importMarkdownFolder(path: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean) {
     return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder", { path, templateBlocks, trim, autoNumber });
   }
+  cancelMarkdownImport() {
+    return this.call<void>("cancel_markdown_import");
+  }
+  createMergeSnapshot(assetNames: string[]) {
+    return this.call<string>("create_merge_snapshot", { assetNames });
+  }
+  restoreMergeSnapshot(id: string) {
+    return this.call<void>("restore_merge_snapshot", { id });
+  }
+  discardMergeSnapshot(id: string) {
+    return this.call<void>("discard_merge_snapshot", { id });
+  }
   importMarkdownFolderEntry(sourceRoot: string, relative: string, pageName: string, templateBlocks?: BlockDto[], trim?: import("./editor/blockTrim").BlockTrimOptions, autoNumber?: boolean) {
     return this.call<import("./backendTypes").ImportMarkdownResult>("import_markdown_folder_entry", { sourceRoot, relative, pageName, templateBlocks, trim, autoNumber });
   }

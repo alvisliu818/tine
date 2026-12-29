@@ -614,6 +614,7 @@ settings-ui-duplicate-merge-all-progress = Merging duplicate groups… { $done }
 settings-ui-duplicate-merge-all-done = Merged { $groups } duplicate groups: moved { $copies } copies to trash and rewrote { $links } links in { $pages } pages.
 settings-ui-duplicate-merge-all-failed = Couldn't merge { $count } duplicate copies in some groups.
 settings-ui-duplicate-merge-all-error = Couldn't merge all duplicate groups.
+settings-ui-duplicate-merge-all-rolled-back = Some groups failed; all asset merges were rolled back to the pre-batch snapshot.
 settings-ui-ignore-duplicate-group = Ignore group
 settings-ui-duplicate-group-ignored-toast = Ignored a duplicate group of { $count } files.
 settings-ui-filter-duplicate-files = Filter by file name or referring page

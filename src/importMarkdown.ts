@@ -84,6 +84,10 @@ export interface MarkdownImportView {
   counts: { imported: number; skipped: number; failed: number };
   /** Same-day journal files merged into an existing journal page. */
   merged?: number;
+  /** True while a cancel request is in flight. */
+  cancelling?: boolean;
+  /** True when the import stopped early because the user cancelled it. */
+  cancelled?: boolean;
   /** Duplicate documents/resources found right after this import finished. */
   duplicates?: MarkdownImportDuplicates | null;
 }
@@ -100,6 +104,21 @@ export const markdownImportPanelOpen = importPanelOpen;
  *  running import keeps going and still reports its result toast. */
 export function dismissMarkdownImportView(): void {
   setImportPanelOpen(false);
+}
+
+/** Ask the backend to stop the running folder import after its current file.
+ *  Already-imported pages stay; the panel shows the partial summary when the
+ *  import promise settles. */
+export async function cancelMarkdownImport(): Promise<void> {
+  const view = markdownImportView();
+  if (!view?.running || view.cancelling) return;
+  setImportView({ ...view, cancelling: true });
+  try {
+    const cancel = backend().cancelMarkdownImport;
+    if (typeof cancel === "function") await cancel.call(backend());
+  } catch {
+    // The import may already have settled; the running view clears on finish.
+  }
 }
 
 /** Test seam: set the panel without running an import. */
@@ -180,12 +199,14 @@ function finishImportView(
   setImportView({
     ...view,
     running: false,
+    cancelling: false,
+    cancelled: Boolean(result?.cancelled),
     counts,
     merged,
     items,
     done,
     total: Math.max(view.total, done),
-    duplicates: duplicates && (duplicates.pages.length > 0 || duplicates.assetGroups > 0)
+    duplicates: !result?.cancelled && duplicates && (duplicates.pages.length > 0 || duplicates.assetGroups > 0)
       ? duplicates
       : null,
   });
@@ -317,7 +338,16 @@ async function runImport(
         if ((imported.pages ?? []).length === 0 && rows.length === 0 && beforePaths) {
           rows = await pagesCreatedSince(beforePaths);
         }
-        if (owner()) {
+      }
+      if (imported.cancelled) {
+        if (owner()) pushToast(msg("import-markdown-cancelled-toast", {
+          pages: imported.pages_imported,
+          merged: imported.pages_merged ?? 0,
+          skipped: imported.pages_skipped,
+          failed: imported.pages_failed,
+        }), "warn", { sticky: true });
+      } else {
+        if (imported.pages_imported > 0 && owner()) {
           const importedNames = (imported.pages ?? []).length > 0
             ? (imported.pages ?? []).map((page) => page.page_name).filter(Boolean)
             : rows.map((row) => row.pageName);
@@ -327,8 +357,8 @@ async function runImport(
             notifyImportDuplicates(checked);
           }
         }
+        if (owner()) notifyImportResult(imported);
       }
-      if (owner()) notifyImportResult(imported);
     }
   } catch (error) {
     pushToast(msg("import-markdown-failed", { detail: String(error) }), "error");

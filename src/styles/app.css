@@ -10659,3 +10659,10 @@ html.tine-embed-shading-accent .embed-block {
 .owner-protection-error { flex-basis: 100%; margin: 0; }
 .settings-backup-origin { display: block; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .settings-backup-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* Batch lists and diff views: defer offscreen rows until they scroll near the viewport. */
+.settings-duplicate-group,
+.sync-merge-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}

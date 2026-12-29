@@ -35,6 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tine_core::date::JournalFormat;
 use tine_core::model::BlockDto;
@@ -81,6 +82,9 @@ pub struct ImportMarkdownResult {
     /// Pages created by this import, in import order. A result panel needs the
     /// names to link them; the counts alone cannot name a page.
     pub pages: Vec<MarkdownImportedPage>,
+    /// True when a folder import stopped early because the user cancelled.
+    /// Already-imported pages stay in the graph; remaining files were not read.
+    pub cancelled: bool,
 }
 
 /// One page this import created: its source path and the page name it got.
@@ -230,6 +234,34 @@ pub fn import_markdown_folder_with_progress_options(
     options: MarkdownImportOptions,
     progress: ImportProgressCallback<'_>,
 ) -> io::Result<ImportMarkdownResult> {
+    import_markdown_folder_with_progress_options_cancellable(
+        store,
+        host,
+        graph_root,
+        source_root,
+        template_blocks,
+        trim,
+        options,
+        progress,
+        None,
+    )
+}
+
+/// [`import_markdown_folder_with_progress_options`] plus cooperative
+/// cancellation: after each completed file, `cancel` is checked and a true
+/// flag stops the loop, returning the partial summary with `cancelled = true`.
+#[allow(clippy::too_many_arguments)]
+pub fn import_markdown_folder_with_progress_options_cancellable(
+    store: &Store,
+    host: &PageHost,
+    graph_root: &Path,
+    source_root: &Path,
+    template_blocks: Option<&[BlockDto]>,
+    trim: ImportTrimOptions,
+    options: MarkdownImportOptions,
+    progress: ImportProgressCallback<'_>,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<ImportMarkdownResult> {
     let source = fs::canonicalize(source_root).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -278,6 +310,7 @@ pub fn import_markdown_folder_with_progress_options(
         trim,
         options,
         progress,
+        cancel,
     )
 }
 
@@ -406,6 +439,7 @@ pub fn import_markdown_folder_entry_options(
         trim,
         options,
         &mut |_| {},
+        None,
     )
 }
 
@@ -559,6 +593,7 @@ pub fn import_markdown_file_as_with_progress_options(
         trim,
         options,
         progress,
+        None,
     )
 }
 
@@ -671,6 +706,7 @@ fn import_candidates(
     trim: ImportTrimOptions,
     options: MarkdownImportOptions,
     progress: ImportProgressCallback<'_>,
+    cancel: Option<&AtomicBool>,
 ) -> io::Result<ImportMarkdownResult> {
     let mut result = ImportMarkdownResult::default();
     if candidates.is_empty() {
@@ -706,6 +742,10 @@ fn import_candidates(
     let total = candidates.len();
 
     for (position, candidate) in candidates.iter().enumerate() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            result.cancelled = true;
+            break;
+        }
         // With auto-numbering on, a taken page name gets the first free
         // numbered variant (`Name 2`, `Name 3`, …); existing pages stay
         // untouched. Off, the candidate keeps its name and is skipped below.
@@ -3806,6 +3846,46 @@ mod tests {
             .unwrap();
         assert_eq!(skipped.page_name, "Beta");
         assert_eq!(skipped.warning, None);
+    }
+
+    #[test]
+    fn folder_import_cancellation_stops_after_current_file_and_keeps_partial_result() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("vault");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("Alpha.md"), "# Alpha\n").unwrap();
+        fs::write(source.join("Beta.md"), "# Beta\n").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+        let result = import_markdown_folder_with_progress_options_cancellable(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            None,
+            ImportTrimOptions::default(),
+            MarkdownImportOptions::default(),
+            &mut |progress| {
+                let finished = progress.status != ImportMarkdownStatus::Importing;
+                events.push(progress);
+                if finished {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+            Some(&cancel),
+        )
+        .unwrap();
+
+        assert!(result.cancelled);
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        assert_eq!(result.pages_skipped, 0);
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[1].page_name, "Alpha");
+        assert_eq!(events[1].status, ImportMarkdownStatus::Imported);
+        assert!(fixture.graph_root.join("pages/Alpha.md").is_file());
+        assert!(!fixture.graph_root.join("pages/Beta.md").exists());
     }
 
     #[test]

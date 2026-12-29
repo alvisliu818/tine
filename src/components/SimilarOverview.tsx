@@ -577,6 +577,31 @@ function OverviewDialog(): JSX.Element {
       }
     }
   };
+  const snapshotBeforeMerge = async (owner: Owner): Promise<string | null> => {
+    const create = backend().createMergeSnapshot;
+    if (typeof create !== "function") return null;
+    try {
+      const result = await readOwned(owner, create.call(backend(), []));
+      return result.kind === "current" ? result.value : null;
+    } catch {
+      return null;
+    }
+  };
+  const restoreMerge = async (owner: Owner, id: string | null): Promise<boolean> => {
+    const restore = backend().restoreMergeSnapshot;
+    if (!id || typeof restore !== "function") return false;
+    try {
+      const result = await readOwned(owner, restore.call(backend(), id));
+      return result.kind === "current";
+    } catch {
+      return false;
+    }
+  };
+  const discardMergeSnapshot = async (owner: Owner, id: string | null): Promise<void> => {
+    const discard = backend().discardMergeSnapshot;
+    if (!id || typeof discard !== "function") return;
+    try { await readOwned(owner, discard.call(backend(), id)); } catch { /* best-effort cleanup */ }
+  };
   const performMergeAll = async (choice: SimilarMergeChoice, candidates: SimilarPageRef[]) => {
     if (merging()) return;
     const keep = choice.keep;
@@ -597,6 +622,7 @@ function OverviewDialog(): JSX.Element {
       failureReason = reason;
       failure = t("similar-merge-all-failed", { source, error: reason });
     };
+    const snapshotId = await snapshotBeforeMerge(owner);
     try {
       for (let index = 0; index < sources.length; index++) {
         const source = sources[index];
@@ -643,6 +669,17 @@ function OverviewDialog(): JSX.Element {
         setMergeProgress({ done: merged, total, current: source.name });
       }
       if (!owner()) return;
+      let rolledBack = false;
+      if (failure && snapshotId) {
+        rolledBack = await restoreMerge(owner, snapshotId);
+        if (rolledBack && owner()) {
+          merged = 0;
+          void refetch();
+          pushToast(t("similar-merge-all-rolled-back"), "info");
+        }
+      }
+      if (snapshotId && !rolledBack) await discardMergeSnapshot(owner, snapshotId);
+      if (!owner()) return;
       if (failure) setMergeError(failure);
       if (merged > 0) {
         closeSimilarOverview();
@@ -684,6 +721,7 @@ function OverviewDialog(): JSX.Element {
       failureSource = source.name;
       failureReason = reason;
     };
+    const snapshotId = await snapshotBeforeMerge(owner);
     try {
       outer: for (const group of groups) {
         for (const source of group.sources) {
@@ -733,6 +771,17 @@ function OverviewDialog(): JSX.Element {
           setBatchProgress({ done: merged, total, current: source.name });
         }
       }
+      if (!owner || !bindingCurrent(binding)) return;
+      let rolledBack = false;
+      if (failureReason && snapshotId) {
+        rolledBack = await restoreMerge(owner, snapshotId);
+        if (rolledBack && bindingCurrent(binding)) {
+          merged = 0;
+          void refetch();
+          pushToast(t("similar-merge-all-rolled-back"), "info");
+        }
+      }
+      if (snapshotId && !rolledBack) await discardMergeSnapshot(owner, snapshotId);
       if (!owner || !bindingCurrent(binding)) return;
       if (merged > 0) {
         pushToast(t("similar-overview-merge-shown-done", { count: merged }), "success");

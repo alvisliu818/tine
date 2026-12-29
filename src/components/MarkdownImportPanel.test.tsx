@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { MarkdownImportPanel, MarkdownImportTab } from "./MarkdownImportPanel";
-import { dismissMarkdownImportView, setMarkdownImportViewForTests } from "../importMarkdown";
+import { dismissMarkdownImportView, markdownImportView, setMarkdownImportViewForTests } from "../importMarkdown";
 import { setToasts } from "../toasts";
 import { closeSimilarOverview, similarOverviewOpen, takeSimilarOverviewRequest } from "../similarOverviewState";
 
@@ -57,6 +57,43 @@ it("lists each file's state and opens an imported page on click", () => {
   rowTab.click();
   expect(openPageInNewTab).toHaveBeenCalledWith("notes/A", "page", undefined, true);
   expect(document.querySelector(".markdown-import-panel")).not.toBeNull();
+});
+
+it("offers a cancel button while an import runs and marks it cancelling on click", async () => {
+  setMarkdownImportViewForTests({
+    source: "C:/vault",
+    total: 10,
+    done: 3,
+    running: true,
+    items: [{ relative: "A.md", pageName: "A", status: "importing", warning: null }],
+    counts: { imported: 2, skipped: 1, failed: 0 },
+  });
+  dispose = render(() => <MarkdownImportPanel />, document.body);
+  const cancel = document.querySelector<HTMLButtonElement>(".markdown-import-cancel")!;
+  expect(cancel.textContent).toBe("Cancel import");
+  cancel.click();
+  await Promise.resolve();
+  expect(cancel.disabled).toBe(true);
+  expect(cancel.textContent).toBe("Cancelling…");
+  expect(markdownImportView()?.cancelling).toBe(true);
+});
+
+it("shows the cancelled summary and hides the cancel action after a cancelled run", () => {
+  setMarkdownImportViewForTests({
+    source: "C:/vault",
+    total: 10,
+    done: 3,
+    running: false,
+    cancelled: true,
+    items: [
+      { relative: "A.md", pageName: "A", status: "imported", warning: null },
+      { relative: "B.md", pageName: "B", status: "skipped", warning: null },
+    ],
+    counts: { imported: 2, skipped: 1, failed: 0 },
+  });
+  dispose = render(() => <MarkdownImportPanel />, document.body);
+  expect(document.querySelector(".markdown-import-cancel")).toBeNull();
+  expect(document.body.textContent).toContain("Cancelled: 2 imported, 0 merged, 1 skipped, 0 failed.");
 });
 
 it("opens the panel itself as a tab and keeps the floating panel", () => {

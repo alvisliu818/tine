@@ -7,8 +7,9 @@ use crate::state::{
     capture_quick_switch_slot, slot_for_context, AppState, GraphContext, GraphSlot,
 };
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tine_core::model::{
     AssetInfo, BacklinkFilterContext, BacklinkFilterTarget, PageKind, RefGroup,
 };
@@ -20,8 +21,9 @@ use tine_graph_features::inventory_wire::{
 };
 use tine_graph_features::journals::{self, JournalFilenameMigration};
 use tine_graph_features::similar::{
-    block_sequence_matches, similar_overview_wire_with_caps, similar_pages_batch_wire,
-    similar_pages_wire, SimilarBlockMatchWire, SimilarIndex, SimilarOverviewWire, SimilarPagesWire,
+    block_sequence_matches, decode_similar_index_cache, similar_overview_wire_with_caps,
+    similar_pages_batch_wire, similar_pages_wire, SimilarBlockMatchWire, SimilarIndex,
+    SimilarIndexCache, SimilarOverviewWire, SimilarPagesWire,
 };
 use tine_graph_features::{config, search as graph_search, IncompleteTransaction as IncompleteTx};
 use tine_store::{PageId, Resolved, StoreError, WholeGraph};
@@ -32,7 +34,7 @@ pub(crate) mod discovery;
 mod import_markdown;
 mod templates;
 pub(crate) use import_markdown::{
-    import_markdown_file, import_markdown_folder, import_markdown_folder_entry,
+    cancel_markdown_import, import_markdown_file, import_markdown_folder, import_markdown_folder_entry,
 };
 
 pub(crate) fn feature_asset_error(error: std::io::Error, slot: &GraphSlot) -> String {
@@ -331,6 +333,82 @@ pub(crate) async fn page_alias_group(
     .map_err(|error| error.to_string())?
 }
 
+fn similar_cache_path(app: &AppHandle, root: &Path, ignore_blank: bool) -> Option<PathBuf> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let root = root.to_string_lossy();
+    for &byte in root.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    let scope = if ignore_blank {
+        "ignore-blank"
+    } else {
+        "count-blank"
+    };
+    Some(
+        app.path()
+            .app_cache_dir()
+            .ok()?
+            .join("similar")
+            .join(format!("{hash:016x}-{scope}.json")),
+    )
+}
+
+fn load_similar_cache(path: &Path) -> Option<SimilarIndexCache> {
+    const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    decode_similar_index_cache(&bytes)
+}
+
+fn save_similar_cache(path: &Path, bytes: &[u8]) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    if std::fs::write(&temp, bytes).is_err() {
+        return;
+    }
+    if std::fs::rename(&temp, path).is_err() {
+        let _ = std::fs::remove_file(path);
+        if std::fs::rename(&temp, path).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+}
+
+fn cached_similar_index(
+    app: &AppHandle,
+    slot: &GraphSlot,
+    view: &WholeGraph,
+    ignore_blank: bool,
+) -> Arc<SimilarIndex> {
+    let rev = view.rev();
+    let mut cached = slot.similar_pages.lock().unwrap();
+    if let Some((cached_rev, cached_ignore_blank, index)) = cached.as_ref() {
+        if *cached_rev == rev && *cached_ignore_blank == ignore_blank {
+            return Arc::clone(index);
+        }
+    }
+    let cache_path = similar_cache_path(app, &slot.root_key, ignore_blank);
+    let previous = cache_path.as_deref().and_then(load_similar_cache);
+    let built = Arc::new(SimilarIndex::build_with_cache(view, ignore_blank, previous));
+    if !built.cache_loaded() {
+        if let (Some(path), Ok(bytes)) = (cache_path.as_deref(), built.encode_cache(ignore_blank))
+        {
+            save_similar_cache(path, &bytes);
+        }
+    }
+    *cached = Some((rev, ignore_blank, Arc::clone(&built)));
+    built
+}
+
 /// The page header's similar pages of `name`: exact copies, near duplicates,
 /// and topic neighbours over the current published snapshot. The index is
 /// cached per graph slot revision; the first call after a publication rebuilds
@@ -340,6 +418,7 @@ pub(crate) async fn page_alias_group(
 pub(crate) async fn similar_pages(
     name: String,
     ignore_blank: Option<bool>,
+    app: AppHandle,
     state: GraphContext<'_>,
 ) -> Result<SimilarPagesWire, String> {
     let ignore_blank = ignore_blank.unwrap_or(true);
@@ -349,21 +428,7 @@ pub(crate) async fn similar_pages(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        let rev = view.rev();
-        let mut cached = slot.similar_pages.lock().unwrap();
-        let index = match cached.as_ref() {
-            Some((cached_rev, cached_ignore_blank, index))
-                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
-            {
-                Arc::clone(index)
-            }
-            _ => {
-                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
-                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
-                built
-            }
-        };
-        drop(cached);
+        let index = cached_similar_index(&app, &slot, &view, ignore_blank);
         Ok(similar_pages_wire(&index, &name))
     })
     .await
@@ -377,6 +442,7 @@ pub(crate) async fn similar_pages(
 pub(crate) async fn similar_pages_batch(
     names: Vec<String>,
     ignore_blank: Option<bool>,
+    app: AppHandle,
     state: GraphContext<'_>,
 ) -> Result<Vec<SimilarPagesWire>, String> {
     let ignore_blank = ignore_blank.unwrap_or(true);
@@ -389,21 +455,7 @@ pub(crate) async fn similar_pages_batch(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        let rev = view.rev();
-        let mut cached = slot.similar_pages.lock().unwrap();
-        let index = match cached.as_ref() {
-            Some((cached_rev, cached_ignore_blank, index))
-                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
-            {
-                Arc::clone(index)
-            }
-            _ => {
-                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
-                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
-                built
-            }
-        };
-        drop(cached);
+        let index = cached_similar_index(&app, &slot, &view, ignore_blank);
         Ok(similar_pages_batch_wire(&index, &names))
     })
     .await
@@ -415,6 +467,7 @@ pub(crate) async fn similar_pages_batch(
 /// `similar_pages`; the O(P²) scan runs on demand on the blocking pool.
 #[tauri::command]
 pub(crate) async fn similar_overview(
+    app: AppHandle,
     state: GraphContext<'_>,
     max_clusters: Option<usize>,
     max_topics: Option<usize>,
@@ -427,26 +480,18 @@ pub(crate) async fn similar_overview(
             .store
             .whole_graph()
             .map_err(|e| format!("graph load failed: {e:?}"))?;
-        let rev = view.rev();
-        let mut cached = slot.similar_pages.lock().unwrap();
-        let index = match cached.as_ref() {
-            Some((cached_rev, cached_ignore_blank, index))
-                if *cached_rev == rev && *cached_ignore_blank == ignore_blank =>
-            {
-                Arc::clone(index)
+        let index = cached_similar_index(&app, &slot, &view, ignore_blank);
+        let had_overview = index.overview_cached();
+        let answer = similar_overview_wire_with_caps(&index, max_clusters, max_topics);
+        if !had_overview && index.overview_cached() {
+            if let (Some(path), Ok(bytes)) = (
+                similar_cache_path(&app, &slot.root_key, ignore_blank),
+                index.encode_cache(ignore_blank),
+            ) {
+                save_similar_cache(&path, &bytes);
             }
-            _ => {
-                let built = Arc::new(SimilarIndex::build_with_options(&view, ignore_blank));
-                *cached = Some((rev, ignore_blank, Arc::clone(&built)));
-                built
-            }
-        };
-        drop(cached);
-        Ok(similar_overview_wire_with_caps(
-            &index,
-            max_clusters,
-            max_topics,
-        ))
+        }
+        Ok(answer)
     })
     .await
     .map_err(|error| error.to_string())?

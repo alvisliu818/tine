@@ -7,7 +7,7 @@
 //! over active page text, and `similar_to` is O(P) over stored profiles. The
 //! Tauri layer caches one index per graph slot and revision.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use tine_core::doc::DocBlock;
@@ -133,6 +133,94 @@ pub struct SimilarIndex {
     pages: Vec<PageProfile>,
     names: Vec<NameProfile>,
     overview_cache: OnceLock<CachedOverview>,
+    /// One key per corpus page, in corpus order (parallel to `names`). Used
+    /// to persist profiles and to validate incremental reuse across launches.
+    cache_keys: Vec<CachedPageKey>,
+    /// Runtime page index for each cache key (`None` = excluded blank/short page).
+    page_slots: Vec<Option<usize>>,
+    cache_reused: usize,
+    cache_rebuilt: usize,
+    cache_loaded: bool,
+}
+
+const SIMILAR_CACHE_VERSION: u32 = 1;
+
+/// On-disk cache of the derived similarity profiles and optional overview.
+/// The Tauri layer owns the file location and atomic write; this crate only
+/// decodes/encodes it and reuses entries whose page fingerprint is unchanged.
+pub struct SimilarIndexCache {
+    version: u32,
+    ignore_blank: bool,
+    entries: Vec<CachedPageEntry>,
+    overview: Option<CachedOverviewData>,
+}
+
+#[derive(Clone)]
+struct CachedPageKey {
+    id: String,
+    fingerprint: u64,
+}
+
+struct CachedPageEntry {
+    id: String,
+    fingerprint: u64,
+    page: Option<CachedPageProfile>,
+    name: CachedNameProfile,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedPageEntryWire {
+    id: String,
+    fingerprint: u64,
+    page: Option<CachedPageProfile>,
+    name: CachedNameProfile,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SimilarIndexCacheWire {
+    version: u32,
+    ignore_blank: bool,
+    entries: Vec<CachedPageEntryWire>,
+    overview: Option<CachedOverviewData>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct CachedNameProfile {
+    key: String,
+    name: String,
+    kind: String,
+    core: Vec<char>,
+    substantive: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedPageProfile {
+    key: String,
+    name: String,
+    kind: String,
+    exact_hash: u64,
+    body_chars: u32,
+    blocks: Vec<(u64, u32)>,
+    block_chars: u32,
+    seq: Vec<(u64, u32)>,
+    positions: Vec<(u64, Vec<u32>)>,
+    total_block_chars: u32,
+    max_repeat: u32,
+    minhash: Option<Vec<u64>>,
+    terms: Vec<(u64, u32)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedOverviewData {
+    clusters: Vec<CachedClusterData>,
+    topics: Vec<(f32, usize, usize)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedClusterData {
+    members: Vec<usize>,
+    exact: bool,
+    score: f32,
 }
 
 /// A page's document-name fingerprint, independent of its content. Kept for
@@ -226,6 +314,54 @@ struct PageProfile {
     vector: Vec<(u64, f32)>,
 }
 
+/// Decode a persisted similarity cache. Returns `None` for corrupt, oversized,
+/// outdated or structurally invalid cache files so callers fall back to a
+/// fresh build instead of failing the command.
+pub fn decode_similar_index_cache(bytes: &[u8]) -> Option<SimilarIndexCache> {
+    const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let wire: SimilarIndexCacheWire = serde_json::from_slice(bytes).ok()?;
+    if wire.version != SIMILAR_CACHE_VERSION || wire.entries.len() > 1_000_000 {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(wire.entries.len());
+    for entry in wire.entries {
+        if entry.id.is_empty()
+            || kind_from_cache(&entry.name.kind).is_none()
+            || !entry.name.core.iter().all(|ch| !ch.is_control())
+        {
+            return None;
+        }
+        if let Some(page) = &entry.page {
+            if kind_from_cache(&page.kind).is_none()
+                || page
+                    .minhash
+                    .as_ref()
+                    .is_some_and(|signature| signature.len() != MINHASH_K)
+                || page.blocks.len() > 1_000_000
+                || page.seq.len() > 1_000_000
+                || page.terms.len() > MAX_TERMS
+            {
+                return None;
+            }
+        }
+        entries.push(CachedPageEntry {
+            id: entry.id,
+            fingerprint: entry.fingerprint,
+            page: entry.page,
+            name: entry.name,
+        });
+    }
+    Some(SimilarIndexCache {
+        version: wire.version,
+        ignore_blank: wire.ignore_blank,
+        entries,
+        overview: wire.overview,
+    })
+}
+
 impl SimilarIndex {
     /// Build the index from the view's active parsed pages, ignoring blank
     /// pages (the default).
@@ -237,14 +373,75 @@ impl SimilarIndex {
     /// `ignore_blank` is false, pages with no non-ignored text enter the
     /// index as empty profiles and match each other as exact duplicates.
     pub fn build_with_options(view: &WholeGraph, ignore_blank: bool) -> Self {
+        Self::build_with_cache(view, ignore_blank, None)
+    }
+
+    /// Build the index, reusing unchanged page profiles (and the computed
+    /// overview when every page is unchanged in the same order) from a cache
+    /// decoded from the previous launch. Only edited/new pages are tokenized
+    /// and hashed again; TF-IDF vectors are always recomputed from the corpus
+    /// so document frequencies stay exact.
+    pub fn build_with_cache(
+        view: &WholeGraph,
+        ignore_blank: bool,
+        previous: Option<SimilarIndexCache>,
+    ) -> Self {
         let corpus = view.corpus(None, true);
+        let previous = previous.filter(|cache| {
+            cache.version == SIMILAR_CACHE_VERSION && cache.ignore_blank == ignore_blank
+        });
+        let order_matches = previous.as_ref().is_some_and(|cache| {
+            cache.entries.len() == corpus.pages.len()
+                && cache
+                    .entries
+                    .iter()
+                    .zip(&corpus.pages)
+                    .all(|(entry, page)| entry.id.as_str() == page.id.as_ref())
+        });
+        let (mut old_entries, previous_overview) = match previous {
+            Some(SimilarIndexCache {
+                entries, overview, ..
+            }) => {
+                let map = entries
+                    .into_iter()
+                    .map(|entry| (entry.id.clone(), entry))
+                    .collect::<HashMap<_, _>>();
+                (Some(map), overview)
+            }
+            None => (None, None),
+        };
+
         let mut names = Vec::with_capacity(corpus.pages.len());
         let mut pages: Vec<PageProfile> = Vec::new();
+        let mut cache_keys = Vec::with_capacity(corpus.pages.len());
+        let mut page_slots = Vec::with_capacity(corpus.pages.len());
+        let mut cache_reused = 0usize;
+        let mut all_reused = order_matches;
         for page in &corpus.pages {
-            names.push(NameProfile::build(page));
-            if let Some(profile) = PageProfile::build(page, ignore_blank) {
-                pages.push(profile);
+            let id = page.id.to_string();
+            let fingerprint = page_fingerprint(page);
+            let reused = old_entries
+                .as_mut()
+                .and_then(|entries| entries.remove(&id))
+                .filter(|entry| entry.fingerprint == fingerprint);
+            if let Some(entry) = reused {
+                cache_reused += 1;
+                names.push(entry.name.into_profile());
+                let page_slot = entry.page.map(|cached| {
+                    pages.push(cached.into_profile());
+                    pages.len() - 1
+                });
+                page_slots.push(page_slot);
+            } else {
+                all_reused = false;
+                names.push(NameProfile::build(page));
+                let page_slot = PageProfile::build(page, ignore_blank).map(|profile| {
+                    pages.push(profile);
+                    pages.len() - 1
+                });
+                page_slots.push(page_slot);
             }
+            cache_keys.push(CachedPageKey { id, fingerprint });
         }
         let page_count = pages.len() as f32;
         let mut document_frequency: HashMap<u64, u32> = HashMap::new();
@@ -271,11 +468,68 @@ impl SimilarIndex {
             }
             page.vector = vector;
         }
+        let overview_cache = OnceLock::new();
+        if all_reused {
+            if let Some(overview) = previous_overview {
+                let cached = overview.into_runtime(pages.len());
+                if let Some(cached) = cached {
+                    let _ = overview_cache.set(cached);
+                }
+            }
+        }
         Self {
             pages,
             names,
-            overview_cache: OnceLock::new(),
+            overview_cache,
+            cache_keys,
+            page_slots,
+            cache_reused,
+            cache_rebuilt: corpus.pages.len().saturating_sub(cache_reused),
+            cache_loaded: all_reused,
         }
+    }
+
+    /// True when every corpus page profile came from the supplied cache.
+    pub fn cache_loaded(&self) -> bool {
+        self.cache_loaded
+    }
+
+    /// Number of page profiles reused from the supplied cache.
+    pub fn cache_reused_pages(&self) -> usize {
+        self.cache_reused
+    }
+
+    /// Number of page profiles rebuilt from parsed page content.
+    pub fn cache_rebuilt_pages(&self) -> usize {
+        self.cache_rebuilt
+    }
+
+    /// True once the overview has been loaded from cache or computed.
+    pub fn overview_cached(&self) -> bool {
+        self.overview_cache.get().is_some()
+    }
+
+    /// Encode profiles and the current overview (when computed) as JSON bytes.
+    pub fn encode_cache(&self, ignore_blank: bool) -> Result<Vec<u8>, String> {
+        let mut entries = Vec::with_capacity(self.cache_keys.len());
+        for (index, key) in self.cache_keys.iter().enumerate() {
+            let name = self.names[index].to_cached();
+            let page = self.page_slots[index].map(|slot| self.pages[slot].to_cached());
+            entries.push(CachedPageEntryWire {
+                id: key.id.clone(),
+                fingerprint: key.fingerprint,
+                page,
+                name,
+            });
+        }
+        let overview = self.overview_cache.get().map(CachedOverview::to_data);
+        let wire = SimilarIndexCacheWire {
+            version: SIMILAR_CACHE_VERSION,
+            ignore_blank,
+            entries,
+            overview,
+        };
+        serde_json::to_vec(&wire).map_err(|error| error.to_string())
     }
 
     /// Similar pages of `name`: exact/near first (score desc), then topic
@@ -866,6 +1120,175 @@ impl NameProfile {
             core: core.chars().collect(),
             substantive,
         }
+    }
+
+    fn to_cached(&self) -> CachedNameProfile {
+        CachedNameProfile {
+            key: self.key.clone(),
+            name: self.name.clone(),
+            kind: self.kind.to_string(),
+            core: self.core.clone(),
+            substantive: self.substantive,
+        }
+    }
+}
+
+impl CachedNameProfile {
+    fn into_profile(self) -> NameProfile {
+        NameProfile {
+            key: self.key,
+            name: self.name,
+            kind: kind_from_cache(&self.kind).unwrap_or("page"),
+            core: self.core,
+            substantive: self.substantive,
+        }
+    }
+}
+
+impl CachedPageProfile {
+    fn into_profile(self) -> PageProfile {
+        PageProfile {
+            key: self.key,
+            name: self.name,
+            kind: kind_from_cache(&self.kind).unwrap_or("page"),
+            exact_hash: self.exact_hash,
+            body_chars: self.body_chars,
+            blocks: self.blocks.into_iter().collect(),
+            block_chars: self.block_chars,
+            seq: self.seq,
+            positions: self.positions.into_iter().collect(),
+            total_block_chars: self.total_block_chars,
+            max_repeat: self.max_repeat,
+            minhash: self.minhash.map(|signature| {
+                let array: [u64; MINHASH_K] = signature
+                    .try_into()
+                    .expect("cache decode validates minhash length");
+                Box::new(array)
+            }),
+            terms: self.terms,
+            vector: Vec::new(),
+        }
+    }
+}
+
+impl PageProfile {
+    fn to_cached(&self) -> CachedPageProfile {
+        let mut blocks: Vec<(u64, u32)> = self
+            .blocks
+            .iter()
+            .map(|(&hash, &len)| (hash, len))
+            .collect();
+        blocks.sort_unstable_by_key(|entry| entry.0);
+        let mut positions: Vec<(u64, Vec<u32>)> = self
+            .positions
+            .iter()
+            .map(|(&hash, list)| (hash, list.clone()))
+            .collect();
+        positions.sort_unstable_by_key(|entry| entry.0);
+        CachedPageProfile {
+            key: self.key.clone(),
+            name: self.name.clone(),
+            kind: self.kind.to_string(),
+            exact_hash: self.exact_hash,
+            body_chars: self.body_chars,
+            blocks,
+            block_chars: self.block_chars,
+            seq: self.seq.clone(),
+            positions,
+            total_block_chars: self.total_block_chars,
+            max_repeat: self.max_repeat,
+            minhash: self.minhash.as_ref().map(|signature| signature.to_vec()),
+            terms: self.terms.clone(),
+        }
+    }
+}
+
+impl CachedOverview {
+    fn to_data(&self) -> CachedOverviewData {
+        CachedOverviewData {
+            clusters: self
+                .clusters
+                .iter()
+                .map(|cluster| CachedClusterData {
+                    members: cluster.members.clone(),
+                    exact: cluster.exact,
+                    score: cluster.score,
+                })
+                .collect(),
+            topics: self.topics.clone(),
+        }
+    }
+}
+
+impl CachedOverviewData {
+    fn into_runtime(self, page_count: usize) -> Option<CachedOverview> {
+        if self
+            .clusters
+            .iter()
+            .any(|cluster| cluster.members.iter().any(|&member| member >= page_count))
+            || self
+                .topics
+                .iter()
+                .any(|&(_, left, right)| left >= page_count || right >= page_count)
+        {
+            return None;
+        }
+        Some(CachedOverview {
+            clusters: self
+                .clusters
+                .into_iter()
+                .map(|cluster| CachedCluster {
+                    members: cluster.members,
+                    exact: cluster.exact,
+                    score: cluster.score,
+                })
+                .collect(),
+            topics: self.topics,
+        })
+    }
+}
+
+fn kind_from_cache(kind: &str) -> Option<&'static str> {
+    match kind {
+        "page" => Some("page"),
+        "journal" => Some("journal"),
+        _ => None,
+    }
+}
+
+fn page_fingerprint(page: &tine_core::CorpusPage) -> u64 {
+    let mut hash = FNV_OFFSET;
+    fingerprint_str(&mut hash, &page.name);
+    fingerprint_str(&mut hash, page_kind_name(page.kind));
+    fingerprint_str(
+        &mut hash,
+        page.document.pre_block.as_deref().unwrap_or(""),
+    );
+    fingerprint_blocks(&mut hash, &page.document.roots);
+    hash
+}
+
+fn fingerprint_blocks(hash: &mut u64, blocks: &[DocBlock]) {
+    fingerprint_u64(hash, blocks.len() as u64);
+    for block in blocks {
+        fingerprint_str(hash, block.raw());
+        fingerprint_u64(hash, u64::from(block.collapsed()));
+        fingerprint_blocks(hash, &block.children);
+    }
+}
+
+fn fingerprint_str(hash: &mut u64, text: &str) {
+    fingerprint_u64(hash, text.len() as u64);
+    for &byte in text.as_bytes() {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(FNV_PRIME);
+    }
+}
+
+fn fingerprint_u64(hash: &mut u64, value: u64) {
+    for byte in value.to_le_bytes() {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(FNV_PRIME);
     }
 }
 
@@ -2154,5 +2577,80 @@ mod tests {
         );
         assert_eq!(normalize_pasted_block("# \u{FEFF}"), "");
         assert_eq!(normalize_pasted_block("1. \u{FEFF}"), "");
+    }
+
+    #[test]
+    fn persisted_similarity_cache_reuses_unchanged_pages_and_overview() {
+        let alpha = format!("{}\n{}", shared_run_page(), unrelated_blocks("alpha"));
+        let beta = format!("{}\n{}", shared_run_page(), unrelated_blocks("beta"));
+        let gamma = unrelated_blocks("gamma");
+        let graph = graph_of(&[("Alpha", &alpha), ("Beta", &beta), ("Gamma", &gamma)]);
+        let index = SimilarIndex::build(&graph);
+        assert_eq!(index.cache_rebuilt_pages(), 3);
+        assert_eq!(index.cache_reused_pages(), 0);
+        let pages_before = similar_pages_wire(&index, "Alpha");
+        let overview_before = similar_overview_wire(&index);
+        assert!(index.overview_cached());
+        let bytes = index.encode_cache(true).unwrap();
+        assert!(!bytes.is_empty());
+
+        let decoded = decode_similar_index_cache(&bytes).unwrap();
+        let restored = SimilarIndex::build_with_cache(&graph, true, Some(decoded));
+        assert!(restored.cache_loaded());
+        assert_eq!(restored.cache_reused_pages(), 3);
+        assert_eq!(restored.cache_rebuilt_pages(), 0);
+        assert!(restored.overview_cached());
+        assert_eq!(similar_pages_wire(&restored, "Alpha"), pages_before);
+        assert_eq!(similar_overview_wire(&restored), overview_before);
+
+        // A different blank policy must not read entries from the other cache.
+        let decoded = decode_similar_index_cache(&bytes).unwrap();
+        let counted = SimilarIndex::build_with_cache(&graph, false, Some(decoded));
+        assert_eq!(counted.cache_reused_pages(), 0);
+
+        // Editing one page and adding another rebuilds only those two pages;
+        // unchanged pages keep their cached profiles while TF-IDF is recomputed.
+        let edited = format!("{}\n{}", shared_run_page(), unrelated_blocks("alpha edited"));
+        let delta = unrelated_blocks("delta");
+        let graph2 = graph_of(&[
+            ("Alpha", &edited),
+            ("Beta", &beta),
+            ("Gamma", &gamma),
+            ("Delta", &delta),
+        ]);
+        let decoded = decode_similar_index_cache(&bytes).unwrap();
+        let incremental = SimilarIndex::build_with_cache(&graph2, true, Some(decoded));
+        assert!(!incremental.cache_loaded());
+        assert_eq!(incremental.cache_reused_pages(), 2);
+        assert_eq!(incremental.cache_rebuilt_pages(), 2);
+        assert!(!incremental.overview_cached());
+        let fresh = SimilarIndex::build(&graph2);
+        assert_eq!(
+            similar_overview_wire(&incremental),
+            similar_overview_wire(&fresh)
+        );
+        assert_eq!(
+            similar_pages_wire(&incremental, "Alpha"),
+            similar_pages_wire(&fresh, "Alpha")
+        );
+    }
+
+    #[test]
+    fn corrupt_or_outdated_similarity_cache_is_rejected() {
+        let graph = graph_of(&[("Alpha", &unrelated_blocks("alpha"))]);
+        let index = SimilarIndex::build(&graph);
+        let bytes = index.encode_cache(true).unwrap();
+        assert!(decode_similar_index_cache(b"").is_none());
+        assert!(decode_similar_index_cache(b"not json").is_none());
+
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["version"] = serde_json::json!(0);
+        let outdated = serde_json::to_vec(&value).unwrap();
+        assert!(decode_similar_index_cache(&outdated).is_none());
+
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["entries"][0]["page"]["minhash"] = serde_json::json!([1, 2, 3]);
+        let malformed = serde_json::to_vec(&value).unwrap();
+        assert!(decode_similar_index_cache(&malformed).is_none());
     }
 }

@@ -63,6 +63,32 @@
   accent-color: var(--accent);
 }
 
+.markdown-import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.markdown-import-cancel {
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.markdown-import-cancel:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.markdown-import-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .markdown-import-list {
   display: flex;
   flex-direction: column;

@@ -864,6 +864,7 @@ settings-ui-duplicate-merge-all-progress = 正在合并重复组… { $done } / 
 settings-ui-duplicate-merge-all-done = 已合并 { $groups } 个重复组：{ $copies } 个副本移入回收站，改写 { $pages } 个页面中的 { $links } 条链接。
 settings-ui-duplicate-merge-all-failed = 部分重复组有 { $count } 个副本无法合并。
 settings-ui-duplicate-merge-all-error = 无法合并全部重复组。
+settings-ui-duplicate-merge-all-rolled-back = 部分分组失败，已回滚到合并前快照。
 settings-ui-ignore-duplicate-group = 忽略此组
 settings-ui-duplicate-group-ignored-toast = 已忽略包含 { $count } 个文件的重复分组。
 settings-ui-filter-duplicate-files = 按文件名或引用页面筛选

@@ -103,6 +103,7 @@ export const OPTIONAL_METHODS = new Set([
   // Importing Markdown writes pages behind native folder/file pickers; a
   // read-only publication has neither, and the import entries report it.
   "importMarkdownFolder",
+  "cancelMarkdownImport",
   "importMarkdownFolderEntry",
   "importMarkdownFile",
   // Deleting an unloaded same-name page file is a native graph write.

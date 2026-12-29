@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
-import { dismissMarkdownImportView, markdownImportPanelOpen, markdownImportView, type MarkdownImportItem, type MarkdownImportView } from "../importMarkdown";
+import { cancelMarkdownImport, dismissMarkdownImportView, markdownImportPanelOpen, markdownImportView, type MarkdownImportItem, type MarkdownImportView } from "../importMarkdown";
 import { openInNewTab, openPage, openPageInNewTab } from "../router";
 import { openSimilarOverview, openSimilarOverviewMerge } from "../similarOverviewState";
 import { openDuplicateAssetSettings } from "../ui";
@@ -36,6 +36,16 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
           {t("import-progress-pending", { count: current().total - current().done })}
         </div>
       </Show>
+      <Show when={current().running}>
+        <div class="markdown-import-actions">
+          <button
+            type="button"
+            class="markdown-import-cancel"
+            disabled={current().cancelling}
+            onClick={() => void cancelMarkdownImport()}
+          >{t(current().cancelling ? "import-progress-cancelling" : "import-progress-cancel")}</button>
+        </div>
+      </Show>
       <Show when={current().items.length > 0}>
         <ul class="markdown-import-list">
           <For each={current().items}>
@@ -69,7 +79,7 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
       </Show>
       <Show when={!current().running}>
         <div class="markdown-import-summary">
-          {t("import-progress-summary", {
+          {t(current().cancelled ? "import-progress-summary-cancelled" : "import-progress-summary", {
             imported: current().counts.imported,
             merged: current().merged ?? 0,
             skipped: current().counts.skipped,
