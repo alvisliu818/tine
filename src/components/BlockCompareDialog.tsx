@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { batch } from "solid-js";
+import { createStore } from "solid-js/store";
 import { blockCompareTarget, closeBlockCompare, type BlockComparePair } from "../blockCompareState";
 import { refuseStaleWrite } from "../binding";
 import { blockWritable, formatForBlock, node as docNode, setRaw, withUndoUnit } from "../document";
@@ -224,21 +225,21 @@ function BlockCompareEditor(props: {
   const alignedRows = untrack(() => alignSubtreeRows(leftRows, rightRows));
   const leftIndex = new Map(leftRows.map((row, index) => [row.id, index + 1]));
   const rightIndex = new Map(rightRows.map((row, index) => [row.id, index + 1]));
-  const [leftDrafts, setLeftDrafts] = createSignal(draftMap(leftRows));
-  const [rightDrafts, setRightDrafts] = createSignal(draftMap(rightRows));
+  const [leftDrafts, setLeftDrafts] = createStore<Record<string, string>>(draftMap(leftRows));
+  const [rightDrafts, setRightDrafts] = createStore<Record<string, string>>(draftMap(rightRows));
   const [onlyChanges, setOnlyChanges] = createSignal(false);
   const [pairLimit, setPairLimit] = createSignal(BLOCK_COMPARE_PAGE_SIZE);
   let root: HTMLDivElement | undefined;
 
   const leftNode = () => docNode(props.pair.left);
   const rightNode = () => docNode(props.pair.right);
-  const leftDirty = () => leftRows.some((row) => leftDrafts()[row.id] !== row.original);
-  const rightDirty = () => rightRows.some((row) => rightDrafts()[row.id] !== row.original);
+  const leftDirty = () => leftRows.some((row) => leftDrafts[row.id] !== row.original);
+  const rightDirty = () => rightRows.some((row) => rightDrafts[row.id] !== row.original);
   const anyDirty = () => leftDirty() || rightDirty();
 
   const pendingChanges = () => {
     const changes: { id: string; page: string; original: string; draft: string }[] = [];
-    for (const [rows, drafts] of [[leftRows, leftDrafts()], [rightRows, rightDrafts()]] as const) {
+    for (const [rows, drafts] of [[leftRows, leftDrafts], [rightRows, rightDrafts]] as const) {
       for (const row of rows) {
         const draft = drafts[row.id];
         if (draft === undefined || draft === row.original || !blockWritable(row.id)) continue;
@@ -250,15 +251,15 @@ function BlockCompareEditor(props: {
   };
   const canSave = () => !!leftNode() && !!rightNode() && pendingChanges().length > 0;
 
-  const leftOutline = createMemo(() => outlineText(leftRows, leftDrafts()));
-  const rightOutline = createMemo(() => outlineText(rightRows, rightDrafts()));
+  const leftOutline = createMemo(() => outlineText(leftRows, leftDrafts));
+  const rightOutline = createMemo(() => outlineText(rightRows, rightDrafts));
   const diff = createMemo(() => diffLines(leftOutline(), rightOutline()));
   const diffCount = () => diff().added + diff().removed;
 
   const visiblePairs = createMemo(() => {
     if (!onlyChanges()) return alignedRows;
-    const left = leftDrafts();
-    const right = rightDrafts();
+    const left = leftDrafts;
+    const right = rightDrafts;
     return alignedRows.filter((pair) => pairChange(pair, left, right) !== "same" || pairDirty(pair, left, right));
   });
   createEffect(() => {
@@ -421,12 +422,12 @@ function BlockCompareEditor(props: {
           side="left"
           label={t("block-compare-left")}
           pairs={shownPairs()}
-          leftDrafts={leftDrafts()}
-          rightDrafts={rightDrafts()}
+          leftDrafts={leftDrafts}
+          rightDrafts={rightDrafts}
           dirty={leftDirty()}
           descendants={leftRows.filter((row) => row.depth > 0).length}
           indexById={leftIndex}
-          setDraft={(id, value) => setLeftDrafts((current) => ({ ...current, [id]: value }))}
+          setDraft={(id, value) => setLeftDrafts(id, value)}
           onSave={save}
         />
         <ComparePanel
@@ -434,12 +435,12 @@ function BlockCompareEditor(props: {
           side="right"
           label={t("block-compare-right")}
           pairs={shownPairs()}
-          leftDrafts={leftDrafts()}
-          rightDrafts={rightDrafts()}
+          leftDrafts={leftDrafts}
+          rightDrafts={rightDrafts}
           dirty={rightDirty()}
           descendants={rightRows.filter((row) => row.depth > 0).length}
           indexById={rightIndex}
-          setDraft={(id, value) => setRightDrafts((current) => ({ ...current, [id]: value }))}
+          setDraft={(id, value) => setRightDrafts(id, value)}
           onSave={save}
         />
       </div>
