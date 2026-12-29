@@ -370,15 +370,42 @@ fn sha256_file(file: &mut impl Read, name: &str, expected_len: u64) -> io::Resul
     Ok(out)
 }
 
-/// Find content-identical media in `assets/` (SHA-256). Hidden entries,
-/// `.edn` sidecars, and PDF area-image folders stay out, like the orphan
-/// inventory; empty files are ignored. Copies carry their current reference
-/// state and openable referring pages so cleanup can prefer a referenced copy
-/// and never offer one. Any failed inventory, graph read, or file open fails
-/// the scan instead of returning a partial duplicate list. No writes.
-/// Cost O(asset bytes + P + scanned text bytes).
-pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
-    duplicate_assets_filtered(store, None)
+/// Cached SHA-256 of one asset, valid while its size and full-precision mtime
+/// stay unchanged. Persisted by the desktop app so repeated duplicate scans do
+/// not re-read unchanged large media.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetHashCacheEntry {
+    size: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    hash: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AssetHashCacheFile {
+    version: u32,
+    entries: HashMap<String, AssetHashCacheEntry>,
+}
+
+/// Persistent asset-content hash cache keyed by assets-relative name.
+#[derive(Debug, Clone, Default)]
+pub struct AssetHashCache {
+    entries: HashMap<String, AssetHashCacheEntry>,
+}
+
+const ASSET_HASH_CACHE_VERSION: u32 = 1;
+
+pub fn decode_asset_hash_cache(bytes: &[u8]) -> Option<AssetHashCache> {
+    let file: AssetHashCacheFile = serde_json::from_slice(bytes).ok()?;
+    (file.version == ASSET_HASH_CACHE_VERSION).then_some(AssetHashCache { entries: file.entries })
+}
+
+pub fn encode_asset_hash_cache(cache: &AssetHashCache) -> Option<Vec<u8>> {
+    serde_json::to_vec(&AssetHashCacheFile {
+        version: ASSET_HASH_CACHE_VERSION,
+        entries: cache.entries.clone(),
+    })
+    .ok()
 }
 
 /// Like [`duplicate_assets`], optionally limiting the result to groups that
@@ -389,6 +416,30 @@ pub fn duplicate_assets_filtered(
     store: &Store,
     names: Option<&[String]>,
 ) -> io::Result<Vec<DuplicateAssetGroup>> {
+    let mut cache = AssetHashCache::default();
+    duplicate_assets_filtered_with_cache(store, names, &mut cache).map(|(groups, _)| groups)
+}
+
+/// Find content-identical media in `assets/` (SHA-256). Hidden entries,
+/// `.edn` sidecars, and PDF area-image folders stay out, like the orphan
+/// inventory; empty files are ignored. Copies carry their current reference
+/// state and openable referring pages so cleanup can prefer a referenced copy
+/// and never offer one. Any failed inventory, graph read, or file open fails
+/// the scan instead of returning a partial duplicate list. No writes.
+/// Cost O(asset bytes + P + scanned text bytes), or O(metadata + P) when a
+/// warm hash cache covers the size-colliding assets.
+pub fn duplicate_assets(store: &Store) -> io::Result<Vec<DuplicateAssetGroup>> {
+    duplicate_assets_filtered(store, None)
+}
+
+/// Cached variant of [`duplicate_assets_filtered`]. Returns the groups and
+/// whether the cache gained or refreshed entries. Unchanged files reuse their
+/// cached hash and are not opened at all.
+pub fn duplicate_assets_filtered_with_cache(
+    store: &Store,
+    names: Option<&[String]>,
+    cache: &mut AssetHashCache,
+) -> io::Result<(Vec<DuplicateAssetGroup>, bool)> {
     let targets: Option<HashSet<String>> = names.map(|names| {
         names
             .iter()
@@ -397,7 +448,7 @@ pub fn duplicate_assets_filtered(
             .collect()
     });
     if targets.as_ref().is_some_and(HashSet::is_empty) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let listing = store.scan_area(Area::Assets, None).map_err(store_error)?;
     if let Some((name, error)) = listing.unreadable.into_iter().next() {
@@ -415,7 +466,8 @@ pub fn duplicate_assets_filtered(
                 .filter(|key| !key.is_empty())
         })
         .collect();
-    let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>)>> = HashMap::new();
+    let mut by_size: HashMap<u64, Vec<(String, u64, Option<u64>, Option<(u64, u32)>)>> =
+        HashMap::new();
     for entry in listing.files {
         let name = entry.rel;
         if name.starts_with('.')
@@ -430,14 +482,15 @@ pub fn duplicate_assets_filtered(
         if meta.len == 0 {
             continue;
         }
-        let modified = meta
+        let stamp = meta
             .mtime
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_secs());
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        let modified = stamp.map(|duration| duration.as_secs());
+        let stamp = stamp.map(|duration| (duration.as_secs(), duration.subsec_nanos()));
         by_size
             .entry(meta.len)
             .or_default()
-            .push((name, meta.len, modified));
+            .push((name, meta.len, modified, stamp));
     }
     if let Some(targets) = &targets {
         let target_sizes: HashSet<u64> = by_size
@@ -445,7 +498,7 @@ pub fn duplicate_assets_filtered(
             .filter_map(|(size, files)| {
                 files
                     .iter()
-                    .any(|(name, _, _)| targets.contains(name))
+                    .any(|(name, _, _, _)| targets.contains(name))
                     .then_some(*size)
             })
             .collect();
@@ -454,19 +507,49 @@ pub fn duplicate_assets_filtered(
     let referenced = store.referenced_assets()?;
     let referrers = store.asset_referrers()?;
     let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
+    let mut cache_dirty = false;
     for (_, files) in by_size {
         if files.len() < 2 {
             continue;
         }
-        for (name, size, modified) in files {
-            let id = store.file_id(Area::Assets, &name).map_err(store_error)?;
-            let (mut file, len) = store.open_read(&id).map_err(store_error)?;
-            if len != size {
-                return Err(io::Error::other(format!(
-                    "assets/{name}: file changed while scanning duplicates"
-                )));
-            }
-            let hash = sha256_file(&mut file, &name, size)?;
+        for (name, size, modified, stamp) in files {
+            let cached = stamp.and_then(|(secs, nanos)| {
+                cache
+                    .entries
+                    .get(&name)
+                    .filter(|entry| {
+                        entry.size == size
+                            && entry.mtime_secs == secs
+                            && entry.mtime_nanos == nanos
+                    })
+                    .map(|entry| entry.hash.clone())
+            });
+            let hash = match cached {
+                Some(hash) => hash,
+                None => {
+                    let id = store.file_id(Area::Assets, &name).map_err(store_error)?;
+                    let (mut file, len) = store.open_read(&id).map_err(store_error)?;
+                    if len != size {
+                        return Err(io::Error::other(format!(
+                            "assets/{name}: file changed while scanning duplicates"
+                        )));
+                    }
+                    let hash = sha256_file(&mut file, &name, size)?;
+                    if let Some((mtime_secs, mtime_nanos)) = stamp {
+                        cache.entries.insert(
+                            name.clone(),
+                            AssetHashCacheEntry {
+                                size,
+                                mtime_secs,
+                                mtime_nanos,
+                                hash: hash.clone(),
+                            },
+                        );
+                        cache_dirty = true;
+                    }
+                    hash
+                }
+            };
             let is_referenced =
                 tine_core::asset_refs::is_live(&name, |name| referenced.contains(name));
             let key = tine_core::asset_refs::live_key(&name);
@@ -512,7 +595,7 @@ pub fn duplicate_assets_filtered(
             .then_with(|| left.copies[0].name.cmp(&right.copies[0].name))
             .then_with(|| left.hash.cmp(&right.hash))
     });
-    Ok(groups)
+    Ok((groups, cache_dirty))
 }
 
 /// Commit one already-revised trash attempt. `Ok(None)` is a writer conflict

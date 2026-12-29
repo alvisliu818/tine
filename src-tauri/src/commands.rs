@@ -19,6 +19,10 @@ use tine_graph_features::inventory_wire::{
     page_inventory_wire, page_modified_wire, resolve_name, AliasGroupWire, CompletionPageEntry,
     PageInventoryWire, PageModifiedWire, ResolvedWire,
 };
+use tine_graph_features::assets::{
+    decode_asset_hash_cache, duplicate_assets_filtered_with_cache, encode_asset_hash_cache,
+    AssetHashCache,
+};
 use tine_graph_features::journals::{self, JournalFilenameMigration};
 use tine_graph_features::similar::{
     block_sequence_matches, decode_similar_index_cache, similar_overview_wire_with_caps,
@@ -364,15 +368,44 @@ fn load_similar_cache(path: &Path) -> Option<SimilarIndexCache> {
     decode_similar_index_cache(&bytes)
 }
 
+fn asset_hash_cache_path(app: &AppHandle, root: &Path) -> Option<PathBuf> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let root = root.to_string_lossy();
+    for &byte in root.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    Some(
+        app.path()
+            .app_cache_dir()
+            .ok()?
+            .join("asset-hashes")
+            .join(format!("{hash:016x}.json")),
+    )
+}
+
+fn load_asset_hash_cache(path: &Path) -> Option<AssetHashCache> {
+    const MAX_CACHE_BYTES: u64 = 16 * 1024 * 1024;
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    decode_asset_hash_cache(&bytes)
+}
+
 fn save_similar_cache(path: &Path, bytes: &[u8]) {
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let Some(parent) = path.parent() else {
         return;
     };
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let nonce = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
     if std::fs::write(&temp, bytes).is_err() {
+        let _ = std::fs::remove_file(&temp);
         return;
     }
     if std::fs::rename(&temp, path).is_err() {
@@ -2231,13 +2264,31 @@ pub(crate) async fn list_orphan_assets(state: GraphContext<'_>) -> Result<Vec<As
 /// names are hashed and returned (used right after paste/import).
 #[tauri::command]
 pub(crate) async fn list_duplicate_assets(
+    app: AppHandle,
     state: GraphContext<'_>,
     names: Option<Vec<String>>,
 ) -> Result<Vec<tine_graph_features::assets::DuplicateAssetGroup>, String> {
     let slot = slot_for_context(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::assets::duplicate_assets_filtered(&slot.store, names.as_deref())
-            .map_err(sync_conflict_error)
+        let cache_path = asset_hash_cache_path(&app, &slot.root_key);
+        let mut cache = cache_path
+            .as_deref()
+            .and_then(load_asset_hash_cache)
+            .unwrap_or_default();
+        let (groups, dirty) = duplicate_assets_filtered_with_cache(
+            &slot.store,
+            names.as_deref(),
+            &mut cache,
+        )
+        .map_err(sync_conflict_error)?;
+        if dirty {
+            if let (Some(path), Some(bytes)) =
+                (cache_path.as_deref(), encode_asset_hash_cache(&cache))
+            {
+                save_similar_cache(path, &bytes);
+            }
+        }
+        Ok(groups)
     })
     .await
     .map_err(|error| error.to_string())?

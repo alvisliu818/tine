@@ -866,3 +866,46 @@ fn merge_duplicate_assets_refuses_non_identical_or_invalid_names() {
     drop(host);
     store.close();
 }
+
+#[test]
+fn duplicate_assets_cache_reuses_matching_files_and_invalidates_changed_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(root.join("assets/a.png"), b"shared-bytes-cache").unwrap();
+    std::fs::write(root.join("assets/b.png"), b"shared-bytes-cache").unwrap();
+    let (store, _, _) = Store::open(root, Default::default()).unwrap();
+    let mut cache = AssetHashCache::default();
+    let (first, dirty) = duplicate_assets_filtered_with_cache(&store, None, &mut cache).unwrap();
+    assert!(dirty);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(cache.entries.len(), 2);
+    let bytes = encode_asset_hash_cache(&cache).unwrap();
+    let restored = decode_asset_hash_cache(&bytes).unwrap();
+    assert_eq!(
+        encode_asset_hash_cache(&restored).unwrap(),
+        bytes,
+        "cache should round-trip through JSON"
+    );
+
+    let (second, dirty) = duplicate_assets_filtered_with_cache(&store, None, &mut cache).unwrap();
+    assert!(!dirty);
+    assert_eq!(second, first);
+
+    // Poison the cached hash while keeping its size/mtime key: a warm scan must
+    // trust the cache and not reopen the file.
+    cache.entries.get_mut("a.png").unwrap().hash = "0".repeat(64);
+    let (poisoned, dirty) =
+        duplicate_assets_filtered_with_cache(&store, None, &mut cache).unwrap();
+    assert!(!dirty);
+    assert!(poisoned.is_empty(), "expected cached hash to be reused: {poisoned:?}");
+
+    std::fs::write(root.join("assets/a.png"), b"changed-bytes-data").unwrap();
+    let (changed, dirty) =
+        duplicate_assets_filtered_with_cache(&store, None, &mut cache).unwrap();
+    assert!(dirty);
+    assert!(changed.is_empty(), "{changed:?}");
+    let entry = cache.entries.get("a.png").unwrap();
+    assert_eq!(entry.size, b"changed-bytes-data".len() as u64);
+    store.close();
+}
