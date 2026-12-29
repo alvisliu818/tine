@@ -846,7 +846,8 @@ impl SimilarIndex {
         let pair_count = count.saturating_mul(count.saturating_sub(1)) / 2;
         if pair_count <= 20_000_000 {
             let mut dots = vec![0.0f32; pair_count];
-            let mut shared = vec![0u16; pair_count];
+            let mut seen_pairs = PairBits::new(count);
+            let mut repeated_pairs = PairBits::new(count);
             let mut touched: Vec<(u32, u32)> = Vec::new();
             for key in &term_keys {
                 let postings = &term_postings[key];
@@ -861,11 +862,12 @@ impl SimilarIndex {
                         let (ju, wj) = postings[y];
                         let j = ju as usize;
                         let index = base + (j - i - 1);
-                        if shared[index] == 0 {
+                        if seen_pairs.set(i, j) {
                             touched.push((iu, ju));
+                        } else {
+                            repeated_pairs.set(i, j);
                         }
                         dots[index] += wi * wj;
-                        shared[index] += 1;
                     }
                 }
             }
@@ -873,7 +875,7 @@ impl SimilarIndex {
                 let i = iu as usize;
                 let j = ju as usize;
                 let index = i * count - i * (i + 1) / 2 + (j - i - 1);
-                if shared[index] >= TOPIC_MIN_SHARED_TERMS as u16
+                if repeated_pairs.has(i, j)
                     && dots[index] >= TOPIC_THRESHOLD
                     && self.pages[i].key != self.pages[j].key
                     && !near_pairs.has(i, j)
