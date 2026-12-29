@@ -100,9 +100,12 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:hover');
     expect(breadcrumb).toMatch(/html\[data-auto-hide-scrollbars="true"\] \.page-breadcrumb-menu,\s*html\[data-auto-hide-horizontal-scrollbars="true"\] \.page-breadcrumb-menu\s*\{[^}]*scrollbar-color:\s*auto;/);
     // Breadcrumb shares the favorites panel's global auto-hide controller
-    // (hover-dwell on desktop, press-and-hold on touch).
+    // (hover-dwell on desktop, press-and-hold on touch) and the same settings
+    // switch (`默认隐藏横向滚动条`) via the root horizontal auto-hide attribute.
     const autoHide = fs.readFileSync(path.join(root, "src/autoHideScrollbars.ts"), "utf8");
     expect(autoHide).toContain('SCROLLBAR_REVEAL_ATTRIBUTE = "data-scrollbar-reveal"');
+    expect(autoHide).toContain('AUTO_HIDE_HORIZONTAL_SCROLLBARS_ATTRIBUTE = "data-auto-hide-horizontal-scrollbars"');
+    expect(autoHide).toMatch(/if \(autoHideHorizontalScrollbars\(\) && axis !== "vertical"\) parts\.push\("horizontal"\)/);
     expect(autoHide).toContain("event.pointerType === \"touch\"");
     // The popup owns its WebKit strip; generic app-wide auto-hide rules must
     // not overwrite its standard scrollbar-color and swap in a native bar.
