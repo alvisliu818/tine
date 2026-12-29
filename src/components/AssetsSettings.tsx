@@ -79,6 +79,8 @@ interface TrashAllJob {
 const [trashJob, setTrashJob] = graphScopedSignal<TrashAllJob>("binding");
 const [dedupeJob, setDedupeJob] = graphScopedSignal<TrashAllJob>("binding");
 const [mergeAllJob, setMergeAllJob] = graphScopedSignal<{ total: number; done: number }>("binding");
+/** User asked to stop the running merge-all batch after its current group. */
+const [mergeAllCancelRequested, setMergeAllCancelRequested] = createSignal(false);
 let trashJobSeq = 0;
 let dedupeJobSeq = 0;
 
@@ -129,6 +131,8 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
     }
   };
   setMergeAllJob({ total, done: 0 });
+  setMergeAllCancelRequested(false);
+  let cancelledByUser = false;
   try {
     if (!(await flushAll())) {
       if (bindingCurrent(binding)) pushToast(msg("settings-ui-some-pages-couldn-t-be-saved-resolve-conflicts-before"), "error");
@@ -142,6 +146,10 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
       } catch { /* the merge still runs, just without rollback */ }
     }
     for (let index = 0; index < groups.length; index++) {
+      if (mergeAllCancelRequested()) {
+        cancelledByUser = true;
+        break;
+      }
       if (!bindingCurrent(binding)) return;
       const group = groups[index];
       const keeper = defaultMergeKeeperName(group);
@@ -205,6 +213,7 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
           links: totals.links,
         }), "success");
       }
+      if (cancelledByUser) pushToast(msg("settings-ui-duplicate-merge-all-cancelled", { count: totals.copies }), "info");
       if (totals.kept > 0) pushToast(msg("settings-ui-duplicate-merge-kept", { count: totals.kept }), "info");
       if (totals.failed > 0) pushToast(msg("settings-ui-duplicate-merge-all-failed", { count: totals.failed }), "error");
     }
@@ -212,7 +221,10 @@ async function mergeAllDuplicateGroups(groups: DuplicateAssetGroup[]): Promise<v
     if (snapshotId) await restoreSnapshot();
     if (bindingCurrent(binding)) pushToast(msg("settings-ui-duplicate-merge-all-error"), "error");
   } finally {
-    if (bindingCurrent(binding)) setMergeAllJob(null);
+    if (bindingCurrent(binding)) {
+      setMergeAllCancelRequested(false);
+      setMergeAllJob(null);
+    }
   }
 }
 
@@ -875,6 +887,16 @@ export function AssetsTab(): JSX.Element {
         {(job) => (
           <div class="settings-hint settings-block" role="status">
             {t("settings-ui-duplicate-merge-all-progress", { done: job().done, total: job().total })}
+            <button
+              type="button"
+              class="settings-btn"
+              style={{ "margin-left": "8px" }}
+              data-merge-all-cancel
+              disabled={mergeAllCancelRequested()}
+              onClick={() => setMergeAllCancelRequested(true)}
+            >
+              {t(mergeAllCancelRequested() ? "settings-ui-duplicate-merge-all-cancelling" : "settings-ui-duplicate-merge-all-cancel")}
+            </button>
           </div>
         )}
       </Show>

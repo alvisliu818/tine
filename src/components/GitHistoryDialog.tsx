@@ -9,6 +9,8 @@ import { t } from "../i18n";
 import "./GitHistoryDialog.css";
 
 const WORKTREE_KEY = "\u0000worktree";
+/** Render large diffs in bounded chunks so opening a huge file stays fast. */
+const DIFF_RENDER_STEP = 200;
 
 interface CompareState {
   loading: boolean;
@@ -90,6 +92,7 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   const [onlyChanges, setOnlyChanges] = createSignal(false);
   const [splitPanels, setSplitPanels] = createSignal(false);
   const [compareState, setCompareState] = createSignal<CompareState | null>(null);
+  const [renderLimit, setRenderLimit] = createSignal(DIFF_RENDER_STEP);
   const contentCache = new Map<string, PageGitFileContent>();
   // Re-selecting a previously inspected version pair reuses its diff instead
   // of rebuilding the line LCS table from the cached file contents.
@@ -263,6 +266,21 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
       ? pairs.filter((pair) => pair.left?.kind !== "same" || pair.right?.kind !== "same")
       : pairs;
   });
+  createEffect(() => {
+    compareState()?.diff;
+    onlyChanges();
+    setRenderLimit(DIFF_RENDER_STEP);
+  });
+  const renderedDiffTotal = () => Math.max(diffRows().length, splitRows().length);
+  const shownDiffRows = () => diffRows().slice(0, renderLimit());
+  const shownSplitRows = () => splitRows().slice(0, renderLimit());
+  const loadMoreDiffRows = () => {
+    const total = renderedDiffTotal();
+    if (renderLimit() < total) setRenderLimit((limit) => Math.min(total, limit + DIFF_RENDER_STEP));
+  };
+  const maybeLoadMoreOnScroll = (element: HTMLElement) => {
+    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 400) loadMoreDiffRows();
+  };
 
   const syncSplitScroll = (
     source: HTMLDivElement | undefined,
@@ -416,10 +434,15 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                         <Show
                           when={splitPanels()}
                           fallback={(
-                            <div class="git-history-diff" role="region" aria-label={t("git-history-compare-title")}>
+                            <div
+                              class="git-history-diff"
+                              role="region"
+                              aria-label={t("git-history-compare-title")}
+                              onScroll={(event) => maybeLoadMoreOnScroll(event.currentTarget)}
+                            >
                               <table class="git-history-diff-table">
                                 <tbody>
-                                  <For each={diffRows()}>{(row) => (
+                                  <For each={shownDiffRows()}>{(row) => (
                                     <tr class={`git-history-diff-row ${row.kind}`} data-diff-kind={row.kind}>
                                       <td class="git-history-line-no">{row.oldLine ?? ""}</td>
                                       <td class="git-history-line-no">{row.newLine ?? ""}</td>
@@ -444,11 +467,14 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                               <div
                                 class="git-history-split-scroll"
                                 ref={(element) => { splitOlderScroll = element; }}
-                                onScroll={() => syncSplitScroll(splitOlderScroll, splitNewerScroll)}
+                                onScroll={() => {
+                                  syncSplitScroll(splitOlderScroll, splitNewerScroll);
+                                  if (splitOlderScroll) maybeLoadMoreOnScroll(splitOlderScroll);
+                                }}
                               >
                                 <table class="git-history-diff-table git-history-split-table">
                                   <tbody>
-                                    <For each={splitRows()}>{(pair) => (
+                                    <For each={shownSplitRows()}>{(pair) => (
                                       <SplitLine row={pair.left} side="older" />
                                     )}</For>
                                   </tbody>
@@ -466,11 +492,14 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                               <div
                                 class="git-history-split-scroll"
                                 ref={(element) => { splitNewerScroll = element; }}
-                                onScroll={() => syncSplitScroll(splitNewerScroll, splitOlderScroll)}
+                                onScroll={() => {
+                                  syncSplitScroll(splitNewerScroll, splitOlderScroll);
+                                  if (splitNewerScroll) maybeLoadMoreOnScroll(splitNewerScroll);
+                                }}
                               >
                                 <table class="git-history-diff-table git-history-split-table">
                                   <tbody>
-                                    <For each={splitRows()}>{(pair) => (
+                                    <For each={shownSplitRows()}>{(pair) => (
                                       <SplitLine row={pair.right} side="newer" />
                                     )}</For>
                                   </tbody>
@@ -478,6 +507,18 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                               </div>
                             </section>
                           </div>
+                        </Show>
+                        <Show when={renderLimit() < renderedDiffTotal()}>
+                          <button
+                            type="button"
+                            class="git-history-load-more"
+                            data-git-history-load-more
+                            onClick={loadMoreDiffRows}
+                          >
+                            {t("git-history-show-more-rows", {
+                              count: String(renderedDiffTotal() - renderLimit()),
+                            })}
+                          </button>
                         </Show>
                       </Show>
                     )}</Show>

@@ -342,3 +342,19 @@
     overflow: hidden;
   }
 }
+.git-history-load-more {
+  align-self: center;
+  margin: 8px 0;
+  padding: 4px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.git-history-load-more:hover {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}

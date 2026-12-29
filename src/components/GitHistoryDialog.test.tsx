@@ -211,6 +211,36 @@ it("loads block history and diffs the block subtree including descendants", asyn
   }
 });
 
+it("renders huge diffs in chunks and loads more rows on demand", async () => {
+  const rev = "f".repeat(40);
+  const oldLines = Array.from({ length: 260 }, (_, i) => `line ${i}`).join("\n") + "\n";
+  const newLines = Array.from({ length: 260 }, (_, i) => `line ${i}${i === 259 ? " changed" : ""}`).join("\n") + "\n";
+  vi.spyOn(backend(), "pageGitHistory" as never).mockResolvedValue({
+    available: true, reason: null, truncated: false,
+    versions: [
+      { rev: null, short_rev: null, time: null, author: null, summary: null, exists: true },
+      { rev, short_rev: "fffffff", time: 1700000100, author: "Me", summary: "big edit", exists: true },
+    ],
+  });
+  const readVersion = vi.spyOn(backend(), "pageGitVersion" as never) as unknown as Mock;
+  readVersion.mockImplementation(async (_path: string, value: string | null) =>
+    value === null ? { exists: true, text: newLines } : { exists: true, text: oldLines });
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(2));
+    await vi.waitFor(() => expect(host.querySelectorAll(".git-history-diff-row").length).toBeGreaterThan(0));
+    expect(host.querySelectorAll(".git-history-diff-row")).toHaveLength(200);
+    const more = host.querySelector<HTMLButtonElement>("[data-git-history-load-more]")!;
+    expect(more.textContent).toContain("Show");
+    more.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".git-history-diff-row").length).toBeGreaterThan(200));
+    expect(host.querySelectorAll(".git-history-diff-row").length).toBeLessThanOrEqual(400);
+  } finally {
+    dispose();
+  }
+});
+
 it("reports an unavailable graph and loading failures, and closes from its header button", async () => {
   mockHistory({ available: false, reason: "not-repository", versions: [], truncated: false });
   const { host, dispose } = mount();

@@ -266,6 +266,9 @@ similar-merge-all-done = { $count ->
 }
 similar-merge-all-failed = Merge failed for { $source }: { $error }
 similar-merge-all-rolled-back = The batch failed; all merged pages were rolled back to the pre-batch snapshot.
+similar-overview-batch-cancel = Cancel batch
+similar-overview-batch-cancelling = Cancelling…
+similar-overview-batch-cancelled = Batch stopped after { $count } completed items.
 similar-merge-confirming = Merging…
 similar-merge-done = Merged { $source } into { $keep }
 similar-merge-failed = Merge failed: { $error }
@@ -296,6 +299,7 @@ git-history-no-pair = Select two versions to compare their differences.
 git-history-stats = +{ $added } added, -{ $removed } removed
 git-history-only-changes = Only differences
 git-history-split-panels = Split panels
+git-history-show-more-rows = Show { $count } more lines
 git-history-loading-version = Loading the selected versions…
 git-history-version-error = Couldn't load this version: { $error }
 git-history-same = No differences between these two versions.

@@ -1150,6 +1150,7 @@ export interface MessageArgs {
   "git-history-only-changes": {};
   "git-history-same": {};
   "git-history-select-hint": {};
+  "git-history-show-more-rows": { "count": string | number };
   "git-history-split-panels": {};
   "git-history-stats": { "added": string | number; "removed": string | number };
   "git-history-title": { "name": string | number };
@@ -3258,6 +3259,9 @@ export interface MessageArgs {
   "settings-ui-duplicate-journal-days": {};
   "settings-ui-duplicate-merge-action": {};
   "settings-ui-duplicate-merge-all": { "count": string | number };
+  "settings-ui-duplicate-merge-all-cancel": {};
+  "settings-ui-duplicate-merge-all-cancelled": { "count": string | number };
+  "settings-ui-duplicate-merge-all-cancelling": {};
   "settings-ui-duplicate-merge-all-confirm": { "count": string | number };
   "settings-ui-duplicate-merge-all-done": { "copies": string | number; "groups": string | number; "links": string | number; "pages": string | number };
   "settings-ui-duplicate-merge-all-error": {};
@@ -3692,6 +3696,9 @@ export interface MessageArgs {
   "similar-merge-title": {};
   "similar-overview-all-ignored": {};
   "similar-overview-back": {};
+  "similar-overview-batch-cancel": {};
+  "similar-overview-batch-cancelled": { "count": string | number };
+  "similar-overview-batch-cancelling": {};
   "similar-overview-clean": {};
   "similar-overview-clean-confirm": { "count": string | number };
   "similar-overview-clean-confirm-skipped": { "count": string | number };

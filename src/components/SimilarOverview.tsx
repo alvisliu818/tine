@@ -335,6 +335,7 @@ function OverviewDialog(): JSX.Element {
   const [batchMerging, setBatchMerging] = createSignal(false);
   const [batchProgress, setBatchProgress] = createSignal<SimilarMergeProgress | null>(null);
   const [cleaning, setCleaning] = createSignal(false);
+  const [batchCancelRequested, setBatchCancelRequested] = createSignal(false);
   const [cleanProgress, setCleanProgress] = createSignal<SimilarMergeProgress | null>(null);
   const mergingBusy = () => merging() || batchMerging() || cleaning() || twinProgress() !== null;
   const mergeableShownClusters = () => {
@@ -712,8 +713,10 @@ function OverviewDialog(): JSX.Element {
     let owner: Owner = bindingOwner();
     if (!owner) return;
     setBatchMerging(true);
+    setBatchCancelRequested(false);
     setBatchProgress({ done: 0, total, current: groups[0].sources[0].name });
     let merged = 0;
+    let cancelledByUser = false;
     let failureSource = "";
     let failureReason = "";
     const fail = (source: SimilarPageRef, reason: string) => {
@@ -725,6 +728,10 @@ function OverviewDialog(): JSX.Element {
     try {
       outer: for (const group of groups) {
         for (const source of group.sources) {
+          if (batchCancelRequested()) {
+            cancelledByUser = true;
+            break outer;
+          }
           if (!owner || !bindingCurrent(binding)) return;
           setBatchProgress({ done: merged, total, current: source.name });
           let sourcePath: string;
@@ -773,7 +780,7 @@ function OverviewDialog(): JSX.Element {
       }
       if (!owner || !bindingCurrent(binding)) return;
       let rolledBack = false;
-      if (failureReason && snapshotId) {
+      if (failureReason && !cancelledByUser && snapshotId) {
         rolledBack = await restoreMerge(owner, snapshotId);
         if (rolledBack && bindingCurrent(binding)) {
           merged = 0;
@@ -783,6 +790,10 @@ function OverviewDialog(): JSX.Element {
       }
       if (snapshotId && !rolledBack) await discardMergeSnapshot(owner, snapshotId);
       if (!owner || !bindingCurrent(binding)) return;
+      if (cancelledByUser) {
+        pushToast(t("similar-overview-batch-cancelled", { count: String(merged) }), "info");
+        if (!merged) void refetch();
+      }
       if (merged > 0) {
         pushToast(t("similar-overview-merge-shown-done", { count: merged }), "success");
       }
@@ -810,6 +821,7 @@ function OverviewDialog(): JSX.Element {
     let owner: Owner = bindingOwner();
     if (!owner) return;
     setCleaning(true);
+    setBatchCancelRequested(false);
     try {
       if (!(await flushAll())) {
         if (bindingCurrent(binding)) {
@@ -862,9 +874,14 @@ function OverviewDialog(): JSX.Element {
       ));
       if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding)) return;
       let cleaned = 0;
+      let cancelledByUser = false;
       let failureSource = "";
       let failureReason = "";
       for (let index = 0; index < eligible.length; index++) {
+        if (batchCancelRequested()) {
+          cancelledByUser = true;
+          break;
+        }
         if (!bindingCurrent(binding) || !owner || !similarOverviewOpen()) break;
         const item = eligible[index];
         setCleanProgress({ done: index, total: eligible.length, current: item.source.name });
@@ -893,6 +910,9 @@ function OverviewDialog(): JSX.Element {
         setCleanProgress({ done: index + 1, total: eligible.length, current: item.source.name });
       }
       if (!bindingCurrent(binding) || !owner) return;
+      if (cancelledByUser) {
+        pushToast(t("similar-overview-batch-cancelled", { count: String(cleaned) }), "info");
+      }
       if (cleaned > 0) {
         void refetch();
         pushToast(t("similar-overview-clean-done", { count: cleaned.toString() }), "success");
@@ -963,24 +983,46 @@ function OverviewDialog(): JSX.Element {
                 <ResourceFailure of={answer} what={t("similar-overview-title")} onRetry={() => void refetch()} />
                 <Show when={batchProgress()}>
                   {(progress) => (
-                    <p class="similar-overview-batch-progress" role="status" data-similar-merge-progress>
-                      {t("similar-merge-all-progress", {
-                        current: progress().current,
-                        done: String(progress().done),
-                        total: String(progress().total),
-                      })}
-                    </p>
+                    <>
+                      <p class="similar-overview-batch-progress" role="status" data-similar-merge-progress>
+                        {t("similar-merge-all-progress", {
+                          current: progress().current,
+                          done: String(progress().done),
+                          total: String(progress().total),
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        class="similar-overview-batch-cancel"
+                        data-similar-batch-cancel
+                        disabled={batchCancelRequested()}
+                        onClick={() => setBatchCancelRequested(true)}
+                      >
+                        {t(batchCancelRequested() ? "similar-overview-batch-cancelling" : "similar-overview-batch-cancel")}
+                      </button>
+                    </>
                   )}
                 </Show>
                 <Show when={cleanProgress()}>
                   {(progress) => (
-                    <p class="similar-overview-batch-progress" role="status" data-similar-clean-progress>
-                      {t("similar-overview-clean-progress", {
-                        current: progress().current,
-                        done: String(progress().done),
-                        total: String(progress().total),
-                      })}
-                    </p>
+                    <>
+                      <p class="similar-overview-batch-progress" role="status" data-similar-clean-progress>
+                        {t("similar-overview-clean-progress", {
+                          current: progress().current,
+                          done: String(progress().done),
+                          total: String(progress().total),
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        class="similar-overview-batch-cancel"
+                        data-similar-batch-cancel
+                        disabled={batchCancelRequested()}
+                        onClick={() => setBatchCancelRequested(true)}
+                      >
+                        {t(batchCancelRequested() ? "similar-overview-batch-cancelling" : "similar-overview-batch-cancel")}
+                      </button>
+                    </>
                   )}
                 </Show>
                 <Show when={twinProgress()}>

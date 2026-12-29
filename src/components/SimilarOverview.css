@@ -492,3 +492,23 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 40px;
 }
+
+.similar-overview-batch-cancel {
+  align-self: flex-start;
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.similar-overview-batch-cancel:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+.similar-overview-batch-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
