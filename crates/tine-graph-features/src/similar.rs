@@ -2204,12 +2204,13 @@ pub fn block_sequence_matches(
     let pasted_hashes: HashSet<u64> = pasted_seq.iter().map(|&(hash, _)| hash).collect();
     let corpus = view.corpus(None, true);
     let mut matches = Vec::new();
+    let mut page_blocks = Vec::new();
     for page in &corpus.pages {
         let key = page_key(&page.name);
         if excluded.as_deref() == Some(key.as_str()) {
             continue;
         }
-        let mut page_blocks = Vec::new();
+        page_blocks.clear();
         collect_doc_blocks(&page.document.roots, &mut page_blocks);
         if page_blocks.len() < MIN_RUN_BLOCKS {
             continue;
