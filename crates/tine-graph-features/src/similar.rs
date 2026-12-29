@@ -1523,7 +1523,7 @@ impl PageProfile {
         if blank && ignore_blank {
             return None;
         }
-        let mut blocks: HashMap<u64, u32> = HashMap::new();
+        let mut blocks: HashMap<u64, u32> = HashMap::with_capacity(blocks_text.len());
         let mut seq: Vec<(u64, u32)> = Vec::with_capacity(blocks_text.len());
         let mut total_block_chars = 0u32;
         for text in &blocks_text {
@@ -1544,7 +1544,7 @@ impl PageProfile {
         let tokens = tokenize_blocks_limited(&blocks_text, MAX_TOKENS);
         let minhash = minhash_signature(&tokens).map(Box::new);
 
-        let mut counts: HashMap<u64, u32> = HashMap::new();
+        let mut counts: HashMap<u64, u32> = HashMap::with_capacity(tokens.len());
         for &token in &tokens {
             *counts.entry(token).or_insert(0) += 1;
         }
