@@ -83,4 +83,14 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
       expect(css).toContain("background-color: transparent");
     }
   });
+
+  it("keeps the breadcrumb popup's 6px strip and reveals its horizontal bar on hover", () => {
+    const breadcrumb = fs.readFileSync(path.join(root, "src/styles/breadcrumb.css"), "utf8");
+    expect(breadcrumb).toMatch(/\.page-breadcrumb-menu::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;/);
+    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu::-webkit-scrollbar-thumb:horizontal');
+    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal');
+    expect(breadcrumb).toContain('html[data-auto-hide-horizontal-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="horizontal"]::-webkit-scrollbar-thumb:horizontal:hover');
+    expect(breadcrumb).toContain('html[data-auto-hide-scrollbars="true"] .page-breadcrumb-menu[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:vertical');
+    expect(breadcrumb).toMatch(/html\[data-auto-hide-scrollbars="true"\] \.page-breadcrumb-menu,\s*html\[data-auto-hide-horizontal-scrollbars="true"\] \.page-breadcrumb-menu\s*\{[^}]*scrollbar-color:\s*auto;/);
+  });
 });
