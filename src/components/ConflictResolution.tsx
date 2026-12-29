@@ -249,6 +249,11 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
   const pending = createMemo(() => collectRows(diffValue()?.rows ?? []));
   const suggestedCount = createMemo(() => countSuggestions(diffValue()?.rows ?? []));
   const rows = createMemo(() => visibleDiffRows(diffValue()?.rows ?? [], showUnchanged()));
+  const rowIndexById = createMemo(() => {
+    const index = new Map<string, number>();
+    rows().forEach((item, at) => index.set(item.row.id, at));
+    return index;
+  });
   // Large conflict bodies render in bounded chunks; navigation expands the
   // chunk when it targets a row that has not been mounted yet.
   const CONFLICT_ROW_STEP = 200;
@@ -286,7 +291,7 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
       el?.classList.add("page-conflict-row-focus");
       window.setTimeout(() => el?.classList.remove("page-conflict-row-focus"), 900);
     };
-    const indexInRows = rows().findIndex((item) => item.row.id === list[at].id);
+    const indexInRows = rowIndexById().get(list[at].id) ?? -1;
     if (indexInRows >= rowLimit()) {
       setRowLimit(indexInRows + 1);
       queueMicrotask(focus);

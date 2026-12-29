@@ -252,16 +252,16 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     });
   });
 
-  const diffRows = () => {
+  const diffRows = createMemo(() => {
+    const rows = compareState()?.diff?.rows ?? [];
+    return onlyChanges() ? rows.filter((row) => row.kind !== "same") : rows;
+  });
+  const allSplitRows = createMemo(() => {
     const diff = compareState()?.diff;
-    if (!diff) return [];
-    return onlyChanges() ? diff.rows.filter((row) => row.kind !== "same") : diff.rows;
-  };
-
+    return diff ? splitDiffRows(diff.rows) : [];
+  });
   const splitRows = createMemo(() => {
-    const diff = compareState()?.diff;
-    if (!diff) return [];
-    const pairs = splitDiffRows(diff.rows);
+    const pairs = allSplitRows();
     return onlyChanges()
       ? pairs.filter((pair) => pair.left?.kind !== "same" || pair.right?.kind !== "same")
       : pairs;

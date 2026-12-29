@@ -75,6 +75,8 @@
 }
 
 .git-history-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
