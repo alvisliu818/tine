@@ -122,6 +122,43 @@ function middleOps(oldLines: string[], newLines: string[]): MiddleOp[] {
   return ops;
 }
 
+function middleCounts(oldLines: string[], newLines: string[]): { added: number; removed: number; same: number } {
+  const n = oldLines.length;
+  const m = newLines.length;
+  if (n === 0) return { added: m, removed: 0, same: 0 };
+  if (m === 0) return { added: 0, removed: n, same: 0 };
+  if (n * m > MAX_DP_CELLS) return { added: m, removed: n, same: 0 };
+  const width = m + 1;
+  const table = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const at = i * width + j;
+      table[at] = oldLines[i] === newLines[j]
+        ? table[(i + 1) * width + j + 1] + 1
+        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  let added = 0;
+  let removed = 0;
+  let same = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && oldLines[i] === newLines[j]) {
+      same++;
+      i++;
+      j++;
+    } else if (i < n && (j === m || table[(i + 1) * width + j] >= table[i * width + j + 1])) {
+      removed++;
+      i++;
+    } else {
+      added++;
+      j++;
+    }
+  }
+  return { added, removed, same };
+}
+
 export function diffLines(oldText: string, newText: string): GitDiffResult {
   const oldLines = splitVersionLines(oldText);
   const newLines = splitVersionLines(newText);
@@ -179,13 +216,10 @@ export function diffLineCounts(oldText: string, newText: string): { added: numbe
     endOld--;
     endNew--;
   }
-  let added = 0;
-  let removed = 0;
-  let same = prefix + (oldLines.length - endOld);
-  for (const op of middleOps(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew))) {
-    if (op.kind === "added") added++;
-    else if (op.kind === "removed") removed++;
-    else same++;
-  }
-  return { added, removed, same };
+  const middle = middleCounts(oldLines.slice(prefix, endOld), newLines.slice(prefix, endNew));
+  return {
+    added: middle.added,
+    removed: middle.removed,
+    same: prefix + (oldLines.length - endOld) + middle.same,
+  };
 }
