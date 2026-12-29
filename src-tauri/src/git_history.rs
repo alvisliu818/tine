@@ -34,6 +34,11 @@ fn version_cache() -> &'static Mutex<HashMap<String, PageGitFileContent>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn block_version_cache() -> &'static Mutex<HashMap<String, PageGitFileContent>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, PageGitFileContent>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// In-process cache of page history walks keyed by repository root, page path,
 /// HEAD commit, limit and working-tree presence. Any new commit changes HEAD
 /// and naturally bypasses old entries; page content changes without commits do
@@ -564,20 +569,39 @@ pub(crate) fn block_version(
     rev: Option<&str>,
 ) -> Result<PageGitFileContent, String> {
     let block_id = normalize_block_id(block_id)?;
+    let _ = relative_page_path(path)?;
+    let cache_key = rev.map(|rev| format!("{}\0{}\0{}\0{}", root.display(), path, block_id, rev));
+    if let Some(key) = &cache_key {
+        if let Ok(cache) = block_version_cache().lock() {
+            if let Some(cached) = cache.get(key) {
+                return Ok(cached.clone());
+            }
+        }
+    }
     let content = page_version(root, path, rev)?;
-    if !content.exists {
-        return Ok(PageGitFileContent {
+    let result = if !content.exists {
+        PageGitFileContent {
             exists: false,
             text: String::new(),
-        });
+        }
+    } else {
+        match extract_block_text(path, &content.text, block_id) {
+            Some(text) => PageGitFileContent { exists: true, text },
+            None => PageGitFileContent {
+                exists: false,
+                text: String::new(),
+            },
+        }
+    };
+    if let Some(key) = cache_key {
+        if let Ok(mut cache) = block_version_cache().lock() {
+            if cache.len() >= VERSION_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(key, result.clone());
+        }
     }
-    match extract_block_text(path, &content.text, block_id) {
-        Some(text) => Ok(PageGitFileContent { exists: true, text }),
-        None => Ok(PageGitFileContent {
-            exists: false,
-            text: String::new(),
-        }),
-    }
+    Ok(result)
 }
 
 #[tauri::command]
