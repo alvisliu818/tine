@@ -182,6 +182,16 @@ function middleCounts(
 }
 
 export function diffLines(oldText: string, newText: string): GitDiffResult {
+  if (oldText === newText) {
+    const lines = splitVersionLines(oldText);
+    const rows = lines.map((text, index): GitDiffRow => ({
+      kind: "same",
+      oldLine: index + 1,
+      newLine: index + 1,
+      text,
+    }));
+    return { rows, added: 0, removed: 0, same: lines.length };
+  }
   const oldLines = splitVersionLines(oldText);
   const newLines = splitVersionLines(newText);
   const rows: GitDiffRow[] = [];
