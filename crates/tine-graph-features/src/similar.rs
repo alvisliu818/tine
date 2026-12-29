@@ -2627,16 +2627,18 @@ fn minhash_signature(tokens: &[u64]) -> Option<[u64; MINHASH_K]> {
     if tokens.len() < 3 {
         return None;
     }
-    let shingles: Vec<u64> = tokens
-        .windows(3)
-        .map(|window| mix64(window[0] ^ window[1].rotate_left(21) ^ window[2].rotate_left(42)))
-        .collect();
+    let window_count = tokens.len() - 2;
     let seeds: [u64; MINHASH_K] = std::array::from_fn(|i| {
         mix64(0x243f_6a88_85a3_08d3 ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
     });
     let mut signature = [u64::MAX; MINHASH_K];
-    let step = shingles.len().div_ceil(MAX_SHINGLES);
-    for &shingle in shingles.iter().step_by(step) {
+    let step = window_count.div_ceil(MAX_SHINGLES);
+    for index in (0..window_count).step_by(step) {
+        let shingle = mix64(
+            tokens[index]
+                ^ tokens[index + 1].rotate_left(21)
+                ^ tokens[index + 2].rotate_left(42),
+        );
         for i in 0..MINHASH_K {
             let value = mix64(shingle ^ seeds[i]);
             if value < signature[i] {
