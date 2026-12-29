@@ -1435,6 +1435,7 @@ export interface MessageArgs {
   "import-conflicts-close": {};
   "import-conflicts-imported": {};
   "import-conflicts-original": { "name": string | number };
+  "import-conflicts-show-more": { "count": string | number };
   "import-conflicts-summary": { "conflicts": string | number; "imported": string | number };
   "import-conflicts-title": {};
   "import-duplicate-assets-toast": { "count": string | number };

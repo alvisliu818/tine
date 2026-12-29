@@ -80,3 +80,20 @@ it("lists each skipped duplicate with a rename field and per-row Import enabled 
   expect(rows[1].querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
   expect(close).not.toHaveBeenCalled();
 });
+
+it("chunks long conflict lists and reveals the rest on demand", () => {
+  const conflicts = Array.from({ length: 130 }, (_, index) => ({
+    relative: `notes/file-${index}.md`,
+    page_name: `file-${index}`,
+  }));
+  dispose = render(
+    () => <ImportConflictsDialog sourceRoot="C:/vault" result={{ ...summary, conflicts }} onClose={() => {}} />,
+    document.body,
+  );
+  expect(document.querySelectorAll(".import-conflict-row")).toHaveLength(100);
+  const more = document.querySelector<HTMLButtonElement>("[data-import-conflicts-show-more]")!;
+  expect(more.textContent).toContain("30");
+  more.click();
+  expect(document.querySelectorAll(".import-conflict-row")).toHaveLength(130);
+  expect(document.querySelector("[data-import-conflicts-show-more]")).toBeNull();
+});

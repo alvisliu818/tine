@@ -59,3 +59,4 @@ import-conflicts-close = 关闭
 toast-save-import-auto-number-failed = 无法保存导入同名自动编号开关。
 import-progress-earlier-more = 显示更早的 { $count } 个文件
 import-progress-earlier-less = 收起较早的文件
+import-conflicts-show-more = 再显示 { $count } 个冲突文件

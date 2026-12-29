@@ -300,3 +300,8 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 24px;
 }
+
+.import-conflicts-show-more {
+  align-self: center;
+  margin: 8px 0;
+}

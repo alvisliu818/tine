@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { registerTransientLayer } from "../transientLayers";
 import { t } from "../i18n";
 import { DialogActions } from "./DialogActions";
@@ -127,6 +127,9 @@ function ConflictRow(props: { sourceRoot: string; conflict: MarkdownImportConfli
   );
 }
 
+const IMPORT_CONFLICTS_PAGE_SIZE = 100;
+const IMPORT_CONFLICTS_PAGE_STEP = 200;
+
 /** Result dialog for a folder import that skipped duplicate page names: each
  * skipped file can be renamed and imported individually. */
 export function ImportConflictsDialog(props: {
@@ -136,6 +139,9 @@ export function ImportConflictsDialog(props: {
 }) {
   let alive = true;
   let root!: HTMLDivElement;
+  const [visibleLimit, setVisibleLimit] = createSignal(IMPORT_CONFLICTS_PAGE_SIZE);
+  const visibleConflicts = createMemo(() => props.result.conflicts.slice(0, visibleLimit()));
+  const hiddenConflicts = () => Math.max(0, props.result.conflicts.length - visibleConflicts().length);
   const close = () => { if (alive) props.onClose(); };
   onMount(() => {
     const unregister = registerTransientLayer({
@@ -160,9 +166,19 @@ export function ImportConflictsDialog(props: {
         })}
       </p>
       <div class="import-conflicts-list">
-        <For each={props.result.conflicts}>
+        <For each={visibleConflicts()}>
           {(conflict) => <ConflictRow sourceRoot={props.sourceRoot} conflict={conflict} />}
         </For>
+        <Show when={hiddenConflicts() > 0}>
+          <button
+            type="button"
+            class="settings-btn import-conflicts-show-more"
+            data-import-conflicts-show-more
+            onClick={() => setVisibleLimit((current) => current + IMPORT_CONFLICTS_PAGE_STEP)}
+          >
+            {t("import-conflicts-show-more", { count: String(Math.min(IMPORT_CONFLICTS_PAGE_STEP, hiddenConflicts())) })}
+          </button>
+        </Show>
       </div>
       <DialogActions
         primary={<button type="button" class="export-btn-secondary" onClick={close}>{t("import-conflicts-close")}</button>}
