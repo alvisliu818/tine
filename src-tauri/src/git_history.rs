@@ -23,6 +23,8 @@ const MAX_LIMIT: usize = 500;
 /// Bound the repository walk so a very large, unrelated history cannot make
 /// opening one page's history unbounded work; hitting it reports `truncated`.
 const WALK_LIMIT: usize = 20_000;
+const EXTRACTED_BLOCK_CACHE_LIMIT: usize = 8;
+const EXTRACTED_BLOCK_CACHE_MAX_TEXT: usize = 512 * 1024;
 const HISTORY_CACHE_LIMIT: usize = 64;
 const VERSION_CACHE_LIMIT: usize = 128;
 
@@ -391,11 +393,13 @@ fn extract_block_text(path: &str, text: &str, block_id: &str) -> Option<String> 
         }
     }
     let result = extract_block_text_uncached(path, text, block_id);
-    if let Ok(mut cache) = extracted_block_cache().lock() {
-        if cache.len() >= 32 && !cache.contains_key(&cache_key) {
-            cache.clear();
+    if text.len() <= EXTRACTED_BLOCK_CACHE_MAX_TEXT {
+        if let Ok(mut cache) = extracted_block_cache().lock() {
+            if cache.len() >= EXTRACTED_BLOCK_CACHE_LIMIT && !cache.contains_key(&cache_key) {
+                cache.clear();
+            }
+            cache.insert(cache_key, ExtractedBlockCacheEntry { text: text.to_string(), result: result.clone() });
         }
-        cache.insert(cache_key, ExtractedBlockCacheEntry { text: text.to_string(), result: result.clone() });
     }
     result
 }
