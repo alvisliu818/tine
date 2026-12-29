@@ -208,6 +208,10 @@ struct CachedPageProfile {
     max_repeat: u32,
     minhash: Option<Vec<u64>>,
     terms: Vec<(u64, u32)>,
+    /// TF-IDF weights parallel to `terms`; empty in caches written before
+    /// weights were persisted, in which case vectors are rebuilt on load.
+    #[serde(default)]
+    weights: Vec<f32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -318,7 +322,7 @@ struct PageProfile {
 /// outdated or structurally invalid cache files so callers fall back to a
 /// fresh build instead of failing the command.
 pub fn decode_similar_index_cache(bytes: &[u8]) -> Option<SimilarIndexCache> {
-    const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
     if bytes.is_empty() || bytes.len() > MAX_CACHE_BYTES {
         return None;
     }
@@ -343,6 +347,9 @@ pub fn decode_similar_index_cache(bytes: &[u8]) -> Option<SimilarIndexCache> {
                 || page.blocks.len() > 1_000_000
                 || page.seq.len() > 1_000_000
                 || page.terms.len() > MAX_TERMS
+                || page.weights.len() > page.terms.len()
+                || (!page.weights.is_empty() && page.weights.len() != page.terms.len())
+                || page.weights.iter().any(|weight| !weight.is_finite())
             {
                 return None;
             }
@@ -443,30 +450,39 @@ impl SimilarIndex {
             }
             cache_keys.push(CachedPageKey { id, fingerprint });
         }
-        let page_count = pages.len() as f32;
-        let mut document_frequency: HashMap<u64, u32> = HashMap::new();
-        for page in &pages {
-            for &(term, _) in &page.terms {
-                *document_frequency.entry(term).or_insert(0) += 1;
-            }
-        }
-        for page in &mut pages {
-            let mut vector: Vec<(u64, f32)> = page
-                .terms
+        // When every page came from the same unchanged corpus, persisted
+        // TF-IDF weights are still exact (document frequencies cannot move)
+        // and the whole vector rebuild can be skipped.
+        let vectors_reused = all_reused
+            && pages
                 .iter()
-                .map(|&(term, tf)| {
-                    let df = document_frequency.get(&term).copied().unwrap_or(0) as f32;
-                    let idf = ((page_count + 1.0) / (df + 1.0)).ln() + 1.0;
-                    (term, (1.0 + (tf as f32).ln()) * idf)
-                })
-                .collect();
-            let norm = vector.iter().map(|(_, weight)| weight * weight).sum::<f32>().sqrt();
-            if norm > 0.0 {
-                for (_, weight) in &mut vector {
-                    *weight /= norm;
+                .all(|page| page.vector.len() == page.terms.len());
+        if !vectors_reused {
+            let page_count = pages.len() as f32;
+            let mut document_frequency: HashMap<u64, u32> = HashMap::new();
+            for page in &pages {
+                for &(term, _) in &page.terms {
+                    *document_frequency.entry(term).or_insert(0) += 1;
                 }
             }
-            page.vector = vector;
+            for page in &mut pages {
+                let mut vector: Vec<(u64, f32)> = page
+                    .terms
+                    .iter()
+                    .map(|&(term, tf)| {
+                        let df = document_frequency.get(&term).copied().unwrap_or(0) as f32;
+                        let idf = ((page_count + 1.0) / (df + 1.0)).ln() + 1.0;
+                        (term, (1.0 + (tf as f32).ln()) * idf)
+                    })
+                    .collect();
+                let norm = vector.iter().map(|(_, weight)| weight * weight).sum::<f32>().sqrt();
+                if norm > 0.0 {
+                    for (_, weight) in &mut vector {
+                        *weight /= norm;
+                    }
+                }
+                page.vector = vector;
+            }
         }
         let overview_cache = OnceLock::new();
         if all_reused {
@@ -1202,8 +1218,16 @@ impl CachedPageProfile {
                     .expect("cache decode validates minhash length");
                 Box::new(array)
             }),
+            vector: if self.weights.len() == self.terms.len() {
+                self.terms
+                    .iter()
+                    .map(|&(term, _)| term)
+                    .zip(self.weights)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             terms: self.terms,
-            vector: Vec::new(),
         }
     }
 }
@@ -1236,6 +1260,7 @@ impl PageProfile {
             max_repeat: self.max_repeat,
             minhash: self.minhash.as_ref().map(|signature| signature.to_vec()),
             terms: self.terms.clone(),
+            weights: self.vector.iter().map(|&(_, weight)| weight).collect(),
         }
     }
 }
@@ -2676,6 +2701,11 @@ mod tests {
         assert!(!bytes.is_empty());
 
         let decoded = decode_similar_index_cache(&bytes).unwrap();
+        assert!(decoded
+            .entries
+            .iter()
+            .filter_map(|entry| entry.page.as_ref())
+            .all(|page| page.weights.len() == page.terms.len()));
         let restored = SimilarIndex::build_with_cache(&graph, true, Some(decoded));
         assert!(restored.cache_loaded());
         assert_eq!(restored.cache_reused_pages(), 3);
