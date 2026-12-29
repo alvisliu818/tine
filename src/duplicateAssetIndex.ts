@@ -65,9 +65,9 @@ function assetNameFromChunk(chunk: string): string | null {
   const lower = chunk.toLowerCase();
   if (!lower.startsWith("assets/")) return null;
   let rel = chunk.slice("assets/".length).replace(/\\/g, "/");
-  const tail = rel.search(/[?#]/);
+  const tail = rel.search(URL_TAIL_RE);
   if (tail >= 0) rel = rel.slice(0, tail);
-  rel = rel.replace(/[.,;:!?]+$/g, "");
+  rel = rel.replace(TRAILING_PUNCT_RE, "");
   if (!rel || rel.endsWith("/")) return null;
   try {
     rel = decodeURIComponent(rel);
@@ -77,8 +77,16 @@ function assetNameFromChunk(chunk: string): string | null {
   return rel;
 }
 
+const WEB_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const URL_TAIL_RE = /[?#]/;
+const TRAILING_PUNCT_RE = /[.,;:!?]+$/g;
+const ASSET_BOUNDARY_RE = /[\s(["'<=>{}]/;
+const ANGLE_PREFIX_RE = /^[./\\A-Za-z0-9:_% -]*$/;
+const QUOTE_PREFIX_RE = /^[./\\A-Za-z0-9:_%-]*$/;
+const ASSET_DELIMITER_RE = /[\s)\]}"'<>`]/g;
+
 function hasWebScheme(chunk: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(chunk);
+  return WEB_SCHEME_RE.test(chunk);
 }
 
 /** Extract `assets/`-relative resource names from one block's raw text.
@@ -99,7 +107,7 @@ export function collectBlockAssetRefs(raw: string): string[] {
 
     // A URL (https://host/assets/...) is not a graph resource.
     let boundary = at - 1;
-    while (boundary >= 0 && !/[\s(["'<=>{}]/.test(raw[boundary]!)) boundary--;
+    while (boundary >= 0 && !ASSET_BOUNDARY_RE.test(raw[boundary]!)) boundary--;
     if (hasWebScheme(raw.slice(boundary + 1, at))) continue;
 
     const lineStart = raw.lastIndexOf("\n", at) + 1;
@@ -119,7 +127,7 @@ export function collectBlockAssetRefs(raw: string): string[] {
       const openAngle = raw.lastIndexOf("<", at);
       if (
         openAngle >= lineStart
-        && /^[./\\A-Za-z0-9:_% -]*$/.test(raw.slice(openAngle + 1, at))
+        && ANGLE_PREFIX_RE.test(raw.slice(openAngle + 1, at))
         && raw.indexOf(">", at) >= 0
       ) {
         end = raw.indexOf(">", at);
@@ -132,7 +140,7 @@ export function collectBlockAssetRefs(raw: string): string[] {
       const singleQuote = raw.lastIndexOf("'", at);
       const openQuote = Math.max(doubleQuote, singleQuote);
       const quote = openQuote === doubleQuote ? '"' : "'";
-      if (openQuote >= lineStart && /^[./\\A-Za-z0-9:_%-]*$/.test(raw.slice(openQuote + 1, at))) {
+      if (openQuote >= lineStart && QUOTE_PREFIX_RE.test(raw.slice(openQuote + 1, at))) {
         const closeQuote = raw.indexOf(quote, at);
         if (closeQuote >= 0) end = closeQuote;
       }
@@ -141,7 +149,9 @@ export function collectBlockAssetRefs(raw: string): string[] {
     // Ordinary destination or plain mention: stop at the first delimiter.
     if (end < 0) {
       end = at + "assets/".length;
-      while (end < raw.length && !/[\s)\]}"'<>`]/.test(raw[end]!)) end++;
+      ASSET_DELIMITER_RE.lastIndex = end;
+      const delimiter = ASSET_DELIMITER_RE.exec(raw);
+      end = delimiter ? delimiter.index : raw.length;
     }
 
     const name = assetNameFromChunk(raw.slice(at, end));
