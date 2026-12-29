@@ -1286,8 +1286,9 @@ impl BatchContentIndex {
         let mut block_postings: HashMap<u64, Vec<u32>> =
             HashMap::with_capacity(pages.iter().map(|page| page.blocks.len()).sum());
         let mut exact_groups: HashMap<(u64, u32), Vec<u32>> = HashMap::with_capacity(pages.len());
-        let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> =
-            (0..band_count).map(|_| HashMap::new()).collect();
+        let mut band_buckets: Vec<HashMap<u64, Vec<u32>>> = (0..band_count)
+            .map(|_| HashMap::with_capacity(pages.len()))
+            .collect();
         let mut term_postings: HashMap<u64, Vec<(u32, f32)>> =
             HashMap::with_capacity(pages.iter().map(|page| page.vector.len()).sum());
         let mut page_by_key: HashMap<String, Vec<u32>> = HashMap::with_capacity(pages.len());
