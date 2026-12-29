@@ -230,7 +230,7 @@
 - Chromium/WebView2 中横向滚动条必须由 `::-webkit-scrollbar` 绘制，基础规则不得设置会覆盖 WebKit 滚动条并使滑块消失的标准 `scrollbar-width`/`scrollbar-color`（仅不支持 WebKit 滚动条的引擎走标准细滚动条回退）；弹窗使用自身 6px 滚动条样式和 `--scrollbar-thumb` 滑块颜色，不套用 app.css 通用隐藏/显示选择器，而是在 breadcrumb.css 中按 `data-auto-hide-horizontal-scrollbars` 与 `data-scrollbar-reveal~="horizontal"` 控制横向滑块显隐（启用自动隐藏时标准 scrollbar 属性回退为 auto 以保证 WebKit 滚动条接管绘制）。
 - 提供「只显示标题」开关（默认关闭）：开启后菜单只列出识别为标题的块（`heading::` 或 `#` 开头的 ATX 标题/自动标题），普通正文块不显示；过滤后某层没有标题时不打开空弹窗。
 - 历史变更：曾尝试把弹窗长标题改为自动换行以消除横向滚动（`62c4ea7`），因不符合“超出范围显示横向滚动条”的需求已完整撤销（`7cd237c`）；随后修复手动悬停显隐模式（`7f8eb31`）与 WebKit 标准属性覆盖导致横向滚动条不显示的问题（`92c6aac`）；后按最新要求改为与左侧栏收藏面板一致的横向自动隐藏（默认隐藏，桌面悬停片刻/移动端按住显示），撤销 `92c6aac` 的“横向始终可见”。
-- 实现提交：`ea83447`、`7cd237c`、`7f8eb31`、`92c6aac`、本次提交。
+- 实现提交：`ea83447`、`7cd237c`、`7f8eb31`、`92c6aac`、`31e9f45`、`015f72b`。
 
 ### REQ-CRUMB-04 面包屑吸顶与吸顶标题避让
 
@@ -438,7 +438,7 @@
 | `5029a25` | REQ-PERF-01 相似索引持久化与增量更新、导入取消、合并快照回滚及大列表/差异渲染优化 |
 | `e373744` | REQ-PERF-01 Git 历史大差异分块渲染与批量操作取消 |
 | `847c5af` | REQ-PERF-01 扫描阶段取消与块比较分块渲染 |
-| 本次提交 | REQ-PERF-01 冲突解决分块渲染与单组合并快照回滚 |
+| `27a27fe` | REQ-PERF-01 冲突解决分块渲染与单组合并快照回滚 |
 | `f2b9652` | REQ-PERF-01 页面对比打开加速：唯一块锚点 LIS 分段 + 递归分治（DP 超预算按位置配对回退） |
 | `e3c069e`、`a39a714`、`f0caacd`、`3bebd73`、`313e4f4`、`923e66c`、`92076d6` | REQ-COMPARE-01 块比较草稿细粒度更新、差异统计轻量计算、变更标记 memo 与大子树对齐/渲染优化 |
 
@@ -587,9 +587,9 @@
 
 ### 最近交付记录（2026-12-29）
 
-- 构建基线：最新代码 `c56ebce`（`test(git-history): cover shifted idless blocks across merge branches`，含无 `id::` 块 Git 历史上下文对齐、移动/父级改写/页面恢复与合并分支追踪及谱系缓存优化）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,428,522 字节，SHA-256 `3CF1CAF03F407A5A65CA77D35BF160AA761912017E6A79C11B62743DB7E99C25`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 67,054,592 字节，SHA-256 均为 `79347E52D1EF8212272D17BCBAA7FA17B13A243ABAA71F43A26F91E8236E2C04`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将实际打包 ZIP 解压至隔离临时目录并启动其中的 `Tine-Beta.exe`，便携模式在隔离目录内创建 `tine-data\page.tine.TineBeta\local\EBWebView` 与 `roaming` 目录，真实 WebView2 窗口“Tine Beta”可见，PrintWindow 画面渲染出中文欢迎页（“欢迎使用 Tine”“从 git URL 克隆图谱”“打开已有图谱”）；验证后已关闭实例并清理临时目录。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，239,035,268 字节，SHA-256 `3AE4440C33AFEF85EAB7796EFD5C9D05790A55CC42F7E0BBCFE0557ECE31E8BF`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-D7Nk3Ggy.css`、`main-B1ZzEHgv.css`、`index-BcgO3UKD.js`、`main-CagQnVmg.js`、`app-BHCcqKyj.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除。
+- 构建基线：最新代码 `015f72b`（`docs(breadcrumb): document shared horizontal scrollbar setting`，含 `31e9f45` 面包屑弹窗横向滚动条自动隐藏修复：与左侧栏收藏面板共用「默认隐藏横向滚动条」开关，桌面悬停/移动端按住显示）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,420,983 字节，SHA-256 `A8A5329318E4F8417A2F79367D07EC4E9C658B34D3FFC59901C4927411629490`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 67,054,592 字节，SHA-256 均为 `D38A4ABA5C85067FDA11A0F59B7BF9AD15E71EAD42BD78BE11C4CD242D88C73B`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将实际打包 ZIP 解压至隔离临时目录并启动其中的 `Tine-Beta.exe`（临时图谱与 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9225`），通过 CDP 打开 “Breadcrumb Test” 页面并展开面包屑弹窗：在默认横向自动隐藏开启时弹窗 `scrollWidth=4256`、`clientWidth=559`，静止时底部横向槽轨像素为 0；鼠标悬停横向槽轨约 450ms 后 `data-scrollbar-reveal="horizontal"` 且槽轨绘制 732 个非白像素；移开后属性清空；触屏 pointerdown 按住约 380ms 后显示、松开后隐藏；验证后已关闭实例并清理临时目录。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，239,037,965 字节，SHA-256 `1A8AC555138884CA350ECB8DCEFFAC4BE64142706F5585D7924B98C7ABB8CA08`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-D7Nk3Ggy.css`、`main-D7y7dHHO.css`、`index-BcgO3UKD.js`、`main-CzmjsvjR.js`、`app-BHCcqKyj.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除。
 
 ---
 
@@ -639,7 +639,7 @@
 | `6297b92` | REQ-SIMILAR-01 页面标题下新增“文档名相似”行及名称相似匹配/排序规则 |
 | `d5f0f27` | REQ-UI-03 右键菜单超视口内部滚动、子菜单内联展开不裁剪 |
 | `62c4ea7`、`7cd237c`、`7f8eb31`、`92c6aac` | REQ-CRUMB-03 面包屑弹窗恢复单行横向滚动并修复 WebKit 横向细滚动条显示（撤销自动换行） |
-| 本次提交 | REQ-CRUMB-03 面包屑弹窗横向滚动条改为自动隐藏：桌面悬停片刻或移动端按住显示，与左侧栏收藏面板共用自动隐藏逻辑（撤销横向始终可见） |
+| `31e9f45`、`015f72b` | REQ-CRUMB-03 面包屑弹窗横向滚动条改为自动隐藏：桌面悬停片刻或移动端按住显示，与左侧栏收藏面板共用自动隐藏逻辑（撤销横向始终可见） |
 | `38a6734`、`5aedb59`、`0b42356`、`414330a`、`266c002`、`c56ebce` | REQ-GIT-02 块右键 Git 历史支持无 `id::` 块路径回退与跨版本上下文对齐（移动、父级改写、页面删除恢复、合并多父级、谱系缓存及测试） |
 
 ---
@@ -886,3 +886,4 @@
 - 2026-12-29：根据最新历史对话复核并补全需求文档：REQ-SIMILAR-01 增补第四类“文档名相似”行及匹配/去重/导入查重边界；新增 REQ-COMPARE-01（块右键选择与比较、后代节点对齐与编辑、仅显示差异分栏过滤自动定位、标签页/窗口打开、跨页撤销保存与过期校验、超长子块分块渲染）；新增 REQ-UI-03（右键菜单超出视口内部滚动、子菜单内联展开）；更新 REQ-CRUMB-03（弹窗长标题保持单行、横向 6px 细滚动条始终可见、撤销自动换行与 WebKit 滚动条修复）；更新 REQ-GIT-02（无 `id::` 块由固定路径升级为跨版本上下文对齐，覆盖移动/父级改写/页面恢复/合并多父级与谱系缓存）；REQ-PERF-01 补充打开页面比对加速（唯一块锚点 LIS 与递归分治）；需求总览与实现提交索引补记 `f5d3c01`、`525e303`、`5e8cf56`、`6297b92`、`d5f0f27`、`7cd237c`、`7f8eb31`、`92c6aac`、`f2b9652`、`38a6734`、`5aedb59`、`0b42356`、`414330a`、`266c002`、`c56ebce` 等提交。
 - 2026-12-29：按最新要求将面包屑弹窗横向滚动条改为自动隐藏：与左侧栏收藏面板共用全局自动隐藏控制器，默认隐藏，桌面端悬停横向槽轨约 350ms 后显示，移动端按住约 350ms 后显示，移开、松开或开始滑动后隐藏；关闭横向自动隐藏偏好时始终可见；保留弹窗自身 6px WebKit 细滚动条与纵向独立自动隐藏，并更新样式测试。
 - 2026-12-29：明确面包屑弹窗横向滚动条由现有设置 → 外观 →「默认隐藏横向滚动条」开关统一控制，与左侧栏收藏面板共用同一个开关和全局自动隐藏控制器（不新增独立开关）；「按住鼠标才显示滚动条」与移动端按住逻辑同步生效，并补充样式测试断言。
+- 2026-12-29：按基线 `015f72b` 重新打包 Windows 免安装便携版 ZIP、全部便携 exe 入口与 Android arm64 调试 APK；在实际解压后的便携 exe 真实 WebView2 中通过 CDP 验证面包屑弹窗横向滚动条自动隐藏（静止不显示、悬停显示、移开隐藏、触屏按住显示/松开隐藏），并校验全部 exe 大小/SHA-256/版本号及 APK 包名/版本/签名/内嵌前端资源，交付记录已更新。
