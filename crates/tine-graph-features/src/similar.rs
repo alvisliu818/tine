@@ -2339,11 +2339,9 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
             continue;
         }
         let visible = block.visible_text();
-        if !blank_block_text(visible) {
-            let text = normalize(visible);
-            if !text.is_empty() {
-                out.push(text);
-            }
+        let text = normalize(visible);
+        if !text.is_empty() && !hash_only_block(&text) {
+            out.push(text);
         }
         for child in block.children.iter().rev() {
             stack.push(child);
@@ -2351,15 +2349,11 @@ fn collect_doc_blocks(roots: &[DocBlock], out: &mut Vec<String>) {
     }
 }
 
-/// Empty editor blocks can keep non-text markers in `visible_text`: headings
-/// such as `# ` / `## ` surface as just their hash markers. Treat those like
-/// empty outline bullets so an outline-only page is blank, not content.
-fn blank_block_text(text: &str) -> bool {
-    let trimmed = js_trim(text);
-    if trimmed.is_empty() {
-        return true;
-    }
-    let bytes = trimmed.as_bytes();
+/// After normalization, only empty outline heading markers (`#` through
+/// `######`) remain blank; whitespace and editor markers were trimmed or
+/// collapsed by normalization in the same pass.
+fn hash_only_block(text: &str) -> bool {
+    let bytes = text.as_bytes();
     if bytes.first() != Some(&b'#') {
         return false;
     }
