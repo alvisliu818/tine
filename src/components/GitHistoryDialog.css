@@ -360,3 +360,8 @@
   color: var(--text-primary);
   border-color: var(--accent);
 }
+
+.git-history-show-more {
+  margin: 6px 0;
+  align-self: center;
+}

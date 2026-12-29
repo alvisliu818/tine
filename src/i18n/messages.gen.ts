@@ -1154,6 +1154,7 @@ export interface MessageArgs {
   "git-history-same": {};
   "git-history-select-hint": {};
   "git-history-show-more-rows": { "count": string | number };
+  "git-history-show-more-versions": { "count": string | number };
   "git-history-split-panels": {};
   "git-history-stats": { "added": string | number; "removed": string | number };
   "git-history-title": { "name": string | number };

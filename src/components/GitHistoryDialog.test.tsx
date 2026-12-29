@@ -262,3 +262,27 @@ it("reports an unavailable graph and loading failures, and closes from its heade
     second.dispose();
   }
 });
+
+it("chunks long version lists and reveals older entries on demand", async () => {
+  const longVersions: GitHistoryVersion[] = Array.from({ length: 130 }, (_, index) => ({
+    rev: (index + 1).toString(16).padStart(40, "0"),
+    short_rev: (index + 1).toString(16).padStart(7, "0"),
+    time: 1700000000 - index,
+    author: "Me",
+    summary: `edit ${index}`,
+    exists: true,
+  }));
+  mockHistory({ available: true, reason: null, versions: longVersions, truncated: false });
+  const { host, dispose } = mount();
+  try {
+    openGitHistory(page);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(100));
+    const more = host.querySelector<HTMLButtonElement>("[data-git-history-show-more-versions]")!;
+    expect(more.textContent).toContain("30");
+    more.click();
+    expect(host.querySelectorAll("[data-git-history-version]")).toHaveLength(130);
+    expect(host.querySelector("[data-git-history-show-more-versions]")).toBeNull();
+  } finally {
+    dispose();
+  }
+});

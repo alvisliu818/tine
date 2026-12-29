@@ -11,6 +11,8 @@ import "./GitHistoryDialog.css";
 const WORKTREE_KEY = "\u0000worktree";
 /** Render large diffs in bounded chunks so opening a huge file stays fast. */
 const DIFF_RENDER_STEP = 200;
+const HISTORY_VERSION_PAGE_SIZE = 100;
+const HISTORY_VERSION_PAGE_STEP = 200;
 
 interface CompareState {
   loading: boolean;
@@ -86,6 +88,7 @@ export function GitHistoryDialog(): JSX.Element {
 function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   const owner = graphOwner();
   const [history, setHistory] = createSignal<import("../backendTypes").PageGitHistory | null>(null);
+  const [visibleVersionLimit, setVisibleVersionLimit] = createSignal(HISTORY_VERSION_PAGE_SIZE);
   const [loading, setLoading] = createSignal(true);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string[]>([]);
@@ -113,6 +116,8 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
   let compareSerial = 0;
 
   const versions = () => history()?.versions ?? [];
+  const visibleVersions = createMemo(() => versions().slice(0, visibleVersionLimit()));
+  const hiddenVersionCount = () => Math.max(0, versions().length - visibleVersions().length);
   const blockId = () => props.target.kind === "block" ? props.target.blockId ?? null : null;
 
   const loadVersion = (version: GitHistoryVersion): Promise<PageGitFileContent> => {
@@ -345,7 +350,7 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
           <div class="git-history-body">
             <div class="git-history-sidebar" data-git-history-versions role="list" aria-label={t("git-history-versions")}>
               <p class="git-history-hint">{t("git-history-select-hint")}</p>
-              <For each={versions()}>{(version, index) => {
+              <For each={visibleVersions()}>{(version, index) => {
                 const key = () => versionKey(version);
                 const checked = () => selected().includes(key());
                 return (
@@ -371,6 +376,18 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
                   </div>
                 );
               }}</For>
+              <Show when={hiddenVersionCount() > 0}>
+                <button
+                  type="button"
+                  class="git-history-show-more"
+                  data-git-history-show-more-versions
+                  onClick={() => setVisibleVersionLimit((current) => current + HISTORY_VERSION_PAGE_STEP)}
+                >
+                  {t("git-history-show-more-versions", {
+                    count: String(Math.min(HISTORY_VERSION_PAGE_STEP, hiddenVersionCount())),
+                  })}
+                </button>
+              </Show>
               <Show when={history()?.truncated}>
                 <p class="git-history-truncated">{t("git-history-truncated")}</p>
               </Show>
