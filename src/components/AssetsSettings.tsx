@@ -481,20 +481,25 @@ export function AssetsTab(): JSX.Element {
     });
     const sort = dupSort();
     if (sort === "default") return pool;
-    const nameKey = (group: DuplicateAssetGroup) => group.copies[0]!.name;
-    return [...pool].sort((left, right) => {
+    const keyed = pool.map((group) => ({
+      group,
+      name: group.copies[0]!.name,
+      copies: group.copies.length,
+    }));
+    keyed.sort((left, right) => {
       if (sort === "size") {
-        return right.size - left.size
-          || right.wasted_bytes - left.wasted_bytes
-          || nameKey(left).localeCompare(nameKey(right));
+        return right.group.size - left.group.size
+          || right.group.wasted_bytes - left.group.wasted_bytes
+          || left.name.localeCompare(right.name);
       }
       if (sort === "copies") {
-        return right.copies.length - left.copies.length
-          || right.wasted_bytes - left.wasted_bytes
-          || nameKey(left).localeCompare(nameKey(right));
+        return right.copies - left.copies
+          || right.group.wasted_bytes - left.group.wasted_bytes
+          || left.name.localeCompare(right.name);
       }
-      return nameKey(left).localeCompare(nameKey(right));
+      return left.name.localeCompare(right.name);
     });
+    return keyed.map((entry) => entry.group);
   });
   const shownDuplicateGroups = createMemo(() => {
     const filter = dupFilter();
