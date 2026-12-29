@@ -115,8 +115,9 @@ impl Store {
             return Ok(Arc::clone(cached));
         }
         let mut referrers: HashMap<String, Vec<AssetReferrer>> = HashMap::new();
+        let mut names = HashSet::new();
         for (entry, doc) in view.graph.physical_pages.iter() {
-            let mut names = HashSet::new();
+            names.clear();
             collect_document_asset_refs(doc, &mut names);
             if names.is_empty() {
                 continue;
@@ -125,7 +126,7 @@ impl Store {
                 name: entry.name.clone(),
                 kind: entry.kind,
             };
-            for name in names {
+            for name in names.drain() {
                 let key = tine_core::asset_refs::live_key(&name);
                 let lookup = if key.is_empty() { name } else { key };
                 let list = referrers.entry(lookup).or_default();
