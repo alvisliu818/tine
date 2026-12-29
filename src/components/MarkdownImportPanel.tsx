@@ -1,9 +1,12 @@
-import { For, Show } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { t } from "../i18n";
 import { cancelMarkdownImport, dismissMarkdownImportView, markdownImportPanelOpen, markdownImportView, type MarkdownImportItem, type MarkdownImportView } from "../importMarkdown";
 import { openInNewTab, openPage, openPageInNewTab } from "../router";
 import { openSimilarOverview, openSimilarOverviewMerge } from "../similarOverviewState";
 import { openDuplicateAssetSettings } from "../ui";
+
+const IMPORT_LIST_INITIAL = 100;
+const IMPORT_LIST_STEP = 200;
 
 const STATUS_MESSAGE = {
   importing: "import-progress-status-importing",
@@ -22,6 +25,18 @@ function sourceName(path: string): string {
  *  floating panel and the tab that shows the same import. */
 function MarkdownImportDetails(props: { view: MarkdownImportView }) {
   const current = () => props.view;
+  const [shownLimit, setShownLimit] = createSignal(IMPORT_LIST_INITIAL);
+  let lastItemCount = 0;
+  createEffect(() => {
+    const count = current().items.length;
+    if (count < lastItemCount) setShownLimit(IMPORT_LIST_INITIAL);
+    lastItemCount = count;
+  });
+  const shownItems = createMemo(() => {
+    const items = current().items;
+    return items.slice(Math.max(0, items.length - shownLimit()));
+  });
+  const hiddenEarlier = () => Math.max(0, current().items.length - shownLimit());
   return (
     <>
       <div class="markdown-import-source" title={current().source}>{sourceName(current().source)}</div>
@@ -48,7 +63,7 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
       </Show>
       <Show when={current().items.length > 0}>
         <ul class="markdown-import-list">
-          <For each={current().items}>
+          <For each={shownItems()}>
             {(item: MarkdownImportItem) => (
               <li class="markdown-import-row">
                 <Show
@@ -76,6 +91,26 @@ function MarkdownImportDetails(props: { view: MarkdownImportView }) {
             )}
           </For>
         </ul>
+        <Show
+          when={hiddenEarlier() > 0}
+          fallback={
+            <Show when={shownLimit() > IMPORT_LIST_INITIAL}>
+              <button
+                type="button"
+                class="markdown-import-more"
+                data-import-list-less
+                onClick={() => setShownLimit(IMPORT_LIST_INITIAL)}
+              >{t("import-progress-earlier-less")}</button>
+            </Show>
+          }
+        >
+          <button
+            type="button"
+            class="markdown-import-more"
+            data-import-list-more
+            onClick={() => setShownLimit((limit) => limit + IMPORT_LIST_STEP)}
+          >{t("import-progress-earlier-more", { count: Math.min(IMPORT_LIST_STEP, hiddenEarlier()) })}</button>
+        </Show>
       </Show>
       <Show when={!current().running}>
         <div class="markdown-import-summary">

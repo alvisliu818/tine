@@ -187,3 +187,30 @@ it("shows duplicate documents and resources found by the import with review link
   actions[1].click();
   expect(openDuplicateAssetSettings).toHaveBeenCalledOnce();
 });
+
+it("chunks long import item lists and keeps the newest rows visible", () => {
+  const items = Array.from({ length: 260 }, (_, index) => ({
+    relative: `F${index}.md`,
+    pageName: `Page ${index}`,
+    status: "imported" as const,
+    warning: null,
+  }));
+  setMarkdownImportViewForTests({
+    source: "C:/vault",
+    total: items.length,
+    done: items.length,
+    running: false,
+    items,
+    counts: { imported: items.length, skipped: 0, failed: 0 },
+  });
+  dispose = render(() => <MarkdownImportPanel />, document.body);
+  expect(document.querySelectorAll(".markdown-import-row")).toHaveLength(100);
+  expect(document.querySelector(".markdown-import-row:first-child")?.textContent).toContain("Page 160");
+  expect([...document.querySelectorAll(".markdown-import-row")].some((row) => row.textContent?.startsWith("Page 0"))).toBe(false);
+  const more = document.querySelector<HTMLButtonElement>("[data-import-list-more]")!;
+  expect(more.textContent).toContain("160");
+  more.click();
+  expect(document.querySelectorAll(".markdown-import-row")).toHaveLength(260);
+  document.querySelector<HTMLButtonElement>("[data-import-list-less]")!.click();
+  expect(document.querySelectorAll(".markdown-import-row")).toHaveLength(100);
+});

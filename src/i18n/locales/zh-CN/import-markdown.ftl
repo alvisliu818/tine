@@ -57,3 +57,5 @@ import-conflicts-original = 页面“{ $name }”已存在
 import-conflicts-imported = 已导入
 import-conflicts-close = 关闭
 toast-save-import-auto-number-failed = 无法保存导入同名自动编号开关。
+import-progress-earlier-more = 显示更早的 { $count } 个文件
+import-progress-earlier-less = 收起较早的文件

@@ -283,3 +283,20 @@
 .imported-from-value .copy-inline {
   display: none;
 }
+
+.markdown-import-more {
+  align-self: flex-start;
+  margin: 2px 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.markdown-import-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
+}

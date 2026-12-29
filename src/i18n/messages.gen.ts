@@ -1462,6 +1462,8 @@ export interface MessageArgs {
   "import-progress-duplicate-assets": { "count": string | number };
   "import-progress-duplicate-page-row": { "match": string | number; "page": string | number };
   "import-progress-duplicate-pages": { "count": string | number };
+  "import-progress-earlier-less": {};
+  "import-progress-earlier-more": { "count": string | number };
   "import-progress-empty": {};
   "import-progress-manage-duplicates": {};
   "import-progress-merge-duplicate-pair": { "match": string | number; "page": string | number };

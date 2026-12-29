@@ -57,3 +57,5 @@ import-conflicts-original = Page “{ $name }” already exists
 import-conflicts-imported = Imported
 import-conflicts-close = Close
 toast-save-import-auto-number-failed = Could not save the import auto-numbering preference.
+import-progress-earlier-more = Show { $count } earlier files
+import-progress-earlier-less = Show fewer files

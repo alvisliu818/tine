@@ -75,6 +75,20 @@ fn collect_files(root: &Path, dir: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Snapshot one file. Guarded saves replace files by temp+rename, so a hard
+/// link keeps the pre-merge inode intact while avoiding a full copy; fall back
+/// to copying across volumes or on filesystems without hard links.
+fn snapshot_file(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if std::fs::hard_link(source, target).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(source, target).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn copy_atomic(source: &Path, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -148,10 +162,7 @@ pub(crate) fn create_merge_snapshot(
         let existed = source.is_file();
         if existed {
             let target = files_dir.join(&rel_path);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::copy(&source, &target).map_err(|e| format!("{relative}: {e}"))?;
+            snapshot_file(&source, &target).map_err(|e| format!("{relative}: {e}"))?;
         }
         entries.push(SnapshotEntry { relative, existed });
     }
