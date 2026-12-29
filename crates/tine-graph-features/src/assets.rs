@@ -504,8 +504,6 @@ pub fn duplicate_assets_filtered_with_cache(
             .collect();
         by_size.retain(|size, _| target_sizes.contains(size));
     }
-    let referenced = store.referenced_assets()?;
-    let referrers = store.asset_referrers()?;
     let mut by_hash: HashMap<(u64, String), Vec<DuplicateAssetCopy>> = HashMap::new();
     let mut cache_dirty = false;
     for (_, files) in by_size {
@@ -550,11 +548,6 @@ pub fn duplicate_assets_filtered_with_cache(
                     hash
                 }
             };
-            let is_referenced =
-                tine_core::asset_refs::is_live(&name, |name| referenced.contains(name));
-            let key = tine_core::asset_refs::live_key(&name);
-            let lookup = if key.is_empty() { name.clone() } else { key };
-            let referenced_by = referrers.get(&lookup).cloned().unwrap_or_default();
             by_hash
                 .entry((size, hash))
                 .or_default()
@@ -562,8 +555,8 @@ pub fn duplicate_assets_filtered_with_cache(
                     name,
                     size,
                     modified,
-                    referenced: is_referenced,
-                    referenced_by,
+                    referenced: false,
+                    referenced_by: Vec::new(),
                 });
         }
     }
@@ -588,6 +581,22 @@ pub fn duplicate_assets_filtered_with_cache(
             })
         })
         .collect();
+    // Reference lookup walks every page; only pay for it once a duplicate
+    // group survived the size/hash/target filters (most targeted asset checks
+    // find no duplicate at all).
+    if !groups.is_empty() {
+        let referenced = store.referenced_assets()?;
+        let referrers = store.asset_referrers()?;
+        for group in &mut groups {
+            for copy in &mut group.copies {
+                copy.referenced =
+                    tine_core::asset_refs::is_live(&copy.name, |name| referenced.contains(name));
+                let key = tine_core::asset_refs::live_key(&copy.name);
+                let lookup = if key.is_empty() { copy.name.clone() } else { key };
+                copy.referenced_by = referrers.get(&lookup).cloned().unwrap_or_default();
+            }
+        }
+    }
     groups.sort_by(|left, right| {
         right
             .wasted_bytes
