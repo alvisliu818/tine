@@ -355,8 +355,14 @@ interface SharedSpans {
   right: DuplicateTextSpan[];
 }
 
-function meaningfulCount(text: string): number {
-  return text.match(MEANINGFUL_RE)?.length ?? 0;
+function hasMeaningfulFragment(text: string): boolean {
+  MEANINGFUL_RE.lastIndex = 0;
+  let count = 0;
+  while (count < MIN_DUPLICATE_FRAGMENT_CHARS) {
+    if (!MEANINGFUL_RE.exec(text)) return false;
+    count++;
+  }
+  return true;
 }
 
 function tokenizeText(text: string): CompareToken[] {
@@ -477,7 +483,7 @@ function sharedTextSpans(
       start: rightTokens[first.right].start,
       end: rightTokens[last.right].end,
     };
-    if (meaningfulCount(leftRaw.slice(leftSpan.start, leftSpan.end)) < MIN_DUPLICATE_FRAGMENT_CHARS) return;
+    if (!hasMeaningfulFragment(leftRaw.slice(leftSpan.start, leftSpan.end))) return;
     left.push(leftSpan);
     right.push(rightSpan);
   };
