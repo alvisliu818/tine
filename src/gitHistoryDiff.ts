@@ -225,9 +225,28 @@ export function diffLines(oldText: string, newText: string): GitDiffResult {
 
 /** Added/removed/same line counts without materializing the full row array.
  *  Used by live diff statistics where only totals are needed. */
+/** Line count matching splitVersionLines without allocating the line array:
+ * every LF or CR/CRLF sequence ends a line; a final newline does not add an
+ * empty trailing line. */
+function countVersionLines(text: string): number {
+  if (text === "") return 0;
+  let lines = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 13) {
+      lines++;
+      if (text.charCodeAt(i + 1) === 10) i++;
+    } else if (code === 10) {
+      lines++;
+    }
+  }
+  const last = text.charCodeAt(text.length - 1);
+  return lines + (last === 10 || last === 13 ? 0 : 1);
+}
+
 export function diffLineCounts(oldText: string, newText: string): { added: number; removed: number; same: number } {
   if (oldText === newText) {
-    return { added: 0, removed: 0, same: splitVersionLines(oldText).length };
+    return { added: 0, removed: 0, same: countVersionLines(oldText) };
   }
   const oldLines = splitVersionLines(oldText);
   const newLines = splitVersionLines(newText);
