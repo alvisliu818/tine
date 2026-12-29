@@ -1733,10 +1733,26 @@ pub(crate) async fn reveal_asset(name: String, state: GraphContext<'_>) -> Resul
     tauri::async_runtime::spawn_blocking(move || {
         let target = tine_graph_features::assets::path_for_os_open(&slot.store, &name)
             .map_err(feature_asset_access_error)?;
-        reveal_page_source(&target)
+        reveal_asset_with_os(&name, &target)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn reveal_asset_with_os(name: &str, target: &std::path::Path) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        diag_private(
+            "reveal-asset",
+            format!("reveal_asset: {name} -> {}", target.display()),
+        );
+        reveal_page_source(target)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (name, target);
+        Err("revealing assets in the file manager is available on desktop only".into())
+    }
 }
 
 fn open_asset_with_os(name: &str, target: &std::path::Path, editing: bool) -> Result<(), String> {
