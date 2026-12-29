@@ -87,6 +87,15 @@ let dedupeJobSeq = 0;
 const orderedCopies = (group: DuplicateAssetGroup) =>
   [...group.copies].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 
+/** Number of copies cleanup would remove, without building the name list. */
+function cleanableCopyCount(group: DuplicateAssetGroup): number {
+  let unreferenced = 0;
+  for (const copy of group.copies) {
+    if (!copy.referenced) unreferenced++;
+  }
+  return unreferenced > 0 && unreferenced === group.copies.length ? unreferenced - 1 : unreferenced;
+}
+
 /** Copies safe to trash in one group: never referenced copies, and when no
  * copy at all is referenced, keep the first file so cleanup never empties a
  * group by itself. */
@@ -421,11 +430,10 @@ export function AssetsTab(): JSX.Element {
   const ignoredDuplicateKeys = createMemo(() => ignoredDuplicateGroupKeySet());
   const duplicateGroups = createMemo(() => allDuplicateGroups().filter((group) =>
     !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies))));
-  const cleanupCounts = createMemo(() => new Map(duplicateGroups().map((group) => [group, duplicateCleanupNames(group).length] as const)));
-  const cleanupCountFor = (group: DuplicateAssetGroup) => cleanupCounts().get(group) ?? duplicateCleanupNames(group).length;
+  const cleanupCountFor = (group: DuplicateAssetGroup) => cleanableCopyCount(group);
   const duplicateCleanupCount = createMemo(() => {
     let total = 0;
-    for (const count of cleanupCounts().values()) total += count;
+    for (const group of duplicateGroups()) total += cleanupCountFor(group);
     return total;
   });
   const duplicateWasted = createMemo(() => {
