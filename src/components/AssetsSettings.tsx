@@ -1047,11 +1047,11 @@ export function AssetsTab(): JSX.Element {
           </Show>
           <For each={renderedDuplicateGroups()}>
             {(group) => {
-              const copies = () => orderedCopies(group);
-              const keeper = () => duplicateKeeperName(group);
-              const cleanup = () => duplicateCleanupNames(group);
-              const allReferenced = () => group.copies.every((copy) => copy.referenced);
-              const defaultKeeper = () => defaultMergeKeeperName(group);
+              const copies = createMemo(() => orderedCopies(group));
+              const keeper = createMemo(() => duplicateKeeperName(group));
+              const cleanup = createMemo(() => duplicateCleanupNames(group));
+              const allReferenced = createMemo(() => group.copies.every((copy) => copy.referenced));
+              const defaultKeeper = createMemo(() => defaultMergeKeeperName(group));
               const [mergeKeeper, setMergeKeeper] = createSignal(defaultKeeper());
               const [copiesExpanded, setCopiesExpanded] = createSignal(false);
               const shownCopies = () => copiesExpanded() ? copies() : copies().slice(0, DUP_COPY_PAGE_ROWS);
