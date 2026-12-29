@@ -2108,7 +2108,7 @@ fn block_seq(texts: &[String]) -> Vec<(u64, u32)> {
 }
 
 fn block_positions(seq: &[(u64, u32)]) -> HashMap<u64, Vec<u32>> {
-    let mut positions: HashMap<u64, Vec<u32>> = HashMap::new();
+    let mut positions: HashMap<u64, Vec<u32>> = HashMap::with_capacity(seq.len());
     for (index, &(hash, _)) in seq.iter().enumerate() {
         positions
             .entry(hash)
@@ -2187,6 +2187,7 @@ pub fn block_sequence_matches(
         return Vec::new();
     }
     let excluded = exclude_page.map(page_key);
+    let pasted_hashes: HashSet<u64> = pasted_seq.iter().map(|&(hash, _)| hash).collect();
     let corpus = view.corpus(None, true);
     let mut matches = Vec::new();
     for page in &corpus.pages {
@@ -2200,6 +2201,9 @@ pub fn block_sequence_matches(
             continue;
         }
         let page_seq = block_seq(&page_blocks);
+        if !page_seq.iter().any(|(hash, _)| pasted_hashes.contains(hash)) {
+            continue;
+        }
         let (run_blocks, run_chars) =
             longest_common_block_run(&pasted_seq, &block_positions(&page_seq));
         if run_blocks < MIN_RUN_BLOCKS || run_chars < MIN_RUN_CHARS as u32 {
