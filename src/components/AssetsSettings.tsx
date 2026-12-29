@@ -428,17 +428,23 @@ export function AssetsTab(): JSX.Element {
   const [dupGroupScope, setDupGroupScope] = createSignal<ReadonlySet<string> | null>(null);
   const [dupGroupLimit, setDupGroupLimit] = createSignal(DUP_GROUP_PAGE_ROWS);
   const normalizedDupQuery = () => dupQuery().trim().toLowerCase();
+  const duplicateSearchMeta = createMemo(() => new Map(duplicateGroups().map((group) => [group, {
+    namesLower: group.copies.map((copy) => copy.name.toLowerCase()),
+    refsLower: group.copies.flatMap((copy) => copy.referenced_by.map((ref) => ref.name.toLowerCase())),
+    kinds: new Set(group.copies.map((copy) => duplicateAssetKind(copy.name))),
+  }] as const)));
   const matchedDuplicateGroups = createMemo(() => {
     const needle = normalizedDupQuery();
     const kind = dupKind();
     const scope = dupGroupScope();
+    const metaByGroup = duplicateSearchMeta();
     return duplicateGroups().filter((group) => {
       if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
-      if (kind !== "all" && !group.copies.some((copy) => duplicateAssetKind(copy.name) === kind)) return false;
-      if (needle && !group.copies.some((copy) =>
-        copy.name.toLowerCase().includes(needle)
-        || copy.referenced_by.some((ref) => ref.name.toLowerCase().includes(needle))
-      )) return false;
+      const meta = metaByGroup.get(group);
+      if (!meta) return false;
+      if (kind !== "all" && !meta.kinds.has(kind)) return false;
+      if (needle && !meta.namesLower.some((name) => name.includes(needle))
+        && !meta.refsLower.some((name) => name.includes(needle))) return false;
       return true;
     });
   });
