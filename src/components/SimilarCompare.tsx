@@ -87,16 +87,18 @@ export function SimilarCompare(props: {
   const hiddenSegmentCount = createMemo(() => Math.max(0, visibleSegments().length - shownSegments().length));
   const diffKeys = createMemo(() =>
     segments().filter((segment) => segment.kind === "diff").map((segment) => segment.key));
-  const activeDiffPosition = () => {
+  const diffKeyIndex = createMemo(() => new Map(diffKeys().map((key, index) => [key, index] as const)));
+  const activeDiffPosition = createMemo(() => {
     const key = activeDiff();
-    const index = key ? diffKeys().indexOf(key) : -1;
-    return index >= 0 ? index + 1 : 0;
-  };
+    const index = key ? diffKeyIndex().get(key) : undefined;
+    return index === undefined ? 0 : index + 1;
+  });
   const stepDiff = (delta: number) => {
     const keys = diffKeys();
     if (!keys.length) return;
     const current = activeDiff();
-    const currentIndex = current ? keys.indexOf(current) : -1;
+    const index = current ? diffKeyIndex().get(current) : undefined;
+    const currentIndex = index ?? -1;
     const nextIndex = currentIndex < 0
       ? (delta > 0 ? 0 : keys.length - 1)
       : (currentIndex + delta + keys.length) % keys.length;
