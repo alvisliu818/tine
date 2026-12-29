@@ -196,15 +196,14 @@ html[data-theme="dark"] {
   z-index: 40;
   width: min(560px, calc(100vw - 16px));
   max-height: min(480px, calc(100vh - 16px));
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: auto;
   overscroll-behavior: contain;
   padding: 4px 6px 4px 4px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--bg-primary);
   box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
-  /* Slim, light scrollbar for the popup tree. */
+  /* Slim, light scrollbars for the popup tree (both axes). */
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text-muted) 32%, transparent) transparent;
 }
@@ -254,8 +253,8 @@ html[data-theme="dark"] {
   display: flex;
   align-items: center;
   gap: 2px;
-  width: auto;
-  min-width: 0;
+  width: max-content;
+  min-width: 100%;
   padding-inline-start: 2px;
   border-radius: 4px;
 }
@@ -270,7 +269,6 @@ html[data-theme="dark"] {
   align-items: baseline;
   gap: 5px;
   flex: 1 1 auto;
-  min-width: 0;
   padding: 4px 6px;
   border: 0;
   border-radius: 4px;
@@ -278,16 +276,9 @@ html[data-theme="dark"] {
   color: var(--text-primary);
   font: inherit;
   font-size: 0.8rem;
-  text-align: start;
+  text-align: left;
   cursor: pointer;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.page-breadcrumb-menu-item > * {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .page-breadcrumb-menu-item.current {
@@ -308,10 +299,8 @@ html[data-theme="dark"] {
 }
 
 .page-breadcrumb-menu-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .page-breadcrumb-menu-tags {
