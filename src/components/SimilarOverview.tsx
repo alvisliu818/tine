@@ -199,20 +199,26 @@ function OverviewDialog(): JSX.Element {
   const clusterSearch = createMemo(() => new Map(clusters().map((cluster) => [cluster, cluster.pages.map((page) => page.name.toLowerCase())] as const)));
   const matchedClusters = createMemo(() => {
     const needle = normalizedQuery();
+    const onlyMergeable = mergeableOnly();
+    if (!needle) {
+      return clusters().filter((cluster) => !onlyMergeable || mergeablePages(cluster.pages));
+    }
     const search = clusterSearch();
     return clusters().filter((cluster) => {
-      if (mergeableOnly() && !mergeablePages(cluster.pages)) return false;
-      if (!needle) return true;
+      if (onlyMergeable && !mergeablePages(cluster.pages)) return false;
       return search.get(cluster)?.some((name) => name.includes(needle)) ?? false;
     });
   });
   const topicSearch = createMemo(() => new Map(topics().map((pair) => [pair, [pair.a.name.toLowerCase(), pair.b.name.toLowerCase()]] as const)));
   const matchedTopics = createMemo(() => {
     const needle = normalizedQuery();
+    const onlyMergeable = mergeableOnly();
+    if (!needle) {
+      return topics().filter((pair) => !onlyMergeable || mergeablePages([pair.a, pair.b]));
+    }
     const search = topicSearch();
     return topics().filter((pair) => {
-      if (mergeableOnly() && !mergeablePages([pair.a, pair.b])) return false;
-      if (!needle) return true;
+      if (onlyMergeable && !mergeablePages([pair.a, pair.b])) return false;
       const names = search.get(pair);
       return !!names && names.some((name) => name.includes(needle));
     });
