@@ -18,6 +18,28 @@ struct SnapshotEntry {
     existed: bool,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct SnapshotManifest {
+    /// Full snapshots cover every page/journal file (and delete files created
+    /// after the snapshot on restore); scoped snapshots only list the page
+    /// files named by the caller and touch nothing else.
+    #[serde(default)]
+    full: bool,
+    entries: Vec<SnapshotEntry>,
+}
+
+fn read_manifest(dir: &Path, id: &str) -> Result<SnapshotManifest, String> {
+    let bytes = std::fs::read(dir.join("manifest.json"))
+        .map_err(|e| format!("snapshot {id}: {e}"))?;
+    if let Ok(manifest) = serde_json::from_slice::<SnapshotManifest>(&bytes) {
+        return Ok(manifest);
+    }
+    // Older snapshots used a bare entry array and always covered the graph.
+    let entries: Vec<SnapshotEntry> =
+        serde_json::from_slice(&bytes).map_err(|e| format!("snapshot {id}: {e}"))?;
+    Ok(SnapshotManifest { full: true, entries })
+}
+
 static SNAPSHOT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn snapshot_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -112,11 +134,26 @@ fn copy_atomic(source: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Snapshot all page/journal files and the listed asset files before a batch
-/// merge. Returns the snapshot id to pass to restore or discard.
+fn normalize_page_path(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.contains('\\') || raw.starts_with('/') {
+        return None;
+    }
+    let path = safe_relative(raw)?;
+    let first = raw.split('/').next()?;
+    if first != "pages" && first != "journals" {
+        return None;
+    }
+    Some(path.to_string_lossy().replace('\\', "/"))
+}
+
+/// Snapshot the listed asset files before a merge. With `page_paths` given the
+/// snapshot only covers those page/journal files; omitting it keeps the legacy
+/// full-graph snapshot (every page/journal plus assets). Returns the snapshot
+/// id to pass to restore or discard.
 #[tauri::command]
 pub(crate) fn create_merge_snapshot(
     asset_names: Vec<String>,
+    page_paths: Option<Vec<String>>,
     app: AppHandle,
     state: GraphContext<'_>,
 ) -> Result<String, String> {
@@ -137,9 +174,22 @@ pub(crate) fn create_merge_snapshot(
     let files_dir = dir.join("files");
     std::fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
 
+    let full = page_paths.is_none();
     let mut relatives = Vec::new();
-    collect_files(&root, "pages", &mut relatives);
-    collect_files(&root, "journals", &mut relatives);
+    if let Some(paths) = page_paths {
+        for raw in paths {
+            let Some(relative) = normalize_page_path(&raw) else {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!("bad page path: {raw}"));
+            };
+            if !relatives.contains(&relative) {
+                relatives.push(relative);
+            }
+        }
+    } else {
+        collect_files(&root, "pages", &mut relatives);
+        collect_files(&root, "journals", &mut relatives);
+    }
     for name in asset_names {
         let Some(relative) = normalize_asset_name(&name) else {
             let _ = std::fs::remove_dir_all(&dir);
@@ -166,7 +216,8 @@ pub(crate) fn create_merge_snapshot(
         }
         entries.push(SnapshotEntry { relative, existed });
     }
-    let manifest = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
+    let manifest = serde_json::to_vec(&SnapshotManifest { full, entries })
+        .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
     Ok(id)
 }
@@ -189,13 +240,11 @@ pub(crate) fn restore_merge_snapshot(
     let slot = slot_for_context(&state)?;
     let root = slot.root_key.clone();
     let dir = checked_snapshot_dir(&app, &id)?;
-    let manifest = std::fs::read(dir.join("manifest.json"))
-        .map_err(|e| format!("snapshot {id}: {e}"))?;
-    let entries: Vec<SnapshotEntry> =
-        serde_json::from_slice(&manifest).map_err(|e| format!("snapshot {id}: {e}"))?;
+    let manifest = read_manifest(&dir, &id)?;
+    let entries = &manifest.entries;
     let files_dir = dir.join("files");
     let mut expected = std::collections::HashSet::new();
-    for entry in &entries {
+    for entry in entries {
         let Some(relative) = safe_relative(&entry.relative) else {
             return Err(format!("bad snapshot entry: {}", entry.relative));
         };
@@ -207,12 +256,14 @@ pub(crate) fn restore_merge_snapshot(
             std::fs::remove_file(&dest).map_err(|e| format!("{}: {e}", entry.relative))?;
         }
     }
-    for dir_name in ["pages", "journals"] {
-        let mut current = Vec::new();
-        collect_files(&root, dir_name, &mut current);
-        for relative in current {
-            if !expected.contains(&relative) {
-                let _ = std::fs::remove_file(root.join(&relative));
+    if manifest.full {
+        for dir_name in ["pages", "journals"] {
+            let mut current = Vec::new();
+            collect_files(&root, dir_name, &mut current);
+            for relative in current {
+                if !expected.contains(&relative) {
+                    let _ = std::fs::remove_file(root.join(&relative));
+                }
             }
         }
     }
@@ -228,4 +279,46 @@ pub(crate) fn discard_merge_snapshot(id: String, app: AppHandle) -> Result<(), S
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_page_paths_only_accept_pages_and_journals() {
+        assert_eq!(normalize_page_path("pages/Note.md").as_deref(), Some("pages/Note.md"));
+        assert_eq!(
+            normalize_page_path("journals/2026_12_29.md").as_deref(),
+            Some("journals/2026_12_29.md")
+        );
+        for bad in [
+            "",
+            "assets/a.png",
+            "pages/../outside.md",
+            "/pages/a.md",
+            "pages\\a.md",
+            "pages//a.md",
+            "config.edn",
+        ] {
+            assert!(normalize_page_path(bad).is_none(), "expected rejection: {bad}");
+        }
+    }
+
+    #[test]
+    fn manifest_and_legacy_array_both_decode() {
+        let manifest = SnapshotManifest {
+            full: false,
+            entries: vec![SnapshotEntry {
+                relative: "pages/a.md".into(),
+                existed: true,
+            }],
+        };
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        let decoded: SnapshotManifest = serde_json::from_slice(&bytes).unwrap();
+        assert!(!decoded.full);
+        assert_eq!(decoded.entries.len(), 1);
+        let legacy = serde_json::to_vec(&manifest.entries).unwrap();
+        let entries: Vec<SnapshotEntry> = serde_json::from_slice(&legacy).unwrap();
+        assert_eq!(entries.len(), 1);
+    }
 }

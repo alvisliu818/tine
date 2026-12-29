@@ -538,7 +538,19 @@ function OverviewDialog(): JSX.Element {
     setMergeProgress(null);
     let navigated = false;
     const snapshotOwner = bindingOwner();
-    let snapshotId = snapshotOwner ? await snapshotBeforeMerge(snapshotOwner) : null;
+    let snapshotPagePaths: string[] | undefined;
+    if (snapshotOwner && target.sourcePath) {
+      try {
+        const keepRead = await readOwned(snapshotOwner, backend().getPage(keep.name, keep.kind));
+        const keepPath = keepRead.kind === "current" ? keepRead.value?.id : undefined;
+        if (keepPath && keepRead.kind === "current") {
+          snapshotPagePaths = [keepPath, target.sourcePath];
+        }
+      } catch {
+        // Fall back to the full-graph snapshot below.
+      }
+    }
+    let snapshotId = snapshotOwner ? await snapshotBeforeMerge(snapshotOwner, snapshotPagePaths) : null;
     const rollback = async (): Promise<boolean> => {
       if (!snapshotId || !snapshotOwner) return false;
       const restored = await restoreMerge(snapshotOwner, snapshotId);
@@ -602,11 +614,11 @@ function OverviewDialog(): JSX.Element {
       }
     }
   };
-  const snapshotBeforeMerge = async (owner: Owner): Promise<string | null> => {
+  const snapshotBeforeMerge = async (owner: Owner, pagePaths?: string[]): Promise<string | null> => {
     const create = backend().createMergeSnapshot;
     if (typeof create !== "function") return null;
     try {
-      const result = await readOwned(owner, create.call(backend(), []));
+      const result = await readOwned(owner, create.call(backend(), [], pagePaths));
       return result.kind === "current" ? result.value : null;
     } catch {
       return null;
@@ -897,10 +909,12 @@ function OverviewDialog(): JSX.Element {
         { okLabel: t("similar-overview-clean-ok"), cancelLabel: t("confirm-cancel") },
       ));
       if (confirmed.kind === "stale" || !confirmed.value || !bindingCurrent(binding)) return;
+      const snapshotId = await snapshotBeforeMerge(owner, eligible.map((item) => item.path));
       let cleaned = 0;
       let cancelledByUser = false;
       let failureSource = "";
       let failureReason = "";
+      let rolledBack = false;
       for (let index = 0; index < eligible.length; index++) {
         if (batchCancelRequested()) {
           cancelledByUser = true;
@@ -933,6 +947,16 @@ function OverviewDialog(): JSX.Element {
         cleaned++;
         setCleanProgress({ done: index + 1, total: eligible.length, current: item.source.name });
       }
+      if (!bindingCurrent(binding) || !owner) return;
+      if (failureSource && snapshotId) {
+        rolledBack = await restoreMerge(owner, snapshotId);
+        if (rolledBack) {
+          cleaned = 0;
+          void refetch();
+          pushToast(t("similar-merge-all-rolled-back"), "info");
+        }
+      }
+      if (snapshotId && !rolledBack) await discardMergeSnapshot(owner, snapshotId);
       if (!bindingCurrent(binding) || !owner) return;
       if (cancelledByUser) {
         pushToast(t("similar-overview-batch-cancelled", { count: String(cleaned) }), "info");

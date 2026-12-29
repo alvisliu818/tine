@@ -614,7 +614,7 @@ export interface Backend {
   cancelMarkdownImport?(): Promise<void>;
   /** Snapshot every page/journal file plus the listed assets before a batch
    *  merge, returning a snapshot id accepted by restore/discard. */
-  createMergeSnapshot?(assetNames: string[]): Promise<string>;
+  createMergeSnapshot?(assetNames: string[], pagePaths?: string[]): Promise<string>;
   /** Roll the graph's pages/journals and snapshotted assets back to a snapshot. */
   restoreMergeSnapshot?(id: string): Promise<void>;
   /** Drop a finished or unwanted merge snapshot. */

@@ -843,8 +843,8 @@ class TauriBackend implements Backend {
   cancelMarkdownImport() {
     return this.call<void>("cancel_markdown_import");
   }
-  createMergeSnapshot(assetNames: string[]) {
-    return this.call<string>("create_merge_snapshot", { assetNames });
+  createMergeSnapshot(assetNames: string[], pagePaths?: string[]) {
+    return this.call<string>("create_merge_snapshot", { assetNames, pagePaths });
   }
   restoreMergeSnapshot(id: string) {
     return this.call<void>("restore_merge_snapshot", { id });
