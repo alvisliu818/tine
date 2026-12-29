@@ -408,12 +408,14 @@ pub(crate) fn block_history(
     };
     let repo_path = prefix.join(&relative);
     let mut versions = Vec::new();
+    let mut worktree_has_block = false;
 
     if worktree_file_exists(root, &relative)? {
         let bytes = std::fs::read(root.join(&relative)).map_err(|error| error.to_string())?;
         let text =
             String::from_utf8(bytes).map_err(|_| "page content is not valid UTF-8".to_string())?;
         if extract_block_text(path, &text, block_id).is_some() {
+            worktree_has_block = true;
             versions.push(GitHistoryVersion {
                 rev: None,
                 short_rev: None,
@@ -440,6 +442,20 @@ pub(crate) fn block_history(
         }
         Err(error) => return Err(error.message().to_string()),
     };
+    let cache_key = format!(
+        "block\0{}\0{}\0{}\0{}\0{}\0{}",
+        root.display(),
+        path,
+        block_id,
+        head,
+        limit,
+        worktree_has_block
+    );
+    if let Ok(cache) = page_history_cache().lock() {
+        if let Some(cached) = cache.get(&cache_key) {
+            return Ok(cached.clone());
+        }
+    }
     let mut walk = repo
         .revwalk()
         .map_err(|error| error.message().to_string())?;
@@ -500,12 +516,19 @@ pub(crate) fn block_history(
             exists: block.is_some(),
         });
     }
-    Ok(PageGitHistory {
+    let result = PageGitHistory {
         available: true,
         reason: None,
         versions,
         truncated,
-    })
+    };
+    if let Ok(mut cache) = page_history_cache().lock() {
+        if cache.len() >= HISTORY_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(cache_key, result.clone());
+    }
+    Ok(result)
 }
 
 pub(crate) fn block_version(
