@@ -2443,7 +2443,7 @@ fn hash_str(text: &str) -> u64 {
     hash
 }
 
-fn mix64(mut value: u64) -> u64 {
+const fn mix64(mut value: u64) -> u64 {
     value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -2623,14 +2623,23 @@ fn minhash_band_key(signature: &[u64; MINHASH_K], start: usize, end: usize) -> u
     hash
 }
 
+const MINHASH_SEEDS: [u64; MINHASH_K] = {
+    let mut seeds = [0u64; MINHASH_K];
+    let mut i = 0;
+    while i < MINHASH_K {
+        seeds[i] = mix64(
+            0x243f_6a88_85a3_08d3 ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        );
+        i += 1;
+    }
+    seeds
+};
+
 fn minhash_signature(tokens: &[u64]) -> Option<[u64; MINHASH_K]> {
     if tokens.len() < 3 {
         return None;
     }
     let window_count = tokens.len() - 2;
-    let seeds: [u64; MINHASH_K] = std::array::from_fn(|i| {
-        mix64(0x243f_6a88_85a3_08d3 ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
-    });
     let mut signature = [u64::MAX; MINHASH_K];
     let step = window_count.div_ceil(MAX_SHINGLES);
     for index in (0..window_count).step_by(step) {
@@ -2640,7 +2649,7 @@ fn minhash_signature(tokens: &[u64]) -> Option<[u64; MINHASH_K]> {
                 ^ tokens[index + 2].rotate_left(42),
         );
         for i in 0..MINHASH_K {
-            let value = mix64(shingle ^ seeds[i]);
+            let value = mix64(shingle ^ MINHASH_SEEDS[i]);
             if value < signature[i] {
                 signature[i] = value;
             }
