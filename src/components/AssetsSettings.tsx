@@ -94,7 +94,14 @@ function duplicateCleanupNames(group: DuplicateAssetGroup): string[] {
   if (group.copies.some((copy) => copy.referenced)) {
     return group.copies.filter((copy) => !copy.referenced).map((copy) => copy.name);
   }
-  return orderedCopies(group).slice(1).map((copy) => copy.name);
+  let firstIndex = -1;
+  for (let index = 0; index < group.copies.length; index++) {
+    const name = group.copies[index]!.name;
+    if (firstIndex < 0 || name < group.copies[firstIndex]!.name) firstIndex = index;
+  }
+  return group.copies
+    .filter((_, index) => index !== firstIndex)
+    .map((copy) => copy.name);
 }
 
 
