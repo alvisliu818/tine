@@ -128,35 +128,25 @@ function middleCounts(oldLines: string[], newLines: string[]): { added: number; 
   if (n === 0) return { added: m, removed: 0, same: 0 };
   if (m === 0) return { added: 0, removed: n, same: 0 };
   if (n * m > MAX_DP_CELLS) return { added: m, removed: n, same: 0 };
-  const width = m + 1;
-  const table = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      const at = i * width + j;
-      table[at] = oldLines[i] === newLines[j]
-        ? table[(i + 1) * width + j + 1] + 1
-        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+  // Counts only need the LCS length; two rolling rows use O(min(n,m)) memory
+  // instead of the full backtracking table.
+  const a = n <= m ? oldLines : newLines;
+  const b = n <= m ? newLines : oldLines;
+  const width = b.length + 1;
+  let previous = new Uint32Array(width);
+  let current = new Uint32Array(width);
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = a[i - 1] === b[j - 1]
+        ? previous[j - 1]! + 1
+        : Math.max(previous[j]!, current[j - 1]!);
     }
+    const swap = previous;
+    previous = current;
+    current = swap;
   }
-  let i = 0;
-  let j = 0;
-  let added = 0;
-  let removed = 0;
-  let same = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && oldLines[i] === newLines[j]) {
-      same++;
-      i++;
-      j++;
-    } else if (i < n && (j === m || table[(i + 1) * width + j] >= table[i * width + j + 1])) {
-      removed++;
-      i++;
-    } else {
-      added++;
-      j++;
-    }
-  }
-  return { added, removed, same };
+  const lcs = previous[b.length]!;
+  return { added: m - lcs, removed: n - lcs, same: lcs };
 }
 
 export function diffLines(oldText: string, newText: string): GitDiffResult {
