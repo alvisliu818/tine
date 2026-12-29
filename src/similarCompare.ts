@@ -352,9 +352,9 @@ function meaningfulCount(text: string): number {
 
 function tokenizeText(text: string): CompareToken[] {
   const tokens: CompareToken[] = [];
-  const re = new RegExp(TOKEN_RE.source, TOKEN_RE.flags);
+  TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(text))) {
+  while ((match = TOKEN_RE.exec(text))) {
     const value = match[0];
     tokens.push({
       start: match.index,
