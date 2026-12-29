@@ -34,8 +34,7 @@ import { editingId } from "../editorController";
 import { readOr } from "../resourceRead";
 import {
   DiffRowView,
-  collectRows,
-  countSuggestions,
+  summarizeDiffRows,
   humanizeSideLabel,
   noLossDecision,
   seedSuggestedExceptArtifact,
@@ -246,8 +245,9 @@ export function PageConflictResolution(props: { conflict: ConflictObject }): JSX
     alignment = next;
   });
 
-  const pending = createMemo(() => collectRows(diffValue()?.rows ?? []));
-  const suggestedCount = createMemo(() => countSuggestions(diffValue()?.rows ?? []));
+  const summary = createMemo(() => summarizeDiffRows(diffValue()?.rows ?? []));
+  const pending = createMemo(() => summary().pending);
+  const suggestedCount = createMemo(() => summary().suggestions);
   const rows = createMemo(() => visibleDiffRows(diffValue()?.rows ?? [], showUnchanged()));
   const rowIndexById = createMemo(() => {
     const index = new Map<string, number>();

@@ -79,22 +79,29 @@ export function seedSuggestedExceptArtifact(
   return out;
 }
 
+/** One traversal for both resolver needs: rows that need a decision and the
+ *  count of base-justified suggestions. Keeps large conflict trees linear. */
+export function summarizeDiffRows(rows: DiffRow[]): {
+  pending: { id: string; kind: RowKind }[];
+  suggestions: number;
+} {
+  const pending: { id: string; kind: RowKind }[] = [];
+  let suggestions = 0;
+  eachRow(rows, (row) => {
+    if (row.kind !== "unchanged") pending.push({ id: row.id, kind: row.kind });
+    if (row.suggestion) suggestions++;
+  });
+  return { pending, suggestions };
+}
+
 /** Every row that needs a decision (id + kind), flattened, depth-first. */
 export function collectRows(rows: DiffRow[]): { id: string; kind: RowKind }[] {
-  const out: { id: string; kind: RowKind }[] = [];
-  eachRow(rows, (r) => {
-    if (r.kind !== "unchanged") out.push({ id: r.id, kind: r.kind });
-  });
-  return out;
+  return summarizeDiffRows(rows).pending;
 }
 
 /** How many rows carry a base-justified suggestion. */
 export function countSuggestions(rows: DiffRow[]): number {
-  let n = 0;
-  eachRow(rows, (r) => {
-    if (r.suggestion) n++;
-  });
-  return n;
+  return summarizeDiffRows(rows).suggestions;
 }
 
 /** The shown rows in document order with their depth: a hidden unchanged row
