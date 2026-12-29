@@ -1471,14 +1471,47 @@ export function PageSection(props: { page: FeedPage; routed: boolean; surface?: 
         <Show
           when={!renaming()}
           fallback={
-            <input
-              class="page-title-input"
-              value={newName()}
-              ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
-              onInput={(e) => setNewName(e.currentTarget.value)}
+            <h1
+              class="page-title page-title-input"
+              classList={{ "journal-title": props.page.kind === "journal" }}
+              contentEditable="plaintext-only"
+              spellcheck={false}
+              ref={(el) => {
+                el.textContent = newName();
+                queueMicrotask(() => {
+                  if (!el.isConnected) return;
+                  el.focus();
+                  const selection = window.getSelection();
+                  if (!selection) return;
+                  const range = document.createRange();
+                  range.selectNodeContents(el);
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                });
+              }}
+              onInput={(e) => {
+                const el = e.currentTarget;
+                const raw = el.textContent ?? "";
+                const next = raw.replace(/[\r\n]+/g, " ");
+                if (next !== raw) {
+                  el.textContent = next;
+                  const selection = window.getSelection();
+                  if (selection) {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    range.collapse(false);
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                  }
+                }
+                setNewName(next);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void commitRename();
-                else if (e.key === "Escape") {
+                if (e.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitRename();
+                } else if (e.key === "Escape") {
                   renameCancelled = true;
                   setRenaming(false);
                 }

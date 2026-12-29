@@ -1683,18 +1683,12 @@ html[data-system-insets="native-viewport"] {
   margin: 8px 0 6px;
   line-height: 1.5;
 }
+/* Renaming reuses the normal .page-title heading so typography and wrapping
+   stay identical; only the input affordances are added here. */
 .page-title-input {
-  font-size: var(--tine-page-title-size, var(--ls-page-title-size));
-  font-weight: 600;
-  color: var(--text-title);
-  margin: 8px 0 6px;
-  line-height: 1.5;
-  border: none;
-  border-bottom: 2px solid var(--accent, #10b981);
-  background: transparent;
+  cursor: text;
   outline: none;
-  width: 100%;
-  font-family: inherit;
+  caret-color: var(--text-title);
 }
 
 .title-cal {

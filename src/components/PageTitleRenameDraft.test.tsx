@@ -47,16 +47,16 @@ describe("a page-title rename draft survives an external reload (og 20b)", () =>
       await vi.waitFor(() => expect(root.querySelector<HTMLElement>(".page-title")).not.toBeNull());
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      input.value = "Half typed new na";
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      input.textContent = "Half typed new na";
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
 
       const disk: PageRead = { ...dto, blocks: [{ id: "disk-root", raw: "Changed on disk", collapsed: false, children: [] }] };
       expect(reloadPageIfStillSafe(dto.name, disk)).toBe(false);
       await tick();
       expect(doc.byId["draft-root"]?.raw).toBe("Body");
-      const still = root.querySelector<HTMLInputElement>(".page-title-input");
-      expect(still?.value).toBe("Half typed new na");
+      const still = root.querySelector<HTMLElement>(".page-title-input");
+      expect(still?.textContent).toBe("Half typed new na");
 
       still!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await tick(); await tick();

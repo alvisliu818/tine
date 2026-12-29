@@ -59,8 +59,9 @@ it.each(["title", "menu", "split", "moved"] as const)("%s rename preserves the r
     } else root.querySelector("h1.page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     const selector = entry === "menu" ? ".ctx-rename-name" : ".page-title-input";
     await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
-    const input = document.querySelector<HTMLInputElement>(selector)!;
-    input.value = "Gamma";
+    const input = document.querySelector<HTMLElement>(selector)!;
+    if (input instanceof HTMLInputElement) input.value = "Gamma";
+    else input.textContent = "Gamma";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(root.querySelector("h1.page-title")?.textContent).toBe(entry === "moved" ? "Elsewhere" : "Gamma"));

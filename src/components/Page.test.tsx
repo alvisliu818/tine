@@ -1453,8 +1453,8 @@ describe("page actions entry point", () => {
       await tick(); await tick();
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      input.value = "Renamed away";
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      input.textContent = "Renamed away";
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       input.dispatchEvent(new FocusEvent("blur"));
       await vi.waitFor(() => expect(rename).toHaveBeenCalledOnce());
@@ -1490,8 +1490,8 @@ describe("page actions entry point", () => {
       reads.mockClear(); feed.mockClear();
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      input.value = "Reached renamed";
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      input.textContent = "Reached renamed";
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       input.dispatchEvent(new FocusEvent("blur"));
       await vi.waitFor(() => expect(rename).toHaveBeenCalledOnce());
@@ -1519,8 +1519,8 @@ describe("page actions entry point", () => {
       await vi.waitFor(() => expect(root.querySelector(".page-title")).not.toBeNull());
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      expect(input.value).toBe(dto.name);
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      expect(input.textContent).toBe(dto.name);
       resolve.mockClear();
       if (submit === "Enter") input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       input.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
@@ -1549,8 +1549,8 @@ describe("page actions entry point", () => {
       await vi.waitFor(() => expect(root.querySelector(".page-title")).not.toBeNull());
       root.querySelector<HTMLElement>(".page-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      input.value = "Internal Tools";
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      input.textContent = "Internal Tools";
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(`Rename failed: ${message}`));
@@ -1591,8 +1591,8 @@ describe("page actions entry point", () => {
         new MouseEvent("dblclick", { bubbles: true })
       );
       await tick();
-      const input = root.querySelector<HTMLInputElement>(".page-title-input")!;
-      input.value = next;
+      const input = root.querySelector<HTMLElement>(".page-title-input")!;
+      input.textContent = next;
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       return input;
     };
