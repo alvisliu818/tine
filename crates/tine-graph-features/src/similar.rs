@@ -725,13 +725,13 @@ impl SimilarIndex {
             }
         }
 
-        near.sort_by(|a, b| {
+        keep_top_sorted(&mut near, max_near, |a, b| {
             a.0.cmp(&b.0)
                 .then(b.1.total_cmp(&a.1))
                 .then_with(|| a.2.name.cmp(&b.2.name))
                 .then_with(|| a.2.kind.cmp(b.2.kind))
         });
-        topic.sort_by(|a, b| {
+        keep_top_sorted(&mut topic, max_topic, |a, b| {
             b.0.total_cmp(&a.0)
                 .then_with(|| a.1.name.cmp(&b.1.name))
                 .then_with(|| a.1.kind.cmp(b.1.kind))
@@ -764,12 +764,12 @@ impl SimilarIndex {
                 ),
                 None => collect_name_matches(self.names.iter(), key, name_target, &seen),
             };
-            name_matches.sort_by(|a, b| {
+            keep_top_sorted(&mut name_matches, MAX_NAME, |a, b| {
                 b.0.total_cmp(&a.0)
                     .then_with(|| a.1.name.cmp(&b.1.name))
                     .then_with(|| a.1.kind.cmp(&b.1.kind))
             });
-            for (score, page) in name_matches.into_iter().take(MAX_NAME) {
+            for (score, page) in name_matches.into_iter() {
                 if seen.insert((&page.name, page.kind)) {
                     out.push(SimilarPageWire {
                         name: page.name.clone(),
@@ -1118,6 +1118,21 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
     if ra != rb {
         parent[rb] = ra;
     }
+}
+
+/// Keep only the first `limit` items under `compare` and sort those winners.
+/// For large candidate lists this selects the top slice in linear time instead
+/// of sorting every candidate only to discard most of them.
+fn keep_top_sorted<T>(items: &mut Vec<T>, limit: usize, mut compare: impl FnMut(&T, &T) -> std::cmp::Ordering) {
+    if limit == 0 {
+        items.clear();
+        return;
+    }
+    if items.len() > limit {
+        items.select_nth_unstable_by(limit, &mut compare);
+        items.truncate(limit);
+    }
+    items.sort_by(compare);
 }
 
 fn page_ref(page: &PageProfile) -> SimilarPageRefWire {
