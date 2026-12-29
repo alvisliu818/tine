@@ -90,6 +90,20 @@ fn tree_blob(tree: &git2::Tree, repo_path: &Path) -> Result<Option<Oid>, String>
     }
 }
 
+fn cached_commit_blob(
+    commit: &git2::Commit<'_>,
+    repo_path: &Path,
+    cache: &mut HashMap<Oid, Option<Oid>>,
+) -> Result<Option<Oid>, String> {
+    if let Some(blob) = cache.get(&commit.id()) {
+        return Ok(*blob);
+    }
+    let tree = commit.tree().map_err(|error| error.message().to_string())?;
+    let blob = tree_blob(&tree, repo_path)?;
+    cache.insert(commit.id(), blob);
+    Ok(blob)
+}
+
 fn worktree_file_exists(root: &Path, relative: &Path) -> Result<bool, String> {
     match std::fs::metadata(root.join(relative)) {
         Ok(metadata) if metadata.is_file() => Ok(true),
@@ -153,6 +167,7 @@ pub(crate) fn page_history(
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|error| error.message().to_string())?;
 
+    let mut tree_blobs: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut visited = 0usize;
     let mut touches = 0usize;
     let mut truncated = false;
@@ -166,14 +181,12 @@ pub(crate) fn page_history(
         let commit = repo
             .find_commit(oid)
             .map_err(|error| error.message().to_string())?;
-        let tree = commit.tree().map_err(|error| error.message().to_string())?;
-        let blob = tree_blob(&tree, &repo_path)?;
+        let blob = cached_commit_blob(&commit, &repo_path, &mut tree_blobs)?;
         let parent_blob = if commit.parent_count() > 0 {
             let parent = commit
                 .parent(0)
                 .map_err(|error| error.message().to_string())?;
-            let parent_tree = parent.tree().map_err(|error| error.message().to_string())?;
-            tree_blob(&parent_tree, &repo_path)?
+            cached_commit_blob(&parent, &repo_path, &mut tree_blobs)?
         } else {
             None
         };
@@ -396,6 +409,7 @@ pub(crate) fn block_history(
         .map_err(|error| error.message().to_string())?;
 
     let mut block_cache: HashMap<Option<Oid>, Option<String>> = HashMap::new();
+    let mut tree_blobs: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut visited = 0usize;
     let mut touches = 0usize;
     let mut truncated = false;
@@ -409,14 +423,12 @@ pub(crate) fn block_history(
         let commit = repo
             .find_commit(oid)
             .map_err(|error| error.message().to_string())?;
-        let tree = commit.tree().map_err(|error| error.message().to_string())?;
-        let blob = tree_blob(&tree, &repo_path)?;
+        let blob = cached_commit_blob(&commit, &repo_path, &mut tree_blobs)?;
         let parent_blob = if commit.parent_count() > 0 {
             let parent = commit
                 .parent(0)
                 .map_err(|error| error.message().to_string())?;
-            let parent_tree = parent.tree().map_err(|error| error.message().to_string())?;
-            tree_blob(&parent_tree, &repo_path)?
+            cached_commit_blob(&parent, &repo_path, &mut tree_blobs)?
         } else {
             None
         };
