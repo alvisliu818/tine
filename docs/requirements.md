@@ -559,9 +559,9 @@
 
 ### 最近交付记录（2026-12-29）
 
-- 构建基线：最新代码 `9771138`（`fix(android): stub asset reveal on mobile builds`，含此前 `c325ee2` Markdown 导入链接修复；Android 构建补齐 `reveal_asset` 的移动端拒绝分支，桌面行为不变）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,224,446 字节，SHA-256 `2394261EEA913CAF056967AC9CA42372A7F5359AA84AE7C3EF98BE651FB15FFB`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 66,505,216 字节，SHA-256 均为 `8892E800262E86A8F6E44E8399EDFD07FACC25D3328BA56466F2A411BF33A1AF`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将实际打包 ZIP 解压至隔离临时目录并启动其中的 `Tine-Beta.exe`，便携模式在隔离目录内创建 `tine-data\page.tine.TineBeta\local\EBWebView` 与 `roaming\diagnostics`，真实 WebView2 窗口“Tine Beta”正常响应并渲染中文欢迎页（“欢迎使用 Tine”、克隆/打开已有图谱/创建新图谱入口与侧栏控件）；验证后已关闭实例并清理临时目录。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，236,373,260 字节，SHA-256 `32823EBAA8C0A1E7E69B0C6A70500D213D97EE9FE5ACC5F447C6170C9F8F58BE`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-dt7nzRCV.css`、`main-CzUsAkXl.css`、`index-BcgO3UKD.js`、`main-BO0_cRmv.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除。
+- 构建基线：最新代码 `c56ebce`（`test(git-history): cover shifted idless blocks across merge branches`，含无 `id::` 块 Git 历史上下文对齐、移动/父级改写/页面恢复与合并分支追踪及谱系缓存优化）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,428,522 字节，SHA-256 `3CF1CAF03F407A5A65CA77D35BF160AA761912017E6A79C11B62743DB7E99C25`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 67,054,592 字节，SHA-256 均为 `79347E52D1EF8212272D17BCBAA7FA17B13A243ABAA71F43A26F91E8236E2C04`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将实际打包 ZIP 解压至隔离临时目录并启动其中的 `Tine-Beta.exe`，便携模式在隔离目录内创建 `tine-data\page.tine.TineBeta\local\EBWebView` 与 `roaming` 目录，真实 WebView2 窗口“Tine Beta”可见，PrintWindow 画面渲染出中文欢迎页（“欢迎使用 Tine”“从 git URL 克隆图谱”“打开已有图谱”）；验证后已关闭实例并清理临时目录。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，239,035,268 字节，SHA-256 `3AE4440C33AFEF85EAB7796EFD5C9D05790A55CC42F7E0BBCFE0557ECE31E8BF`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-D7Nk3Ggy.css`、`main-B1ZzEHgv.css`、`index-BcgO3UKD.js`、`main-CagQnVmg.js`、`app-BHCcqKyj.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除。
 
 ---
 
@@ -848,3 +848,4 @@
 - 2026-12-29：优化无 `id::` 块 Git 历史版本读取：读取历史版本前先按仓库 HEAD、页面路径、块路径与工作区指纹直接命中谱系缓存，命中时不再重新计算整页历史，兼容先以自定义历史条数查询再读取版本的场景。
 - 2026-12-29：无 `id::` 块 Git 历史上下文对齐支持合并提交与多父级历史：按拓扑/时间遍历全部祖先提交，将目标块状态从合并提交分别对齐传播到每个父提交并在各分支独立追踪，合并分支上的块修改和版本内容均可正确展示；新增合并提交边界测试，Git 历史 Rust 测试共 17 项通过。
 - 2026-12-29：补充合并分支中路径偏移的无 `id::` 块历史测试：一侧分支在目标块前插入兄弟块导致块索引变化，合并后仍能分别追踪主线、分支、合并提交与基线版本并提取各自块内容；Git 历史 Rust 测试共 18 项通过。
+- 2026-12-29：按基线 `c56ebce` 重新打包 Windows 免安装便携版 ZIP 与全部便携 exe 入口、Android arm64 调试 APK；完成真实 WebView2 启动渲染、版本号、签名指纹与内嵌前端资源校验，交付记录已更新。
