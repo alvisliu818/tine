@@ -343,7 +343,7 @@ pub struct DuplicateAssetGroup {
 
 fn sha256_file(file: &mut impl Read, name: &str, expected_len: u64) -> io::Result<String> {
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = [0u8; 256 * 1024];
     let mut total = 0u64;
     loop {
         let read = file
