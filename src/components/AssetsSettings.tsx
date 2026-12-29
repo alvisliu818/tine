@@ -449,8 +449,10 @@ export function AssetsTab(): JSX.Element {
     const needle = normalizedDupQuery();
     const kind = dupKind();
     const scope = dupGroupScope();
+    const groups = duplicateGroups();
+    if (!needle && kind === "all" && !scope) return groups;
     const metaByGroup = duplicateSearchMeta();
-    return duplicateGroups().filter((group) => {
+    return groups.filter((group) => {
       if (scope && !scope.has(duplicateGroupKeyForCopies(group.copies))) return false;
       const meta = metaByGroup.get(group);
       if (!meta) return false;
