@@ -276,7 +276,9 @@ function Dialog(props: { target: GitHistoryTarget }): JSX.Element {
     onlyChanges();
     setRenderLimit(DIFF_RENDER_STEP);
   });
-  const renderedDiffTotal = () => Math.max(diffRows().length, splitRows().length);
+  // Only materialize split rows when the side-by-side view is active; the
+  // unified view previously built them too just to compute the total count.
+  const renderedDiffTotal = () => splitPanels() ? splitRows().length : diffRows().length;
   const shownDiffRows = () => diffRows().slice(0, renderLimit());
   const shownSplitRows = () => splitRows().slice(0, renderLimit());
   const loadMoreDiffRows = () => {
