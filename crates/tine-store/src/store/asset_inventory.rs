@@ -138,13 +138,15 @@ impl Store {
             }
         }
         for list in referrers.values_mut() {
-            list.sort_by_cached_key(|referrer| {
-                (
-                    referrer.name.to_lowercase(),
-                    referrer.name.clone(),
-                    matches!(referrer.kind, PageKind::Journal),
-                )
+            list.sort_by(|left, right| {
+                left.name.cmp(&right.name).then_with(|| {
+                    matches!(left.kind, PageKind::Journal)
+                        .cmp(&matches!(right.kind, PageKind::Journal))
+                })
             });
+            // Stable pass by folded name keeps the exact-name/journal tie order
+            // above without cloning every referrer name into the sort key.
+            list.sort_by_cached_key(|referrer| referrer.name.to_lowercase());
         }
         let referrers = Arc::new(referrers);
         let cached = view
