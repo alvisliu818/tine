@@ -404,12 +404,13 @@ export function AssetsTab(): JSX.Element {
   const [ignoredOpen, setIgnoredOpen] = createSignal(false);
   const [ignoredDupExpanded, setIgnoredDupExpanded] = createSignal(false);
   const [ignoredDupQuery, setIgnoredDupQuery] = createSignal("");
-  const filteredIgnoredDuplicateGroups = () => {
+  const ignoredDupSearch = createMemo(() => new Map(ignoredDuplicateGroups().map((entry) => [entry, entry.names.map((name) => name.toLowerCase())] as const)));
+  const filteredIgnoredDuplicateGroups = createMemo(() => {
     const needle = ignoredDupQuery().trim().toLowerCase();
     if (!needle) return ignoredDuplicateGroups();
-    return ignoredDuplicateGroups().filter((entry) =>
-      entry.names.some((name) => name.toLowerCase().includes(needle)));
-  };
+    const search = ignoredDupSearch();
+    return ignoredDuplicateGroups().filter((entry) => search.get(entry)?.some((name) => name.includes(needle)) ?? false);
+  });
   const rows = () => list().slice(0, visibleRows());
   const info = () => trashInventory() ?? EMPTY_TRASH;
   const allDuplicateGroups = () => duplicateScan() ?? [];

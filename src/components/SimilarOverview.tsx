@@ -254,7 +254,7 @@ function OverviewDialog(): JSX.Element {
     setMergeableOnly(false);
     setTwinLimit(TWIN_PAGE_SIZE);
   };
-  const visibleTwinGroups = () => shownTwinGroups().slice(0, twinLimit());
+  const visibleTwinGroups = createMemo(() => shownTwinGroups().slice(0, twinLimit()));
   const twinEquality = (group: TwinGroup): "same" | "different" | null => {
     const read = twinReads()[group.key];
     if (!read || read.loading) return null;
