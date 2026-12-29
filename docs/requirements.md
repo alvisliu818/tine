@@ -515,11 +515,11 @@
 - 需求变更需更新对应 `REQ-*` 条目、需求总览、实现提交索引与变更记录；打包交付需更新构建基线、产物信息、SHA-256 与真实打包产物验证结果。
 - 历史对话中已经明确确认的约束（包括“不要移除原入口”“设置项位置与默认值”“验证必须使用实际产物”等）不得在后续文档更新中丢失。
 
-### 最近交付记录（2026-12-27）
+### 最近交付记录（2026-12-29）
 
-- 构建基线：最新代码 `5d16765`（Settings → Files → 未引用媒体“全部移入回收站”改为后台批量任务：关闭设置不中断、进度显示、结束后重扫与 toast；小文件批量事务 + 大文件流式修订号；孤儿列表 200 行分页）。
-- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，31,903,808 字节，SHA-256 `58B1D2A92C24FEDFE3CAFC9E96812CA0F64E66AF332ECF93AA3BD324278F3F7B`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 65,657,856 字节，SHA-256 均为 `45F21DDB20E4691A9EE48202FBE9B8415F320E5F5D8BBA878A8D17F6A6608680`，`--version` 均为 `tine 0.10.0-beta.2`（独立 `bundle\portable\Tine-Beta.exe` 在旧实例关闭后已覆盖为同版本）。真实 WebView2 验证：用实际 ZIP 解压出的 Release 便携副本（仅临时替换内嵌 identifier 避免与本机运行实例的单实例锁冲突，并用隔离图谱与 WebView 数据目录），准备 401 个未引用媒体（390 个顶层小文件、10 个 `assets/nested/` 小文件、1 个 12 MiB 大文件）与 1 个被 `Media.md` 引用的 `used.png`——扫描后首屏只渲染 200 行并显示“再显示 200 个”，展开后共 401 行且包含嵌套文件与 `big-video.bin`；点击“全部移入回收站”看到“正在移入回收站… 0 / 401”，随即按 Esc 关闭设置，任务在后台继续并完成，弹出“已将 401 个未引用文件移入回收站”，`assets/` 仅保留 `used.png`、`logseq/` 下回收站文件共 402 个（含 401 个已移入媒体）；重新打开 Settings → Files 显示“没有未引用的媒体”且回收站统计为 401。
-- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，232,317,604 字节，SHA-256 `5FFFDFEF96D1049F2FF1241004A662059C6FB86F1A1BF5151CE6D32FF205F897`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），包内 `lib/arm64-v8a/libtine_lib.so` 内嵌前端资源已确认为最新构建 `app-D1pOq-l4.css`、`main-vpOGoq4n.js`。
+- 构建基线：最新代码 `9771138`（`fix(android): stub asset reveal on mobile builds`，含此前 `c325ee2` Markdown 导入链接修复；Android 构建补齐 `reveal_asset` 的移动端拒绝分支，桌面行为不变）。
+- Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,224,446 字节，SHA-256 `2394261EEA913CAF056967AC9CA42372A7F5359AA84AE7C3EF98BE651FB15FFB`。ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 66,505,216 字节，SHA-256 均为 `8892E800262E86A8F6E44E8399EDFD07FACC25D3328BA56466F2A411BF33A1AF`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将实际打包 ZIP 解压至隔离临时目录并启动其中的 `Tine-Beta.exe`，便携模式在隔离目录内创建 `tine-data\page.tine.TineBeta\local\EBWebView` 与 `roaming\diagnostics`，真实 WebView2 窗口“Tine Beta”正常响应并渲染中文欢迎页（“欢迎使用 Tine”、克隆/打开已有图谱/创建新图谱入口与侧栏控件）；验证后已关闭实例并清理临时目录。
+- Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，236,373,260 字节，SHA-256 `32823EBAA8C0A1E7E69B0C6A70500D213D97EE9FE5ACC5F447C6170C9F8F58BE`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-dt7nzRCV.css`、`main-CzUsAkXl.css`、`index-BcgO3UKD.js`、`main-BO0_cRmv.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除。
 
 ---
 
@@ -644,3 +644,4 @@
 - 2026-12-28：无扩展名或扩展名不可用（含空白、`:` 等非字母数字字符，除 `-`、`_`）的新资源统一归入 `assets/other/`，不再留在 `assets/` 顶层；扩展名类型目录与同内容复用、重复资源扫描和引用改写逻辑保持兼容。
 - 2026-12-29：修复打开“相似文档”总览（页面标题下几乎重复/查看全部相似文档）长时间停留在“正在扫描当前图谱…”：相似总览改为按索引缓存完整聚类/主题结果（加载更多与重复打开直接切片缓存），精确重复按分组一次线性归并，近似重复仅从共享块倒排索引与 MinHash 命中生成候选并增加连续块覆盖率/LCS 前置剪枝，主题近似改用词项倒排索引精确累加点积；连续块比对改用有序线性归并，避免逐页逐块分配 HashMap。真实图谱 3148 页实测总览首次计算由约 12.4 秒降至约 0.4 秒，二次读取小于 1 毫秒，页面标题相似查询由约 33 毫秒降至约 7 毫秒，聚类与主题结果数量保持一致。
 - 2026-12-29：页面标题下相似文档区域新增“文档名相似”行：除完全重复/几乎重复/主题相近外，列出与当前文档名相似的页面（去除“（冲突副本 …）”后缀、尾随副本编号与 copy/副本标记后比较，支持包含与编辑距离/字符二元组相似度；纯数字日期名不互相匹配；已在内容关系行出现的页面不重复列出），与其他相似行一样支持打开、对比、合并、忽略及“全部忽略”；导入重复检查仍只把完全重复/几乎重复视为重复文档。
+- 2026-12-29：完成 Windows 免安装便携版 ZIP（含所有便携/独立 exe 入口一致覆盖与真实 WebView2 窗口启动验证）及 Android arm64 调试 APK 重新打包；Android 构建修复 `reveal_asset` 在移动端的编译问题并确认包名/版本/签名/内嵌前端资源；交付记录已更新（基线 `9771138`）。
