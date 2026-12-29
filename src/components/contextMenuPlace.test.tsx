@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeContextMenu, placeSubmenu } from "./ContextMenu";
+import { contextMenuMaxHeight, placeContextMenu, placeSubmenu } from "./ContextMenu";
 
 // Viewport-aware menu placement (the "Delete namespace" nit: a tall menu opened
 // low in the sidebar spilled off the bottom and clipped its items). Margin = 6.
@@ -34,6 +34,22 @@ describe("placeContextMenu", () => {
   it("just fits below when the down-edge lands exactly on the safe boundary", () => {
     // down-edge = y + h = 794 = vh - margin → not greater → stays down.
     expect(place(50, 594, 180, 200)).toEqual({ left: 50, top: 594 });
+  });
+});
+
+describe("contextMenuMaxHeight", () => {
+  it("leaves menus that fit the viewport uncapped", () => {
+    expect(contextMenuMaxHeight(200, 800)).toBeNull();
+    expect(contextMenuMaxHeight(788, 800)).toBeNull();
+  });
+
+  it("caps a menu taller than the viewport so its own list can scroll", () => {
+    expect(contextMenuMaxHeight(900, 800)).toBe(788);
+    expect(contextMenuMaxHeight(500, 300)).toBe(288);
+  });
+
+  it("never returns a negative cap for tiny viewports", () => {
+    expect(contextMenuMaxHeight(100, 8)).toBe(0);
   });
 });
 

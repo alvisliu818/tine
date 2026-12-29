@@ -106,6 +106,31 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     }
   });
 
+  it("caps and scrolls a block menu taller than the viewport", async () => {
+    load();
+    const dispose = mount(() => <ContextMenu />);
+    const heightDescriptor = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ctx-menu")
+        ? new DOMRect(100, 100, 200, 900)
+        : new DOMRect(0, 0, 0, 0);
+    });
+    try {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 400 });
+      openContextMenu(10, 10, "leaf");
+      await vi.waitFor(() => expect(document.querySelector(".ctx-menu-scroll")).not.toBeNull());
+      const menu = document.querySelector<HTMLElement>(".ctx-menu-scroll")!;
+      expect(menu.style.maxHeight).toBe("388px");
+      expect(menu.style.top).toBe("6px");
+    } finally {
+      rectSpy.mockRestore();
+      if (heightDescriptor) Object.defineProperty(window, "innerHeight", heightDescriptor);
+      dispose();
+      closeContextMenu();
+      resetStore();
+    }
+  });
+
   it("offers Split block content and Convert to page on a writable block and splits from the page menu", () => {
     setDoc({
       byId: { b: node("b", "a\nb", null, []) },

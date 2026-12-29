@@ -3503,6 +3503,34 @@ html[data-system-insets="native-viewport"] {
   padding: 4px;
 }
 
+/* A menu taller than the viewport is capped by an inline max-height and scrolls
+   its own items. Submenus switch from overlay panels to inline sections so the
+   scrolling container never clips them. */
+.ctx-menu-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.ctx-menu-scroll .ctx-submenu-menu {
+  display: none;
+  position: static;
+  visibility: visible;
+  min-width: 0;
+  margin: 0 0 0 12px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border-color);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.ctx-menu-scroll .ctx-submenu:hover > .ctx-submenu-menu,
+.ctx-menu-scroll .ctx-submenu:focus-within > .ctx-submenu-menu {
+  display: block;
+}
+
 .ctx-item {
   padding: 6px 12px;
   border-radius: 5px;

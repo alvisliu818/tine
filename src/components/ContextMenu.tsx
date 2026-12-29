@@ -88,6 +88,14 @@ export function placeContextMenu(
   return { left, top };
 }
 
+/** Maximum height for a menu that would otherwise run past the viewport.
+ *  Returns null when the whole menu already fits, otherwise the available
+ *  viewport height between the top/bottom margins so the menu can scroll. */
+export function contextMenuMaxHeight(contentHeight: number, viewportHeight: number, margin = 6): number | null {
+  const available = Math.max(0, viewportHeight - margin * 2);
+  return contentHeight > available ? available : null;
+}
+
 /** Which side a submenu opens on, once the parent menu itself has been placed.
  *  Right by default; left when the right side would leave the window; `over`
  *  (overlaying its own menu) when the viewport is too narrow for the pair, the
@@ -120,6 +128,7 @@ export function ContextMenu(): JSX.Element {
   let menuEl: HTMLDivElement | undefined;
   const [place, setPlace] = createSignal<{ left: number; top: number } | null>(null);
   const [submenuSide, setSubmenuSide] = createSignal<"right" | "left" | "over">("right");
+  const [menuMaxHeight, setMenuMaxHeight] = createSignal<number | null>(null);
 
   // Viewport-aware placement. The menu opens at the click point, but a tall menu
   // opened low (e.g. "Delete namespace" near the sidebar bottom, GH nit) would
@@ -131,6 +140,7 @@ export function ContextMenu(): JSX.Element {
   createEffect(() => {
     const cm = contextMenu();
     setPlace(null);
+    setMenuMaxHeight(null);
     if (!cm) return;
     const { x, y } = cm;
     requestFrame(menuEl, () => {
@@ -138,7 +148,9 @@ export function ContextMenu(): JSX.Element {
       if (!el || contextMenu() !== cm) return;
       const r = el.getBoundingClientRect();
       const viewport = viewportOf(el);
-      const placed = placeContextMenu(x, y, r.width, r.height, viewport.width, viewport.height);
+      const maxHeight = contextMenuMaxHeight(r.height, viewport.height);
+      setMenuMaxHeight(maxHeight);
+      const placed = placeContextMenu(x, y, r.width, maxHeight ?? r.height, viewport.width, viewport.height);
       setPlace(placed);
       // Submenus are laid out but hidden by `visibility`, so they are measurable
       // here (GH #471). One side for the whole menu: sibling submenus opening
@@ -177,12 +189,14 @@ export function ContextMenu(): JSX.Element {
           <div
             ref={menuEl}
             class="ctx-menu"
+            classList={{ "ctx-menu-scroll": menuMaxHeight() != null }}
             data-submenu-side={submenuSide()}
             role={m().kind === "page" ? "menu" : undefined}
             aria-label={m().kind === "page" ? t("context-menu-ui-page-actions") : undefined}
             style={{
               left: `${place()?.left ?? m().x}px`,
               top: `${place()?.top ?? m().y}px`,
+              "max-height": menuMaxHeight() != null ? `${menuMaxHeight()}px` : undefined,
               visibility: place() ? "visible" : "hidden",
             }}
             onClick={(e) => e.stopPropagation()}
