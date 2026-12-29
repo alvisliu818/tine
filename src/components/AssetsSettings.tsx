@@ -402,8 +402,18 @@ export function AssetsTab(): JSX.Element {
   const ignoredDuplicateKeys = createMemo(() => ignoredDuplicateGroupKeySet());
   const duplicateGroups = createMemo(() => allDuplicateGroups().filter((group) =>
     !ignoredDuplicateKeys().has(duplicateGroupKeyForCopies(group.copies))));
-  const duplicateCleanupCount = () => duplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
-  const duplicateWasted = () => duplicateGroups().reduce((sum, group) => sum + group.size * duplicateCleanupNames(group).length, 0);
+  const cleanupCounts = createMemo(() => new Map(duplicateGroups().map((group) => [group, duplicateCleanupNames(group).length] as const)));
+  const cleanupCountFor = (group: DuplicateAssetGroup) => cleanupCounts().get(group) ?? duplicateCleanupNames(group).length;
+  const duplicateCleanupCount = createMemo(() => {
+    let total = 0;
+    for (const count of cleanupCounts().values()) total += count;
+    return total;
+  });
+  const duplicateWasted = createMemo(() => {
+    let total = 0;
+    for (const group of duplicateGroups()) total += group.size * cleanupCountFor(group);
+    return total;
+  });
   const [dupQuery, setDupQuery] = createSignal("");
   const [dupFilter, setDupFilter] = createSignal<"all" | "cleanable" | "referenced">("all");
   const [dupKind, setDupKind] = createSignal<DuplicateAssetKind>("all");
@@ -425,14 +435,23 @@ export function AssetsTab(): JSX.Element {
       return true;
     });
   });
-  const shownDuplicateGroups = () => {
+  const matchedCleanupCounts = createMemo(() => {
+    let cleanable = 0;
+    let referenced = 0;
+    for (const group of matchedDuplicateGroups()) {
+      if (cleanupCountFor(group) > 0) cleanable++;
+      else referenced++;
+    }
+    return { cleanable, referenced };
+  });
+  const shownDuplicateGroups = createMemo(() => {
     const filter = dupFilter();
     const base = matchedDuplicateGroups();
     const groups = filter === "all"
       ? base
       : base.filter((group) => filter === "cleanable"
-        ? duplicateCleanupNames(group).length > 0
-        : duplicateCleanupNames(group).length === 0);
+        ? cleanupCountFor(group) > 0
+        : cleanupCountFor(group) === 0);
     const sort = dupSort();
     if (sort === "default") return groups;
     return [...groups].sort((left, right) => {
@@ -448,11 +467,11 @@ export function AssetsTab(): JSX.Element {
       }
       return left.copies[0]!.name.localeCompare(right.copies[0]!.name);
     });
-  };
-  const visibleCleanupCount = () => shownDuplicateGroups().reduce((sum, group) => sum + duplicateCleanupNames(group).length, 0);
-  const renderedDuplicateGroups = () => shownDuplicateGroups().slice(0, dupGroupLimit());
-  const dupGroupsRemaining = () => Math.max(0, shownDuplicateGroups().length - renderedDuplicateGroups().length);
-  const dupFiltersActive = () => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all";
+  });
+  const visibleCleanupCount = createMemo(() => shownDuplicateGroups().reduce((sum, group) => sum + cleanupCountFor(group), 0));
+  const renderedDuplicateGroups = createMemo(() => shownDuplicateGroups().slice(0, dupGroupLimit()));
+  const dupGroupsRemaining = createMemo(() => Math.max(0, shownDuplicateGroups().length - renderedDuplicateGroups().length));
+  const dupFiltersActive = createMemo(() => normalizedDupQuery().length > 0 || dupFilter() !== "all" || dupKind() !== "all");
   const dupScopeFiltered = () => dupFiltersActive() || dupGroupScope() !== null;
   const clearDupFilters = () => {
     setDupQuery("");
@@ -466,8 +485,8 @@ export function AssetsTab(): JSX.Element {
   };
   const dupFilterOptions = [
     { id: "all", i18nKey: "settings-ui-dup-filter-all", count: () => matchedDuplicateGroups().length },
-    { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length > 0).length },
-    { id: "referenced", i18nKey: "settings-ui-dup-filter-referenced", count: () => matchedDuplicateGroups().filter((group) => duplicateCleanupNames(group).length === 0).length },
+    { id: "cleanable", i18nKey: "settings-ui-dup-filter-cleanable", count: () => matchedCleanupCounts().cleanable },
+    { id: "referenced", i18nKey: "settings-ui-dup-filter-referenced", count: () => matchedCleanupCounts().referenced },
   ] as const;
   const ignoreGroup = (group: DuplicateAssetGroup) => {
     const names = group.copies.map((copy) => copy.name);
