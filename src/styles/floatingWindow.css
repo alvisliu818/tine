@@ -41,6 +41,15 @@
   color: var(--link-color);
   background: var(--bg-tertiary);
 }
+/* Frameless floating windows draw the system buttons inline after the pin, in
+   the same 32px bar that doubles as the drag strip. */
+.floating-window-separator {
+  margin: 6px 4px;
+  align-self: stretch;
+}
+.floating-window-actions .win-controls {
+  margin-inline-start: 2px;
+}
 
 /* Tab right-click menu: shares the .ctx-menu/.ctx-item surface with the app
    context menu, anchored at the pointer. */

@@ -27,6 +27,8 @@ custom-protocol = ["tauri/custom-protocol"]
 # `devtools` ships the WebKit/WebView inspector in RELEASE builds too (it's on by
 # default only in debug), so users can open it for theme/CSS debugging (GH #31).
 tauri = { version = "2", features = ["image-png", "devtools"] }
+# ResizeDirection for popup window resize grips (same version Tauri links).
+tauri-runtime = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"

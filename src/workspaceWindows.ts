@@ -33,6 +33,7 @@ import type { PaneSnapshot } from "./router";
 import type { Route } from "./routeTypes";
 import type { ParsedWindow, WindowGeometry, WorkspaceWindowSession } from "./session";
 import { pushToast } from "./toasts";
+import { reportUiFailure } from "./uiFailure";
 import { applyZoomToWebview, interfaceZoom } from "./zoom";
 import { MAX_WORKSPACE_WINDOWS, isHTMLElementNode, mainWindow, registerWindow } from "./windowRealm";
 
@@ -81,6 +82,7 @@ interface Entry {
   closing: boolean;
   readonly floating: boolean;
   readonly pinned: [Accessor<boolean>, Setter<boolean>];
+  readonly maximized: [Accessor<boolean>, Setter<boolean>];
   readonly teardown: (() => void)[];
 }
 
@@ -142,7 +144,7 @@ export function openWorkspaceWindow(spec: OpenWorkspaceWindowSpec): string | nul
   const floating = spec.floating === true;
   const entry: Entry = {
     id, label: null, popup: null, disposed: false, closing: false, floating,
-    pinned: createSignal(false), teardown: [],
+    pinned: createSignal(false), maximized: createSignal(false), teardown: [],
   };
   live.set(id, entry);
   if (!floating && !spec.restoring) scheduleSessionSave();
@@ -186,6 +188,62 @@ export function toggleWorkspaceWindowPinned(id: string): void {
   const entry = live.get(id);
   if (!entry) return;
   void setWorkspaceWindowPinned(id, !entry.pinned[0]());
+}
+
+/** Whether a frameless floating window is currently maximized (mirrored from
+ *  the native window so its custom maximize/restore glyph stays accurate). */
+export function workspaceWindowMaximized(id: string): boolean {
+  return live.get(id)?.maximized[0]() === true;
+}
+
+/** Minimize a floating window from its custom title-bar controls. */
+export function minimizeWorkspaceWindow(id: string): void {
+  const entry = live.get(id);
+  if (!entry || entry.disposed || !entry.label) return;
+  void nativeInvoke("workspace_window_control", { label: entry.label, action: "minimize" })
+    .catch((error) => reportUiFailure("window-action", error));
+}
+
+/** Native edge/corner directions accepted by `workspace_window_resize`. */
+export type WorkspaceWindowResizeDirection =
+  | "North" | "South" | "East" | "West"
+  | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
+
+/** Start a resize drag on a floating window from its custom edge grips. */
+export function resizeWorkspaceWindow(id: string, direction: WorkspaceWindowResizeDirection): void {
+  const entry = live.get(id);
+  if (!entry || entry.disposed || !entry.label) return;
+  void nativeInvoke("workspace_window_resize", { label: entry.label, direction })
+    .catch((error) => reportUiFailure("window-action", error));
+}
+
+/** Toggle maximize/restore on a floating window from its custom title bar. */
+export async function toggleWorkspaceWindowMaximize(id: string): Promise<void> {
+  const entry = live.get(id);
+  if (!entry || entry.disposed || !entry.label) return;
+  try {
+    const maximized = await nativeInvoke<boolean>("workspace_window_control", { label: entry.label, action: "toggle_maximize" });
+    if (!entry.disposed) entry.maximized[1](maximized === true);
+  } catch (error) {
+    reportUiFailure("window-action", error);
+  }
+}
+
+async function refreshWorkspaceWindowMaximized(entry: Entry): Promise<void> {
+  if (entry.disposed || !entry.label) return;
+  try {
+    const maximized = await nativeInvoke<boolean>("workspace_window_control", { label: entry.label, action: "is_maximized" });
+    if (!entry.disposed) entry.maximized[1](maximized === true);
+  } catch { /* window closing or opener gone; the glyph is cosmetic */ }
+}
+
+/** Custom title-bar close of a floating window: waits for keystrokes already on
+ *  their way, exactly like a native title-bar close, then disposes the window. */
+export function requestCloseWorkspaceWindow(id: string): boolean {
+  const entry = live.get(id);
+  if (!entry) return false;
+  beginWorkspaceWindowClose(entry, "user");
+  return true;
 }
 
 async function launch(entry: Entry, geometry: WindowGeometry | null, activate: boolean): Promise<void> {
@@ -328,7 +386,10 @@ function bootstrap(entry: Entry, popup: Realm): void {
   entry.teardown.push(shellRenderer(entry.id, mount));
   const onPageHide = () => disposeWorkspaceWindow(entry.id, "native");
   popup.addEventListener("pagehide", onPageHide);
-  const onResize = () => { if (!entry.floating) scheduleSessionSave(); };
+  const onResize = () => {
+    if (!entry.floating) { scheduleSessionSave(); return; }
+    void refreshWorkspaceWindowMaximized(entry);
+  };
   popup.addEventListener("resize", onResize);
   entry.teardown.push(() => {
     popup.removeEventListener("pagehide", onPageHide);
@@ -426,19 +487,24 @@ export function disposeWorkspaceWindowByLabel(label: string): boolean {
   return false;
 }
 
-/** The window's title-bar close: Rust held the close and named the label
- * (CLOSE_REQUESTED_EVENT in workspace_windows.rs). Disposal waits for input
- * already on its way to the window to land (inputSettled); any other door
- * arriving meanwhile disposes at once. A repeated request while settling is
- * ignored. Returns false when no open window has that label. */
+/** The window's title-bar close (Rust held the close and named the label,
+ *  CLOSE_REQUESTED_EVENT in workspace_windows.rs) or the custom title-bar close:
+ *  disposal waits for input already on its way to the window to land
+ *  (inputSettled); any other door arriving meanwhile disposes at once. A
+ *  repeated request while settling is ignored. Returns false when no open window
+ *  has that label. */
+function beginWorkspaceWindowClose(entry: Entry, reason: "user" | "native"): void {
+  if (entry.closing) return;
+  entry.closing = true;
+  const popup = entry.popup;
+  if (!popup || popup.closed) disposeWorkspaceWindow(entry.id, reason);
+  else void inputSettled(popup).then(() => disposeWorkspaceWindow(entry.id, reason));
+}
+
 export function closeWorkspaceWindowByLabel(label: string): boolean {
   for (const entry of live.values()) {
     if (entry.label !== label) continue;
-    if (entry.closing) return true;
-    entry.closing = true;
-    const popup = entry.popup;
-    if (!popup || popup.closed) disposeWorkspaceWindow(entry.id, "native");
-    else void inputSettled(popup).then(() => disposeWorkspaceWindow(entry.id, "native"));
+    beginWorkspaceWindowClose(entry, "native");
     return true;
   }
   return false;

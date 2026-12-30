@@ -1073,6 +1073,8 @@ pub fn run() {
             open_graph_window,
             workspace_windows::workspace_window_prepare,
             workspace_windows::workspace_window_destroy,
+            workspace_windows::workspace_window_control,
+            workspace_windows::workspace_window_resize,
             workspace_windows::workspace_window_set_always_on_top,
             startup_graph_path,
             capture_target,

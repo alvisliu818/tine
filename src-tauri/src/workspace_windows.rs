@@ -317,6 +317,89 @@ pub(crate) fn workspace_window_set_always_on_top(
     }
 }
 
+/// Minimize or toggle maximize on one of the calling window's popups (frameless
+/// floating windows draw their own title-bar controls). Returns whether the
+/// popup is maximized after the action so the button glyph stays in sync.
+#[tauri::command]
+pub(crate) fn workspace_window_control(
+    window: tauri::Window,
+    label: String,
+    action: String,
+) -> Result<bool, String> {
+    #[cfg(mobile)]
+    {
+        let _ = (window, label, action);
+        Err("workspace windows are desktop-only".into())
+    }
+    #[cfg(desktop)]
+    {
+        if !is_popup_of(&label, window.label()) {
+            return Err("not a workspace window of this window".into());
+        }
+        let app = window.app_handle();
+        let Some(popup) = app.get_webview_window(&label) else {
+            return Err("workspace window is gone".into());
+        };
+        match action.as_str() {
+            "minimize" => popup
+                .minimize()
+                .map(|_| popup.is_maximized().unwrap_or(false))
+                .map_err(|e| e.to_string()),
+            "toggle_maximize" => {
+                if popup.is_maximized().map_err(|e| e.to_string())? {
+                    popup.unmaximize().map_err(|e| e.to_string())?;
+                } else {
+                    popup.maximize().map_err(|e| e.to_string())?;
+                }
+                popup.is_maximized().map_err(|e| e.to_string())
+            }
+            "is_maximized" => popup.is_maximized().map_err(|e| e.to_string()),
+            _ => Err("unknown workspace window control".into()),
+        }
+    }
+}
+
+/// Start a native resize drag on one of the calling window's popups from the
+/// frameless floating window's edge/corner grips.
+#[tauri::command]
+pub(crate) fn workspace_window_resize(
+    window: tauri::Window,
+    label: String,
+    direction: String,
+) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (window, label, direction);
+        Err("workspace windows are desktop-only".into())
+    }
+    #[cfg(desktop)]
+    {
+        if !is_popup_of(&label, window.label()) {
+            return Err("not a workspace window of this window".into());
+        }
+        let app = window.app_handle();
+        let Some(popup) = app.get_webview_window(&label) else {
+            return Err("workspace window is gone".into());
+        };
+        let direction = match direction.as_str() {
+            "North" => tauri_runtime::ResizeDirection::North,
+            "South" => tauri_runtime::ResizeDirection::South,
+            "East" => tauri_runtime::ResizeDirection::East,
+            "West" => tauri_runtime::ResizeDirection::West,
+            "NorthEast" => tauri_runtime::ResizeDirection::NorthEast,
+            "NorthWest" => tauri_runtime::ResizeDirection::NorthWest,
+            "SouthEast" => tauri_runtime::ResizeDirection::SouthEast,
+            "SouthWest" => tauri_runtime::ResizeDirection::SouthWest,
+            _ => return Err("unknown resize direction".into()),
+        };
+        popup
+            .as_ref()
+            .window()
+            .start_resize_dragging(direction)
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// Destroy one of the calling window's popups after its UI was disposed.
 /// Idempotent: an already-gone popup is success.
 #[tauri::command]
@@ -363,11 +446,19 @@ pub(crate) fn attach<'a, R: tauri::Runtime, M: Manager<R>>(
         trace.stage("native.builder-entry");
         #[cfg(test)]
         block_window_open_for_test();
+        // Floating windows follow the main window's framing choice on Windows and
+        // Linux: frameless by default so their compact bar carries the custom
+        // window controls. The native-frame preference keeps the OS title bar,
+        // and regular workspace windows stay native everywhere.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        let frameless = floating && !crate::settings::native_frame_active();
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let frameless = false;
         let builder =
             tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(url))
                 .window_features(features)
                 .title("Tine")
-                .decorations(true)
+                .decorations(!frameless)
                 .min_inner_size(
                     MIN_SIZE.0.min(placement.width),
                     MIN_SIZE.1.min(placement.height),

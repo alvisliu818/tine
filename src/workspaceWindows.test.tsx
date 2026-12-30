@@ -15,7 +15,9 @@ vi.mock("./backend", async (importOriginal) => ({ ...(await importOriginal<typeo
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args: unknown) => {
     native.calls.push({ cmd, args });
-    return cmd === "workspace_window_prepare" ? `ws-main-${++native.label}` : undefined;
+    if (cmd === "workspace_window_prepare") return `ws-main-${++native.label}`;
+    if (cmd === "workspace_window_control") return (args as { action?: string }).action === "toggle_maximize";
+    return undefined;
   }),
 }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -40,11 +42,16 @@ import {
   installWorkspaceWindowShell,
   installWorkspaceWindows,
   isFloatingWorkspaceWindow,
+  minimizeWorkspaceWindow,
   openRouteInFloatingWindow,
   openRouteInNewWindow,
+  requestCloseWorkspaceWindow,
+  resizeWorkspaceWindow,
   setWorkspaceWindowPinned,
+  toggleWorkspaceWindowMaximize,
   toggleWorkspaceWindowPinned,
   workspaceWindowCount,
+  workspaceWindowMaximized,
   workspaceWindowPinned,
   resetWorkspaceWindowsForTest,
 } from "./workspaceWindows";
@@ -318,6 +325,26 @@ describe("workspace window lifecycle (P4)", () => {
     });
     expect(disposeWorkspaceWindow(id, "user")).toBe(true);
     expect(saves.flushAll).toHaveBeenCalled();
+  });
+
+  it("floating custom controls minimize, toggle maximize, resize and close through its opener", async () => {
+    const id = openRouteInFloatingWindow(page("Alpha"))!;
+    await vi.waitFor(() => expect(windowById(id)).toBeTruthy());
+    minimizeWorkspaceWindow(id);
+    await vi.waitFor(() => expect(native.calls).toContainEqual({
+      cmd: "workspace_window_control", args: { label: "ws-main-1", action: "minimize" },
+    }));
+    await toggleWorkspaceWindowMaximize(id);
+    expect(workspaceWindowMaximized(id)).toBe(true);
+    resizeWorkspaceWindow(id, "SouthEast");
+    await vi.waitFor(() => expect(native.calls).toContainEqual({
+      cmd: "workspace_window_resize", args: { label: "ws-main-1", direction: "SouthEast" },
+    }));
+    expect(requestCloseWorkspaceWindow(id)).toBe(true);
+    expect(requestCloseWorkspaceWindow(id)).toBe(true); // a repeated close is ignored while settling
+    await vi.waitFor(() => expect(workspaceWindowCount()).toBe(0));
+    expect(destroys()).toContain("ws-main-1");
+    expect(saves.flushAll).toHaveBeenCalledOnce();
   });
 
   it("regular workspace windows are not floating", async () => {

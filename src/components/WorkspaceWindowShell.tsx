@@ -5,6 +5,8 @@ import { PaneEdgeHighlights, PaneSelectHint, PaneTree } from "../App";
 import { TabBar } from "./TabBar";
 import { FailureBoundary } from "./FailureBoundary";
 import { WindowOverlays } from "./WindowOverlays";
+import { ResizeGripStrips, WindowControlButtons } from "./WindowChrome";
+import { osDrawsWindowControls } from "../nativeChrome";
 import {
   firstPaneId,
   focusedRouterOf,
@@ -19,7 +21,16 @@ import { WindowContext, windowById } from "../windowRealm";
 import { flatLevelNumbers, flatOutlineArrows, flatOutlineBullets, flattenOutline } from "../flattenOutlineSetting";
 import { collapseToggleHoverLeft } from "../collapseToggleSetting";
 import { imageMaxWidthEditor } from "../imageWidthSetting";
-import { isFloatingWorkspaceWindow, toggleWorkspaceWindowPinned, workspaceWindowPinned } from "../workspaceWindows";
+import {
+  isFloatingWorkspaceWindow,
+  minimizeWorkspaceWindow,
+  requestCloseWorkspaceWindow,
+  resizeWorkspaceWindow,
+  toggleWorkspaceWindowMaximize,
+  toggleWorkspaceWindowPinned,
+  workspaceWindowMaximized,
+  workspaceWindowPinned,
+} from "../workspaceWindows";
 import { ToolbarFlattenButton } from "./ToolbarFlattenButton";
 
 /**
@@ -114,6 +125,20 @@ export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
                     <path d="M12 14v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
                   </svg>
                 </button>
+                {/* Frameless floating windows draw the system buttons in this
+                    same bar (main-window chrome); the native-frame setting and
+                    macOS keep the OS-drawn controls instead. */}
+                <Show when={!osDrawsWindowControls()}>
+                  <span class="topbar-sep floating-window-separator" aria-hidden="true" />
+                  <FailureBoundary region="Window controls">
+                    <WindowControlButtons
+                      maximized={() => workspaceWindowMaximized(id)}
+                      onMinimize={() => minimizeWorkspaceWindow(id)}
+                      onMaximize={() => void toggleWorkspaceWindowMaximize(id)}
+                      onClose={() => requestCloseWorkspaceWindow(id)}
+                    />
+                  </FailureBoundary>
+                </Show>
               </div>
             </Show>
           </header>
@@ -126,6 +151,11 @@ export function WorkspaceWindowShell(props: { windowId: string }): JSX.Element {
           </div>
         </div>
         <WindowOverlays windowId={id} />
+        <Show when={floating() && !osDrawsWindowControls() && !workspaceWindowMaximized(id)}>
+          <FailureBoundary region="Window resize grips">
+            <ResizeGripStrips onStartResize={(dir) => resizeWorkspaceWindow(id, dir)} />
+          </FailureBoundary>
+        </Show>
       </div>
     </WindowContext.Provider>
   );

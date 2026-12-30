@@ -38,6 +38,7 @@ src/components/Welcome.tsx osDrawsWindowControls x1  # why: window-chrome; draw 
 src/components/Welcome.tsx platform-literal x1  # why: native-api; iOS opens graphs only inside the app's own containers
 src/components/Welcome.tsx platformKind x1  # why: native-api; iOS opens graphs only inside the app's own containers
 src/components/WindowChrome.tsx isMobilePlatform x1  # why: window-chrome; mobile hosts have no window frame to drag or resize
+src/components/WorkspaceWindowShell.tsx osDrawsWindowControls x2  # why: window-chrome; floating windows draw custom title-bar controls and edge resize grips only where the OS does not
 src/components/pdfFind.ts isMobilePlatform x1  # why: memory-cap; find-text cache bytes
 src/components/pdfRenderQueue.ts isMobilePlatform x1  # why: memory-cap; prefetched page canvases
 src/components/pdfTiles.ts isMobilePlatform x1  # why: memory-cap; tile count cap

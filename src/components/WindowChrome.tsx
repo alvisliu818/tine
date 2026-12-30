@@ -12,7 +12,7 @@ import { isMobilePlatform } from "../nativeChrome";
 
 // `ResizeDirection` from the API is a string-union *type*, not a runtime value,
 // so we just use the literals.
-type Dir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
+export type Dir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
 
 // Shared maximize state: the maximize button swaps its glyph, and the resize
 // grips hide while maximized (a maximized window can't be edge-resized, and the
@@ -52,14 +52,21 @@ export function runWindowControl(action: WindowControlAction): void {
   else windowAction(() => w.close());
 }
 
-/** Minimize / maximize-restore / close cluster for the far right of the toolbar. */
-export function WindowControls(props: { actionStyle?: (action: WindowControlAction) => JSX.CSSProperties } = {}): JSX.Element {
-  const w = getCurrentWindow();
+/** Minimize / maximize-restore / close buttons with caller-supplied actions.
+ *  Shared by the main toolbar and frameless floating windows, whose buttons live
+ *  in another native window and therefore cannot use `getCurrentWindow()`. */
+export function WindowControlButtons(props: {
+  actionStyle?: (action: WindowControlAction) => JSX.CSSProperties;
+  maximized: () => boolean;
+  onMinimize: () => void;
+  onMaximize: () => void;
+  onClose: () => void;
+}): JSX.Element {
   const action = (id: WindowControlAction): JSX.CSSProperties | undefined => props.actionStyle?.(id);
   return (
     <div class="win-controls">
       <button class="win-btn" style={action("minimize")} data-toolbar-action={props.actionStyle ? "minimize" : undefined}
-        title={t("window-chrome-minimize")} onClick={() => windowAction(() => w.minimize())}>
+        title={t("window-chrome-minimize")} onClick={props.onMinimize}>
         <svg viewBox="0 0 12 12" width="11" height="11">
           <line x1="2.5" y1="6" x2="9.5" y2="6" stroke="currentColor" stroke-width="1.1" />
         </svg>
@@ -67,11 +74,11 @@ export function WindowControls(props: { actionStyle?: (action: WindowControlActi
       <button
         class="win-btn"
         style={action("maximize")} data-toolbar-action={props.actionStyle ? "maximize" : undefined}
-        title={maximized() ? t("window-chrome-restore") : t("window-chrome-maximize")}
-        onClick={() => windowAction(() => w.toggleMaximize())}
+        title={props.maximized() ? t("window-chrome-restore") : t("window-chrome-maximize")}
+        onClick={props.onMaximize}
       >
         <Show
-          when={maximized()}
+          when={props.maximized()}
           fallback={
             <svg viewBox="0 0 12 12" width="11" height="11">
               <rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1" />
@@ -85,12 +92,26 @@ export function WindowControls(props: { actionStyle?: (action: WindowControlActi
         </Show>
       </button>
       <button class="win-btn win-close" style={action("close")} data-toolbar-action={props.actionStyle ? "close" : undefined}
-        title={t("window-chrome-close")} onClick={() => windowAction(() => w.close())}>
+        title={t("window-chrome-close")} onClick={props.onClose}>
         <svg viewBox="0 0 12 12" width="11" height="11">
           <path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.1" />
         </svg>
       </button>
     </div>
+  );
+}
+
+/** Minimize / maximize-restore / close cluster for the far right of the main toolbar. */
+export function WindowControls(props: { actionStyle?: (action: WindowControlAction) => JSX.CSSProperties } = {}): JSX.Element {
+  const w = getCurrentWindow();
+  return (
+    <WindowControlButtons
+      actionStyle={props.actionStyle}
+      maximized={maximized}
+      onMinimize={() => windowAction(() => w.minimize())}
+      onMaximize={() => windowAction(() => w.toggleMaximize())}
+      onClose={() => windowAction(() => w.close())}
+    />
   );
 }
 
@@ -105,9 +126,10 @@ const GRIPS: { dir: Dir; cls: string }[] = [
   { dir: "SouthEast", cls: "grip-se" },
 ];
 
-/** Thin invisible edge/corner strips that start a window resize on drag. */
-export function ResizeGrips(): JSX.Element {
-  const w = getCurrentWindow();
+/** Thin invisible edge/corner strips that start a window resize on drag.
+ *  `ResizeGripStrips` takes the native resize action, so frameless floating
+ *  windows (rendered from another native window) can share the same strips. */
+export function ResizeGripStrips(props: { onStartResize: (dir: Dir) => void }): JSX.Element {
   return (
     <For each={GRIPS}>
       {(g) => (
@@ -116,10 +138,16 @@ export function ResizeGrips(): JSX.Element {
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
-            windowAction(() => w.startResizeDragging(g.dir));
+            props.onStartResize(g.dir);
           }}
         />
       )}
     </For>
   );
+}
+
+/** Main-window resize grips: run the native resize on this webview's window. */
+export function ResizeGrips(): JSX.Element {
+  const w = getCurrentWindow();
+  return <ResizeGripStrips onStartResize={(dir) => windowAction(() => w.startResizeDragging(dir))} />;
 }

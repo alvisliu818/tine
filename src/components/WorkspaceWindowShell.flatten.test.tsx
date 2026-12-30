@@ -51,6 +51,11 @@ describe("floating window outline flatten", () => {
       expect(shell.getAttribute("data-flatten-outline")).toBe("true");
       expect(toggle.getAttribute("aria-pressed")).toBe("true");
       expect(root.querySelector("[data-floating-pin]")).toBeTruthy();
+      // Frameless floating windows carry the same custom window controls and
+      // resize grips as the main window in their compact bar.
+      expect(root.querySelectorAll(".floating-window-actions .win-btn")).toHaveLength(3);
+      expect(root.querySelector(".floating-window-separator")).toBeTruthy();
+      expect(root.querySelectorAll(".resize-grip")).toHaveLength(8);
     } finally {
       dispose();
     }
