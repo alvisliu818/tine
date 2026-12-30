@@ -7007,6 +7007,10 @@ body.file-drop-active::after {
   line-height: 1.5;
   /* An empty code card still reserves the editor's empty line. */
   min-height: calc(1.5em + 42px);
+  /* Keep fullwidth punctuation from trimming at a wrapped line's end: the
+     gutter mirror measures one line at a time and must wrap exactly like the
+     continuous code text, or wrapped line numbers and fold arrows drift. */
+  text-spacing-trim: space-all;
 }
 .code-block code {
   display: block;
