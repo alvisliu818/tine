@@ -62,6 +62,16 @@ import {
   type SidebarTabsLayoutNode,
 } from "../rightSidebarTabs";
 
+/** The pane occupying the top-right visual corner gets the sidebar-level
+ * actions in its tab row, so the sidebar's top row is always its tab strip. */
+function topRightPaneId(node: SidebarTabsLayoutNode): string {
+  let current = node;
+  while (current.kind === "split") {
+    current = current.dir === "row" ? current.children[1] : current.children[0];
+  }
+  return current.paneId;
+}
+
 function surfaceKey(item: SidebarItem): string {
   return `sidebar:${sidebarItemKey(item)}`;
 }
@@ -191,6 +201,7 @@ export function RightSidebar(): JSX.Element {
   };
   onCleanup(registerRightSidebarClosePreparation(prepareAll));
   const toggleTabsMode = () => {
+    setActionsOpen(false);
     prepareAll();
     setRightSidebarTabsMode(!rightSidebarTabsMode());
   };
@@ -228,6 +239,42 @@ export function RightSidebar(): JSX.Element {
     event.preventDefault();
     buttons[next]?.focus();
   };
+  const renderHeaderActions = () => (
+    <div class="rs-header-actions">
+      <button
+        class="rs-actions-button rs-tabs-toggle"
+        classList={{ active: rightSidebarTabsMode() }}
+        type="button"
+        title={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
+        aria-label={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
+        aria-pressed={rightSidebarTabsMode()}
+        data-right-sidebar-tabs-toggle
+        onClick={toggleTabsMode}
+      >◫</button>
+      <button
+        ref={actionsButton}
+        class="rs-actions-button"
+        type="button"
+        title={t("right-sidebar-sidebar-item-actions")}
+        aria-label={t("right-sidebar-sidebar-item-actions")}
+        aria-haspopup="menu"
+        aria-expanded={actionsOpen()}
+        data-right-sidebar-actions
+        onClick={() => setActionsOpen((open) => !open)}
+      >⋯</button>
+      <Show when={actionsOpen()}>
+        <div ref={actionsMenu} class="rs-actions-menu" role="menu" onKeyDown={onMenuKeyDown}>
+          <button type="button" role="menuitem" data-right-sidebar-action="collapse-all" onClick={() => runBulk("collapse")}>{t("right-sidebar-collapse-all")}</button>
+          <button type="button" role="menuitem" data-right-sidebar-action="expand-all" onClick={() => runBulk("expand")}>{t("right-sidebar-expand-all")}</button>
+          <button type="button" role="menuitem" data-right-sidebar-action="close-all" onClick={() => runBulk("close")}>{t("right-sidebar-close-all")}</button>
+        </div>
+      </Show>
+      <button class="rs-close" title={t("right-sidebar-close-sidebar-t-r")} onClick={() => {
+        if (mobileDrawerMode()) dismissDrawerAndRestore("explicit");
+        else toggleRightSidebar();
+      }}>✕</button>
+    </div>
+  );
   return (
       <MobileDrawerPanel
         open={rightSidebarOpen()}
@@ -255,43 +302,11 @@ export function RightSidebar(): JSX.Element {
             mainWindow.addEventListener("mouseup", onUp);
           }}
         />
-        <div class="right-sidebar-header">
-          <span>{t("right-sidebar-sidebar")}</span>
-          <div class="rs-header-actions">
-            <button
-              class="rs-actions-button rs-tabs-toggle"
-              classList={{ active: rightSidebarTabsMode() }}
-              type="button"
-              title={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
-              aria-label={t(rightSidebarTabsMode() ? "right-sidebar-switch-to-list" : "right-sidebar-switch-to-tabs")}
-              aria-pressed={rightSidebarTabsMode()}
-              data-right-sidebar-tabs-toggle
-              onClick={toggleTabsMode}
-            >◫</button>
-            <button
-              ref={actionsButton}
-              class="rs-actions-button"
-              type="button"
-              title={t("right-sidebar-sidebar-item-actions")}
-              aria-label={t("right-sidebar-sidebar-item-actions")}
-              aria-haspopup="menu"
-              aria-expanded={actionsOpen()}
-              data-right-sidebar-actions
-              onClick={() => setActionsOpen((open) => !open)}
-            >⋯</button>
-            <Show when={actionsOpen()}>
-              <div ref={actionsMenu} class="rs-actions-menu" role="menu" onKeyDown={onMenuKeyDown}>
-                <button type="button" role="menuitem" data-right-sidebar-action="collapse-all" onClick={() => runBulk("collapse")}>{t("right-sidebar-collapse-all")}</button>
-                <button type="button" role="menuitem" data-right-sidebar-action="expand-all" onClick={() => runBulk("expand")}>{t("right-sidebar-expand-all")}</button>
-                <button type="button" role="menuitem" data-right-sidebar-action="close-all" onClick={() => runBulk("close")}>{t("right-sidebar-close-all")}</button>
-              </div>
-            </Show>
-            <button class="rs-close" title={t("right-sidebar-close-sidebar-t-r")} onClick={() => {
-              if (mobileDrawerMode()) dismissDrawerAndRestore("explicit");
-              else toggleRightSidebar();
-            }}>✕</button>
+        <Show when={!rightSidebarTabsMode() || rightSidebar().length === 0}>
+          <div class="right-sidebar-header">
+            {renderHeaderActions()}
           </div>
-        </div>
+        </Show>
         <div
           class="right-sidebar-body"
           classList={{ "rs-tabbed": rightSidebarTabsMode() && rightSidebar().length > 0 }}
@@ -309,6 +324,7 @@ export function RightSidebar(): JSX.Element {
               fallback={
                 <RightSidebarTabsView
                   prepareSurface={(key) => prepareSurfaceForUnmount(key)}
+                  headerActions={renderHeaderActions}
                 />
               }
             >
@@ -668,6 +684,7 @@ function RightSidebarTabPane(props: {
   itemByKey: () => Map<string, SidebarItem>;
   onMenu: (menu: RightSidebarTabMenuState) => void;
   prepareSurface: (key: string) => void;
+  headerActions?: () => JSX.Element;
 }): JSX.Element {
   const pane = () => rightSidebarTabsState().panes[props.paneId];
   const activeKey = () => pane()?.activeKey ?? null;
@@ -786,87 +803,92 @@ function RightSidebarTabPane(props: {
       data-rs-pane-id={props.paneId}
       onPointerDown={() => focusRightSidebarPane(props.paneId)}
     >
-      <div
-        ref={tabsEl}
-        class="rs-tabs"
-        role="tablist"
-        aria-label={t("right-sidebar-sidebar")}
-        onWheel={onTabsWheel}
-        onKeyDown={onTabsKeyDown}
-      >
-        <For each={pane()?.tabKeys ?? []}>
-          {(key) => {
-            const item = () => props.itemByKey().get(key);
-            return (
-              <div
-                class="rs-tab"
-                classList={{
-                  active: activeKey() === key,
-                  ...tabClass(key),
-                }}
-                data-rs-tab-key={key}
-                data-rs-tab-pane={props.paneId}
-                onPointerDown={(event) => startRightSidebarTabDrag(event, props.paneId, key, prepareTab)}
-                onAuxClick={(event) => {
-                  if (event.button === 1) {
-                    event.preventDefault();
-                    close(key);
-                  }
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  const anchor = event.currentTarget as HTMLElement;
-                  const rect = anchor.getBoundingClientRect();
-                  const keyboard = event.clientX === 0 && event.clientY === 0;
-                  props.onMenu({
-                    paneId: props.paneId,
-                    key,
-                    x: keyboard ? rect.left + 8 : event.clientX,
-                    y: keyboard ? rect.bottom : event.clientY,
-                  });
-                }}
-              >
-                <button
-                  class="rs-tab-main"
-                  type="button"
-                  role="tab"
-                  aria-selected={activeKey() === key}
-                  tabIndex={activeKey() === key ? 0 : -1}
-                  title={item() ? sidebarTabLabel(item()!) : undefined}
-                  onClick={() => {
-                    if (sidebarTabClickSuppressed) return;
-                    activate(key);
+      <div class="rs-pane-topbar">
+        <div
+          ref={tabsEl}
+          class="rs-tabs"
+          role="tablist"
+          aria-label={t("right-sidebar-sidebar")}
+          onWheel={onTabsWheel}
+          onKeyDown={onTabsKeyDown}
+        >
+          <For each={pane()?.tabKeys ?? []}>
+            {(key) => {
+              const item = () => props.itemByKey().get(key);
+              return (
+                <div
+                  class="rs-tab"
+                  classList={{
+                    active: activeKey() === key,
+                    ...tabClass(key),
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
+                  data-rs-tab-key={key}
+                  data-rs-tab-pane={props.paneId}
+                  onPointerDown={(event) => startRightSidebarTabDrag(event, props.paneId, key, prepareTab)}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
                       event.preventDefault();
-                      activate(key);
+                      close(key);
                     }
                   }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const anchor = event.currentTarget as HTMLElement;
+                    const rect = anchor.getBoundingClientRect();
+                    const keyboard = event.clientX === 0 && event.clientY === 0;
+                    props.onMenu({
+                      paneId: props.paneId,
+                      key,
+                      x: keyboard ? rect.left + 8 : event.clientX,
+                      y: keyboard ? rect.bottom : event.clientY,
+                    });
+                  }}
                 >
-                  {item() ? sidebarTabLabel(item()!) : "…"}
-                </button>
-                <button
-                  class="rs-tab-close"
-                  type="button"
-                  tabIndex={activeKey() === key ? 0 : -1}
-                  title={t("right-sidebar-close-tab")}
-                  aria-label={t("right-sidebar-close-tab")}
-                  onClick={(event) => { event.stopPropagation(); close(key); }}
-                >✕</button>
-              </div>
-            );
-          }}
-        </For>
-        <button
-          class="rs-tab-split"
-          type="button"
-          disabled={!activeKey()}
-          title={t("right-sidebar-split-tab-right")}
-          aria-label={t("right-sidebar-split-tab-right")}
-          data-rs-tab-split="right"
-          onClick={(event) => { event.stopPropagation(); splitActiveRight(); }}
-        >◫</button>
+                  <button
+                    class="rs-tab-main"
+                    type="button"
+                    role="tab"
+                    aria-selected={activeKey() === key}
+                    tabIndex={activeKey() === key ? 0 : -1}
+                    title={item() ? sidebarTabLabel(item()!) : undefined}
+                    onClick={() => {
+                      if (sidebarTabClickSuppressed) return;
+                      activate(key);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        activate(key);
+                      }
+                    }}
+                  >
+                    {item() ? sidebarTabLabel(item()!) : "…"}
+                  </button>
+                  <button
+                    class="rs-tab-close"
+                    type="button"
+                    tabIndex={activeKey() === key ? 0 : -1}
+                    title={t("right-sidebar-close-tab")}
+                    aria-label={t("right-sidebar-close-tab")}
+                    onClick={(event) => { event.stopPropagation(); close(key); }}
+                  >✕</button>
+                </div>
+              );
+            }}
+          </For>
+          <button
+            class="rs-tab-split"
+            type="button"
+            disabled={!activeKey()}
+            title={t("right-sidebar-split-tab-right")}
+            aria-label={t("right-sidebar-split-tab-right")}
+            data-rs-tab-split="right"
+            onClick={(event) => { event.stopPropagation(); splitActiveRight(); }}
+          >◫</button>
+        </div>
+        <Show when={props.headerActions}>
+          {(actions) => <div class="rs-pane-actions">{actions()()}</div>}
+        </Show>
       </div>
       <div class="rs-pane-body" role="tabpanel">
         <Show when={activeKey()} keyed>
@@ -917,6 +939,8 @@ function RightSidebarTabsTree(props: {
   itemByKey: () => Map<string, SidebarItem>;
   onMenu: (menu: RightSidebarTabMenuState) => void;
   prepareSurface: (key: string) => void;
+  headerActions?: () => JSX.Element;
+  headerPaneId: () => string;
 }): JSX.Element {
   const node = () => props.node;
   return (
@@ -927,6 +951,11 @@ function RightSidebarTabsTree(props: {
           itemByKey={props.itemByKey}
           onMenu={props.onMenu}
           prepareSurface={props.prepareSurface}
+          headerActions={
+            (node() as Extract<SidebarTabsLayoutNode, { kind: "pane" }>).paneId === props.headerPaneId()
+              ? props.headerActions
+              : undefined
+          }
         />
       </Match>
       <Match when={node().kind === "split"}>
@@ -943,6 +972,8 @@ function RightSidebarTabsTree(props: {
                   itemByKey={props.itemByKey}
                   onMenu={props.onMenu}
                   prepareSurface={props.prepareSurface}
+                  headerActions={props.headerActions}
+                  headerPaneId={props.headerPaneId}
                 />
               </div>
               <div
@@ -964,6 +995,8 @@ function RightSidebarTabsTree(props: {
                   itemByKey={props.itemByKey}
                   onMenu={props.onMenu}
                   prepareSurface={props.prepareSurface}
+                  headerActions={props.headerActions}
+                  headerPaneId={props.headerPaneId}
                 />
               </div>
             </div>
@@ -976,8 +1009,10 @@ function RightSidebarTabsTree(props: {
 
 function RightSidebarTabsView(props: {
   prepareSurface: (key: string) => void;
+  headerActions?: () => JSX.Element;
 }): JSX.Element {
   const itemByKey = createMemo(() => new Map(rightSidebar().map((item) => [sidebarItemKey(item), item] as const)));
+  const headerPaneId = createMemo(() => topRightPaneId(rightSidebarTabsState().layout));
   const [menu, setMenu] = createSignal<RightSidebarTabMenuState | null>(null);
   let menuEl: HTMLDivElement | undefined;
 
@@ -1116,6 +1151,8 @@ function RightSidebarTabsView(props: {
         itemByKey={itemByKey}
         onMenu={(next) => setMenu(next)}
         prepareSurface={props.prepareSurface}
+        headerActions={props.headerActions}
+        headerPaneId={headerPaneId}
       />
       <Show when={menu()} keyed>
         {(current) => (

@@ -1,14 +1,15 @@
 import { createSignal } from "solid-js";
 
 /**
- * The right sidebar's optional tabbed-panes mode.
+ * The right sidebar's tabbed panes view.
  *
- * The list mode (the default) keeps the historical stack of reference cards.
- * This module adds a small, independent pane tree for the "分标签页分区" view:
- * every right-sidebar item becomes a tab, and a pane can be split right/down
- * so several references stay visible side by side. Item identity stays in
- * ui.ts (`rightSidebar()`); this state only references `sidebarItemKey()` strings
- * and is reconciled against the item list on every change.
+ * The tabbed view is the default: the top of the sidebar is its own tab strip
+ * (matching the main topbar height), and a pane can be split right/down so
+ * several references stay visible side by side. The historical stack of
+ * reference cards remains available through the sidebar toggle. Item identity
+ * stays in ui.ts (`rightSidebar()`); this state only references
+ * `sidebarItemKey()` strings and is reconciled against the item list on every
+ * change.
  */
 
 export type SidebarTabsLayoutNode =
@@ -54,19 +55,20 @@ function hasStorage(): boolean {
 }
 
 function loadMode(): boolean {
-  if (!hasStorage()) return false;
+  if (!hasStorage()) return true;
   try {
-    return localStorage.getItem(TABS_MODE_KEY) === "1";
+    // Missing key keeps the new tabbed default; only an explicit "0" selects
+    // the legacy list view.
+    return localStorage.getItem(TABS_MODE_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
 function saveMode(enabled: boolean) {
   if (!hasStorage()) return;
   try {
-    if (enabled) localStorage.setItem(TABS_MODE_KEY, "1");
-    else localStorage.removeItem(TABS_MODE_KEY);
+    localStorage.setItem(TABS_MODE_KEY, enabled ? "1" : "0");
   } catch {
     // best-effort display preference, like the rest of the right sidebar state
   }
@@ -555,9 +557,9 @@ export function closeAllRightSidebarTabs() {
   commitState(defaultState());
 }
 
-/** Test-only reset: clears the mode and pane layout to a fresh empty state. */
+/** Test-only reset: clears the pane layout and restores the default tabbed mode. */
 export function resetRightSidebarTabsForTests() {
-  setMode(false);
+  setMode(true);
   if (hasStorage()) {
     try {
       localStorage.removeItem(TABS_MODE_KEY);

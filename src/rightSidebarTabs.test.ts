@@ -196,10 +196,11 @@ it("closes other tabs and tabs to the right while reporting only orphaned keys",
   expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: [], activeKey: null });
 });
 
-it("toggles the tabbed mode and resets it for tests", () => {
-  setRightSidebarTabsMode(true);
+it("defaults to tabbed mode and persists switching to the list view", () => {
   expect(rightSidebarTabsMode()).toBe(true);
-  resetRightSidebarTabsForTests();
+  setRightSidebarTabsMode(false);
   expect(rightSidebarTabsMode()).toBe(false);
+  resetRightSidebarTabsForTests();
+  expect(rightSidebarTabsMode()).toBe(true);
   expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
 });

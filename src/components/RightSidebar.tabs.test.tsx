@@ -71,11 +71,19 @@ it("switches the right sidebar to tabbed panes, activates tabs, and toggles back
     const toggle = root.querySelector<HTMLButtonElement>("[data-right-sidebar-tabs-toggle]")!;
     expect(toggle).not.toBeNull();
     expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("list");
+    expect(root.querySelector(".right-sidebar-header")?.textContent).not.toContain("侧边栏");
 
     toggle.click();
     await tick();
     expect(rightSidebarTabsMode()).toBe(true);
     expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("tabs");
+    expect(root.querySelector(".right-sidebar-header")).toBeNull();
+    const topbar = root.querySelector<HTMLElement>(".rs-pane-topbar")!;
+    expect(topbar).not.toBeNull();
+    expect(topbar.textContent).not.toContain("侧边栏");
+    expect(topbar.querySelector(".rs-tabs")).not.toBeNull();
+    expect(topbar.querySelector(".rs-pane-actions [data-right-sidebar-tabs-toggle]")).not.toBeNull();
+    expect(topbar.querySelector(".rs-pane-actions [data-right-sidebar-actions]")).not.toBeNull();
     expect(root.querySelectorAll(".rs-tab")).toHaveLength(2);
     expect(root.querySelector(".rs-tab.active")?.textContent).toContain(page.name);
     expect(root.querySelector(".rs-pane-body")?.textContent).toContain("First page body");
@@ -86,10 +94,11 @@ it("switches the right sidebar to tabbed panes, activates tabs, and toggles back
     expect(root.querySelector<HTMLElement>(".rs-tab.active")?.dataset.rsTabKey).toBe("block:tabs-second");
     expect(root.querySelector(".rs-pane-body")?.textContent).toContain("Second block body");
 
-    toggle.click();
+    root.querySelector<HTMLButtonElement>(".rs-pane-actions [data-right-sidebar-tabs-toggle]")!.click();
     await tick();
     expect(rightSidebarTabsMode()).toBe(false);
     expect(root.querySelector(".right-sidebar-body")?.getAttribute("data-right-sidebar-mode")).toBe("list");
+    expect(root.querySelector(".rs-pane-topbar")).toBeNull();
     expect(root.querySelectorAll(".rs-tab")).toHaveLength(0);
     expect(root.querySelectorAll(".rs-item")).toHaveLength(2);
   } finally {
@@ -153,6 +162,9 @@ it("splits panes from the tab menu, moves and closes tabs without losing the und
     expect(root.querySelectorAll(".rs-pane")).toHaveLength(2);
     expect(root.querySelector(".rs-split")?.getAttribute("data-rs-split-dir")).toBe("row");
     expect(rightSidebar()).toHaveLength(2);
+    const splitColumns = [...root.querySelectorAll<HTMLElement>(".rs-split > .rs-split-child")];
+    expect(splitColumns[0]?.querySelector(".rs-pane-actions")).toBeNull();
+    expect(splitColumns[1]?.querySelector(".rs-pane-actions [data-right-sidebar-tabs-toggle]")).not.toBeNull();
 
     // Right-clicking the tab opens the pane menu; splitting down nests a column split.
     openMenu(blockTab());
