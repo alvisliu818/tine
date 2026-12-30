@@ -31,6 +31,7 @@
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
+| PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错 |
 
 ---
 
@@ -636,7 +637,18 @@
 
 ---
 
-## 17. 实现提交索引
+## 17. 页面解析稳定性
+
+### REQ-PARSE-01 移除前导属性后的缩进字面块投影不触发解析 panic
+
+- 块以 `key:: value` 属性行开头、后接缩进的 `#+BEGIN_...` / `#+END_...` 字面块（如 Logseq `#+BEGIN_QUERY` 查询块）时，页面解析、同步索引与可见正文投影必须正常完成，不得触发 `crates/tine-outline/src/block_regions.rs` 的 `I-4: structural edits preserve parser-owned literals` 断言或上报 `Some page files couldn't be read: pages/<file>.md: page parser panicked during sync. The rest of the graph is available.`。
+- `Edit::Visible` 等结构编辑移除前导属性区域后，原字面块首行缩进会成为新块边界空白，由解析器 `block_lead` 统一裁剪；字面块载荷字节必须保持不变。结构编辑的字面块保全校验按相同的首部边界裁剪比较载荷，不再因原 literal span 包含旧行缩进而误报。
+- 回归测试覆盖 LF/CRLF、`BlockRegions::apply(Edit::Visible)` 与实际 `DocBlock::visible_text` 投影路径。
+- 实现提交：`2d245c4`。
+
+---
+
+## 18. 实现提交索引
 
 | 提交 | 对应需求 |
 | --- | --- |
@@ -695,10 +707,11 @@
 | `4d4ab9c` | REQ-UI-08 右侧栏默认分标签页视图、顶部标签栏与主窗口标签栏等高对齐、去掉“侧边栏”文字并把侧栏操作按钮整合进右上角窗格标签栏 |
 | `4b9b0fb` | REQ-UI-08 右侧栏同一标签页支持同时打开多个块（追加到当前激活标签页、成员标题行/折叠/独立编辑、关闭其他只保留当前项、primary 失效自动提升、块菜单新标签页打开），并移除右上角可见操作按钮改为侧栏顶部右键菜单 |
 | `94bad0a` | REQ-SCROLL-01 / REQ-UI-08 右侧栏分标签页窗格 `.rs-pane-body` 接入全局自动隐藏与 6px 胶囊细条；主栏与左右侧栏整高 1px 分界线；右侧栏顶部与主界面同背景；侧栏标签悬浮 `pointer`、按下/拖动 `grabbing` |
+| `2d245c4` | REQ-PARSE-01 修复前导属性后缩进 `#+BEGIN_QUERY` 字面块在 `Edit::Visible` 后触发 literal 保全断言的问题；结构编辑校验按块首部边界裁剪比较载荷，补 LF/CRLF 与 `DocBlock::visible_text` 回归测试 |
 
 ---
 
-## 18. 变更记录
+## 19. 变更记录
 
 - 2026-12-27：创建需求文档，汇总本轮界面交互、设置项与打包交付需求。
 - 2026-12-27：新增 REQ-TAB-02，标签页右键菜单增加“折叠所有”。
@@ -963,3 +976,4 @@
 - 2026-12-30：完善 REQ-UI-08 右侧栏顶部：默认进入分标签页视图（缺失模式键或 `"1"` 为标签页，`"0"` 为列表）；去掉“侧边栏”标题文字；列表/空状态头部与主窗口标签栏同为 `var(--ls-headbar-height)`（40px）高；标签页视图每个窗格顶部使用 `.rs-pane-topbar` 40px 高标签栏，标签改为与主标签页一致的 26px 高、6px 圆角、`var(--bg-tertiary)` 激活胶囊样式；侧栏级操作按钮（切换视图、`⋯`、关闭）整合进右上角窗格的标签栏尾部（横向拆分取右子窗格、纵向拆分取上方子窗格）。`npx tsc --noEmit`、`src/rightSidebarTabs.test.ts` 7 项、`src/components/RightSidebar.tabs.test.tsx` 11 项、`src/components/RightSidebar.test.tsx` 22 项及其余 6 个右侧栏渲染测试文件 31 项通过。在独立临时图谱与专用隐藏桌面 Tine 调试版（Vite 5181 + WebView2 + CDP 9341）实测：主窗口 `.topbar`、右侧栏标签栏 `.rs-pane-topbar` 与列表模式 `.right-sidebar-header` 高度均为 40px 且顶边对齐（`top=0,bottom=40`）；标签页顶部不含“侧边栏”文字，操作按钮位于 `.rs-pane-actions`；横向拆分后左右窗格标签栏均 40px 高、操作按钮仅出现在右侧窗格；列表模式头部文本为 `◫ ⋯ ✕` 且不含“侧边栏”。截图目视顶部标签胶囊与操作按钮布局正常。测试实例、Vite 与临时目录已清理，TineDev 设置已恢复并重启正常开发实例。实现提交 `4d4ab9c`。
 - 2026-12-30：继续完善 REQ-UI-08 右侧栏顶部与多块标签页：移除右上角所有可见操作按钮（拆分、视图切换、`⋯`、`✕`），改为右键侧栏顶部（分标签页窗格标签栏 `.rs-pane-topbar` 或列表/空状态头部 `.right-sidebar-header`）打开顶部操作菜单 `.rs-sidebar-top-menu`，提供向右拆分标签页（分标签页且有激活标签时）、全部折叠/全部展开/全部关闭、切换到列表/分标签页视图、关闭侧边栏（`t r`）；标签自身右键菜单仍为 `.rs-tabs-menu` 不冲突；菜单视口夹取、键盘导航与点外关闭沿用既有菜单实现。同一标签页支持同时打开多个块：`SidebarTabsState.tabExtras` 记录主标签追加的成员项，`openBlockInRightSidebar` 在分标签页模式下默认把新块追加到当前聚焦窗格的激活标签页（`appendRightSidebarItemToActiveTab`），标签显示 `.rs-tab-count` 数量徽标；组内成员各有独立 `.rs-item-head`（折叠/菜单/关闭）与独立编辑 surface，组内“关闭其他”只保留当前项；成员失效时 primary 自动提升为首个有效成员并在各窗格重映射；整组关闭才移除对应项目，仍被任何窗格引用的项目保留。块右键/行内引用菜单新增“在侧边栏新标签页打开”（`openBlockInRightSidebarNewTab` / `right-sidebar-new-tab`）。`npx tsc --noEmit`、`src/rightSidebarTabs.test.ts` 9 项、`src/components/RightSidebar.tabs.test.tsx` 13 项与其余 3 个右侧栏渲染测试文件 42 项（共 55 项）通过。在独立临时图谱与专用隐藏桌面 Tine 调试版（Vite 5181 + WebView2 + CDP 9341）实测：分标签页模式下窗格标签栏/头部均无可见按钮（`.rs-pane-actions` 0、`.rs-tab-split` 0、头部按钮 0），顶部 40px 与主 `.topbar` 顶边对齐；打开页面 `logseq-claude` 后打开其一个块，标签显示 `logseq-claude` 与数量徽标 `2`，`.rs-tab-group.multi` 含 2 个 `.rs-item`、2 个 `display:flex` 的成员标题行；右键窗格标签栏弹出顶部菜单，动作依次为 `split-right / collapse-all / expand-all / close-all / tabs-toggle / close-sidebar` 且位置在视口内；点击“向右拆分标签页”后窗格 2 个、标签 2 个、方向 `row`、两窗格均有 `.rs-pane-topbar`；右键标签仅打开 `.rs-tabs-menu`（动作 `split-right / split-down / move / close`），不打开顶部菜单；切到列表视图后头部 40px 且文本为空，右键头部菜单动作为 `collapse-all / expand-all / close-all / tabs-toggle / close-sidebar`（无 split-right），可从菜单切回分标签页；1440×900 与 683×472 两种视口截图目视顶部胶囊标签、数量徽标、成员标题行与右键菜单布局正常。实现提交 `4b9b0fb`。
 - 2026-12-30：继续打磨 REQ-UI-08 / REQ-SCROLL-01 右侧栏外观与交互：主栏与左右侧栏之间添加整高 1px 分界线（`.left-sidebar` `border-inline-end`、`.right-sidebar` `border-inline-start`，颜色 `var(--border-color)`，计入 border-box，移动端抽屉不画）；右侧栏分标签页窗格 `.rs-pane-body` 接入与主内容区相同的 6px 胶囊细条、`scrollbar-gutter: stable` 与全局自动隐藏/悬停显示/按住显示逻辑，分标签页模式下外层 `.right-sidebar` 取消滚动和预留槽避免内外双滚动条；右侧栏顶部 `.rs-pane-topbar`、`.rs-tabs` 与列表头部 `.right-sidebar-header` 背景改为与主界面相同的 `var(--bg-primary)`；侧栏标签悬浮为指向手（`pointer`），按下与拖动时为 `grabbing`（拖动期间 `body.rs-tab-dragging *` 全局 `grabbing`），释放恢复 `pointer`。`npx tsc --noEmit`、`src/sidebarChrome.test.ts` 4 项、`src/scrollbarStyle.test.ts` 8 项、`src/rightSidebarTabs.test.ts` 9 项（共 21 项）及右侧栏渲染测试 `src/components/RightSidebar.tabs.test.tsx` 13 项、`src/components/RightSidebar.test.tsx` 22 项、`src/autoHideScrollbarReveal.test.tsx` 11 项（共 46 项）全部通过。在独立临时图谱（2 个页面、70 个块）与专用隐藏桌面 Tine 调试版（Vite 5181 + WebView2 + CDP 9345，1440×900）实测：左右侧栏分界线均为 `solid`（界面缩放后计算宽度 0.666667px，视觉 1px）且高度 900px 直达顶部；`.rs-pane-topbar`、`.rs-tabs` 与列表模式 `.right-sidebar-header` 背景均为 `rgb(255,255,255)` 与主界面一致，列表头部高 40px；`.rs-pane-body` 滚动高度 9638 > 860、轨道占位 6px、`scrollbar-gutter: stable`、外层 `overflow: hidden`/`scrollbar-gutter: auto`，静止滑块透明，指针停留槽轨 350ms 后 `data-scrollbar-reveal="vertical"` 且显示 6px 滑块，移开恢复隐藏；「按住鼠标才显示滚动条」开启时悬停不显示、按下显示、松开隐藏；关闭「默认隐藏纵向滚动条」后根属性 `data-auto-hide-scrollbars="false"` 且滑块常显；标签悬浮 `cursor: pointer`，按下 `grabbing`，拖动时 `body.rs-tab-dragging` 生效且 `grabbing`，释放恢复 `pointer`。截图目视分界线、顶部同色与隐藏/显示细条正常。测试实例与临时目录已清理，TineDev 设置已恢复并重启可见开发实例（窗口标题 `Tine — Tine`）。实现提交 `94bad0a`。
+- 2026-12-30：新增并修复 REQ-PARSE-01：真实图谱页面 `pages/files-manager-log.md` 加载/同步报错 `Some page files couldn't be read: pages/files-manager-log.md: page parser panicked during sync. The rest of the graph is available.`。根因是块以 `query-sort-by:: date` 与缩进的 `query-sort-desc:: true` 两条前导属性开头，后接同样缩进的 `#+BEGIN_QUERY` 字面块；`Edit::Visible` 删除前导属性区域后，原字面块首行缩进成为新块边界空白，`parse` 通过 `block_lead` 裁剪后重新解析出的 literal span 从 `#+BEGIN_QUERY` 开始，而原 span 包含旧行缩进，触发 `block_regions.rs` 的 `I-4: structural edits preserve parser-owned literals` debug 断言（同步投影路径捕获为页面解析 panic）。修复：结构编辑的字面块保全校验对原始与重解析后的 literal 载荷统一应用 `trim_block_start`（与 `block_lead` 同一首部边界裁剪），输出字节与字面块载荷保持不变；新增 LF/CRLF、`BlockRegions::apply(Edit::Visible)` 与 `DocBlock::visible_text` 投影回归测试。验证：`cargo test -q -p tine-outline` 90+47 项通过；`cargo test -q -p tine-core --test integration -- --skip structural_recognizers_only_fall` 130 项通过（`structural_recognizers_only_fall` 为 `crates/tine-graph-features/src/import_markdown.rs` 既有基线缺失失败，与本次无关）；`region-corpus` 对原始页面副本输出 `panics=0 visible_differences=0 copy_differences=0`；在独立临时图谱与专用隐藏桌面 Tine 调试版（Vite 5181 + WebView2 + CDP 9346）加载原始 `files-manager-log.md`：无页面解析报错 toast，`backend().getPage("files-manager-log", "page")` 返回 2 个块；测试实例、Vite 与临时目录已清理，TineDev 设置与会话已恢复。实现提交 `2d245c4`。
