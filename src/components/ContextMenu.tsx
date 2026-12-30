@@ -158,6 +158,63 @@ export function ContextMenu(): JSX.Element {
   const [submenuSide, setSubmenuSide] = createSignal<"right" | "left" | "over">("right");
   const [menuMaxHeight, setMenuMaxHeight] = createSignal<number | null>(null);
 
+  // The menu's scrollbar and padding sit between a row's right edge and the
+  // menu's outer edge. Moving the pointer from the submenu row to its fixed
+  // flyout crosses that non-row strip, which briefly ends `:hover` on the row
+  // and would hide (unmount from hit-testing) the submenu before the pointer
+  // reaches it. Keep the flyout displayed for a short grace period while the
+  // pointer crosses the gap; entering the flyout cancels the timer.
+  const SCROLL_SUBMENU_LEAVE_GRACE_MS = 600;
+  const submenuStayTimers = new Map<HTMLElement, number>();
+  const clearSubmenuStay = (owner: HTMLElement) => {
+    const timer = submenuStayTimers.get(owner);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      submenuStayTimers.delete(owner);
+    }
+    owner.classList.remove("ctx-submenu-stay");
+  };
+  const clearSubmenuStays = (keep?: HTMLElement, keepDescendants = false) => {
+    const retains = (owner: HTMLElement) => owner === keep || (keepDescendants && !!keep && keep.contains(owner));
+    for (const owner of [...submenuStayTimers.keys()]) {
+      if (!retains(owner)) clearSubmenuStay(owner);
+    }
+    menuEl?.querySelectorAll<HTMLElement>(".ctx-submenu-stay").forEach((owner) => {
+      if (!retains(owner)) clearSubmenuStay(owner);
+    });
+  };
+  const scheduleSubmenuStayClose = (owner: HTMLElement) => {
+    const existing = submenuStayTimers.get(owner);
+    if (existing !== undefined) clearTimeout(existing);
+    owner.classList.add("ctx-submenu-stay");
+    const timer = window.setTimeout(() => {
+      submenuStayTimers.delete(owner);
+      owner.classList.remove("ctx-submenu-stay");
+    }, SCROLL_SUBMENU_LEAVE_GRACE_MS);
+    submenuStayTimers.set(owner, timer);
+  };
+  const holdScrollSubmenuOpen = (owner: HTMLElement) => {
+    clearSubmenuStays(owner);
+    scheduleSubmenuStayClose(owner);
+  };
+  // Pointer movement over sibling rows / the scrollbar while heading toward the
+  // flyout keeps the grace timer rolling; stopping there still closes it.
+  const refreshScrollSubmenuStays = () => {
+    for (const owner of [...submenuStayTimers.keys()]) scheduleSubmenuStayClose(owner);
+  };
+  const onScrollSubmenuPointerOver = (owner: HTMLElement) => {
+    // Moving from a nested flyout's row across its parent flyout's padding
+    // still reports the parent owner as closest; keep the child's grace state
+    // alive so crossing the padding does not fold the child flyout away.
+    clearSubmenuStays(owner, true);
+    const existing = submenuStayTimers.get(owner);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      submenuStayTimers.delete(owner);
+    }
+    positionScrollSubmenu(owner);
+  };
+
   const positionScrollSubmenu = (owner: HTMLElement) => {
     const el = menuEl;
     if (!el || !el.classList.contains("ctx-menu-scroll")) return;
@@ -166,8 +223,15 @@ export function ContextMenu(): JSX.Element {
     const sr = sub.getBoundingClientRect();
     if (sr.width === 0 && sr.height === 0) return;
     const rect = owner.getBoundingClientRect();
+    const panel = owner.parentElement?.closest<HTMLElement>(".ctx-menu, .ctx-submenu-menu") ?? el;
+    const panelRect = panel.getBoundingClientRect();
     const viewport = viewportOf(el);
-    const pos = placeFixedSubmenu(rect, sr.width, sr.height, viewport.width, viewport.height, 6, isRtlContext(el));
+    // Anchor to the containing panel's outer border, not the row's content
+    // edge: on the scrolling root menu the row stops short of the scrollbar,
+    // which steals hit testing before the pointer can reach the flyout; on a
+    // nested flyout the same keeps the child beside (not over) its parent.
+    const anchor = { left: panelRect.left, right: panelRect.right, top: rect.top };
+    const pos = placeFixedSubmenu(anchor, sr.width, sr.height, viewport.width, viewport.height, 6, isRtlContext(el));
     sub.style.setProperty("--ctx-submenu-left", `${pos.left}px`);
     sub.style.setProperty("--ctx-submenu-top", `${pos.top}px`);
   };
@@ -176,9 +240,25 @@ export function ContextMenu(): JSX.Element {
     if (!el || !el.classList.contains("ctx-menu-scroll")) return;
     const node = isHTMLElementNode(target) ? target : null;
     const owner = node?.closest<HTMLElement>(".ctx-submenu");
-    if (!owner || !el.contains(owner)) return;
-    positionScrollSubmenu(owner);
+    if (!owner || !el.contains(owner)) {
+      // Moving across sibling rows or the scrollbar/padding is part of the path
+      // into a flyout: keep the grace timer rolling. Outside the menu it runs out.
+      if (node && el.contains(node)) refreshScrollSubmenuStays();
+      return;
+    }
+    onScrollSubmenuPointerOver(owner);
   };
+  const onScrollSubmenuPointerOut = (event: PointerEvent) => {
+    const el = menuEl;
+    if (!el || !el.classList.contains("ctx-menu-scroll")) return;
+    const target = isHTMLElementNode(event.target) ? event.target : null;
+    const owner = target?.closest<HTMLElement>(".ctx-submenu");
+    if (!owner || !el.contains(owner)) return;
+    const related = isHTMLElementNode(event.relatedTarget) ? event.relatedTarget : null;
+    if (related && owner.contains(related)) return;
+    holdScrollSubmenuOpen(owner);
+  };
+  onCleanup(() => clearSubmenuStays());
   const repositionScrollSubmenus = () => {
     const el = menuEl;
     if (!el || !el.classList.contains("ctx-menu-scroll")) return;
@@ -197,6 +277,7 @@ export function ContextMenu(): JSX.Element {
   // avoid a visible jump.
   createEffect(() => {
     const cm = contextMenu();
+    clearSubmenuStays();
     setPlace(null);
     setMenuMaxHeight(null);
     if (!cm) return;
@@ -259,6 +340,7 @@ export function ContextMenu(): JSX.Element {
             }}
             onClick={(e) => e.stopPropagation()}
             onPointerOver={(e) => positionScrollSubmenuAt(e.target)}
+            onPointerOut={(e) => onScrollSubmenuPointerOut(e)}
             onFocusIn={(e) => positionScrollSubmenuAt(e.target)}
             onScroll={() => repositionScrollSubmenus()}
             onKeyDown={(e) => {

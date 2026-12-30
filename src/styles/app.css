@@ -3540,7 +3540,8 @@ html[data-system-insets="native-viewport"] {
 }
 
 .ctx-menu-scroll .ctx-submenu:hover > .ctx-submenu-menu,
-.ctx-menu-scroll .ctx-submenu:focus-within > .ctx-submenu-menu {
+.ctx-menu-scroll .ctx-submenu:focus-within > .ctx-submenu-menu,
+.ctx-menu-scroll .ctx-submenu.ctx-submenu-stay > .ctx-submenu-menu {
   display: block;
 }
 

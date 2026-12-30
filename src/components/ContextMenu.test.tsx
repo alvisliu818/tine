@@ -141,7 +141,9 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("ctx-menu")) return new DOMRect(100, 100, 200, 900);
       if (this.classList.contains("ctx-submenu-menu")) return new DOMRect(0, 0, 180, 120);
-      if (this.classList.contains("ctx-submenu")) return new DOMRect(120, 300, 180, 28);
+      // The row is narrower than the menu (the menu's scrollbar + padding sit
+      // between the row's right edge and the menu's outer border).
+      if (this.classList.contains("ctx-submenu")) return new DOMRect(120, 300, 150, 28);
       return new DOMRect(0, 0, 0, 0);
     });
     try {
@@ -150,11 +152,26 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
       await vi.waitFor(() => expect(document.querySelector(".ctx-menu-scroll")).not.toBeNull());
       const splitEntry = [...document.querySelectorAll<HTMLElement>(".ctx-item.ctx-submenu")]
         .find((el) => el.querySelector(":scope > span")?.textContent?.trim() === "Open in split pane")!;
-      splitEntry.querySelector(":scope > span")!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      const span = splitEntry.querySelector(":scope > span")!;
+      span.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
       const submenu = splitEntry.querySelector<HTMLElement>(":scope > .ctx-submenu-menu")!;
       expect(submenu.style.getPropertyValue("--ctx-submenu-left")).toBe("300px");
       expect(submenu.style.getPropertyValue("--ctx-submenu-top")).toBe("274px");
+      vi.useFakeTimers();
+      // Crossing the menu scrollbar/padding strip keeps the fixed flyout alive
+      // long enough for the pointer to enter it; entering cancels the close.
+      span.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+      expect(splitEntry.classList.contains("ctx-submenu-stay")).toBe(true);
+      submenu.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      vi.advanceTimersByTime(700);
+      expect(splitEntry.classList.contains("ctx-submenu-stay")).toBe(true);
+      // Leaving the flyout closes it after the grace period.
+      submenu.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+      expect(splitEntry.classList.contains("ctx-submenu-stay")).toBe(true);
+      vi.advanceTimersByTime(700);
+      expect(splitEntry.classList.contains("ctx-submenu-stay")).toBe(false);
     } finally {
+      vi.useRealTimers();
       rectSpy.mockRestore();
       if (heightDescriptor) Object.defineProperty(window, "innerHeight", heightDescriptor);
       dispose();
