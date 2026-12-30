@@ -83,10 +83,17 @@ export function PageBreadcrumb(props: {
   /** The block a crumb click made the trail's end. It lasts until the caret
    *  moves elsewhere or a menu row's text is clicked. */
   const [focal, setFocal] = createSignal<string | null>(null);
-  /** The outline block at the reading line while scrolling. Only used when no
-   *  block is edited/selected or pinned by a crumb click, matching how sticky
-   *  ancestor pins follow the scroll position. */
+  /** The block at the reading line while scrolling. Only used when no block
+   *  is edited/selected or pinned by a crumb click, matching how sticky
+   *  ancestor pins follow the scroll position, or after a crumb jump until the
+   *  person interacts with a block again. */
   const [scrollAnchor, setScrollAnchor] = createSignal<string | null>(null);
+  /** A crumb jump leaves any prior caret/selection where it was (clicking a
+   *  crumb deliberately never moves it). After the jump, a scroll gesture must
+   *  therefore let the reading position drive the trail instead of that stale
+   *  caret; interacting with a block (pointer, typing, selection) hands the
+   *  trail back to the caret. */
+  const [readingScroll, setReadingScroll] = createSignal(false);
   let menuEl: HTMLElement | undefined;
   let menuAnchor: HTMLElement | undefined;
   let barEl: HTMLDivElement | undefined;
@@ -121,9 +128,12 @@ export function PageBreadcrumb(props: {
     if (props.zoomRoot && docNode(props.zoomRoot)?.page === props.pageName) return props.zoomRoot;
     const drilled = focal();
     if (drilled && docNode(drilled)?.page === props.pageName) return drilled;
+    const scrolled = scrollAnchor();
+    if (readingScroll()) {
+      return scrolled && docNode(scrolled)?.page === props.pageName ? scrolled : null;
+    }
     const active = currentId();
     if (active) return active;
-    const scrolled = scrollAnchor();
     return scrolled && docNode(scrolled)?.page === props.pageName ? scrolled : null;
   });
 
@@ -390,6 +400,7 @@ export function PageBreadcrumb(props: {
       if (id !== props.zoomRoot) router.focusBlock(id);
       return;
     }
+    setReadingScroll(true);
     const scope = props.within?.() ?? null;
     if (!scope) {
       const ref = blockRef(id);
@@ -420,11 +431,13 @@ export function PageBreadcrumb(props: {
   const focusCrumb = (id: string) => {
     jump(id);
     setFocal(id);
+    setReadingScroll(false);
   };
 
   const openPageTargetAt = (target: PageTarget, event: MouseEvent) => {
     closeAll();
     setFocal(null);
+    setReadingScroll(false);
     const dest = internalLinkDest(event);
     if (dest === "sidebar") openPageInSidebar(target);
     else if (dest === "background") openPageTargetInNewTab(target);
@@ -447,6 +460,7 @@ export function PageBreadcrumb(props: {
     if (!props.zoomRoot && internalLinkDest(event) === "default" && scrollToPageTop()) {
       closeAll();
       setFocal(null);
+      setReadingScroll(true);
       return;
     }
     openPageTargetAt(props.pageTarget, event);
@@ -464,6 +478,7 @@ export function PageBreadcrumb(props: {
    *  gestures keep the same sidebar/background/pane behaviour as page links. */
   const activateZoomCrumb = (id: string, event: MouseEvent) => {
     closeAll();
+    setReadingScroll(false);
     const dest = internalLinkDest(event);
     if (dest === "default") {
       if (id !== props.zoomRoot) router.focusBlock(id);
@@ -542,7 +557,7 @@ export function PageBreadcrumb(props: {
     );
   }
 
-  createEffect(on(currentId, () => { setFocal(null); closeAll(); }));
+  createEffect(on(currentId, () => { setFocal(null); setReadingScroll(false); closeAll(); }));
   // Follow the trail's right end when the path, visible labels or preference
   // change, keeping the current level on screen without fighting manual scroll.
   createEffect(on(
@@ -623,14 +638,33 @@ export function PageBreadcrumb(props: {
     scroller.addEventListener("seen-notice-resize", schedule);
     const observer = newResizeObserver(scope, schedule);
     observer?.observe(scope);
-    const releasePin = () => { if (focal()) setFocal(null); };
+    const releasePin = () => {
+      if (!focal()) return;
+      setFocal(null);
+      setReadingScroll(true);
+    };
     const onKeyScroll = (event: KeyboardEvent) => {
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) releasePin();
     };
     const onScrollbar = (event: PointerEvent) => { if (event.target === scroller) releasePin(); };
+    // Touching or typing in a block hands the trail back to the caret, even
+    // when the same block that was being edited before the crumb jump is the
+    // one the person returns to (its id does not change).
+    const onOutlinePointer = (event: PointerEvent) => {
+      if (!readingScroll()) return;
+      const target = event.target as Node | null;
+      if (target && scope.contains(target)) setReadingScroll(false);
+    };
+    const onOutlineInput = (event: Event) => {
+      if (!readingScroll()) return;
+      const target = event.target as Node | null;
+      if (target && scope.contains(target)) setReadingScroll(false);
+    };
     owner.addEventListener("wheel", releasePin, { passive: true, capture: true });
     owner.addEventListener("touchmove", releasePin, { passive: true, capture: true });
     owner.document.addEventListener("keydown", onKeyScroll, true);
+    owner.document.addEventListener("pointerdown", onOutlinePointer, true);
+    owner.document.addEventListener("input", onOutlineInput, true);
     scroller.addEventListener("pointerdown", onScrollbar, { passive: true });
     untrack(measure);
     onCleanup(() => {
@@ -642,7 +676,10 @@ export function PageBreadcrumb(props: {
       owner.removeEventListener("wheel", releasePin, true);
       owner.removeEventListener("touchmove", releasePin, true);
       owner.document.removeEventListener("keydown", onKeyScroll, true);
+      owner.document.removeEventListener("pointerdown", onOutlinePointer, true);
+      owner.document.removeEventListener("input", onOutlineInput, true);
       scroller.removeEventListener("pointerdown", onScrollbar);
+      setReadingScroll(false);
       setScrollAnchor(null);
     });
   });

@@ -630,6 +630,91 @@ it("follows scrolling: the trail tracks the outline block at the reading line an
   }
 });
 
+/** A scrollable outline whose row tops can be moved for scroll-follow tests. */
+function scrollableOutline(initialTops: Record<string, number>) {
+  const rect = (top: number, height: number): DOMRect => ({
+    x: 0, y: top, left: 0, top, width: 500, height, right: 500, bottom: top + height, toJSON: () => ({}),
+  } as DOMRect);
+  const scroller = document.createElement("div");
+  scroller.style.overflowY = "auto";
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1400 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
+  Object.defineProperty(scroller, "getBoundingClientRect", { configurable: true, value: () => rect(0, 300) });
+  const scope = document.createElement("div");
+  scroller.append(scope);
+  document.body.append(scroller);
+  const tops = new Map<string, number>();
+  const blocks = new Map<string, HTMLElement>();
+  for (const id of ["root", "child", "leaf", "sibling", "other"]) {
+    const block = document.createElement("div");
+    block.className = "ls-block";
+    block.dataset.blockId = id;
+    const row = document.createElement("div");
+    row.className = "block-main";
+    row.scrollIntoView = vi.fn();
+    Object.defineProperty(row, "getBoundingClientRect", {
+      configurable: true,
+      value: () => rect(tops.get(id) ?? 9999, 30),
+    });
+    block.append(row);
+    scope.append(block);
+    blocks.set(id, block);
+    tops.set(id, initialTops[id] ?? 9999);
+  }
+  const place = (next: Record<string, number>) => {
+    for (const [id, top] of Object.entries(next)) tops.set(id, top);
+    scroller.dispatchEvent(new Event("scroll"));
+  };
+  return { scroller, scope, blocks, place, dispose: () => scroller.remove() };
+}
+
+it("keeps following the reading line after a crumb click while a block is still selected", async () => {
+  fixture(); // leaf stays selected (a common reading state; clicking a crumb leaves it alone)
+  const outline = scrollableOutline({ root: -250, child: -140, leaf: -20, sibling: 80, other: 180 });
+  const { root, dispose } = renderBreadcrumb(vi.fn(), () => outline.scope);
+  const crumbs = () =>
+    [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")].map((crumb) => crumb.textContent?.trim());
+  try {
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Child", "Leaf"]));
+    root.querySelector<HTMLElement>(".page-breadcrumb-block[title='Root']")!.click();
+    expect(crumbs()).toEqual(["Root"]);
+    // The wheel releases the click pin; the stale leaf selection must not keep
+    // the trail pinned while the page scrolls on to a sibling.
+    window.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    outline.place({ root: -340, child: -230, leaf: -120, sibling: -10, other: 90 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Sibling"]));
+    // Touching a block hands the trail back to the caret/selection.
+    outline.blocks.get("sibling")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Child", "Leaf"]));
+  } finally {
+    dispose();
+    outline.dispose();
+  }
+});
+
+it("follows scrolling after a breadcrumb menu jump even with an active selection", async () => {
+  fixture();
+  const outline = scrollableOutline({ root: -250, child: -140, leaf: -20, sibling: 80, other: 180 });
+  const { root, dispose } = renderBreadcrumb(vi.fn(), () => outline.scope);
+  const crumbs = () =>
+    [...root.querySelectorAll<HTMLElement>(".page-breadcrumb-block")].map((crumb) => crumb.textContent?.trim());
+  try {
+    root.querySelector<HTMLElement>(".page-breadcrumb-block[title='Child']")!
+      .dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+    const menu = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".page-breadcrumb-menu");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    menu.querySelector<HTMLButtonElement>(".page-breadcrumb-menu-item[title='Sibling']")!.click();
+    outline.place({ root: -340, child: -230, leaf: -120, sibling: -10, other: 90 });
+    await vi.waitFor(() => expect(crumbs()).toEqual(["Root", "Sibling"]));
+  } finally {
+    dispose();
+    outline.dispose();
+  }
+});
+
 /** The trail's crumbs in order, the page first, each with the highlight colour it carries. */
 function trailTones(root: HTMLElement): (string | undefined)[] {
   return [...root.querySelectorAll<HTMLElement>(".page-breadcrumb .crumb")].map((crumb) =>
