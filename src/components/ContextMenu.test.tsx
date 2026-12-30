@@ -132,6 +132,39 @@ describe("BlockMenu — convert an outline into a grid (Show children as →)", 
     }
   });
 
+  it("positions scroll-mode submenus as fixed flyouts on hover", async () => {
+    load();
+    resetRightSidebarSettingForTests(false);
+    resetSplitOpenSettingForTests("top-right", null, true);
+    const dispose = mount(() => <ContextMenu />);
+    const heightDescriptor = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("ctx-menu")) return new DOMRect(100, 100, 200, 900);
+      if (this.classList.contains("ctx-submenu-menu")) return new DOMRect(0, 0, 180, 120);
+      if (this.classList.contains("ctx-submenu")) return new DOMRect(120, 300, 180, 28);
+      return new DOMRect(0, 0, 0, 0);
+    });
+    try {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 400 });
+      openContextMenu(10, 10, "leaf");
+      await vi.waitFor(() => expect(document.querySelector(".ctx-menu-scroll")).not.toBeNull());
+      const splitEntry = [...document.querySelectorAll<HTMLElement>(".ctx-item.ctx-submenu")]
+        .find((el) => el.querySelector(":scope > span")?.textContent?.trim() === "Open in split pane")!;
+      splitEntry.querySelector(":scope > span")!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      const submenu = splitEntry.querySelector<HTMLElement>(":scope > .ctx-submenu-menu")!;
+      expect(submenu.style.getPropertyValue("--ctx-submenu-left")).toBe("300px");
+      expect(submenu.style.getPropertyValue("--ctx-submenu-top")).toBe("274px");
+    } finally {
+      rectSpy.mockRestore();
+      if (heightDescriptor) Object.defineProperty(window, "innerHeight", heightDescriptor);
+      dispose();
+      closeContextMenu();
+      resetStore();
+      resetRightSidebarSettingForTests(true);
+      resetSplitOpenSettingForTests();
+    }
+  });
+
   it("offers Split block content and Convert to page on a writable block and splits from the page menu", () => {
     setDoc({
       byId: { b: node("b", "a\nb", null, []) },

@@ -116,6 +116,32 @@ export function placeSubmenu(
   return "over";
 }
 
+/** Viewport-clamped fixed coordinates for a submenu opened from a scrolling
+ *  context menu. Fixed positioning lets the submenu escape the menu's
+ *  overflow clip while still opening beside its parent row; when neither side
+ *  fits, the preferred side is clamped against the viewport edge instead of
+ *  falling back to an inline tree. */
+export function placeFixedSubmenu(
+  item: { left: number; right: number; top: number },
+  submenuWidth: number,
+  submenuHeight: number,
+  vw: number,
+  vh: number,
+  margin = 6,
+  rtl = false,
+): { left: number; top: number } {
+  const fits = (left: number) => left >= margin && left + submenuWidth <= vw - margin;
+  const preferred = rtl ? item.left - submenuWidth : item.right;
+  const opposite = rtl ? item.right : item.left - submenuWidth;
+  const left = fits(preferred)
+    ? preferred
+    : fits(opposite)
+      ? opposite
+      : Math.max(margin, Math.min(preferred, vw - margin - submenuWidth));
+  const top = Math.max(margin, Math.min(item.top - 4, vh - margin - submenuHeight));
+  return { left: Math.round(left), top: Math.round(top) };
+}
+
 export function ContextMenu(): JSX.Element {
   const close = (restoreFocus = true) => {
     const current = contextMenu();
@@ -131,6 +157,36 @@ export function ContextMenu(): JSX.Element {
   const [place, setPlace] = createSignal<{ left: number; top: number } | null>(null);
   const [submenuSide, setSubmenuSide] = createSignal<"right" | "left" | "over">("right");
   const [menuMaxHeight, setMenuMaxHeight] = createSignal<number | null>(null);
+
+  const positionScrollSubmenu = (owner: HTMLElement) => {
+    const el = menuEl;
+    if (!el || !el.classList.contains("ctx-menu-scroll")) return;
+    const sub = owner.querySelector<HTMLElement>(":scope > .ctx-submenu-menu");
+    if (!sub) return;
+    const sr = sub.getBoundingClientRect();
+    if (sr.width === 0 && sr.height === 0) return;
+    const rect = owner.getBoundingClientRect();
+    const viewport = viewportOf(el);
+    const pos = placeFixedSubmenu(rect, sr.width, sr.height, viewport.width, viewport.height, 6, isRtlContext(el));
+    sub.style.setProperty("--ctx-submenu-left", `${pos.left}px`);
+    sub.style.setProperty("--ctx-submenu-top", `${pos.top}px`);
+  };
+  const positionScrollSubmenuAt = (target: EventTarget | null) => {
+    const el = menuEl;
+    if (!el || !el.classList.contains("ctx-menu-scroll")) return;
+    const node = isHTMLElementNode(target) ? target : null;
+    const owner = node?.closest<HTMLElement>(".ctx-submenu");
+    if (!owner || !el.contains(owner)) return;
+    positionScrollSubmenu(owner);
+  };
+  const repositionScrollSubmenus = () => {
+    const el = menuEl;
+    if (!el || !el.classList.contains("ctx-menu-scroll")) return;
+    for (const owner of el.querySelectorAll<HTMLElement>(".ctx-submenu")) {
+      const sub = owner.querySelector<HTMLElement>(":scope > .ctx-submenu-menu");
+      if (sub && getComputedStyle(sub).display !== "none") positionScrollSubmenu(owner);
+    }
+  };
 
   // Viewport-aware placement. The menu opens at the click point, but a tall menu
   // opened low (e.g. "Delete namespace" near the sidebar bottom, GH nit) would
@@ -202,6 +258,9 @@ export function ContextMenu(): JSX.Element {
               visibility: place() ? "visible" : "hidden",
             }}
             onClick={(e) => e.stopPropagation()}
+            onPointerOver={(e) => positionScrollSubmenuAt(e.target)}
+            onFocusIn={(e) => positionScrollSubmenuAt(e.target)}
+            onScroll={() => repositionScrollSubmenus()}
             onKeyDown={(e) => {
               // Read the live signal, not `m()`: an inline field's Enter can
               // close the menu before this bubbled keydown arrives, and the

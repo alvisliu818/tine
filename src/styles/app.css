@@ -3510,8 +3510,10 @@ html[data-system-insets="native-viewport"] {
 }
 
 /* A menu taller than the viewport is capped by an inline max-height and scrolls
-   its own items. Submenus switch from overlay panels to inline sections so the
-   scrolling container never clips them. */
+   its own items. Submenus stay normal floating panels, but switch to fixed
+   positioning so the scrolling menu never clips them; ContextMenu measures the
+   hovered/focused submenu and sets --ctx-submenu-left/top to keep it beside its
+   parent row and inside the viewport. */
 .ctx-menu-scroll {
   overflow-y: auto;
   overflow-x: hidden;
@@ -3520,16 +3522,21 @@ html[data-system-insets="native-viewport"] {
 
 .ctx-menu-scroll .ctx-submenu-menu {
   display: none;
-  position: static;
+  position: fixed;
+  left: var(--ctx-submenu-left, 0px);
+  top: var(--ctx-submenu-top, 0px);
   visibility: visible;
-  min-width: 0;
-  margin: 0 0 0 12px;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--border-color);
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
+  min-width: 160px;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  background: var(--bg-primary);
 }
 
 .ctx-menu-scroll .ctx-submenu:hover > .ctx-submenu-menu,
@@ -3605,13 +3612,14 @@ html[data-system-insets="native-viewport"] {
   visibility: visible;
 }
 
-/* Side chosen by `placeSubmenu`, once per menu (GH #471). */
-.ctx-menu[data-submenu-side="left"] .ctx-submenu-menu {
+/* Side chosen by `placeSubmenu`, once per menu (GH #471). Scroll-mode menus
+   position each fixed submenu from JS instead. */
+.ctx-menu:not(.ctx-menu-scroll)[data-submenu-side="left"] .ctx-submenu-menu {
   left: auto;
   right: 100%;
 }
 
-.ctx-menu[data-submenu-side="over"] .ctx-submenu-menu {
+.ctx-menu:not(.ctx-menu-scroll)[data-submenu-side="over"] .ctx-submenu-menu {
   left: 0;
   right: auto;
   top: 100%;

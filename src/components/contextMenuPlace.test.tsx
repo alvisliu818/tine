@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextMenuMaxHeight, placeContextMenu, placeSubmenu } from "./ContextMenu";
+import { contextMenuMaxHeight, placeContextMenu, placeFixedSubmenu, placeSubmenu } from "./ContextMenu";
 
 // Viewport-aware menu placement (the "Delete namespace" nit: a tall menu opened
 // low in the sidebar spilled off the bottom and clipped its items). Margin = 6.
@@ -85,5 +85,34 @@ describe("placeSubmenu", () => {
 
   it("prefers left over overlaying whenever the left side has room", () => {
     expect(side(170, 160, 340)).toBe("left");
+  });
+});
+
+describe("placeFixedSubmenu", () => {
+  const item = { left: 120, right: 300, top: 300 };
+  const placeFixed = (width: number, height: number, vw = VW, vh = VH, rtl = false) =>
+    placeFixedSubmenu(item, width, height, vw, vh, 6, rtl);
+
+  it("opens right beside the row when it fits", () => {
+    expect(placeFixed(180, 120)).toEqual({ left: 300, top: 296 });
+  });
+
+  it("flips to the left when the right edge would leave the window", () => {
+    // 900 + 180 = 1080 > 994, while 800 - 180 = 620 fits.
+    expect(placeFixedSubmenu({ left: 800, right: 900, top: 300 }, 180, 120, VW, VH)).toEqual({ left: 620, top: 296 });
+  });
+
+  it("prefers physical left in RTL and flips right when left has no room", () => {
+    expect(placeFixed(180, 120, VW, VH, true).left).toBe(300);
+    expect(placeFixedSubmenu({ left: 400, right: 500, top: 300 }, 180, 120, VW, VH, 6, true).left).toBe(220);
+  });
+
+  it("clamps narrow viewports horizontally instead of overlaying inline", () => {
+    expect(placeFixed(180, 120, 320, VH)).toEqual({ left: 134, top: 296 });
+    expect(placeFixed(180, 120, 160, VH)).toEqual({ left: 6, top: 296 });
+  });
+
+  it("clamps the top so the submenu stays above the bottom margin", () => {
+    expect(placeFixed(180, 160, 1000, 400)).toEqual({ left: 300, top: 234 });
   });
 });
