@@ -148,6 +148,32 @@ function stripWs(line: string, n: number): string {
   return line.slice(i);
 }
 
+/** Strip at most `n` leading whitespace characters from every line; relative
+ *  indentation inside a fenced/literal block stays untouched. */
+function dedentLines(lines: readonly string[], n: number): string[] {
+  return lines.map((line) => stripWs(line, n));
+}
+
+/** Parser literal containers this outline parser keeps whole: everything except
+ *  fenced code, which is consumed explicitly so indented fences stay aligned. */
+function keepParserLiteralRange(value: string): boolean {
+  const text = value.trimStart();
+  const allowed = (candidate: string) =>
+    !candidate.startsWith("```") && !candidate.startsWith("~~~")
+    && (candidate.startsWith("<") || candidate.startsWith("$$") || candidate.startsWith("\\") || candidate.startsWith("#+"));
+  if (allowed(text)) return true;
+  const marker = /^(?:[-+*]|\d+[.)])\s+/.exec(text);
+  return marker ? allowed(text.slice(marker[0].length)) : false;
+}
+
+/** UTF-16 ranges of non-fence literal blocks (HTML, math, #+ blocks, escapes). */
+function nonFenceLiteralRanges(text: string, format: Format): [number, number][] {
+  const toUtf16 = utf8ToUtf16Cursor(text);
+  return blockRegions(text, format).literals
+    .filter(([a, b]) => keepParserLiteralRange(text.slice(toUtf16(a), toUtf16(b))))
+    .map(([a, b]) => [toUtf16(a), toUtf16(b)]);
+}
+
 interface Frame {
   col: number; // indentation of this node's marker / first char
   contentStart: number; // column a continuation line must reach to join this node
@@ -172,15 +198,8 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
   // Fenced code is parsed explicitly below (the parser's document ranges can
   // get out of phase around fences indented under list items); keep only the
   // other literal containers it reports.
-  const literals = blockRegions(normalized, format).literals.filter(([a, b]) => {
-    const text = normalized.slice(toUtf16(a), toUtf16(b)).trimStart();
-    const allowed = (value: string) =>
-      !value.startsWith("```") && !value.startsWith("~~~")
-      && (value.startsWith("<") || value.startsWith("$$") || value.startsWith("\\") || value.startsWith("#+"));
-    if (allowed(text)) return true;
-    const marker = /^(?:[-+*]|\d+[.)])\s+/.exec(text);
-    return marker ? allowed(text.slice(marker[0].length)) : false;
-  });
+  const literals = blockRegions(normalized, format).literals
+    .filter(([a, b]) => keepParserLiteralRange(normalized.slice(toUtf16(a), toUtf16(b))));
   const starts = [0];
   const utf8 = new TextEncoder();
   for (const line of lines) starts.push(starts.at(-1)! + utf8.encode(line).length + 1);
@@ -235,22 +254,13 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
       const raw = rawLines.join("\n");
       const indent = leadingWs(line);
       const top = stack.at(-1);
-      const listParent = nearestListFrame();
       if (top?.kind === "bullet" && !sawBlank && indent >= top.contentStart && !options.splitItemContent) {
         top.node.raw += "\n" + raw;
-      } else if (
-        listParent &&
-        (listParent.kind === "ordered" || options.splitItemContent) &&
-        indent > listParent.col
-      ) {
-        const node: OutlineNode = {
-          raw: rawLines.map((l) => stripWs(l, listParent.contentStart)).join("\n"),
-          children: [],
-        };
-        place(indent, node);
-        stack.push({ col: indent, contentStart: indent, kind: "block", node });
       } else {
-        const node: OutlineNode = { raw, children: [] };
+        const blockRaw = options.splitItemContent || (top && top.col < indent)
+          ? dedentLines(rawLines, indent).join("\n")
+          : raw;
+        const node: OutlineNode = { raw: blockRaw, children: [] };
         place(indent, node);
         stack.push({ col: indent, contentStart: indent, kind: "block", node });
       }
@@ -269,22 +279,13 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
       const raw = rawLines.join("\n");
       const indent = leadingWs(line);
       const top = stack.at(-1);
-      const listParent = nearestListFrame();
       if (top?.kind === "bullet" && !sawBlank && indent >= top.contentStart && !options.splitItemContent) {
         top.node.raw += "\n" + raw;
-      } else if (
-        listParent &&
-        (listParent.kind === "ordered" || options.splitItemContent) &&
-        indent > listParent.col
-      ) {
-        const node: OutlineNode = {
-          raw: rawLines.map((l) => stripWs(l, listParent.contentStart)).join("\n"),
-          children: [],
-        };
-        place(indent, node);
-        stack.push({ col: indent, contentStart: indent, kind: "block", node });
       } else {
-        const node: OutlineNode = { raw, children: [] };
+        const blockRaw = options.splitItemContent || (top && top.col < indent)
+          ? dedentLines(rawLines, indent).join("\n")
+          : raw;
+        const node: OutlineNode = { raw: blockRaw, children: [] };
         place(indent, node);
         stack.push({ col: indent, contentStart: indent, kind: "block", node });
       }
@@ -540,9 +541,45 @@ function literalSpans(text: string, format: Format): [number, number][] {
   });
 }
 
+/** Whether non-literal lines have more than one indentation level. Fenced and
+ *  other literal payloads are skipped, except that the opener's own outer
+ *  indentation is the level of its block; payload indentation never counts. */
+function hasIndentedOutline(text: string, format: Format): boolean {
+  const literals = nonFenceLiteralRanges(text, format);
+  const lines = text.split("\n");
+  const starts = [0];
+  for (const line of lines) starts.push(starts[starts.length - 1] + line.length + 1);
+  const indents = new Set<number>();
+  let skipUntil = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = starts[i];
+    if (start < skipUntil || !line.trim()) continue;
+    const indent = leadingWs(line);
+    const contentAt = start + indent;
+    const literal = literals.find(([a, b]) => a <= contentAt && contentAt < b);
+    if (literal) {
+      indents.add(indent);
+      skipUntil = literal[1];
+      continue;
+    }
+    const fence = fenceOpener(line);
+    if (fence) {
+      indents.add(indent);
+      let next = i + 1;
+      while (next < lines.length && !fenceCloser(lines[next], fence)) next++;
+      skipUntil = next < lines.length ? starts[next] + lines[next].length + 1 : Number.POSITIVE_INFINITY;
+      continue;
+    }
+    indents.add(indent);
+  }
+  return indents.size > 1;
+}
+
 /** The blocks pasted plain text makes, or null when it should be inserted as text: an outline when a
- *  non-literal line starts a bullet/heading, else the blank-line-separated paragraphs when a break
- *  lies outside literal source, else null. At most `OUTLINE_MAX_SOURCE_CHARS` is considered. */
+ *  non-literal line starts a bullet/heading or indentation defines outline levels, else the
+ *  blank-line-separated paragraphs when a break lies outside literal source, else null. At most
+ *  `OUTLINE_MAX_SOURCE_CHARS` is considered. */
 export function pastedPlainBlocks(text: string, format: Format): OutlineNode[] | null {
   text = text.replace(/\r\n?/g, "\n");
   const spans = literalSpans(text, format);
@@ -551,6 +588,7 @@ export function pastedPlainBlocks(text: string, format: Format): OutlineNode[] |
   for (const hit of text.matchAll(marker)) {
     if (!literalAt(hit.index + hit[0].length - hit[0].trimStart().length)) return parseOutline(text, format, { splitItemContent: true });
   }
+  if (hasIndentedOutline(text, format)) return parseOutline(text, format, { splitItemContent: true });
   const paragraphs: OutlineNode[] = [];
   let from = 0;
   for (const hit of text.matchAll(PARAGRAPH_BREAK)) {

@@ -453,6 +453,58 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("turns indented pasted plain text into an outline hierarchy", () => {
+    const text = ["Root", "  Child A", "    Grandchild", "  Child B", "Root 2"].join("\n");
+    expect(pastedPlainBlocks(text, "md")).toEqual([
+      {
+        raw: "Root",
+        children: [
+          { raw: "Child A", children: [{ raw: "Grandchild", children: [] }] },
+          { raw: "Child B", children: [] },
+        ],
+      },
+      { raw: "Root 2", children: [] },
+    ]);
+    expect(pastedPlainBlocks("Root\n\tChild\n\t\tGrand\nSibling", "md")).toEqual([
+      { raw: "Root", children: [{ raw: "Child", children: [{ raw: "Grand", children: [] }] }] },
+      { raw: "Sibling", children: [] },
+    ]);
+  });
+
+  it("keeps fenced code indentation literal while its outer indentation nests the block", () => {
+    const text = [
+      "Root",
+      "  ```python",
+      "  a = 1",
+      "      b = 2",
+      "  ```",
+      "  After code",
+    ].join("\n");
+    expect(pastedPlainBlocks(text, "md")).toEqual([
+      {
+        raw: "Root",
+        children: [
+          { raw: "```python\na = 1\n    b = 2\n```", children: [] },
+          { raw: "After code", children: [] },
+        ],
+      },
+    ]);
+    expect(pastedPlainBlocks("```python\n    a = 1\n        b = 2\n```", "md")).toBeNull();
+    expect(pastedPlainBlocks("Root\n  ```md\n  - inside\n    - deeper\n  ```", "md")).toEqual([
+      {
+        raw: "Root",
+        children: [{ raw: "```md\n- inside\n  - deeper\n```", children: [] }],
+      },
+    ]);
+  });
+
+  it("keeps indentation hierarchy across blank lines in pasted plain text", () => {
+    expect(pastedPlainBlocks("Root\n\n  Child\n\nSibling", "md")).toEqual([
+      { raw: "Root", children: [{ raw: "Child", children: [] }] },
+      { raw: "Sibling", children: [] },
+    ]);
+  });
+
   it("nests headings and following content into an outline parent-child tree", () => {
     // Markdown with headings + paragraphs + a `- ` list, intermixed. Each
     // heading owns the content until the next heading of the same or higher

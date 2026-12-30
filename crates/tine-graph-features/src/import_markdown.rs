@@ -2117,6 +2117,22 @@ enum OutlineItem {
     Indented { indent: usize, block: BlockDto },
 }
 
+fn outline_item_indent(item: &OutlineItem) -> Option<usize> {
+    match item {
+        OutlineItem::Block(_) => Some(0),
+        OutlineItem::Indented { indent, .. } => Some(*indent),
+        OutlineItem::Heading { .. } => None,
+    }
+}
+
+fn push_outline_block(items: &mut Vec<OutlineItem>, indent: usize, block: BlockDto) {
+    if indent == 0 {
+        items.push(OutlineItem::Block(block));
+    } else {
+        items.push(OutlineItem::Indented { indent, block });
+    }
+}
+
 fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) -> Vec<BlockDto> {
     let mut out = Vec::new();
     while *at < items.len() {
@@ -2133,10 +2149,8 @@ fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) 
                     ..Default::default()
                 });
             }
-            OutlineItem::Indented { .. } => out.extend(take_indented_items(items, at, 0)),
-            OutlineItem::Block(block) => {
-                out.push(block.clone());
-                *at += 1;
+            OutlineItem::Block(_) | OutlineItem::Indented { .. } => {
+                out.extend(take_indented_items(items, at, 0));
             }
         }
     }
@@ -2145,18 +2159,18 @@ fn build_outline_items(items: &[OutlineItem], at: &mut usize, parent_level: u8) 
 
 fn take_indented_items(items: &[OutlineItem], at: &mut usize, min_indent: usize) -> Vec<BlockDto> {
     let mut out = Vec::new();
-    while *at < items.len() {
-        let OutlineItem::Indented { indent, block, .. } = &items[*at] else {
-            break;
-        };
-        if *indent < min_indent {
+    while let Some(indent) = items.get(*at).and_then(outline_item_indent) {
+        if indent < min_indent {
             break;
         }
-        let base = *indent;
-        let mut node = block.clone();
+        let base = indent;
+        let mut node = match &items[*at] {
+            OutlineItem::Block(block) | OutlineItem::Indented { block, .. } => block.clone(),
+            OutlineItem::Heading { .. } => unreachable!(),
+        };
         *at += 1;
-        if let Some(OutlineItem::Indented { indent: next, .. }) = items.get(*at) {
-            if *next > base {
+        if let Some(next) = items.get(*at).and_then(outline_item_indent) {
+            if next > base {
                 node.children = take_indented_items(items, at, base + 1);
             }
         }
@@ -2212,25 +2226,61 @@ fn document_containers(body: &str) -> Vec<(usize, usize)> {
 fn has_markdown_outline_markers(body: &str) -> bool {
     let body = without_leading_blank_lines(body);
     let containers = document_containers(body);
+    let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        let text = line.trim_end_matches(['\r', '\n']);
-        if containers
+        lines.push((start, line.trim_end_matches(['\r', '\n'])));
+    }
+    let mut indents: Vec<usize> = Vec::new();
+    let mut li = 0usize;
+    while li < lines.len() {
+        let (start, text) = lines[li];
+        if let Some(&(from, to)) = containers
             .iter()
-            .any(|(from, to)| *from <= start && start < *to)
+            .find(|(from, to)| *from <= start && start < *to)
         {
+            let first_line = li == 0 || {
+                let previous_start = lines[li - 1].0;
+                previous_start < from || previous_start >= to
+            };
+            if first_line {
+                if markdown_list_marker(text).is_some() {
+                    return true;
+                }
+                if !text.trim().is_empty() {
+                    indents.push(leading_ws_len(text));
+                }
+            }
+            li += 1;
             continue;
         }
-        if markdown_heading_level(text).is_some() {
+        if let Some((fence_char, fence_len)) = markdown_fence_opener(text) {
+            indents.push(leading_ws_len(text));
+            li += 1;
+            while li < lines.len() {
+                let closes = markdown_fence_closer(lines[li].1, fence_char, fence_len);
+                li += 1;
+                if closes {
+                    break;
+                }
+            }
+            continue;
+        }
+        if text.trim().is_empty() {
+            li += 1;
+            continue;
+        }
+        if markdown_heading_level(text).is_some() || markdown_list_marker(text).is_some() {
             return true;
         }
-        if markdown_list_marker(text).is_some() {
-            return true;
-        }
+        indents.push(leading_ws_len(text));
+        li += 1;
     }
-    false
+    indents
+        .first()
+        .is_some_and(|first| indents.iter().any(|indent| indent != first))
 }
 
 #[derive(Clone, Copy)]
@@ -2304,22 +2354,32 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     .filter(|frame| indent > frame.col)
                 {
                     flush_outline_paragraph(&mut paragraph, &mut items);
-                    items.push(OutlineItem::Indented {
+                    push_outline_block(
+                        &mut items,
                         indent,
-                        block: BlockDto {
+                        BlockDto {
                             raw: dedent_lines(&raw, frame.content_start),
                             ..Default::default()
                         },
-                    });
+                    );
                     li = next;
                     continue;
                 }
                 flush_outline_paragraph(&mut paragraph, &mut items);
                 list_stack.clear();
-                items.push(OutlineItem::Block(BlockDto {
-                    raw,
-                    ..Default::default()
-                }));
+                let raw = if indent > 0 {
+                    dedent_lines(&raw, indent)
+                } else {
+                    raw
+                };
+                push_outline_block(
+                    &mut items,
+                    indent,
+                    BlockDto {
+                        raw,
+                        ..Default::default()
+                    },
+                );
                 li = next;
                 continue;
             }
@@ -2437,7 +2497,9 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             let stripped = strip_leading_ws(text, frame.content_start);
             if is_logseq_block_metadata(stripped) {
                 flush_outline_paragraph(&mut paragraph, &mut items);
-                if let OutlineItem::Indented { block, .. } = &mut items[frame.index] {
+                if let OutlineItem::Indented { block, .. } | OutlineItem::Block(block) =
+                    &mut items[frame.index]
+                {
                     block.raw.push('\n');
                     block.raw.push_str(stripped.trim());
                 }
@@ -2461,24 +2523,26 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     );
                     next += 1;
                 }
-                items.push(OutlineItem::Indented {
+                push_outline_block(
+                    &mut items,
                     indent,
-                    block: BlockDto {
+                    BlockDto {
                         raw: rows.join("\n"),
                         ..Default::default()
                     },
-                });
+                );
                 li = next;
                 continue;
             }
             if let Some((fence_char, fence_len)) = markdown_fence_opener(stripped) {
                 // A fenced code block indented under a list item is one child
-                // block, not one child per code line.
-                let mut code_lines = vec![stripped.trim_end().to_owned()];
+                // block, not one child per code line. Dedent only the fence's
+                // outer level; code indentation inside the fence is preserved.
+                let mut code_lines = vec![text.trim_end().to_owned()];
                 let mut next = li + 1;
                 while next < lines.len() {
                     let line = lines[next].1;
-                    code_lines.push(strip_leading_ws(line, frame.content_start).to_owned());
+                    code_lines.push(line.to_owned());
                     let closes = markdown_fence_closer(line, fence_char, fence_len);
                     next += 1;
                     if closes {
@@ -2490,23 +2554,47 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     next += 1;
                 }
                 drop_consumed_containers(&mut containers, start, next, &lines);
-                items.push(OutlineItem::Indented {
+                push_outline_block(
+                    &mut items,
                     indent,
-                    block: BlockDto {
-                        raw: code_lines.join("\n"),
+                    BlockDto {
+                        raw: dedent_lines(&code_lines.join("\n"), indent),
                         ..Default::default()
                     },
-                });
+                );
                 li = next;
                 continue;
             }
-            items.push(OutlineItem::Indented {
+            if stripped.trim_start().starts_with('>') {
+                let mut rows = vec![stripped.trim().to_owned()];
+                let mut next = li + 1;
+                while next < lines.len() && leading_ws_len(lines[next].1) > frame.col {
+                    let rest = strip_leading_ws(lines[next].1, frame.content_start);
+                    if !rest.trim_start().starts_with('>') {
+                        break;
+                    }
+                    rows.push(rest.trim().to_owned());
+                    next += 1;
+                }
+                push_outline_block(
+                    &mut items,
+                    indent,
+                    BlockDto {
+                        raw: rows.join("\n"),
+                        ..Default::default()
+                    },
+                );
+                li = next;
+                continue;
+            }
+            push_outline_block(
+                &mut items,
                 indent,
-                block: BlockDto {
-                    raw: stripped.trim_end().to_owned(),
+                BlockDto {
+                    raw: stripped.trim().to_owned(),
                     ..Default::default()
                 },
-            });
+            );
             li += 1;
             continue;
         }
@@ -2528,10 +2616,44 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 next += 1;
             }
             drop_consumed_containers(&mut containers, start, next, &lines);
-            items.push(OutlineItem::Block(BlockDto {
-                raw: code_lines.join("\n"),
-                ..Default::default()
-            }));
+            let raw = if indent > 0 {
+                dedent_lines(&code_lines.join("\n"), indent)
+            } else {
+                code_lines.join("\n")
+            };
+            push_outline_block(
+                &mut items,
+                indent,
+                BlockDto {
+                    raw,
+                    ..Default::default()
+                },
+            );
+            li = next;
+            continue;
+        }
+        if markdown_table_row(text)
+            && li + 1 < lines.len()
+            && markdown_table_delimiter(lines[li + 1].1)
+        {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            let mut next = li + 1;
+            let mut rows = vec![text.trim().to_owned()];
+            while next < lines.len()
+                && markdown_table_row(lines[next].1)
+                && markdown_list_marker(lines[next].1).is_none()
+            {
+                rows.push(lines[next].1.trim().to_owned());
+                next += 1;
+            }
+            push_outline_block(
+                &mut items,
+                indent,
+                BlockDto {
+                    raw: rows.join("\n"),
+                    ..Default::default()
+                },
+            );
             li = next;
             continue;
         }
@@ -2541,6 +2663,44 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 level,
                 raw: text.trim().to_owned(),
             });
+            li += 1;
+            continue;
+        }
+        if text.trim_start_matches([' ', '\t']).starts_with('>') {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            let mut next = li + 1;
+            let mut rows = vec![text.trim().to_owned()];
+            while next < lines.len()
+                && !lines[next].1.trim().is_empty()
+                && lines[next]
+                    .1
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('>')
+            {
+                rows.push(lines[next].1.trim().to_owned());
+                next += 1;
+            }
+            push_outline_block(
+                &mut items,
+                indent,
+                BlockDto {
+                    raw: rows.join("\n"),
+                    ..Default::default()
+                },
+            );
+            li = next;
+            continue;
+        }
+        if indent > 0 {
+            flush_outline_paragraph(&mut paragraph, &mut items);
+            push_outline_block(
+                &mut items,
+                indent,
+                BlockDto {
+                    raw: text.trim().to_owned(),
+                    ..Default::default()
+                },
+            );
             li += 1;
             continue;
         }
@@ -4283,6 +4443,86 @@ mod tests {
         assert!(page.contains("    code  \n"), "{page}");
         assert!(!page.contains("Kept heading   "), "{page}");
         assert!(!page.contains("prose with edges  "), "{page}");
+    }
+
+    #[test]
+    fn tab_indented_plain_lines_and_mixed_lists_build_one_outline_tree() {
+        let blocks = import_body_blocks("Root\n\tChild\n  - listed\n    Listed detail\n\tGrand\n");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw, "Root");
+        assert_eq!(blocks[0].children.len(), 2);
+        assert_eq!(blocks[0].children[0].raw, "Child");
+        assert_eq!(blocks[0].children[0].children[0].raw, "listed");
+        assert_eq!(
+            blocks[0].children[0].children[0].children[0].raw,
+            "Listed detail"
+        );
+        assert_eq!(blocks[0].children[1].raw, "Grand");
+    }
+
+    #[test]
+    fn indented_plain_markdown_imports_as_an_outline_hierarchy() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("indent.md");
+        fs::write(
+            &source,
+            "Root\n  Child A\n    Grandchild\n  Child B\nRoot 2\n\nRoot 3\n  ```python\n  a = 1\n      b = 2\n  ```\n  After fence\n",
+        )
+        .unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Indented"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Indented");
+        let doc = tine_core::doc::parse(&page);
+        let raw = |block: &tine_core::doc::DocBlock| block.raw().to_owned();
+        assert_eq!(doc.roots.len(), 3, "{page}");
+        assert_eq!(raw(&doc.roots[0]), "Root");
+        let root_children: Vec<&str> = doc.roots[0].children.iter().map(|b| b.raw()).collect();
+        assert_eq!(root_children, ["Child A", "Child B"]);
+        assert_eq!(raw(&doc.roots[0].children[0].children[0]), "Grandchild");
+        assert_eq!(raw(&doc.roots[1]), "Root 2");
+        let third = &doc.roots[2];
+        assert_eq!(raw(third), "Root 3");
+        assert_eq!(raw(&third.children[0]), "```python\na = 1\n    b = 2\n```");
+        assert_eq!(raw(&third.children[1]), "After fence");
+    }
+
+    #[test]
+    fn fenced_code_indentation_alone_does_not_rewrite_the_import() {
+        let fixture = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("fence.md");
+        let source_body = "```python\n    a = 1\n        b = 2\n```\n";
+        fs::write(&source, source_body).unwrap();
+        let result = import_markdown_file_as_with_progress(
+            &fixture.store,
+            &fixture.host,
+            &fixture.graph_root,
+            &source,
+            Some("Fence"),
+            None,
+            ImportTrimOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.pages_imported, 1, "{result:?}");
+        let page = page_text(&fixture, "Fence");
+        assert!(
+            page.contains("```python\n    a = 1\n        b = 2\n```"),
+            "{page}"
+        );
+        // Fenced payload indentation is not turned into outline bullets/levels.
+        assert!(!page.contains("- ```"), "{page}");
     }
 
     #[test]
