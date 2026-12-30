@@ -121,6 +121,29 @@ fn visible_body_only_removes_canonical_org_properties() {
 }
 
 #[test]
+fn visible_body_keeps_indented_literal_after_removing_leading_properties() {
+    for nl in ["\n", "\r\n"] {
+        let body = "                                                    #+BEGIN_QUERY\n                                                    {:title \"All files operate log\"}\n                                                    #+END_QUERY";
+        let raw = format!(
+            "query-sort-by:: date{nl}                                                    query-sort-desc:: true{nl}{body}"
+        );
+        let regions = parse(&raw, false);
+        assert_eq!(regions.properties.len(), 2);
+        assert_eq!(regions.literals.len(), 1);
+        let visible = regions.apply(&raw, false, Edit::Visible).unwrap();
+        assert_eq!(visible, body);
+        let after = parse(&visible, false);
+        assert_eq!(after.literals.len(), 1);
+        assert_eq!(after.literals[0].slice(&visible), body.trim_start());
+        // The real page projection path builds the same Visible body (and used
+        // to hit the I-4 literal assertion while opening this page).
+        let doc = tine_core::DocBlock::new(raw.clone());
+        assert_eq!(doc.property("query-sort-desc").as_deref(), Some("true"));
+        assert_eq!(doc.visible_text(), body);
+    }
+}
+
+#[test]
 fn structural_edits_preserve_literals_and_reparse() {
     for org in [false, true] {
         let code = if org {

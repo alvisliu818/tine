@@ -42,7 +42,7 @@ pub fn is_linkable_property_separator(ch: char) -> bool {
     ch == ',' || ch == '，'
 }
 
-use crate::lsdoc_block_parse::{block_lead, first_line_end, Coords};
+use crate::lsdoc_block_parse::{block_lead, first_line_end, trim_block_start, Coords};
 use crate::page_filename as reference_filename;
 pub use crate::swallowed_rows::{extend_author_facet, strip_swallowed_rows};
 
@@ -1376,18 +1376,23 @@ impl BlockRegions {
             );
             // Literal payload bytes remain identical. Edits may move their offsets,
             // so compare source slices rather than stale absolute coordinates.
-            let before_literals: Vec<_> = self
-                .literals
-                .iter()
-                .map(|r| r.slice(raw).trim_end_matches(['\r', '\n']))
-                .collect();
-            let after_literals: Vec<_> = after
-                .literals
-                .iter()
-                .map(|r| r.slice(&out).trim_end_matches(['\r', '\n']))
-                .collect();
+            // Removing leading properties can leave the next line's indentation at
+            // the new block boundary. `parse` trims that boundary indentation via
+            // `block_lead`, so the reparsed literal span starts at the payload while
+            // the original span included the old line indentation. Compare payloads
+            // under the same leading-boundary trim; the bytes themselves are still
+            // present before the literal in `out`.
+            let literals = |r: &BlockRegions, source: &str| -> Vec<String> {
+                r.literals
+                    .iter()
+                    .map(|r| {
+                        trim_block_start(r.slice(source).trim_end_matches(['\r', '\n'])).to_owned()
+                    })
+                    .collect()
+            };
             debug_assert_eq!(
-                before_literals, after_literals,
+                literals(self, raw),
+                literals(&after, &out),
                 "I-4: structural edits preserve parser-owned literals"
             );
         }
