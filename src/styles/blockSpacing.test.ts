@@ -28,6 +28,13 @@ describe("block bullet and background spacing", () => {
     expect(pixels(ordered, "min-width") + pixels(ordered, "margin-right")).toBe(22);
   });
 
+  it("aligns an ordinal's leading digit with the dot column without moving text", () => {
+    const order = ruleBody(".bullet-order");
+
+    expect(order).toMatch(/position:\s*relative/);
+    expect(pixels(order, "inset-inline-start")).toBe(3);
+  });
+
   it("keeps highlighted text aligned while limiting the background overhang to 4px", () => {
     const highlighted = ruleBody(".block-content.has-bg");
     expect(highlighted).toMatch(/padding:\s*1px 4px/);

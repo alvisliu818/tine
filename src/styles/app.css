@@ -3753,6 +3753,11 @@ html[data-system-insets="native-viewport"] {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+  /* Center the ordinal in its 18px slot, then nudge it toward the bullet
+     column: the wider "1." label's leading digit otherwise starts left of the
+     6px dot (the two markers keep the same 22px text track). */
+  position: relative;
+  inset-inline-start: 3px;
 }
 
 .journal-title {
