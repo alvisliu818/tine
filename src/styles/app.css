@@ -9447,6 +9447,17 @@ html.tine-embed-shading-accent .embed-block {
   overflow-y: auto;
   padding: 6px;
 }
+/* Before any results exist the empty results box still had its 6px vertical
+   padding, leaving two separated rules under the input (its own border-bottom
+   plus the footer's border-top). Collapse an empty box and let the input rule
+   be the only divider. */
+.switcher-results:empty {
+  display: none;
+}
+.switcher-results:empty + .switcher-syntax,
+.switcher-results:empty + .switcher-footer {
+  border-top: none;
+}
 
 .switcher-row {
   display: flex;

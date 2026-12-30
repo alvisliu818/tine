@@ -4,10 +4,11 @@ import { createSignal, Show } from "solid-js";
 import { backend } from "./backend";
 import { toolbarActions, saveToolbarChoice } from "./toolbarChoice";
 import { createToolbarLayout } from "./toolbarLayout";
+import { resetToolbarButtonsInMenuForTests } from "./toolbarMenuSetting";
 import { mainPaneRouter, resetTabsToJournals } from "./router";
 
 let dispose = () => {};
-afterEach(async () => { dispose(); resetTabsToJournals(); saveToolbarChoice(null); await Promise.resolve(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.documentElement.style.fontSize = ""; document.body.innerHTML = ""; });
+afterEach(async () => { dispose(); resetTabsToJournals(); saveToolbarChoice(null); resetToolbarButtonsInMenuForTests(false); await Promise.resolve(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.documentElement.style.fontSize = ""; document.body.innerHTML = ""; });
 
 it("measures once per resize, visits each button once, and disconnects; navigation does no work", () => {
   vi.spyOn(backend(), "setAppString").mockResolvedValue();
@@ -35,6 +36,27 @@ it("measures once per resize, visits each button once, and disconnects; navigati
   expect(reads).toHaveBeenCalledTimes(toolbarActions.length);
   dispose(); dispose = () => {};
   expect(disconnect).toHaveBeenCalledTimes(1);
+});
+
+it("one-switch menu mode hides every action without measuring and puts them all in the menu", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let placement!: ReturnType<typeof createToolbarLayout>["placement"];
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => {
+    const layout = createToolbarLayout(() => ({ available: toolbarActions.map(action => action.id), workspace: false, tabs: false, windowControls: false, navigationAtBottom: false }));
+    placement = layout.placement;
+    return <header class="topbar" ref={layout.ref}><div class="topbar-left" /><div class="topbar-right">
+      {toolbarActions.map(action => <button data-toolbar-action={action.id} style={layout.style(action.id)} />)}
+      <div class="topbar-overflow" />
+    </div></header>;
+  }, host);
+  resetToolbarButtonsInMenuForTests(true);
+  expect(host.querySelector<HTMLElement>('[data-toolbar-action="calendar"]')!.style.display).toBe("none");
+  expect(host.querySelector<HTMLElement>('[data-toolbar-action="sidebar"]')!.style.display).toBe("none");
+  expect(placement().bar).toEqual([]);
+  expect(placement().menu).toEqual(expect.arrayContaining(["sidebar", "search", "back", "forward", "calendar", "journals", "theme", "flatten", "settings", "minimize", "maximize", "close"]));
+  resetToolbarButtonsInMenuForTests(false);
+  expect(placement().menu).not.toContain("sidebar");
 });
 
 it("carries tab-strip and window-control changes without measuring the container again", () => {

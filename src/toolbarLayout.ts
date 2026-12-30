@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
-import { placeToolbarActions, toolbarActions, toolbarChoice, type ToolbarActionId, type ToolbarPlacement } from "./toolbarChoice";
+import { placeToolbarActions, placeToolbarActionsInMenu, toolbarActions, toolbarChoice, type ToolbarActionId, type ToolbarPlacement } from "./toolbarChoice";
+import { toolbarButtonsInMenu } from "./toolbarMenuSetting";
 import { documentOf, windowOf, newResizeObserver } from "./windowRealm";
 
 /** One owner of topbar action placement. One ResizeObserver measurement per
@@ -16,6 +17,10 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
     const options = availability();
     const controls = root.querySelector<HTMLElement>(".win-controls");
     const choice = toolbarChoice();
+    if (toolbarButtonsInMenu()) {
+      setPlacement(placeToolbarActionsInMenu(choice, options.available));
+      return;
+    }
     const win = windowOf(root);
     let budget = 0;
     const costs: Partial<Record<ToolbarActionId, number>> = {};
@@ -79,7 +84,7 @@ export function createToolbarLayout(availability: () => { available: ToolbarActi
     observer?.observe(root);
     onCleanup(() => observer?.disconnect());
   });
-  createEffect(() => { toolbarChoice(); availability(); untrack(measure); });
+  createEffect(() => { toolbarChoice(); toolbarButtonsInMenu(); availability(); untrack(measure); });
   const style = (id: ToolbarActionId): JSX.CSSProperties => ({
     display: visible().has(id) ? undefined : "none",
   });

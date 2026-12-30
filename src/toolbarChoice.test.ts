@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { decodeToolbarChoice, placeToolbarActions, saveToolbarChoice, toolbarActions, type ToolbarChoice } from "./toolbarChoice";
+import { decodeToolbarChoice, placeToolbarActions, placeToolbarActionsInMenu, saveToolbarChoice, toolbarActions, type ToolbarChoice } from "./toolbarChoice";
 
 // The browser mock loads on its first call; load it first, so a write the
 // previous test queued has landed before a test spies on the next one.
@@ -33,6 +33,20 @@ describe("device toolbar choice (#926)", () => {
     expect(narrow.bar).toEqual(["settings", "theme"]);
     expect(narrow.menu).toEqual(["calendar", ...choice.menu]);
     expect(narrow.bar.filter(id => narrow.menu.includes(id))).toEqual([]);
+  });
+  it("one-switch menu mode puts every available action — including window controls — in the menu", () => {
+    const defaults = placeToolbarActionsInMenu(null, available);
+    expect(defaults.bar).toEqual([]);
+    expect(defaults.menu).toContain("sidebar");
+    expect(defaults.menu).toContain("settings");
+    expect(defaults.menu).toEqual(expect.arrayContaining(["minimize", "maximize", "close"]));
+    const choice: ToolbarChoice = {
+      bar: ["settings", "minimize", "theme"],
+      menu: ["calendar", "maximize", "close", "flatten"],
+    };
+    const custom = placeToolbarActionsInMenu(choice, available);
+    expect(custom.bar).toEqual([]);
+    expect(custom.menu).toEqual(["settings", "minimize", "theme", "calendar", "maximize", "close", "flatten"]);
   });
   it("saves once, restores after a reload, and Reset deletes the device record", async () => {
     const stored = new Map<string, string>();

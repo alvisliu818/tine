@@ -24,6 +24,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { TopbarOverflowMenu } from "./components/TopbarOverflowMenu";
 import { toolbarActions, toolbarChoice, initToolbarChoice, isToolbarNavigationAction, isToolbarWindowControlAction, type ToolbarActionId } from "./toolbarChoice";
 import { createToolbarLayout } from "./toolbarLayout";
+import { initToolbarButtonsInMenuSetting, toolbarButtonsInMenu } from "./toolbarMenuSetting";
 import { ToolbarActionIcon } from "./components/ToolbarActionIcon";
 import { ToolbarFlattenButton } from "./components/ToolbarFlattenButton";
 import { ToolbarReadingModeButton, toggleMobileReadingMode } from "./components/ToolbarReadingModeButton";
@@ -1084,6 +1085,7 @@ export function App(): JSX.Element {
   onMount(() => void initImportMarkdownAutoNumberSetting());
   onMount(() => void initBreadcrumbSettings());
   onMount(() => void initToolbarChoice());
+  onMount(() => void initToolbarButtonsInMenuSetting());
   onMount(() => { initCommentIdentity(); initCommentNamePrompt(); });
   // tine#841: learn once per opened graph whether it sits in git, so the first
   // margin comment can ask for "Your name" without waiting for the answer.
@@ -1354,7 +1356,7 @@ export function App(): JSX.Element {
     // The top bar can place any of its four navigation buttons in the "…" menu.
     // The same component also serves the mobile bottom row and keyboard dock,
     // where the navigation set stays complete.
-    const customized = () => !!props.useToolbarChoice && !!toolbarChoice();
+    const customized = () => !!props.useToolbarChoice && (!!toolbarChoice() || toolbarButtonsInMenu());
     const placement = () => toolbar.placement();
     const visible = () => !customized() || placement().bar.some(isToolbarNavigationAction);
     return (
@@ -1432,7 +1434,7 @@ export function App(): JSX.Element {
     return toolbarActions.map(action => action.id).filter(id =>
       id !== "settings" && id !== "reading-mode" && !isToolbarNavigationAction(id) && !isToolbarWindowControlAction(id));
   });
-  const windowControlsOnBar = () => !toolbarChoice() || toolbar.placement().bar.some(isToolbarWindowControlAction);
+  const windowControlsOnBar = () => !toolbarButtonsInMenu() && (!toolbarChoice() || toolbar.placement().bar.some(isToolbarWindowControlAction));
   // When every toolbar action lives in the right-click menu, let the pane tab
   // strips span the bar edge to edge so their boundaries match the pane
   // boundaries below exactly; the strip content keeps the topbar's 14px inset.
@@ -1582,7 +1584,7 @@ export function App(): JSX.Element {
         {/* The toolbar doubles as the title bar: data-tauri-drag-region lets the
             user drag the window by its empty areas (buttons/tabs, being children
             without the attribute, still click normally; double-click maximizes). */}
-        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
+        <header class="topbar" ref={toolbar.ref} data-toolbar-customized={toolbarChoice() || toolbarButtonsInMenu() ? "true" : undefined} data-topbar-tabs-fill={topbarTabsFill() ? "true" : undefined} data-tauri-drag-region
           onContextMenu={(event) => {
             // Right-clicking the topbar opens the toolbar menu at the pointer
             // (tabs keep their own context menu and stop propagation first).
@@ -1594,7 +1596,7 @@ export function App(): JSX.Element {
           {/* A collapsed sidebar has no mounted sidebar header. Keep a compact
               one-tap workspace path in the toolbar without putting its full
               non-shrinking label back in this no-wrap row. */}
-          <Show when={!toolbarChoice() && showWorkspaces() && !sidebarOpen() && !isPublishedExport()}>
+          <Show when={!toolbarChoice() && !toolbarButtonsInMenu() && showWorkspaces() && !sidebarOpen() && !isPublishedExport()}>
             <FailureBoundary region="The workspace switcher"><WorkspaceSwitcher compact toolbarStyle={toolbar.style("workspaces")} /></FailureBoundary>
           </Show>
           {/* The tab strip shows whenever the top bar has room for it, on any
@@ -1617,13 +1619,14 @@ export function App(): JSX.Element {
             <FailureBoundary region="The toolbar menu"><TopbarOverflowMenu
               actions={toolbar.placement().menu}
               openRequest={topbarMenuPoint()}
-              fixedNavigation={!toolbarChoice()}
+              fixedNavigation={!toolbarChoice() && !toolbarButtonsInMenu()}
               onSidebar={(trigger) => toggleSidebar(trigger)}
               onSearch={() => openSwitcher()}
               onReadingMode={toggleMobileReadingMode}
               onMinimize={() => runWindowControl("minimize")}
               onMaximize={() => runWindowControl("maximize")}
               onClose={() => runWindowControl("close")}
+              maximized={maximized}
               onWorkspaces={openWorkspaceMenu}
               onCustomize={isPublishedExport() ? undefined : () => openSettings("toolbar")}
               onCalendar={topbarActions.calendar}
@@ -1638,16 +1641,16 @@ export function App(): JSX.Element {
               canGoForward={canGoForward}
               onSettings={isPublishedExport() ? undefined : () => openSettings()}
             /></FailureBoundary>
-            <Show when={!toolbarChoice() && mobileReadingModeAvailable() && !isPublishedExport()}>
+            <Show when={!toolbarChoice() && !toolbarButtonsInMenu() && mobileReadingModeAvailable() && !isPublishedExport()}>
               <ToolbarReadingModeButton />
             </Show>
             {/* The default keeps Settings at the trailing edge beside a divider. */}
-            <Show when={!isPublishedExport() && !toolbarChoice()}><span class="topbar-sep" />{toolbarButtons.settings?.()}</Show>
+            <Show when={!isPublishedExport() && !toolbarChoice() && !toolbarButtonsInMenu()}><span class="topbar-sep" />{toolbarButtons.settings?.()}</Show>
             {/* Frameless-window controls live at the very right, where the native
                 title bar's buttons used to be. Hidden when the OS draws its own
                 (macOS Overlay always; Linux/Windows when the native-frame toggle
                 is on). */}
-            <Show when={toolbarHasWindowControls()}>
+            <Show when={toolbarHasWindowControls() && !toolbarButtonsInMenu()}>
               <span class="topbar-sep" style={{ display: windowControlsOnBar() ? undefined : "none" }} />
               <FailureBoundary region="Window controls"><WindowControls actionStyle={toolbarChoice() ? toolbar.style : undefined} /></FailureBoundary>
             </Show>

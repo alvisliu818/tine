@@ -11,3 +11,6 @@ toolbar-move-to-bar = 移至工具栏
 toolbar-reset = 重置工具栏
 toolbar-customize = 自定义工具栏…
 toolbar-save-failed = 无法保存工具栏选择
+toolbar-menu-save-failed = 无法保存顶部按钮右键菜单设置
+settings-ui-toolbar-buttons-in-menu = 把顶部按钮放入右键菜单
+settings-ui-toolbar-buttons-in-menu-hint = 开启后，顶部栏的操作按钮、悬浮窗顶部按钮以及最小化/最大化/还原/关闭窗口控制按钮都不再显示在顶部栏上，统一收进顶部栏右键菜单。关闭后恢复原工具栏布局。

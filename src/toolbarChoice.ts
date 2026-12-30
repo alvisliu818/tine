@@ -82,6 +82,18 @@ export function initToolbarChoice(): Promise<void> {
 }
 
 export type ToolbarPlacement = ToolbarChoice & { overflow: boolean };
+
+/** One-switch clean toolbar: every available action — including minimize,
+ * maximize and close — moves into the topbar right-click menu and the bar is
+ * left empty. Closing the switch restores the saved toolbar choice. */
+export function placeToolbarActionsInMenu(choice: ToolbarChoice | null, availableIds: readonly ToolbarActionId[]): ToolbarPlacement {
+  const available = new Set(availableIds);
+  const ordered = choice
+    ? [...choice.bar, ...choice.menu]
+    : toolbarActions.map(action => action.id);
+  return { bar: [], menu: ordered.filter(id => available.has(id)), overflow: true };
+}
+
 /** Resolve bar/menu together from one width measurement. The null choice
  * preserves TOOLBAR-390B's default tiers; saved choices overflow a right suffix
  * using measured button costs and available space. O(actions). */

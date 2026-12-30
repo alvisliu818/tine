@@ -85,7 +85,24 @@ describe("TopbarOverflowMenu", () => {
     }
   });
 
-  it("keeps the chosen optional order and ends with Customize toolbar (GH #926)", () => {
+  it("shows Restore for the maximize row while the window is maximized", () => {
+  const { host, open } = mount({ actions: ["minimize", "maximize", "close"], maximized: () => true, onMinimize: () => {}, onMaximize: () => {}, onClose: () => {} });
+  open();
+  expect(host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="maximize"]')!.textContent).toBe("Restore");
+});
+
+it("renders and runs host-specific extra rows", () => {
+  const onPin = vi.fn();
+  const { host, open } = mount({ actions: [], extraRows: [{ id: "pin", label: () => "Pin on top", onSelect: onPin }] });
+  open();
+  const row = host.querySelector<HTMLButtonElement>('[data-topbar-overflow-action="pin"]')!;
+  expect(row.textContent).toBe("Pin on top");
+  row.click();
+  expect(onPin).toHaveBeenCalledTimes(1);
+  expect(host.querySelector(".topbar-overflow-menu")).toBeNull();
+});
+
+it("keeps the chosen optional order and ends with Customize toolbar (GH #926)", () => {
     const onSettings = vi.fn();
     const onCustomize = vi.fn();
     const { host, open } = mount({ onSettings, onShare: vi.fn(), actions: ["theme", "settings"], onCustomize });

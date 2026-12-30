@@ -3503,6 +3503,8 @@ export interface MessageArgs {
   "settings-ui-tine-snapshots-your-graph-s-markdown-to-a-local": {};
   "settings-ui-today-s-scheduled-deadline-list-shows-items-whose-scheduled": {};
   "settings-ui-todo-doing": {};
+  "settings-ui-toolbar-buttons-in-menu": {};
+  "settings-ui-toolbar-buttons-in-menu-hint": {};
   "settings-ui-trash": {};
   "settings-ui-trash-all": {};
   "settings-ui-trash-all-failed": { "count": number };
@@ -4032,6 +4034,7 @@ export interface MessageArgs {
   "toolbar-customize": {};
   "toolbar-description": {};
   "toolbar-in-menu": {};
+  "toolbar-menu-save-failed": {};
   "toolbar-move-down": { "action": string | number };
   "toolbar-move-to-bar": {};
   "toolbar-move-to-bar-label": { "action": string | number };

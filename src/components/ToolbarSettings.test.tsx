@@ -3,9 +3,10 @@ import { render } from "solid-js/web";
 import { ToolbarSettings } from "./ToolbarSettings";
 import { backend } from "../backend";
 import { saveToolbarChoice, toolbarActions, toolbarChoice } from "../toolbarChoice";
+import { resetToolbarButtonsInMenuForTests, toolbarButtonsInMenu } from "../toolbarMenuSetting";
 
 let dispose = () => {};
-afterEach(async () => { dispose(); saveToolbarChoice(null); await Promise.resolve(); vi.restoreAllMocks(); document.body.innerHTML = ""; });
+afterEach(async () => { dispose(); saveToolbarChoice(null); resetToolbarButtonsInMenuForTests(false); await Promise.resolve(); vi.restoreAllMocks(); document.body.innerHTML = ""; });
 
 it("moves between lists and reorders with accessible touch/keyboard controls, then resets", () => {
   vi.spyOn(backend(), "setAppString").mockResolvedValue();
@@ -35,4 +36,20 @@ it("lists and moves every topbar button, including navigation, reading mode and 
   expect(toolbarChoice()?.bar).not.toContain("minimize");
   expect(host.querySelector('[data-toolbar-section="menu"] [data-toolbar-choice="search"]')).not.toBeNull();
   expect(host.querySelector('[data-toolbar-section="menu"] [data-toolbar-choice="minimize"]')).not.toBeNull();
+});
+
+it("offers the one-switch topbar-buttons-in-right-click-menu setting, default off, and persists it", async () => {
+  const saved = vi.spyOn(backend(), "setAppBool").mockResolvedValue();
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(ToolbarSettings, host);
+  const field = host.querySelector<HTMLElement>('[data-setting-id="settings-ui-toolbar-buttons-in-menu"]')!;
+  const toggle = field.querySelector<HTMLButtonElement>(".settings-toggle")!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  toggle.click();
+  expect(toolbarButtonsInMenu()).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("toolbar_buttons_in_menu", true));
+  toggle.click();
+  expect(toolbarButtonsInMenu()).toBe(false);
+  await vi.waitFor(() => expect(saved).toHaveBeenLastCalledWith("toolbar_buttons_in_menu", false));
 });

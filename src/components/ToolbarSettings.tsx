@@ -3,7 +3,8 @@ import { render, t } from "../i18n";
 import { saveToolbarChoice, toolbarActions, toolbarActionLabel, toolbarChoice, type ToolbarActionId, type ToolbarChoice } from "../toolbarChoice";
 import { ToolbarActionIcon } from "./ToolbarActionIcon";
 import { settings } from "./settingDefinitions";
-import { settingAttributes } from "./settingsField";
+import { Field, settingAttributes, Toggle } from "./settingsField";
+import { toolbarButtonsInMenu, setToolbarButtonsInMenu } from "../toolbarMenuSetting";
 import { beginRowReorderDrag, rowReorderClickSuppressed, type RowDropTarget } from "./rowReorder";
 
 /** Existing Appearance pane, with pointer dragging and equivalent keyboard /
@@ -36,6 +37,9 @@ export function ToolbarSettings() {
   return <section class="toolbar-settings" {...settingAttributes(settings["toolbar-title"])}>
     <h3>{t("toolbar-title")}</h3>
     <p>{t("toolbar-description")}</p>
+    <Field setting={settings["settings-ui-toolbar-buttons-in-menu"]}>
+      <Toggle on={toolbarButtonsInMenu()} onClick={() => setToolbarButtonsInMenu(!toolbarButtonsInMenu())} />
+    </Field>
     <For each={["bar", "menu"] as const}>{section => <div class="toolbar-settings-section"
       data-toolbar-section={section} data-toolbar-drop-section={section} data-row-index={lists()[section].length}>
       <h4>{t(section === "bar" ? "toolbar-on-bar" : "toolbar-in-menu")}</h4>

@@ -317,9 +317,11 @@ pub(crate) fn workspace_window_set_always_on_top(
     }
 }
 
-/// Minimize or toggle maximize on one of the calling window's popups (frameless
-/// floating windows draw their own title-bar controls). Returns whether the
-/// popup is maximized after the action so the button glyph stays in sync.
+/// Minimize, toggle maximize, query maximize, or start dragging one of the
+/// calling window's popups. Frameless floating windows draw their own title-bar
+/// controls and drag bar, and popups have no Tauri IPC capability of their own,
+/// so these native actions go through the opener. Returns whether the popup is
+/// maximized after the action so the button glyph stays in sync.
 #[tauri::command]
 pub(crate) fn workspace_window_control(
     window: tauri::Window,
@@ -354,6 +356,14 @@ pub(crate) fn workspace_window_control(
                 popup.is_maximized().map_err(|e| e.to_string())
             }
             "is_maximized" => popup.is_maximized().map_err(|e| e.to_string()),
+            "drag" => {
+                popup
+                    .as_ref()
+                    .window()
+                    .start_dragging()
+                    .map_err(|e| e.to_string())?;
+                popup.is_maximized().map_err(|e| e.to_string())
+            }
             _ => Err("unknown workspace window control".into()),
         }
     }

@@ -11,3 +11,6 @@ toolbar-move-to-bar = To toolbar
 toolbar-reset = Reset toolbar
 toolbar-customize = Customize toolbar…
 toolbar-save-failed = Could not save the toolbar choice
+toolbar-menu-save-failed = Could not save the topbar right-click menu setting
+settings-ui-toolbar-buttons-in-menu = Put topbar buttons in the right-click menu
+settings-ui-toolbar-buttons-in-menu-hint = When on, topbar action buttons, floating-window title-bar buttons, and the minimize/maximize-restore/close window controls are hidden from the bar and offered in the topbar right-click menu. Turn off to restore the previous toolbar layout.

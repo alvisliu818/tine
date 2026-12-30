@@ -48,6 +48,7 @@ import {
   requestCloseWorkspaceWindow,
   resizeWorkspaceWindow,
   setWorkspaceWindowPinned,
+  startWorkspaceWindowDrag,
   toggleWorkspaceWindowMaximize,
   toggleWorkspaceWindowPinned,
   workspaceWindowCount,
@@ -334,6 +335,11 @@ describe("workspace window lifecycle (P4)", () => {
     await vi.waitFor(() => expect(native.calls).toContainEqual({
       cmd: "workspace_window_control", args: { label: "ws-main-1", action: "minimize" },
     }));
+    startWorkspaceWindowDrag(id);
+    await vi.waitFor(() => expect(native.calls).toContainEqual({
+      cmd: "workspace_window_control", args: { label: "ws-main-1", action: "drag" },
+    }));
+    expect(workspaceWindowMaximized(id)).toBe(false);
     await toggleWorkspaceWindowMaximize(id);
     expect(workspaceWindowMaximized(id)).toBe(true);
     resizeWorkspaceWindow(id, "SouthEast");

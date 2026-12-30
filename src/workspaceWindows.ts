@@ -209,6 +209,17 @@ export type WorkspaceWindowResizeDirection =
   | "North" | "South" | "East" | "West"
   | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
 
+/** Start a native move drag on a floating window from its custom title bar.
+ *  Popup webviews have no Tauri window IPC capability, so the opener starts
+ *  the drag through the guarded workspace-window command. */
+export function startWorkspaceWindowDrag(id: string): void {
+  const entry = live.get(id);
+  if (!entry || entry.disposed || !entry.label) return;
+  void nativeInvoke<boolean>("workspace_window_control", { label: entry.label, action: "drag" })
+    .then((maximized) => { if (!entry.disposed) entry.maximized[1](maximized === true); })
+    .catch((error) => reportUiFailure("window-action", error));
+}
+
 /** Start a resize drag on a floating window from its custom edge grips. */
 export function resizeWorkspaceWindow(id: string, direction: WorkspaceWindowResizeDirection): void {
   const entry = live.get(id);
