@@ -5,7 +5,7 @@ import { TableWrap, longCellClass } from "../components/TableWrap";
 // Block-body rendering: splits a block's text lines into paragraphs, fenced
 // code blocks (syntax-highlighted), and markdown tables.
 
-import { For, Index, Show, createContext, createMemo, createResource, useContext, type Accessor, type JSX } from "solid-js";
+import { For, Index, Show, createContext, createEffect, createMemo, createResource, createSignal, useContext, type Accessor, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { astText, renderInlines, renderRawHtml, renderSanitizedHtml, MathView, CopyButton } from "./inline";
 import { EmojiText } from "./emoji";
@@ -29,15 +29,35 @@ import { hasQueryMacroCandidate, queryMacroRenderExtents, queryMacroRenderRun } 
 import { PeekContext } from "./PeekPopup";
 import { CodeLanguage } from "./CodeLanguage";
 import { loadHljs } from "./hljs";
+import { codeFoldRanges, splitHighlightedCodeLines } from "./codeFolding";
 
 function escapeHtml(code: string): string {
   return code.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 }
 
+// Reading-view fold memory. Code cards are virtualized, and editing swaps the
+// card for an editor: keeping collapsed starts here lets a fold survive both
+// events for as long as the block's code is unchanged.
+const codeFoldMemory = new Map<string, { signature: string; collapsed: number[] }>();
+
+function codeSignature(code: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < code.length; i++) {
+    hash ^= code.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${code.length}:${hash >>> 0}`;
+}
+
+function codeFoldKey(blockId: string | undefined, spanAttrs: SpanDomAttrs | undefined): string {
+  if (!blockId) return "";
+  return `${blockId}:${spanAttrs?.["data-so"] ?? ""}`;
+}
+
 // A fenced code block: renders escaped (plain) immediately, then upgrades to
 // syntax-highlighted once highlight.js loads. The highlight result is memoized
 // (highlightAuto is expensive) so re-renders don't re-tokenize.
-function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs }): JSX.Element {
+function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs; blockId?: string }): JSX.Element {
   const editSource = useContext(BodySourceContext)?.codeEditAction;
   const lines = createMemo(() => (props.code.endsWith("\n") ? props.code.slice(0, -1) : props.code).split("\n"));
   const [hljs] = createResource(loadHljs);
@@ -53,11 +73,134 @@ function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs
       return escapeHtml(props.code);
     }
   });
+
+  const foldKey = () => codeFoldKey(props.blockId, props.spanAttrs);
+  const signature = createMemo(() => codeSignature(props.code));
+  const [collapsed, setCollapsed] = createSignal<ReadonlySet<number>>((() => {
+    const key = foldKey();
+    if (!key) return new Set<number>();
+    const stored = codeFoldMemory.get(key);
+    return stored && stored.signature === signature()
+      ? new Set(stored.collapsed)
+      : new Set<number>();
+  })());
+
+  let lastCode = props.code;
+  createEffect(() => {
+    if (props.code === lastCode) return;
+    lastCode = props.code;
+    setCollapsed(new Set<number>());
+    const key = foldKey();
+    if (key) codeFoldMemory.delete(key);
+  });
+
+  const rememberCollapsed = (next: ReadonlySet<number>) => {
+    const key = foldKey();
+    if (!key) return;
+    if (next.size === 0) {
+      codeFoldMemory.delete(key);
+      return;
+    }
+    if (codeFoldMemory.size >= 400) {
+      const oldest = codeFoldMemory.keys().next().value;
+      if (oldest !== undefined) codeFoldMemory.delete(oldest);
+    }
+    codeFoldMemory.set(key, { signature: signature(), collapsed: [...next] });
+  };
+
+  const foldRanges = createMemo(() => codeFoldRanges(lines(), props.lang));
+  const activeCollapsed = createMemo<ReadonlySet<number>>(() => {
+    const ranges = foldRanges();
+    const next = new Set<number>();
+    for (const start of collapsed()) if (ranges.has(start)) next.add(start);
+    return next;
+  });
+  const layout = createMemo(() => {
+    const ranges = foldRanges();
+    const active = activeCollapsed();
+    const hidden = new Set<number>();
+    const visible: number[] = [];
+    const visibleFolds = new Map<number, { end: number; collapsed: boolean }>();
+    const badgeStarts = new Set<number>();
+    const count = lines().length;
+    for (let i = 0; i < count; i++) {
+      if (hidden.has(i)) continue;
+      visible.push(i);
+      const end = ranges.get(i);
+      if (end === undefined || end >= count) continue;
+      const isCollapsed = active.has(i);
+      visibleFolds.set(i, { end, collapsed: isCollapsed });
+      if (isCollapsed) {
+        badgeStarts.add(i);
+        for (let j = i + 1; j <= end; j++) hidden.add(j);
+        i = end;
+      }
+    }
+    return { hidden, visible, visibleFolds, badgeStarts };
+  });
+  const hasCollapsed = () => layout().badgeStarts.size > 0;
+  const highlightedLines = createMemo(() => splitHighlightedCodeLines(html(), lines().length));
+
+  const toggleFold = (start: number) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(start)) next.delete(start);
+      else next.add(start);
+      rememberCollapsed(next);
+      return next;
+    });
+  };
+  const foldTitle = (start: number, end: number, isCollapsed: boolean) =>
+    t(isCollapsed ? "render-unfold-code-lines" : "render-fold-code-lines", {
+      start: start + 1,
+      end: end + 1,
+    });
+
   return (
     <div class="code-block-wrap">
       <pre class="code-block" style={codeGutterStyle(lines().length)} classList={{ "code-wrapping": codeWrapping() }} {...(props.spanAttrs ?? {})}>
         {/* GH #970: the gutter lives inside the code, so its mirror inherits the code's text layout. */}
-        <code class="hljs"><LineGutter lines={lines()} code /><span class="code-text" innerHTML={html()} /></code>
+        <code class="hljs">
+          <LineGutter
+            lines={lines()}
+            code
+            visible={layout().visible}
+            folds={layout().visibleFolds}
+            onToggleFold={toggleFold}
+            foldTitle={foldTitle}
+          />
+          <Show when={hasCollapsed()} fallback={<span class="code-text" innerHTML={html()} />}>
+            <span class="code-text">
+              <Index each={lines()}>
+                {(_line, i) => {
+                  const hidden = () => layout().hidden.has(i);
+                  const folded = () => layout().badgeStarts.has(i);
+                  const rangeEnd = () => foldRanges().get(i);
+                  return (
+                    <span class="code-line" classList={{ "code-line-folded": hidden() }} aria-hidden={hidden() ? "true" : undefined}>
+                      <span innerHTML={highlightedLines()[i] ?? ""} />
+                      <Show when={folded() && rangeEnd() !== undefined}>
+                        <button
+                          type="button"
+                          class="code-fold-badge"
+                          aria-label={foldTitle(i, rangeEnd() ?? i, true)}
+                          title={foldTitle(i, rangeEnd() ?? i, true)}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFold(i);
+                          }}
+                        />
+                      </Show>
+                      {i < lines().length - 1 || props.code.endsWith("\n") ? "\n" : ""}
+                    </span>
+                  );
+                }}
+              </Index>
+            </span>
+          </Show>
+        </code>
       </pre>
       <CodeLanguage lang={props.lang} onEdit={props.spanAttrs && editSource?.() ? () => editSource()?.(Number(props.spanAttrs!["data-so"])) : undefined} />
       <CopyButton text={props.code} title={t("render-copy-code")} class="code-copy" />
@@ -205,9 +348,9 @@ function renderBlock(b: AstBlock, blockId?: string, macroExpansion = false, form
     case "src":
       return b.lang === "calc"
         ? <CalcBlock src={b.code} spanAttrs={coarseSpanAttrs(b.span)} />
-        : <CodeBlock code={b.code} lang={b.lang} spanAttrs={coarseSpanAttrs(b.span)} />;
+        : <CodeBlock code={b.code} lang={b.lang} spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />;
     case "example":
-      return <CodeBlock code={b.code} lang="" spanAttrs={coarseSpanAttrs(b.span)} />;
+      return <CodeBlock code={b.code} lang="" spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />;
     case "quote":
       return renderQuote(b, blockId, macroExpansion, format, tableOptions);
     case "custom":

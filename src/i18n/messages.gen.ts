@@ -2805,6 +2805,7 @@ export interface MessageArgs {
   "render-edit-code-language": {};
   "render-embed": {};
   "render-expand": {};
+  "render-fold-code-lines": { "end": string | number; "start": string | number };
   "render-icon": { "name": string | number };
   "render-image-copied-to-clipboard": {};
   "render-image-preview-unavailable": {};
@@ -2819,6 +2820,7 @@ export interface MessageArgs {
   "render-reference-depth-is-too-deep": {};
   "render-this-block-couldn-t-be-parsed-and-is-shown-as-raw-text": {};
   "render-trash-image": {};
+  "render-unfold-code-lines": { "end": string | number; "start": string | number };
   "rendered-deadline-click-to-change": {};
   "rendered-mark-done": {};
   "rendered-mark-undone": {};

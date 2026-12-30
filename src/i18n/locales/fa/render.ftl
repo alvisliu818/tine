@@ -1,6 +1,8 @@
 render-more-blocks = { $count }+ بلوک دیگر
 render-more-blocks-exact = { $count } بلوک دیگر
 render-copy-code = کپی کد
+render-fold-code-lines = جمع کردن کد (خطوط { $start }–{ $end })
+render-unfold-code-lines = باز کردن کد (خطوط { $start }–{ $end })
 render-copy-result = کپی نتیجه
 render-icon = نماد { $name }
 render-this-block-couldn-t-be-parsed-and-is-shown-as-raw-text = این بلوک تجزیه نشد و به‌صورت متن خام نمایش داده می‌شود

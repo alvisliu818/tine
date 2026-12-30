@@ -2,6 +2,8 @@
 render-more-blocks = { $count }+ more blocks
 render-more-blocks-exact = { $count } more blocks
 render-copy-code = Copy code
+render-fold-code-lines = Fold code (lines { $start }–{ $end })
+render-unfold-code-lines = Unfold code (lines { $start }–{ $end })
 render-code-plain = plain
 render-edit-code-language = Edit code language
 render-copy-result = Copy result

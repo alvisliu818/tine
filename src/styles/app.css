@@ -5676,6 +5676,32 @@ html[data-mobile-editing-dock] .app-container[data-mobile-drawer-mode="true"] :i
 .code-block .code-gutter { white-space: inherit; overflow-wrap: inherit; }
 .code-block .gutter-row { min-height: 1lh; }
 
+/* Reading-view code folding: a subtle chevron sits in the gutter gap between
+   the line number and code; a folded start line carries an ellipsis badge at
+   the end of its text. Both keep the strip's unified 0.55 arrow opacity. */
+.code-fold-toggle {
+  position: absolute; inset-inline-end: calc(100% + 1px); top: 0;
+  width: 12px; height: 1lh; display: flex; align-items: center; justify-content: center;
+  padding: 0; border: 0; border-radius: 3px; background: transparent;
+  color: var(--text-muted); font: inherit; line-height: inherit; opacity: 0.55; cursor: pointer; pointer-events: auto;
+}
+.code-fold-toggle:hover { color: var(--text-primary); }
+.code-fold-toggle:focus-visible { outline: 2px solid var(--text-muted); outline-offset: 1px; }
+.code-fold-toggle svg { transition: transform 120ms ease; }
+.code-fold-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.code-line-folded { display: none; }
+.code-fold-badge, .code-fold-mirror-badge {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  height: 1.3em; min-width: 1.9em; margin-inline-start: 6px; padding: 0 5px; box-sizing: border-box;
+  border: 1px solid var(--border-color); border-radius: 999px; background: var(--bg-tertiary);
+  color: var(--text-muted); font: inherit; font-size: 0.78em; line-height: 1;
+  user-select: none; -webkit-user-select: none;
+}
+.code-fold-badge { cursor: pointer; }
+.code-fold-badge::before, .code-fold-mirror-badge::before { content: "\22ef"; display: block; transform: translateY(-1px); }
+.code-fold-badge:hover { color: var(--text-primary); border-color: var(--text-muted); }
+.code-fold-badge:focus-visible { outline: 2px solid var(--text-muted); outline-offset: 1px; }
+
 .block-editor.h1 { font-size: 1.7em; font-weight: 600; line-height: 1.3; }
 .block-editor.h2 { font-size: 1.4em; font-weight: 600; line-height: 1.3; }
 .block-editor.h3 { font-size: 1.2em; font-weight: 600; line-height: 1.3; }
