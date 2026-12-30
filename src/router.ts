@@ -202,7 +202,8 @@ export interface PaneRouter {
   openPageInNewTab(name: string, pageKind?: "journal" | "page", block?: string, foreground?: boolean): void;
   rewritePageTarget(from: PageTarget, to: PageTarget): void;
   rewritePages(follow: PageFollower): void;
-  removePageTarget(target: PageTarget): void;
+  /** Remove routes for a deleted page (by name/kind) or one deleted file path. */
+  removePageTarget(target: PageTarget, match?: "page" | "file"): void;
   canGoBack(): boolean;
   canGoForward(): boolean;
   goBack(): void;
@@ -996,19 +997,36 @@ export function createPaneRouter(paneId = "main"): PaneRouter {
     rewritePages((page) => targetIdentityMatches({ kind: "page", ...page }, from) ? to : null);
   }
 
-  function removePageTarget(target: PageTarget) {
+  function removePageTarget(target: PageTarget, match: "page" | "file" = "page") {
     const fallback: Route = { kind: "journals" };
+    // A whole-page delete retires every route naming that page, whether the route
+    // carries an explicit file path or resolves the page by name. A single-file
+    // delete retires only routes pinned to that exact path; a pathless route can
+    // still resolve to another file sharing the name.
+    const matches = (r: Route) => r.kind === "page"
+      && r.name === target.name && r.pageKind === target.pageKind
+      && (match === "page" || (target.path !== undefined && r.path === target.path));
     setTabs(tabs().map((tab) => {
-      const oldCurrent = tabRoute(tab);
-      const history = tab.history.filter((r) => !targetIdentityMatches(r, target));
+      const history = tab.history.filter((r) => !matches(r));
       if (!history.length) return { ...tab, history: [fallback], pos: 0 };
-      const removedBefore = tab.history.slice(0, tab.pos + 1).filter((r) => targetIdentityMatches(r, target)).length;
-      const pos = Math.min(Math.max(0, tab.pos - removedBefore + (targetIdentityMatches(oldCurrent, target) ? 0 : 0)), history.length - 1);
+      if (matches(tabRoute(tab))) {
+        // Deleting the current page goes back one entry. If there is no earlier
+        // surviving page, replace the tab with Journals (never move forward).
+        let previous = -1;
+        for (let i = tab.pos - 1; i >= 0; i--) {
+          if (!matches(tab.history[i])) { previous = i; break; }
+        }
+        if (previous < 0) return { ...tab, history: [fallback], pos: 0 };
+        const pos = tab.history.slice(0, previous + 1).filter((r) => !matches(r)).length - 1;
+        return { ...tab, history, pos: Math.min(pos, history.length - 1) };
+      }
+      const removedBefore = tab.history.slice(0, tab.pos).filter((r) => matches(r)).length;
+      const pos = Math.min(Math.max(0, tab.pos - removedBefore), history.length - 1);
       return { ...tab, history, pos };
     }));
     for (let i = closedTabs.length - 1; i >= 0; i--) {
       const closed = closedTabs[i];
-      closed.history = closed.history.filter((r) => !targetIdentityMatches(r, target));
+      closed.history = closed.history.filter((r) => !matches(r));
       if (!closed.history.length) closedTabs.splice(i, 1);
       else closed.pos = Math.min(closed.pos, closed.history.length - 1);
     }

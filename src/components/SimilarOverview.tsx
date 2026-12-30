@@ -8,6 +8,7 @@ import { bindingOwner, graphOwner, latestOwner, readOwned, writeOwned, type Owne
 import { readOr } from "../resourceRead";
 import { ignoreBlankDuplicates } from "../similarSettings";
 import { openPage, openPageTarget } from "../router";
+import { removePageTargetAcrossPanes } from "../panes";
 import { deletePage, flushAll, pageByName } from "../document";
 import { renameOrMergePage, renameOutcomeMessage } from "../graph";
 import { allPages, refreshPageIndex } from "../pageIndex";
@@ -590,7 +591,7 @@ function OverviewDialog(): JSX.Element {
               target.file.name,
               target.file.kind,
               target.file.path,
-              undefined,
+              () => removePageTargetAcrossPanes({ name: target.file.name, pageKind: target.file.kind, path: target.file.path }, "file"),
               (failure) => { reason = render(failure); },
               true,
             );
@@ -1048,7 +1049,7 @@ function OverviewDialog(): JSX.Element {
             item.source.name,
             item.source.kind,
             undefined,
-            undefined,
+            () => removePageTargetAcrossPanes({ name: item.source.name, pageKind: item.source.kind }),
             (failure) => { reason = render(failure); },
           );
         } catch (error) {

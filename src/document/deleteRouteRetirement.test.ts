@@ -24,7 +24,7 @@ beforeEach(async () => {
     activeIndex: 0,
   });
   loadSingle({
-    name: "Doomed", kind: "page", title: "Doomed", pre_block: null,
+    name: "Doomed", kind: "page", title: "Doomed", id: "pages/Doomed.md", rev: "r1", pre_block: null,
     blocks: [{ id: "d1", raw: "about to go", collapsed: false, children: [] }],
   });
   await bindTestHost();
@@ -98,6 +98,45 @@ describe("page delete retires routes before purging the page (GH #376)", () => {
       dispose();
       remove.mockRestore();
     }
+  });
+
+  it("retires a pathless route when the page menu pins its file path, and goes back one page", async () => {
+    resetPaneLayoutToSingle({
+      tabs: [{
+        history: [
+          { kind: "journals" },
+          { kind: "page", name: "Previous", pageKind: "page" },
+          { kind: "page", name: "Doomed", pageKind: "page" },
+        ],
+        pos: 2,
+        pinned: false,
+      }],
+      activeIndex: 0,
+    });
+    const remove = vi.spyOn(backend(), "pageDelete").mockResolvedValue("applied");
+    const target = { name: "Doomed", pageKind: "page" as const, path: "pages/Doomed.md" };
+    expect(await deletePage("Doomed", "page", target.path, () => removePageTargetAcrossPanes(target))).toBe(true);
+    expect(paneRouter("main").route()).toMatchObject({ kind: "page", name: "Previous" });
+    expect(paneRouter("main").tabs()[0].history.some((route) => route.kind === "page" && route.name === "Doomed")).toBe(false);
+    remove.mockRestore();
+  });
+
+  it("falls back to Journals when the deleted page has no previous entry, even with forward history", async () => {
+    resetPaneLayoutToSingle({
+      tabs: [{
+        history: [
+          { kind: "page", name: "Doomed", pageKind: "page" },
+          { kind: "page", name: "Forward", pageKind: "page" },
+        ],
+        pos: 0,
+        pinned: false,
+      }],
+      activeIndex: 0,
+    });
+    const target = { name: "Doomed", pageKind: "page" as const, path: "pages/Doomed.md" };
+    removePageTargetAcrossPanes(target);
+    expect(paneRouter("main").route()).toEqual({ kind: "journals" });
+    expect(paneRouter("main").tabs()[0].history).toEqual([{ kind: "journals" }]);
   });
 
   it("does not retire routes when the disk delete fails, and survives a throwing retirement", async () => {
