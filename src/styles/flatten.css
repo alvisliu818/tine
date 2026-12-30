@@ -24,6 +24,13 @@
 .app-container[data-flatten-outline="true"] .block-children {
   border-inline-start-width: 0;
 }
+/* Once the guide line is hidden there is no visible cue for its full-height
+   fold-all target; hiding the target too avoids an invisible clickable strip
+   and a hand cursor beside flattened rows. */
+.app-container[data-flatten-outline="true"] .block-children-container > .block-children-left-border,
+.ls-block[data-flatten-children="true"] > .block-children-container > .block-children-left-border {
+  display: none;
+}
 /* Arrows (Flatten outline arrows, on by default): the row that makes a level
    change draws one arrow in the bullet column's free space (15..23px: past the
    fold arrow's column, short of the dot at 23..29px). Both are masked from the

@@ -55,6 +55,13 @@ describe("flattened outline level arrows", () => {
     expect(decl(exact(`${FLAT} .block-children`)).get("border-inline-start-width")).toBe("0");
   });
 
+  it("hides the guide-line fold-all target when flattened rows have no guide line", () => {
+    const P = '.ls-block[data-flatten-children="true"]';
+    const map = decl((selector) =>
+      selector === `${FLAT} .block-children-container > .block-children-left-border, ${P} > .block-children-container > .block-children-left-border`);
+    expect(map.get("display")).toBe("none");
+  });
+
   it("draws the entering arrow on a group's first row, the leaving arrow on the outdented row", () => {
     expect(css).toMatch(/\.block-children > \.ls-block:first-child::before/);
     expect(css).toMatch(/\.outline-window:first-child > \.ls-block:first-child::before/);
