@@ -391,6 +391,13 @@
 - 导入后的重复检查按批与定向范围执行：导入结果新增 `assets_touched`（导入后最终页面文本中指向的 `assets/` 资源名，包含复制/复用/同内容匹配到的资源、原样保留的已有图谱资源链接，以及模板和合并日志正文中的引用；去重排序）；重复文档检查优先通过单次 `similar_pages_batch` 命令在同一份按图谱修订号缓存的相似索引中批量解析本次导入的全部页面名（后端不支持或调用失败时自动回退逐页 `similarPages`）；前端把 `assets_touched` 去除空白项、去掉重复的 `assets/` 前缀后传给 `listDuplicateAssets` 定向扫描，不再全图谱查找，本次导入未触及任何资源时跳过重复资源扫描（结果仍按真实页面引用过滤，代码或失效链接中出现的路径不会误报重复组）；旧后端不返回 `assets_touched` 时保持全量扫描兼容，旧后端不支持 `similar_pages_batch` 或调用失败时回退逐页查询。
 - 实现：`crates/tine-graph-features/src/similar.rs`、`crates/tine-graph-features/src/assets.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src/duplicateChecks.ts`、`src/importMarkdown.ts`、`src/components/MarkdownImportPanel.tsx`、`src/components/Block.tsx`、`src/editor/cm6Clipboard.ts`、`src/editor/editorAssets.ts`、`src/i18n/*`。
 
+### REQ-IMPORT-05 粘贴与导入的缩进转换为大纲层级
+
+- 粘贴纯文本/Markdown 且非文字行由前导空白形成多个缩进层级时，按缩进把内容解析为大纲父子块：同一缩进为兄弟，缩进增加挂到上一个较浅块下，缩进回退回到对应层；顶层缩进归一化为根内容，缩进字符从块正文移除；空格与 Tab 均按缩进字符计，跨空行保持层级关系。
+- Markdown 导入（单文件/文件夹、日志合并）对非列表的普通缩进文本、缩进列表/表格/引用块同样按缩进生成大纲层级；已有标题层级、有序/无序列表及其嵌套规则保持兼容，普通无缩进段落仍按原行为导入。
+- 围栏代码块（``` / ~~~）与解析器保留的字面容器内部缩进不转换为大纲层级：只有围栏/容器自身的外层缩进决定它作为哪个大纲节点的子块，块内各行仅剥掉该外层缩进，保留代码/字面内容的相对缩进与空行；围栏内类似列表标记或缩进的行不会被拆成块。仅含围栏内缩进而外层无缩进层级的内容不会被误判为大纲重写。
+- 实现提交：`4ee9a90`（`src/editor/outline.ts`、`src/editor/outline.test.ts`、`crates/tine-graph-features/src/import_markdown.rs`）。
+
 ---
 
 ## 9. 页面 Git 历史
@@ -724,6 +731,7 @@
 | `c3dd945`、`e457b93`、`19d6626`、`685f8e6`、`76447e5` | REQ-SIMILAR-01 “空白不算重复”开关、空大纲块判定、动态查询/块属性排除、连续块 20% 覆盖率与重复块标识 |
 | `e82c7ef`、`9ffaf16`、`093f69d` | REQ-IMPORT-02/03 日志日期导入、同内容资源复用、同日日志去重合并 |
 | `da03618` | REQ-IMPORT-04 导入图谱根目录保留 `pages/`、`journals/` 与 `assets/` 容器 |
+| `4ee9a90` | REQ-IMPORT-05 粘贴与 Markdown 导入的普通缩进转换为大纲层级，围栏代码块内部缩进保持原样 |
 | `7bd19e7`、`2db9a2d`、`1f67859` | REQ-GIT-01 页面 Git 历史、分离面板对比与滚动回声修复 |
 | `9cd5027` | REQ-GIT-02 块右键 Git 历史（按块 id 查询、含全部后代块并支持差异对比） |
 | `7e88e67` | REQ-UI-01 首段面包屑与页面标题/属性区左对齐 |
@@ -1031,3 +1039,4 @@
 - 2026-12-30：按用户“根据历史对话，更新需求文档，打包移动端和桌面端”完成需求补录与双端打包：`docs/requirements.md` 更新记录日期/来源、需求总览新增 THEME 行、新增 REQ-UI-12（个人图谱暖纸亮色主题与可读性规范，含最终配色/字体/命令面板缩小字号/多语义代码高亮/七色彩虹面包屑/0.55 统一箭头透明度/对比度约束与查询构建器 `.qs-off`、禁用按钮等最新修复）、实现提交索引补主题外部文件说明、最近交付记录更新为 2026-12-30 并保留 2026-12-29 历史记录。基于代码基线 `4bc79b1` 重新打包：Windows 便携 ZIP `target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip` 32,449,926 字节 SHA-256 `CF230539786421E0C6151F66D2E29D4FF7391811D31DB042FAA4DCED964910FC`，其中及全部四个桌面 exe 入口均 67,084,288 字节、SHA-256 `5B596B637CE0C7CDD21A4B9FD17795583AED1FC349D0D6E90E92DDEAC0A90A34`、`--version` 为 `tine 0.10.0-beta.2`，解压 ZIP 后在专用隐藏桌面 + 隔离图谱/WebView 数据目录实测 CDP 7 项全部 PASS（本次桌面前端资源、隔离图谱页面、REQ-UI-11 空命令面板单线、REQ-UI-10 默认栏/右键菜单/窗口控制切换、REQ-UI-08 右侧栏整高分界线与顶部同色背景、无运行时异常）；Android arm64 debug APK `src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk` 239,047,200 字节 SHA-256 `DF6642702E779DF9A9EC1796C877FE79AEC44A7A5BDFFCD535E0AFEB4EC0B509`，包名 `page.tine.beta`、versionName `0.10.0-beta.2`、versionCode `10002`、minSdk 24、targetSdk 36、仅 `lib/arm64-v8a/libtine_lib.so`，debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472` 且 v2 签名通过，库内内嵌本次 Android 构建资源 `app-BZU866yy.css`、`app-DNzkSR2I.js`、`main-C_Z58xwm.js`、`main-CYvfrAiV.css`、`startup-theme.js`；临时 Android 配置已删除，测试实例与临时目录已清理。
 - 2026-12-30：修复 REQ-UI-03 超视口右键菜单的「分栏打开」「子块显示方式」等子菜单样式：滚动模式不再把子菜单内联成带左侧竖线的树状分区，改为 `position: fixed` 的独立浮出面板，保持完整边框、圆角、背景与阴影，按父项右侧/左侧及视口边缘自动定位（支持 RTL、底部夹取与子菜单自身滚动），父菜单滚动或悬停/聚焦时重算坐标；`app.css` 同步将非滚动菜单的 `data-submenu-side` 规则限定到 `:not(.ctx-menu-scroll)`。实现提交 `3691adb`；`npx tsc --noEmit`、`ContextMenu.test.tsx`（69 项）与 `contextMenuPlace.test.tsx`（20 项）共 89 项测试通过；在 Edge 加载实际 `src/styles/app.css` 与个人图谱 `E:\HOME\BaiduSyncdisk\Tine\logseq\custom.css` 的隔离页面验证滚动菜单外层与嵌套子菜单均为 fixed 浮层（定位、四边 1px 边框、6px 圆角、纸色背景、阴影、可见且不被裁剪）。未打包。
 - 2026-12-30：修复 REQ-CRUMB-01 点击面包屑或弹窗行跳转后继续滚动时面包屑路径不跟随的问题。根因是跳转明确保留原有编辑/选区状态，滚轮释放点击固定后 `anchorId` 仍优先采用 `currentId`（旧编辑/选中块），覆盖滚动阅读位置；新增 `readingScroll` 状态，跳转及释放点击固定后由 `scrollAnchor` 驱动路径、忽略跳转前遗留的编辑/选区，在正文块内 `pointerdown`/`input` 或 `currentId` 变化时退出该状态恢复跟随光标/选区。新增两项回归测试（选中态点击面包屑后滚轮释放并滚动到兄弟块更新路径、触摸块恢复选区路径；弹窗跳转后选中态仍跟随滚动），`npx tsc --noEmit` 通过，`vitest.render.config.ts src/components/PageBreadcrumb.test.tsx` 32 项通过；在独立临时图谱与隐藏桌面 Tine 调试实例（Vite 5181 + CDP 9355）用真实页面副本实测：编辑块打开时滚动到 3.1、点击「3. 项目开发环境」面包屑跳转、真实滚轮继续滚动，修复前路径停在旧编辑块，修复后路径随 3.1 子块连续更新且编辑态保持；测试实例、Vite 与临时目录已清理。未打包。实现提交 `64784af`。
+- 2026-12-30：新增 REQ-IMPORT-05：粘贴纯文本/Markdown 与导入 Markdown 文件/文件夹时，非文字行的前导空白缩进转换为大纲父子层级（支持空格/Tab、跨空行保持层级、顶层缩进归一化；Markdown 列表/标题/表格/引用及日志合并兼容原有规则）；围栏代码块（``` / ~~~）与字面容器内部缩进不转大纲层级，仅按外层缩进决定其所属层级并保留内部相对缩进与空行，围栏内列表样式文本不拆块，仅含围栏内部缩进的内容不会触发大纲重写。新增前端与 Rust 回归测试，`npx tsc --noEmit`、`vitest` 大纲/粘贴测试 86 项与 `cargo test -p tine-graph-features --lib` 284 项通过。未打包。实现提交 `4ee9a90`。
