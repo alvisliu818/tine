@@ -130,6 +130,9 @@ html[data-system-insets="native-viewport"] {
   width: var(--ls-left-sidebar-width);
   flex: 0 0 var(--ls-left-sidebar-width);
   background: var(--bg-secondary);
+  /* Divider between the main column and the sidebar. It lives on the sidebar's
+     edge (border-box) so showing a sidebar never changes the main column width. */
+  border-inline-end: 1px solid var(--border-color);
   /* The scrollbar sits flush against the sidebar's right edge, and the resize
      strip starts on the other side of that boundary, so it must not clip. */
   overflow: visible;
@@ -150,7 +153,8 @@ html[data-system-insets="native-viewport"] {
    sideways when a scrollbar appears or disappears. */
 .left-sidebar-scroll,
 .main-content,
-.right-sidebar {
+.right-sidebar,
+.rs-pane-body {
   scrollbar-gutter: stable;
 }
 
@@ -162,14 +166,16 @@ html[data-system-insets="native-viewport"] {
   @supports not selector(::-webkit-scrollbar) {
     .left-sidebar-scroll,
     .main-content,
-    .right-sidebar {
+    .right-sidebar,
+    .rs-pane-body {
       scrollbar-color: var(--scrollbar-thumb) transparent;
       scrollbar-width: thin;
     }
     html[data-auto-hide-scrollbars="true"] :is(
       .left-sidebar-scroll,
       .main-content,
-      .right-sidebar
+      .right-sidebar,
+      .rs-pane-body
     )[data-scrollbar-reveal~="vertical"] {
       scrollbar-color: var(--scrollbar-thumb) transparent;
     }
@@ -179,7 +185,8 @@ html[data-system-insets="native-viewport"] {
 @media (forced-colors: none) and (pointer: fine) {
   .left-sidebar-scroll::-webkit-scrollbar,
   .main-content::-webkit-scrollbar,
-  .right-sidebar::-webkit-scrollbar {
+  .right-sidebar::-webkit-scrollbar,
+  .rs-pane-body::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
@@ -187,15 +194,18 @@ html[data-system-insets="native-viewport"] {
   .left-sidebar-scroll::-webkit-scrollbar-track,
   .main-content::-webkit-scrollbar-track,
   .right-sidebar::-webkit-scrollbar-track,
+  .rs-pane-body::-webkit-scrollbar-track,
   .left-sidebar-scroll::-webkit-scrollbar-corner,
   .main-content::-webkit-scrollbar-corner,
-  .right-sidebar::-webkit-scrollbar-corner {
+  .right-sidebar::-webkit-scrollbar-corner,
+  .rs-pane-body::-webkit-scrollbar-corner {
     background: transparent;
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-thumb,
   .main-content::-webkit-scrollbar-thumb,
-  .right-sidebar::-webkit-scrollbar-thumb {
+  .right-sidebar::-webkit-scrollbar-thumb,
+  .rs-pane-body::-webkit-scrollbar-thumb {
     min-height: 32px;
     min-width: 32px;
     border: 0;
@@ -209,13 +219,15 @@ html[data-system-insets="native-viewport"] {
 
   .left-sidebar-scroll::-webkit-scrollbar-thumb:hover,
   .main-content::-webkit-scrollbar-thumb:hover,
-  .right-sidebar::-webkit-scrollbar-thumb:hover {
+  .right-sidebar::-webkit-scrollbar-thumb:hover,
+  .rs-pane-body::-webkit-scrollbar-thumb:hover {
     background-color: var(--scrollbar-thumb-hover);
   }
 
   .left-sidebar-scroll::-webkit-scrollbar-button,
   .main-content::-webkit-scrollbar-button,
-  .right-sidebar::-webkit-scrollbar-button {
+  .right-sidebar::-webkit-scrollbar-button,
+  .rs-pane-body::-webkit-scrollbar-button {
     display: none;
   }
 }
@@ -225,7 +237,8 @@ html[data-system-insets="native-viewport"] {
 @media (forced-colors: active) {
   .left-sidebar-scroll,
   .main-content,
-  .right-sidebar {
+  .right-sidebar,
+  .rs-pane-body {
     scrollbar-color: auto;
     scrollbar-width: auto;
   }
@@ -234,7 +247,8 @@ html[data-system-insets="native-viewport"] {
 @media (pointer: coarse) {
   .left-sidebar-scroll,
   .main-content,
-  .right-sidebar {
+  .right-sidebar,
+  .rs-pane-body {
     scrollbar-color: auto;
     scrollbar-width: auto;
   }
@@ -257,6 +271,7 @@ html[data-system-insets="native-viewport"] {
     .left-sidebar-scroll,
     .main-content,
     .right-sidebar,
+    .rs-pane-body,
     .settings-pane-body,
     .settings-nav
   ) {
@@ -278,7 +293,7 @@ html[data-system-insets="native-viewport"] {
      the hidden state from the root above; the hovered one restores its colour.
      Code cards and wide tables keep `scrollbar-color: auto` so their own
      ::-webkit-scrollbar strips draw the revealed thumb instead. */
-  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap):not(.left-sidebar-scroll):not(.main-content):not(.right-sidebar):not(.page-breadcrumb-menu) {
+  html[data-auto-hide-scrollbars="true"] [data-scrollbar-reveal~="vertical"]:not(.code-block):not(.md-table-wrap):not(.left-sidebar-scroll):not(.main-content):not(.right-sidebar):not(.rs-pane-body):not(.page-breadcrumb-menu) {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 
@@ -341,28 +356,32 @@ html[data-system-insets="native-viewport"] {
     html[data-auto-hide-scrollbars="true"] :is(
       .left-sidebar-scroll,
       .main-content,
-      .right-sidebar
+      .right-sidebar,
+      .rs-pane-body
     ) {
       scrollbar-color: auto;
     }
     html[data-auto-hide-scrollbars="true"] :is(
       .left-sidebar-scroll,
       .main-content,
-      .right-sidebar
+      .right-sidebar,
+      .rs-pane-body
     )::-webkit-scrollbar-thumb {
       background-color: transparent;
     }
     html[data-auto-hide-scrollbars="true"] :is(
       .left-sidebar-scroll,
       .main-content,
-      .right-sidebar
+      .right-sidebar,
+      .rs-pane-body
     )[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb {
       background-color: var(--scrollbar-thumb);
     }
     html[data-auto-hide-scrollbars="true"] :is(
       .left-sidebar-scroll,
       .main-content,
-      .right-sidebar
+      .right-sidebar,
+      .rs-pane-body
     )[data-scrollbar-reveal~="vertical"]::-webkit-scrollbar-thumb:hover {
       background-color: var(--scrollbar-thumb-hover);
     }
@@ -439,6 +458,7 @@ html[data-system-insets="native-viewport"] {
   ) !important;
   max-width: calc(100% - 44px - var(--system-inset-left) - var(--system-inset-right));
   flex: none !important;
+  border-inline: 0;
   box-shadow: 0 8px 30px rgba(0, 0, 0, .28);
 }
 .app-container[data-mobile-drawer-mode="true"] .left-sidebar { inset-inline-start: var(--system-inset-left); inset-inline-end: auto; }
@@ -9761,6 +9781,8 @@ html.tine-embed-shading-accent .embed-block {
   max-width: min(calc(70vw / var(--interface-zoom, 1)), calc(calc(100vw / var(--interface-zoom, 1)) - 360px));
   flex: 0 0 auto;
   background: var(--bg-secondary);
+  /* Divider between the main column and the right sidebar (inside border-box). */
+  border-inline-start: 1px solid var(--border-color);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -9784,6 +9806,7 @@ html.tine-embed-shading-accent .embed-block {
   min-height: var(--ls-headbar-height);
   box-sizing: border-box;
   padding: 0 8px;
+  background: var(--bg-primary);
   border-bottom: 1px solid var(--border-color);
 }
 .rs-actions-button,
@@ -9851,6 +9874,13 @@ html.tine-embed-shading-accent .embed-block {
   color: var(--text-primary);
   background: var(--bg-tertiary);
 }
+/* The tabbed view scrolls inside each pane's .rs-pane-body. Take the outer
+   sidebar out of scrolling (and its reserved gutter) so only the inner 6px
+   strip owns the right edge and the auto-hide preference controls it. */
+.right-sidebar:has(> .right-sidebar-body.rs-tabbed) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
 .right-sidebar-body.rs-tabbed {
   display: flex;
   flex: 1 1 auto;
@@ -9911,7 +9941,7 @@ body.rs-resizing { user-select: none; }
   min-height: var(--ls-headbar-height);
   box-sizing: border-box;
   min-width: 0;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-bottom: 1px solid var(--border-color);
 }
 .rs-tabs {
@@ -9925,7 +9955,7 @@ body.rs-resizing { user-select: none; }
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
 }
 .rs-tabs::-webkit-scrollbar { display: none; }
 .rs-tab {
@@ -9940,8 +9970,10 @@ body.rs-resizing { user-select: none; }
   border-radius: 6px;
   color: var(--text-secondary);
   background: transparent;
+  cursor: pointer;
 }
 .rs-tab:hover { background: var(--bg-tertiary); }
+.rs-tab:active { cursor: grabbing; }
 .rs-tab.active {
   color: var(--text-title);
   background: var(--bg-tertiary);
@@ -9949,7 +9981,8 @@ body.rs-resizing { user-select: none; }
 .rs-tab-dragging { opacity: 0.45; }
 .rs-tab-drop-before { box-shadow: inset 3px 0 0 var(--link-color); }
 .rs-tab-drop-after { box-shadow: inset -3px 0 0 var(--link-color); }
-body.rs-tab-dragging .rs-tab { cursor: grabbing; }
+body.rs-tab-dragging,
+body.rs-tab-dragging * { cursor: grabbing !important; }
 .rs-tab-main {
   display: flex;
   flex: 1 1 auto;
@@ -9966,7 +9999,7 @@ body.rs-tab-dragging .rs-tab { cursor: grabbing; }
   text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: grab;
+  cursor: pointer;
   user-select: none;
 }
 .rs-tab-label {

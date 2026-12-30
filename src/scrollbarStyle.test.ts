@@ -14,7 +14,7 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
   });
 
   it("draws the primary panes' slim scrollbar only on fine pointers, matching the horizontal strip thickness", () => {
-    for (const selector of [".left-sidebar-scroll", ".main-content", ".right-sidebar"]) {
+    for (const selector of [".left-sidebar-scroll", ".main-content", ".right-sidebar", ".rs-pane-body"]) {
       expect(app).toContain(selector);
     }
     expect(app).toContain("scrollbar-color: var(--scrollbar-thumb) transparent");
@@ -23,15 +23,15 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(app).toContain("::-webkit-scrollbar-track");
     expect(app).toContain("::-webkit-scrollbar-corner");
     const fine = app.slice(app.indexOf("@media (forced-colors: none) and (pointer: fine)"));
-    expect(fine).toMatch(/\.left-sidebar-scroll::-webkit-scrollbar,\s*\.main-content::-webkit-scrollbar,\s*\.right-sidebar::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;/);
-    const thumb = fine.match(/\.left-sidebar-scroll::-webkit-scrollbar-thumb,\s*\.main-content::-webkit-scrollbar-thumb,\s*\.right-sidebar::-webkit-scrollbar-thumb\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(fine).toMatch(/\.left-sidebar-scroll::-webkit-scrollbar,\s*\.main-content::-webkit-scrollbar,\s*\.right-sidebar::-webkit-scrollbar,\s*\.rs-pane-body::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;/);
+    const thumb = fine.match(/\.left-sidebar-scroll::-webkit-scrollbar-thumb,\s*\.main-content::-webkit-scrollbar-thumb,\s*\.right-sidebar::-webkit-scrollbar-thumb,\s*\.rs-pane-body::-webkit-scrollbar-thumb\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(thumb).toContain("border: 0");
     expect(thumb).toContain("border-radius: 999px");
     expect(thumb).not.toContain("border-inline-start");
   });
 
   it("always reserves the primary panes' scrollbar gutter so appearing bars do not shift content", () => {
-    const gutter = app.match(/\.left-sidebar-scroll,\s*\.main-content,\s*\.right-sidebar\s*\{([^}]*)\}/)?.[1] ?? "";
+    const gutter = app.match(/\.left-sidebar-scroll,\s*\.main-content,\s*\.right-sidebar,\s*\.rs-pane-body\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(gutter).toContain("scrollbar-gutter: stable");
   });
 
@@ -45,13 +45,28 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     expect(generic).toContain(":not(.left-sidebar-scroll)");
     expect(generic).toContain(":not(.main-content)");
     expect(generic).toContain(":not(.right-sidebar)");
+    expect(generic).toContain(":not(.rs-pane-body)");
     const autoHideBlock = app.slice(app.indexOf("/* Auto-hide scrollbars"), app.indexOf("@supports selector(::-webkit-scrollbar)"));
     const standardReveal = autoHideBlock.match(/html\[data-auto-hide-scrollbars="true"\] :is\(([^)]*)\)\[data-scrollbar-reveal~="vertical"\]\s*\{([^}]*)\}/);
-    expect(standardReveal?.[1] ?? "").not.toMatch(/left-sidebar-scroll|main-content|right-sidebar/);
+    expect(standardReveal?.[1] ?? "").not.toMatch(/left-sidebar-scroll|main-content|right-sidebar|rs-pane-body/);
     const webkitBlock = app.slice(app.indexOf("@supports selector(::-webkit-scrollbar)"), app.indexOf("/* The code card and wide table strips"));
     expect(webkitBlock).toContain("scrollbar-color: auto");
     expect(webkitBlock).toContain("[data-scrollbar-reveal~=\"vertical\"]::-webkit-scrollbar-thumb");
     expect(webkitBlock).toContain("background-color: var(--scrollbar-thumb)");
+    for (const sel of [".left-sidebar-scroll", ".main-content", ".right-sidebar", ".rs-pane-body"]) {
+      expect(webkitBlock.slice(0, webkitBlock.indexOf("::-webkit-scrollbar-thumb"))).toContain(sel);
+    }
+  });
+
+  it("applies the slim auto-hide strip to each tabbed right-sidebar pane and drops the outer gutter", () => {
+    expect(app).toContain(".right-sidebar:has(> .right-sidebar-body.rs-tabbed)");
+    const tabbed = app.match(/\.right-sidebar:has\(> \.right-sidebar-body\.rs-tabbed\)\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(tabbed).toContain("overflow: hidden");
+    expect(tabbed).toContain("scrollbar-gutter: auto");
+    const autoHide = app.slice(app.indexOf("/* Auto-hide scrollbars"), app.indexOf("/* The code card and wide table strips"));
+    expect(autoHide).toMatch(/html\[data-auto-hide-scrollbars="true"\] :is\([^)]*\.rs-pane-body[^)]*\)\s*\{[^}]*scrollbar-color:\s*transparent transparent;/);
+    expect(autoHide).toMatch(/html\[data-auto-hide-scrollbars="true"\] :is\([^)]*\.rs-pane-body[^)]*\)::-webkit-scrollbar-thumb\s*\{[^}]*background-color:\s*transparent;/);
+    expect(autoHide).toMatch(/html\[data-auto-hide-scrollbars="true"\] :is\([^)]*\.rs-pane-body[^)]*\)\[data-scrollbar-reveal~="vertical"\]::-webkit-scrollbar-thumb\s*\{[^}]*background-color:\s*var\(--scrollbar-thumb\);/);
   });
 
   it("restores native behavior for forced colors and coarse pointers", () => {
@@ -110,6 +125,6 @@ describe("cross-pane scrollbar contract (GH #103)", () => {
     // The popup owns its WebKit strip; generic app-wide auto-hide rules must
     // not overwrite its standard scrollbar-color and swap in a native bar.
     expect(app).not.toMatch(/data-auto-hide-scrollbars="true"\] :is\([^)]*\.page-breadcrumb-menu/);
-    expect(app).toContain(":not(.right-sidebar):not(.page-breadcrumb-menu)");
+    expect(app).toContain(":not(.right-sidebar):not(.rs-pane-body):not(.page-breadcrumb-menu)");
   });
 });
