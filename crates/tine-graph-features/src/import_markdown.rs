@@ -2090,7 +2090,7 @@ fn absorb_between_ordered(blocks: &mut Vec<BlockDto>) {
 
 fn import_body_blocks_raw(body: &str) -> Vec<BlockDto> {
     let text = body.trim_matches(['\r', '\n']);
-    if text.trim().is_empty() {
+    if is_blank_line(text) {
         return Vec::new();
     }
     let document = tine_core::doc::parse(text);
@@ -2183,12 +2183,12 @@ fn take_indented_items(items: &[OutlineItem], at: &mut usize, min_indent: usize)
 fn without_leading_blank_lines(body: &str) -> &str {
     let mut rest = body;
     while let Some((line, tail)) = rest.split_once('\n') {
-        if !line.trim().is_empty() {
+        if !is_blank_line(line) {
             break;
         }
         rest = tail;
     }
-    if rest.trim().is_empty() {
+    if is_blank_line(rest) {
         ""
     } else {
         rest
@@ -2200,7 +2200,7 @@ fn without_leading_blank_lines(body: &str) -> &str {
 /// indented under list items), so only the remaining container kinds are kept.
 fn document_containers(body: &str) -> Vec<(usize, usize)> {
     fn allowed(text: &str) -> bool {
-        let trimmed = text.trim_start();
+        let trimmed = strip_leading_ws(text, usize::MAX).trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             return false;
         }
@@ -2249,7 +2249,7 @@ fn has_markdown_outline_markers(body: &str) -> bool {
                 if markdown_list_marker(text).is_some() {
                     return true;
                 }
-                if !text.trim().is_empty() {
+                if !is_blank_line(text) {
                     indents.push(leading_ws_len(text));
                 }
             }
@@ -2268,7 +2268,7 @@ fn has_markdown_outline_markers(body: &str) -> bool {
             }
             continue;
         }
-        if text.trim().is_empty() {
+        if is_blank_line(text) {
             li += 1;
             continue;
         }
@@ -2384,7 +2384,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 continue;
             }
         }
-        if text.trim().is_empty() {
+        if is_blank_line(text) {
             flush_outline_paragraph(&mut paragraph, &mut items);
             li += 1;
             continue;
@@ -2424,7 +2424,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     && markdown_table_row(lines[next].1)
                     && markdown_list_marker(lines[next].1).is_none()
                 {
-                    rows.push(lines[next].1.trim().to_owned());
+                    rows.push(trimmed_line(lines[next].1).to_owned());
                     next += 1;
                 }
                 let table = rows.join("\n");
@@ -2549,7 +2549,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                         break;
                     }
                 }
-                while next < lines.len() && lines[next].1.trim().is_empty() {
+                while next < lines.len() && is_blank_line(lines[next].1) {
                     code_lines.push(String::new());
                     next += 1;
                 }
@@ -2611,7 +2611,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                     break;
                 }
             }
-            while next < lines.len() && lines[next].1.trim().is_empty() {
+            while next < lines.len() && is_blank_line(lines[next].1) {
                 code_lines.push(lines[next].1.to_owned());
                 next += 1;
             }
@@ -2638,12 +2638,12 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         {
             flush_outline_paragraph(&mut paragraph, &mut items);
             let mut next = li + 1;
-            let mut rows = vec![text.trim().to_owned()];
+            let mut rows = vec![trimmed_line(text).to_owned()];
             while next < lines.len()
                 && markdown_table_row(lines[next].1)
                 && markdown_list_marker(lines[next].1).is_none()
             {
-                rows.push(lines[next].1.trim().to_owned());
+                rows.push(trimmed_line(lines[next].1).to_owned());
                 next += 1;
             }
             push_outline_block(
@@ -2661,23 +2661,20 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
             flush_outline_paragraph(&mut paragraph, &mut items);
             items.push(OutlineItem::Heading {
                 level,
-                raw: text.trim().to_owned(),
+                raw: trimmed_line(text).to_owned(),
             });
             li += 1;
             continue;
         }
-        if text.trim_start_matches([' ', '\t']).starts_with('>') {
+        if strip_leading_ws(text, usize::MAX).starts_with('>') {
             flush_outline_paragraph(&mut paragraph, &mut items);
             let mut next = li + 1;
-            let mut rows = vec![text.trim().to_owned()];
+            let mut rows = vec![trimmed_line(text).to_owned()];
             while next < lines.len()
-                && !lines[next].1.trim().is_empty()
-                && lines[next]
-                    .1
-                    .trim_start_matches([' ', '\t'])
-                    .starts_with('>')
+                && !is_blank_line(lines[next].1)
+                && strip_leading_ws(lines[next].1, usize::MAX).starts_with('>')
             {
-                rows.push(lines[next].1.trim().to_owned());
+                rows.push(trimmed_line(lines[next].1).to_owned());
                 next += 1;
             }
             push_outline_block(
@@ -2697,7 +2694,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
                 &mut items,
                 indent,
                 BlockDto {
-                    raw: text.trim().to_owned(),
+                    raw: trimmed_line(text).to_owned(),
                     ..Default::default()
                 },
             );
@@ -2707,7 +2704,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
         if !paragraph.is_empty() {
             paragraph.push('\n');
         }
-        paragraph.push_str(text);
+        paragraph.push_str(strip_leading_ws(text, 0));
         li += 1;
     }
     flush_outline_paragraph(&mut paragraph, &mut items);
@@ -2715,7 +2712,7 @@ fn markdown_outline_items(body: &str) -> Vec<OutlineItem> {
 }
 
 fn flush_outline_paragraph(paragraph: &mut String, items: &mut Vec<OutlineItem>) {
-    if paragraph.trim().is_empty() {
+    if is_blank_line(paragraph) {
         paragraph.clear();
         return;
     }
@@ -2729,7 +2726,7 @@ fn flush_outline_paragraph(paragraph: &mut String, items: &mut Vec<OutlineItem>)
 /// Property, drawer and planning lines that belong to a block's own raw text
 /// instead of becoming an indented child block.
 fn is_logseq_block_metadata(line: &str) -> bool {
-    let trimmed = line.trim_start_matches([' ', '\t']);
+    let trimmed = strip_leading_ws(line, usize::MAX);
     if logseq_property_key(trimmed).is_some() {
         return true;
     }
@@ -2747,7 +2744,7 @@ fn is_logseq_block_metadata(line: &str) -> bool {
 }
 
 fn markdown_fence_opener(line: &str) -> Option<(char, usize)> {
-    let trimmed = line.trim_start();
+    let trimmed = strip_leading_ws(line, usize::MAX).trim_start();
     let ch = trimmed.chars().next()?;
     if !matches!(ch, '`' | '~') {
         return None;
@@ -2763,17 +2760,17 @@ fn markdown_fence_opener(line: &str) -> Option<(char, usize)> {
 }
 
 fn markdown_fence_closer(line: &str, ch: char, len: usize) -> bool {
-    let trimmed = line.trim();
+    let trimmed = trimmed_line(line);
     trimmed.chars().count() >= len && trimmed.chars().all(|c| c == ch)
 }
 
 fn markdown_table_row(line: &str) -> bool {
-    let trimmed = line.trim();
+    let trimmed = trimmed_line(line);
     trimmed.len() > 1 && trimmed.contains('|')
 }
 
 fn markdown_table_delimiter(line: &str) -> bool {
-    let trimmed = line.trim();
+    let trimmed = trimmed_line(line);
     let cells: Vec<&str> = trimmed
         .trim_start_matches('|')
         .trim_end_matches('|')
@@ -2824,26 +2821,66 @@ fn dedent_lines(raw: &str, limit: usize) -> String {
         .join("\n")
 }
 
+fn is_invisible_indent(ch: char) -> bool {
+    matches!(ch, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
+}
+
 fn leading_ws_len(text: &str) -> usize {
-    text.bytes()
-        .take_while(|byte| matches!(byte, b' ' | b'\t'))
-        .count()
+    let mut cols = 0usize;
+    for ch in text.chars() {
+        if is_invisible_indent(ch) {
+            continue;
+        }
+        if matches!(ch, ' ' | '\t') {
+            cols += 1;
+        } else {
+            break;
+        }
+    }
+    cols
+}
+
+fn leading_content_offset(text: &str) -> usize {
+    let mut at = 0usize;
+    for (offset, ch) in text.char_indices() {
+        if is_invisible_indent(ch) || matches!(ch, ' ' | '\t') {
+            at = offset + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    at
 }
 
 fn strip_leading_ws(text: &str, limit: usize) -> &str {
+    let mut count = 0usize;
     let mut at = 0usize;
-    for (offset, byte) in text.bytes().enumerate() {
-        if at >= limit || !matches!(byte, b' ' | b'\t') {
+    for (offset, ch) in text.char_indices() {
+        if is_invisible_indent(ch) {
+            at = offset + ch.len_utf8();
+            continue;
+        }
+        if count >= limit || !matches!(ch, ' ' | '\t') {
             break;
         }
-        at = offset + 1;
+        count += 1;
+        at = offset + ch.len_utf8();
     }
     &text[at..]
 }
 
+fn trimmed_line(text: &str) -> &str {
+    strip_leading_ws(text, usize::MAX).trim()
+}
+
+fn is_blank_line(text: &str) -> bool {
+    text.chars()
+        .all(|ch| ch.is_whitespace() || is_invisible_indent(ch))
+}
+
 fn markdown_list_marker(line: &str) -> Option<(usize, usize, &str, bool)> {
     let col = leading_ws_len(line);
-    let rest = &line[col..];
+    let rest = &line[leading_content_offset(line)..];
     if let Some(marker) = rest.chars().next().filter(|c| matches!(c, '-' | '*' | '+')) {
         let after = &rest[marker.len_utf8()..];
         if after.is_empty() {
@@ -2853,7 +2890,12 @@ fn markdown_list_marker(line: &str) -> Option<(usize, usize, &str, bool)> {
             return None;
         }
         let ws = leading_ws_len(after);
-        return Some((col, col + marker.len_utf8() + ws, &after[ws..], false));
+        return Some((
+            col,
+            col + marker.len_utf8() + ws,
+            &after[leading_content_offset(after)..],
+            false,
+        ));
     }
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
@@ -2873,7 +2915,7 @@ fn markdown_list_marker(line: &str) -> Option<(usize, usize, &str, bool)> {
         return Some((
             col,
             col + digits + delimiter.len_utf8() + ws,
-            &after[ws..],
+            &after[leading_content_offset(after)..],
             true,
         ));
     }
@@ -2893,7 +2935,7 @@ fn markdown_heading_level(line: &str) -> Option<u8> {
     if leading_ws_len(line) > 3 {
         return None;
     }
-    let trimmed = line.trim_start_matches([' ', '\t']);
+    let trimmed = &line[leading_content_offset(line)..];
     let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
     if !(1..=6).contains(&hashes) {
         return None;
@@ -4458,6 +4500,26 @@ mod tests {
             "Listed detail"
         );
         assert_eq!(blocks[0].children[1].raw, "Grand");
+    }
+
+    #[test]
+    fn zero_width_prefix_before_indentation_does_not_block_nesting() {
+        let source = "\u{200b}Root\n\n\u{200b}\t\ttable_info：表描述信息表\n\n\u{200b}\t\tcolumn_info：字段描述信息表\n\u{200b}\t\t\t嵌套说明\n\u{200b}\t\t\n\u{200b}\t\tmetric_info：指标描述信息表\nNext\n";
+        assert!(has_markdown_outline_markers(source));
+        let blocks = import_body_blocks(source);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].raw, "Root");
+        let children: Vec<&str> = blocks[0].children.iter().map(|b| b.raw.as_str()).collect();
+        assert_eq!(
+            children,
+            [
+                "table_info：表描述信息表",
+                "column_info：字段描述信息表",
+                "metric_info：指标描述信息表"
+            ]
+        );
+        assert_eq!(blocks[0].children[1].children[0].raw, "嵌套说明");
+        assert_eq!(blocks[1].raw, "Next");
     }
 
     #[test]

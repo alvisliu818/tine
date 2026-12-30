@@ -50,15 +50,58 @@ export function outlineDepth(nodes: readonly OutlineNode[]): number {
   return max;
 }
 
+// Zero-width characters pasted/exported at a line start are invisible formatting
+// artifacts; they stay out of indentation levels and the block's text.
+const INVISIBLE_INDENT = /[\u200B-\u200D\u2060\uFEFF]/;
+const INVISIBLE_INDENT_ALL = /[\u200B-\u200D\u2060\uFEFF]/g;
+
+function isInvisibleIndent(ch: string | undefined): boolean {
+  return ch !== undefined && INVISIBLE_INDENT.test(ch);
+}
+
+/** Leading indentation of a line, and the string index where its content starts.
+ *  `col` counts spaces/tabs only; zero-width prefix characters are skipped. */
+function leadingIndent(line: string): { col: number; at: number } {
+  let at = 0;
+  let col = 0;
+  while (at < line.length) {
+    const ch = line[at];
+    if (ch === " " || ch === "\t") {
+      col++;
+      at++;
+    } else if (isInvisibleIndent(ch)) {
+      at++;
+    } else {
+      break;
+    }
+  }
+  return { col, at };
+}
+
 function leadingWs(line: string): number {
-  let i = 0;
-  while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
-  return i;
+  return leadingIndent(line).col;
+}
+
+function leadingAt(line: string): number {
+  return leadingIndent(line).at;
+}
+
+/** Line content without leading indentation or zero-width prefix characters. */
+function unindented(line: string): string {
+  return line.slice(leadingAt(line));
+}
+
+function trimmedLine(line: string): string {
+  return unindented(line).trim();
+}
+
+function isBlankLine(line: string): boolean {
+  return line.replace(INVISIBLE_INDENT_ALL, "").trim().length === 0;
 }
 
 function bullet(line: string, format: Format): { col: number; contentStart: number; content: string; ordered: boolean } | null {
-  const col = leadingWs(line);
-  const rest = line.slice(col);
+  const { col, at } = leadingIndent(line);
+  const rest = line.slice(at);
   // An Org headline's level is its stars, not its indentation (OG parses the
   // paste with mldoc). Level 1 falls through to the shared marker below.
   const stars = format === "org" ? /^\*{2,}(?:\s+|$)/.exec(rest) : null;
@@ -108,12 +151,12 @@ const BLOCK_METADATA_LINE = /^(?::(?:LOGBOOK|PROPERTIES|END):|(?:CLOCK|SCHEDULED
 /** A block's own property/metadata line stays in its list item's raw text
  *  instead of becoming an indented child block. */
 function isBlockMetadataLine(line: string): boolean {
-  const trimmed = line.trimStart();
+  const trimmed = unindented(line).trimStart();
   return BLOCK_PROPERTY_LINE.test(trimmed) || BLOCK_METADATA_LINE.test(trimmed);
 }
 
 function fenceOpener(line: string): { char: string; length: number } | null {
-  const trimmed = line.trimStart();
+  const trimmed = unindented(line).trimStart();
   const char = trimmed[0];
   if (char !== "`" && char !== "~") return null;
   const length = /^\s*([`~]+)/.exec(trimmed)?.[1].length ?? 0;
@@ -123,7 +166,7 @@ function fenceOpener(line: string): { char: string; length: number } | null {
 }
 
 function fenceCloser(line: string, fence: { char: string; length: number }): boolean {
-  const trimmed = line.trim();
+  const trimmed = line.replace(INVISIBLE_INDENT_ALL, "").trim();
   return trimmed.length >= fence.length && [...trimmed].every((char) => char === fence.char);
 }
 
@@ -134,17 +177,27 @@ function detailsDelta(line: string): number {
 }
 
 function tableDelimiter(line: string): boolean {
-  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
+  const cells = trimmedLine(line).replace(/^\|/, "").replace(/\|$/, "").split("|");
   return cells.length >= 2 && cells.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
 }
 
 function tableRow(line: string): boolean {
-  return line.includes("|") && line.trim().length > 1;
+  return line.includes("|") && trimmedLine(line).length > 1;
 }
 
 function stripWs(line: string, n: number): string {
   let i = 0;
-  while (i < n && i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+  let count = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (isInvisibleIndent(ch)) {
+      i++;
+      continue;
+    }
+    if (count >= n || (ch !== " " && ch !== "\t")) break;
+    count++;
+    i++;
+  }
   return line.slice(i);
 }
 
@@ -157,7 +210,7 @@ function dedentLines(lines: readonly string[], n: number): string[] {
 /** Parser literal containers this outline parser keeps whole: everything except
  *  fenced code, which is consumed explicitly so indented fences stay aligned. */
 function keepParserLiteralRange(value: string): boolean {
-  const text = value.trimStart();
+  const text = unindented(value).trimStart();
   const allowed = (candidate: string) =>
     !candidate.startsWith("```") && !candidate.startsWith("~~~")
     && (candidate.startsWith("<") || candidate.startsWith("$$") || candidate.startsWith("\\") || candidate.startsWith("#+"));
@@ -247,7 +300,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
         if (closes) break;
       }
       // Match the parser's literal range, which folds trailing blank lines in.
-      while (next < lines.length && lines[next].trim().length === 0) {
+      while (next < lines.length && isBlankLine(lines[next])) {
         rawLines.push(lines[next]);
         next += 1;
       }
@@ -271,7 +324,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     }
     // Test the first content byte, so an inline literal after a list marker
     // does not hide that marker. Extents, including blank lines, are parser-owned.
-    const literal = literalAt(starts[lineIndex] + leadingWs(line));
+    const literal = literalAt(starts[lineIndex] + leadingAt(line));
     if (literal) {
       let next = lineIndex + 1;
       while (next < lines.length && starts[next] < literal[1]) next++;
@@ -299,10 +352,10 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     const b = bullet(line, format);
     if (!b && tableRow(line) && lineIndex + 1 < lines.length && tableDelimiter(lines[lineIndex + 1])) {
       const indent = leadingWs(line);
-      const table = [line.trim()];
+      const table = [trimmedLine(line)];
       let next = lineIndex + 1;
-      while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
-        table.push(lines[next].trim());
+      while (next < lines.length && !literalAt(starts[next] + leadingAt(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
+        table.push(trimmedLine(lines[next]));
         next += 1;
       }
       const node: OutlineNode = { raw: table.join("\n"), children: [] };
@@ -344,12 +397,12 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
           lineIndex = next - 1;
           skipLiteralsBefore(starts[next]);
         }
-      } else if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableDelimiter(lines[next])) {
+      } else if (tableRow(content) && next < lines.length && !literalAt(starts[next] + leadingAt(lines[next])) && tableDelimiter(lines[next])) {
         // A table may start on the list item's own line (`- | a | b |`); keep
         // its header, delimiter and rows in that one block instead of splitting.
         const table = [content.trim()];
-        while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
-          table.push(lines[next].trim());
+        while (next < lines.length && !literalAt(starts[next] + leadingAt(lines[next])) && tableRow(lines[next]) && !bullet(lines[next], format)) {
+          table.push(trimmedLine(lines[next]));
           next += 1;
         }
         content = table.join("\n");
@@ -362,14 +415,14 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
       sawBlank = false;
       continue;
     }
-    if (line.trim().length === 0) {
+    if (isBlankLine(line)) {
       sawBlank = true;
       continue;
     }
     // A Markdown blockquote is one content unit: keep its `>` lines together
     // (including blank quote lines `>`) instead of splitting each line into a
     // separate block.
-    if (format === "md" && /^\s*>/.test(line)) {
+    if (format === "md" && /^\s*>/.test(unindented(line))) {
       const indent = leadingWs(line);
       const top = stack.length ? stack[stack.length - 1] : null;
       // A Logseq outline block holding a quote is written `- > first` with the
@@ -379,8 +432,8 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
           && /^\s*>/.test(top.node.raw)) {
         const quote = [stripWs(line, top.contentStart).trimEnd()];
         let next = lineIndex + 1;
-        while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next]))
-            && /^\s*>/.test(lines[next]) && leadingWs(lines[next]) >= top.contentStart) {
+        while (next < lines.length && !literalAt(starts[next] + leadingAt(lines[next]))
+            && /^\s*>/.test(unindented(lines[next])) && leadingWs(lines[next]) >= top.contentStart) {
           quote.push(stripWs(lines[next], top.contentStart).trimEnd());
           next += 1;
         }
@@ -389,10 +442,10 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
         sawBlank = false;
         continue;
       }
-      const quote = [line.trim()];
+      const quote = [trimmedLine(line)];
       let next = lineIndex + 1;
-      while (next < lines.length && !literalAt(starts[next] + leadingWs(lines[next])) && /^\s*>/.test(lines[next])) {
-        quote.push(lines[next].trim());
+      while (next < lines.length && !literalAt(starts[next] + leadingAt(lines[next])) && /^\s*>/.test(unindented(lines[next]))) {
+        quote.push(trimmedLine(lines[next]));
         next += 1;
       }
       const node: OutlineNode = { raw: quote.join("\n"), children: [] };
@@ -423,11 +476,11 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     // the next heading of the same or higher level) becomes its children.
     // The heading marker text stays in the block so the renderer keeps heading
     // styling; the outline depth comes from the heading level.
-    const heading = format === "md" ? /^(#{1,6})(?:[ \t]+|$)/.exec(line.trim()) : null;
+    const heading = format === "md" ? /^(#{1,6})(?:[ \t]+|$)/.exec(trimmedLine(line)) : null;
     if (heading) {
       const level = heading[1].length;
       while (headings.length && headings[headings.length - 1].level >= level) headings.pop();
-      const node: OutlineNode = { raw: line.trim(), children: [] };
+      const node: OutlineNode = { raw: trimmedLine(line), children: [] };
       if (headings.length) headings[headings.length - 1].node.children.push(node);
       else roots.push(node);
       headings.push({ level, node });
@@ -448,7 +501,7 @@ export function parseOutline(text: string, format: Format = "md", options: Parse
     }
     // Otherwise its own block (paragraph line / loose text). Like a flat
     // plain-text paste, a block never absorbs the lines that follow it.
-    const node: OutlineNode = { raw: line.trim(), children: [] };
+    const node: OutlineNode = { raw: trimmedLine(line), children: [] };
     place(indent, node);
     stack.push({ col: indent, contentStart: indent, kind: "block", node });
     sawBlank = false;
@@ -528,8 +581,8 @@ function absorbBetweenOrdered(nodes: OutlineNode[]): OutlineNode[] {
 // paragraphs split on blank lines and trimmed, paste.cljs:34-47,173-174. NAMED OG DIVERGENCE: OG applies
 // both to the raw text; here a line or break inside literal source (lsdoc's answer) is not counted.
 
-const BLOCKS_MD = /^\s*(?:[-+*]\s+|#+\s+|\d+[.)]\s+|\d+[.)](?=[^\d\s]))/gm;
-const BLOCKS_ORG = /^\s*(?:\*+|\d+[.)])\s+/gm;
+const BLOCKS_MD = /^[\u200B-\u200D\u2060\uFEFF]*\s*(?:[-+*]\s+|#+\s+|\d+[.)]\s+|\d+[.)](?=[^\d\s]))/gm;
+const BLOCKS_ORG = /^[\u200B-\u200D\u2060\uFEFF]*\s*(?:\*+|\d+[.)])\s+/gm;
 const PARAGRAPH_BREAK = /(?:\r?\n){2,}/g;
 
 /** UTF-16 ranges of literal source in `text`, each ending at its last non-blank character. */
@@ -554,9 +607,9 @@ function hasIndentedOutline(text: string, format: Format): boolean {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const start = starts[i];
-    if (start < skipUntil || !line.trim()) continue;
+    if (start < skipUntil || isBlankLine(line)) continue;
     const indent = leadingWs(line);
-    const contentAt = start + indent;
+    const contentAt = start + leadingAt(line);
     const literal = literals.find(([a, b]) => a <= contentAt && contentAt < b);
     if (literal) {
       indents.add(indent);
@@ -586,7 +639,8 @@ export function pastedPlainBlocks(text: string, format: Format): OutlineNode[] |
   const literalAt = (at: number) => spans.some(([a, b]) => a <= at && at < b);
   const marker = format === "org" ? BLOCKS_ORG : BLOCKS_MD;
   for (const hit of text.matchAll(marker)) {
-    if (!literalAt(hit.index + hit[0].length - hit[0].trimStart().length)) return parseOutline(text, format, { splitItemContent: true });
+    const markerStart = hit.index + (hit[0].length - hit[0].replace(/^[\u200B-\u200D\u2060\uFEFF]*/, "").trimStart().length);
+    if (!literalAt(markerStart)) return parseOutline(text, format, { splitItemContent: true });
   }
   if (hasIndentedOutline(text, format)) return parseOutline(text, format, { splitItemContent: true });
   const paragraphs: OutlineNode[] = [];

@@ -471,6 +471,20 @@ describe("parseOutline", () => {
     ]);
   });
 
+  it("ignores zero-width prefix characters before indentation", () => {
+    const text = ["Root", "\u200b\t\tChild A", "\u200b\t\tChild B", "\u200b    Grand", "\u200b\t\t", "Next"].join("\n");
+    expect(pastedPlainBlocks(text, "md")).toEqual([
+      {
+        raw: "Root",
+        children: [
+          { raw: "Child A", children: [] },
+          { raw: "Child B", children: [{ raw: "Grand", children: [] }] },
+        ],
+      },
+      { raw: "Next", children: [] },
+    ]);
+  });
+
   it("keeps fenced code indentation literal while its outer indentation nests the block", () => {
     const text = [
       "Root",
