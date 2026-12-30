@@ -9,7 +9,8 @@ import { boardGroupField as groupFieldForToken, formulaReferenceName } from "../
 import { openRouteInNewWindow, workspaceWindowsSupported } from "../workspaceWindows";
 import { reportUiFailure } from "../uiFailure";
 import { For, Show, Switch, Match, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
-import { contextMenu, closeContextMenu, zoomInto, openBlockInRightSidebar, openBlockInSplit, openPageInRightSidebar, openPageInSplit, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
+import { contextMenu, closeContextMenu, zoomInto, openBlockInRightSidebar, openBlockInRightSidebarNewTab, openBlockInSplit, openPageInRightSidebar, openPageInSplit, isFavorite, toggleFavorite, openPageProps, openBlockProps, openExportModal, openPdfExport, openFormulaEditor, type ContextMenuAction, type SheetCellRemoveCtx } from "../ui";
+import { rightSidebarTabsMode } from "../rightSidebarTabs";
 import { rightSidebarEnabled } from "../rightSidebarSetting";
 import { splitOpenEnabled } from "../splitOpenSetting";
 import { openShareDialog } from "../shareState";
@@ -312,6 +313,12 @@ function blockOpenActions(id: string, row?: Element): MenuAction[] {
       label: msg("context-menu-ui-open-in-sidebar"),
       run: () => { openDurableBlock(id, "right-sidebar", row); },
     });
+    if (rightSidebarTabsMode()) {
+      actions.push({
+        label: msg("context-menu-ui-open-in-sidebar-new-tab"),
+        run: () => { openDurableBlock(id, "right-sidebar-new-tab", row); },
+      });
+    }
   }
   if (splitOpenEnabled()) {
     actions.push({
@@ -751,6 +758,10 @@ function BlockRefMenu(props: {
     ...(rightSidebarEnabled() ? [{
       label: msg("context-menu-ui-open-in-sidebar"),
       run: () => openBlockInRightSidebar(blockRefTarget),
+    }] : []),
+    ...(rightSidebarEnabled() && rightSidebarTabsMode() ? [{
+      label: msg("context-menu-ui-open-in-sidebar-new-tab"),
+      run: () => openBlockInRightSidebarNewTab(blockRefTarget),
     }] : []),
     ...(splitOpenEnabled() ? [{
       label: msg("context-menu-ui-open-in-split"),

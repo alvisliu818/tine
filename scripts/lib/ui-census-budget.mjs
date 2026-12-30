@@ -83,7 +83,7 @@ export const SURFACES = Object.freeze({
   "menu.blockref": { env: "desktop", budget: 9, what: "rows, block-reference menu on a reference occurrence", source: "ContextMenu blockref kind with an occurrence (edit, remove-reference, replace-with-text and replace-with-embed rows; +2 OG Replace with text / embed, D-20261019-QC(5))" },
   "menu.query": { env: "desktop", budget: 8, what: "rows, query block menu (editable, with results and fold)", source: "QueryActions disclosure opened with every action offered" },
   "menu.query.readonly": { env: "desktop", budget: 5, what: "rows, query block menu on a read-only query", source: "QueryActions with editable false" },
-  "menu.rsHeader": { env: "desktop", budget: 3, what: "rows, right sidebar header menu", source: "RightSidebar header ⋯ menu" },
+  "menu.rsHeader": { env: "desktop", budget: 5, what: "rows, right sidebar top-right context menu", source: "RightSidebar .right-sidebar-header / .rs-pane-topbar context menu" },
   "menu.rsItem": { env: "desktop", budget: 3, what: "rows, right sidebar item menu (three items open, the first a page)", source: "RightSidebar item ⋯ menu" },
   "menu.topbarOverflow": { env: "desktop", budget: 13, // 2026-12-26: all desktop-movable topbar actions (navigation + optional buttons + Settings) and Customize
     what: "rows, topbar right-click menu", source: "TopbarOverflowMenu opened inside the app" },
@@ -93,7 +93,6 @@ export const SURFACES = Object.freeze({
   "topbar.windowControls": { env: "desktop", budget: 3, what: "frameless window controls", source: "WindowControls buttons" },
   "sidebar.left.fixed": { env: "desktop", budget: 6, what: "controls in the left sidebar of an empty graph", source: "App .left-sidebar: workspace and graph switchers, Close navigation sidebar, Journals, All pages, New page" },
   "sidebar.left.full": { env: "desktop", budget: 9, what: "controls in the left sidebar with Favorites, Recent and Namespaces present", source: "the same selector with a favorite, a recent page and a namespaced page" },
-  "sidebar.right.header": { env: "desktop", budget: 2, what: "controls in the right sidebar header", source: "RightSidebar .right-sidebar-header buttons" },
   "sidebar.right.item": { env: "desktop", budget: 4, what: "controls in one right sidebar item head", source: "RightSidebar .rs-item-head: toggle, title, ⋯, close" },
 
   // --- Phone/tablet app (uiCensus.mobile.budget.test.tsx) ---------------------

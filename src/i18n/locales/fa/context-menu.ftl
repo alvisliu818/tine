@@ -45,6 +45,7 @@ context-menu-ui-hierarchify-into-columns = سلسله‌مراتبی کردن ب
 context-menu-ui-hierarchify-by = سلسله‌مراتبی بر اساس ←
 context-menu-ui-flatten = تخت کردن
 context-menu-ui-open-in-sidebar = باز کردن در نوار کناری
+context-menu-ui-open-in-sidebar-new-tab = باز کردن در زبانه جدید نوار کناری
 context-menu-ui-go-to-block = رفتن به بلوک
 context-menu-ui-copy-link = کپی پیوند
 context-menu-ui-copy-as = کپی به‌صورت

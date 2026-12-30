@@ -110,14 +110,13 @@ async function measureRightSidebar() {
   try {
     const header = required(root.querySelector<HTMLElement>(".right-sidebar-header"), "the right sidebar header");
     const item = required(root.querySelector<HTMLElement>(".rs-item-head"), "a right sidebar item head");
-    counts["sidebar.right.header"] = controlsIn(header).length;
     // The item title is an anchor without href (a click handler), so match `a` itself.
     counts["sidebar.right.item"] = controlsIn(item, "button, a").length;
     labels["sidebar.right.item"] = controlsIn(item, "button, a").map(describeControl);
-    // Header ⋯ menu.
-    required(header.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]"), "the header actions button").click();
-    counts["menu.rsHeader"] = await settled(() => document.querySelectorAll("[data-right-sidebar-action]").length);
-    required(header.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]"), "the header actions button").click();
+    // Header / topbar right-click menu carries all sidebar-level actions.
+    header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 400, clientY: 16 }));
+    counts["menu.rsHeader"] = await settled(() => document.querySelectorAll(".rs-sidebar-top-menu button").length);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     // Item ⋯ menu of the first (page) item among three: every conditional row present.
     required(root.querySelector<HTMLButtonElement>("[data-right-sidebar-item-actions]"), "an item actions button").click();
     counts["menu.rsItem"] = await settled(() => document.querySelectorAll("[data-right-sidebar-item-action]").length);

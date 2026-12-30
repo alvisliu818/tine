@@ -1,19 +1,23 @@
 import { beforeEach, expect, it } from "vitest";
 import {
   activateRightSidebarTab,
+  appendRightSidebarItemToActiveTab,
   closeAllRightSidebarTabs,
   closeAllRightSidebarTabsInPane,
   closeLeftRightSidebarTabs,
   closeOtherRightSidebarTabs,
   closeRightSidebarTab,
+  closeRightSidebarTabGroup,
   closeRightSidebarTabsToRight,
   collectSidebarPaneIds,
   focusRightSidebarPane,
   moveRightSidebarTab,
   orderedRightSidebarPaneIds,
   resetRightSidebarTabsForTests,
+  retainRightSidebarTabItem,
   revealRightSidebarTab,
   rightSidebarTabDropIndex,
+  rightSidebarTabItemKeys,
   rightSidebarTabKeyReferenced,
   rightSidebarTabsMode,
   rightSidebarTabsState,
@@ -203,4 +207,57 @@ it("defaults to tabbed mode and persists switching to the list view", () => {
   resetRightSidebarTabsForTests();
   expect(rightSidebarTabsMode()).toBe(true);
   expect(collectSidebarPaneIds(rightSidebarTabsState().layout)).toEqual(["rs-main"]);
+});
+
+it("appends opened items to the active tab, promotes a surviving item, and closes the whole group", () => {
+  syncRightSidebarTabs(["A"]);
+  expect(appendRightSidebarItemToActiveTab("B")).toBe(true);
+  expect(appendRightSidebarItemToActiveTab("A")).toBe(true);
+  expect(appendRightSidebarItemToActiveTab("C")).toBe(true);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(rightSidebarTabItemKeys("A")).toEqual(["A", "B", "C"]);
+
+  // Syncing the same keys keeps the single multi-item tab instead of adding tabs.
+  syncRightSidebarTabs(["A", "B", "C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["A"], activeKey: "A" });
+  expect(rightSidebarTabsState().tabExtras).toEqual({ A: ["B", "C"] });
+
+  // Revealing an appended item activates its owning tab.
+  activateRightSidebarTab("rs-main", "A");
+  focusRightSidebarPane("rs-main");
+  expect(revealRightSidebarTab("B")).toBe("rs-main");
+  expect(rightSidebarTabsState().panes["rs-main"]?.activeKey).toBe("A");
+
+  // When the primary item disappears, the first surviving appended item is promoted.
+  syncRightSidebarTabs(["B", "C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["B"], activeKey: "B" });
+  expect(rightSidebarTabItemKeys("B")).toEqual(["B", "C"]);
+  expect(rightSidebarTabsState().tabExtras).toEqual({ B: ["C"] });
+
+  syncRightSidebarTabs(["C"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["C"], activeKey: "C" });
+  expect(rightSidebarTabsState().tabExtras).toEqual({});
+
+  // Closing a tab reports every orphaned item in its group.
+  syncRightSidebarTabs(["A", "B", "C", "D"]);
+  activateRightSidebarTab("rs-main", "A");
+  expect(appendRightSidebarItemToActiveTab("D")).toBe(false);
+  expect(appendRightSidebarItemToActiveTab("E")).toBe(true);
+  expect(rightSidebarTabItemKeys("A")).toEqual(["A", "E"]);
+  expect(closeRightSidebarTabGroup("rs-main", "A")).toEqual(["A", "E"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["C", "B", "D"], activeKey: "B" });
+  expect(rightSidebarTabsState().tabExtras).toEqual({});
+});
+
+it("keeps only one item from a multi-item tab with close-others", () => {
+  syncRightSidebarTabs(["A", "B"]);
+  appendRightSidebarItemToActiveTab("C");
+  appendRightSidebarItemToActiveTab("D");
+  expect(rightSidebarTabItemKeys("A")).toEqual(["A", "C", "D"]);
+  expect(retainRightSidebarTabItem("A", "C")).toEqual(["A", "D"]);
+  expect(rightSidebarTabsState().panes["rs-main"]).toEqual({ tabKeys: ["C", "B"], activeKey: "C" });
+  expect(rightSidebarTabItemKeys("C")).toEqual(["C"]);
+  expect(rightSidebarTabsState().tabExtras).toEqual({});
+  expect(rightSidebarTabKeyReferenced("A")).toBe(false);
+  expect(rightSidebarTabKeyReferenced("D")).toBe(false);
 });

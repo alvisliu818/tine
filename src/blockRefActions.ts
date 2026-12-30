@@ -32,7 +32,7 @@ import {
 } from "./document";
 import { openInNewTab, openPage, openPageAtBlock, zoomToBlock } from "./router";
 import { openRouteInFloatingWindow } from "./workspaceWindows";
-import { openBlockInRightSidebar, openBlockInSidebar, openBlockInSplit, openPageInSidebar, openSwitcher } from "./ui";
+import { openBlockInRightSidebar, openBlockInRightSidebarNewTab, openBlockInSidebar, openBlockInSplit, openPageInSidebar, openSwitcher } from "./ui";
 import { focusedPaneId, openRouteInOtherPane, paneRouter } from "./panes";
 import { refClickZoom } from "./copySettings";
 import type { InternalLinkDest } from "./linkGesture";
@@ -53,10 +53,11 @@ import { embedHostSource, embedRootFold, setEmbedRootFold } from "./components/m
  *  Synchronous: no save. `from` is the element the person acted on; in the
  *  sidebar's case its block keeps its place. `target` is the one-shot split
  *  destination chosen from the block menu's region/tab submenus. */
-export function openDurableBlock(id: string, destination: "sidebar" | "right-sidebar" | "split" | "tab" | "pane" | "floating", from?: Element, target?: SplitOpenTarget): void {
+export function openDurableBlock(id: string, destination: "sidebar" | "right-sidebar" | "right-sidebar-new-tab" | "split" | "tab" | "pane" | "floating", from?: Element, target?: SplitOpenTarget): void {
   const ref = blockRef(id);
   if (destination === "sidebar") openBlockInSidebar(ref, from, target);
   else if (destination === "right-sidebar") openBlockInRightSidebar(ref, from);
+  else if (destination === "right-sidebar-new-tab") openBlockInRightSidebarNewTab(ref, from);
   else if (destination === "split") openBlockInSplit(ref, target);
   else {
     const route = { kind: "page" as const, name: ref.page, pageKind: ref.pageKind, block: ref.uuid, ...(ref.path ? { path: ref.path } : {}) };

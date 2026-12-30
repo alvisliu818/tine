@@ -71,6 +71,7 @@ context-menu-ui-hierarchify-by = 建立层级的依据 →
 context-menu-ui-flatten = 展平
 
 context-menu-ui-open-in-sidebar = 在侧边栏打开
+context-menu-ui-open-in-sidebar-new-tab = 在侧边栏新标签页打开
 
 context-menu-ui-open-in-split = 分栏打开
 

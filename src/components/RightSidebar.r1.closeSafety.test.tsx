@@ -141,10 +141,16 @@ type CloseCase = {
   close: (root: HTMLElement, editor: EditorDriver) => void;
 };
 
+const closeSidebarFromTopMenu = (root: HTMLElement) => {
+  const target = root.querySelector<HTMLElement>(".rs-pane-topbar") ?? root.querySelector<HTMLElement>(".right-sidebar-header");
+  target!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 500, clientY: 18 }));
+  document.querySelector<HTMLButtonElement>('.rs-sidebar-top-menu [data-rs-sidebar-action="close-sidebar"]')!.click();
+};
+
 const closeCases: CloseCase[] = [
   {
     name: "desktop explicit close",
-    close: (root) => root.querySelector<HTMLButtonElement>(".rs-close")!.click(),
+    close: (root) => closeSidebarFromTopMenu(root),
   },
   {
     name: "toolbar toggle",
@@ -153,7 +159,7 @@ const closeCases: CloseCase[] = [
   {
     name: "mobile explicit close",
     mobile: true,
-    close: (root) => root.querySelector<HTMLButtonElement>(".rs-close")!.click(),
+    close: (root) => closeSidebarFromTopMenu(root),
   },
   {
     name: "mobile scrim",
@@ -250,7 +256,7 @@ describe("GH #161 R1 right-sidebar close safety", () => {
     const before = pageToDto(PAGE_NAME);
     const save = vi.spyOn(backend(), "pageSubmit");
 
-    root.querySelector<HTMLButtonElement>(".rs-close")!.click();
+    closeSidebarFromTopMenu(root);
     expect(closeRightSidebarSafely()).toBe(false);
     expect(isDirty(PAGE_NAME)).toBe(false);
     expect(pageToDto(PAGE_NAME)).toEqual(before);

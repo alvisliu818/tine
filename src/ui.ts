@@ -19,6 +19,7 @@ import { bindingOwner, graphOwner, latestOwner, ownedWhen, readOwned, readOwnedR
 // Zoom is route state; these are call-time only, so the ui↔router cycle is safe.
 import { route, focusBlock, scheduleSessionSave, openPageTarget, updateActiveTabExtras, followTabExtras, openSidebarItemInSplit } from "./routerBridge";
 import { rightSidebarEnabled } from "./rightSidebarSetting";
+import { appendRightSidebarItemToActiveTab, rightSidebarTabsMode } from "./rightSidebarTabs";
 import { sidebarOpenMode } from "./sidebarOpenMode";
 import type { SplitOpenTarget } from "./splitOpenSetting";
 import { beginConflictRefresh, conflictQueue, conflictRefreshCurrent, forgetArrivalNotice, setConflictInventory, trackArrivalNotice } from "./conflictQueue";
@@ -1268,7 +1269,11 @@ function openResolvedBlockInSplit(ref: SidebarBlockRef, target?: SplitOpenTarget
   if (openSidebarItemInSplit(route, item, target) === "unavailable") addSidebarItemToActiveTab(item);
 }
 
-function openResolvedBlockInRightSidebar(ref: SidebarBlockRef, from?: Element): void {
+function openResolvedBlockInRightSidebar(
+  ref: SidebarBlockRef,
+  from?: Element,
+  options: { newTab?: boolean } = {},
+): void {
   const block = sidebarBlockItem(ref);
   const row = from?.closest(".ls-block")?.querySelector<HTMLElement>(":scope > .block-main");
   if (row) keepRowThroughReflow(row);
@@ -1301,6 +1306,11 @@ function openResolvedBlockInRightSidebar(ref: SidebarBlockRef, from?: Element): 
     const itemPath = item.path;
     return itemPath === ref.path;
   });
+  if (rightSidebarTabsMode() && !options.newTab) {
+    // Default in sidebar tabs view: append the block to the focused pane's
+    // active tab; with no active tab yet sync will create the first tab.
+    appendRightSidebarItemToActiveTab(sidebarItemKey(block));
+  }
   setRightSidebar([block, ...compatible]);
   focusOpenedSidebarItem();
 }
@@ -1317,6 +1327,11 @@ type SidebarBlockRef = {
  *  default destination. Used by the explicit "Open in sidebar" menu entry. */
 export function openBlockInRightSidebar(ref: SidebarBlockRef, from?: Element): void {
   openResolvedBlockInRightSidebar(ref, from);
+}
+
+/** Open a block as a new tab instead of appending to the active sidebar tab. */
+export function openBlockInRightSidebarNewTab(ref: SidebarBlockRef, from?: Element): void {
+  openResolvedBlockInRightSidebar(ref, from, { newTab: true });
 }
 
 /** Open a block directly in a split pane, ignoring the Shift default
@@ -1383,6 +1398,16 @@ export function setAllRightSidebarItemsCollapsed(collapsed: boolean) {
 }
 export function closeRightSidebarItem(idx: number) {
   setRightSidebar(rightSidebar().filter((_, i) => i !== idx));
+}
+/** Remove several items in one state update. Closing a multi-item tab must
+ * drop all of its orphaned items together, otherwise the sync effect would
+ * see leftover keys without a tab and recreate tabs for them. */
+export function closeRightSidebarItemsByKeys(keys: readonly string[]) {
+  if (keys.length === 0) return;
+  const remove = new Set(keys);
+  const current = rightSidebar();
+  const next = current.filter((item) => !remove.has(sidebarItemKey(item)));
+  if (next.length !== current.length) setRightSidebar(next);
 }
 export function closeAllRightSidebarItems() {
   setRightSidebar([]);

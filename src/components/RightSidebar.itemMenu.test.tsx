@@ -84,15 +84,16 @@ describe("right sidebar per-item menu (GH #462)", () => {
     } finally { dispose(); }
   });
 
-  it("keeps only others/page actions in the item menu and bulk actions in the header", () => {
+  it("keeps only others/page actions in the item menu and bulk actions in the top context menu", () => {
     const { root, dispose } = mount();
     try {
       openMenu(root, 0);
       expect([...document.querySelectorAll("[data-right-sidebar-item-action]")].map(el => el.getAttribute("data-right-sidebar-item-action")))
         .toEqual(["close-others", "collapse-others", "open-as-page"]);
       document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      root.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]")!.click();
-      const bulk = (action: string) => document.querySelector<HTMLButtonElement>(`[data-right-sidebar-action="${action}"]`)!;
+      root.querySelector<HTMLElement>(".right-sidebar-header")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 420, clientY: 18 }));
+      const bulk = (action: string) => document.querySelector<HTMLButtonElement>(`.rs-sidebar-top-menu [data-right-sidebar-action="${action}"]`)!;
       expect(bulk("collapse-all")).not.toBeNull();
       expect(bulk("expand-all")).not.toBeNull();
       expect(bulk("close-all")).not.toBeNull();

@@ -643,6 +643,7 @@ export interface MessageArgs {
   "context-menu-ui-open-in-new-tab": {};
   "context-menu-ui-open-in-new-window": {};
   "context-menu-ui-open-in-sidebar": {};
+  "context-menu-ui-open-in-sidebar-new-tab": {};
   "context-menu-ui-open-in-split": {};
   "context-menu-ui-open-with-default-app": {};
   "context-menu-ui-page-actions": {};

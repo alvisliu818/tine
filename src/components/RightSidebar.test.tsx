@@ -293,18 +293,22 @@ describe("right sidebar collection disclosures", () => {
       expect(document.activeElement).toBe(root.querySelector("[data-right-sidebar-item-toggle]"));
       expect(root.querySelectorAll(".rs-item-body")).toHaveLength(1);
 
-      root.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]")!.click();
-      root.querySelector<HTMLButtonElement>('[data-right-sidebar-action="collapse-all"]')!.click();
+      const openTopMenu = () => {
+        root.querySelector<HTMLElement>(".right-sidebar-header")!
+          .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 420, clientY: 18 }));
+      };
+      openTopMenu();
+      document.querySelector<HTMLButtonElement>('.rs-sidebar-top-menu [data-right-sidebar-action="collapse-all"]')!.click();
       expect(root.querySelectorAll(".rs-item-body")).toHaveLength(0);
       expect(rightSidebar().every((item) => item.collapsed)).toBe(true);
 
-      root.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]")!.click();
-      root.querySelector<HTMLButtonElement>('[data-right-sidebar-action="expand-all"]')!.click();
+      openTopMenu();
+      document.querySelector<HTMLButtonElement>('.rs-sidebar-top-menu [data-right-sidebar-action="expand-all"]')!.click();
       expect(root.querySelectorAll(".rs-item-body")).toHaveLength(2);
       expect(rightSidebar().every((item) => !item.collapsed)).toBe(true);
 
-      root.querySelector<HTMLButtonElement>("[data-right-sidebar-actions]")!.click();
-      root.querySelector<HTMLButtonElement>('[data-right-sidebar-action="close-all"]')!.click();
+      openTopMenu();
+      document.querySelector<HTMLButtonElement>('.rs-sidebar-top-menu [data-right-sidebar-action="close-all"]')!.click();
       expect(rightSidebar()).toEqual([]);
       expect(root.textContent).toContain("Nothing open");
     } finally {
