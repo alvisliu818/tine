@@ -4835,6 +4835,13 @@ html[data-system-insets="native-viewport"] {
   cursor: not-allowed;
 }
 
+/* Leaf blocks keep the same 18px structural placeholder so bullets line up,
+   but there is nothing to fold. Do not paint the empty left-of-bullet column
+   as clickable (the base fold-arrow cursor is for `.has-children`). */
+.collapse-toggle:not(.has-children):not(.disabled) {
+  cursor: default;
+}
+
 .ls-block:hover > .block-main > .block-controls > .collapse-toggle.disabled.has-children {
   opacity: 0.3;
 }

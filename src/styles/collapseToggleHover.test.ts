@@ -31,4 +31,14 @@ describe("fold arrow hover-left preference", () => {
     expect(sidebar).toBeDefined();
     expect(opacity(sidebar!)).toBe("0");
   });
+
+  it("does not show a pointer cursor on a leaf block's empty fold column", () => {
+    const pointer = rules.find((rule) =>
+      rule.selectors.includes(".collapse-toggle") && /(?:^|;)\s*cursor\s*:\s*pointer/.test(rule.body));
+    const leaf = rules.find((rule) =>
+      rule.selectors.includes(".collapse-toggle:not(.has-children):not(.disabled)") && /(?:^|;)\s*cursor\s*:\s*default/.test(rule.body));
+    expect(pointer).toBeDefined();
+    expect(leaf).toBeDefined();
+    expect(rules.indexOf(leaf!)).toBeGreaterThan(rules.indexOf(pointer!));
+  });
 });
