@@ -4,7 +4,7 @@
 - 适用版本：`0.10.0-beta.2`
 - 记录日期：2027-01-02
 - 来源：本会话历史对话（2026-12-02 至 2027-01-02，含 2026-12-18～12-21 与 2026-12-25～12-26 会话补录）中用户提出并已确认的需求
-- 状态说明：第 1–17 章与第 21 章需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收；尚未修复的问题见第 20 章。
+- 状态说明：第 1–17 章与第 21 章需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收；第 20 章为原待修复问题的复核记录（原 REQ-ISSUE-01 已修复并验证，当前无未修复项）。
 
 ## 需求总览
 
@@ -38,7 +38,7 @@
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；仅要求打包时桌面端默认只产出独立便携版 EXE（不默认生成 NSIS 安装包/便携 ZIP，明确要求时再生成）；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 | PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错；Markdown 4 个及以上反引号/波浪线长围栏代码块（含内部 3 反引号围栏）完整解析为单个代码块，不被内部短围栏提前闭合 |
-| ISSUE | 待修复问题（已暂停） | 桌面端主编辑区展开子块后，第二次点击进入编辑时已展开的子块又被折叠（折叠三角/缩进竖线展开、点击父块/子块文字均复现；尚未修复） |
+| ISSUE | 历史待修复问题（已修复） | 桌面端主编辑区展开子块后第二次进入编辑重新折叠：原 2026-12-26 反馈问题，已由提交 `598ef82` 修复（折叠/阅读位置等视图状态按页保留，不因宿主关闭页面或磁盘重载丢失），2027-01-02 在最新桌面打包产物真实 WebView2 中复核通过 |
 
 ---
 
@@ -990,6 +990,7 @@
 | `bef0a18`、`6cdbfcf`、`714ffd2`、`9f04007`、`3c89262`、`dd7e638`、`e1bf009` | REQ-RENDER-03 引述块内列表块（`> - 想` 等）渲染为真实列表并保留 blockquote 包裹、列表项剥 marker、圆点比大纲圆点偏白 |
 | `e05fd80` | REQ-UI-19 页面属性区去灰底、宽度随内容（透明背景 + `fit-content`） |
 | `74274fb` | REQ-PARSE-02 Markdown 4+ 标记长围栏（反引号/波浪线）完整解析为单个代码块，修复内部 3 反引号提前闭合；同步块区域边界、解析深度守卫、lsdoc wasm 重建与真实 `DataAgent` README 块回归测试 |
+| `598ef82` | REQ-ISSUE-01 展开子块后第二次进入编辑重新折叠：客户端按页保留未落盘的视图状态（折叠/阅读位置），宿主关闭页面后下次 Open 不再用磁盘折叠状态覆盖；重载入口 `reloadDisposition` 对队列视图状态返回 `skip`；视图状态保存不污染未保存标记 |
 
 ---
 
@@ -1283,18 +1284,18 @@
 - 2027-01-02：根据历史对话（2026-12-18～12-21）补录此前已落地但未收录的需求：新增 REQ-IMPORT-07（导入 Markdown 文件夹与单文件、引用图片重写、TauriBackend this 绑定）、REQ-IMPORT-08（`imported-at` / `imported-from` 导入属性）、REQ-IMPORT-09（重名改名对话框与文件夹冲突逐项导入）、REQ-IMPORT-10（图片重名复用分级快速排除）、REQ-IMPORT-11（导入套用新建页面模板并保留导入属性）、REQ-CRUMB-07（顶部面包屑横向滚动隐藏滚动条、弹窗滚动条变细变浅、窄屏脏标记在页面名后）、REQ-RENDER-03（引述块内列表块渲染与偏白圆点）、REQ-UI-19（页面属性区去灰底随内容宽度）、REQ-SAVE-02（仅按 Ctrl+S 保存、退出编辑/退出 app 自动保存开关与脏标记）；同步更新需求总览 IMPORT/CRUMB/UI/SAVE/RENDER 行、新增 MANUAL 行，并在 REQ-CRUMB-03 补记弹窗滚动条细化提交 `b71f48f`，补记实现提交索引与变更记录。
 - 2027-01-02：新增 REQ-PARSE-02，修复真实笔记 `DataAgent-Mini-全流程大纲笔记.md` 中 4 反引号嵌套代码块被内部 3 反引号提前闭合、拆成多个块和普通段落的问题：`lsdoc_block_parse.rs` 增加长围栏保护解析与源区间恢复，`block_regions.rs` 的 `delim_end` 按匹配长闭合行使用完整 opener 长度，`parse_depth.rs` 深度守卫跳过匹配长围栏，Org 与未匹配长围栏保持旧行为；重建两个 lsdoc wasm 产物（1,599,617 / 4,844,894 raw bytes）。验证 Rust 长围栏/块区域/往返/深度测试通过，前端 180 项与 `Page.codeLanguage` 361 项通过，真实导入页第 927–958 行块解析为 1 个列表块 + 1 个完整 30 行 Markdown 代码块；重新打包 Windows 便携 EXE/ZIP（68,151,296 字节，SHA-256 `037092DD5A53017180E25454D5008E87D1560E3BCBB430CF752F063E25FB40B5`；ZIP 33,477,771 字节，SHA-256 `42C23DE741AFC3DDA9859A8FB56F6917F3E6A412A1ADE341C638A54B7D4012A6`），在专用隐藏桌面的实际 ZIP 解压产物中通过 CDP 验证长围栏代码卡渲染正常，并已重启桌面实例；实现提交 `74274fb`。
 - 2027-01-02：基于同一基线 `74274fb` 重新打包 Android arm64 调试 APK（`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，240,351,952 字节，SHA-256 `D02F2777899FE93D0935951F158474D02F76D3F2A3424AC35CDD26FDB27D5677`）：包名 `page.tine.beta`、versionName `0.10.0-beta.2`、versionCode `10002`、minSdk 24、targetSdk 36、仅 `lib/arm64-v8a/libtine_lib.so`，Android Debug 证书 v2 签名与既有签名一致；库内确认内嵌本次 Android 构建资源 `assets/main-BpFqOLUG.js`、`assets/main-Cdk9E9uE.css`、`assets/startup-theme.js`、`assets/app-CmYeSbGv.css`、`assets/app-CFCnNXaD.js`、`assets/app-BzUa-yBn.js`、`assets/app-CRZl6ygF.js`、`assets/app-wCsN8k6N.js`，不含旧版资源名；临时 identifier 配置已删除，工作区无残留改动。
+- 2027-01-02：复核并关闭原暂停问题 REQ-ISSUE-01（展开子块后第二次进入编辑时子块重新折叠）。根因已由 2026-12-26 提交 `598ef82` 修复：客户端按页名保留尚待自动保存边界的视图状态（折叠/阅读位置），宿主在一次编辑后关闭页面再打开时不再用磁盘上的 `collapsed:: true` 覆盖已展开状态；`reloadDisposition` 对存在队列视图状态的页面返回 `skip`，防止 journals 刷新/导航重读/文件监听替换未落盘的展开状态；视图状态保存不触发脏标记。复核：`client.test.ts` + `viewStateSave.test.ts` 55 项通过；在最新桌面打包产物（ZIP 解压、隔离图谱、专用隐藏桌面 `syfe-test`、CDP 真实鼠标输入）中，先展开 `collapsed:: true` 父块，再连续两次点击父块/子块进入编辑、切换到其他块编辑、离页触发视图状态保存并返回页面，子块始终保持展开；离页后文件中的 `collapsed:: true` 属性也按展开状态保存。验证实例已关闭、临时目录清理并重启桌面端。
 
 ---
 
-## 20. 待修复问题（未完成）
+## 20. 原待修复问题复核记录（已修复）
 
-### REQ-ISSUE-01 展开子块后第二次点击进入编辑时子块重新折叠（已暂停）
+### REQ-ISSUE-01 展开子块后第二次点击进入编辑时子块重新折叠（已修复，提交 `598ef82`）
 
 - 现象（2026-12-26 用户反馈）：在桌面端主编辑区，展开一个块的子块后，第二次点击进入编辑时，刚展开的子块又会被折叠起来。
 - 用户确认的复现范围：桌面端；块显示在主编辑区；通过折叠三角/箭头展开与通过缩进竖线展开都会出现；第二次点击刚才展开的父块文字或其子块文字进入编辑都会触发。
-- 当前状态：已暂停（用户 2026-12-26 指示“暂停”），尚未定位根因、未修复、未提交。
-- 已做排查：在 jsdom 组件测试中，折叠三角展开→点击父/子块文字编辑、缩进线全部展开→点击父/子块文字编辑、分屏窗格本地折叠展开→点击编辑均未复现，`collapsed` 状态保持展开；判断问题依赖真实桌面 WebView 与宿主交互，下一步计划用真实浏览器（Edge）+ mock 预览或隔离测试图谱复现并抓取具体链路。
-- 相关实现位置：`src/components/Block.tsx`、`src/components/block/rowChrome.tsx`、`src/components/block/viewFold.ts`、`src/document/edits/properties.ts`、`src/document/host/wiring.ts`、`src/document/host/client.ts`。
+- 修复根因与实现（提交 `598ef82 fix(document): keep queued view state and never mark it unsaved`）：宿主客户端原先把“等待自动保存边界的视图状态”记在页面的宿主状态上，一次编辑后宿主关闭页面时该集合被丢弃；再次点击进入编辑重新 Open 页面时，宿主返回磁盘文本（块仍带 `collapsed:: true`）把已展开状态覆盖，导致重新折叠。现在客户端按页名保留队列视图状态，使它在宿主关闭页面/再次 Open 后仍生效；`reloadDisposition` 对存在队列视图状态的页面返回 `skip`，防止 journals 刷新、导航重读或文件监听事件替换未落盘的折叠状态；`sendViewState` 走独立静默路径，写视图状态不触发未保存圆点。回归测试位于 `src/document/host/client.test.ts`（含“keeps the queued view state after the host closed the page: the next Open's answer does not replace it”）、`src/viewStateSave.test.ts`、`src/App.tabUnsaved.test.tsx`。
+- 2027-01-02 复核结果：`client.test.ts` 50 项 + `viewStateSave.test.ts` 5 项全部通过；在最新桌面打包产物（便携 ZIP 解压、隔离图谱、专用隐藏桌面 `syfe-test`、CDP 真实鼠标输入）中复测：展开 `collapsed:: true` 父块后连续两次点击父块/子块文字进入编辑、切到其他块编辑再返回、离页触发视图状态保存并重新打开页面，子块均保持展开；离页后文件中的 `collapsed:: true` 按展开状态移除。原“已暂停”状态关闭，当前第 20 章无未修复项。
 
 ---
 
