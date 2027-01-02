@@ -37,7 +37,7 @@
 | RENDER | 引述块内列表渲染 | 引述块中的列表行（如 `> - 想`、`> 1. 第一`）渲染为真实 `ul/ol.md-list` 并保留 `<blockquote>` 引述样式，列表项文本不重复 `-` 标记；列表圆点比大纲圆点偏白 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；仅要求打包时桌面端默认只产出独立便携版 EXE（不默认生成 NSIS 安装包/便携 ZIP，明确要求时再生成）；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
-| PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错 |
+| PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错；Markdown 4 个及以上反引号/波浪线长围栏代码块（含内部 3 反引号围栏）完整解析为单个代码块，不被内部短围栏提前闭合 |
 | ISSUE | 待修复问题（已暂停） | 桌面端主编辑区展开子块后，第二次点击进入编辑时已展开的子块又被折叠（折叠三角/缩进竖线展开、点击父块/子块文字均复现；尚未修复） |
 
 ---
@@ -848,7 +848,14 @@
 - 需求变更需更新对应 `REQ-*` 条目、需求总览、实现提交索引与变更记录；打包交付需更新构建基线、产物信息、SHA-256 与真实打包产物验证结果。
 - 历史对话中已经明确确认的约束（包括“不要移除原入口”“设置项位置与默认值”“验证必须使用实际产物”等）不得在后续文档更新中丢失。
 
-### 最近交付记录（2026-12-30）
+### 最近交付记录（2027-01-02，基线 `74274fb`）
+
+- 构建基线：代码提交 `74274fb`（`fix(outline): preserve long markdown code fences`，包含 REQ-PARSE-02 长围栏解析修复、块区域/深度守卫更新、前端测试与最新 lsdoc wasm 产物；本次构建时工作区仅 `docs/requirements.md` 需求记录改动，不影响代码与前端构建产物）。
+- Windows 免安装便携版：通过 `node_modules\.bin\tauri.cmd build --no-bundle` 构建 Windows x64 Release（前端与 WASM 内嵌 exe；`beforeBuildCommand` 通过 wasm pin 校验 1,599,617 / 4,844,894 raw bytes，Cargo release 构建耗时 16m54s）。`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip` 为 33,477,771 字节，SHA-256 `42C23DE741AFC3DDA9859A8FB56F6917F3E6A412A1ADE341C638A54B7D4012A6`；ZIP 根目录仅包含 `Tine-Beta.exe`（68,151,296 字节）与 `tine-data/README.txt`（1,472 字节）。`target\release\tine.exe`、独立便携 `bundle\portable\Tine-Beta.exe`、便携目录副本 `bundle\portable\Tine-Beta-portable\Tine-Beta.exe` 与便携 ZIP 内 `Tine-Beta.exe` 均为 68,151,296 字节，SHA-256 均为 `037092DD5A53017180E25454D5008E87D1560E3BCBB430CF752F063E25FB40B5`，文件版本信息为 `0.10.0-beta.2`（`Tine Beta`）。
+- 真实打包产物 WebView2 验证：将本次便携 ZIP 解压至隔离临时目录，以 `TINE_GRAPH` 指向隔离测试图谱（其中 `Long Fence Check` 页面包含从 `E:\HOME\BaiduSyncdisk\Tine\pages\DataAgent-Mini-全流程大纲笔记.md` 第 927–958 行提取的真实 `docker/sandbox/README.md` 块）、隔离 `tine-data` 与 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9355` 在专用隐藏桌面 `syfe-test` 启动解压出的 `Tine-Beta.exe`；通过 CDP 打开测试页面验证 PASS：页面渲染 3 个 `.ls-block`，仅 1 个 `pre.code-block` 代码卡（语言 `markdown`），代码卡内同时包含内部 3 反引号 `bash` 围栏、`临时覆盖镜像名称或构建源`、`SANDBOX_NPM_REGISTRY=https://registry.npmjs.org` 与应用启动说明结尾行，普通块无泄漏文本；加载的前端资源为 `./assets/startup-theme.js`、`./assets/main-zNiUlzOM.js`。验证后已关闭测试实例、清理临时目录，并以更新后的 `bundle\portable\Tine-Beta.exe` 启动桌面实例（窗口标题 `Tine — Tine`，进程响应正常）。
+- 同步更新需求文档：新增 REQ-PARSE-02 条目、更新需求总览 PARSE 行、实现提交索引补记 `74274fb`，交付记录更新至 2027-01-02；2026-12-30 及更早记录保留为历史交付记录。
+
+### 历史交付记录（2026-12-30，基线 `4bc79b1`）
 
 - 构建基线：代码提交 `4bc79b1`（`docs(requirements): record real floating titlebar drag verification`，包含 REQ-UI-08 右侧栏/滚动条/指针打磨、REQ-PARSE-01、REQ-UI-09 悬浮窗无边框合入窗口控制、REQ-UI-10 顶部按钮进入右键菜单与悬浮窗拖动、REQ-UI-11 命令面板空结果单线；本次构建时工作区仅 `docs/requirements.md` 有需求补录改动，不影响代码与前端构建产物）。
 - Windows 免安装便携版：通过 `pnpm exec tauri build --no-bundle` 构建 Windows x64 Release（前端与 WASM 内嵌 exe）。`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip` 为 32,449,926 字节，SHA-256 `CF230539786421E0C6151F66D2E29D4FF7391811D31DB042FAA4DCED964910FC`；ZIP 根目录仅包含 `Tine-Beta.exe`（67,084,288 字节）与 `tine-data/README.txt`（1,472 字节）。`target\release\tine.exe`、独立便携 `bundle\portable\Tine-Beta.exe`、便携目录副本 `bundle\portable\Tine-Beta-portable\Tine-Beta.exe` 与便携 ZIP 内 `Tine-Beta.exe` 均为 67,084,288 字节，SHA-256 均为 `5B596B637CE0C7CDD21A4B9FD17795583AED1FC349D0D6E90E92DDEAC0A90A34`，`--version` 为 `tine 0.10.0-beta.2`。真实打包产物 WebView2 验证：将 ZIP 解压至隔离临时目录，配合隔离测试图谱（`Portable Test`、`Second Page`）、隔离 WebView 数据目录与 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9347` 在专用隐藏桌面 `syfe-test` 启动解压出的 `Tine-Beta.exe`，通过 CDP 验证 7 项全部 PASS：① 页面加载资源来自本次桌面构建（`startup-theme.js`、`main-DDwObX3I.js`、`app-BZU866yy.css`、`main-CYvfrAiV.css` 及懒加载 `Cm6BlockEditor-BAsf-RA7.css`）；② `startup_graph_path` 与左侧图谱标题均指向隔离测试图谱；③ 所有页面列表出现 `Portable Test`、`Second Page`；④ Ctrl+K 空结果命令面板 `.switcher-results` 为 `display:none`、高度 0，`.switcher-footer` `border-top-width: 0px`，输入框底线 `0.666667px solid`，符合 REQ-UI-11；⑤ 默认顶部按钮可见 15 个且窗口控制可见，经真实后端写入 `toolbar_buttons_in_menu=true` 并重载后顶部可见按钮 0、`.win-controls` 0，右键菜单含 `sidebar/search/back/forward/calendar/journals/share/theme/flatten/right-sidebar/workspaces/settings/minimize/maximize/close` 且位于视口内，符合 REQ-UI-10；⑥ 打开右侧栏后左右侧栏分界线均为 `0.666667px solid rgb(226, 226, 226)`、右侧栏整高 820px 直达顶底，`.right-sidebar-header` 高 40px、背景 `rgb(255, 255, 255)` 与主界面/正文一致，符合 REQ-UI-08 外观修复；⑦ 无运行时异常；测试后已重置测试偏好、关闭实例并清理临时目录。
@@ -877,6 +884,13 @@
 - `Edit::Visible` 等结构编辑移除前导属性区域后，原字面块首行缩进会成为新块边界空白，由解析器 `block_lead` 统一裁剪；字面块载荷字节必须保持不变。结构编辑的字面块保全校验按相同的首部边界裁剪比较载荷，不再因原 literal span 包含旧行缩进而误报。
 - 回归测试覆盖 LF/CRLF、`BlockRegions::apply(Edit::Visible)` 与实际 `DocBlock::visible_text` 投影路径。
 - 实现提交：`2d245c4`。
+
+### REQ-PARSE-02 Markdown 长围栏代码块保持完整
+
+- Markdown 页面中的长围栏代码块（opener 标记连续 4 个及以上 `` ` `` 或 `~`，且存在同字符、标记数不少于 opener 的后续闭合行）必须按完整围栏解析为单个代码块，不得被内部 3 个反引号/波浪线的嵌套围栏提前闭合。
+- 修复路径：`crates/tine-outline/src/lsdoc_block_parse.rs` 对匹配的长围栏做同宽度保护解析并按源区间恢复原始语言与代码载荷；`crates/tine-outline/src/block_regions.rs` 仅在 Markdown 且存在匹配长闭合行时把 `LiteralBlock.delim_end` 取为完整 opener 标记长度；`crates/tine-store/src/model/parse_depth.rs` 的解析深度准入守卫识别匹配长围栏并跳过整段代码；未匹配闭合的长围栏保持原有回退行为，Org 围栏行为不变。
+- 真实笔记 `DataAgent-Mini-全流程大纲笔记.md` 中的 `docker/sandbox/README.md` 块（外层 4 反引号、内部 3 反引号 bash 围栏）须解析为 1 个列表块 + 1 个 `markdown` 代码块，后续 `docker compose ... build sandbox-image` 与临时覆盖镜像/构建源等行留在同一代码块内，不得拆成普通段落或额外代码块；前端 `parseBlock` 与 wasm 解析产物同步重建。
+- 回归测试覆盖 4/5 反引号、波浪线长围栏、内部 4/3 反引号嵌套、导入 Logseq 缩进块、含 `::` 属性样式行、untitled block、块区域边界、解析深度守卫与真实导入块；实现提交 `74274fb`。
 
 ---
 
@@ -974,6 +988,7 @@
 | `3b098fb`、`aeff065`、`df0ead6`、`e661777`、`678aeae`、`931dfab` | REQ-SAVE-02 仅按 Ctrl+S 保存（桌面默认开启、移动端默认自动保存）、退出编辑自动保存开关、退出 app 自动保存开关与未保存确认、脏标记稳定显示 |
 | `bef0a18`、`6cdbfcf`、`714ffd2`、`9f04007`、`3c89262`、`dd7e638`、`e1bf009` | REQ-RENDER-03 引述块内列表块（`> - 想` 等）渲染为真实列表并保留 blockquote 包裹、列表项剥 marker、圆点比大纲圆点偏白 |
 | `e05fd80` | REQ-UI-19 页面属性区去灰底、宽度随内容（透明背景 + `fit-content`） |
+| `74274fb` | REQ-PARSE-02 Markdown 4+ 标记长围栏（反引号/波浪线）完整解析为单个代码块，修复内部 3 反引号提前闭合；同步块区域边界、解析深度守卫、lsdoc wasm 重建与真实 `DataAgent` README 块回归测试 |
 
 ---
 
@@ -1265,6 +1280,7 @@
 - 2027-01-02：完善 REQ-SCROLL-02：为侧栏收藏、标题大纲、最近、命名空间四个列表统一新增列表下方的固定横向滚动条 `.sidebar-fixed-hscroll`（横向溢出时始终显示并占 12px 布局高度，未溢出隐藏；轨道与列表等宽，6px 圆角胶囊滑块，支持拖动/点击轨道/RTL；隐藏四个列表的系统原生横向滚动条，避免 Windows 覆盖式/自动隐藏滚动条不可见）；底部悬浮横向滚动条改为仅在固定横向滚动条滚出侧栏视口时显示，固定横条完整进入视口后自动隐藏，避免同时出现两条横条。验证：`npx tsc --noEmit`、`npx vite build` 通过，`Sidebar.horizontalScroll.test.tsx` 5 项、`scrollbarStyle.test.ts` 8 项、`autoHideScrollbars.test.ts` 5 项、`autoHideScrollbarReveal.test.tsx` 11 项通过；静态 Edge 渲染探针确认四个列表固定条与列表等宽、6px 轨道与滑块对齐且原生 `scrollbar-width: none`。未打包。实现提交 `81ba719`。
 - 2027-01-02：新增 REQ-SAVE-01：Settings → Editor 在「窗口最小化时自动保存」旁新增默认关闭的「窗口切换到后台时自动保存」开关（设备本地 `background_autosave`，中/英文文案与设置搜索/清单同步）。开启后：桌面端监听 Tauri 原生窗口焦点变化，窗口失去焦点（切换到其他应用/进入后台）时立即静默结束编辑并刷新 CSS 编辑器与全部未保存页面（尊重 `externalActivityHeld` 原生选择器保护，不触发退出 app 确认）；移动端/浏览器与窗口隐藏、`pagehide`/`freeze` 场景下 `backgroundFlush` 在手动保存模式也放行后台刷新，并使用独立的 `flushManual` 静默路径避免退出 app 确认；与最小化自动保存共享合并中的静默保存 Promise，避免同时触发重复保存。关闭时保持原行为：手动保存模式切换后台/隐藏仍保留脏标记直到 Ctrl+S。验证：`npx tsc --noEmit`、`npx vite build` 通过；`manualSave.test.ts`、`backgroundFlush.test.ts`、`backgroundFlush.windows.test.tsx`、`backgroundAutosave.test.ts`、`minimizeAutosave.test.ts` 共 20 项通过；`Settings.backgroundAutoSave.test.tsx`、`Settings.autoHideScrollbars.test.tsx`、`Settings.descriptors.test.tsx` 共 10 项通过；`i18n/i18n.test.ts` 12 项与 I-20 owned backend guard 通过（另有既存无关的 UI census 其他界面预算超限与 `SimilarPages.tsx` literal baseline 缺失未改动）。未打包。实现提交 `824db5d`。
 - 2027-01-02：根据历史对话（2026-12-18～12-21）补录此前已落地但未收录的需求：新增 REQ-IMPORT-07（导入 Markdown 文件夹与单文件、引用图片重写、TauriBackend this 绑定）、REQ-IMPORT-08（`imported-at` / `imported-from` 导入属性）、REQ-IMPORT-09（重名改名对话框与文件夹冲突逐项导入）、REQ-IMPORT-10（图片重名复用分级快速排除）、REQ-IMPORT-11（导入套用新建页面模板并保留导入属性）、REQ-CRUMB-07（顶部面包屑横向滚动隐藏滚动条、弹窗滚动条变细变浅、窄屏脏标记在页面名后）、REQ-RENDER-03（引述块内列表块渲染与偏白圆点）、REQ-UI-19（页面属性区去灰底随内容宽度）、REQ-SAVE-02（仅按 Ctrl+S 保存、退出编辑/退出 app 自动保存开关与脏标记）；同步更新需求总览 IMPORT/CRUMB/UI/SAVE/RENDER 行、新增 MANUAL 行，并在 REQ-CRUMB-03 补记弹窗滚动条细化提交 `b71f48f`，补记实现提交索引与变更记录。
+- 2027-01-02：新增 REQ-PARSE-02，修复真实笔记 `DataAgent-Mini-全流程大纲笔记.md` 中 4 反引号嵌套代码块被内部 3 反引号提前闭合、拆成多个块和普通段落的问题：`lsdoc_block_parse.rs` 增加长围栏保护解析与源区间恢复，`block_regions.rs` 的 `delim_end` 按匹配长闭合行使用完整 opener 长度，`parse_depth.rs` 深度守卫跳过匹配长围栏，Org 与未匹配长围栏保持旧行为；重建两个 lsdoc wasm 产物（1,599,617 / 4,844,894 raw bytes）。验证 Rust 长围栏/块区域/往返/深度测试通过，前端 180 项与 `Page.codeLanguage` 361 项通过，真实导入页第 927–958 行块解析为 1 个列表块 + 1 个完整 30 行 Markdown 代码块；重新打包 Windows 便携 EXE/ZIP（68,151,296 字节，SHA-256 `037092DD5A53017180E25454D5008E87D1560E3BCBB430CF752F063E25FB40B5`；ZIP 33,477,771 字节，SHA-256 `42C23DE741AFC3DDA9859A8FB56F6917F3E6A412A1ADE341C638A54B7D4012A6`），在专用隐藏桌面的实际 ZIP 解压产物中通过 CDP 验证长围栏代码卡渲染正常，并已重启桌面实例；实现提交 `74274fb`。
 
 ---
 
