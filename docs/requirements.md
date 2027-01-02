@@ -25,9 +25,9 @@
 | ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度，关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；未引用媒体按保守规则判定（宁可多保留、不误报），移入前在写锁内按最新已发布图谱复核引用；包含资源的块下方显示同组重复资源，支持清理、合并并改写引用、忽略与撤销；重复资源分组支持搜索、文件类型/可用性筛选、排序、分页折叠与批量操作；新保存/导入资源按最终扩展名放入 `assets/<扩展名>/` 类型子目录（如 `assets/pdf/`、`assets/jpg/`），无扩展名或扩展名不可用的资源放入 `assets/other/`；PDF 批注旁路文件统一存放在 `assets/edn/` |
 | SIMILAR | 重复文档处理 | 页面标题下区分完全重复、几乎重复、主题相近与文档名相似并支持展开/收起和快捷入口；四类行可分别通过页面属性（`tine.hide-similar-*`）只隐藏当前页，或在设置中全局关闭；总览支持搜索与关系/同名文件筛选、加载更多、排序、块级比对（仅显示差异、差异跳转、重复块标识）、合并预览与批量合并、忽略与恢复、同名文件/完全重复副本清理；“空白不算重复”与 `tine.ignore-duplicates` 排除规则 |
 | COMPARE | 块与块比较 | 块右键“选择以进行比较”，其他块右键“与已选块进行比较”或“改选此块以进行比较”；比较左右块及全部后代节点，按树深度对齐并可在分栏中直接修改后代块正文；顶部右侧文字按钮提供“仅显示差异 / 标签页打开 / 窗口打开”，仅显示差异过滤左右分栏并自动滚动到首处差异；保存按页合并为单个撤销单元，比较期间内容或子结构变化时拒绝覆盖并提示重新打开 |
-| IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录 |
+| IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录；粘贴与导入的缩进转大纲层级，行首零宽格式字符不阻断缩进识别且从正文剥离 |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动；块右键“Git 历史”按块 `id` 列出包含该块（含全部后代块）的版本并对比块子树差异；无持久化 `id::` 的块按跨版本上下文对齐追踪同一块（支持兄弟插入/删除、移动父级、父块改写、页面删除恢复与合并分支） |
-| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标 |
+| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标；删除页面后关闭所有窗格中的对应路由，当前标签页返回上一页，无上一页时回到日志页 |
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
 | THEME | 个人图谱暖纸亮色主题 | 真实图谱 `custom.css` 的护眼暖纸亮色主题与可读性规范（仅浅色模式、不改内置主题）：字体与代码字号、最终纸色/文字/语义色、缩小后的命令面板字号、代码多语义色且关键字不加粗、七色彩虹面包屑、0.55 统一折叠箭头透明度、所有控件对比度门槛与禁用/过期/查询构建器状态不再整块叠乘 opacity |
 | CODE | 代码块行级折叠 | 阅读态围栏代码块按括号配对或缩进折叠内部行；行号旁箭头折叠、起始行末 `⋯` 胶囊展开、行号跳号；保留完整复制文本与编辑态全量代码，折叠记忆随虚拟化/编辑切换保持 |
@@ -398,7 +398,8 @@
 - 粘贴纯文本/Markdown 且非文字行由前导空白形成多个缩进层级时，按缩进把内容解析为大纲父子块：同一缩进为兄弟，缩进增加挂到上一个较浅块下，缩进回退回到对应层；顶层缩进归一化为根内容，缩进字符从块正文移除；空格与 Tab 均按缩进字符计，跨空行保持层级关系。
 - Markdown 导入（单文件/文件夹、日志合并）对非列表的普通缩进文本、缩进列表/表格/引用块同样按缩进生成大纲层级；已有标题层级、有序/无序列表及其嵌套规则保持兼容，普通无缩进段落仍按原行为导入。
 - 围栏代码块（``` / ~~~）与解析器保留的字面容器内部缩进不转换为大纲层级：只有围栏/容器自身的外层缩进决定它作为哪个大纲节点的子块，块内各行仅剥掉该外层缩进，保留代码/字面内容的相对缩进与空行；围栏内类似列表标记或缩进的行不会被拆成块。仅含围栏内缩进而外层无缩进层级的内容不会被误判为大纲重写。
-- 实现提交：`4ee9a90`（`src/editor/outline.ts`、`src/editor/outline.test.ts`、`crates/tine-graph-features/src/import_markdown.rs`）。
+- 行首不可见零宽格式字符（`U+200B`、`U+200C`、`U+200D`、`U+2060`、`U+FEFF`）不参与缩进层级与空行判定，并从块正文以及标题、列表、表格、引用、围栏识别前的缩进前缀中剥离；即使缩进前带零宽字符（例如 `\u200b\t\t内容`），仍按后续空格/Tab 的数量转换为大纲父子层级，纯零宽字符加空白的行按空行处理。
+- 实现提交：`4ee9a90`、`d79c8ea`（`src/editor/outline.ts`、`src/editor/outline.test.ts`、`crates/tine-graph-features/src/import_markdown.rs`）。
 
 ---
 
@@ -560,6 +561,14 @@
 - 大纲块（含页面首段、引用块以及复用同一块行组件的嵌入、查询结果与右侧栏视图）没有可折叠子块时，圆点左侧 18px 折叠占位区只用于保持圆点/文字对齐，悬停光标保持默认箭头（`cursor: default`），不得显示指向手；有子块的 `.collapse-toggle.has-children` 保持 `cursor: pointer`，既有 `.collapse-toggle.disabled` 保持 `cursor: not-allowed`。
 - 实现提交：`ac65a9e`（`src/styles/app.css`、`src/styles/collapseToggleHover.test.ts`）。
 
+### REQ-UI-14 删除页面后的路由退休与返回导航
+
+- 删除整页时，所有窗格及标签历史中指向该页面的路由都必须退休：按“页面名称 + 页面类型”匹配，不要求标签页路由携带与右键菜单目标完全一致的物理文件路径（普通打开的标签页路由按名称解析，文件路径可能为空）。
+- 删除当前标签页正在显示的页面后，标签页必须返回上一页（若紧邻的上一项同样是被删页面的重复记录则继续向前找最近的有效页面）；若之前没有可用页面，则直接回到日志页，不得因为存在前进历史而跳到下一页。
+- 删除单个重复文件时仍按具体文件路径精确匹配，只退休固定到该路径的路由（支持传入 `"file"` 模式），避免误关同名页面的其他物理文件路由。
+- 页面右键菜单、相似文档总览的重复副本清理与同名文件清理都必须走同一套路由退休回调，避免删除后标签页停留在空白页面；重新导入同名页面后无需切换到其他页面即可直接打开。
+- 实现提交：`96d8af0`（`src/router.ts`、`src/panes.ts`、`src/components/ContextMenu.tsx`、`src/components/SimilarOverview.tsx`、`src/document/deleteRouteRetirement.test.ts`、`src/components/SimilarOverview.cleanup.test.tsx`）。
+
 ### REQ-CODE-01 代码块阅读态行级折叠
 
 - 阅读态围栏代码块（含无语言 `example` 块）在行号与代码之间的间隙为可折叠起始行提供折叠箭头；不改变语言标签、复制按钮、编辑入口与整块大纲折叠。单行或没有可折叠范围时不显示控件。
@@ -579,8 +588,8 @@
 - 语法错误时在源码上方显示 `role="alert"` 错误卡（标题「无法渲染 Mermaid 图表」+ Mermaid 原始错误信息含行列号），下方保留带行号的源码代码块；点击图表进入编辑器显示原始围栏源码，退出编辑后重新渲染为图表。新增中/英/波斯语 `render-mermaid-error` 文案。
 - 打印/PDF：`preparePrintHtml` 在打印文档中以浅色主题将 Mermaid 代码块渲染为内联 SVG（复用内置 Mermaid 运行时），渲染失败时保留高亮源码。
 - 静态 HTML 导出：Rust 装饰将 `mermaid` 围栏输出为 `<code class="language-mermaid">`（不附加 `hljs` class）；仅当页面包含 mermaid 围栏时才注入 `mermaid@13.0.0` 的 jsDelivr CDN 脚本（CSP 已允许 `https://cdn.jsdelivr.net`），`enhance.js` 按系统明暗偏好初始化并逐个渲染、将代码块替换为 `.mermaid-block`，失败或 CDN 不可达时保留可读源码；导出样式补充 `.mermaid-block` 卡片（打印避免跨页断裂）。
-- 验证：`npx tsc --noEmit`、`pnpm run build` 通过；`src/render/mermaid.test.ts` 5 项、`src/render/mermaidBlock.test.tsx` 5 项、`src/print.security.test.tsx` 6 项与 Rust `decorates_mermaid_fence_for_export_and_print` 通过；隐藏桌面真实 Tine 调试实例（WebView2 + CDP）实测流程图/时序图渲染为 SVG、非法语法显示错误卡+源码、点击图表进入 CM6 编辑显示围栏源码、退出恢复图表、切换明/暗主题重绘、全程无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色各渲染 2 张 SVG、非法块保留源码、屏蔽 CDN 后 3 个围栏均保留源码、无图页面不加载 Mermaid 脚本。
-- 实现提交：`ae9da70`（`src/render/mermaid.ts`、`src/render/body.tsx`、`src/print.ts`、`src/styles/app.css`、`src/i18n/*`、`crates/tine-graph-features/src/render.rs`、`crates/tine-graph-features/src/render_style.css`、`package.json`、`pnpm-lock.yaml`、`src/render/mermaid.test.ts`、`src/render/mermaidBlock.test.tsx`、`src/print.security.test.tsx`）。
+- 验证：`npx tsc --noEmit`、`pnpm run build` 通过；`src/render/mermaid.test.ts` 5 项、`src/render/mermaidBlock.test.tsx` 5 项、`src/print.security.test.tsx` 6 项与 Rust `decorates_mermaid_fence_for_export_and_print`、`print_publish::fixture_print_and_publish_match_golden` 金样测试通过（`cargo test -p tine-graph-features --lib` 286 项通过）；隐藏桌面真实 Tine 调试实例（WebView2 + CDP）实测流程图/时序图渲染为 SVG、非法语法显示错误卡+源码、点击图表进入 CM6 编辑显示围栏源码、退出恢复图表、切换明/暗主题重绘、全程无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色各渲染 2 张 SVG、非法块保留源码、屏蔽 CDN 后 3 个围栏均保留源码、无图页面不加载 Mermaid 脚本。
+- 实现提交：`ae9da70`（`src/render/mermaid.ts`、`src/render/body.tsx`、`src/print.ts`、`src/styles/app.css`、`src/i18n/*`、`crates/tine-graph-features/src/render.rs`、`crates/tine-graph-features/src/render_style.css`、`crates/tine-graph-features/tests/fixtures/publish_print.sha256`、`package.json`、`pnpm-lock.yaml`、`src/render/mermaid.test.ts`、`src/render/mermaidBlock.test.tsx`、`src/print.security.test.tsx`）。
 
 ---
 
@@ -797,6 +806,8 @@
 | `9b95dba` | REQ-CODE-01 阅读态代码块行级折叠：括号配对/缩进折叠范围、行号槽折叠箭头与起始行 `⋯` 胶囊、行号跳号、完整复制文本、编辑态完整代码与会话内折叠记忆 |
 | `ac65a9e` | REQ-UI-13 无子块大纲行的折叠占位区保持默认箭头光标，不再显示指向手 |
 | `ae9da70` | REQ-MERMAID-01 Mermaid 围栏代码块渲染：内置 Mermaid 13 懒加载、明暗主题自适应、错误卡+源码回退、编辑态源码、打印/PDF 内联 SVG、静态导出按需 CDN 与 CDN 不可达源码回退 |
+| `d79c8ea` | REQ-IMPORT-05 粘贴与 Markdown 导入忽略行首零宽格式字符（`U+200B` 等）后正确识别缩进层级，并从正文与空行判断中剥离 |
+| `96d8af0` | REQ-UI-14 页面删除后按页面身份退休所有窗格路由（不再因路径字段不一致停留空白页），删除当前页返回上一页，无上一页回日志页；补齐相似文档清理入口的路由退休 |
 
 ---
 
@@ -1078,4 +1089,6 @@
 - 2026-12-30：修复 REQ-CODE-01 自动换行代码块的折叠箭头/行号错位：根因是 Chromium `text-spacing-trim` 对行尾全角标点做半角修剪，行号槽的逐行 `.gutter-mirror` 因独立行尾而比连续 `.code-text`（标点后紧跟换行）少折一行，导致后续整列行号与折叠箭头相对代码上移一行；在 `.code-block` 设置 `text-spacing-trim: space-all` 使镜像与正文折行完全一致，并新增 `src/styles/codeGutterWrap.test.ts` 阻止回退。`npx tsc --noEmit`、样式回归 1 项、折叠逻辑 8 项、折叠渲染 4 项通过；在独立临时图谱加载个人 `custom.css` 且开启自动换行的隐藏 Tine 实例中经 CDP 验证：550–1000px 卡片宽度逐档扫描（含 840px 触发点、773px 复现宽度）行号与代码行偏移恒为 2.7px，长全角注释折行对齐，74/82/90 行箭头中心与函数定义行中心一致，折叠 74 行后行号跳至 80 并显示 `⋯` 胶囊。实现提交 `4d9c497`。
 - 2026-12-30：修复 REQ-UI-03 超视口滚动右键菜单的子菜单鼠标无法移入、移入即消失问题。根因：滚动模式下子菜单固定浮层原先按行项内容右边缘定位，而滚动菜单的滚动条与内边距位于行项右边缘之外，浮层起始约 20px 实际落在菜单滚动条下方并被滚动条抢占命中，指针一进入该区域便丢失行项 `:hover` 导致浮层 `display:none`；同时仅靠 CSS `:hover` 在跨滚动条、内边距或斜向经过兄弟菜单项时没有宽限。修复：子菜单改按所属菜单面板（根 `.ctx-menu` 或父级 `.ctx-submenu-menu`）外边框锚定，既避开根菜单滚动条，又让嵌套子菜单紧贴父级浮层右侧；滚动模式子菜单行 `pointerout` 时加 `.ctx-submenu-stay` 保持显示并启动 600ms 宽限计时，指针在菜单内滚动条/兄弟行项上移动会续期，进入子菜单行或浮层即取消计时；经过父级浮层内边距时保留更深层子菜单的宽限状态，支持「分栏打开」等多级子菜单逐级进入；菜单切换/关闭与组件卸载时清理计时与状态。`npx tsc --noEmit` 通过，`vitest.render.config.ts` 下 `ContextMenu.test.tsx` 69 项与 `contextMenuPlace.test.tsx` 20 项共 89 项通过（新增断言行项窄于菜单时浮层仍锚定菜单外边缘、离开行项保留宽限、进入浮层取消关闭、离开浮层到期关闭）。在独立临时图谱加载个人 `custom.css` 的隐藏 Tine 调试实例（Vite 5181 + WebView2 + CDP 9360，973×712 视口）用真实 CDP 鼠标事件实测：700px 高滚动菜单底部「子块显示方式」行 y=593..626，子菜单矩形 x=599（菜单外边缘 598.67），不再落在滚动条下方；鼠标从行项斜向/横向穿过兄弟行和滚动条移入浮层全过程 `display:block` 无丢失，停在浮层内命中 `.ctx-item`（「✓ 大纲」），点击后菜单关闭；嵌套「分栏打开」外层浮层 x=599..759、内层浮层 x=759..919 紧邻不重叠，鼠标沿行项→外层浮层→内层浮层路径最终命中 `1. demo` 叶子项。测试实例与临时目录已清理，TineDev 设置已恢复。实现提交 `331b33e`，未打包。
 - 2027-01-01：新增 REQ-UI-13，修复“没有子块的大纲块鼠标悬浮在大纲圆点左侧会变手型”：根因是 `.collapse-toggle` 基础规则对所有块（包括无子块的叶节点）设置 `cursor: pointer`，而叶节点仍保留 18px 不可见折叠占位列用于圆点对齐；在 `src/styles/app.css` 追加 `.collapse-toggle:not(.has-children):not(.disabled) { cursor: default; }`，有子块与遗留 disabled 状态光标保持不变，并同步覆盖页面首段、引用块及复用块行组件的嵌入/查询/侧栏视图。`src/styles/collapseToggleHover.test.ts` 新增样式顺序回归（叶节点 default 规则位于基础 pointer 之后）；`npx tsc --noEmit` 与测试 4 项通过；Playwright + Edge 加载真实 `app.css` 计算样式为叶节点 `default`、`has-children` `pointer`、`disabled` `not-allowed`。未打包。实现提交 `ac65a9e`。
-- 2027-01-02：新增 REQ-MERMAID-01：为 `mermaid` 围栏代码块增加 Mermaid 图表支持。前端新增 `src/render/mermaid.ts` 懒加载内置 `mermaid@13.0.0`（strict、`startOnLoad:false`、唯一渲染 id），`AstBody` 阅读态将非空 `mermaid` 围栏渲染为跟随明暗主题并随 `html[data-theme]` 重绘的 SVG 卡片（保留语言标签、复制源码与整块折叠），非法语法显示错误卡（中/英/波斯语 `render-mermaid-error`）并保留高亮源码，空白围栏保持普通代码块，点击图表进入编辑器显示围栏源码、退出后重新渲染；打印路径 `preparePrintHtml` 以浅色主题内联渲染 SVG；Rust 静态导出将围栏装饰为 `code.language-mermaid`、仅含图页面注入 `mermaid@13.0.0` CDN 脚本并按系统配色渲染（失败或 CDN 不可达保留源码），导出样式补充 `.mermaid-block`。验证：`npx tsc --noEmit`、`pnpm run build` 通过，mermaid 逻辑 5 项/渲染 5 项/打印 6 项与 Rust 装饰单测通过；隐藏桌面真实 Tine（WebView2 + CDP）实测浅/深色渲染、错误回退、点击编辑与退出恢复均正常且无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色、非法源码、CDN 屏蔽与无图页面不加载脚本均符合预期。未打包。实现提交 `ae9da70`。
+- 2027-01-02：新增 REQ-MERMAID-01：为 `mermaid` 围栏代码块增加 Mermaid 图表支持。前端新增 `src/render/mermaid.ts` 懒加载内置 `mermaid@13.0.0`（strict、`startOnLoad:false`、唯一渲染 id），`AstBody` 阅读态将非空 `mermaid` 围栏渲染为跟随明暗主题并随 `html[data-theme]` 重绘的 SVG 卡片（保留语言标签、复制源码与整块折叠），非法语法显示错误卡（中/英/波斯语 `render-mermaid-error`）并保留高亮源码，空白围栏保持普通代码块，点击图表进入编辑器显示围栏源码、退出后重新渲染；打印路径 `preparePrintHtml` 以浅色主题内联渲染 SVG；Rust 静态导出将围栏装饰为 `code.language-mermaid`、仅含图页面注入 `mermaid@13.0.0` CDN 脚本并按系统配色渲染（失败或 CDN 不可达保留源码），导出样式补充 `.mermaid-block`；同步更新 `docs/FEATURES.md`、`README.md` 与打印/静态导出金样哈希。验证：`npx tsc --noEmit`、`pnpm run build` 通过，mermaid 逻辑 5 项/渲染 5 项/打印 6 项、Rust 装饰单测与 `print_publish` 金样测试通过（`cargo test -p tine-graph-features --lib` 286 项通过）；隐藏桌面真实 Tine（WebView2 + CDP）实测浅/深色渲染、错误回退、点击编辑与退出恢复均正常且无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色、非法源码、CDN 屏蔽与无图页面不加载脚本均符合预期。未打包。实现提交 `ae9da70`。
+- 2027-01-02：完善 REQ-IMPORT-05：修复真实文件 `E:\HOME\BaiduSyncdisk\260817\21-掌柜问数\note\尚硅谷大模型项目之掌柜问数.md` 的缩进没有转换为子块问题。根因是行首不可见零宽字符 `U+200B` 位于 Tab 缩进之前，前端粘贴解析与 Rust Markdown 导入只识别空格/Tab，导致整行被当作 0 缩进并把零宽字符与 Tab 留在正文。修复：两端缩进扫描与空行判断统一跳过 `U+200B`、`U+200C`、`U+200D`、`U+2060`、`U+FEFF`，剥离正文与标题/列表/表格/引用/围栏识别前缀中的零宽字符，保留纯零宽空白行为空行；新增前端与 Rust 零宽缩进回归测试，并用真实文件验证 `table_info`、`column_info`、`metric_info` 均嵌套在说明段落子块下。验证：`npx tsc --noEmit`、前端相关测试 103 项、`cargo test -p tine-graph-features --lib` 285 项通过。未打包。实现提交 `d79c8ea`。
+- 2027-01-02：新增 REQ-UI-14：修复删除页面后再导入同名页面打不开、需要切换页面才加载，以及删除当前页面后的返回导航。根因是页面右键菜单传入的路由目标包含真实文件路径，而普通标签页路由按名称解析不携带 `path`，原删除匹配要求路径完全相等，导致当前标签页路由未被移除并停留在空白页；重新导入后路由未变化，`PageView` 不重新加载。修复：整页删除按“页面名称 + 页面类型”退休所有窗格与标签历史中的对应路由并忽略路径差异；删除当前页返回上一页（跳过同一被删页面的重复历史项），没有更早的有效页面时回到日志页而不是前进到前进历史；单文件删除保留按文件路径精确匹配；相似文档总览的重复副本清理与同名文件清理补齐路由退休回调。验证：`npx tsc --noEmit`、删除/导入/快捷键路由相关 140 项测试与相似文档清理渲染测试 7 项通过。未打包。实现提交 `96d8af0`。
