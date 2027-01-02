@@ -37,7 +37,7 @@
 | RENDER | 引述块内列表渲染 | 引述块中的列表行（如 `> - 想`、`> 1. 第一`）渲染为真实 `ul/ol.md-list` 并保留 `<blockquote>` 引述样式，列表项文本不重复 `-` 标记；列表圆点比大纲圆点偏白 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；仅要求打包时桌面端默认只产出独立便携版 EXE（不默认生成 NSIS 安装包/便携 ZIP，明确要求时再生成）；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
-| PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错；Markdown 4 个及以上反引号/波浪线长围栏代码块（含内部 3 反引号围栏）完整解析为单个代码块，不被内部短围栏提前闭合 |
+| PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错；Markdown 4 个及以上反引号/波浪线长围栏代码块（含内部 3 反引号围栏）完整解析为单个代码块，不被内部短围栏提前闭合；行首行内代码跨度（如 `` `tine.view:: grid` ``）按代码内容渲染且不被共享属性行识别器当作属性隐藏或进入属性编辑 |
 | ISSUE | 历史待修复问题（已修复） | 桌面端主编辑区展开子块后第二次进入编辑重新折叠：原 2026-12-26 反馈问题，已由提交 `598ef82` 修复（折叠/阅读位置等视图状态按页保留，不因宿主关闭页面或磁盘重载丢失），2027-01-02 在最新桌面打包产物真实 WebView2 中复核通过 |
 
 ---
@@ -893,6 +893,13 @@
 - 真实笔记 `DataAgent-Mini-全流程大纲笔记.md` 中的 `docker/sandbox/README.md` 块（外层 4 反引号、内部 3 反引号 bash 围栏）须解析为 1 个列表块 + 1 个 `markdown` 代码块，后续 `docker compose ... build sandbox-image` 与临时覆盖镜像/构建源等行留在同一代码块内，不得拆成普通段落或额外代码块；前端 `parseBlock` 与 wasm 解析产物同步重建。
 - 回归测试覆盖 4/5 反引号、波浪线长围栏、内部 4/3 反引号嵌套、导入 Logseq 缩进块、含 `::` 属性样式行、untitled block、块区域边界、解析深度守卫与真实导入块；实现提交 `74274fb`。
 
+### REQ-PARSE-03 行首行内代码不按属性行处理
+
+- 行首（允许前导解析空白）是闭合的行内代码跨度时，该行是代码而不是属性元数据：共享属性行识别器 `parse_property_line`（`crates/tine-outline/src/property_line.rs`）必须返回 `None`，使延迟占位文本、属性编辑判定、光标属性行手势与 logbook 检查与单块解析器 `lsdoc_block_parse` 的代码保护规则一致，不会把 `` `tine.view:: grid` `` 这类行从占位文本过滤掉或当作属性行处理。
+- 仅跳过行首行内代码（支持 Tine 单块解析器的 1–2 个反引号跨度）：属性键之后的代码（如 `alias:: \`a:: b\``）、未闭合反引号以及普通属性行保持原有识别行为；这是相对 lsdoc `markdown_property_line` 的有意 Tine 差异（已由单块解析器保护路径保持可见代码）。
+- 验证：`cargo test -p tine-outline`（91 单元 + 53 集成）、`cargo test -p tine-core page_header` 通过；重建两个 lsdoc wasm（1,599,882 / 4,845,149 raw bytes， ceilings 不变）；`npx tsc --noEmit`、`npm run build` 通过；前端 `ogP12Parser`、`properties`、`block`、`editablePropertyKeys`、`propertyHiding`、`i12PageHeader`、`ownProperties.guard` 等属性解析/守卫测试通过（`ogP11Parser.guard` 中 `outline.ts` 既有的 `outlineLiteralScanners` 检查失败与本改动无关）。
+- 实现提交：`60a2316`。
+
 ---
 
 ## 18. 实现提交索引
@@ -990,6 +997,7 @@
 | `bef0a18`、`6cdbfcf`、`714ffd2`、`9f04007`、`3c89262`、`dd7e638`、`e1bf009` | REQ-RENDER-03 引述块内列表块（`> - 想` 等）渲染为真实列表并保留 blockquote 包裹、列表项剥 marker、圆点比大纲圆点偏白 |
 | `e05fd80` | REQ-UI-19 页面属性区去灰底、宽度随内容（透明背景 + `fit-content`） |
 | `74274fb` | REQ-PARSE-02 Markdown 4+ 标记长围栏（反引号/波浪线）完整解析为单个代码块，修复内部 3 反引号提前闭合；同步块区域边界、解析深度守卫、lsdoc wasm 重建与真实 `DataAgent` README 块回归测试 |
+| `60a2316` | REQ-PARSE-03 共享属性行识别器拒绝行首闭合行内代码跨度（与单块解析器代码保护一致），并重建两个 lsdoc wasm |
 | `598ef82` | REQ-ISSUE-01 展开子块后第二次进入编辑重新折叠：客户端按页保留未落盘的视图状态（折叠/阅读位置），宿主关闭页面后下次 Open 不再用磁盘折叠状态覆盖；重载入口 `reloadDisposition` 对队列视图状态返回 `skip`；视图状态保存不污染未保存标记 |
 
 ---
@@ -1296,6 +1304,7 @@
 - 用户确认的复现范围：桌面端；块显示在主编辑区；通过折叠三角/箭头展开与通过缩进竖线展开都会出现；第二次点击刚才展开的父块文字或其子块文字进入编辑都会触发。
 - 修复根因与实现（提交 `598ef82 fix(document): keep queued view state and never mark it unsaved`）：宿主客户端原先把“等待自动保存边界的视图状态”记在页面的宿主状态上，一次编辑后宿主关闭页面时该集合被丢弃；再次点击进入编辑重新 Open 页面时，宿主返回磁盘文本（块仍带 `collapsed:: true`）把已展开状态覆盖，导致重新折叠。现在客户端按页名保留队列视图状态，使它在宿主关闭页面/再次 Open 后仍生效；`reloadDisposition` 对存在队列视图状态的页面返回 `skip`，防止 journals 刷新、导航重读或文件监听事件替换未落盘的折叠状态；`sendViewState` 走独立静默路径，写视图状态不触发未保存圆点。回归测试位于 `src/document/host/client.test.ts`（含“keeps the queued view state after the host closed the page: the next Open's answer does not replace it”）、`src/viewStateSave.test.ts`、`src/App.tabUnsaved.test.tsx`。
 - 2027-01-02 复核结果：`client.test.ts` 50 项 + `viewStateSave.test.ts` 5 项全部通过；在最新桌面打包产物（便携 ZIP 解压、隔离图谱、专用隐藏桌面 `syfe-test`、CDP 真实鼠标输入）中复测：展开 `collapsed:: true` 父块后连续两次点击父块/子块文字进入编辑、切到其他块编辑再返回、离页触发视图状态保存并重新打开页面，子块均保持展开；离页后文件中的 `collapsed:: true` 按展开状态移除。原“已暂停”状态关闭，当前第 20 章无未修复项。
+- 2027-01-02：新增 REQ-PARSE-03，修复共享属性行识别器仍将行首行内代码跨度（如 `` `tine.view:: grid` ``）识别为属性行的问题：`crates/tine-outline/src/property_line.rs` 增加行首闭合 1–2 个反引号行内代码检测并返回 `None`，与单块解析器 `lsdoc_block_parse` 的代码保护一致，补齐单元测试与前端 `isPropertyLine`/`acceptedPropertyLine`/`caretOnPropertyLine` 测试；重建两个 lsdoc wasm（1,599,882 / 4,845,149 raw bytes），`cargo test -p tine-outline` 144 项、`cargo test -p tine-core page_header` 7 项、`npx tsc --noEmit`、`npm run build` 及前端属性解析/守卫测试通过；实现提交 `60a2316`。
 
 ---
 
