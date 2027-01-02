@@ -3,19 +3,19 @@
 - 适用仓库：`E:\HOME\Code\tine`
 - 适用版本：`0.10.0-beta.2`
 - 记录日期：2027-01-02
-- 来源：本会话历史对话（2026-12-02 至 2027-01-02）中用户提出并已确认的需求
-- 状态说明：以下需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收。
+- 来源：本会话历史对话（2026-12-02 至 2027-01-02，含 2026-12-25～12-26 会话补录）中用户提出并已确认的需求
+- 状态说明：第 1–17 章需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收；尚未修复的问题见第 20 章。
 
 ## 需求总览
 
 | 编号 | 模块 | 核心需求 |
 | --- | --- | --- |
-| FOLD | 折叠交互 | 只折叠标题/面包屑下方内容；折叠按钮在左侧隐藏位悬停显示；覆盖页面、页面固定面包屑、追加项、标签页打开的块和日记每日页面 |
+| FOLD | 折叠交互 | 只折叠标题/面包屑下方内容；折叠按钮在左侧隐藏位悬停显示；覆盖页面、页面固定面包屑、追加项、标签页打开的块和日记每日页面；点击缩进引导线优先折叠全部后代、全部已折叠时再次点击全部展开（设置可切回“有折叠则展开，否则折叠”） |
 | PANE | 分栏与分界线 | 分界线可见、可独立拖动、默认 2px 吸附且可配置；按按压时长区分单线与整组拖动；蓝色提示为 1px 细线 |
 | OPEN | 侧栏与分栏打开 | 关闭侧栏即启用分栏打开并替换原侧栏打开；支持默认分区、默认标签页、Shift 点击与二/三级菜单选择 |
-| TAB | 标签页右键菜单 | 所有标签页右键菜单包含“设为默认分栏打开标签页”和“折叠所有”；菜单字体、图标与间距更紧凑 |
-| SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐；侧栏收藏、标题大纲、最近、命名空间长列表支持横向滚动，原生底部滚动条滚出侧栏视口时显示底部悬浮横向滚动条（支持拖拽、轨道点击、RTL） |
-| CRUMB | 页面面包屑 | 页面 › 块路径面包屑与竖向树弹窗：悬停延迟展开下一级、多分支保持展开；面板宽高与“只显示标题”设置；弹窗超出宽度时长标题保持单行并保留横向细滚动条，横向滚动条默认自动隐藏（桌面悬停片刻、移动端按住才显示，关闭设置 → 外观 →「默认隐藏横向滚动条」开关时始终显示；与左侧栏收藏面板共用同一个开关，逻辑一致）；路径末尾只保留小三角并贴紧文字；展开分支平滑滚到左侧；滚动时吸顶并与第一级吸顶标题同时可见 |
+| TAB | 标签页右键菜单 | 所有标签页右键菜单包含新建/复制/固定/取消固定/移出分组/悬浮窗打开/关闭及其他与左右关闭，包含“设为默认分栏打开标签页”和“折叠所有”，以及“拆分标签页”（上/下/左/右，单标签复制拆分、多标签移动拆分）和“移动标签页到分区”（按阅读顺序编号 1..N）二级菜单；菜单字体、图标与间距更紧凑 |
+| SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐；侧栏收藏、标题大纲、最近、命名空间长列表均支持横向滚动，每个列表底部固定显示横向滚动条（溢出时保留 12px 布局高度，隐藏系统原生横条，避免 Windows 覆盖式/自动隐藏滚动条不可见）；固定横向滚动条滚出侧栏视口时显示底部悬浮横向滚动条（支持拖拽、轨道点击、RTL） |
+| CRUMB | 页面面包屑 | 页面 › 块路径面包屑与竖向树弹窗：悬停延迟展开下一级、多分支保持展开；面板宽高与“只显示标题”设置；弹窗超出宽度时长标题保持单行并保留横向细滚动条，横向滚动条默认自动隐藏（桌面悬停片刻、移动端按住才显示，关闭设置 → 外观 →「默认隐藏横向滚动条」开关时始终显示；与左侧栏收藏面板共用同一个开关，逻辑一致）；路径末尾只保留小三角并贴紧文字；展开分支平滑滚到左侧；滚动时吸顶并与第一级吸顶标题同时可见；普通阅读滚动时末级随阅读线所在块实时更新 |
 | NAV | 侧边栏标题大纲 | 文件名作分区标题 + 整页标题树（按 H1–H6 缩进、级别徽标、可折叠、无圆点、折叠箭头紧贴）；位于收藏树下方；点击标题准确滚动到吸顶预留位置下方，窗口化渲染高度变化时自动修正落点，到达稳定后播放高亮 |
 | FAV | 侧栏收藏树 | 收藏页下同时挂 namespace 子孙与 `tags::` 子页（合并去重、按 `fixed::` 排序）；折叠箭头在左侧、Alt+点击切换整棵子树、无子项不显示箭头、展开态按图谱持久化、容器内横向滚动、长文件名悬停完整提示 |
 | TPL | 页面模板与查询模板 | Logseq 查询改写为 Tine TQL 的 `Pages` / `Insert` 模板（7 条查询）；新建页面自动套用默认模板；查询引擎支持 `contains()` 与别名匹配、查询宏保留 `<% current page %>` 随页面改名跟随、查询脚手架从自身结果排除 |
@@ -25,16 +25,17 @@
 | ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度，关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；未引用媒体按保守规则判定（宁可多保留、不误报），移入前在写锁内按最新已发布图谱复核引用；包含资源的块下方显示同组重复资源，支持清理、合并并改写引用、忽略与撤销；重复资源分组支持搜索、文件类型/可用性筛选、排序、分页折叠与批量操作；新保存/导入资源按最终扩展名放入 `assets/<扩展名>/` 类型子目录（如 `assets/pdf/`、`assets/jpg/`），无扩展名或扩展名不可用的资源放入 `assets/other/`；PDF 批注旁路文件统一存放在 `assets/edn/` |
 | SIMILAR | 重复文档处理 | 页面标题下区分完全重复、几乎重复、主题相近与文档名相似并支持展开/收起和快捷入口；四类行可分别通过页面属性（`tine.hide-similar-*`）只隐藏当前页，或在设置中全局关闭；总览支持搜索与关系/同名文件筛选、加载更多、排序、块级比对（仅显示差异、差异跳转、重复块标识）、合并预览与批量合并、忽略与恢复、同名文件/完全重复副本清理；“空白不算重复”与 `tine.ignore-duplicates` 排除规则 |
 | COMPARE | 块与块比较 | 块右键“选择以进行比较”，其他块右键“与已选块进行比较”或“改选此块以进行比较”；比较左右块及全部后代节点，按树深度对齐并可在分栏中直接修改后代块正文；顶部右侧文字按钮提供“仅显示差异 / 标签页打开 / 窗口打开”，仅显示差异过滤左右分栏并自动滚动到首处差异；保存按页合并为单个撤销单元，比较期间内容或子结构变化时拒绝覆盖并提示重新打开 |
-| IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录；粘贴与导入的缩进转大纲层级，行首零宽格式字符不阻断缩进识别且从正文剥离 |
+| IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录；粘贴与导入的缩进转大纲层级，行首零宽格式字符不阻断缩进识别且从正文剥离；导入扫描 `<img>` 标签遇多字节字符不触发字节边界 panic |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动；块右键“Git 历史”按块 `id` 列出包含该块（含全部后代块）的版本并对比块子树差异；无持久化 `id::` 的块按跨版本上下文对齐追踪同一块（支持兄弟插入/删除、移动父级、父块改写、页面删除恢复与合并分支） |
-| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标；删除页面后关闭所有窗格中的对应路由，当前标签页返回上一页，无上一页时回到日志页；有序列表序号与无序圆点对齐；大纲拉平后隐藏不可见的整列折叠热区 |
+| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标；删除页面后关闭所有窗格中的对应路由，当前标签页返回上一页，无上一页时回到日志页；有序列表序号与无序圆点对齐；大纲拉平后隐藏不可见的整列折叠热区；页面右键菜单“新建子文档”（斜杠命名空间）；悬浮窗顶栏更紧凑；引述列表跨空引述行正常渲染并合并为单个引用块且保留内联格式；粗体/斜体/删除线等强调内代码标签链接重建为真实链接 |
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
 | THEME | 个人图谱暖纸亮色主题 | 真实图谱 `custom.css` 的护眼暖纸亮色主题与可读性规范（仅浅色模式、不改内置主题）：字体与代码字号、最终纸色/文字/语义色、缩小后的命令面板字号、代码多语义色且关键字不加粗、七色彩虹面包屑、0.55 统一折叠箭头透明度、引述块浅色暖纸底背景、所有控件对比度门槛与禁用/过期/查询构建器状态不再整块叠乘 opacity |
 | CODE | 代码块行级折叠 | 阅读态围栏代码块按括号配对或缩进折叠内部行；行号旁箭头折叠、起始行末 `⋯` 胶囊展开、行号跳号；保留完整复制文本与编辑态全量代码，折叠记忆随虚拟化/编辑切换保持 |
 | MERMAID | Mermaid 图表 | `mermaid` 围栏代码块在阅读态渲染为 SVG 图表（懒加载内置 Mermaid 13、离线可用且符合 CSP、明暗主题自适应并随切换重绘）；错误显示原因并保留源码，空白回退普通代码块，编辑态显示源码；打印/PDF 与静态 HTML 导出同样渲染（静态导出仅含图页面加载 CDN，失败保留源码） |
-| DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
+| DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；仅要求打包时桌面端默认只产出独立便携版 EXE（不默认生成 NSIS 安装包/便携 ZIP，明确要求时再生成）；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 | PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错 |
+| ISSUE | 待修复问题（已暂停） | 桌面端主编辑区展开子块后，第二次点击进入编辑时已展开的子块又被折叠（折叠三角/缩进竖线展开、点击父块/子块文字均复现；尚未修复） |
 
 ---
 
@@ -92,6 +93,14 @@
 - 未滚动到面包屑吸顶状态时，不在面包屑旁重复显示折叠按钮（页面顶部继续使用页面标题左侧既有折叠按钮）；面包屑吸顶设置关闭时不显示该按钮。
 - 面包屑折叠按钮复用页面既有折叠逻辑与右键菜单，不改变原有标题折叠入口。
 - 实现提交：`8bfddb6`（`src/components/Page.tsx`、`src/styles/app.css`、`src/styles/zoomBreadcrumbSticky.test.ts`）。
+
+### REQ-FOLD-08 缩进引导线点击折叠规则与设置
+
+- Settings → 外观提供「点击缩进线优先折叠所有后代块」开关（`settings-ui-collapse-guide-line-always-fold`，设备本地偏好键 `collapse_guide_line_always_fold`，默认开启；保存失败提示 `toast-save-collapse-guide-line-always-fold-failed`，读取失败提示 `settings-could-not-load-collapse-guide-line-always-fold`）。
+- 开启时：点击块左侧的竖向缩进引导线（`.block-children-left-border`），若该块的可折叠后代未全部折叠，则折叠全部可折叠后代；若全部可折叠后代已经折叠，则再次点击全部展开。引导线所属父块自身保持展开，不随之折叠。
+- 关闭时：恢复原有切换规则——有任意折叠后代则全部展开，否则全部折叠。
+- 规则同时适用于主视图的文档折叠（写入视图状态 `collapsed::`，不标脏、单个撤销步骤）与嵌入/引用/分屏/侧栏等视图本地折叠（仅当前视图生效，不写文档）；按钮的 `aria-label` / `title` 随规则更新（可展开时为“展开所有后代块 / Expand all descendants”，否则为“折叠所有后代块 / Collapse all descendants”；默认开启时仅在全部可折叠后代已折叠时为前者）。
+- 实现提交：`f9994ce`（默认优先折叠与设置项）、`b54c033`（全部已折叠时再次点击展开全部，并更新文案与设置清单）。
 
 ---
 
@@ -197,6 +206,29 @@
 - 不修改页面内容或文档块的持久折叠属性，只改变视图层的展开/折叠状态。
 - 实现提交：`43c29fd`（`src/components/tabFold.ts`、`Page.tsx`、`TabBar.tsx`）。
 
+### REQ-TAB-03 标签页右键菜单完整操作
+
+- 所有标签页的右键菜单在桌面端与普通/分屏标签栏均可用（不再仅在支持工作区窗口时打开），并按当前标签状态动态提供操作项：
+  - 新建标签页（在标签栏新建日志标签页并激活）；
+  - 复制标签页：完整复制该标签页的前进/后退历史、当前项、固定状态与分组，副本插入原标签子树之后并立即激活；PDF 视图与查询路由复制时生成新的视图/路由 id，滚动位置保留；
+  - 固定标签页 / 取消固定标签页；
+  - 移出分组（标签属于分组时显示）；
+  - 在悬浮窗中打开（支持工作区窗口的桌面端显示）；
+  - 关闭标签页、关闭其他标签页、关闭左侧标签页、关闭右侧标签页。
+- 批量关闭（其他/左侧/右侧）保留固定（粘性）标签页，且不会关闭到无标签可用；不可用的关闭项禁用置灰；当前激活标签被关闭时优先聚焦指定标签或相邻存活标签；被关闭的标签进入“重新打开已关闭标签页”历史。
+- 菜单按实际条目高度与视口边界夹取位置，避免超出窗口。
+- 实现提交：`4b101e4`（`src/router.ts`、`src/components/TabBar.tsx`、`src/i18n/*`、`src/components/TabBar.test.tsx`、`src/router.test.ts`）。
+
+### REQ-TAB-04 拆分标签页与移动到分区二级菜单
+
+- 标签页右键菜单提供“拆分标签页”二级菜单：向上拆分 / 向下拆分 / 向左拆分 / 向右拆分。
+  - 当前窗格只有一个标签页时：复制该标签页（克隆其历史、当前项、固定状态与滚动位置）拆分到指定方向的新窗格，原窗格保留原标签；
+  - 当前窗格有多个标签页时：把该标签页移动到指定方向的新窗格，原窗格保留其余标签页；
+  - 左右拆分生成横向分栏（`row`），上下拆分生成纵向分栏（`col`）；向上/向左插入到当前窗格之前，向下/向右插入到之后；触屏小屏单窗格壳（`isSinglePaneShell()`，触屏且非平板尺寸）不显示拆分项。
+- 标签页右键菜单提供“移动标签页到分区”二级菜单：按当前布局阅读顺序（从上到下逐行、行内从左到右）给实际分区编号 `1..N`，子项显示序号；当前所在分区项禁用置灰；点击后把该标签页移动到对应分区并激活。
+- 菜单右侧空间不足时二级菜单自动翻到左侧展开（`data-submenu-side="left"`）。
+- 实现提交：`02fae47`（`src/panes.ts` 的 `orderedPaneIds` / `splitTabToSide`、`src/router.ts` 的 `snapshotTab`、`src/components/TabBar.tsx`、`src/i18n/*`）。
+
 ---
 
 ## 5. 滚动条与边界对齐
@@ -212,13 +244,14 @@
 - 右侧栏分标签页视图的每个窗格滚动容器 `.rs-pane-body`（含拆分的多个窗格）同样使用 6px 满宽胶囊细条、`scrollbar-gutter: stable` 以及全局纵向自动隐藏/悬停显示/「按住鼠标才显示滚动条」逻辑，并受设置 → 外观的「默认隐藏纵向滚动条」与「按住鼠标才显示滚动条」开关控制；分标签页模式下外层 `.right-sidebar` 不再滚动也不再保留第二条预留槽，滚动条贴紧右下边界，显隐不引起内容横向抖动。
 - 实现：`cc5e48f`、`b240647`、`b49659d`、`b513b08`、`94bad0a`（`src/styles/app.css`、`scripts/check-sidebar-resizer-scrollbar.mjs`、`src/styles/invisibleResizers.test.ts`、`src/scrollbarStyle.test.ts`、`src/sidebarChrome.test.ts`）。
 
-### REQ-SCROLL-02 侧栏长列表横向滚动与底部悬浮横向滚动条
+### REQ-SCROLL-02 侧栏长列表横向滚动、固定横向滚动条与底部悬浮横向滚动条
 
 - 左侧栏的收藏、标题大纲、最近、命名空间四个列表统一支持横向滚动（共用 `.sidebar-hscroll-port`：`overflow-x: auto`、`overscroll-behavior-x: contain`、`margin-inline-end: -8px`）；行宽按内容展开（`width: max-content; min-width: 100%`），长标题不换行、不省略，可左右平移；最近与命名空间标题被视口裁切时悬停仍显示完整标题。
-- 侧栏滚动视口底部提供固定悬浮的横向滚动条 `SidebarFloatingScrollbar`（`position: sticky; bottom: 0`，零高度轨道不占布局）；仅在当前列表横向溢出且该列表自身底部的原生横向滚动条已滚出侧栏视口时显示；原生底部滚动条进入可视区域或列表未溢出时自动隐藏，避免同时出现两条横向滚动条；当前列表随指针悬停、键盘聚焦与滚动切换，滚出视口后回退到视口内最先溢出的列表。
-- 悬浮滚动条为 6px 圆角胶囊轨道与滑块（滑块最小宽度 32px），与当前列表的滚动位置和滑块比例实时同步；支持拖动滑块（`grab`/`grabbing` 指针）、点击轨道跳转并继续拖动、RTL 镜像（兼容 Chromium/WebView2 负值 `scrollLeft` 与旧 WebKit 正值），并在窗口/列表/内容尺寸变化时重算；原有横向滚动条自动隐藏设置仍由原生滚动条承担，悬浮条仅镜像滚动位置。
-- 验证：`npx tsc --noEmit`、`npx vite build` 通过，新增 `Sidebar.horizontalScroll.test.tsx` 及侧栏/滚动条相关测试全部通过。
-- 实现：`src/components/SidebarFloatingScrollbar.tsx`、`src/styles/sidebarHorizontalScroll.css`、`src/components/Sidebar.tsx`、`src/components/SidebarFavorites.tsx`、`src/components/SidebarBreadcrumb.tsx`、`src/components/Namespace.tsx`（工作区已实现，尚未提交，提交号待补）。
+- 四个列表各自拥有直接位于列表下方的固定横向滚动条 `.sidebar-fixed-hscroll`：列表横向溢出时常显并占用 12px 布局高度（不依赖原生滚动条/系统是否使用覆盖式滚动条），未溢出时隐藏且不占位；轨道与列表等宽，6px 圆角胶囊滑块最小宽度 32px；原生横向滚动条在四个列表上统一隐藏（`scrollbar-width: none` 与 `::-webkit-scrollbar { display: none }`，含收藏列表），支持拖动滑块、点击轨道跳转并继续拖动、RTL 镜像，并随列表内容/宽度变化实时重算。
+- 侧栏滚动视口底部仍提供固定悬浮的横向滚动条 `SidebarFloatingScrollbar`（`position: sticky; bottom: 0`，零高度轨道不占布局）；仅在当前列表横向溢出且该列表的固定横向滚动条已滚出侧栏视口时显示；固定滚动条完整进入可视区域或列表未溢出时自动隐藏，避免同时出现两条横向滚动条；当前列表随指针悬停、键盘聚焦与滚动切换，滚出视口后回退到视口内最先溢出的列表。
+- 悬浮滚动条为 6px 圆角胶囊轨道与滑块（滑块最小宽度 32px），与当前列表的滚动位置和滑块比例实时同步；支持拖动滑块（`grab`/`grabbing` 指针）、点击轨道跳转并继续拖动、RTL 镜像（兼容 Chromium/WebView2 负值 `scrollLeft` 与旧 WebKit 正值），并在窗口/列表/内容尺寸变化时重算；固定横向滚动条按需求常显，不受原生横向滚动条自动隐藏设置影响。
+- 验证：`npx tsc --noEmit`、`npx vite build` 通过，`Sidebar.horizontalScroll.test.tsx`（5 项）、`scrollbarStyle.test.ts`（8 项）、`autoHideScrollbars.test.ts`（5 项）、`autoHideScrollbarReveal.test.tsx`（11 项）及静态 Edge 渲染探针通过。
+- 实现：`src/components/SidebarFloatingScrollbar.tsx`、`src/styles/sidebarHorizontalScroll.css`、`src/components/Sidebar.horizontalScroll.test.tsx`、`src/components/Sidebar.tsx`、`src/components/SidebarFavorites.tsx`、`src/components/SidebarBreadcrumb.tsx`、`src/components/Namespace.tsx`（实现提交：`81ba719`）。
 
 ---
 
@@ -231,7 +264,7 @@
 - 点击面包屑层级把该级设为路径末级，随后其 ▸ 可继续展开下一级；点击弹窗行文字或 ▸ 只展开/跳转到对应块，不直接选中或进入编辑态。
 - 跳转到块：展开其折叠祖先，把块行平滑滚动到吸顶预留区下方并闪烁高亮约 1.2 秒；在聚焦视图内切换目标块时保持 zoom 模式，不离开聚焦；普通页中左键点击当前页面首段直接平滑回到页面顶部。修饰键点击保留新标签页/侧栏/分栏等原有打开语义。
 - 普通阅读滚动时，面包屑末级随阅读线所在块实时更新（回到页面顶部时只保留页面首段）；点击面包屑层级或弹窗行跳转到某块后，滚轮、触摸、键盘滚动或滚动条拖动会解除点击固定并继续按阅读位置更新，即使跳转前仍在编辑或选中某个块也不例外（点击面包屑不移动光标/选区）；再次点击或输入正文块后恢复跟随当前编辑/选中块。
-- 实现提交：`ea83447`（`src/components/PageBreadcrumb.tsx`、`src/breadcrumbPath.ts` 等）；`64784af`（跳转后滚动继续按阅读线跟随，不被遗留编辑/选区固定住，`src/components/PageBreadcrumb.tsx`、`src/components/PageBreadcrumb.test.tsx`）。
+- 实现提交：`ea83447`（`src/components/PageBreadcrumb.tsx`、`src/breadcrumbPath.ts` 等）；`6319ab3`（普通阅读滚动时按阅读线跟随更新面包屑末级：无编辑/选中/点击固定时取视口阅读线所在大纲块，忽略嵌入块内的外部大纲，滚轮/触摸/键盘滚动与滚动条拖动解除点击固定并继续跟随，`src/components/PageBreadcrumb.tsx`、`src/components/PageBreadcrumb.test.tsx`）；`64784af`（跳转后滚动继续按阅读线跟随，不被遗留编辑/选区固定住，`src/components/PageBreadcrumb.tsx`、`src/components/PageBreadcrumb.test.tsx`）。
 
 ### REQ-CRUMB-02 竖向树弹窗与悬停/展开交互
 
@@ -408,6 +441,12 @@
 - 围栏代码块（``` / ~~~）与解析器保留的字面容器内部缩进不转换为大纲层级：只有围栏/容器自身的外层缩进决定它作为哪个大纲节点的子块，块内各行仅剥掉该外层缩进，保留代码/字面内容的相对缩进与空行；围栏内类似列表标记或缩进的行不会被拆成块。仅含围栏内缩进而外层无缩进层级的内容不会被误判为大纲重写。
 - 行首不可见零宽格式字符（`U+200B`、`U+200C`、`U+200D`、`U+2060`、`U+FEFF`）不参与缩进层级与空行判定，并从块正文以及标题、列表、表格、引用、围栏识别前的缩进前缀中剥离；即使缩进前带零宽字符（例如 `\u200b\t\t内容`），仍按后续空格/Tab 的数量转换为大纲父子层级，纯零宽字符加空白的行按空行处理。
 - 实现提交：`4ee9a90`、`d79c8ea`（`src/editor/outline.ts`、`src/editor/outline.test.ts`、`crates/tine-graph-features/src/import_markdown.rs`）。
+
+### REQ-IMPORT-06 导入扫描 `<img>` 标签时避免多字节字符字节边界 panic
+
+- Markdown 导入重写资源引用时，扫描 `<img` 标签必须按字节做 ASCII 比较，不得在 `<` 之后直接对固定字节范围做字符串切片；当正文含 `<` 后紧跟中文全角字符等非 ASCII 文本（例如 `返回「重领 <3（2s 后重领）」`、`` `attempts < 3` ``）时，导入不得触发 `end byte index 4 is not a char boundary` panic，页面应正常导入并保留原文。
+- 修复：`starts_img_tag` 改为 `bytes[..4].eq_ignore_ascii_case(b"<img")` 与后续 ASCII 空白/`/`/`>` 判定；新增含多字节字符的 `<` 文本导入回归测试。
+- 实现提交：`2ce3c35`（`crates/tine-graph-features/src/import_markdown/rewrite.rs`、`crates/tine-graph-features/src/import_markdown.rs`）。
 
 ---
 
@@ -611,6 +650,31 @@
 - 验证：`npx tsc --noEmit`、`pnpm run build` 通过；`src/render/mermaid.test.ts` 5 项、`src/render/mermaidBlock.test.tsx` 5 项、`src/print.security.test.tsx` 6 项与 Rust `decorates_mermaid_fence_for_export_and_print`、`print_publish::fixture_print_and_publish_match_golden` 金样测试通过（`cargo test -p tine-graph-features --lib` 286 项通过）；隐藏桌面真实 Tine 调试实例（WebView2 + CDP）实测流程图/时序图渲染为 SVG、非法语法显示错误卡+源码、点击图表进入 CM6 编辑显示围栏源码、退出恢复图表、切换明/暗主题重绘、全程无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色各渲染 2 张 SVG、非法块保留源码、屏蔽 CDN 后 3 个围栏均保留源码、无图页面不加载 Mermaid 脚本。
 - 实现提交：`ae9da70`（`src/render/mermaid.ts`、`src/render/body.tsx`、`src/print.ts`、`src/styles/app.css`、`src/i18n/*`、`crates/tine-graph-features/src/render.rs`、`crates/tine-graph-features/src/render_style.css`、`crates/tine-graph-features/tests/fixtures/publish_print.sha256`、`package.json`、`pnpm-lock.yaml`、`src/render/mermaid.test.ts`、`src/render/mermaidBlock.test.tsx`、`src/print.security.test.tsx`）。
 
+### REQ-UI-17 页面右键菜单“新建子文档”（斜杠命名空间）
+
+- 普通页面右键菜单（PageMenu）提供“新建子文档”项（`data-page-action-id="new-child-page"`），仅对普通页面（`pageKind === "page"`）、非指南页且可重命名（可写页面，或尚未加载/未固定文件路径的页面目标）显示；已加载的只读页面或固定到具体文件的目标不显示。
+- 点击后在菜单内展开内联输入框（`.ctx-new-child-name`），预填 `父页面名/` 并聚焦、光标置尾；Enter（非输入法组合态）提交，Escape 或点击外部取消并恢复菜单项焦点。
+- 提交时计算子路径：去除首尾 `/`，若输入带 `父页面名/` 前缀则去掉前缀，输入只有父页面名或子路径为空时保持输入不创建；目标页面名为 `父页面名/子路径`（Logseq 斜杠命名空间，后端按规范落盘为对应文件名）。
+- 若目标页面（含别名解析）已存在，则直接打开对应页面文件，不重复创建；不存在时套用页面默认模板种子（`pageTemplateSeed` / `seededPage` / `switcherPage`）经受保护建页路径 `createPage` 创建并打开；创建期间图切换时提示“创建子文档前图已切换。”，失败时提示“创建子文档失败：…”。
+- 实现提交：`acbd001`（`src/components/ContextMenu.tsx`、`src/i18n/*`、`src/components/ContextMenu.test.tsx`）。
+
+### REQ-UI-18 悬浮窗顶栏紧凑化
+
+- 悬浮窗（块/标签页悬浮窗）顶栏压缩高度与间距：`.floating-window-topbar` 高 32px（`flex: 0 0 32px`）、左右内边距 10px、间距 6px、两端对齐；标题字号 12.5px、行高 1.2；右侧操作区 `gap: 0`；顶栏内 `.icon-btn` 内边距 4px、圆角 5px，`.nav-icon` 缩为 16px。主窗口/普通工作区窗口顶栏不受影响。
+- 实现提交：`8394bed`（`src/styles/floatingWindow.css`）。
+
+### REQ-RENDER-01 引述内列表跨空引述行渲染并保留内联格式
+
+- 当块为多段引述（`> …`）且中间夹空引述行 `>`、其中包含 `> -` / `> 1.` 等列表行时，阅读态必须渲染为单个 `<blockquote class="md-quote">`，列表渲染为真实 `ul.md-list > li`（或有序列表），不得把列表标记按原始文本显示。
+- 忽略空引述行 `>`，保留引述内粗体、行内代码等内联格式（`strong` / `code` 等）；被 `lsdoc` 拆开的多个引述片段合并为一个引用块；真正的两个独立引用块（如 `> 一\n\n> 二` 之间无 `>` 空行）仍保持为两个 `blockquote`。
+- 实现提交：`0093e63`（`src/render/body.tsx`、`src/render/quoteListRender.test.tsx`）。
+
+### REQ-RENDER-02 强调内代码标签链接重建
+
+- 当 Markdown 链接位于粗体/斜体/删除线等强调内且链接文字为行内代码（例如 ``**0.1　进程入口 [`atguigu/main.py`](pycharm://open?...)**``）时，`lsdoc` 可能保留代码节点却把 `[` / `](url)` 留作纯文本；渲染器必须在行内渲染入口识别并重建为标准链接节点，显示代码样式链接文字（`<code>atguigu/main.py</code>`），不得把 `[` 与 `](url)` 作为字面文本显示。
+- 保留外层强调样式（`<strong>` 等）、链接的 `external-link` / 自定义协议路由与周围文本；同一强调内多个此类链接全部重建；不在强调内的此类链接保持原有行为不变。
+- 实现提交：`ae99582`（`src/render/inline.tsx`、`src/render/astRender.test.tsx`）。
+
 ---
 
 ## 11. 侧栏收藏树
@@ -715,6 +779,7 @@
 - 每次打包必须同时覆盖所有可直接启动的桌面 exe 入口：`target\release\tine.exe`、独立便携 `bundle\portable\Tine-Beta.exe`、便携目录副本 `bundle\portable\Tine-Beta-portable\Tine-Beta.exe` 以及便携 ZIP 内的 exe，并校验它们的大小与 SHA-256 一致，避免旧实例占用导致某个入口残留旧版本。
 - 交付前验证可执行文件版本号，并用**实际打包产物**（建议解压 ZIP 后得到的 exe，配合隔离测试图谱与 WebView 数据目录）在真实 WebView2 窗口验证本次改动或修复；不能只验证源码开发态或 ZIP 压缩包本身。
 - 交付说明或交付记录必须写明构建基线提交、产物路径、大小、SHA-256 与实际验证结果。
+- 当用户仅要求“打包最新移动端和桌面端”而未指定其他桌面格式时，桌面端默认只生成独立便携版 `target\release\bundle\portable\Tine-Beta.exe`（由最新 `target\release\tine.exe` 覆盖），不额外生成 NSIS 安装包或便携 ZIP；只有用户明确要求便携 ZIP/安装包时才生成（2026-12-25 用户确认）。
 
 ### REQ-DELIVERY-02 Android 移动端安装包
 
@@ -742,6 +807,12 @@
 - 构建基线：最新代码 `4a94a36`（`docs(requirements): record REQ-UI-05 recent commands`，在此前 `40d6f6f` 页面标题下四类相似行按页/全局隐藏、`3331206` 页面改名保持换行与普通标题样式、`6ece345` 命令面板记忆最近命令基础上打包；本次前端类型检查 `npx tsc --noEmit` 通过）。
 - Windows 免安装便携版：`target\release\bundle\portable\Tine-Beta_0.10.0-beta.2_x64-portable.zip`，32,435,731 字节，SHA-256 `18AEF6045EB2EA11BA5555EB202120CE38F9E10AAE69DC45A6BAE5F1F52856C8`。ZIP 根目录包含 `Tine-Beta.exe` 与 `tine-data/README.txt`；ZIP 内 `Tine-Beta.exe`、`bundle\portable\Tine-Beta-portable\Tine-Beta.exe`、独立 `bundle\portable\Tine-Beta.exe` 与 `target\release\tine.exe` 均为 67,058,688 字节，SHA-256 均为 `EE2DBFC0F1D06BF9831154D476BCD28991465C308EFA65949834593659490E0C`，`--version` 均为 `tine 0.10.0-beta.2`。真实 WebView2 验证：将本次实际打包 ZIP 解压至隔离临时目录并启动其中 `Tine-Beta.exe`（便携 `tine-data` 专用配置、隔离测试图谱与 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9341`，运行于专用隐藏桌面），通过 CDP 打开 “Command Palette Test” 页面、调出命令面板并执行“切换左侧边栏”，重新打开命令面板后顶部出现 `Recent commands` 分组（1 项），下方 `Commands` 分组（102 项）不再重复该命令，确认最新打包产物包含并运行 REQ-UI-05；验证后已关闭实例并清理临时目录。
 - Android arm64 调试 APK：`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，239,039,356 字节，SHA-256 `9E5B4F5C0C0C3F49B1B2C3B1D45BA3C860A0961D84C237837A0C17D04522B1A3`，包名 `page.tine.beta`、版本 `0.10.0-beta.2`、versionCode `10002`、minSdk 24、targetSdk 36，Android Debug 证书 SHA-256 `50c22b27ef871f323ef4eb5b855980772e09d4b04d07813e0f79de396578f472`（v2 签名校验通过，可直接覆盖安装），仅含 `lib/arm64-v8a/libtine_lib.so`；包内该库已确认内嵌本次 Android 构建前端资源 `app-DJUNjU9D.css`、`app-osSQSdbe.js`、`main-2xZ5bHw2.js`、`main-D7y7dHHO.css`、`startup-theme.js`。构建使用 JDK 21、NDK `26.3.11579264`、`CARGO_INCREMENTAL=0`，临时 `--config` 覆盖 `identifier=page.tine.app` 且构建后已删除；为避免 Gradle 对旧 APK 做增量追加导致旧原生库残留，正式构建前先删除旧 APK 输出，最终 APK 仅包含一份当前 `libtine_lib.so`。
+
+### 历史交付记录（2026-12-25，基线 `8394bed`）
+
+- 构建基线：`8394bed`（`style(floating): compact floating window topbar`），包含本会话此前提交 `0093e63`（引述列表渲染）、`ae99582`（强调内代码标签链接）、`2ce3c35`（Markdown 导入 `<img>` 扫描字节边界 panic）、`4b101e4`（标签页右键菜单完整操作）、`f9994ce` / `b54c033`（缩进引导线折叠规则与设置）、`6319ab3`（面包屑随滚动联动）、`4b97276`（合并 upstream/master：商店管理/发布 workflows、脚本与文档，解决 `.github/workflows/ci.yml` 与 `CONTRIBUTING.md` 冲突）、`02fae47`（拆分标签页与移动到分区二级菜单）、`acbd001`（新建子文档）、`8394bed`（悬浮窗顶栏紧凑化）。
+- Windows 桌面端（按用户要求仅生成独立便携版，未生成 NSIS 安装包与便携 ZIP）：通过 `./node_modules/.bin/tauri build --features custom-protocol --no-bundle` 构建（耗时 19m13s），`target/release/tine.exe` 与 `target/release/bundle/portable/Tine-Beta.exe` 均为 65,583,616 字节，SHA-256 均为 `c220582de24a60533d40885ce83f1de62b551d7f16ba02fa0df9b90b6a69e651`。
+- Android arm64 Debug APK：`src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`，232,297,116 字节；`aapt dump badging` 核对包名 `page.tine.beta`、versionName `0.10.0-beta.2`、versionCode `10002`、minSdk 24、targetSdk 36、native-code `arm64-v8a`；`apksigner verify --print-certs` 为 Android Debug 证书 `C=US, O=Android, CN=Android Debug`（V2 签名）。构建使用 `JAVA_HOME` 指向 Temurin 21、`NDK_HOME` 指向 `26.3.11579264`、`CARGO_INCREMENTAL=0`，通过 `./node_modules/.bin/tauri android build --debug --apk --target aarch64` 完成；打包前临时将 `src-tauri/tauri.conf.json` 的 `identifier` 改为 `page.tine.app`，构建完成后已恢复为 `page.tine.TineBeta` 且未提交，工作树干净；桌面与 Android 共用 Cargo target/lock，按桌面 → Android 顺序串行构建。
 
 ---
 
@@ -830,7 +901,16 @@
 | `96d8af0` | REQ-UI-14 页面删除后按页面身份退休所有窗格路由（不再因路径字段不一致停留空白页），删除当前页返回上一页，无上一页回日志页；补齐相似文档清理入口的路由退休 |
 | `48490dc` | REQ-UI-15 有序列表序号向右微调 3px，与无序列表圆点同列对齐，正文轨道不变 |
 | `46f3c0f` | REQ-UI-16 大纲拉平（全局与单块 `tine.flatten:: true`）隐藏不可见的整列折叠热区，不再出现手型光标或误点 |
-| （工作区待提交） | REQ-SCROLL-02 侧栏收藏/标题大纲/最近/命名空间横向滚动与底部悬浮横向滚动条（仅在原生底部滚动条不可见时显示，支持拖拽、轨道点击、RTL） |
+| `0093e63` | REQ-RENDER-01 引述列表跨空引述行渲染并保留内联格式，被拆开的引述片段合并为单个引用块 |
+| `ae99582` | REQ-RENDER-02 强调（粗体/斜体/删除线）内代码标签链接重建为真实链接并保留强调/代码样式与协议路由 |
+| `2ce3c35` | REQ-IMPORT-06 导入扫描 `<img>` 标签改为字节 ASCII 比较，修复多字节字符字节边界 panic |
+| `4b101e4` | REQ-TAB-03 标签页右键菜单完整操作（新建/复制/固定/取消固定/移出分组/悬浮窗打开/关闭其他与左右关闭，批量关闭保留固定标签） |
+| `f9994ce`、`b54c033` | REQ-FOLD-08 缩进引导线点击优先折叠所有后代、全部已折叠时再次点击展开全部，及「点击缩进线优先折叠所有后代块」设置项与文案/清单更新 |
+| `6319ab3` | REQ-CRUMB-01 普通阅读滚动时面包屑末级按阅读线跟随更新，滚动/触摸/键盘/滚动条操作解除点击固定 |
+| `02fae47` | REQ-TAB-04 标签页拆分（上/下/左/右；单标签复制拆分、多标签移动拆分）与按阅读顺序编号的移动标签页到分区二级菜单 |
+| `acbd001` | REQ-UI-17 页面右键菜单“新建子文档”（斜杠命名空间、内联输入、已存在直接打开、套用默认模板并受保护创建） |
+| `8394bed` | REQ-UI-18 悬浮窗顶栏紧凑化（32px 高度、标题 12.5px、操作区间距与图标按钮收紧） |
+| `81ba719` | REQ-SCROLL-02 侧栏收藏/标题大纲/最近/命名空间横向滚动、列表底部固定横向滚动条（溢出常显，隐藏原生横条）与底部悬浮横向滚动条（仅在固定横条滚出侧栏视口时显示，支持拖拽、轨道点击、RTL） |
 
 ---
 
@@ -1115,5 +1195,20 @@
 - 2027-01-02：新增 REQ-MERMAID-01：为 `mermaid` 围栏代码块增加 Mermaid 图表支持。前端新增 `src/render/mermaid.ts` 懒加载内置 `mermaid@13.0.0`（strict、`startOnLoad:false`、唯一渲染 id），`AstBody` 阅读态将非空 `mermaid` 围栏渲染为跟随明暗主题并随 `html[data-theme]` 重绘的 SVG 卡片（保留语言标签、复制源码与整块折叠），非法语法显示错误卡（中/英/波斯语 `render-mermaid-error`）并保留高亮源码，空白围栏保持普通代码块，点击图表进入编辑器显示围栏源码、退出后重新渲染；打印路径 `preparePrintHtml` 以浅色主题内联渲染 SVG；Rust 静态导出将围栏装饰为 `code.language-mermaid`、仅含图页面注入 `mermaid@13.0.0` CDN 脚本并按系统配色渲染（失败或 CDN 不可达保留源码），导出样式补充 `.mermaid-block`；同步更新 `docs/FEATURES.md`、`README.md` 与打印/静态导出金样哈希。验证：`npx tsc --noEmit`、`pnpm run build` 通过，mermaid 逻辑 5 项/渲染 5 项/打印 6 项、Rust 装饰单测与 `print_publish` 金样测试通过（`cargo test -p tine-graph-features --lib` 286 项通过）；隐藏桌面真实 Tine（WebView2 + CDP）实测浅/深色渲染、错误回退、点击编辑与退出恢复均正常且无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色、非法源码、CDN 屏蔽与无图页面不加载脚本均符合预期。未打包。实现提交 `ae9da70`。
 - 2027-01-02：完善 REQ-IMPORT-05：修复真实文件 `E:\HOME\BaiduSyncdisk\260817\21-掌柜问数\note\尚硅谷大模型项目之掌柜问数.md` 的缩进没有转换为子块问题。根因是行首不可见零宽字符 `U+200B` 位于 Tab 缩进之前，前端粘贴解析与 Rust Markdown 导入只识别空格/Tab，导致整行被当作 0 缩进并把零宽字符与 Tab 留在正文。修复：两端缩进扫描与空行判断统一跳过 `U+200B`、`U+200C`、`U+200D`、`U+2060`、`U+FEFF`，剥离正文与标题/列表/表格/引用/围栏识别前缀中的零宽字符，保留纯零宽空白行为空行；新增前端与 Rust 零宽缩进回归测试，并用真实文件验证 `table_info`、`column_info`、`metric_info` 均嵌套在说明段落子块下。验证：`npx tsc --noEmit`、前端相关测试 103 项、`cargo test -p tine-graph-features --lib` 285 项通过。未打包。实现提交 `d79c8ea`。
 - 2027-01-02：新增 REQ-UI-14：修复删除页面后再导入同名页面打不开、需要切换页面才加载，以及删除当前页面后的返回导航。根因是页面右键菜单传入的路由目标包含真实文件路径，而普通标签页路由按名称解析不携带 `path`，原删除匹配要求路径完全相等，导致当前标签页路由未被移除并停留在空白页；重新导入后路由未变化，`PageView` 不重新加载。修复：整页删除按“页面名称 + 页面类型”退休所有窗格与标签历史中的对应路由并忽略路径差异；删除当前页返回上一页（跳过同一被删页面的重复历史项），没有更早的有效页面时回到日志页而不是前进到前进历史；单文件删除保留按文件路径精确匹配；相似文档总览的重复副本清理与同名文件清理补齐路由退休回调。验证：`npx tsc --noEmit`、删除/导入/快捷键路由相关 140 项测试与相似文档清理渲染测试 7 项通过。未打包。实现提交 `96d8af0`。
-- 2027-01-02：根据截至当前的历史对话复核并补记需求：新增 REQ-UI-15（有序列表序号向右微调 3px 与无序列表圆点同列对齐、正文轨道不变，`48490dc`）、REQ-UI-16（大纲拉平后随引导竖线一并隐藏不可见的整列折叠热区，覆盖全局拉平与单块 `tine.flatten:: true`，`46f3c0f`）与 REQ-SCROLL-02（侧栏收藏、标题大纲、最近、命名空间四个列表统一横向滚动；底部悬浮横向滚动条仅在当前列表溢出且原生底部滚动条滚出侧栏视口时显示，支持滑块拖拽、轨道点击与 RTL；实现位于 `SidebarFloatingScrollbar.tsx`、`sidebarHorizontalScroll.css` 及侧栏组件，工作区已实现但尚未提交）；需求总览与实现提交索引同步补充。
+- 2027-01-02：根据截至当前的历史对话复核并补记需求：新增 REQ-UI-15（有序列表序号向右微调 3px 与无序列表圆点同列对齐、正文轨道不变，`48490dc`）、REQ-UI-16（大纲拉平后随引导竖线一并隐藏不可见的整列折叠热区，覆盖全局拉平与单块 `tine.flatten:: true`，`46f3c0f`）与 REQ-SCROLL-02（侧栏收藏、标题大纲、最近、命名空间四个列表统一横向滚动；底部悬浮横向滚动条仅在当前列表溢出且原生底部滚动条滚出侧栏视口时显示，支持滑块拖拽、轨道点击与 RTL；实现位于 `SidebarFloatingScrollbar.tsx`、`sidebarHorizontalScroll.css` 及侧栏组件）；需求总览与实现提交索引同步补充。
 - 2027-01-02：根据历史对话补录 REQ-UI-12 的“引述块背景色没了”要求与修复记录：真实图谱 `custom.css`（Round 224）为浅色主题 `.md-quote` 恢复 8% 次级文字墨色与主纸底混色背景 `color-mix(in srgb, var(--text-secondary) 8%, var(--bg-primary))`，保留引述块几何、左规则线、悬停/聚焦状态、原生 `<blockquote>` 与深色主题不变；引述内次级文字 11.02:1、链接 4.69:1、标签 4.83:1、左规则线 3.26:1，内联代码胶囊仍可区分。该修复属于外部图谱主题文件，无仓库代码提交；同步更新需求总览 THEME 行、REQ-UI-12 条目与实现提交索引。
+- 2027-01-02：根据历史对话补录 2026-12-25～12-26 会话已确认需求与修复：新增 REQ-FOLD-08（缩进引导线点击优先折叠所有后代、全部已折叠时再次点击全部展开及设备偏好开关 `collapse_guide_line_always_fold`，`f9994ce`、`b54c033`）、REQ-TAB-03（标签页右键菜单完整操作含复制标签页、关闭其他/左侧/右侧并保留固定标签，`4b101e4`）、REQ-TAB-04（拆分标签页上/下/左/右二级菜单与按阅读顺序编号的移动标签页到分区二级菜单，`02fae47`）、REQ-IMPORT-06（导入扫描 `<img>` 标签多字节字符字节边界 panic 修复，`2ce3c35`）、REQ-UI-17（页面右键菜单“新建子文档”斜杠命名空间，`acbd001`）、REQ-UI-18（悬浮窗顶栏紧凑化，`8394bed`）、REQ-RENDER-01（引述列表跨空引述行渲染并保留内联格式，`0093e63`）、REQ-RENDER-02（强调内代码标签链接重建，`ae99582`）；更新 REQ-CRUMB-01 实现提交补记 `6319ab3`、REQ-DELIVERY-01 增加“仅要求打包时桌面端默认只生成独立便携 EXE、不默认生成 NSIS/便携 ZIP”的确认约束，并新增历史交付记录（2026-12-25，基线 `8394bed`，桌面便携 EXE 65,583,616 字节与 Android arm64 Debug APK 232,297,116 字节）；需求总览同步更新 FOLD/TAB/CRUMB/IMPORT/UI/DELIVERY 行、新增 ISSUE 行，实现提交索引补记 `0093e63`、`ae99582`、`2ce3c35`、`4b101e4`、`f9994ce`、`b54c033`、`6319ab3`、`02fae47`、`acbd001`、`8394bed`。
+- 2027-01-02：记录已暂停的未修复问题 REQ-ISSUE-01（第 20 章）：桌面端主编辑区展开子块后，第二次点击进入编辑时已展开的子块又被折叠；用户确认折叠三角与缩进竖线展开均复现、点击父块或子块文字进入编辑均触发；jsdom 基础路径测试未复现，已按用户指示暂停，待用真实浏览器（Edge）+ mock 预览或隔离测试图谱继续复现定位。
+- 2027-01-02：完善 REQ-SCROLL-02：为侧栏收藏、标题大纲、最近、命名空间四个列表统一新增列表下方的固定横向滚动条 `.sidebar-fixed-hscroll`（横向溢出时始终显示并占 12px 布局高度，未溢出隐藏；轨道与列表等宽，6px 圆角胶囊滑块，支持拖动/点击轨道/RTL；隐藏四个列表的系统原生横向滚动条，避免 Windows 覆盖式/自动隐藏滚动条不可见）；底部悬浮横向滚动条改为仅在固定横向滚动条滚出侧栏视口时显示，固定横条完整进入视口后自动隐藏，避免同时出现两条横条。验证：`npx tsc --noEmit`、`npx vite build` 通过，`Sidebar.horizontalScroll.test.tsx` 5 项、`scrollbarStyle.test.ts` 8 项、`autoHideScrollbars.test.ts` 5 项、`autoHideScrollbarReveal.test.tsx` 11 项通过；静态 Edge 渲染探针确认四个列表固定条与列表等宽、6px 轨道与滑块对齐且原生 `scrollbar-width: none`。未打包。实现提交 `81ba719`。
+
+---
+
+## 20. 待修复问题（未完成）
+
+### REQ-ISSUE-01 展开子块后第二次点击进入编辑时子块重新折叠（已暂停）
+
+- 现象（2026-12-26 用户反馈）：在桌面端主编辑区，展开一个块的子块后，第二次点击进入编辑时，刚展开的子块又会被折叠起来。
+- 用户确认的复现范围：桌面端；块显示在主编辑区；通过折叠三角/箭头展开与通过缩进竖线展开都会出现；第二次点击刚才展开的父块文字或其子块文字进入编辑都会触发。
+- 当前状态：已暂停（用户 2026-12-26 指示“暂停”），尚未定位根因、未修复、未提交。
+- 已做排查：在 jsdom 组件测试中，折叠三角展开→点击父/子块文字编辑、缩进线全部展开→点击父/子块文字编辑、分屏窗格本地折叠展开→点击编辑均未复现，`collapsed` 状态保持展开；判断问题依赖真实桌面 WebView 与宿主交互，下一步计划用真实浏览器（Edge）+ mock 预览或隔离测试图谱复现并抓取具体链路。
+- 相关实现位置：`src/components/Block.tsx`、`src/components/block/rowChrome.tsx`、`src/components/block/viewFold.ts`、`src/document/edits/properties.ts`、`src/document/host/wiring.ts`、`src/document/host/client.ts`。
