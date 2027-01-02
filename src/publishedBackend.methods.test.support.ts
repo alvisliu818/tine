@@ -95,6 +95,7 @@ export const PUBLISHED_CONSTANT_METHODS = [
   "listTemplateNames",
   "externalPageTemplate",
   "guidePages",
+  "guideCopyPreview",
   "activateEditor",
   "activateAbsentEditor",
   "retireEditorActivation",

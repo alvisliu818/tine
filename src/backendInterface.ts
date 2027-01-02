@@ -16,6 +16,7 @@ import type {
   BacklinkFilterContext,
   BacklinkFilterTarget,
   AssetInfo,
+  GuideCopyPreview,
   GuideCopyResult,
   GuidePage,
   GraphMeta,
@@ -208,8 +209,10 @@ export interface Backend {
   legacyDraftsFile(): Promise<string | null>;
   /** Bundled read-only Guide pages, compiled from the same templates as the demo graph. */
   guidePages(): Promise<GuidePage[]>;
-  /** Copy the bundled Guide into the real graph under `tine-guide/`. */
-  copyGuideIntoGraph(title: string, kind: "replace-page"): Promise<GuideCopyResult>;
+  /** Review which copied Guide pages exist, are current, or differ from the bundled templates. */
+  guideCopyPreview(title: string): Promise<GuideCopyPreview>;
+  /** Copy the bundled Guide into the real graph under `tine-guide/`. Existing pages are skipped unless named in the reviewed replacement list. */
+  copyGuideIntoGraph(title: string, kind: "replace-page", replacePages?: string[]): Promise<GuideCopyResult>;
   /** Persist the graph-local one-time Guide announcement flag. */
   setGuideAnnounced(announced: boolean): Promise<void>;
   getBacklinks(name: string): Promise<RefGroup[]>;

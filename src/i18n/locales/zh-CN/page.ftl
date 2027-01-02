@@ -26,6 +26,10 @@ page-ui-double-click-to-rename-shift-click-sidebar-ctrl-middle = 双击重命名
 
 
 page-ui-copy-the-guide-into-your-graph = 将指南复制到你的图谱
+page-guide-refresh-title = 更新指南副本
+page-guide-refresh-body = 这些 tine-guide/ 中的页面与内置指南不同。选择要用当前内置版本替换的页面；所选页面中的修改将丢失。
+page-guide-refresh-missing = { $count } 个缺失的指南页面也会一并复制。
+page-guide-refresh-replace = 替换 { $count } 个页面
 
 page-ui-page-actions = 页面操作
 

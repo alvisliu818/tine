@@ -493,7 +493,15 @@ export interface GuideCopyResult {
   created: boolean;
   created_pages?: string[];
   skipped_pages?: string[];
+  replaced_pages?: string[];
   copied_assets?: string[];
+}
+
+export interface GuideCopyPreview {
+  name: string;
+  missing_pages: string[];
+  unchanged_pages: string[];
+  differing_pages: string[];
 }
 
 export interface TemplateDto {

@@ -1,11 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { copyGuideIntoGraph, ensureGuidePagesLoaded, maybeShowGuideAnnouncement, openGuide } from "./guide";
+import { copyGuideIntoGraph, ensureGuidePagesLoaded, guideRefreshRequest, maybeShowGuideAnnouncement, openGuide, setGuideRefreshRequest } from "./guide";
 import * as router from "./router";
 import { dismissToast, setToasts, toasts } from "./toasts";
 import { graphMeta, pageInventoryRev, setGraphMeta } from "./graphSession";
 import { resetStore } from "./document";
-import type { GuidePage } from "./types";
+import type { GuideCopyPreview, GuidePage } from "./types";
+
+function stubPreview(overrides: Partial<GuideCopyPreview> = {}) {
+  return vi.spyOn(backend(), "guideCopyPreview").mockResolvedValue({
+    name: "tine-guide/Tine Guide",
+    missing_pages: [],
+    unchanged_pages: [],
+    differing_pages: [],
+    ...overrides,
+  });
+}
 
 async function seedMeta(root: string) {
   const meta = await backend().loadGraph("");
@@ -16,6 +26,7 @@ async function seedMeta(root: string) {
 
 afterEach(() => {
   setToasts([]);
+  setGuideRefreshRequest(null);
   setGraphMeta(null);
   vi.restoreAllMocks();
 });
@@ -107,9 +118,11 @@ describe("guide announcement", () => {
 describe("guide copy inventory", () => {
   it("does not navigate when a Guide copy from the old graph completes", async () => {
     let finish!: (value: { name: string; created: boolean; created_pages: string[] }) => void;
-    vi.spyOn(backend(), "copyGuideIntoGraph").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    stubPreview();
+    const copy = vi.spyOn(backend(), "copyGuideIntoGraph").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await seedMeta("/mock/guide-copy-old");
     const pending = copyGuideIntoGraph("Tine-guide/Tine Guide");
+    await vi.waitFor(() => expect(copy).toHaveBeenCalledOnce());
     const oldMeta = graphMeta()!;
     resetStore();
     setGraphMeta({ ...oldMeta, root: "/mock/guide-copy-new" });
@@ -120,6 +133,7 @@ describe("guide copy inventory", () => {
   });
 
   it("refreshes canonical page inventory when the backend creates guide pages", async () => {
+    stubPreview();
     const copy = vi.spyOn(backend(), "copyGuideIntoGraph").mockResolvedValue({
       name: "tine-guide/Tine Guide",
       created: true,
@@ -127,11 +141,12 @@ describe("guide copy inventory", () => {
     });
     const before = pageInventoryRev();
     await copyGuideIntoGraph("Tine-guide/Tine Guide");
-    expect(copy).toHaveBeenCalledWith("Tine Guide", "replace-page");
+    expect(copy).toHaveBeenCalledWith("Tine Guide", "replace-page", undefined);
     expect(pageInventoryRev()).toBeGreaterThan(before);
   });
 
   it("does not refresh page inventory for an assets-only Guide repair", async () => {
+    stubPreview();
     vi.spyOn(backend(), "copyGuideIntoGraph").mockResolvedValue({
       name: "tine-guide/Tine Guide",
       created: true,
@@ -141,6 +156,39 @@ describe("guide copy inventory", () => {
     const before = pageInventoryRev();
     await copyGuideIntoGraph("Tine-guide/Tine Guide");
     expect(pageInventoryRev()).toBe(before);
+  });
+
+  it("opens review instead of overwriting differing copied pages", async () => {
+    const preview = {
+      name: "tine-guide/Tine Guide",
+      missing_pages: ["tine-guide/Missing"],
+      unchanged_pages: ["tine-guide/Tine Guide"],
+      differing_pages: ["tine-guide/Features/Sheets", "tine-guide/Welcome to Tine"],
+    };
+    const checked = stubPreview(preview);
+    const copy = vi.spyOn(backend(), "copyGuideIntoGraph");
+    await seedMeta("/mock/guide-refresh-review");
+    await copyGuideIntoGraph("Tine-guide/Tine Guide");
+    expect(checked).toHaveBeenCalledWith("Tine Guide");
+    expect(copy).not.toHaveBeenCalled();
+    expect(guideRefreshRequest()).toEqual({ title: "Tine Guide", pageName: "Tine-guide/Tine Guide", preview });
+  });
+
+  it("replaces only the reviewed pages and reports the updated count", async () => {
+    const preview = stubPreview();
+    const copy = vi.spyOn(backend(), "copyGuideIntoGraph").mockResolvedValue({
+      name: "tine-guide/Tine Guide",
+      created: false,
+      created_pages: [],
+      replaced_pages: ["tine-guide/Features/Sheets"],
+    });
+    const nav = vi.spyOn(router, "openPage").mockImplementation(() => {});
+    await seedMeta("/mock/guide-refresh-apply");
+    await copyGuideIntoGraph("Tine-guide/Tine Guide", ["tine-guide/Features/Sheets"]);
+    expect(preview).not.toHaveBeenCalled();
+    expect(copy).toHaveBeenCalledWith("Tine Guide", "replace-page", ["tine-guide/Features/Sheets"]);
+    expect(toasts().some((toast) => toast.kind === "success" && toast.message.includes("Updated 1 Guide page"))).toBe(true);
+    expect(nav).toHaveBeenCalledWith("tine-guide/Tine Guide", "page");
   });
 });
 
@@ -165,10 +213,12 @@ describe("I-20: Guide navigation belongs to the surface that asked", () => {
   });
   it("keeps the copy's bookkeeping and toast but does not navigate after the route moved", async () => {
     let finish!: (value: { name: string; created: boolean; created_pages: string[] }) => void;
-    vi.spyOn(backend(), "copyGuideIntoGraph").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    stubPreview();
+    const copy = vi.spyOn(backend(), "copyGuideIntoGraph").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const nav = vi.spyOn(router, "openPage");
     await seedMeta("/mock/guide-copy-moved");
     const pending = copyGuideIntoGraph("Tine-guide/Tine Guide");
+    await vi.waitFor(() => expect(copy).toHaveBeenCalledOnce());
     router.openPage("Elsewhere (copy test)");
     nav.mockClear();
     nav.mockImplementation(() => {});

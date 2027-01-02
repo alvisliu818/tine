@@ -2159,6 +2159,32 @@ html[data-system-insets="native-viewport"] {
 }
 .export-btn-primary.import-rename-import:not(:disabled):hover { background: #1d4ed8; border-color: #1d4ed8; filter: none; }
 
+/* Guide refresh review dialog */
+.guide-refresh-modal { width: min(520px, 94vw); }
+.guide-refresh-body,
+.guide-refresh-missing { margin: 0; color: var(--text-secondary); line-height: 1.5; font-size: 13px; }
+.guide-refresh-missing { color: var(--text-muted); }
+.guide-refresh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  overflow-y: auto;
+  max-height: min(40vh, 320px);
+}
+.guide-refresh-page {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.guide-refresh-page input { margin: 0; }
+
 /* Folder-import duplicate result dialog: one rename input + Import button per
    skipped file, in a bounded scrollable list. */
 .import-conflicts-modal { width: min(640px, 94vw); }

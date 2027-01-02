@@ -1364,6 +1364,7 @@ export interface MessageArgs {
   "guide-couldn-t-open-the-guide": { "error": string | number };
   "guide-new-in-app-guide-learn-sheets-formulas-queries": {};
   "guide-open-guide": {};
+  "guide-refresh-result": { "count": number };
   "help-action": {};
   "help-add-keybinding": {};
   "help-available-across-the-app-modifier-chords-can": {};
@@ -1722,6 +1723,10 @@ export interface MessageArgs {
   "page-breadcrumb-siblings": {};
   "page-git-history": {};
   "page-guide-read-only": {};
+  "page-guide-refresh-body": {};
+  "page-guide-refresh-missing": { "count": number };
+  "page-guide-refresh-replace": { "count": number };
+  "page-guide-refresh-title": {};
   "page-icon-hint": {};
   "page-icon-label": {};
   "page-icon-remove": {};

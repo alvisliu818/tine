@@ -26,6 +26,7 @@ import type {
   BacklinkFilterContext,
   BacklinkFilterTarget,
   AssetInfo,
+  GuideCopyPreview,
   GuideCopyResult,
   GuidePage,
   Highlight,
@@ -438,8 +439,14 @@ class TauriBackend implements Backend {
   guidePages() {
     return this.call<GuidePage[]>("guide_pages");
   }
-  copyGuideIntoGraph(title: string) {
-    return this.call<GuideCopyResult>("copy_guide_into_graph", { title });
+  guideCopyPreview(title: string) {
+    return this.call<GuideCopyPreview>("guide_copy_preview", { title });
+  }
+  copyGuideIntoGraph(title: string, _kind: "replace-page", replacePages?: string[]) {
+    return this.call<GuideCopyResult>("copy_guide_into_graph", {
+      title,
+      replacePages: replacePages?.length ? replacePages : undefined,
+    });
   }
   setGuideAnnounced(announced: boolean) {
     return this.call<void>("set_guide_announced", { announced });

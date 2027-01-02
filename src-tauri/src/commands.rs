@@ -659,18 +659,41 @@ pub(crate) fn guide_pages() -> Vec<tine_guide::GuidePage> {
 }
 
 #[tauri::command]
+pub(crate) async fn guide_copy_preview(
+    title: String,
+    state: GraphContext<'_>,
+) -> Result<tine_graph_features::guide::GuideCopyPreview, String> {
+    let slot = slot_for_context(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        tine_graph_features::guide::guide_copy_preview(&slot.store, &title)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn copy_guide_into_graph(
     title: String,
+    replace_pages: Option<Vec<String>>,
     state: GraphContext<'_>,
 ) -> Result<tine_graph_features::guide::GuideCopyResult, String> {
     let slot = slot_for_context(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        tine_graph_features::guide::copy_guide_into_graph(
-            &slot.store,
-            slot.host_slot()?.running()?,
-            &title,
-        )
-        .map_err(|error| error.to_string())
+    let replace_pages = replace_pages.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let host_slot = slot.host_slot()?;
+        let host = host_slot.running()?;
+        let updated = if replace_pages.is_empty() {
+            tine_graph_features::guide::copy_guide_into_graph(&slot.store, host, &title)
+        } else {
+            tine_graph_features::guide::update_guide_copy(
+                &slot.store,
+                host,
+                &title,
+                &replace_pages,
+            )
+        };
+        updated.map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?

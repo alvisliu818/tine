@@ -1,12 +1,13 @@
 import { msg } from "./i18n";
 import { backend } from "./backend";
+import { graphScopedSignal } from "./binding";
 import { bindingOwner, graphOwner, readOwned, writeOwned, type Owner, type WriteOwner } from "./owned";
 import { focusedSurfaceOwner } from "./focusedSurface";
 import { openPage, openPageInNewTab } from "./router";
 import { loadGuidePages, pageByName } from "./document";
 import { bumpPageInventoryRev, graphMeta, setGraphMeta } from "./graphSession";
 import { pushToast, setToasts, toasts } from "./toasts";
-import type { GuidePage } from "./types";
+import type { GuideCopyPreview, GuidePage } from "./types";
 
 export const GUIDE_DISPLAY_PREFIX = "Tine-guide/";
 export const GUIDE_COPY_PREFIX = "tine-guide/";
@@ -94,11 +95,24 @@ export async function openGuide(title = GUIDE_INDEX_TITLE, block?: string): Prom
   }
 }
 
+/** A Guide update waiting for review: existing copied pages differ from the
+ * bundled Guide and the user chooses which ones to replace. Graph-bound like
+ * other dialogs, so switching graphs closes it without writing anything. */
+export interface GuideRefreshRequest {
+  title: string;
+  pageName: string;
+  preview: GuideCopyPreview;
+}
+export const [guideRefreshRequest, setGuideRefreshRequest] = graphScopedSignal<GuideRefreshRequest>();
+
 /** Ask the backend to copy a Guide page into tine-guide/ and open the resulting
- * graph page. An existing copy is opened rather than created. Errors are
- * displayed as toasts and this function still resolves, so completion does
- * not certify that a copy exists. Cost follows copied Guide pages/assets. */
-export async function copyGuideIntoGraph(pageName: string): Promise<void> {
+ * graph page. Existing copies that are current are opened; differing copies
+ * first open the review dialog. `replacePages` is the reviewed selection from
+ * that dialog and replaces only those existing pages (missing pages are always
+ * created). Errors are displayed as toasts and this function still resolves, so
+ * completion does not certify that a copy exists. Cost follows copied Guide
+ * pages/assets. */
+export async function copyGuideIntoGraph(pageName: string, replacePages?: string[]): Promise<void> {
   // The graph owner gates the bookkeeping and the success toast (the copy exists
   // in that graph either way); the surface owner gates only the navigation.
   const owner = bindingOwner();
@@ -106,12 +120,23 @@ export async function copyGuideIntoGraph(pageName: string): Promise<void> {
   const page = pageByName(pageName);
   const title = guideTitleFromName(page?.name ?? pageName);
   try {
-    const copied = await writeOwned(owner, backend().copyGuideIntoGraph(title, "replace-page"));
+    if (!replacePages) {
+      const preview = await readOwned(owner, backend().guideCopyPreview(title));
+      if (preview.kind === "stale") return;
+      if (preview.value.differing_pages.length > 0) {
+        setGuideRefreshRequest({ title, pageName, preview: preview.value });
+        return;
+      }
+    }
+    const copied = await writeOwned(owner, backend().copyGuideIntoGraph(title, "replace-page", replacePages));
     if (copied.kind === "stale") return;
     const result = copied.value;
     if ((result.created_pages?.length ?? 0) > 0) bumpPageInventoryRev();
+    const replaced = result.replaced_pages?.length ?? 0;
     pushToast(
-      msg("guide-copy-result", { created: result.created ? 1 : 0 }),
+      replaced > 0
+        ? msg("guide-refresh-result", { count: replaced })
+        : msg("guide-copy-result", { created: result.created ? 1 : 0 }),
       "success"
     );
     if (surface()) openPage(result.name, "page");

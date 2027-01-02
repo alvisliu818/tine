@@ -213,6 +213,7 @@ guide-copy-result =
         [1] راهنما در گراف شما زیر tine-guide/ کپی شد.
        *[other] راهنما از قبل در گراف شماست؛ باز شد.
     }
+guide-refresh-result = { $count } صفحهٔ راهنما به‌روزرسانی شد.
 conflict-resolution-applied =
     { $source ->
         [vcs-markers] ادغام «{ $page }» حل شد

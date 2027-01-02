@@ -21,7 +21,19 @@ pub struct GuideCopyResult {
     pub created: bool,
     pub created_pages: Vec<String>,
     pub skipped_pages: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replaced_pages: Vec<String>,
     pub copied_assets: Vec<String>,
+}
+
+/// Read-only review of a Guide copy before updating it: which copied pages
+/// are absent, already identical to the bundled template, or locally changed.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GuideCopyPreview {
+    pub name: String,
+    pub missing_pages: Vec<String>,
+    pub unchanged_pages: Vec<String>,
+    pub differing_pages: Vec<String>,
 }
 
 /// Seed and scaffold the onboarding graph; returns its chosen root.
@@ -122,26 +134,129 @@ fn create_if_absent(
     Ok(created)
 }
 
-/// Copy every Guide page in template order and the bundled assets in manifest
-/// (sorted) order. Each file commits independently; an existing page or asset is skipped.
-pub fn copy_guide_into_graph(
+/// A selected copied Guide page is replaced as one host operation. The read
+/// and replacement plan run inside the retry, so an edit saved while the
+/// update starts is what gets replaced (never a stale earlier revision).
+fn replace_existing_page(
+    store: &Store,
+    host: &PageHost,
+    rel: &str,
+    bytes: &[u8],
+) -> io::Result<bool> {
+    let file = store.file_id(Area::Pages, rel).map_err(store_error)?;
+    let Some(page) = store.as_page(&file) else {
+        return Ok(false);
+    };
+    let mut replaced = false;
+    crate::retained::operation(
+        host,
+        Input::Flush,
+        std::slice::from_ref(&page),
+        "updating the Guide copy",
+        "a Guide page changed repeatedly during the update",
+        crate::retained::unsaved,
+        || {
+            let (existing, rev) = match store.read(&page.file(), None) {
+                Ok(read) => read,
+                Err(tine_store::StoreError::NotFound(_)) => {
+                    replaced = false;
+                    return Ok(None);
+                }
+                Err(error) => return Err(crate::store_error(error)),
+            };
+            if existing == bytes {
+                replaced = false;
+                return Ok(None);
+            }
+            let mut tx = store.page_plan(Some(tine_store::EditKind::ReplacePage));
+            tx.replace_page_bytes(&page, rev, bytes.to_vec());
+            let op = crate::retained::plan(tx)?;
+            replaced = true;
+            Ok(Some(op))
+        },
+    )?;
+    Ok(replaced)
+}
+
+fn viewed_template(title: &str) -> io::Result<&'static tine_guide::GuideTemplate> {
+    GUIDE_TEMPLATES
+        .iter()
+        .find(|template| tine_core::refs::same_page(template.title, title))
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "unknown bundled guide page")
+        })
+}
+
+fn copied_rel(name: &str, format: tine_core::config::FileNameFormat) -> String {
+    format!(
+        "{}.md",
+        tine_core::model::encode_page_name(name, format)
+    )
+}
+
+fn copied_markdown(
+    template: &tine_guide::GuideTemplate,
+    name: &str,
+    renames: &std::collections::HashMap<String, String>,
+) -> String {
+    let markdown = rewrite_bundled_guide_links(template.markdown, renames);
+    markdown
+        .strip_prefix(&format!("title:: {}\n", template.title))
+        .map(|rest| format!("title:: {name}\n{rest}"))
+        .unwrap_or(markdown)
+}
+
+/// Review a Guide copy without writing: compare every existing
+/// `tine-guide/<title>` page with the bundled copy's bytes.
+pub fn guide_copy_preview(store: &Store, title: &str) -> io::Result<GuideCopyPreview> {
+    let viewed = viewed_template(title)?;
+    let renames = guide_link_renames();
+    store
+        .refresh(tine_store::Depth::Stamps)
+        .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    let graph = store
+        .whole_graph()
+        .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    let mut missing_pages = Vec::new();
+    let mut unchanged_pages = Vec::new();
+    let mut differing_pages = Vec::new();
+    for template in GUIDE_TEMPLATES {
+        let name = guide_copy_page_name(template.title);
+        match graph.resolve(&name, false) {
+            Resolved::Existing { id, .. } => {
+                let expected = copied_markdown(template, &name, &renames);
+                let (existing, _) = store.read(&id.file(), None).map_err(store_error)?;
+                if existing == expected.as_bytes() {
+                    unchanged_pages.push(name);
+                } else {
+                    differing_pages.push(name);
+                }
+            }
+            _ => missing_pages.push(name),
+        }
+    }
+    Ok(GuideCopyPreview {
+        name: guide_copy_page_name(viewed.title),
+        missing_pages,
+        unchanged_pages,
+        differing_pages,
+    })
+}
+
+fn copy_guide_pages(
     store: &Store,
     host: &PageHost,
     title: &str,
+    replace_pages: &[String],
 ) -> io::Result<GuideCopyResult> {
-    let Some(viewed) = GUIDE_TEMPLATES
-        .iter()
-        .find(|template| tine_core::refs::same_page(template.title, title))
-    else {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "unknown bundled guide page",
-        ));
-    };
+    let viewed = viewed_template(title)?;
     let config = store.config();
     let renames = guide_link_renames();
+    let replace: std::collections::HashSet<&str> =
+        replace_pages.iter().map(String::as_str).collect();
     let mut created_pages = Vec::new();
     let mut skipped_pages = Vec::new();
+    let mut replaced_pages = Vec::new();
     for template in GUIDE_TEMPLATES {
         store
             .refresh(tine_store::Depth::Stamps)
@@ -150,19 +265,20 @@ pub fn copy_guide_into_graph(
             .whole_graph()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let name = guide_copy_page_name(template.title);
+        let rel = copied_rel(&name, config.config.file_name_format);
+        let markdown = copied_markdown(template, &name, &renames);
         if matches!(graph.resolve(&name, false), Resolved::Existing { .. }) {
-            skipped_pages.push(name);
+            if replace.contains(name.as_str()) {
+                if replace_existing_page(store, host, &rel, markdown.as_bytes())? {
+                    replaced_pages.push(name);
+                } else {
+                    skipped_pages.push(name);
+                }
+            } else {
+                skipped_pages.push(name);
+            }
             continue;
         }
-        let rel = format!(
-            "{}.md",
-            tine_core::model::encode_page_name(&name, config.config.file_name_format)
-        );
-        let markdown = rewrite_bundled_guide_links(template.markdown, &renames);
-        let markdown = markdown
-            .strip_prefix(&format!("title:: {}\n", template.title))
-            .map(|rest| format!("title:: {name}\n{rest}"))
-            .unwrap_or(markdown);
         if create_if_absent(store, host, Area::Pages, &rel, markdown.as_bytes())? {
             created_pages.push(name);
         } else {
@@ -180,6 +296,29 @@ pub fn copy_guide_into_graph(
         created: !created_pages.is_empty() || !copied_assets.is_empty(),
         created_pages,
         skipped_pages,
+        replaced_pages,
         copied_assets,
     })
+}
+
+/// Copy every Guide page in template order and the bundled assets in manifest
+/// (sorted) order. Each file commits independently; an existing page or asset is skipped.
+pub fn copy_guide_into_graph(
+    store: &Store,
+    host: &PageHost,
+    title: &str,
+) -> io::Result<GuideCopyResult> {
+    copy_guide_pages(store, host, title, &[])
+}
+
+/// Apply an explicitly reviewed Guide update: bundled pages are created when
+/// missing, and only the named existing `tine-guide/` copies are replaced.
+/// Everything else keeps its current bytes.
+pub fn update_guide_copy(
+    store: &Store,
+    host: &PageHost,
+    title: &str,
+    replace_pages: &[String],
+) -> io::Result<GuideCopyResult> {
+    copy_guide_pages(store, host, title, replace_pages)
 }

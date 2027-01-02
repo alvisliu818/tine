@@ -18,6 +18,18 @@ page-merge-alias-owner = Q-OWNER: The merged text would lose an alias's property
 page-ui-bundled-guide-page = Bundled Guide page
 page-ui-double-click-to-rename-shift-click-sidebar-ctrl-middle = Double-click to rename (shift-click → sidebar, ctrl/middle-click → new tab, alt-click → other pane)
 page-ui-copy-the-guide-into-your-graph = Copy the guide into your graph
+page-guide-refresh-title = Update the Guide copy
+page-guide-refresh-body = These pages in tine-guide/ differ from the bundled Guide. Select the pages to replace with the current bundled versions. Changes in selected pages will be lost.
+page-guide-refresh-missing =
+    { $count ->
+        [one] 1 missing Guide page will also be copied.
+       *[other] { NUMBER($count, useGrouping: 0) } missing Guide pages will also be copied.
+    }
+page-guide-refresh-replace =
+    { $count ->
+        [one] Replace 1 page
+       *[other] Replace { NUMBER($count, useGrouping: 0) } pages
+    }
 page-ui-page-actions = Page actions
 page-ui-unfavorite = Unfavorite
 page-ui-add-to-favorites = Add to favorites

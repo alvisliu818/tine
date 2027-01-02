@@ -20,6 +20,7 @@ import { CommentNamePrompt } from "./CommentNamePrompt";
 import { LinkSchemePrompt } from "./LinkSchemePrompt";
 import { SimilarOverview } from "./SimilarOverview";
 import { GitHistoryDialog } from "./GitHistoryDialog";
+import { GuideRefreshDialog } from "./GuideRefreshDialog";
 import { BlockCompareDialog } from "./BlockCompareDialog";
 import { FailureBoundary } from "./FailureBoundary";
 import { DrawerBackground } from "./MobileDrawerShell";
@@ -72,6 +73,7 @@ export function WindowOverlays(props: {
         <FailureBoundary region={t("links-remembered-schemes")}><LinkSchemePrompt /></FailureBoundary>
         <FailureBoundary region="Similar pages"><SimilarOverview /></FailureBoundary>
         <FailureBoundary region="Git history"><GitHistoryDialog /></FailureBoundary>
+        <FailureBoundary region="Guide update"><GuideRefreshDialog /></FailureBoundary>
         <FailureBoundary region="Block comparison"><BlockCompareDialog /></FailureBoundary>
         <FailureBoundary region={t("css-editor-title")}><CssEditor /></FailureBoundary>
         <Show when={settingsOpen()}>

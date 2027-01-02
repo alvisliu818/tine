@@ -487,6 +487,66 @@ fn recopy_guide_skips_existing_pages_without_clobbering_user_edits() {
     );
 }
 
+#[test]
+fn guide_copy_preview_reviews_differences_and_update_replaces_only_selected_pages() {
+    let _integration_guard = crate::integration_lock();
+    let dir = scratch("refresh");
+    fs::create_dir_all(dir.join("pages")).unwrap();
+    let store = open(&dir);
+    let host = crate::test_host(&store);
+    guide::copy_guide_into_graph(&store, &host, "Tine Guide").unwrap();
+    let paths: HashMap<String, PathBuf> = GUIDE_TEMPLATES
+        .iter()
+        .map(|template| {
+            let name = guide_copy_page_name(template.title);
+            let path = store
+                .path_for_os_handoff(&page_id(&store, &name).file(), false)
+                .unwrap();
+            (name, path)
+        })
+        .collect();
+    let original: HashMap<String, String> = paths
+        .iter()
+        .map(|(name, path)| (name.clone(), fs::read_to_string(path).unwrap()))
+        .collect();
+    let edited = guide_copy_page_name(GUIDE_TEMPLATES[1].title);
+    let kept = guide_copy_page_name(GUIDE_TEMPLATES[2].title);
+    let missing = guide_copy_page_name(GUIDE_TEMPLATES[3].title);
+    atomic_write(&dir, &paths[&edited], b"- user edit\n");
+    atomic_write(&dir, &paths[&kept], b"- keep this edit\n");
+    fs::remove_file(&paths[&missing]).unwrap();
+
+    let preview = guide::guide_copy_preview(&store, "Features/Sheets").unwrap();
+    assert_eq!(preview.name, "tine-guide/Features/Sheets");
+    assert_eq!(preview.missing_pages, [missing.clone()]);
+    assert_eq!(preview.differing_pages, [edited.clone(), kept.clone()]);
+    assert_eq!(
+        preview.unchanged_pages.len() + preview.differing_pages.len() + preview.missing_pages.len(),
+        GUIDE_TEMPLATES.len()
+    );
+    assert_eq!(
+        fs::read_to_string(&paths[&edited]).unwrap(),
+        "- user edit\n",
+        "preview is read-only"
+    );
+
+    let updated = guide::update_guide_copy(&store, &host, "Tine Guide", &[edited.clone()]).unwrap();
+    assert!(updated.created);
+    assert_eq!(updated.replaced_pages, [edited.clone()]);
+    assert_eq!(updated.created_pages, [missing.clone()]);
+    assert_eq!(fs::read_to_string(&paths[&edited]).unwrap(), original[&edited]);
+    assert_eq!(fs::read_to_string(&paths[&missing]).unwrap(), original[&missing]);
+    assert_eq!(
+        fs::read_to_string(&paths[&kept]).unwrap(),
+        "- keep this edit\n",
+        "a page outside the reviewed selection stays untouched"
+    );
+
+    let after = guide::guide_copy_preview(&store, "Tine Guide").unwrap();
+    assert!(after.missing_pages.is_empty());
+    assert_eq!(after.differing_pages, [kept]);
+}
+
 #[cfg(unix)]
 #[test]
 fn copy_guide_rejects_pages_directory_symlink_swap() {

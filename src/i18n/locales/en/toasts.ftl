@@ -473,6 +473,11 @@ guide-copy-result =
         [1] Copied the guide into your graph under tine-guide/.
        *[other] The guide is already in your graph - opened it.
     }
+guide-refresh-result =
+    { $count ->
+        [one] Updated { NUMBER($count, useGrouping: 0) } Guide page.
+       *[other] Updated { NUMBER($count, useGrouping: 0) } Guide pages.
+    }
 conflict-resolution-applied =
     { $source ->
         [vcs-markers] Resolved the merge in “{ $page }”

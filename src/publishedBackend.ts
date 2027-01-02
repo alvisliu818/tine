@@ -306,6 +306,9 @@ export function publishedBackend(load: () => Promise<{ name: string; read: Graph
     async guidePages() {
       return [];
     },
+    async guideCopyPreview() {
+      return { name: "", missing_pages: [], unchanged_pages: [], differing_pages: [] };
+    },
     async activateEditor(path: string) {
       return { activation: ++activationSeq, target: path, prospective: false };
     },

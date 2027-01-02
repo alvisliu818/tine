@@ -440,6 +440,7 @@ guide-copy-result = { $created ->
     [1] 已将指南复制到图谱的 tine-guide/ 下。
    *[other] 指南已在图谱中，已打开。
     }
+guide-refresh-result = 已更新 { $count } 个指南页面。
 
 conflict-resolution-applied = { $source ->
     [vcs-markers] 已解决“{ $page }”的合并冲突
