@@ -28,6 +28,14 @@ files. **⊕ marks things Tine adds on top of Logseq core** (no plugins).
   `/Code block` opens the same picker.
 - **One-click copy** on hover for fenced code blocks, inline `` `code` ``, and
   links — copies the raw source (not the rendered text) to the clipboard.
+- ⊕ **Mermaid diagrams** — a ```` ```mermaid ```` fence renders as an SVG diagram in
+  reading view (flowcharts, sequence, class, state, ER, gantt, pie, …). Mermaid 13
+  ships inside the app and loads lazily on the first diagram, so it works offline
+  and under the app's strict CSP. Diagrams follow the light/dark theme live and
+  redraw when you switch theme; clicking a diagram opens its source in the editor
+  and leaving the editor draws it again. Copy still copies the Mermaid source. A
+  blank fence stays a plain code block, and invalid syntax shows a readable error
+  card (message with line/column) above the highlighted source instead of hiding it.
 - Paste an indented outline → a real block tree; paste a clipboard image → a graph
   asset.
 - **Paste a URL over selected text → a link** (Logseq parity) — select some text,
@@ -680,7 +688,9 @@ within a column; merged cells are still v2+.
   block). Driven by a small embedded index + a vendored Fuse.js, so the exported site
   works offline / off disk. Pages render from the **same parser the app uses** (lsdoc's
   canonical HTML), so the export matches what you see: syntax-highlighted code blocks
-  (highlight.js), aligned tables, callouts, KaTeX math, lists and task checkboxes,
+  (highlight.js), aligned tables, callouts, KaTeX math, Mermaid diagrams (drawn in the
+  browser from the Mermaid CDN, loaded only on pages that contain a `mermaid` fence;
+  the source stays visible if the CDN is unreachable), lists and task checkboxes,
   **task markers + priorities + SCHEDULED/DEADLINE**, block properties, page/block
   links, and **sanitized raw HTML**. Dynamic content is resolved **at publish time** against your graph, too:
   `{{query …}}` runs and lists its results, `{{embed}}` inlines the target block/page,
@@ -692,7 +702,8 @@ within a column; merged cells are still v2+.
   page (not just the on-screen blocks — the editor virtualizes long pages) to a
   self-contained document with images inlined, using the **same parser + renderer as
   the app and the HTML export**, and opens your OS print dialog so you pick **Save as
-  PDF**. The document always prints on a **light** background (printable, whatever your
+  PDF**. Mermaid diagrams are rendered inline as SVG in the printable document
+  (light theme); an invalid diagram falls back to its readable source. The document always prints on a **light** background (printable, whatever your
   theme) with font ligatures off (so `->`/`--` stay literal), and drops the on-screen
   bullet rails. No extra dependency — it reuses the HTML export and the webview's own
   print engine. (Matches what the Logseq PDF-export community plugin did; OG has no

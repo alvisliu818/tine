@@ -116,4 +116,25 @@ describe("print document privilege boundary", () => {
     expect(styles).toHaveLength(1);
     expect(new URL(styles[0].href).pathname).toBe("/assets/main-test.css");
   });
+
+  it("draws mermaid fences as inline SVG and keeps invalid ones as readable code", async () => {
+    const result = await preparePrintHtml(`<!doctype html><html><body>
+      <pre class="code-block"><code class="language-mermaid">flowchart LR
+  A[Start] --&gt; B[End]</code></pre>
+      <pre class="code-block"><code class="language-mermaid">flowchart LR
+  A --&gt;</code></pre>
+    </body></html>`);
+
+    const parsed = new DOMParser().parseFromString(result, "text/html");
+    expect(parsed.querySelectorAll("script")).toHaveLength(0);
+    const diagram = parsed.querySelector(".mermaid-block");
+    expect(diagram).not.toBeNull();
+    expect(diagram!.querySelector("svg")).not.toBeNull();
+    expect(diagram!.textContent).toContain("Start");
+    // The invalid diagram keeps its source in the ordinary code card.
+    const pre = parsed.querySelector("pre.code-block");
+    expect(pre).not.toBeNull();
+    expect(pre!.textContent).toContain("A -->");
+    expect(pre!.querySelector("code.language-mermaid")).not.toBeNull();
+  });
 });

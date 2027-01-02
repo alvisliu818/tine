@@ -5,7 +5,7 @@ import { TableWrap, longCellClass } from "../components/TableWrap";
 // Block-body rendering: splits a block's text lines into paragraphs, fenced
 // code blocks (syntax-highlighted), and markdown tables.
 
-import { For, Index, Show, createContext, createEffect, createMemo, createResource, createSignal, useContext, type Accessor, type JSX } from "solid-js";
+import { For, Index, Show, createContext, createEffect, createMemo, createResource, createSignal, onCleanup, useContext, type Accessor, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { astText, renderInlines, renderRawHtml, renderSanitizedHtml, MathView, CopyButton } from "./inline";
 import { EmojiText } from "./emoji";
@@ -30,6 +30,7 @@ import { PeekContext } from "./PeekPopup";
 import { CodeLanguage } from "./CodeLanguage";
 import { loadHljs } from "./hljs";
 import { codeFoldRanges, splitHighlightedCodeLines } from "./codeFolding";
+import { isMermaidLang, mermaidErrorMessage, renderMermaid, type MermaidTheme } from "./mermaid";
 
 function escapeHtml(code: string): string {
   return code.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -208,6 +209,90 @@ function CodeBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs
   );
 }
 
+// A ```mermaid fence: draws the diagram with mermaid.js. The library (and each
+// diagram type's chunk) loads on first use; until it has drawn, or when the
+// source is invalid, the ordinary code card stays visible so nothing is lost.
+// Diagrams follow the active document theme and re-draw when it changes.
+function documentMermaidTheme(): MermaidTheme {
+  return typeof document !== "undefined" && document.documentElement?.getAttribute("data-theme") === "dark"
+    ? "dark"
+    : "light";
+}
+
+function MermaidBlock(props: { code: string; lang: string; spanAttrs?: SpanDomAttrs; blockId?: string }): JSX.Element {
+  const editSource = useContext(BodySourceContext)?.codeEditAction;
+  const [mode, setMode] = createSignal<MermaidTheme>(documentMermaidTheme());
+  const [diagram, setDiagram] = createSignal<{ source: string; svg: string } | null>(null);
+  const [error, setError] = createSignal<{ source: string; message: string } | null>(null);
+
+  createEffect(() => {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+    const observer = new MutationObserver(() => setMode(documentMermaidTheme()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    onCleanup(() => observer.disconnect());
+  });
+
+  createEffect(() => {
+    const source = props.code;
+    const theme = mode();
+    if (source.trim() === "") {
+      setDiagram(null);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    onCleanup(() => { cancelled = true; });
+    renderMermaid(source, theme).then(
+      (result) => {
+        if (cancelled) return;
+        setError(null);
+        setDiagram({ source, svg: result.svg });
+      },
+      (reason) => {
+        if (cancelled) return;
+        setDiagram(null);
+        setError({ source, message: mermaidErrorMessage(reason) || t("render-mermaid-error") });
+      },
+    );
+  });
+
+  const shown = () => {
+    const drawn = diagram();
+    return drawn && drawn.source === props.code ? drawn : null;
+  };
+  const failure = () => {
+    const failed = error();
+    return failed && failed.source === props.code ? failed : null;
+  };
+
+  return (
+    <Show
+      when={shown()}
+      fallback={
+        <>
+          <Show when={failure()}>
+            {(failed) => (
+              <div class="mermaid-error" role="alert">
+                <span class="mermaid-error-title">{t("render-mermaid-error")}</span>
+                <span class="mermaid-error-detail">{failed().message}</span>
+              </div>
+            )}
+          </Show>
+          <CodeBlock code={props.code} lang={props.lang} spanAttrs={props.spanAttrs} blockId={props.blockId} />
+        </>
+      }
+    >
+      {(drawn) => (
+        <div class="code-block-wrap mermaid-block-wrap" {...(props.spanAttrs ?? {})}>
+          <div class="mermaid-block" innerHTML={drawn().svg} />
+          <CodeLanguage lang={props.lang} onEdit={props.spanAttrs && editSource?.() ? () => editSource()?.(Number(props.spanAttrs!["data-so"])) : undefined} />
+          <CopyButton text={props.code} title={t("render-copy-code")} class="code-copy" />
+        </div>
+      )}
+    </Show>
+  );
+}
+
 // A ```calc block: each input line on the left, its evaluated result on the
 // right (Logseq's calculator). The raw text is unchanged — render-only.
 // Exported so the editor can show the SAME live results panel while you type.
@@ -348,7 +433,9 @@ function renderBlock(b: AstBlock, blockId?: string, macroExpansion = false, form
     case "src":
       return b.lang === "calc"
         ? <CalcBlock src={b.code} spanAttrs={coarseSpanAttrs(b.span)} />
-        : <CodeBlock code={b.code} lang={b.lang} spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />;
+        : isMermaidLang(b.lang)
+          ? <MermaidBlock code={b.code} lang={b.lang} spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />
+          : <CodeBlock code={b.code} lang={b.lang} spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />;
     case "example":
       return <CodeBlock code={b.code} lang="" spanAttrs={coarseSpanAttrs(b.span)} blockId={blockId} />;
     case "quote":

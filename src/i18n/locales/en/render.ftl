@@ -7,6 +7,7 @@ render-unfold-code-lines = Unfold code (lines { $start }–{ $end })
 render-code-plain = plain
 render-edit-code-language = Edit code language
 render-copy-result = Copy result
+render-mermaid-error = Couldn't render Mermaid diagram
 render-icon = { $name } icon
 render-this-block-couldn-t-be-parsed-and-is-shown-as-raw-text = This block couldn't be parsed and is shown as raw text
 render-copied-to-clipboard = Copied to clipboard

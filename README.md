@@ -219,7 +219,7 @@ comparison: parity, scoped, not-yet, and what Tine deliberately doesn't do.
 | Shell | [Tauri 2](https://tauri.app) (Rust) | OS webview (WebKitGTK on Linux) — tiny runtime vs Electron |
 | Frontend | [SolidJS](https://solidjs.com) + TypeScript + [Vite](https://vitejs.dev) | fine-grained reactivity, no virtual-DOM churn |
 | Core | `crates/tine-core` (pure Rust) | parse/serialize, model, indexing, queries, refs, dates, PDF/EDN, HTML publish |
-| Rendering | [pdf.js](https://mozilla.github.io/pdf.js/), [KaTeX](https://katex.org), highlight.js | PDF, math, code |
+| Rendering | [pdf.js](https://mozilla.github.io/pdf.js/), [KaTeX](https://katex.org), highlight.js, [Mermaid](https://mermaid.js.org) | PDF, math, code, diagrams |
 
 The Rust core is GUI-free and unit-tested in isolation; the Tauri layer is a thin set of ~41 IPC
 commands over it. The frontend owns the live editing tree (normalized store) and pushes debounced,

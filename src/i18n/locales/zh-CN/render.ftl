@@ -9,6 +9,7 @@ render-code-plain = 纯文本
 render-edit-code-language = 编辑代码语言
 
 render-copy-result = 复制结果
+render-mermaid-error = 无法渲染 Mermaid 图表
 
 render-icon = { $name } 图标
 

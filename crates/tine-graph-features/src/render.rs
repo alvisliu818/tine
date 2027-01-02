@@ -714,6 +714,11 @@ fn decorate(html: &str, ctx: &Ctx, depth: u8) -> String {
                 .unwrap_or_default();
             if lang.is_empty() {
                 out.push_str("<code class=\"hljs\">");
+            } else if lang.eq_ignore_ascii_case("mermaid") {
+                // Mermaid fences keep the language marker for the export/print
+                // enhancements; no `hljs` class so highlightAll leaves the source
+                // alone until (or unless) Mermaid draws it.
+                out.push_str("<code class=\"language-mermaid\">");
             } else {
                 out.push_str(&format!(
                     "<code class=\"hljs language-{}\">",
@@ -1778,12 +1783,17 @@ stroke=\"currentColor\" stroke-width=\"1.7\"><rect x=\"4\" y=\"5\" width=\"16\" 
 /// `fetch`ed — so navigation and search work offline / opened straight off disk
 /// (`file://`, where `fetch` of a sibling file is blocked but `<script src>` is not).
 fn shell(title: &str, main: &str, home_href: &str) -> String {
+    let mermaid = if main.contains("class=\"language-mermaid\"") {
+        MERMAID_HEAD
+    } else {
+        ""
+    };
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data: https: http:; media-src 'self' blob: https: http:; frame-src https://www.youtube.com https://player.vimeo.com\">\
 <title>{title}</title>\
-<link rel=\"stylesheet\" href=\"style.css\">{katex}{hljs}</head><body>\
+<link rel=\"stylesheet\" href=\"style.css\">{katex}{hljs}{mermaid}</head><body>\
 <aside class=\"sidebar\">\
 <a class=\"home\" href=\"{home_href}\">\u{2302} Home</a>\
 <a class=\"home pages-link\" href=\"pages.html\">All pages</a>\
@@ -1797,6 +1807,7 @@ fn shell(title: &str, main: &str, home_href: &str) -> String {
         title = esc(title),
         katex = KATEX_HEAD,
         hljs = HLJS_HEAD,
+        mermaid = mermaid,
         main = main,
         home_href = esc_attr(home_href),
     )
@@ -1995,6 +2006,13 @@ const KATEX_HEAD: &str = r#"<link rel="stylesheet" href="https://cdn.jsdelivr.ne
 // parses. Offline / no network → plain (already-escaped) code, never broken.
 const HLJS_HEAD: &str = r#"<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github.min.css"><script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js"></script>"#;
 
+// Mermaid (from CDN) draws the `<pre class="code-block"><code
+// class="language-mermaid">` fences into SVG. Only pages that contain such a
+// fence load it (`shell` checks before including this); `enhance.js` runs after
+// this deferred script and calls `mermaid.render`. Offline / no network → plain
+// source, never broken.
+const MERMAID_HEAD: &str = r#"<script defer src="https://cdn.jsdelivr.net/npm/mermaid@13.0.0/dist/mermaid.min.js"></script>"#;
+
 const ENHANCE_JS: &str = r#"(function () {
   'use strict';
   if (window.renderMathInElement) {
@@ -2005,6 +2023,29 @@ const ENHANCE_JS: &str = r#"(function () {
       ],
       throwOnError: false
     });
+  }
+  // ```mermaid fences: draw each one with Mermaid and swap it for the SVG.
+  // Invalid source or a missing CDN script leaves the readable code block.
+  if (window.mermaid) {
+    var fences = document.querySelectorAll('pre.code-block > code.language-mermaid');
+    if (fences.length) {
+      window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
+      var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      Array.prototype.forEach.call(fences, function (code, index) {
+        var source = code.textContent || '';
+        var pre = code.parentNode;
+        if (!source.trim() || !pre || !pre.parentNode) return;
+        var host = pre.parentNode;
+        window.mermaid.render('tine-export-mermaid-' + index, source, {
+          config: { theme: dark ? 'dark' : 'default' }
+        }).then(function (result) {
+          var box = document.createElement('div');
+          box.className = 'mermaid-block';
+          box.innerHTML = result.svg;
+          host.replaceChild(box, pre);
+        }, function () {});
+      });
+    }
   }
   if (window.hljs) window.hljs.highlightAll();
 })();
@@ -2900,6 +2941,23 @@ mod tests {
         );
         assert!(c.contains("1 &lt; 2"), "code body escaped: {c}");
         assert!(!c.contains("```"), "no raw fence in output: {c}");
+    }
+
+    #[test]
+    fn decorates_mermaid_fence_for_export_and_print() {
+        // Mermaid fences keep a language marker without `hljs`, so highlight.js
+        // skips them and the export/print enhancers can draw the diagram.
+        let h = render_body("```mermaid\ngraph TD\n  A-->B\n```", &no_refs());
+        assert!(
+            h.contains(r#"<pre class="code-block"><code class="language-mermaid">"#),
+            "{h}"
+        );
+        assert!(!h.contains("hljs language-mermaid"), "{h}");
+        // Only pages that carry a Mermaid fence pull in the CDN script.
+        let plain = shell("Plain", "<p>hello</p>", "index.html");
+        assert!(!plain.contains("mermaid.min.js"), "{plain}");
+        let with = shell("Diagram", &h, "index.html");
+        assert!(with.contains("mermaid.min.js"), "{with}");
     }
 
     #[test]

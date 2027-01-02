@@ -5,7 +5,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "packageManager": "pnpm@12.6.0",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "node scripts/check-wasm-pin.mjs && vite build",
@@ -93,6 +95,7 @@
     "inter-ui": "4.1.1",
     "katex": "^0.16.47",
     "lenis": "^1.3.25",
+    "mermaid": "13.0.0",
     "pdfjs-dist": "6.5.438",
     "solid-js": "^1.9.17",
     "turndown": "^7.2.4",

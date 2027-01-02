@@ -101,6 +101,9 @@ code,.inline-code{background:var(--code);border-radius:4px;padding:.05em .35em;f
 /* fenced code blocks (highlight.js) — not the inline pill */
 pre.code-block{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:.7em .9em;overflow:auto;margin:.4rem 0}
 pre.code-block code,pre.code-block code.hljs{background:none;border:0;padding:0;font-size:.86em;display:block}
+/* ```mermaid fences drawn by mermaid.js (export: CDN, print: bundled) */
+.mermaid-block{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.7em;overflow:auto;margin:.4rem 0;text-align:center;break-inside:avoid}
+.mermaid-block svg{display:block;max-width:100%;height:auto;margin:0 auto}
 img,.inline-image{max-width:100%;border-radius:6px;margin:.3rem 0}
 .inline-image-wrap{display:inline-block;max-width:100%}
 .media-embed{max-width:100%;border-radius:6px;margin:.3rem 0}

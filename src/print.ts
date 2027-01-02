@@ -17,6 +17,7 @@ import { flushAll } from "./document";
 import type { PrintOpts } from "./types";
 import { mainWindow } from "./windowRealm";
 import { loadHljs } from "./render/hljs";
+import { renderMermaid } from "./render/mermaid";
 
 /** The default export options (match the Rust `PrintOpts::default`). */
 export const DEFAULT_PRINT_OPTS: PrintOpts = {
@@ -108,6 +109,20 @@ export async function preparePrintHtml(html: string): Promise<string> {
       const language = [...code.classList]
         .find((name) => name.startsWith("language-"))
         ?.slice("language-".length);
+      if (language?.toLowerCase() === "mermaid" && source.trim() !== "") {
+        try {
+          // A paper document is always light; the diagram is a self-contained
+          // SVG string, so the script-disabled print frame needs no Mermaid.
+          const { svg } = await renderMermaid(source, "light");
+          const diagram = parsed.createElement("div");
+          diagram.className = "mermaid-block";
+          diagram.innerHTML = svg;
+          code.parentElement?.replaceWith(diagram);
+          continue;
+        } catch {
+          // Invalid diagram: keep the readable source block below.
+        }
+      }
       try {
         code.innerHTML = language && hljs.getLanguage(language)
           ? hljs.highlight(source, { language }).value

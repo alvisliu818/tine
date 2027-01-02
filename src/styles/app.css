@@ -302,6 +302,7 @@ html[data-system-insets="native-viewport"] {
      this opt-out is how the horizontal bar stays visible when the vertical bar
      is hidden, and vice versa). */
   html[data-auto-hide-scrollbars="true"] :is(
+    .sidebar-hscroll-port,
     #sidebar-favorites-list,
     .sheet-scroll,
     .tag-page-table,
@@ -318,6 +319,7 @@ html[data-system-insets="native-viewport"] {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
   html[data-auto-hide-horizontal-scrollbars="true"] :is(
+    .sidebar-hscroll-port,
     #sidebar-favorites-list,
     .sheet-scroll,
     .tag-page-table,
@@ -334,6 +336,7 @@ html[data-system-insets="native-viewport"] {
     scrollbar-color: transparent transparent;
   }
   html[data-auto-hide-horizontal-scrollbars="true"] :is(
+    .sidebar-hscroll-port,
     #sidebar-favorites-list,
     .sheet-scroll,
     .tag-page-table,
@@ -7026,6 +7029,44 @@ body.file-drop-active::after {
   background: none;
   padding: 0;
   white-space: pre;
+}
+/* ```mermaid fences: a rendered diagram card sharing the code card's frame and
+   pinned language/copy controls. Mermaid's own SVG carries the light/dark
+   palette for the active document theme. */
+.code-block-wrap > .mermaid-block { margin: 0; }
+.mermaid-block {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 30px 12px 12px;
+  overflow: auto;
+  text-align: center;
+}
+.mermaid-block > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.mermaid-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0;
+  padding: 8px 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-inline-start: 3px solid #ef4444;
+  border-radius: 6px;
+}
+.mermaid-error-title { font-size: 0.88em; font-weight: 600; color: var(--text-primary); }
+.mermaid-error-detail {
+  font-family: var(--tine-mono-font, var(--ls-font-mono));
+  font-size: 0.8em;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .hljs {
   color: var(--text-primary);

@@ -4,6 +4,7 @@ render-copy-code = کپی کد
 render-fold-code-lines = جمع کردن کد (خطوط { $start }–{ $end })
 render-unfold-code-lines = باز کردن کد (خطوط { $start }–{ $end })
 render-copy-result = کپی نتیجه
+render-mermaid-error = نمودار Mermaid رندر نشد
 render-icon = نماد { $name }
 render-this-block-couldn-t-be-parsed-and-is-shown-as-raw-text = این بلوک تجزیه نشد و به‌صورت متن خام نمایش داده می‌شود
 render-copied-to-clipboard = در کلیپ‌بورد کپی شد
