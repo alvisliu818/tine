@@ -3,8 +3,8 @@
 - 适用仓库：`E:\HOME\Code\tine`
 - 适用版本：`0.10.0-beta.2`
 - 记录日期：2027-01-02
-- 来源：本会话历史对话（2026-12-02 至 2027-01-02，含 2026-12-25～12-26 会话补录）中用户提出并已确认的需求
-- 状态说明：第 1–17 章需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收；尚未修复的问题见第 20 章。
+- 来源：本会话历史对话（2026-12-02 至 2027-01-02，含 2026-12-18～12-21 与 2026-12-25～12-26 会话补录）中用户提出并已确认的需求
+- 状态说明：第 1–17 章与第 21 章需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收；尚未修复的问题见第 20 章。
 
 ## 需求总览
 
@@ -15,7 +15,7 @@
 | OPEN | 侧栏与分栏打开 | 关闭侧栏即启用分栏打开并替换原侧栏打开；支持默认分区、默认标签页、Shift 点击与二/三级菜单选择 |
 | TAB | 标签页右键菜单 | 所有标签页右键菜单包含新建/复制/固定/取消固定/移出分组/悬浮窗打开/关闭及其他与左右关闭，包含“设为默认分栏打开标签页”和“折叠所有”，以及“拆分标签页”（上/下/左/右，单标签复制拆分、多标签移动拆分）和“移动标签页到分区”（按阅读顺序编号 1..N）二级菜单；菜单字体、图标与间距更紧凑 |
 | SCROLL | 滚动条对齐 | 左侧栏、主内容区、右侧栏的滚动条右侧与所在区域右边界对齐；侧栏收藏、标题大纲、最近、命名空间长列表均支持横向滚动，每个列表底部固定显示横向滚动条（溢出时保留 12px 布局高度，隐藏系统原生横条，避免 Windows 覆盖式/自动隐藏滚动条不可见）；固定横向滚动条滚出侧栏视口时显示底部悬浮横向滚动条（支持拖拽、轨道点击、RTL） |
-| CRUMB | 页面面包屑 | 页面 › 块路径面包屑与竖向树弹窗：悬停延迟展开下一级、多分支保持展开；面板宽高与“只显示标题”设置；弹窗超出宽度时长标题保持单行并保留横向细滚动条，横向滚动条默认自动隐藏（桌面悬停片刻、移动端按住才显示，关闭设置 → 外观 →「默认隐藏横向滚动条」开关时始终显示；与左侧栏收藏面板共用同一个开关，逻辑一致）；路径末尾只保留小三角并贴紧文字；展开分支平滑滚到左侧；滚动时吸顶并与第一级吸顶标题同时可见；普通阅读滚动时末级随阅读线所在块实时更新 |
+| CRUMB | 页面面包屑 | 页面 › 块路径面包屑与竖向树弹窗：悬停延迟展开下一级、多分支保持展开；顶部面包屑整行横向滚动且隐藏滚动条，窄屏未保存脏点显示在面包屑页面名后；弹窗滚动条更细更浅，超出宽度时长标题保持单行并保留横向细滚动条，横向滚动条默认自动隐藏（桌面悬停片刻、移动端按住才显示，关闭设置 → 外观 →「默认隐藏横向滚动条」开关时始终显示；与左侧栏收藏面板共用同一个开关，逻辑一致）；面板宽高与“只显示标题”设置；路径末尾只保留小三角并贴紧文字；展开分支平滑滚到左侧；滚动时吸顶并与第一级吸顶标题同时可见；普通阅读滚动时末级随阅读线所在块实时更新 |
 | NAV | 侧边栏标题大纲 | 文件名作分区标题 + 整页标题树（按 H1–H6 缩进、级别徽标、可折叠、无圆点、折叠箭头紧贴）；位于收藏树下方；点击标题准确滚动到吸顶预留位置下方，窗口化渲染高度变化时自动修正落点，到达稳定后播放高亮 |
 | FAV | 侧栏收藏树 | 收藏页下同时挂 namespace 子孙与 `tags::` 子页（合并去重、按 `fixed::` 排序）；折叠箭头在左侧、Alt+点击切换整棵子树、无子项不显示箭头、展开态按图谱持久化、容器内横向滚动、长文件名悬停完整提示 |
 | TPL | 页面模板与查询模板 | Logseq 查询改写为 Tine TQL 的 `Pages` / `Insert` 模板（7 条查询）；新建页面自动套用默认模板；查询引擎支持 `contains()` 与别名匹配、查询宏保留 `<% current page %>` 随页面改名跟随、查询脚手架从自身结果排除 |
@@ -25,13 +25,16 @@
 | ASSET | 媒体与重复资源 | Settings → Files“全部移入回收站”后台批量执行并显示进度，关闭设置不中断；小文件批量事务、大文件流式修订号；孤儿列表 200 行分页渲染；未引用媒体按保守规则判定（宁可多保留、不误报），移入前在写锁内按最新已发布图谱复核引用；包含资源的块下方显示同组重复资源，支持清理、合并并改写引用、忽略与撤销；重复资源分组支持搜索、文件类型/可用性筛选、排序、分页折叠与批量操作；新保存/导入资源按最终扩展名放入 `assets/<扩展名>/` 类型子目录（如 `assets/pdf/`、`assets/jpg/`），无扩展名或扩展名不可用的资源放入 `assets/other/`；PDF 批注旁路文件统一存放在 `assets/edn/` |
 | SIMILAR | 重复文档处理 | 页面标题下区分完全重复、几乎重复、主题相近与文档名相似并支持展开/收起和快捷入口；四类行可分别通过页面属性（`tine.hide-similar-*`）只隐藏当前页，或在设置中全局关闭；总览支持搜索与关系/同名文件筛选、加载更多、排序、块级比对（仅显示差异、差异跳转、重复块标识）、合并预览与批量合并、忽略与恢复、同名文件/完全重复副本清理；“空白不算重复”与 `tine.ignore-duplicates` 排除规则 |
 | COMPARE | 块与块比较 | 块右键“选择以进行比较”，其他块右键“与已选块进行比较”或“改选此块以进行比较”；比较左右块及全部后代节点，按树深度对齐并可在分栏中直接修改后代块正文；顶部右侧文字按钮提供“仅显示差异 / 标签页打开 / 窗口打开”，仅显示差异过滤左右分栏并自动滚动到首处差异；保存按页合并为单个撤销单元，比较期间内容或子结构变化时拒绝覆盖并提示重新打开 |
-| IMPORT | Markdown 导入 | 同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录；粘贴与导入的缩进转大纲层级，行首零宽格式字符不阻断缩进识别且从正文剥离；导入扫描 `<img>` 标签遇多字节字符不触发字节边界 panic |
+| IMPORT | Markdown 导入 | 导入文件夹与单个 Markdown 文件（递归扫描、相对路径命名空间），并导入/重写引用的本地图片（Markdown/Obsidian wiki/HTML `<img>`）；导入页写入 `imported-at`（本地时间）与 `imported-from`（源文件绝对路径）属性；同名页面可弹改名对话框（初始灰色禁用、可用名蓝色启用）逐项导入；资源重名按大小→64 KiB 头部→分块流式比较复用相同字节；套用新建页面默认模板并保留导入属性（支持 `<% imported content %>` 占位）；同名页面自动编号开关（默认关闭）；日志日期文件导入 `journals/` 并对同日日志去重合并；图谱根目录 `pages/`、`journals/`、`assets/` 不嵌套；同内容资源复用；导入/粘贴后按批或定向检查重复文档与重复资源；导入资源按扩展名存入类型子目录；粘贴与导入的缩进转大纲层级，行首零宽格式字符不阻断缩进识别且从正文剥离；导入扫描 `<img>` 标签遇多字节字符不触发字节边界 panic |
 | GIT | 文档 Git 历史 | 页面右键“Git 历史”列出工作区与触及页面的提交版本，支持查看单版本差异、勾选任意两版本对比、仅显示差异与左右分离面板同步滚动；块右键“Git 历史”按块 `id` 列出包含该块（含全部后代块）的版本并对比块子树差异；无持久化 `id::` 的块按跨版本上下文对齐追踪同一块（支持兄弟插入/删除、移动父级、父块改写、页面删除恢复与合并分支） |
-| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标；删除页面后关闭所有窗格中的对应路由，当前标签页返回上一页，无上一页时回到日志页；有序列表序号与无序圆点对齐；大纲拉平后隐藏不可见的整列折叠热区；页面右键菜单“新建子文档”（斜杠命名空间）；悬浮窗顶栏更紧凑；引述列表跨空引述行正常渲染并合并为单个引用块且保留内联格式；粗体/斜体/删除线等强调内代码标签链接重建为真实链接 |
+| UI | 界面显示细节 | 首段面包屑与页面标题、属性区左对齐；页面标题改名直接复用普通标题元素，长标题保持换行且编辑时字体、间距与布局不变，无输入框下划线或挤成单行；笔记图片最大宽度限制为编辑器宽度（Settings → Appearance，默认开启）；右键菜单高于视口时限制最大高度并内部滚动、子菜单改为固定浮出且不被裁剪；Windows/Linux 下悬浮窗口默认无边框，最小化/最大化/关闭控制按钮合入应用顶栏并带边缘缩放手柄，顶栏可拖动且双击最大化/还原；Settings → Appearance 提供默认关闭的“把顶部按钮放入右键菜单”开关，开启后主窗口/悬浮窗顶部操作按钮与窗口控制按钮全部从顶部栏隐藏并进入顶部栏右键菜单；命令面板空结果不显示空白结果区，只保留一条分隔线；没有可折叠子块的大纲行（含页面首段、引用块与复用块行组件的嵌入/查询/侧栏视图）其圆点左侧折叠占位区不显示指向手光标；删除页面后关闭所有窗格中的对应路由，当前标签页返回上一页，无上一页时回到日志页；有序列表序号与无序圆点对齐；大纲拉平后隐藏不可见的整列折叠热区；页面右键菜单“新建子文档”（斜杠命名空间）；悬浮窗顶栏更紧凑；页面属性区无灰色背景、宽度随内容；引述列表跨空引述行正常渲染并合并为单个引用块且保留内联格式；粗体/斜体/删除线等强调内代码标签链接重建为真实链接 |
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
+| MANUAL | 手动保存与脏标记 | Settings → Editor 提供默认开启（桌面）的「仅按 Ctrl+S 保存」开关（设备本地 `manual_save`，移动端默认关闭）、默认关闭的「退出编辑自动保存」开关（`exit_edit_autosave`）与默认开启的「关闭 app 时自动保存」开关（`exit_app_autosave`，关闭时如有未保存页面弹“保存并退出 / 不保存直接退出”确认）；未保存页显示脏标记（窄屏在面包屑页面名后），点击进入编辑不闪烁；关闭全部自动保存路径后脏标记保持到 Ctrl/Cmd+S |
+| SAVE | 窗口后台自动保存 | Settings → Editor 提供默认关闭的「窗口切换到后台时自动保存」开关（设备本地 `background_autosave`）；开启后桌面窗口失去焦点（切换到其他应用）或进入后台/隐藏时立即静默保存未保存的 CSS 与页面，不触发退出 app 确认或退出编辑确认；关闭时手动保存模式下切换后台仍保留脏标记直到 Ctrl+S |
 | THEME | 个人图谱暖纸亮色主题 | 真实图谱 `custom.css` 的护眼暖纸亮色主题与可读性规范（仅浅色模式、不改内置主题）：字体与代码字号、最终纸色/文字/语义色、缩小后的命令面板字号、代码多语义色且关键字不加粗、七色彩虹面包屑、0.55 统一折叠箭头透明度、引述块浅色暖纸底背景、所有控件对比度门槛与禁用/过期/查询构建器状态不再整块叠乘 opacity |
 | CODE | 代码块行级折叠 | 阅读态围栏代码块按括号配对或缩进折叠内部行；行号旁箭头折叠、起始行末 `⋯` 胶囊展开、行号跳号；保留完整复制文本与编辑态全量代码，折叠记忆随虚拟化/编辑切换保持 |
 | MERMAID | Mermaid 图表 | `mermaid` 围栏代码块在阅读态渲染为 SVG 图表（懒加载内置 Mermaid 13、离线可用且符合 CSP、明暗主题自适应并随切换重绘）；错误显示原因并保留源码，空白回退普通代码块，编辑态显示源码；打印/PDF 与静态 HTML 导出同样渲染（静态导出仅含图页面加载 CDN，失败保留源码） |
+| RENDER | 引述块内列表渲染 | 引述块中的列表行（如 `> - 想`、`> 1. 第一`）渲染为真实 `ul/ol.md-list` 并保留 `<blockquote>` 引述样式，列表项文本不重复 `-` 标记；列表圆点比大纲圆点偏白 |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；仅要求打包时桌面端默认只产出独立便携版 EXE（不默认生成 NSIS 安装包/便携 ZIP，明确要求时再生成）；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 | PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错 |
@@ -281,7 +284,7 @@
 - Chromium/WebView2 中横向滚动条必须由 `::-webkit-scrollbar` 绘制，基础规则不得设置会覆盖 WebKit 滚动条并使滑块消失的标准 `scrollbar-width`/`scrollbar-color`（仅不支持 WebKit 滚动条的引擎走标准细滚动条回退）；弹窗使用自身 6px 滚动条样式和 `--scrollbar-thumb` 滑块颜色，不套用 app.css 通用隐藏/显示选择器，而是在 breadcrumb.css 中按 `data-auto-hide-horizontal-scrollbars` 与 `data-scrollbar-reveal~="horizontal"` 控制横向滑块显隐（启用自动隐藏时标准 scrollbar 属性回退为 auto 以保证 WebKit 滚动条接管绘制）。
 - 提供「只显示标题」开关（默认关闭）：开启后菜单只列出识别为标题的块（`heading::` 或 `#` 开头的 ATX 标题/自动标题），普通正文块不显示；过滤后某层没有标题时不打开空弹窗。
 - 历史变更：曾尝试把弹窗长标题改为自动换行以消除横向滚动（`62c4ea7`），因不符合“超出范围显示横向滚动条”的需求已完整撤销（`7cd237c`）；随后修复手动悬停显隐模式（`7f8eb31`）与 WebKit 标准属性覆盖导致横向滚动条不显示的问题（`92c6aac`）；后按最新要求改为与左侧栏收藏面板一致的横向自动隐藏（默认隐藏，桌面悬停片刻/移动端按住显示），撤销 `92c6aac` 的“横向始终可见”。
-- 实现提交：`ea83447`、`7cd237c`、`7f8eb31`、`92c6aac`、`31e9f45`、`015f72b`。
+- 实现提交：`ea83447`、`7cd237c`、`7f8eb31`、`92c6aac`、`31e9f45`、`015f72b`、`b71f48f`（弹窗滚动条改细改浅：6px 与 32%/50% 浅色滑块）。
 
 ### REQ-CRUMB-04 面包屑吸顶与吸顶标题避让
 
@@ -302,6 +305,13 @@
 - 点击弹窗中某行的 ▸ 展开分支时，弹窗平滑横向滚动，使被展开的这一行贴近弹窗左边缘（保留约 2px 余量），刚展开的缩进子级无需手动横向滚动即可看到；折叠分支不触发横向滚动。
 - 提供「展开分支时滚动到左侧」开关（Settings → Appearance → 高级），默认开启；关闭后展开分支保持当前横向滚动位置。
 - 实现提交：`ea83447`（`src/components/PageBreadcrumb.tsx` 的 `scrollRowToLeft`、`src/breadcrumbSettings.ts`）。
+
+### REQ-CRUMB-07 顶部面包屑横向滚动、隐藏滚动条与窄屏脏标记
+
+- 顶部面包屑路径不再硬截断或省略长标题：整行按内容展开并支持横向滚动，且滚动条完全不显示（`scrollbar-width: none` 与 `::-webkit-scrollbar { display: none }`），保持单行高度不增加占用；垂直滚轮在有横向溢出时转为横向滚动（仅在可滚动且有位移时阻止默认行为），窗口较窄时仍可左右平移查看完整路径。
+- 未保存脏标记（`.unsaved-dot`）显示在面包屑页面名后，随页面 crumb 一同横向滚动，使窄屏下也能看到未保存状态；脏标记在 `isDirty || isPageWriting` 时显示，避免点击进入编辑时因 page open 在途而闪烁。
+- 面包屑弹窗滚动条改细改浅：6px 宽、浅色半透明滑块（后续 REQ-CRUMB-03 的自动隐藏规则在此基础样式上演进）。
+- 实现提交：`1455323`（面包屑完整显示、仅在溢出时省略）、`a106c19`（横向滚动且隐藏滚动条、滚轮转横向）、`b71f48f`（弹窗滚动条变细变浅）、`1e8ce75`（窄屏脏标记显示在面包屑页面名后）、`678aeae`（点击进入编辑不闪烁脏标记）；`src/components/PageBreadcrumb.tsx`、`src/styles/breadcrumb.css`。
 
 ### REQ-NAV-01 点击标题的落点与高亮时机
 
@@ -447,6 +457,37 @@
 - Markdown 导入重写资源引用时，扫描 `<img` 标签必须按字节做 ASCII 比较，不得在 `<` 之后直接对固定字节范围做字符串切片；当正文含 `<` 后紧跟中文全角字符等非 ASCII 文本（例如 `返回「重领 <3（2s 后重领）」`、`` `attempts < 3` ``）时，导入不得触发 `end byte index 4 is not a char boundary` panic，页面应正常导入并保留原文。
 - 修复：`starts_img_tag` 改为 `bytes[..4].eq_ignore_ascii_case(b"<img")` 与后续 ASCII 空白/`/`/`>` 判定；新增含多字节字符的 `<` 文本导入回归测试。
 - 实现提交：`2ce3c35`（`crates/tine-graph-features/src/import_markdown/rewrite.rs`、`crates/tine-graph-features/src/import_markdown.rs`）。
+
+### REQ-IMPORT-07 导入 Markdown 文件夹与单文件并导入引用图片
+
+- Graph 菜单提供「导入 Markdown 文件夹…」与「导入 Markdown 文件…」两个入口：文件夹导入递归扫描 `.md` / `.markdown`（跳过点目录、`node_modules` 与图谱自身），相对路径转为命名空间页面名（如 `notes/a.md` → `notes/a`）；单文件导入默认以文件 stem 作页面名，可指定页面名；两者均经 PageHost 的 guarded operation 创建页面，不绕过受保护的保存路径。
+- 导入 Markdown 中引用的本地图片并重写引用到图谱 `assets/`：支持 `![alt](path)`（相对/绝对、百分号编码与 `<...>`、标题）、Obsidian `![[file.png|alias]]`、HTML `<img src="...">`；跳过围栏代码、行内代码、转义写法与远程 URL；单文件导入允许 `..`/绝对路径解析，但只接受真实本地图片；缺失图片计数并体现在结果提示中。
+- 导入结果以 toast 显示导入/跳过/失败页数、导入/复用图片数与缺失图片数；有异常时以可驻留警告 toast 呈现。后端命令 `import_markdown_folder`、`import_markdown_file`、`import_markdown_folder_entry` 注册在 `src-tauri/src/lib.rs`，前端通过 `TauriBackend` 调用并保持 `this` 绑定（不能解绑类方法导致 `this.call` 丢失）。
+- 实现提交：`3b098fb`、`e27d33c`、`b24f3a5`、`ea9068c`（`crates/tine-graph-features/src/import_markdown.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src/backend.ts`、`src/backendInterface.ts`、`src/mock.ts`、`src/importMarkdown.ts`、`src/i18n/*`）。
+
+### REQ-IMPORT-08 导入页面写入导入时间与源文件绝对路径属性
+
+- 每个新导入页面都写入 `imported-at`（导入时间，本地 wall-clock `yyyy-MM-ddTHH:mm:ss`，不带 `+08:00` / `Z` 时区后缀；日期部分渲染为当日日志页链接 `[[yyyy-MM-dd]]`）与 `imported-from`（被导入 Markdown 文件的绝对路径，去掉 Windows `\\?\` 前缀；渲染为指向 `file:` URL 的 Markdown 链接，标签为完整路径，点击可打开源文件）。
+- 按原页面格式写入：已有 YAML frontmatter 时插入/更新并转义单引号；已有 Logseq `key::` preamble 时插在属性区；纯 Markdown 则前置 YAML frontmatter。
+- 实现提交：`e27d33c`、`fd192fe`、`6217392`、`34628cf`（`crates/tine-graph-features/src/import_markdown.rs`）。
+
+### REQ-IMPORT-09 重名导入提示与改名对话框
+
+- 单文件导入若默认页面名已存在，弹出改名对话框（`ImportRenameDialog`）：初始导入按钮灰色不可点击，输入新名称后经 120ms 防抖调用 `resolvePage` 校验，名称可用时导入按钮变蓝可点击；确认后以用户指定页面名导入。
+- 文件夹导入遇到同名页面时跳过并在结果 `conflicts` 中列出相对路径与原页面名；结果对话框（`ImportConflictsDialog`）为每个冲突项提供独立改名输入与导入按钮（同样灰色禁用 / 蓝色可用 / 已导入状态），通过 `import_markdown_folder_entry` 逐项导入。
+- 实现提交：`e27d33c`、`5d483a0`（`src/components/ImportRenameDialog.tsx`、`src/components/ImportConflictsDialog.tsx`、`src/importMarkdown.ts`、`src-tauri/src/commands.rs`）。
+
+### REQ-IMPORT-10 导入图片重名复用与快速排除比较
+
+- 同名图片资源冲突时按 `name`、`name_1`、`name_2`… 顺序检查已有资源，只要字节内容相同就复用该资源并改写引用，不再因基名被占用而反复生成 `_2`、`_3` 副本；首次导入时通过 `scan_area(Assets)` 建立 lowercase→实际名映射缓存 `known_assets`。
+- 候选比较采用分级快速排除：先 `open_read` 获取文件大小，长度与源不同直接跳过、不读内容；大小相同时按 64 KiB 首块流式比较（魔数/尺寸/头部差异立即返回 false），前缀一致才继续分块流式比对，并在末尾多读 1 字节确认 EOF，不整文件读入内存。
+- 实现提交：`7dabc9f`、`ae2023e`、`4fa5597`（`crates/tine-graph-features/src/import_markdown.rs`）。
+
+### REQ-IMPORT-11 导入 Markdown 套用新建页面模板并保留导入属性
+
+- 导入的 Markdown 页面同样套用已配置的新建页面默认模板（`:default-templates {:pages ...}`）；模板中 `<% current page %>` 按最终页面名展开；模板带 `<% imported content %>` 占位块时在该块层级插入导入正文（解析为大纲块，子级深一层），占位块周围保留模板自身块；不带占位符时追加在导入内容下方，后续占位符丢弃。
+- 无论哪种模板形态，`imported-at` 与 `imported-from` 两个导入属性都必须保留在页面头部；“新建页面套用模板”与“导入套用模板”共用同一份模板，常规新建页面不保留 `<% imported content %>` 占位符。
+- 实现提交：`44a6d2c`、`7f31f8d`（`crates/tine-graph-features/src/import_markdown.rs`、`src/importMarkdown.ts`、`src/document/pageTemplate.ts`、`src/editor/templateVars.ts`）。
 
 ---
 
@@ -674,6 +715,18 @@
 - 当 Markdown 链接位于粗体/斜体/删除线等强调内且链接文字为行内代码（例如 ``**0.1　进程入口 [`atguigu/main.py`](pycharm://open?...)**``）时，`lsdoc` 可能保留代码节点却把 `[` / `](url)` 留作纯文本；渲染器必须在行内渲染入口识别并重建为标准链接节点，显示代码样式链接文字（`<code>atguigu/main.py</code>`），不得把 `[` 与 `](url)` 作为字面文本显示。
 - 保留外层强调样式（`<strong>` 等）、链接的 `external-link` / 自定义协议路由与周围文本；同一强调内多个此类链接全部重建；不在强调内的此类链接保持原有行为不变。
 - 实现提交：`ae99582`（`src/render/inline.tsx`、`src/render/astRender.test.tsx`）。
+
+### REQ-RENDER-03 引述块内列表块渲染与圆点颜色
+
+- 引述块中的列表行（如 `> - 想`、`> 1. 第一`）在阅读态渲染为真实 `ul.md-list` / `ol.md-list`，并保留 `<blockquote class="md-quote">` 引述块外包裹与引述样式；列表项文本为剥掉 `- ` / `1. ` 标记后的正文，不得把 `-` 重复显示在列表项里。
+- 覆盖 `lsdoc` 直接产出 bullet 的路径（顶层 `> - 想` 产出 bullet 且 inline 保留全文）、quote 子段落与紧跟 quote 的懒行段落；提升后的列表保持引述包裹，空引述行与内联格式按 REQ-RENDER-01 处理。
+- 阅读态列表圆点/序号比大纲圆点偏白：`ul.md-list > li::marker`、`ol.md-list > li::marker` 使用 `color-mix(in srgb, var(--bullet-color) 50%, white)`。
+- 实现提交：`bef0a18`、`6cdbfcf`、`714ffd2`、`9f04007`、`3c89262`、`dd7e638`、`0093e63`、`e1bf009`（`src/render/body.tsx`、`src/render/quoteListRender.test.tsx`、`src/styles/app.css`）。
+
+### REQ-UI-19 页面属性区去掉灰底并随内容宽度
+
+- 页面属性区（`.page-properties`、`.block-properties`、`.peek-page-properties`、页面属性引用行）不再显示灰色背景与圆角，改为 `background-color: transparent`，宽度随内容（`width: fit-content`），仅保留必要内边距与次级文字色；无可见属性行时不留空背景块。
+- 实现提交：`e05fd80`（`src/styles/app.css`）。
 
 ---
 
@@ -911,6 +964,16 @@
 | `acbd001` | REQ-UI-17 页面右键菜单“新建子文档”（斜杠命名空间、内联输入、已存在直接打开、套用默认模板并受保护创建） |
 | `8394bed` | REQ-UI-18 悬浮窗顶栏紧凑化（32px 高度、标题 12.5px、操作区间距与图标按钮收紧） |
 | `81ba719` | REQ-SCROLL-02 侧栏收藏/标题大纲/最近/命名空间横向滚动、列表底部固定横向滚动条（溢出常显，隐藏原生横条）与底部悬浮横向滚动条（仅在固定横条滚出侧栏视口时显示，支持拖拽、轨道点击、RTL） |
+| `824db5d` | REQ-SAVE-01 Settings → Editor「窗口切换到后台时自动保存」开关（默认关闭，设备本地 `background_autosave`）；桌面窗口失焦/后台/隐藏时静默保存 CSS 与页面；手动保存模式下由开关决定是否后台自动保存 |
+| `3b098fb`、`e27d33c`、`b24f3a5`、`ea9068c` | REQ-IMPORT-07 导入 Markdown 文件夹与单文件、引用图片重写与 TauriBackend `this` 绑定修复 |
+| `e27d33c`、`fd192fe`、`6217392`、`34628cf` | REQ-IMPORT-08 导入页面 `imported-at`（本地时间无时区偏移、日期转日志链接）与 `imported-from`（源文件绝对路径、可点击 `file:` 链接）属性 |
+| `e27d33c`、`5d483a0` | REQ-IMPORT-09 单文件重名改名对话框与文件夹冲突逐项改名导入 |
+| `7dabc9f`、`ae2023e`、`4fa5597` | REQ-IMPORT-10 图片重名复用后缀候选、大小排除与 64 KiB 头部/分块流式比较 |
+| `44a6d2c`、`7f31f8d` | REQ-IMPORT-11 导入 Markdown 套用新建页面模板、`<% imported content %>` 占位与导入属性保留 |
+| `1455323`、`a106c19`、`b71f48f`、`1e8ce75`、`678aeae` | REQ-CRUMB-07 顶部面包屑横向滚动并隐藏滚动条、弹窗滚动条变细变浅、窄屏脏标记在页面名后、点击进入编辑不闪烁 |
+| `3b098fb`、`aeff065`、`df0ead6`、`e661777`、`678aeae`、`931dfab` | REQ-SAVE-02 仅按 Ctrl+S 保存（桌面默认开启、移动端默认自动保存）、退出编辑自动保存开关、退出 app 自动保存开关与未保存确认、脏标记稳定显示 |
+| `bef0a18`、`6cdbfcf`、`714ffd2`、`9f04007`、`3c89262`、`dd7e638`、`e1bf009` | REQ-RENDER-03 引述块内列表块（`> - 想` 等）渲染为真实列表并保留 blockquote 包裹、列表项剥 marker、圆点比大纲圆点偏白 |
+| `e05fd80` | REQ-UI-19 页面属性区去灰底、宽度随内容（透明背景 + `fit-content`） |
 
 ---
 
@@ -1200,6 +1263,7 @@
 - 2027-01-02：根据历史对话补录 2026-12-25～12-26 会话已确认需求与修复：新增 REQ-FOLD-08（缩进引导线点击优先折叠所有后代、全部已折叠时再次点击全部展开及设备偏好开关 `collapse_guide_line_always_fold`，`f9994ce`、`b54c033`）、REQ-TAB-03（标签页右键菜单完整操作含复制标签页、关闭其他/左侧/右侧并保留固定标签，`4b101e4`）、REQ-TAB-04（拆分标签页上/下/左/右二级菜单与按阅读顺序编号的移动标签页到分区二级菜单，`02fae47`）、REQ-IMPORT-06（导入扫描 `<img>` 标签多字节字符字节边界 panic 修复，`2ce3c35`）、REQ-UI-17（页面右键菜单“新建子文档”斜杠命名空间，`acbd001`）、REQ-UI-18（悬浮窗顶栏紧凑化，`8394bed`）、REQ-RENDER-01（引述列表跨空引述行渲染并保留内联格式，`0093e63`）、REQ-RENDER-02（强调内代码标签链接重建，`ae99582`）；更新 REQ-CRUMB-01 实现提交补记 `6319ab3`、REQ-DELIVERY-01 增加“仅要求打包时桌面端默认只生成独立便携 EXE、不默认生成 NSIS/便携 ZIP”的确认约束，并新增历史交付记录（2026-12-25，基线 `8394bed`，桌面便携 EXE 65,583,616 字节与 Android arm64 Debug APK 232,297,116 字节）；需求总览同步更新 FOLD/TAB/CRUMB/IMPORT/UI/DELIVERY 行、新增 ISSUE 行，实现提交索引补记 `0093e63`、`ae99582`、`2ce3c35`、`4b101e4`、`f9994ce`、`b54c033`、`6319ab3`、`02fae47`、`acbd001`、`8394bed`。
 - 2027-01-02：记录已暂停的未修复问题 REQ-ISSUE-01（第 20 章）：桌面端主编辑区展开子块后，第二次点击进入编辑时已展开的子块又被折叠；用户确认折叠三角与缩进竖线展开均复现、点击父块或子块文字进入编辑均触发；jsdom 基础路径测试未复现，已按用户指示暂停，待用真实浏览器（Edge）+ mock 预览或隔离测试图谱继续复现定位。
 - 2027-01-02：完善 REQ-SCROLL-02：为侧栏收藏、标题大纲、最近、命名空间四个列表统一新增列表下方的固定横向滚动条 `.sidebar-fixed-hscroll`（横向溢出时始终显示并占 12px 布局高度，未溢出隐藏；轨道与列表等宽，6px 圆角胶囊滑块，支持拖动/点击轨道/RTL；隐藏四个列表的系统原生横向滚动条，避免 Windows 覆盖式/自动隐藏滚动条不可见）；底部悬浮横向滚动条改为仅在固定横向滚动条滚出侧栏视口时显示，固定横条完整进入视口后自动隐藏，避免同时出现两条横条。验证：`npx tsc --noEmit`、`npx vite build` 通过，`Sidebar.horizontalScroll.test.tsx` 5 项、`scrollbarStyle.test.ts` 8 项、`autoHideScrollbars.test.ts` 5 项、`autoHideScrollbarReveal.test.tsx` 11 项通过；静态 Edge 渲染探针确认四个列表固定条与列表等宽、6px 轨道与滑块对齐且原生 `scrollbar-width: none`。未打包。实现提交 `81ba719`。
+- 2027-01-02：新增 REQ-SAVE-01：Settings → Editor 在「窗口最小化时自动保存」旁新增默认关闭的「窗口切换到后台时自动保存」开关（设备本地 `background_autosave`，中/英文文案与设置搜索/清单同步）。开启后：桌面端监听 Tauri 原生窗口焦点变化，窗口失去焦点（切换到其他应用/进入后台）时立即静默结束编辑并刷新 CSS 编辑器与全部未保存页面（尊重 `externalActivityHeld` 原生选择器保护，不触发退出 app 确认）；移动端/浏览器与窗口隐藏、`pagehide`/`freeze` 场景下 `backgroundFlush` 在手动保存模式也放行后台刷新，并使用独立的 `flushManual` 静默路径避免退出 app 确认；与最小化自动保存共享合并中的静默保存 Promise，避免同时触发重复保存。关闭时保持原行为：手动保存模式切换后台/隐藏仍保留脏标记直到 Ctrl+S。验证：`npx tsc --noEmit`、`npx vite build` 通过；`manualSave.test.ts`、`backgroundFlush.test.ts`、`backgroundFlush.windows.test.tsx`、`backgroundAutosave.test.ts`、`minimizeAutosave.test.ts` 共 20 项通过；`Settings.backgroundAutoSave.test.tsx`、`Settings.autoHideScrollbars.test.tsx`、`Settings.descriptors.test.tsx` 共 10 项通过；`i18n/i18n.test.ts` 12 项与 I-20 owned backend guard 通过（另有既存无关的 UI census 其他界面预算超限与 `SimilarPages.tsx` literal baseline 缺失未改动）。未打包。实现提交 `824db5d`。
 
 ---
 
@@ -1212,3 +1276,24 @@
 - 当前状态：已暂停（用户 2026-12-26 指示“暂停”），尚未定位根因、未修复、未提交。
 - 已做排查：在 jsdom 组件测试中，折叠三角展开→点击父/子块文字编辑、缩进线全部展开→点击父/子块文字编辑、分屏窗格本地折叠展开→点击编辑均未复现，`collapsed` 状态保持展开；判断问题依赖真实桌面 WebView 与宿主交互，下一步计划用真实浏览器（Edge）+ mock 预览或隔离测试图谱复现并抓取具体链路。
 - 相关实现位置：`src/components/Block.tsx`、`src/components/block/rowChrome.tsx`、`src/components/block/viewFold.ts`、`src/document/edits/properties.ts`、`src/document/host/wiring.ts`、`src/document/host/client.ts`。
+
+---
+
+## 21. 保存设置
+
+### REQ-SAVE-01 窗口切换到后台时自动保存
+
+- Settings → Editor 在「窗口最小化时自动保存」旁提供「窗口切换到后台时自动保存」开关，默认关闭，保存在本设备（`background_autosave`；保存失败提示 `toast-save-background-autosave-failed`，读取失败提示 `settings-could-not-load-background-autosave`）。
+- 开启后，桌面端窗口失去焦点（切换到其他应用、进入后台）时立即静默保存当前 CSS 编辑器草稿与所有未保存页面；若原生选择器/相机持有 external activity，则保持编辑态仅刷新未保存内容；不触发退出 app 的未保存页面确认弹窗。
+- 开启后，移动端或窗口隐藏/`pagehide`/`freeze` 触发 `backgroundFlush` 时，即使处于手动保存模式也执行后台静默刷新（`flushManual` 不经过退出 app 确认）；与「窗口最小化时自动保存」共用同一进行中的静默保存 Promise，同时触发时不重复保存。
+- 关闭时保持原行为：手动保存模式下切换后台、隐藏或最小化（若最小化自动保存也关闭）不会强制保存，保留脏标记直到用户按 Ctrl/Cmd+S。
+- 验证：`npx tsc --noEmit`、`npx vite build` 通过；`manualSave.test.ts`、`backgroundFlush.test.ts`、`backgroundFlush.windows.test.tsx`、`backgroundAutosave.test.ts`、`minimizeAutosave.test.ts` 共 20 项通过；`Settings.backgroundAutoSave.test.tsx`、`Settings.autoHideScrollbars.test.tsx`、`Settings.descriptors.test.tsx` 共 10 项通过；`i18n/i18n.test.ts` 12 项通过。`settings.editor.open` 预算更新为 18（与当前编辑器页控件数一致）。未打包。
+- 实现提交：`824db5d`（`src/manualSave.ts`、`src/backgroundAutosave.ts`、`src/backgroundFlush.ts`、`src/App.tsx`、`src/components/SaveSettings.tsx`、`src/components/settingDefinitions.ts`、`src/i18n/*`、测试与设置清单/预算）。
+
+### REQ-SAVE-02 手动保存（仅按 Ctrl+S）与脏标记
+
+- Settings → Editor 提供「仅按 Ctrl+S 保存」开关（设备本地 `manual_save`，桌面默认开启、移动端默认关闭；已保存的设备选择优先于默认值）：开启后关闭防抖自动保存，编辑保持脏态直到用户按 Ctrl/Cmd+S（命令 `document/save` → `saveActiveDocument` → `flushAll`）；关闭后恢复普通自动保存。
+- 同一设置区提供「退出编辑自动保存」开关（`exit_edit_autosave`，默认关闭）：开启时离开块/属性编辑立即保存该页，关闭时脏标记保持到 Ctrl/Cmd+S。属性原始 YAML 编辑退出时的自动保存与移动端 git 生命周期后台刷新均遵守这两个开关，避免未保存脏标记自行消失。
+- 同一设置区提供「关闭 app 时自动保存」开关（`exit_app_autosave`，默认开启）：开启时退出自动保存所有脏页；关闭时若有未保存页面，退出前弹确认框（“保存并退出 / 不保存直接退出”），选择不保存则跳过页面 flush（宿主草稿仍可恢复）。
+- 脏标记（`.unsaved-dot`）覆盖标签页、页面标题与面包屑页面名后（含窄屏），只在 `isDirty || isPageWriting` 时显示：新增 `HostClient.isWriting` 与 wiring `isPageWriting`，仅 submit/move 在途视为写入中，避免点击进入编辑时 page open 在途导致圆点闪一下；保护性门控仍使用宽语义 `isSaving`。
+- 实现提交：`3b098fb`（手动保存模式、Ctrl+S 与脏标记）、`aeff065`（退出编辑自动保存开关）、`df0ead6`（桌面默认开启手动保存与测试默认回归）、`1e8ce75`（窄屏脏标记在面包屑页面名后）、`e661777`（退出 app 自动保存开关与未保存确认）、`678aeae`（点击进入编辑不闪烁脏标记）、`931dfab`（移动端默认自动保存）；`src/manualSave.ts`、`src/document/host/client.ts`、`src/document/host/wiring.ts`、`src/App.tsx`、`src/components/Page.tsx`、`src/components/PageBreadcrumb.tsx`、`src/components/TabBar.tsx`、`src/components/PagePropertyValue.tsx`、`src/components/SaveSettings.tsx`、`docs/SETTINGS-INVENTORY.md`、`src/i18n/*`。
