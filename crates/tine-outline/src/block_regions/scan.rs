@@ -72,14 +72,14 @@ pub(super) fn visit_blocks(
                         _ => ("other", ""),
                     };
                     out.literal_blocks
-                        .push(LiteralBlock::new(raw, kind, lang, r));
+                        .push(LiteralBlock::new(raw, kind, lang, r, org));
                 }
             }
             Block::Custom { span, children, .. } => {
                 if let Some(r) = raw_range(raw, span, coords) {
                     out.literals.push(r);
                     out.literal_blocks
-                        .push(LiteralBlock::new(raw, "other", "", r));
+                        .push(LiteralBlock::new(raw, "other", "", r, org));
                 }
                 visit_blocks(raw, org, children, coords, out, planning, false);
             }

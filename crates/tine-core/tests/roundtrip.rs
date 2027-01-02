@@ -64,20 +64,15 @@ fn fenced_code_with_bullet_line_stays_one_block() {
 }
 
 #[test]
-fn mldoc_three_tick_closer_reclassifies_a_longer_fence_run() {
-    // Master 37a7e2dec (lsdoc outline authority): mldoc recognizes exactly
-    // three structural backticks from a 3+ run, so the inner ``` closes this
-    // fence and the following bullet is structural.
+fn a_long_fence_closed_by_its_own_run_keeps_inner_bullets_as_code() {
+    // A four-backtick fence with a matching four-backtick closer is one
+    // Markdown fence: inner three-backtick lines and bullet-looking code lines
+    // stay in the code block instead of closing it early.
     let input = "- ````\n  ```\n  - still code\n  ````\n- after\n";
     let parsed = doc::parse(input);
     assert_eq!(parsed.roots.len(), 2);
-    assert_eq!(parsed.roots[0].raw(), "````\n```");
-    assert_eq!(
-        parsed.roots[0].children.len(),
-        1,
-        "the post-closer bullet remains parser-owned"
-    );
-    assert_eq!(parsed.roots[0].children[0].raw(), "still code\n````");
+    assert_eq!(parsed.roots[0].raw(), "````\n```\n- still code\n````");
+    assert_eq!(parsed.roots[0].children.len(), 0);
     assert_eq!(parsed.roots[1].raw(), "after");
 
     let canonical = doc::serialize(&parsed);

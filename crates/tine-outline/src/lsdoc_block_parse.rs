@@ -235,9 +235,25 @@ struct ProtectedCode {
     text: String,
 }
 
+/// A Markdown fence opened by four or more markers (` ```` ` / `~~~~`) whose
+/// closing fence and inner fence-looking lines lsdoc's mldoc-compatible scanner
+/// would misread. The bytes stay the same width; restoration replaces the
+/// parsed `Src` block's lang/code with the source span between opener/closer.
+#[derive(Debug)]
+struct ProtectedFence {
+    /// Byte offset of the opening run in the caller's raw block/document text.
+    open_raw: usize,
+    /// Byte offset where the fenced body starts in the caller's raw text.
+    body_raw: usize,
+    /// Byte offset of the matching closing fence line in the caller's raw text.
+    closer_raw: usize,
+    lang: String,
+}
+
 struct Prepared {
     input: String,
     protected: Vec<ProtectedCode>,
+    fences: Vec<ProtectedFence>,
 }
 
 enum Preparation {
@@ -361,23 +377,217 @@ fn discover_markdown_candidates(trimmed: &str) -> Vec<Candidate> {
     candidates
 }
 
-fn prepare_markdown(trimmed: &str, head: &str) -> Preparation {
+fn is_fence_layout_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | 0x0c | 0x1a)
+}
+
+/// (content end before `\r`/`\n`, byte offset of the next line)
+fn line_bounds(bytes: &[u8], start: usize) -> (usize, usize) {
+    let newline = bytes[start..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map(|at| start + at);
+    let full_end = newline.unwrap_or(bytes.len());
+    let content_end = if full_end > start && bytes[full_end - 1] == b'\r' {
+        full_end - 1
+    } else {
+        full_end
+    };
+    (content_end, newline.map_or(bytes.len(), |at| at + 1))
+}
+
+/// A line's fence run after layout indentation (and, for whole Logseq page
+/// files, after an optional list marker such as `- ` on the fence line).
+fn line_fence_run(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    allow_list_marker: bool,
+) -> Option<(usize, u8, usize)> {
+    let mut at = start;
+    while at < end && is_fence_layout_ws(bytes[at]) {
+        at += 1;
+    }
+    if allow_list_marker {
+        let marker_end = match bytes.get(at) {
+            Some(b'-' | b'+' | b'*') if matches!(bytes.get(at + 1), Some(b' ' | b'\t')) => {
+                Some(at + 2)
+            }
+            _ => {
+                let digits = bytes[at..end]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_digit())
+                    .count();
+                (digits > 0
+                    && at + digits < end
+                    && matches!(bytes[at + digits], b'.' | b')')
+                    && matches!(bytes.get(at + digits + 1), Some(b' ' | b'\t')))
+                .then_some(at + digits + 2)
+            }
+        };
+        if let Some(mut after) = marker_end {
+            while after < end && is_fence_layout_ws(bytes[after]) {
+                after += 1;
+            }
+            at = after;
+        }
+    }
+    let marker = *bytes.get(at)?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let len = bytes[at..end]
+        .iter()
+        .take_while(|byte| **byte == marker)
+        .count();
+    (len >= 3).then_some((at, marker, len))
+}
+
+/// Make every four-or-more-marker Markdown fence parse as ONE lsdoc `Src`
+/// block: the opener keeps three markers (extra run bytes become spaces so the
+/// language tag still starts right after them) and inner fence-looking lines
+/// are touched at one byte so they cannot close/open a fence. Both transforms
+/// preserve byte width; `ProtectedFence` restores lang/code from raw offsets.
+fn protect_long_fences(
+    text: &str,
+    base_raw: usize,
+    allow_list_marker: bool,
+) -> (String, Vec<ProtectedFence>) {
+    let bytes = text.as_bytes();
+    let mut edits: Vec<(usize, u8)> = Vec::new();
+    let mut fences: Vec<ProtectedFence> = Vec::new();
+    let mut line_start = 0usize;
+    while line_start < bytes.len() {
+        let (content_end, next) = line_bounds(bytes, line_start);
+        if let Some((run_at, marker, run)) =
+            line_fence_run(bytes, line_start, content_end, allow_list_marker)
+        {
+            if run >= 4 {
+                let mut closer = next;
+                let mut found = None;
+                while closer < bytes.len() {
+                    let (closer_end, closer_next) = line_bounds(bytes, closer);
+                    if let Some((closer_run_at, closer_marker, closer_run)) =
+                        line_fence_run(bytes, closer, closer_end, false)
+                    {
+                        if closer_marker == marker
+                            && closer_run >= run
+                            && bytes[closer_run_at + closer_run..closer_end]
+                                .iter()
+                                .all(|byte| is_fence_layout_ws(*byte))
+                        {
+                            found = Some((closer, closer_next));
+                            break;
+                        }
+                    }
+                    closer = closer_next;
+                }
+                if let Some((closer_start, closer_next)) = found {
+                    for extra in (run_at + 3)..(run_at + run) {
+                        edits.push((extra, b' '));
+                    }
+                    let mut inner = next;
+                    while inner < closer_start {
+                        let (inner_end, inner_next) = line_bounds(bytes, inner);
+                        let mut at = inner;
+                        while at < inner_end && is_fence_layout_ws(bytes[at]) {
+                            at += 1;
+                        }
+                        if at < inner_end && matches!(bytes[at], b'`' | b'~') {
+                            let marker = bytes[at];
+                            let inner_run = bytes[at..inner_end]
+                                .iter()
+                                .take_while(|byte| **byte == marker)
+                                .count();
+                            if inner_run >= 3 {
+                                edits.push((at, b'\''));
+                            }
+                        }
+                        inner = inner_next;
+                    }
+                    let info = std::str::from_utf8(&bytes[run_at + run..content_end])
+                        .unwrap_or("")
+                        .trim_start_matches(char::is_whitespace);
+                    let lang = info.split_whitespace().next().unwrap_or("").to_owned();
+                    fences.push(ProtectedFence {
+                        open_raw: base_raw + run_at,
+                        body_raw: base_raw + next,
+                        closer_raw: base_raw + closer_start,
+                        lang,
+                    });
+                    line_start = closer_next;
+                    continue;
+                }
+            } else if run == 3 {
+                // Leave mldoc's ordinary three-marker fence untouched, but skip
+                // its body so a longer marker-looking inner line is not mistaken
+                // for an independent long fence.
+                let mut after = next;
+                while after < bytes.len() {
+                    let (end, after_next) = line_bounds(bytes, after);
+                    if line_fence_run(bytes, after, end, false).is_some() {
+                        after = after_next;
+                        break;
+                    }
+                    after = after_next;
+                }
+                line_start = after;
+                continue;
+            }
+        }
+        line_start = next;
+    }
+    if fences.is_empty() {
+        return (text.to_owned(), fences);
+    }
+    let mut out = bytes.to_vec();
+    for (at, byte) in edits {
+        out[at] = byte;
+    }
+    let protected = String::from_utf8(out).expect("ASCII replacement preserves UTF-8");
+    (protected, fences)
+}
+
+/// A cheap byte scan for a four-marker run anywhere in the text; the long-fence
+/// prefilter's only structural fact, kept free of recognizer-shaped helpers.
+fn has_four_marker_run(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (0..bytes.len().saturating_sub(3)).any(|at| {
+        let marker = bytes[at];
+        matches!(marker, b'`' | b'~')
+            && bytes[at + 1] == marker
+            && bytes[at + 2] == marker
+            && bytes[at + 3] == marker
+    })
+}
+
+fn prepare_markdown(trimmed: &str, head: &str, base_raw: usize) -> Preparation {
     // Most blocks have neither a backtick nor a property separator. Keep their
     // pre-fix cost shape: one required re-bulleted String and no protection
     // census, source clone, restoration walk, or fallback. This cheap immutable
     // prefilter also keeps ordinary properties (`key:: value`) on the fast path.
-    if !trimmed.contains('`') || !trimmed.contains("::") {
+    let has_long_fence = has_four_marker_run(trimmed);
+    if !has_long_fence && (!trimmed.contains('`') || !trimmed.contains("::")) {
         return Preparation::Plain(format!("{head}{trimmed}"));
     }
 
     // Discovery is immutable. Only an actual line-leading inline-code candidate
-    // earns the exceptional copy/mutation work below.
-    let candidates = discover_markdown_candidates(trimmed);
-    if candidates.is_empty() {
+    // or long fence earns the exceptional copy/mutation work below.
+    let candidates = if trimmed.contains('`') && trimmed.contains("::") {
+        discover_markdown_candidates(trimmed)
+    } else {
+        Vec::new()
+    };
+    let (fence_text, fences) = if has_long_fence {
+        protect_long_fences(trimmed, base_raw, false)
+    } else {
+        (trimmed.to_owned(), Vec::new())
+    };
+    if candidates.is_empty() && fences.is_empty() {
         return Preparation::Plain(format!("{head}{trimmed}"));
     }
 
-    let mut protected_input = trimmed.as_bytes().to_vec();
+    let mut protected_input = fence_text.into_bytes();
     let mut protected = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let content_start = candidate.opener + candidate.ticks;
@@ -415,6 +625,7 @@ fn prepare_markdown(trimmed: &str, head: &str) -> Preparation {
     Preparation::Protected(Prepared {
         input: format!("{head}{protected_text}"),
         protected,
+        fences,
     })
 }
 
@@ -425,7 +636,11 @@ fn prepare(raw: &str, is_org: bool, untitled: bool) -> Preparation {
     match (is_org, untitled) {
         (true, false) => Preparation::Plain(format!("* {trimmed}")),
         (true, true) => Preparation::Plain(format!("*\n{trimmed}")),
-        (false, untitled) => prepare_markdown(trimmed, if untitled { "-\n" } else { "- " }),
+        (false, untitled) => prepare_markdown(
+            trimmed,
+            if untitled { "-\n" } else { "- " },
+            raw.len() - trimmed.len(),
+        ),
     }
 }
 
@@ -486,6 +701,58 @@ fn restore_blocks(blocks: &mut [Block], protected: &[ProtectedCode], restored: &
                         restore_inlines(cell, protected, restored);
                     }
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn restore_fences_in_items(
+    items: &mut [ListItem],
+    fences: &[ProtectedFence],
+    raw: &str,
+    coords: Coords,
+    restored: &mut [bool],
+) {
+    for item in items {
+        restore_fences_in_blocks(&mut item.content, fences, raw, coords, restored);
+        restore_fences_in_items(&mut item.items, fences, raw, coords, restored);
+    }
+}
+
+fn restore_fences_in_blocks(
+    blocks: &mut [Block],
+    fences: &[ProtectedFence],
+    raw: &str,
+    coords: Coords,
+    restored: &mut [bool],
+) {
+    if fences.is_empty() {
+        return;
+    }
+    for block in blocks {
+        match block {
+            Block::Src { lang, code, span } => {
+                let Some(Span(start, _)) = span else {
+                    continue;
+                };
+                let raw_start = coords.raw(raw, *start);
+                if let Some(index) = fences.iter().position(|fence| fence.open_raw == raw_start) {
+                    if !restored[index] {
+                        let fence = &fences[index];
+                        if fence.body_raw <= fence.closer_raw && fence.closer_raw <= raw.len() {
+                            *lang = fence.lang.clone();
+                            *code = raw[fence.body_raw..fence.closer_raw].to_owned();
+                            restored[index] = true;
+                        }
+                    }
+                }
+            }
+            Block::Quote { children, .. } | Block::Custom { children, .. } => {
+                restore_fences_in_blocks(children, fences, raw, coords, restored);
+            }
+            Block::List { items, .. } => {
+                restore_fences_in_items(items, fences, raw, coords, restored);
             }
             _ => {}
         }
@@ -723,7 +990,15 @@ fn parse_block_inner(raw: &str, is_org: bool, untitled: bool) -> Vec<Block> {
     let mut blocks = lsdoc::parse(&prepared.input, "md");
     let mut restored = vec![false; prepared.protected.len()];
     restore_blocks(&mut blocks, &prepared.protected, &mut restored);
-    if restored.iter().all(|value| *value) {
+    let mut fences_restored = vec![false; prepared.fences.len()];
+    restore_fences_in_blocks(
+        &mut blocks,
+        &prepared.fences,
+        raw,
+        Coords::of(raw, false),
+        &mut fences_restored,
+    );
+    if restored.iter().all(|value| *value) && fences_restored.iter().all(|value| *value) {
         bounded_blocks(blocks)
     } else {
         // Fail closed: an unanticipated parser shape may retain lsdoc's original
@@ -761,7 +1036,15 @@ fn parse_projection_inner(raw: &str, is_org: bool) -> Projection {
     let mut projection = lsdoc::parse_format_without_property_page_refs(&prepared.input, "md");
     let mut restored = vec![false; prepared.protected.len()];
     restore_blocks(&mut projection.blocks, &prepared.protected, &mut restored);
-    if restored.iter().all(|value| *value) {
+    let mut fences_restored = vec![false; prepared.fences.len()];
+    restore_fences_in_blocks(
+        &mut projection.blocks,
+        &prepared.fences,
+        raw,
+        Coords::of(raw, false),
+        &mut fences_restored,
+    );
+    if restored.iter().all(|value| *value) && fences_restored.iter().all(|value| *value) {
         bounded_projection(projection)
     } else {
         bounded_projection(lsdoc::parse_format_without_property_page_refs(
@@ -787,8 +1070,29 @@ pub fn parse_text_bounded(text: &str, format: &str) -> Option<Projection> {
     if !quote_depth_within(text, SOURCE_QUOTE_DEPTH_MAX) {
         return None;
     }
-    let mut projection =
-        lsdoc::__try_parse_format_v2(text, if format == "org" { "org" } else { "md" })?;
+    let fmt = if format == "org" { "org" } else { "md" };
+    let (protected, fences) = if fmt == "org" {
+        (None, Vec::new())
+    } else {
+        let (protected, fences) = protect_long_fences(text, 0, true);
+        ((!fences.is_empty()).then_some(protected), fences)
+    };
+    let input = protected.as_deref().unwrap_or(text);
+    let mut projection = lsdoc::__try_parse_format_v2(input, fmt)?;
+    if !fences.is_empty() {
+        let mut restored = vec![false; fences.len()];
+        restore_fences_in_blocks(
+            &mut projection.blocks,
+            &fences,
+            text,
+            Coords::of(text, true),
+            &mut restored,
+        );
+        if !restored.iter().all(|value| *value) {
+            // Never leak the protected bytes if a shape was not restored.
+            projection = lsdoc::__try_parse_format_v2(text, fmt)?;
+        }
+    }
     let blocks = std::mem::take(&mut projection.blocks);
     if parsed_tree_within_limit(&blocks, MAX_PARSED_TREE_DEPTH) {
         projection.blocks = blocks;
@@ -808,7 +1112,15 @@ pub fn parse_outline_bounded(text: &str, format: &str) -> Option<Vec<lsdoc::Outl
     if !quote_depth_within(text, SOURCE_QUOTE_DEPTH_MAX) {
         return None;
     }
-    lsdoc::parse_outline(text, format)
+    let (protected, fences) = if format == "org" {
+        (None, Vec::new())
+    } else {
+        let (protected, fences) = protect_long_fences(text, 0, true);
+        ((!fences.is_empty()).then_some(protected), fences)
+    };
+    let input = protected.as_deref().unwrap_or(text);
+    let _ = fences;
+    lsdoc::parse_outline(input, format)
         .ok()
         .map(|outline| outline.headers)
 }

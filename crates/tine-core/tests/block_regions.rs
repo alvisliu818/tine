@@ -203,17 +203,16 @@ fn parity_fixture_is_identical_to_native_regions() {
 }
 
 #[test]
-fn fence_language_starts_after_three_markers_in_both_formats() {
-    for org in [false, true] {
-        for marker in ["````", "~~~~~"] {
-            let raw = format!("{marker}js\nx\n{marker}");
-            let regions = parse(&raw, org);
-            assert_eq!(regions.literal_blocks[0].delim_end, 3);
-            assert_eq!(
-                regions.literal_blocks[0].lang,
-                format!("{}js", &marker[3..])
-            );
-        }
+fn fence_language_follows_the_opening_run_for_markdown_and_three_markers_for_org() {
+    for marker in ["````", "~~~~~"] {
+        let raw = format!("{marker}js\nx\n{marker}");
+        let markdown = parse(&raw, false);
+        assert_eq!(markdown.literal_blocks[0].delim_end, marker.len());
+        assert_eq!(markdown.literal_blocks[0].lang, "js");
+        // Org keeps mldoc's three-marker language boundary.
+        let org = parse(&raw, true);
+        assert_eq!(org.literal_blocks[0].delim_end, 3);
+        assert_eq!(org.literal_blocks[0].lang, format!("{}js", &marker[3..]));
     }
 }
 

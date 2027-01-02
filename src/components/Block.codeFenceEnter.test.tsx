@@ -57,9 +57,9 @@ describe("Enter inside a code fence", () => {
     }
   });
 
-  it("leaves a four-backtick fence at the parser's shorter closing run (OG/mldoc, not CommonMark)", () => {
-    // mldoc closes the container at the inner three-backtick run, so the line after it is
-    // ordinary text and Enter there splits the block (Martin 2026-10-01).
+  it("stays inside a four-backtick fence whose body contains a three-backtick line", () => {
+    // A matching four-backtick closer keeps the inner three-backtick line as
+    // code, so Enter inside the payload stays in this block.
     loadSingle(page("Code", [blk("code-4", "````js\n```\nconst x = 1\n````") ]));
     const id = pageByName("Code")!.roots[0];
     startEditing(id, 0);
@@ -70,7 +70,8 @@ describe("Enter inside a code fence", () => {
       const ta = editorIn(root);
       const caret = ta.value().indexOf("const x = 1") + "const x = 1".length;
       pressEditorEnter(ta, caret);
-      expect(pageByName("Code")!.roots.length).toBe(2);
+      expect(pageByName("Code")!.roots).toEqual([id]);
+      expect(doc.byId[id].raw).toContain("const x = 1\n\n````");
     } finally {
       dispose();
     }

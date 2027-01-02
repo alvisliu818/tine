@@ -24,7 +24,17 @@ pub(super) fn parse_input_depth_within_limit(input: &str) -> bool {
     let mut containers = Vec::<String>::new();
     let mut literal: Option<String> = None;
     let mut in_fence = false;
-    for (line_index, line) in lines.into_iter().enumerate() {
+    let mut line_index = 0usize;
+    while line_index < lines.len() {
+        let line = lines[line_index];
+        if !in_fence && literal.is_none() {
+            if let Some((marker, run)) = long_fence_opener_line(line) {
+                if let Some(close) = find_long_fence_closer(&lines, line_index + 1, marker, run) {
+                    line_index = close + 1;
+                    continue;
+                }
+            }
+        }
         let indent = line
             .bytes()
             .take_while(|byte| matches!(byte, b' ' | b'\t'))
@@ -33,6 +43,7 @@ pub(super) fn parse_input_depth_within_limit(input: &str) -> bool {
         let marker_line = is_fence_marker_line(line);
         if in_fence {
             in_fence = !marker_line;
+            line_index += 1;
             continue;
         }
         if let Some(open) = literal.as_deref() {
@@ -48,10 +59,12 @@ pub(super) fn parse_input_depth_within_limit(input: &str) -> bool {
             {
                 literal = None;
             }
+            line_index += 1;
             continue;
         }
         if marker_line && last_marker.is_some_and(|last| line_index < last) {
             in_fence = true;
+            line_index += 1;
             continue;
         }
         let list_item = body == "-"
@@ -163,6 +176,7 @@ pub(super) fn parse_input_depth_within_limit(input: &str) -> bool {
                 depth -= 1;
             }
         }
+        line_index += 1;
     }
     true
 }
@@ -177,4 +191,80 @@ fn is_fence_marker_line(line: &str) -> bool {
         trimmed.as_bytes(),
         [first @ (b'`' | b'~'), second, third, ..] if second == first && third == first
     )
+}
+
+fn fence_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\x0c' | b'\x1a')
+}
+
+/// Markdown four-plus-marker fence opener, optionally after a Logseq list
+/// marker (`- ````md```), matching `tine-outline::lsdoc_block_parse`'s
+/// long-fence protection.
+fn long_fence_opener_line(line: &str) -> Option<(u8, usize)> {
+    let bytes = line.as_bytes();
+    let mut at = 0usize;
+    while at < bytes.len() && fence_ws(bytes[at]) {
+        at += 1;
+    }
+    let marker_end = match bytes.get(at) {
+        Some(b'-' | b'+' | b'*') if matches!(bytes.get(at + 1), Some(b' ' | b'\t')) => {
+            Some(at + 2)
+        }
+        _ => {
+            let digits = bytes[at..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            (digits > 0
+                && at + digits < bytes.len()
+                && matches!(bytes[at + digits], b'.' | b')')
+                && matches!(bytes.get(at + digits + 1), Some(b' ' | b'\t')))
+            .then_some(at + digits + 2)
+        }
+    };
+    if let Some(mut after) = marker_end {
+        while after < bytes.len() && fence_ws(bytes[after]) {
+            after += 1;
+        }
+        at = after;
+    }
+    let marker = *bytes.get(at)?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let run = bytes[at..]
+        .iter()
+        .take_while(|byte| **byte == marker)
+        .count();
+    (run >= 4).then_some((marker, run))
+}
+
+fn find_long_fence_closer(
+    lines: &[&str],
+    start: usize,
+    marker: u8,
+    opener_run: usize,
+) -> Option<usize> {
+    for (index, line) in lines.iter().enumerate().skip(start) {
+        let bytes = line.as_bytes();
+        let mut at = 0usize;
+        while at < bytes.len() && fence_ws(bytes[at]) {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&marker) {
+            continue;
+        }
+        let run = bytes[at..]
+            .iter()
+            .take_while(|byte| **byte == marker)
+            .count();
+        if run >= opener_run
+            && bytes[at + run..]
+                .iter()
+                .all(|byte| matches!(byte, b' ' | b'\t' | b'\x0c'))
+        {
+            return Some(index);
+        }
+    }
+    None
 }

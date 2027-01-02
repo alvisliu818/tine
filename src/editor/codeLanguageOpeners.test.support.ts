@@ -8,6 +8,17 @@ export interface Opener { open: string; close: string; lang: string }
 
 export const FORMATS: readonly Format[] = ["md", "org"];
 
+/** The parser's language token for an opener form. Markdown four-plus-marker
+ *  fences with a matching closer use the full delimiter run as one fence, so
+ *  their info string starts after the whole run; Org keeps mldoc's three-marker
+ *  marker boundary. */
+export function openerLang(opener: Opener, format: Format): string {
+  if (format !== "md") return opener.lang;
+  const match = opener.open.match(/^\s*(`{4,}|~{4,})(.*)$/);
+  if (!match) return opener.lang;
+  return match[2].trim().split(/\s+/)[0] ?? "";
+}
+
 export const OPENERS: readonly Opener[] = [
   ["```", "```", ""], ["~~~", "~~~", ""],
   ["```js :results output", "```", "js"], ["~~~\t js :results output", "~~~", "js"],

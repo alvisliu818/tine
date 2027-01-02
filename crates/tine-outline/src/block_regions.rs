@@ -216,8 +216,9 @@ pub struct LiteralBlock {
     pub range: Range,
     pub open_end: usize,
     pub close_start: usize,
-    /// End of the opener's delimiter token (three backticks/tildes, or
-    /// `#+BEGIN_X`); the info string / language follows it.
+    /// End of the opener's delimiter token (the opening backtick/tilde run,
+    /// three markers or the longer run of a four-plus fence, or `#+BEGIN_X`);
+    /// the info string / language follows it.
     pub delim_end: usize,
 }
 
@@ -246,13 +247,43 @@ fn opener_delim_end(opener: &str, limit: usize) -> usize {
 }
 
 impl LiteralBlock {
-    fn new(raw: &str, kind: &'static str, lang: &str, range: Range) -> Self {
+    fn new(raw: &str, kind: &'static str, lang: &str, range: Range, org: bool) -> Self {
         let text = range.slice(raw);
         let open_end = range.0 + text.find('\n').map_or(text.len(), |at| at + 1);
         let body = text.trim_end();
         let close_start = range.0 + body.rfind('\n').map_or(0, |at| at + 1);
-        // lsdoc fence_marker: exactly three marker bytes; extras are language.
-        let delim_end = range.0 + opener_delim_end(&raw[range.0..open_end], 3);
+        // mldoc's fence marker is three bytes for ordinary fences; a longer
+        // opening run is one Markdown CommonMark fence whose whole run is the
+        // delimiter. Org pages keep the mldoc three-marker language boundary.
+        let opener = &raw[range.0..open_end];
+        let opener_trimmed = opener.trim_start();
+        let marker_len = opener_trimmed
+            .as_bytes()
+            .first()
+            .filter(|marker| matches!(marker, b'`' | b'~'))
+            .map(|marker| {
+                opener_trimmed
+                    .bytes()
+                    .take_while(|byte| byte == marker)
+                    .count()
+            })
+            .unwrap_or(0);
+        let marker = opener_trimmed.as_bytes().first().copied();
+        let matched_long_closer = marker
+            .filter(|marker| matches!(marker, b'`' | b'~'))
+            .is_some_and(|marker| {
+                if marker_len < 4 {
+                    return false;
+                }
+                let closer = raw[close_start..range.1].lines().next().unwrap_or("").trim();
+                let run = closer.bytes().take_while(|byte| *byte == marker).count();
+                run >= marker_len
+                    && closer.as_bytes()[run..]
+                        .iter()
+                        .all(|byte| matches!(byte, b' ' | b'\t'))
+            });
+        let limit = if !org && matched_long_closer { marker_len } else { 3 };
+        let delim_end = range.0 + opener_delim_end(opener, limit);
         LiteralBlock {
             kind,
             lang: lang.to_owned(),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { codeBodyExitTrim, codeBodyJoin, codeBodyProjection, codeFenceOnly, codeLanguageCaret, codeLanguageChange, codeLanguageInput, codeSourceCaret } from "./codeFence";
 import { parseBlock } from "../render/parse";
-import { FORMATS, OPENERS, codeRaw, literalOf, needsSeparator } from "./codeLanguageOpeners.test.support";
+import { FORMATS, OPENERS, codeRaw, literalOf, needsSeparator, openerLang } from "./codeLanguageOpeners.test.support";
 
 describe("codeFenceOnly", () => {
   it("detects a whole-block markdown fence with a language", () => {
@@ -89,20 +89,21 @@ describe("codeBodyProjection", () => {
     expect(p!.open + p!.body + p!.close).toBe(text);
   });
 
-  it("the parser's fence close ignores run length (OG/mldoc, not CommonMark)", () => {
-    // mldoc closes a fence at the FIRST fence-looking run of either length, so
-    // the four-run opener is closed by the inner three-run and the remaining
-    // `const x = 1` / four-run lines are outside the block. The wrapper is
-    // therefore mixed content and keeps raw editing (I-12, Martin 2026-10-01).
-    expect(codeBodyProjection("````js\n```\nconst x = 1\n````", "md")).toBeNull();
-    expect(codeBodyProjection("````js\n```\nconst x = 1", "md")).toBeNull();
-    // The parser-literal wrapper itself still projects exactly. The language is
-    // the parser's own answer: mldoc reads it after the first three backticks,
-    // so a four-run opener yields "`js" (OG behaviour, noted in the receipt).
-    const text = "````js\nconst x = 1\n```";
+  it("a matched four-backtick fence keeps an inner three-backtick line as code", () => {
+    // A matching four-backtick closer makes the whole wrapper one block, so
+    // the inner three-run stays body content and projects with the full run as
+    // the language delimiter.
+    const text = "````js\n```\nconst x = 1\n````";
     const p = codeBodyProjection(text, "md");
-    expect(p).toEqual({ open: "````js\n", body: "const x = 1", close: "\n```", lang: "`js" });
+    expect(p).toEqual({ open: "````js\n", body: "```\nconst x = 1", close: "\n````", lang: "js" });
     expect(p!.open + p!.body + p!.close).toBe(text);
+    // An unclosed four-run opener with only a shorter closer keeps mldoc's
+    // mixed-content fallback instead of CommonMark's to-EOF code block.
+    expect(codeBodyProjection("````js\n```\nconst x = 1", "md")).toBeNull();
+    const shorter = "````js\nconst x = 1\n```";
+    const q = codeBodyProjection(shorter, "md");
+    expect(q).toEqual({ open: "````js\n", body: "const x = 1", close: "\n```", lang: "`js" });
+    expect(q!.open + q!.body + q!.close).toBe(shorter);
   });
 
   it("a fence run with an info string closes the parser's block (OG/mldoc)", () => {
@@ -272,7 +273,7 @@ describe("codeLanguageChange", () => {
 // Every opener form the routed `components/Page.codeLanguage.test.tsx` cannot afford to mount with every entry
 // method (the owners below decide the outcome; the routed test mounts each form once per engine/format/mixed).
 describe("language label over every opener form (the pure owners behind the routed entry methods)", () => {
-  const cases = FORMATS.flatMap(format => OPENERS.flatMap(opener => [false, true].map(mixed => ({ format, ...opener, mixed }))));
+  const cases = FORMATS.flatMap(format => OPENERS.flatMap(opener => [false, true].map(mixed => ({ format, ...opener, lang: openerLang(opener, format), mixed }))));
   it.each(cases)("activation lands on the language and every input shape saves it: %j", ({ format, open, close, lang, mixed }) => {
     const raw = codeRaw({ open, close, lang }, mixed);
     const literal = literalOf(open);

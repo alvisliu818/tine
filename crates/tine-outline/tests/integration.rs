@@ -3,6 +3,7 @@
 mod cell_property_spelling;
 mod drawer_delimiters;
 mod f2_merge;
+mod long_fences;
 mod merge_many;
 #[path = "ops_fixtures.rs"]
 mod ops_fixtures;

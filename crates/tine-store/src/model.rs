@@ -405,12 +405,13 @@ mod depth_contract_tests {
         assert!(!parse_input_depth_within_limit(&source));
     }
 
-    /// OG-C5-Q L05: the guard's own fence grammar (same character, at least as
-    /// long) disagreed with lsdoc's (the next fence-marker line of EITHER
-    /// character closes it), so an outline after a shorter closer was hidden
-    /// from admission while the parser built the 129-deep tree.
+    /// A four-marker Markdown fence with its own matching closer keeps a deep
+    /// bullet outline inside its body: neither the parser nor admission may
+    /// mistake those lines for structural levels. Without a matching long
+    /// closer the parser keeps lsdoc's old shorter-closer fallback, so the
+    /// outline is real and admission rejects it.
     #[test]
-    fn a_fence_the_parser_closes_early_does_not_hide_a_deep_outline() {
+    fn matched_long_fences_hide_a_deep_outline_and_unmatched_ones_follow_mldoc() {
         let deep = |closer: &str, tail: &str| {
             let mut source = format!("````\ncode\n{closer}\n");
             for depth in 0..129 {
@@ -420,19 +421,32 @@ mod depth_contract_tests {
             source.push_str(tail);
             source
         };
-        for source in [deep("```", "````\n"), deep("~~~", "````\n")] {
-            // Ask the parser: the outline really is 129 deep after the closer.
-            let parsed = tine_core::doc::parse(&source);
+        let deepest = |source: &str| {
+            let parsed = tine_core::doc::parse(source);
             let mut deepest = 0usize;
             let mut todo: Vec<_> = parsed.roots.iter().map(|b| (b, 1usize)).collect();
             while let Some((block, depth)) = todo.pop() {
                 deepest = deepest.max(depth);
                 todo.extend(block.children.iter().map(|c| (c, depth + 1)));
             }
-            assert!(deepest > PARSE_INPUT_MAX_DEPTH, "parser depth {deepest}");
+            deepest
+        };
+        for closer in ["```", "~~~"] {
+            let matched = deep(closer, "````\n");
+            assert_eq!(deepest(&matched), 0, "matched long fence keeps the outline in code");
             assert!(
-                !parse_input_depth_within_limit(&source),
-                "admission must see what the parser builds"
+                parse_input_depth_within_limit(&matched),
+                "admission must hide the outline the parser keeps in the matched fence"
+            );
+            let unmatched = deep(closer, "");
+            assert!(
+                deepest(&unmatched) > PARSE_INPUT_MAX_DEPTH,
+                "without a matching long closer the parser still closes at {}",
+                closer
+            );
+            assert!(
+                !parse_input_depth_within_limit(&unmatched),
+                "admission must see what the fallback parser builds"
             );
         }
         // A fence the parser really keeps open still hides its body.

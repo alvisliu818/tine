@@ -22,9 +22,14 @@ export const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 // 0.5% above the vendored 1,562,761) for lsdoc v0.5.13's drawer spans and the
 // writers' guards that use them (about 2.9k); dropping a sort, a collect and a
 // trim saved 4.6k of the first build's overshoot.
+// 2027-01-02, long Markdown fences: Markdown four-plus-marker fences with a
+// matching closer are protected around lsdoc so a code card can contain inner
+// three-marker fences (imported nested README/doc blocks render as one block).
+// Ceilings raised to 1,610,000 (parser) and 4,875,000 (core), about 0.6% above
+// the measured 1,599,617 and 4,844,894 raw bytes.
 export const wasmArtifacts = [
-  { dir: "src/render/wasm", feature: null, maxBytes: 1_570_000 },
-  { dir: "src/render/wasm-core", feature: "core", maxBytes: 4_794_000 },
+  { dir: "src/render/wasm", feature: null, maxBytes: 1_610_000 },
+  { dir: "src/render/wasm-core", feature: "core", maxBytes: 4_875_000 },
 ];
 
 /** The one size check for a vendored module, used before regeneration writes

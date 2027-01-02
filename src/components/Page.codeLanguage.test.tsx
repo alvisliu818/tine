@@ -17,7 +17,7 @@ import { AstBody } from "../render/body";
 import { parseBlock } from "../render/parse";
 import * as clipboard from "../clipboard";
 import { dispatchFocusedEditorCommand } from "../editorCommandBridge";
-import { ENTRIES, FORMATS, OPENERS, REPRESENTATIVE, codeRaw, literalOf, needsSeparator } from "../editor/codeLanguageOpeners.test.support";
+import { ENTRIES, FORMATS, OPENERS, REPRESENTATIVE, codeRaw, literalOf, needsSeparator, openerLang } from "../editor/codeLanguageOpeners.test.support";
 
 installBlockEditorLifecycle();
 afterEach(() => { endEdit("page-navigation"); resetTabsToJournals(); resetPaneLayoutToSingle(); applySidebarSession({ right: false, items: [] }); vi.restoreAllMocks(); });
@@ -29,13 +29,13 @@ describe.each<EditorKind>(["textarea", "cm6"])("code language source in %s", kin
   // `src/editor/codeFence.test.ts`; the entry method only chooses which of those owners the editor calls.
   let rotation = 0;
   it.each(FORMATS.flatMap(format => OPENERS.flatMap(opener => [false, true].flatMap(mixed =>
-    (REPRESENTATIVE.includes(opener.open) ? ENTRIES : [ENTRIES[rotation++ % ENTRIES.length]]).map(entry => ({ format, ...opener, mixed, entry }))))))(
+    (REPRESENTATIVE.includes(opener.open) ? ENTRIES : [ENTRIES[rotation++ % ENTRIES.length]]).map(entry => ({ format, ...opener, lang: openerLang(opener, format), mixed, entry }))))))(
     "keeps the source block and language after label activation: %j", async ({ format, open, close, lang, mixed, entry }) => {
       const raw = codeRaw({ open, close, lang }, mixed);
       const literal = literalOf(open);
       const parsed = parseBlock(raw, format === "org").find(block => block.kind === literal)!;
       expect(parsed).toMatchObject(literal === "src" ? { kind: "src", lang } : { kind: "example" });
-      const dto = { id: `pages/Code.${format}`, name: "Code", title: "Code", kind: "page" as const, pre_block: null,
+      const dto = { id: `pages/Code.${format}`, name: "Code", title: "Code", kind: "page" as const, pre_block: null, format,
         blocks: [{ id: "code", raw, children: [], collapsed: false }] };
       vi.spyOn(backend(), "getPage").mockResolvedValue(dto);
       mainPaneRouter.replaceActiveRoute({ kind: "page", name: "Code", pageKind: "page" });

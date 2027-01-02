@@ -177,24 +177,20 @@ describe("caretInFence", () => {
     expect(caretInFence(raw, raw.indexOf("const"))).toBe(true);
   });
 
-  it("hides properties accepted after mldoc's shorter backtick close", () => {
+  it("keeps property-shaped lines inside a matched four-backtick fence as code", () => {
     const raw = "````text\nalpha\n```\nid:: literal-code\n````\nid:: real-id";
-    // The parser's literal ends at the shorter close (Martin 2026-10-01: fences
-    // follow mldoc, not CommonMark), so the property after it is not code.
-    expect(caretInFence(raw, raw.indexOf("literal-code"))).toBe(false);
+    expect(caretInFence(raw, raw.indexOf("literal-code"))).toBe(true);
     const { visible, hidden } = splitProps(raw, BUILTIN_HIDE);
-    // mldoc 1.5.9 emits two Property_Drawer nodes after the shorter Src close.
-    expect(visible).toBe("````text\nalpha\n```\n````");
-    expect(hidden).toBe("id:: literal-code\nid:: real-id");
+    expect(visible).toBe("````text\nalpha\n```\nid:: literal-code\n````");
+    expect(hidden).toBe("id:: real-id");
   });
 
-  it("hides properties accepted after mldoc's shorter tilde close", () => {
+  it("keeps property-shaped lines inside a matched four-tilde fence as code", () => {
     const raw = "~~~~text\n~~~\ncollapsed:: literal-code\n~~~~\ncollapsed:: true";
-    expect(caretInFence(raw, raw.indexOf("literal-code"))).toBe(false);
+    expect(caretInFence(raw, raw.indexOf("literal-code"))).toBe(true);
     const { visible, hidden } = splitProps(raw, BUILTIN_HIDE);
-    // mldoc 1.5.9 emits both collapsed properties outside Src.
-    expect(visible).toBe("~~~~text\n~~~\n~~~~");
-    expect(hidden).toBe("collapsed:: literal-code\ncollapsed:: true");
+    expect(visible).toBe("~~~~text\n~~~\ncollapsed:: literal-code\n~~~~");
+    expect(hidden).toBe("collapsed:: true");
   });
 });
 

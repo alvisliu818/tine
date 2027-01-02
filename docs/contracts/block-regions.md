@@ -4,6 +4,10 @@
 Markdown or Org block. Native code and `crates/lsdoc-wasm` compile the same
 implementation. lsdoc supplies ownership; it follows mldoc's grammar, including
 Org source blocks on the Markdown path and mldoc's fence-closing behavior.
+Exception: a Markdown four-plus-marker backtick or tilde fence with a matching
+closer of the same character and at least the same length is protected around
+lsdoc as one literal block (inner three-marker fences stay code; the full
+opening run sets the language and `delim_end`); Org keeps mldoc's behavior.
 
 `parse(raw, is_org)` derives `BlockRegions` from the shared single-block parser.
 `from_blocks` reuses its AST. Coordinates are half-open raw UTF-8 byte ranges;
