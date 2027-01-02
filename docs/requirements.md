@@ -39,6 +39,7 @@
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 | PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错；Markdown 4 个及以上反引号/波浪线长围栏代码块（含内部 3 反引号围栏）完整解析为单个代码块，不被内部短围栏提前闭合；行首行内代码跨度（如 `` `tine.view:: grid` ``）按代码内容渲染且不被共享属性行识别器当作属性隐藏或进入属性编辑 |
 | ISSUE | 历史待修复问题（已修复） | 桌面端主编辑区展开子块后第二次进入编辑重新折叠：原 2026-12-26 反馈问题，已由提交 `598ef82` 修复（折叠/阅读位置等视图状态按页保留，不因宿主关闭页面或磁盘重载丢失），2027-01-02 在最新桌面打包产物真实 WebView2 中复核通过 |
+| GUIDE | 指南复制刷新审阅 | 已复制到 `tine-guide/` 的指南页默认仍不覆盖已有页；当已有复制页与内置版本不一致时，点击复制先只读预览并弹出审阅对话框，列出差异页（默认全选、可逐页取消）和缺失页数量，确认后只替换选中页并补建缺失页；全部一致或首次复制保持原有直接复制行为 |
 
 ---
 
@@ -998,6 +999,7 @@
 | `e05fd80` | REQ-UI-19 页面属性区去灰底、宽度随内容（透明背景 + `fit-content`） |
 | `74274fb` | REQ-PARSE-02 Markdown 4+ 标记长围栏（反引号/波浪线）完整解析为单个代码块，修复内部 3 反引号提前闭合；同步块区域边界、解析深度守卫、lsdoc wasm 重建与真实 `DataAgent` README 块回归测试 |
 | `60a2316` | REQ-PARSE-03 共享属性行识别器拒绝行首闭合行内代码跨度（与单块解析器代码保护一致），并重建两个 lsdoc wasm |
+| `510e926` | REQ-GUIDE-01 Guide 复制差异审阅对话框与选择性更新：只读预览 `guide_copy_preview`、`copy_guide_into_graph(replacePages)`、`update_guide_copy` 仅替换确认页并补建缺失页，默认非破坏复制不变 |
 | `598ef82` | REQ-ISSUE-01 展开子块后第二次进入编辑重新折叠：客户端按页保留未落盘的视图状态（折叠/阅读位置），宿主关闭页面后下次 Open 不再用磁盘折叠状态覆盖；重载入口 `reloadDisposition` 对队列视图状态返回 `skip`；视图状态保存不污染未保存标记 |
 
 ---
@@ -1293,6 +1295,7 @@
 - 2027-01-02：新增 REQ-PARSE-02，修复真实笔记 `DataAgent-Mini-全流程大纲笔记.md` 中 4 反引号嵌套代码块被内部 3 反引号提前闭合、拆成多个块和普通段落的问题：`lsdoc_block_parse.rs` 增加长围栏保护解析与源区间恢复，`block_regions.rs` 的 `delim_end` 按匹配长闭合行使用完整 opener 长度，`parse_depth.rs` 深度守卫跳过匹配长围栏，Org 与未匹配长围栏保持旧行为；重建两个 lsdoc wasm 产物（1,599,617 / 4,844,894 raw bytes）。验证 Rust 长围栏/块区域/往返/深度测试通过，前端 180 项与 `Page.codeLanguage` 361 项通过，真实导入页第 927–958 行块解析为 1 个列表块 + 1 个完整 30 行 Markdown 代码块；重新打包 Windows 便携 EXE/ZIP（68,151,296 字节，SHA-256 `037092DD5A53017180E25454D5008E87D1560E3BCBB430CF752F063E25FB40B5`；ZIP 33,477,771 字节，SHA-256 `42C23DE741AFC3DDA9859A8FB56F6917F3E6A412A1ADE341C638A54B7D4012A6`），在专用隐藏桌面的实际 ZIP 解压产物中通过 CDP 验证长围栏代码卡渲染正常，并已重启桌面实例；实现提交 `74274fb`。
 - 2027-01-02：基于同一基线 `74274fb` 重新打包 Android arm64 调试 APK（`src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk`，240,351,952 字节，SHA-256 `D02F2777899FE93D0935951F158474D02F76D3F2A3424AC35CDD26FDB27D5677`）：包名 `page.tine.beta`、versionName `0.10.0-beta.2`、versionCode `10002`、minSdk 24、targetSdk 36、仅 `lib/arm64-v8a/libtine_lib.so`，Android Debug 证书 v2 签名与既有签名一致；库内确认内嵌本次 Android 构建资源 `assets/main-BpFqOLUG.js`、`assets/main-Cdk9E9uE.css`、`assets/startup-theme.js`、`assets/app-CmYeSbGv.css`、`assets/app-CFCnNXaD.js`、`assets/app-BzUa-yBn.js`、`assets/app-CRZl6ygF.js`、`assets/app-wCsN8k6N.js`，不含旧版资源名；临时 identifier 配置已删除，工作区无残留改动。
 - 2027-01-02：复核并关闭原暂停问题 REQ-ISSUE-01（展开子块后第二次进入编辑时子块重新折叠）。根因已由 2026-12-26 提交 `598ef82` 修复：客户端按页名保留尚待自动保存边界的视图状态（折叠/阅读位置），宿主在一次编辑后关闭页面再打开时不再用磁盘上的 `collapsed:: true` 覆盖已展开状态；`reloadDisposition` 对存在队列视图状态的页面返回 `skip`，防止 journals 刷新/导航重读/文件监听替换未落盘的展开状态；视图状态保存不触发脏标记。复核：`client.test.ts` + `viewStateSave.test.ts` 55 项通过；在最新桌面打包产物（ZIP 解压、隔离图谱、专用隐藏桌面 `syfe-test`、CDP 真实鼠标输入）中，先展开 `collapsed:: true` 父块，再连续两次点击父块/子块进入编辑、切换到其他块编辑、离页触发视图状态保存并返回页面，子块始终保持展开；离页后文件中的 `collapsed:: true` 属性也按展开状态保存。验证实例已关闭、临时目录清理并重启桌面端。
+- 2027-01-02：新增 REQ-GUIDE-01：实现 BACKLOG 的“Guide copy: overwrite-to-update a stale `tine-guide/` copy”。后端新增只读 `guide_copy_preview(store, title)`（按内置模板渲染预期字节并分类 `missing_pages` / `unchanged_pages` / `differing_pages`），`copy_guide_into_graph` 保持默认非破坏跳过；新增 `update_guide_copy(store, host, title, replace_pages)` 仅对用户确认的已有页通过 `EditKind::ReplacePage` + `replace_page_bytes`（`retained::operation` + `Input::Flush`，冲突重读重算）替换，缺失页和缺失资源照常创建；`GuideCopyResult` 新增 `replaced_pages`（空时省略序列化以保持旧快照兼容）。Tauri 新增 `guide_copy_preview` 命令，`copy_guide_into_graph` 新增 `replacePages` 可选参数。前端点击复制先预览，有差异页时打开 `GuideRefreshDialog`（默认全选差异页、可逐页取消、显示缺失页数量，确认按钮为“Replace N pages”，无选中禁用），确认后只替换选中页；成功 toast `guide-refresh-result`，并在 `WindowOverlays` 挂载、i18n（en/zh-CN/fa 回退）与 CSS 样式同步。验证：Rust `tine-graph-features` 新集成测试 `guide_copy_preview_reviews_differences_and_update_replaces_only_selected_pages`、旧 `copy_guide` 与 `guide_copy_rewrites_inter_guide_links_and_keeps_existing_files` 快照、`guide_host_op` 单独测试通过；`cargo check --manifest-path src-tauri/Cargo.toml` 通过；`npx tsc --noEmit`、`npx vite build` 通过；前端 `guide.test.ts`（14）、`GuideRefreshDialog.test.tsx`（2）、`i18n.test.ts`（12）、`boundary.guard`、`dialogActions.guard`、`mock.test`、`publishedBackend.og.test`（14）通过（`lateLanding.guard` 仅剩 HEAD 既有 6 个方法未分类基线失败，`publishedBackend.guard.og` 仅剩 HEAD 既有 3 个方法未分类基线失败；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 测试二进制因环境 `STATUS_ENTRYPOINT_NOT_FOUND` 无法启动）。未打包。实现提交 `510e926`。
 
 ---
 
@@ -1326,3 +1329,15 @@
 - 同一设置区提供「关闭 app 时自动保存」开关（`exit_app_autosave`，默认开启）：开启时退出自动保存所有脏页；关闭时若有未保存页面，退出前弹确认框（“保存并退出 / 不保存直接退出”），选择不保存则跳过页面 flush（宿主草稿仍可恢复）。
 - 脏标记（`.unsaved-dot`）覆盖标签页、页面标题与面包屑页面名后（含窄屏），只在 `isDirty || isPageWriting` 时显示：新增 `HostClient.isWriting` 与 wiring `isPageWriting`，仅 submit/move 在途视为写入中，避免点击进入编辑时 page open 在途导致圆点闪一下；保护性门控仍使用宽语义 `isSaving`。
 - 实现提交：`3b098fb`（手动保存模式、Ctrl+S 与脏标记）、`aeff065`（退出编辑自动保存开关）、`df0ead6`（桌面默认开启手动保存与测试默认回归）、`1e8ce75`（窄屏脏标记在面包屑页面名后）、`e661777`（退出 app 自动保存开关与未保存确认）、`678aeae`（点击进入编辑不闪烁脏标记）、`931dfab`（移动端默认自动保存）；`src/manualSave.ts`、`src/document/host/client.ts`、`src/document/host/wiring.ts`、`src/App.tsx`、`src/components/Page.tsx`、`src/components/PageBreadcrumb.tsx`、`src/components/TabBar.tsx`、`src/components/PagePropertyValue.tsx`、`src/components/SaveSettings.tsx`、`docs/SETTINGS-INVENTORY.md`、`src/i18n/*`。
+
+---
+
+## 22. 指南复制刷新审阅
+
+### REQ-GUIDE-01 复制的指南页与内置版本不一致时先审阅再选择性更新
+
+- 默认语义保持 ADR 0036 非破坏性：首次复制或已有复制页与内置模板逐字节一致时，点击“Copy the guide into your graph”直接复制/打开，不覆盖任何已有页；已有复制页被本地修改而与内置版本不同时，不再静默跳过，而是先只读预览（`guide_copy_preview`，不写入图谱）并弹出审阅对话框。
+- 审阅对话框（`GuideRefreshDialog`，挂载于 `WindowOverlays`）列出与内置版本不一致的复制页，默认全选、可逐页取消勾选；同时显示缺失页数量（缺失页总是补建）。确认按钮显示“Replace N pages”，无选中时禁用；Cancel 不写入。确认后调用 `copy_guide_into_graph(title, replacePages)`，仅替换选中页，未选中的已修改页保持原字节；替换通过宿主操作 `EditKind::ReplacePage` + `replace_page_bytes` 完成（冲突重读重算），缺失页和缺失资源照常创建。
+- 结果 `GuideCopyResult.replaced_pages` 只在非空时序列化（保持旧复制结果快照兼容）；前端成功 toast 对替换数量使用 `guide-refresh-result` 文案，否则沿用 `guide-copy-result`。对话框按图谱作用域（`graphScopedSignal`）保存，切换图谱自动关闭且不写入。
+- 验证：Rust `tine-graph-features` 新集成测试 `guide_copy_preview_reviews_differences_and_update_replaces_only_selected_pages`、旧 `copy_guide` / 快照 / `guide_host_op` 测试通过；`cargo check --manifest-path src-tauri/Cargo.toml` 通过；`npx tsc --noEmit`、`npx vite build` 通过；前端 `guide.test.ts` 14 项、`GuideRefreshDialog.test.tsx` 2 项、`i18n.test.ts` 12 项、`boundary.guard`、`dialogActions.guard`、`mock.test`、`publishedBackend.og.test` 通过。
+- 实现提交：`510e926`（`crates/tine-graph-features/src/guide.rs`、`tests/legacy_onboarding.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/load_wait_guard_tests.rs`、`src/guide.ts`、`src/backend.ts`、`src/backendInterface.ts`、`src/types.ts`、`src/components/GuideRefreshDialog.tsx`、`src/components/WindowOverlays.tsx`、`src/styles/app.css`、`src/i18n/*`、测试）。
