@@ -107,7 +107,7 @@ import { initCommentIdentity } from "./commentIdentity";
 import { initCommentNamePrompt, probeGraphGit } from "./commentNamePrompt";
 import { initLocalFileSettings } from "./localFileSettings";
 import { imageMaxWidthEditor, initImageWidthSetting } from "./imageWidthSetting";
-import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave } from "./manualSave";
+import { initManualSaveSetting, manualSave, exitAppAutoSave, minimizeAutoSave, backgroundAutoSave } from "./manualSave";
 import { initTableHorizontalScroll, tableHorizontalScroll } from "./tableLayoutSetting";
 import { initAutoHideScrollbars, installAutoHideScrollbars } from "./autoHideScrollbars";
 import { initContextCycle } from "./contextCycleSetting";
@@ -171,6 +171,7 @@ import { hlsPageName } from "./pdf";
 import type { InvalidRoute } from "./routeTypes";
 import { installBackgroundFlush } from "./backgroundFlush";
 import { installMinimizeAutosave } from "./minimizeAutosave";
+import { installBackgroundAutosave } from "./backgroundAutosave";
 import { externalActivityHeld } from "./externalActivity";
 import { installSessionActivity } from "./sessionActivity";
 import { gitLifecycleEdge } from "./gitLifecycle";
@@ -765,6 +766,22 @@ export function App(): JSX.Element {
     const pagesSaved = await flushAll();
     return cssSaved && pagesSaved;
   };
+  // Silent window-leave save used by minimize/background auto-save: flush CSS
+  // and dirty pages without consulting the exit-app confirmation prompt.
+  const flushWindowBackground = async () => {
+    const cssSaved = await flushCssEditor();
+    const pagesSaved = await flushAll();
+    return cssSaved && pagesSaved;
+  };
+  let windowLeaveSave: Promise<void> | undefined;
+  const saveWindowOnLeave = () => {
+    if (windowLeaveSave) return windowLeaveSave;
+    windowLeaveSave = (async () => {
+      if (!externalActivityHeld()) endEdit("blur");
+      await flushWindowBackground();
+    })().finally(() => { windowLeaveSave = undefined; });
+    return windowLeaveSave;
+  };
   // The Obsidian iframe host owns saving (save-control manual/delayed modes and
   // its close prompts); Tine's own background flush must not force a save when
   // the Obsidian window merely becomes hidden/unfocused.
@@ -780,6 +797,7 @@ export function App(): JSX.Element {
     onCleanup(installBackgroundFlush({
       endEdit: () => endEdit("graph-switch"),
       flushAll: flushEverything,
+      flushManual: flushWindowBackground,
       closeInFlight: safeClose.inFlight,
     }));
   });
@@ -798,11 +816,18 @@ export function App(): JSX.Element {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         return getCurrentWindow().isMinimized();
       },
-      save: async () => {
-        if (!externalActivityHeld()) endEdit("blur");
-        await flushCssEditor();
-        await flushAll();
+      save: saveWindowOnLeave,
+    }));
+  });
+  onMount(() => {
+    if (embeddedHost || !isTauri() || isMobilePlatform) return;
+    onCleanup(installBackgroundAutosave({
+      enabled: () => backgroundAutoSave(),
+      subscribe: async (hooks) => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        return getCurrentWindow().onFocusChanged(({ payload: focused }) => { if (!focused) hooks.focusLost(); });
       },
+      save: saveWindowOnLeave,
     }));
   });
   // GH #426: on mobile an OS reap of a hidden app is not an unclean exit.

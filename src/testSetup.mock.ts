@@ -18,9 +18,10 @@ beforeAll(async () => {
 // mounts the app loads the choices back at startup, so the mock's device store
 // holds the same defaults.
 beforeEach(async () => {
-  const [{ resetExitEditAutoSaveForTests, resetManualSaveForTests }, { loadBrowserMock }] =
+  const [{ resetBackgroundAutoSaveForTests, resetExitEditAutoSaveForTests, resetManualSaveForTests }, { loadBrowserMock }] =
     await Promise.all([import("./manualSave"), import("./browserMock")]);
   const mock = await loadBrowserMock();
   resetManualSaveForTests(false, mock.seedMockAppBool);
   resetExitEditAutoSaveForTests(false, mock.seedMockAppBool);
+  resetBackgroundAutoSaveForTests(false, mock.seedMockAppBool);
 });

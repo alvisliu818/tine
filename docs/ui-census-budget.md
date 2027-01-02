@@ -65,6 +65,11 @@ The alternatives to growing a surface are palette-only, config-only or cut.
 Run `UI_CENSUS_PRINT=1 npx vitest run --config vitest.render.config.ts src/uiCensus.budget.test.tsx`
 to print every count with the labels of the controls counted.
 
+- 2027-01-02: `settings.editor.open` 16→18 for the **Auto-save when the window
+  moves to the background** switch beside the other save switches (clicking
+  away to another application or otherwise losing window focus flushes dirty
+  pages when enabled; default off; the measured editor tab now counts 18
+  controls with the current editor settings).
 - 2026-12-26: `settings.appearance.open` 90→91 for the **Reference sidebar**
   switch. Turning it off closes the right sidebar and routes Shift-click /
   "Open in sidebar" pages, blocks and queries into the current tab's extra

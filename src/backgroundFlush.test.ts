@@ -4,6 +4,7 @@ import { resetStore, setRaw, isDirty } from "./document";
 import { loadSingle } from "./document/workingSet";
 import { installBackgroundFlush } from "./backgroundFlush";
 import { bindTestHost, submittedPages } from "./document/host/wiring.test.support";
+import { resetBackgroundAutoSaveForTests, setManualSave } from "./manualSave";
 
 let hidden = false;
 const handlers = new Map<string, () => void>();
@@ -66,6 +67,32 @@ describe("background durability", () => {
     dispose();
     expect(handlers.size).toBe(0);
   });
+});
+
+it("background auto-save switch enables manual-save background flush through the silent path", async () => {
+  setManualSave(true);
+  resetBackgroundAutoSaveForTests(false);
+  const promptFlush = vi.fn(() => Promise.resolve(true));
+  const silentFlush = vi.fn(() => Promise.resolve(true));
+  const endEdit = vi.fn();
+  const dispose = installBackgroundFlush({
+    endEdit, flushAll: promptFlush, flushManual: silentFlush, closeInFlight: () => false, isHidden: () => true,
+    addEventListener: ((name: string, fn: () => void) => { handlers.set(name, fn); }) as typeof document.addEventListener,
+    removeEventListener: ((name: string) => { handlers.delete(name); }) as typeof document.removeEventListener,
+  });
+  handlers.get("visibilitychange")!();
+  expect(promptFlush).not.toHaveBeenCalled();
+  expect(silentFlush).not.toHaveBeenCalled();
+  expect(endEdit).not.toHaveBeenCalled();
+
+  resetBackgroundAutoSaveForTests(true);
+  handlers.get("visibilitychange")!();
+  expect(silentFlush).toHaveBeenCalledOnce();
+  expect(promptFlush).not.toHaveBeenCalled();
+  expect(endEdit).toHaveBeenCalledOnce();
+  dispose();
+  resetBackgroundAutoSaveForTests(false);
+  setManualSave(false);
 });
 
 describe("GH #622: a native picker's hide is part of the edit", () => {

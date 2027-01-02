@@ -1,6 +1,6 @@
 import { settings } from "./settingDefinitions";
 import { Field, Toggle } from "./settingsField";
-import { manualSave, setManualSave, exitEditAutoSave, setExitEditAutoSave, exitAppAutoSave, setExitAppAutoSave, minimizeAutoSave, setMinimizeAutoSave } from "../manualSave";
+import { manualSave, setManualSave, exitEditAutoSave, setExitEditAutoSave, exitAppAutoSave, setExitAppAutoSave, minimizeAutoSave, setMinimizeAutoSave, backgroundAutoSave, setBackgroundAutoSave } from "../manualSave";
 import { trimBlockBlankLines, trimBlockLineSpaces, setTrimBlockBlankLines, setTrimBlockLineSpaces } from "../blockTrimSettings";
 
 /** When a page is written, and what a save or a Markdown import removes from a
@@ -19,6 +19,9 @@ export function SaveSettings() {
       </Field>
       <Field setting={settings["settings-minimize-autosave"]}>
         <Toggle on={minimizeAutoSave()} onClick={() => setMinimizeAutoSave(!minimizeAutoSave())} />
+      </Field>
+      <Field setting={settings["settings-background-autosave"]}>
+        <Toggle on={backgroundAutoSave()} onClick={() => setBackgroundAutoSave(!backgroundAutoSave())} />
       </Field>
       <Field setting={settings["settings-trim-block-blank-lines"]}>
         <Toggle on={trimBlockBlankLines()} onClick={() => setTrimBlockBlankLines(!trimBlockBlankLines())} />

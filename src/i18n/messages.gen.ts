@@ -2931,6 +2931,8 @@ export interface MessageArgs {
   "settings-autodetect": {};
   "settings-available-snapshots": {};
   "settings-back-to-list": {};
+  "settings-background-autosave": {};
+  "settings-background-autosave-hint": {};
   "settings-backup-load-failed": { "error": string | number };
   "settings-breadcrumb-auto-expand": {};
   "settings-breadcrumb-auto-expand-hint": {};
@@ -2967,6 +2969,7 @@ export interface MessageArgs {
   "settings-could-not-load-asset-filename-format": {};
   "settings-could-not-load-auto-hide-scrollbars": {};
   "settings-could-not-load-automatic-update-preference": {};
+  "settings-could-not-load-background-autosave": {};
   "settings-could-not-load-block-reference-preference": {};
   "settings-could-not-load-collapse-guide-line-always-fold": {};
   "settings-could-not-load-collapse-toggle-hover-left": {};
@@ -3947,6 +3950,7 @@ export interface MessageArgs {
   "toast-save-auto-hide-horizontal-scrollbars-failed": {};
   "toast-save-auto-hide-scrollbars-failed": {};
   "toast-save-automatic-updates-failed": {};
+  "toast-save-background-autosave-failed": {};
   "toast-save-brackets-failed": {};
   "toast-save-breadcrumb-auto-expand-failed": {};
   "toast-save-breadcrumb-headings-only-failed": {};

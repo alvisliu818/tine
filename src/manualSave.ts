@@ -7,10 +7,11 @@ import { pushToast } from "./toasts";
 
 /** Device-local manual-save preference. When ON (the default on desktop),
  * edits stay in the window as dirty input until the user explicitly saves
- * (Ctrl/Cmd+S); the debounced autosave and the background visibility flush are
- * disabled. OFF restores Tine's ordinary autosave behaviour, the default on
- * mobile: a phone or tablet has no Ctrl/Cmd+S, and apps there conventionally
- * save as you type. A saved device choice always wins over either default. */
+ * (Ctrl/Cmd+S); the debounced autosave is disabled and the background visibility
+ * flush is skipped unless the background auto-save switch is ON. OFF restores
+ * Tine's ordinary autosave behaviour, the default on mobile: a phone or tablet
+ * has no Ctrl/Cmd+S, and apps there conventionally save as you type. A saved
+ * device choice always wins over either default. */
 const KEY = "manual_save";
 const MANUAL_SAVE_DEFAULT = !isMobilePlatform;
 /** Device-local choice: when ON, leaving block/property editing saves that
@@ -23,11 +24,17 @@ const APP_EXIT_KEY = "exit_app_autosave";
 /** Device-local choice: when ON (the default), minimizing the window saves
  * every dirty page immediately, even in manual-save mode. */
 const MINIMIZE_KEY = "minimize_autosave";
+/** Device-local choice: when ON, switching the window to the background
+ * (losing native focus or becoming hidden) saves every dirty page immediately,
+ * even in manual-save mode. Default OFF keeps manual-save edits dirty until
+ * Ctrl/Cmd+S. */
+const BACKGROUND_KEY = "background_autosave";
 
 const [manual, setManual] = createSignal(MANUAL_SAVE_DEFAULT);
 const [exitAuto, setExitAuto] = createSignal(false);
 const [appExitAuto, setAppExitAuto] = createSignal(true);
 const [minimizeAuto, setMinimizeAuto] = createSignal(true);
+const [backgroundAuto, setBackgroundAuto] = createSignal(false);
 
 /** Reactive: true when pages save only on an explicit Ctrl/Cmd+S. */
 export const manualSave = manual;
@@ -40,6 +47,9 @@ export const exitAppAutoSave = appExitAuto;
 
 /** Reactive: true when minimizing the window auto-saves dirty pages. */
 export const minimizeAutoSave = minimizeAuto;
+
+/** Reactive: true when switching the window to the background auto-saves dirty pages. */
+export const backgroundAutoSave = backgroundAuto;
 
 /** Apply the device choice now and queue its persistence. A failed write rolls
  * back and toasts; return does not confirm persistence. */
@@ -78,8 +88,13 @@ export function setMinimizeAutoSave(on: boolean): void {
   writePreference(minimizeAuto, setMinimizeAuto, on, (value) => backend().setAppBool(MINIMIZE_KEY, value), msg("toast-save-minimize-autosave-failed"));
 }
 
+/** Apply the window-background auto-save choice now and queue its persistence. */
+export function setBackgroundAutoSave(on: boolean): void {
+  writePreference(backgroundAuto, setBackgroundAuto, on, (value) => backend().setAppBool(BACKGROUND_KEY, value), msg("toast-save-background-autosave-failed"));
+}
+
 /** Load the device preferences at startup. Manual save defaults on for desktop
- * hosts and off (autosave) on mobile; the two auto-save refinements default to
+ * hosts and off (autosave) on mobile; the auto-save refinements default to
  * their documented values. A read failure toasts and resolves; a later user
  * write wins. */
 export async function initManualSaveSetting(): Promise<void> {
@@ -123,6 +138,16 @@ export async function initManualSaveSetting(): Promise<void> {
   } catch {
     pushToast(msg("settings-could-not-load-minimize-autosave"), "error");
   }
+  const backgroundRevision = preferenceRevision(backgroundAuto);
+  try {
+    const value = await backend().getAppBool(BACKGROUND_KEY, false);
+    if (preferenceReadCurrent(backgroundAuto, backgroundRevision)) {
+      setBackgroundAuto(value);
+      seedPreference(backgroundAuto);
+    }
+  } catch {
+    pushToast(msg("settings-could-not-load-background-autosave"), "error");
+  }
 }
 
 /** Test seam: set the choice without persisting. */
@@ -130,4 +155,11 @@ export function resetMinimizeAutoSaveForTests(on = true, store: (key: string, va
   setMinimizeAuto(on);
   seedPreference(minimizeAuto);
   store(MINIMIZE_KEY, on);
+}
+
+/** Test seam: set the choice without persisting. */
+export function resetBackgroundAutoSaveForTests(on = false, store: (key: string, value: boolean) => void = () => {}): void {
+  setBackgroundAuto(on);
+  seedPreference(backgroundAuto);
+  store(BACKGROUND_KEY, on);
 }

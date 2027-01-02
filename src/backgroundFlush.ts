@@ -1,10 +1,14 @@
 import { externalActivityHeld } from "./externalActivity";
-import { manualSave } from "./manualSave";
+import { backgroundAutoSave, manualSave } from "./manualSave";
 import { anyWindowVisible, mainWindow, onEachWindow } from "./windowRealm";
 
 export interface BackgroundFlushDeps {
   endEdit(): void;
   flushAll(): Promise<boolean>;
+  /** Manual-save background flush when the background auto-save switch is ON;
+   *  saves CSS/pages without the exit-app confirmation prompt. Falls back to
+   *  flushAll when omitted. */
+  flushManual?(): Promise<boolean>;
   closeInFlight(): boolean;
   isHidden?(): boolean;
   externalActivityHeld?(): boolean;
@@ -36,13 +40,16 @@ export function installBackgroundFlush(deps: BackgroundFlushDeps): () => void {
   let inFlight = false;
   const flush = (force = false) => {
     if ((!force && !isHidden()) || inFlight || deps.closeInFlight()) return;
-    // Manual-save mode: hiding or minimizing the window is not a save. Keep
-    // the dirty input in memory until Ctrl/Cmd+S or an explicit leaving action.
-    if (manualSave()) return;
+    // Manual-save mode: hiding or minimizing the window is not a save unless
+    // the background auto-save switch is ON; otherwise keep the dirty input in
+    // memory until Ctrl/Cmd+S or an explicit leaving action.
+    const manual = manualSave();
+    if (manual && !backgroundAutoSave()) return;
     inFlight = true;
     try {
       if (!pickerHeld()) deps.endEdit();
-      void deps.flushAll().catch(() => {
+      const flush = manual && deps.flushManual ? deps.flushManual : deps.flushAll;
+      void flush().catch(() => {
         console.error("Background flush failed");
       }).finally(() => { inFlight = false; });
     } catch {
