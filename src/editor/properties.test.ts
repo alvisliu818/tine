@@ -14,6 +14,8 @@ import {
   pagePropertyEntries,
   HIDE_ALL,
   isEditablePropertyKey,
+  acceptedPropertyLine,
+  caretOnPropertyLine,
 } from "./properties";
 
 /** Page-property upsert as production delivers it (`setPageProperty`):
@@ -304,5 +306,16 @@ describe("non-ASCII property keys (GH #164)", () => {
   it("the panel writes only keys every Tine reader finds again (full list: editablePropertyKeys.test.ts)", () => {
     for (const ok of ["status", "my-key", "a_1", "klíč", "日本", "a/b", "a.b"]) expect(isEditablePropertyKey(ok), ok).toBe(true);
     for (const bad of ["", "a b", "a::b", "a:b", "#tag", "k\nv"]) expect(isEditablePropertyKey(bad), bad).toBe(false);
+  });
+});
+
+describe("line-leading inline code is not a property line", () => {
+  it("suppresses property acceptance and the property-line caret gesture", () => {
+    for (const line of ["`tine.view:: grid`", "  `a:: b` tail", "``a:: b``"]) {
+      expect(acceptedPropertyLine(line), line).toBeNull();
+      expect(caretOnPropertyLine(line, 4), line).toBe(false);
+    }
+    expect(acceptedPropertyLine("alias:: `tine.view:: grid`")).toEqual({ key: "alias", value: "`tine.view:: grid`" });
+    expect(caretOnPropertyLine("alias:: `tine.view:: grid`", 4)).toBe(true);
   });
 });

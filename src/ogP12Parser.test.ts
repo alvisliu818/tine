@@ -8,6 +8,11 @@ import { block_reference_names } from "./render/wasm/lsdoc_wasm.js";
 it("D05 property editing and hiding use accepted grammar and source spans", () => {
   expect(isPropertyLine("foo::bar")).toBe(false);
   expect(isPropertyLine("klíč:: hodnota")).toBe(true);
+  // A line-leading inline-code span is code, not a property line.
+  expect(isPropertyLine("`tine.view:: grid`")).toBe(false);
+  expect(isPropertyLine("  `a:: b` tail")).toBe(false);
+  expect(isPropertyLine("``a:: b``")).toBe(false);
+  expect(isPropertyLine("tine.view:: `grid`")).toBe(true);
   expect(readPropertyValue("```\nfoo:: ghost\n```\nfoo:: real", "foo")).toBe("real");
   expect(editBlock("```\nfoo:: ghost\n```\nfoo:: real", "md", { kind: "property", key: "foo", value: "new" })).toBe("```\nfoo:: ghost\n```\nfoo:: new");
   expect(propertyOccurrences("row\n  klíč:: hodnota", "md").map(p => p.key)).toEqual(["klíč"]);

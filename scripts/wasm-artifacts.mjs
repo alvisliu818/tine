@@ -27,6 +27,9 @@ export const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 // three-marker fences (imported nested README/doc blocks render as one block).
 // Ceilings raised to 1,610,000 (parser) and 4,875,000 (core), about 0.6% above
 // the measured 1,599,617 and 4,844,894 raw bytes.
+// 2027-01-02, shared property-line recognizer: a line-leading inline-code span
+// is rejected as metadata, matching the one-block parser's protected code path
+// (measured 1,599,882 parser / 4,845,149 core raw bytes; same ceilings).
 export const wasmArtifacts = [
   { dir: "src/render/wasm", feature: null, maxBytes: 1_610_000 },
   { dir: "src/render/wasm-core", feature: "core", maxBytes: 4_875_000 },
