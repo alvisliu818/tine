@@ -25,6 +25,7 @@ import { NamespaceTree } from "./Namespace";
 import { SidebarFavorites } from "./SidebarFavorites";
 import { SidebarBreadcrumb } from "./SidebarBreadcrumb";
 import { SidebarTabs } from "./SidebarTabs";
+import { SidebarFloatingScrollbar } from "./SidebarFloatingScrollbar";
 import { favoriteCount } from "../favorites";
 import type { PageKind } from "../types";
 import { registerTransientLayer } from "../transientLayers";
@@ -90,6 +91,7 @@ export function Sidebar(props: {
   graphActions?: GraphNavigationActions;
 } = {}): JSX.Element {
   const [showNs, setShowNs] = createSignal(false);
+  let sidebarRoot!: HTMLDivElement;
 
   // `path` disambiguates nested pages that share a basename (#21 Phase 2). It's
   // optional: favorites / recent are keyed by name only, so they match on name
@@ -112,7 +114,7 @@ export function Sidebar(props: {
   };
 
   return (
-    <div class="left-sidebar-inner">
+    <div class="left-sidebar-inner" ref={sidebarRoot}>
       <div class="sidebar-header">
         <div class="app-logo">{t("sidebar-tine")}</div>
         <div class="sidebar-graph-row">
@@ -203,7 +205,7 @@ export function Sidebar(props: {
               <ReferenceDisclosure class="nav-toggle-caret" collapsed={!recentSectionExpanded()} />{t("sidebar-recent")}<span class="nav-section-count">{recentPages().length}</span>
             </button>
             <Show when={recentSectionExpanded()}>
-              <div id="sidebar-recent-list">
+              <div id="sidebar-recent-list" class="sidebar-hscroll-port">
                 <For each={recentPages()}>
                   {(r) => {
                     const target = (): PageTarget => ({ name: r.name, pageKind: r.kind, ...(r.path ? { path: r.path } : {}) });
@@ -225,7 +227,7 @@ export function Sidebar(props: {
                           openPageContextMenu(e.clientX, e.clientY, target());
                         }}
                       >
-                        <SidebarTitle icon={pageIcon(r.name)} pageName={r.name} text={r.name.startsWith("hls__") ? r.name.slice(5) : r.name} fullTitle={r.name.startsWith("hls__") ? r.name.slice(5) : r.name} />
+                        <SidebarTitle icon={pageIcon(r.name)} pageName={r.name} text={r.name.startsWith("hls__") ? r.name.slice(5) : r.name} fullTitle={r.name.startsWith("hls__") ? r.name.slice(5) : r.name} clipWithin="#sidebar-recent-list" />
                       </div>
                     );
                   }}
@@ -270,6 +272,7 @@ export function Sidebar(props: {
         <ConflictQueueBadge onActiveNavigationComplete={props.onActiveNavigationComplete} />
         <button class="new-page-btn" onClick={() => openSwitcher()}>{t("sidebar-new-page")}</button>
       </div>
+      <SidebarFloatingScrollbar container={() => sidebarRoot} />
     </div>
   );
 }

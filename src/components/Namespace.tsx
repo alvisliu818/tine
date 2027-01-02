@@ -222,7 +222,7 @@ function NsNodeView(props: {
             props.onPageContextMenu?.(e, target.name, target.kind);
           }}
         >
-          <SidebarTitle text={props.node.seg} fullTitle={props.node.full} />
+          <SidebarTitle text={props.node.seg} fullTitle={props.node.full} clipWithin=".ns-tree" />
         </span>
       </div>
       <Show when={has() && open()}>
@@ -251,7 +251,7 @@ export function NamespaceTree(props: {
   const tree = createMemo(() => namespaceTreeFor(allPageNames()));
   return (
     <Show when={tree().length > 0}>
-      <div class="ns-tree">
+      <div class="ns-tree sidebar-hscroll-port">
         <For each={tree()}>
           {(n) => <NsNodeView node={n} depth={0} onPageContextMenu={props.onPageContextMenu} onActiveNavigationComplete={props.onActiveNavigationComplete} />}
         </For>

@@ -541,7 +541,7 @@ export function SidebarBreadcrumb(): JSX.Element {
           <span class="nav-section-count">{count()}</span>
         </button>
         <Show when={expanded()}>
-          <div id="sidebar-breadcrumb-list" class="sidebar-breadcrumb-tree" role="tree"
+          <div id="sidebar-breadcrumb-list" class="sidebar-breadcrumb-tree sidebar-hscroll-port" role="tree"
             aria-label={tree()?.label}>
             <OutlineBranch
               nodes={tree()?.children ?? []}

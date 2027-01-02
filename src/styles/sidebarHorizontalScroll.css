@@ -1,0 +1,154 @@
+/* Sidebar collections that pan horizontally (favorites, heading outline,
+   recent pages, namespaces) share one edge-to-edge scroll port. Rows size to
+   their content so long names pan instead of ending in an ellipsis. Their
+   native horizontal scrollbar is hidden because Windows overlay scrollbars do
+   not reserve space and can stay invisible; each collection instead gets a
+   fixed scrollbar directly below its list, while SidebarFloatingScrollbar
+   mirrors the active scroll position when that fixed bar leaves the viewport. */
+.sidebar-hscroll-port,
+#sidebar-favorites-list.sidebar-hscroll-port {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin-inline-end: -8px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-hscroll-port::-webkit-scrollbar,
+#sidebar-favorites-list.sidebar-hscroll-port::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+#sidebar-recent-list .nav-page,
+#sidebar-breadcrumb-list .sidebar-breadcrumb-row,
+.ns-tree .ns-node-row {
+  width: max-content;
+  min-width: 100%;
+}
+
+#sidebar-recent-list .nav-page,
+#sidebar-breadcrumb-list .sidebar-breadcrumb-row {
+  overflow: visible;
+}
+
+#sidebar-breadcrumb-list > .sidebar-breadcrumb-list {
+  width: max-content;
+  min-width: 100%;
+}
+
+#sidebar-breadcrumb-list .sidebar-breadcrumb-label {
+  flex: 0 0 auto;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.ns-tree .ns-node-label {
+  flex: 0 0 auto;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Fixed horizontal scrollbar sitting directly beneath each overflowing
+   sidebar collection. It stays visible even when the app hides native
+   horizontal scrollbars, and follows the same vertical rhythm/margins as the
+   collection above it. */
+.sidebar-fixed-hscroll {
+  display: none;
+  box-sizing: border-box;
+  height: 12px;
+  padding-block: 3px;
+  margin-inline-end: -8px;
+}
+
+.sidebar-fixed-hscroll[data-visible="true"] {
+  display: block;
+}
+
+.nav-section.sidebar-breadcrumb > .sidebar-fixed-hscroll {
+  margin-inline-start: 0;
+}
+
+.sidebar-fixed-hscroll-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+  touch-action: none;
+}
+
+.sidebar-fixed-hscroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  min-width: 32px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  cursor: grab;
+}
+
+.sidebar-fixed-hscroll-thumb:hover,
+.sidebar-fixed-hscroll[data-dragging="true"] .sidebar-fixed-hscroll-thumb {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.sidebar-fixed-hscroll[data-dragging="true"] .sidebar-fixed-hscroll-thumb {
+  cursor: grabbing;
+}
+
+/* Floating horizontal scrollbar pinned to the bottom of the sidebar scrollport.
+   It is zero-height in flow so it never creates a gap, and only becomes
+   interactive when its active port overflows with its fixed bottom bar out of
+   view. */
+.sidebar-floating-hscroll {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  align-self: stretch;
+  flex: 0 0 auto;
+  height: 0;
+  pointer-events: none;
+}
+
+.sidebar-floating-hscroll-track {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 3px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.sidebar-floating-hscroll[data-visible="true"] .sidebar-floating-hscroll-track {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.sidebar-floating-hscroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  min-width: 32px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  cursor: grab;
+}
+
+.sidebar-floating-hscroll-thumb:hover,
+.sidebar-floating-hscroll[data-dragging="true"] .sidebar-floating-hscroll-thumb {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.sidebar-floating-hscroll[data-dragging="true"] .sidebar-floating-hscroll-thumb {
+  cursor: grabbing;
+}

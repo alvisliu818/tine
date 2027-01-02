@@ -307,7 +307,7 @@ export function SidebarFavorites(props: {
     setExpanded: setTreeExpansion,
   };
   return (
-    <div id="sidebar-favorites-list">
+    <div id="sidebar-favorites-list" class="sidebar-hscroll-port">
       <For each={visibleRows(favoritesLayout())}>
         {(row, i) => {
           const [block] = createResource(
