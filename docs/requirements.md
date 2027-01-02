@@ -2,8 +2,8 @@
 
 - 适用仓库：`E:\HOME\Code\tine`
 - 适用版本：`0.10.0-beta.2`
-- 记录日期：2027-01-01
-- 来源：本会话历史对话（2026-12-02 至 2027-01-01）中用户提出并已确认的需求
+- 记录日期：2027-01-02
+- 来源：本会话历史对话（2026-12-02 至 2027-01-02）中用户提出并已确认的需求
 - 状态说明：以下需求均已落地到当前代码（提交号用于追溯实现）；“已实现”不等同于用户最终验收。
 
 ## 需求总览
@@ -31,6 +31,7 @@
 | CMD | 命令面板最近命令 | 命令面板（Ctrl+Shift+P / ⌘⇧P）空查询时在顶部“Recent commands”分组显示最近执行过的命令（最近优先、去重，下方 Commands 不重复）；Settings → Editor → Advanced 提供开关、条数数字输入（默认 10，1–100）和“全部记忆”选项；关闭后停止记录并清除历史，仅在通过命令面板执行时记录，设置与历史保存在本设备 |
 | THEME | 个人图谱暖纸亮色主题 | 真实图谱 `custom.css` 的护眼暖纸亮色主题与可读性规范（仅浅色模式、不改内置主题）：字体与代码字号、最终纸色/文字/语义色、缩小后的命令面板字号、代码多语义色且关键字不加粗、七色彩虹面包屑、0.55 统一折叠箭头透明度、所有控件对比度门槛与禁用/过期/查询构建器状态不再整块叠乘 opacity |
 | CODE | 代码块行级折叠 | 阅读态围栏代码块按括号配对或缩进折叠内部行；行号旁箭头折叠、起始行末 `⋯` 胶囊展开、行号跳号；保留完整复制文本与编辑态全量代码，折叠记忆随虚拟化/编辑切换保持 |
+| MERMAID | Mermaid 图表 | `mermaid` 围栏代码块在阅读态渲染为 SVG 图表（懒加载内置 Mermaid 13、离线可用且符合 CSP、明暗主题自适应并随切换重绘）；错误显示原因并保留源码，空白回退普通代码块，编辑态显示源码；打印/PDF 与静态 HTML 导出同样渲染（静态导出仅含图页面加载 CDN，失败保留源码） |
 | DELIVERY | 交付物 | 可安装的移动端 Android APK 与 Windows 免安装便携版 exe/ZIP；打包后统一刷新所有桌面 exe 入口并用实际打包产物验证 |
 | DOC | 需求文档维护 | 每次功能修复、打包和需求确认后同步更新需求条目、实现提交索引、交付记录与变更记录 |
 | PARSE | 页面解析稳定性 | 含前导属性与缩进字面块（如 `#+BEGIN_QUERY` 查询块）的页面可正常解析、投影与同步，不触发解析 panic 或 `Some page files couldn't be read` 报错 |
@@ -570,6 +571,17 @@
 - 验证：`npx tsc --noEmit` 通过；纯逻辑 `codeFolding.test.ts` 8 项、样式回归 `codeGutterWrap.test.ts` 1 项与渲染测试 `codeBlockFolding.test.tsx` 4 项（跨行高亮拆分、折叠/展开且文本保持完整、重挂载保留状态、单行无控件）通过；相关渲染回归 248 项、i18n/样式测试 25 项通过；Playwright + Edge 加载真实仓库 CSS 与个人图谱 `custom.css` 目视验证折叠箭头、行号跳号、`⋯` 胶囊及行高对齐正常。另在独立临时图谱（加载个人 `custom.css`、开启自动换行）的隐藏 Tine 调试实例中经 CDP 验证：代码卡片宽度 550–1000px 逐档扫描（含 840px 触发点与 773px 复现宽度）所有行号与对应代码行偏移恒为 2.7px（行首内边距）无累计漂移；第 11 行长全角注释折行后行号 12 与文本对齐，第 74/82/90 行折叠箭头中心与对应 `async def` 行中心一致；折叠第 74 行后行号跳至 80、显示 `⋯` 胶囊且下一行紧接 24px 行高。
 - 实现提交：`9b95dba`（`src/render/codeFolding.ts`、`src/render/body.tsx`、`src/render/LineGutter.tsx`、`src/styles/app.css`、`src/i18n/*`、`src/render/codeFolding.test.ts`、`src/render/codeBlockFolding.test.tsx`）；`4d9c497`（换行代码块行号镜像对齐修复：`src/styles/app.css`、`src/styles/codeGutterWrap.test.ts`）。
 
+### REQ-MERMAID-01 Mermaid 围栏代码块渲染
+
+- 阅读态围栏代码块的语言为 `mermaid`（忽略大小写与首尾空白）且源码非空时，渲染为 SVG 图表卡片；语言标签仍显示 `mermaid`，悬浮复制仍复制 Mermaid 源码，整块大纲折叠、点击进入编辑等既有行为不变；空或纯空白围栏保持普通代码块。
+- 使用内置 `mermaid@13.0.0` 前端依赖，首次出现图表时才动态加载（主包不预载），在 Tauri 严格 CSP（无 eval/远程脚本）下离线可用；同一页面多图各自使用唯一渲染 id，`securityLevel: "strict"`、`startOnLoad: false`。
+- 图表主题跟随应用明暗主题：读取 `html[data-theme]` 并在主题切换时重新渲染（浅色 `default` / 深色 `dark`），卡片使用主题背景/边框变量并支持窄宽度内部横向滚动。
+- 语法错误时在源码上方显示 `role="alert"` 错误卡（标题「无法渲染 Mermaid 图表」+ Mermaid 原始错误信息含行列号），下方保留带行号的源码代码块；点击图表进入编辑器显示原始围栏源码，退出编辑后重新渲染为图表。新增中/英/波斯语 `render-mermaid-error` 文案。
+- 打印/PDF：`preparePrintHtml` 在打印文档中以浅色主题将 Mermaid 代码块渲染为内联 SVG（复用内置 Mermaid 运行时），渲染失败时保留高亮源码。
+- 静态 HTML 导出：Rust 装饰将 `mermaid` 围栏输出为 `<code class="language-mermaid">`（不附加 `hljs` class）；仅当页面包含 mermaid 围栏时才注入 `mermaid@13.0.0` 的 jsDelivr CDN 脚本（CSP 已允许 `https://cdn.jsdelivr.net`），`enhance.js` 按系统明暗偏好初始化并逐个渲染、将代码块替换为 `.mermaid-block`，失败或 CDN 不可达时保留可读源码；导出样式补充 `.mermaid-block` 卡片（打印避免跨页断裂）。
+- 验证：`npx tsc --noEmit`、`pnpm run build` 通过；`src/render/mermaid.test.ts` 5 项、`src/render/mermaidBlock.test.tsx` 5 项、`src/print.security.test.tsx` 6 项与 Rust `decorates_mermaid_fence_for_export_and_print` 通过；隐藏桌面真实 Tine 调试实例（WebView2 + CDP）实测流程图/时序图渲染为 SVG、非法语法显示错误卡+源码、点击图表进入 CM6 编辑显示围栏源码、退出恢复图表、切换明/暗主题重绘、全程无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色各渲染 2 张 SVG、非法块保留源码、屏蔽 CDN 后 3 个围栏均保留源码、无图页面不加载 Mermaid 脚本。
+- 实现提交：`ae9da70`（`src/render/mermaid.ts`、`src/render/body.tsx`、`src/print.ts`、`src/styles/app.css`、`src/i18n/*`、`crates/tine-graph-features/src/render.rs`、`crates/tine-graph-features/src/render_style.css`、`package.json`、`pnpm-lock.yaml`、`src/render/mermaid.test.ts`、`src/render/mermaidBlock.test.tsx`、`src/print.security.test.tsx`）。
+
 ---
 
 ## 11. 侧栏收藏树
@@ -784,6 +796,7 @@
 | （外部图谱文件，无仓库提交） | REQ-UI-12 真实图谱 `custom.css` 个人暖纸亮色主题：最终配色/字体、命令面板字号、多语义代码高亮、七色彩虹面包屑、0.55 统一箭头透明度、全量对比度与禁用/过期/查询构建器状态修复 |
 | `9b95dba` | REQ-CODE-01 阅读态代码块行级折叠：括号配对/缩进折叠范围、行号槽折叠箭头与起始行 `⋯` 胶囊、行号跳号、完整复制文本、编辑态完整代码与会话内折叠记忆 |
 | `ac65a9e` | REQ-UI-13 无子块大纲行的折叠占位区保持默认箭头光标，不再显示指向手 |
+| `ae9da70` | REQ-MERMAID-01 Mermaid 围栏代码块渲染：内置 Mermaid 13 懒加载、明暗主题自适应、错误卡+源码回退、编辑态源码、打印/PDF 内联 SVG、静态导出按需 CDN 与 CDN 不可达源码回退 |
 
 ---
 
@@ -1065,3 +1078,4 @@
 - 2026-12-30：修复 REQ-CODE-01 自动换行代码块的折叠箭头/行号错位：根因是 Chromium `text-spacing-trim` 对行尾全角标点做半角修剪，行号槽的逐行 `.gutter-mirror` 因独立行尾而比连续 `.code-text`（标点后紧跟换行）少折一行，导致后续整列行号与折叠箭头相对代码上移一行；在 `.code-block` 设置 `text-spacing-trim: space-all` 使镜像与正文折行完全一致，并新增 `src/styles/codeGutterWrap.test.ts` 阻止回退。`npx tsc --noEmit`、样式回归 1 项、折叠逻辑 8 项、折叠渲染 4 项通过；在独立临时图谱加载个人 `custom.css` 且开启自动换行的隐藏 Tine 实例中经 CDP 验证：550–1000px 卡片宽度逐档扫描（含 840px 触发点、773px 复现宽度）行号与代码行偏移恒为 2.7px，长全角注释折行对齐，74/82/90 行箭头中心与函数定义行中心一致，折叠 74 行后行号跳至 80 并显示 `⋯` 胶囊。实现提交 `4d9c497`。
 - 2026-12-30：修复 REQ-UI-03 超视口滚动右键菜单的子菜单鼠标无法移入、移入即消失问题。根因：滚动模式下子菜单固定浮层原先按行项内容右边缘定位，而滚动菜单的滚动条与内边距位于行项右边缘之外，浮层起始约 20px 实际落在菜单滚动条下方并被滚动条抢占命中，指针一进入该区域便丢失行项 `:hover` 导致浮层 `display:none`；同时仅靠 CSS `:hover` 在跨滚动条、内边距或斜向经过兄弟菜单项时没有宽限。修复：子菜单改按所属菜单面板（根 `.ctx-menu` 或父级 `.ctx-submenu-menu`）外边框锚定，既避开根菜单滚动条，又让嵌套子菜单紧贴父级浮层右侧；滚动模式子菜单行 `pointerout` 时加 `.ctx-submenu-stay` 保持显示并启动 600ms 宽限计时，指针在菜单内滚动条/兄弟行项上移动会续期，进入子菜单行或浮层即取消计时；经过父级浮层内边距时保留更深层子菜单的宽限状态，支持「分栏打开」等多级子菜单逐级进入；菜单切换/关闭与组件卸载时清理计时与状态。`npx tsc --noEmit` 通过，`vitest.render.config.ts` 下 `ContextMenu.test.tsx` 69 项与 `contextMenuPlace.test.tsx` 20 项共 89 项通过（新增断言行项窄于菜单时浮层仍锚定菜单外边缘、离开行项保留宽限、进入浮层取消关闭、离开浮层到期关闭）。在独立临时图谱加载个人 `custom.css` 的隐藏 Tine 调试实例（Vite 5181 + WebView2 + CDP 9360，973×712 视口）用真实 CDP 鼠标事件实测：700px 高滚动菜单底部「子块显示方式」行 y=593..626，子菜单矩形 x=599（菜单外边缘 598.67），不再落在滚动条下方；鼠标从行项斜向/横向穿过兄弟行和滚动条移入浮层全过程 `display:block` 无丢失，停在浮层内命中 `.ctx-item`（「✓ 大纲」），点击后菜单关闭；嵌套「分栏打开」外层浮层 x=599..759、内层浮层 x=759..919 紧邻不重叠，鼠标沿行项→外层浮层→内层浮层路径最终命中 `1. demo` 叶子项。测试实例与临时目录已清理，TineDev 设置已恢复。实现提交 `331b33e`，未打包。
 - 2027-01-01：新增 REQ-UI-13，修复“没有子块的大纲块鼠标悬浮在大纲圆点左侧会变手型”：根因是 `.collapse-toggle` 基础规则对所有块（包括无子块的叶节点）设置 `cursor: pointer`，而叶节点仍保留 18px 不可见折叠占位列用于圆点对齐；在 `src/styles/app.css` 追加 `.collapse-toggle:not(.has-children):not(.disabled) { cursor: default; }`，有子块与遗留 disabled 状态光标保持不变，并同步覆盖页面首段、引用块及复用块行组件的嵌入/查询/侧栏视图。`src/styles/collapseToggleHover.test.ts` 新增样式顺序回归（叶节点 default 规则位于基础 pointer 之后）；`npx tsc --noEmit` 与测试 4 项通过；Playwright + Edge 加载真实 `app.css` 计算样式为叶节点 `default`、`has-children` `pointer`、`disabled` `not-allowed`。未打包。实现提交 `ac65a9e`。
+- 2027-01-02：新增 REQ-MERMAID-01：为 `mermaid` 围栏代码块增加 Mermaid 图表支持。前端新增 `src/render/mermaid.ts` 懒加载内置 `mermaid@13.0.0`（strict、`startOnLoad:false`、唯一渲染 id），`AstBody` 阅读态将非空 `mermaid` 围栏渲染为跟随明暗主题并随 `html[data-theme]` 重绘的 SVG 卡片（保留语言标签、复制源码与整块折叠），非法语法显示错误卡（中/英/波斯语 `render-mermaid-error`）并保留高亮源码，空白围栏保持普通代码块，点击图表进入编辑器显示围栏源码、退出后重新渲染；打印路径 `preparePrintHtml` 以浅色主题内联渲染 SVG；Rust 静态导出将围栏装饰为 `code.language-mermaid`、仅含图页面注入 `mermaid@13.0.0` CDN 脚本并按系统配色渲染（失败或 CDN 不可达保留源码），导出样式补充 `.mermaid-block`。验证：`npx tsc --noEmit`、`pnpm run build` 通过，mermaid 逻辑 5 项/渲染 5 项/打印 6 项与 Rust 装饰单测通过；隐藏桌面真实 Tine（WebView2 + CDP）实测浅/深色渲染、错误回退、点击编辑与退出恢复均正常且无 CSP 违规；重建 debug CLI 导出静态站点并在无头 Edge 实测浅/深色、非法源码、CDN 屏蔽与无图页面不加载脚本均符合预期。未打包。实现提交 `ae9da70`。
